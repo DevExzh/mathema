@@ -1,8 +1,11 @@
 //! Character coverage on the original integer grid. Fractional placement,
 //! reflection, baseline shear and paint are applied by the common bitmap blit.
-use super::{FontId, GlyphBlit, GlyphPathBuilder, Placement, fonts_registry};
+use super::{FontId, GlyphBlit, Placement, fonts_registry};
 use crate::render::font_data::{Face, GlyphId, face};
-use tiny_skia::{FillRule, Mask, Rect, Transform};
+use tiny_skia::{FillRule, Mask, Point, Rect, Transform};
+
+mod outline;
+use outline::glyph_path;
 
 fn glyph_id(font: FontId, ch: char) -> GlyphId {
     match font {
@@ -30,57 +33,52 @@ pub(in crate::render) fn rasterize_indexed(
     gid: GlyphId,
     px: f32,
 ) -> (Placement, Vec<u8>) {
-    let Some(bounds) = face.glyph_bounding_box(gid) else {
+    let Some(path) = glyph_path(face, gid) else {
         return Default::default();
     };
     let scale = px / f32::from(face.units_per_em());
-    let left = (f32::from(bounds.x_min) * scale).floor() as i32;
-    let bottom = (f32::from(bounds.y_min) * scale).floor() as i32;
-    let right = (f32::from(bounds.x_max) * scale).ceil() as i32;
-    let top = (f32::from(bounds.y_max) * scale).ceil() as i32;
-    let (Some(w), Some(h)) = (right.checked_sub(left), top.checked_sub(bottom)) else {
-        return Default::default();
-    };
-    let placement = Placement {
-        xmin: left,
-        ymin: bottom,
-        width: w as usize,
-        height: h as usize,
-    };
-    let bitmap = if w > 0
-        && h > 0
-        && placement.width.saturating_mul(placement.height) <= MAX_FULL_MASK_PIXELS
+    let (p, origin) = grid(path.bounds(), scale);
+    let bitmap = if p.width > 0
+        && p.height > 0
+        && p.width.saturating_mul(p.height) <= MAX_FULL_MASK_PIXELS
     {
-        glyph_path(face, gid).map_or_else(Vec::new, |path| {
-            coverage(&path, scale, left, top, w as u32, h as u32)
-        })
+        coverage(&path, scale, origin, p.width as u32, p.height as u32)
     } else {
         Vec::new()
     };
-    (placement, bitmap)
+    (p, bitmap)
 }
 
-fn glyph_path(face: Face, gid: GlyphId) -> Option<tiny_skia::Path> {
-    let mut builder = GlyphPathBuilder::new();
-    face.outline_glyph(gid, &mut builder)?;
-    builder.finish()
+// The bitmap domain is observable when the blit samples near its boundary.
+// Keep the original order of f32 operations for heights near an integer.
+fn grid(bounds: Rect, scale: f32) -> (Placement, Point) {
+    let xmin = bounds.left() * scale;
+    let ymin = bounds.top() * scale; // Rect holds unflipped font units.
+    let width = bounds.width() * scale;
+    let height = bounds.height() * scale;
+    let phase_x = xmin.rem_euclid(1.0);
+    let phase_y = (1.0 - height.fract() - ymin.fract()).rem_euclid(1.0);
+    let placement = Placement {
+        xmin: xmin.floor() as i32,
+        ymin: ymin.floor() as i32,
+        width: (width + phase_x).ceil() as i32 as usize,
+        height: (height + phase_y).ceil() as i32 as usize,
+    };
+    (
+        placement,
+        Point::from_xy(phase_x - xmin, bounds.bottom() * scale + phase_y),
+    )
 }
 
-fn coverage(path: &tiny_skia::Path, scale: f32, left: i32, top: i32, w: u32, h: u32) -> Vec<u8> {
+fn coverage(path: &tiny_skia::Path, scale: f32, origin: Point, w: u32, h: u32) -> Vec<u8> {
     // Both callers bound the destination area before multiplying dimensions.
     // This also bounds a long, one-pixel-wide glyph on 32-bit targets.
     debug_assert!(w > 0 && h > 0 && u64::from(w) * u64::from(h) <= MAX_FULL_MASK_PIXELS as u64);
     let (sw, sh) = (w * SUPERSAMPLE as u32, h * SUPERSAMPLE as u32);
     let mut mask = Mask::new(sw, sh).expect("nonempty bounded glyph window");
     let k = SUPERSAMPLE as f32;
-    let transform = Transform::from_row(
-        scale * k,
-        0.0,
-        0.0,
-        -scale * k,
-        -(left as f32) * k,
-        top as f32 * k,
-    );
+    let transform =
+        Transform::from_row(scale * k, 0.0, 0.0, -scale * k, origin.x * k, origin.y * k);
     mask.fill_path(path, FillRule::Winding, true, transform);
 
     // Box-filter straight coverage before paint, mirroring or fractional blit.
@@ -144,7 +142,8 @@ pub(super) fn draw_clipped(
         return;
     };
     let scale = px / f32::from(face.units_per_em());
-    // tiny-skia clips curves against the mask edges. Anchor tiles to the full
+    let (_, origin) = grid(path.bounds(), scale);
+    // tiny-skia clips contours against the mask edges. Anchor tiles to the full
     // glyph so each source pixel has identical coverage through every viewport.
     for y in ((y0 as usize / TILE) * TILE..y1 as usize).step_by(TILE) {
         let h = TILE.min(p.height - y);
@@ -153,8 +152,7 @@ pub(super) fn draw_clipped(
             let alpha = coverage(
                 &path,
                 scale,
-                p.xmin + x as i32,
-                p.ymin + (p.height - y) as i32,
+                origin - Point::from_xy(x as f32, y as f32),
                 w as u32,
                 h as u32,
             );
@@ -184,7 +182,7 @@ mod tests {
     #[test]
     fn subpixel_rule_preserves_fractional_coverage() {
         let path = tiny_skia::PathBuilder::from_rect(Rect::from_xywh(0.0, 0.0, 4.0, 0.64).unwrap());
-        let alpha = coverage(&path, 1.0, 0, 1, 4, 1);
+        let alpha = coverage(&path, 1.0, Point::from_xy(0.0, 1.0), 4, 1);
         assert_eq!(alpha.len(), 4);
         for value in alpha {
             assert!(value.abs_diff(163) <= 8, "coverage {value}");
