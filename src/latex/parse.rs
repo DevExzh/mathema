@@ -2269,6 +2269,12 @@ pub(crate) fn reads_as_undefined_command(spelling: &str) -> bool {
     if !is_control_word(spelling) || is_dangerous_command(spelling) {
         return false;
     }
+    // A builtin macro is expanded, so it never reads back as itself; only a
+    // leading `\plim` is left to the parser.
+    let name = &spelling[1..];
+    if name != "plim" && crate::latex::packages::is_builtin_macro_name(name) {
+        return false;
+    }
     let Ok(parsed) = parse_compact(spelling, &Config::default()) else {
         return false;
     };
@@ -9942,6 +9948,28 @@ mod tests {
     use super::{LatexCompactParser, consume_limit_modifiers};
     use crate::ast::LimitStyle;
     use crate::error::Error;
+
+    #[test]
+    fn no_builtin_macro_reads_as_an_undefined_command() {
+        // The shortcut in `reads_as_undefined_command` agrees with parsing.
+        for (name, _, _) in crate::latex::packages::builtin_macros() {
+            let spelling = format!("\\{name}");
+            if !crate::ast::undefined::is_control_word(&spelling) {
+                continue;
+            }
+            let Ok(parsed) = super::parse_compact(&spelling, &crate::Config::default()) else {
+                continue;
+            };
+            let arena = &parsed.expr.arena;
+            let itself = matches!(arena.children(parsed.expr.roots), [only]
+                if arena.undefined_command(*only) == Some(spelling.as_str()));
+            assert_eq!(
+                super::reads_as_undefined_command(&spelling),
+                itself,
+                "{spelling}"
+            );
+        }
+    }
 
     #[test]
     fn limit_modifier_scan_preserves_unmatched_newline() {
