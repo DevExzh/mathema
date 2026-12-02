@@ -801,3 +801,52 @@ fn content_text_head_and_redefined_operators_are_kept_or_reported() {
         messages(&redefined)
     );
 }
+
+#[test]
+fn content_qualifier_details_survive() {
+    // An integral's lower limit is the bound alone; its variable is in `dx`.
+    let integral = latex(
+        "<apply><int/><bvar><ci>x</ci><degree><cn>2</cn></degree></bvar>\
+         <lowlimit><ci>a</ci></lowlimit><ci>f</ci></apply>",
+    );
+    assert!(!integral.contains("x= a"), "{integral}");
+    assert!(integral.contains("^{2}"), "{integral}");
+
+    let two = lenient("<apply><sum/><bvar><ci>i</ci><ci>j</ci></bvar><ci>a</ci></apply>");
+    let output = two.to_latex().unwrap();
+    assert!(output.contains('i') && output.contains('j'), "{output}");
+    assert!(
+        messages(&two)
+            .iter()
+            .any(|message| message.contains("more than one variable"))
+    );
+
+    let unary_divide = lenient("<apply><divide/><ci>a</ci></apply>");
+    assert!(
+        unary_divide
+            .to_latex()
+            .unwrap()
+            .contains("\\operatorname{divide}")
+    );
+
+    let forall = latex(
+        "<apply><forall/><bvar><ci>x</ci></bvar><condition><apply><gt/><ci>x</ci><cn>0</cn>\
+         </apply></condition><ci>P</ci></apply>",
+    );
+    assert!(forall.contains("x> 0"), "{forall}");
+
+    let text = latex("<set>a<ci>b</ci></set>");
+    assert!(text.contains('a') && text.contains('b'), "{text}");
+
+    let list = latex("<list><interval><cn>0</cn><cn>1</cn></interval></list>");
+    assert!(list.contains("0,1") && !list.contains("\\mid"), "{list}");
+
+    // A name that is not an XML name is not shown as an operator.
+    let malformed = lenient("<apply><plus/><1x/><ci>y</ci></apply>");
+    assert!(!malformed.to_latex().unwrap().contains("operatorname"));
+    assert!(
+        messages(&malformed)
+            .iter()
+            .any(|message| message.contains("malformed MathML element name"))
+    );
+}
