@@ -2118,8 +2118,10 @@ impl CompactParser {
             // A fraction or a plain row is the base of the script itself
             // (`〖a+b〗^2` is LaTeX `{a+b}^2`): the writer groups such a base
             // because it has no other spelling.
-            // So is a scripted base (`〖V_b〗^2` is LaTeX `{V_b}^2`), which
-            // the brackets keep from taking the script as its own.
+            // So is a scripted operand (`〖V_b〗^2` is LaTeX `{V_b}^2`),
+            // which the brackets keep from taking the script as its own. A
+            // scripted operator stays grouped: it would end an operand
+            // (`〖⟺_2〗_x/x`).
             if is_base
                 && (self.is_plain_compound(base)
                     || matches!(
@@ -2127,7 +2129,7 @@ impl CompactParser {
                         CompactNode::Subscript { .. }
                             | CompactNode::Superscript { .. }
                             | CompactNode::SubSup { .. }
-                    ))
+                    ) && !self.breaks_operand(base))
             {
                 return Ok((rest, base));
             }

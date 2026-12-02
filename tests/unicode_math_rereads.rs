@@ -185,3 +185,19 @@ fn heap_and_compact_writers_agree_on_normalized_trees() {
         );
     }
 }
+
+/// A scripted operand in `〖…〗` before a script is that operand's base, as
+/// LaTeX `{V_b}^2`; a scripted operator stays grouped, so that a fraction
+/// after it still takes it as its numerator (found by fuzzing).
+#[test]
+fn scripted_group_bases_read_back() {
+    for (input, written) in [
+        (r"m{V_b}^2", "m〖V_b〗^2"),
+        (r"\frac{{\iff_2^x}_x}{x}x", "〖⟺_2^x〗_x/x x"),
+        (r"\frac{{x_1}^2}{y}", "〖x_1〗^2/y"),
+    ] {
+        assert_eq!(rereads(input, Format::LaTeX), written, "{input}");
+    }
+    let read = from_unicode_math("m〖V_b〗^2").unwrap();
+    assert!(!read.to_latex().unwrap().contains("mathinner"));
+}
