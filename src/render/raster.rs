@@ -22,13 +22,13 @@ use crate::ast::compact::CompactExpr;
 use crate::error::{Diagnostic, DiagnosticCode, DiagnosticKind, DiagnosticRecord, Result};
 use crate::writer::limits::OutputLimits;
 
-#[cfg(not(mathema_font_tables))]
+#[cfg(not(all(mathema_font_tables, feature = "mathema-fonts")))]
 mod parsed;
-#[cfg(not(mathema_font_tables))]
+#[cfg(not(all(mathema_font_tables, feature = "mathema-fonts")))]
 use parsed::rasterize;
-#[cfg(mathema_font_tables)]
+#[cfg(all(mathema_font_tables, feature = "mathema-fonts"))]
 pub(super) mod grid;
-#[cfg(mathema_font_tables)]
+#[cfg(all(mathema_font_tables, feature = "mathema-fonts"))]
 use grid::rasterize;
 
 /// Integer-grid mask in y-up font coordinates, before destination placement.
@@ -1843,7 +1843,7 @@ fn draw_glyph(
         mirrored,
         transform,
     };
-    #[cfg(mathema_font_tables)]
+    #[cfg(all(mathema_font_tables, feature = "mathema-fonts"))]
     if glyph.bitmap.is_empty() {
         grid::draw_clipped(&mut blit, used_font, render_ch, font_size_px, glyph.metrics);
         return;

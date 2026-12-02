@@ -1,14 +1,14 @@
 //! Font-derived geometry and TeX layout constants for Latin Modern Math.
 use super::metrics::GlyphMetrics;
 
-#[cfg(not(mathema_font_tables))]
+#[cfg(not(all(mathema_font_tables, feature = "mathema-fonts")))]
 mod parsed;
-#[cfg(not(mathema_font_tables))]
+#[cfg(not(all(mathema_font_tables, feature = "mathema-fonts")))]
 pub use parsed::{font_glyph_metrics, math_constants, top_accent_attachment};
 
-#[cfg(mathema_font_tables)]
+#[cfg(all(mathema_font_tables, feature = "mathema-fonts"))]
 mod generated;
-#[cfg(mathema_font_tables)]
+#[cfg(all(mathema_font_tables, feature = "mathema-fonts"))]
 pub use generated::{font_glyph_metrics, math_constants, top_accent_attachment};
 
 /// Upright and math italic metrics are indexed by the selected Unicode scalar.

@@ -35,7 +35,7 @@ impl PathWriter {
     }
 
     /// Append an integer design coordinate from a compiled outline.
-    #[cfg(mathema_font_tables)]
+    #[cfg(all(mathema_font_tables, feature = "mathema-fonts"))]
     pub(super) fn push_i32(&mut self, value: i32) {
         self.maybe_sep(if value < 0 { b'-' } else { b'0' });
         if value < 0 {

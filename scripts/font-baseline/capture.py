@@ -34,12 +34,13 @@ def checkout_revision(checkout, rev, generated):
         manifest = checkout / "Cargo.toml"
         text = manifest.read_text()
         text = text.replace('[dependencies]\n', '[dependencies]\nmathema-fonts = { path = "crates/mathema-fonts", optional = true }\n', 1)
-        text = text.replace('"dep:ttf-parser"', '"dep:mathema-fonts"').replace('"dep:fontdue", ', '')
+        text = text.replace('"dep:ttf-parser"', '"mathema-fonts"').replace('"dep:fontdue", ', '')
         text = re.sub(r'^(?:ttf-parser|fontdue) = .*\n', '', text, flags=re.MULTILINE)
         manifest.write_text(text)
         (checkout / "build.rs").write_text(
             'fn main() {\n    println!("cargo::rerun-if-changed=build.rs");\n'
-            '    println!("cargo::rustc-cfg=mathema_font_tables");\n}\n')
+            '    if std::env::var_os("CARGO_FEATURE_MATHEMA_FONTS").is_some() {\n'
+            '        println!("cargo::rustc-cfg=mathema_font_tables");\n    }\n}\n')
         subprocess.run(["cargo", "metadata", "--format-version=1"],
                        cwd=checkout, stdout=subprocess.DEVNULL, check=True)
 

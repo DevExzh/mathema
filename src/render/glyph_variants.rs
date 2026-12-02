@@ -8,13 +8,13 @@
 //! 1. **Pre-designed variants**: Complete glyphs at specific larger sizes
 //! 2. **Glyph assembly**: Recipes for constructing arbitrarily tall glyphs from parts
 //!
-#[cfg(not(mathema_font_tables))]
+#[cfg(not(all(mathema_font_tables, feature = "mathema-fonts")))]
 mod parsed;
-#[cfg(not(mathema_font_tables))]
+#[cfg(not(all(mathema_font_tables, feature = "mathema-fonts")))]
 use parsed as source;
-#[cfg(mathema_font_tables)]
+#[cfg(all(mathema_font_tables, feature = "mathema-fonts"))]
 mod generated;
-#[cfg(mathema_font_tables)]
+#[cfg(all(mathema_font_tables, feature = "mathema-fonts"))]
 use generated as source;
 pub use source::display_operator_min_height;
 

@@ -110,6 +110,25 @@ jobs:
       - name: Build a crate that depends on mathema with default features
         run: scripts/check_library_consumer.sh
 
+  generated-font-renderer:
+    name: generated font renderer
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Lint and test the comparison checkout
+        run: |
+          checkout="$RUNNER_TEMP/font-comparison"
+          python3 scripts/font-baseline/capture.py "$checkout" --rev HEAD --generated --checkout-only
+          cd "$checkout"
+          cargo clippy --workspace --all-features --all-targets --locked -- -D warnings
+          cargo test --workspace --all-features --locked
+
   native-font-baseline:
     name: native renderer goldens
     runs-on: ubuntu-24.04

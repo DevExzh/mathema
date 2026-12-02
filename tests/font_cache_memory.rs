@@ -68,7 +68,7 @@ fn missing_scalars_do_not_accumulate_and_clear_releases_live_font_memory() {
         populated >= cleared + 16 * 1024,
         "font cache clear: {populated} -> {cleared}"
     );
-    #[cfg(mathema_font_tables)]
+    #[cfg(all(mathema_font_tables, feature = "mathema-fonts"))]
     {
         let recipe = render_text("★");
         release_thread_render_cache();

@@ -1,16 +1,16 @@
 //! Standalone SVG paths in font units with the y axis negated.
 use super::fonts_registry::{self, FontId};
-#[cfg(not(mathema_font_tables))]
+#[cfg(not(all(mathema_font_tables, feature = "mathema-fonts")))]
 use std::fmt::Write;
 
-#[cfg(not(mathema_font_tables))]
+#[cfg(not(all(mathema_font_tables, feature = "mathema-fonts")))]
 mod parsed;
-#[cfg(not(mathema_font_tables))]
+#[cfg(not(all(mathema_font_tables, feature = "mathema-fonts")))]
 pub(crate) use parsed::*;
 
-#[cfg(mathema_font_tables)]
+#[cfg(all(mathema_font_tables, feature = "mathema-fonts"))]
 mod generated;
-#[cfg(mathema_font_tables)]
+#[cfg(all(mathema_font_tables, feature = "mathema-fonts"))]
 pub(crate) use generated::*;
 
 /// Embedded glyph paths are shared between documents while a bounded outline
@@ -49,7 +49,7 @@ pub fn font_info(font: FontId) -> FontInfo {
 /// Y-coordinates are negated to convert from font coordinates (y-up) to SVG (y-down).
 pub(crate) struct SvgPathBuilder {
     pw: super::path_writer::PathWriter,
-    #[cfg(not(mathema_font_tables))]
+    #[cfg(not(all(mathema_font_tables, feature = "mathema-fonts")))]
     scratch: String,
 }
 
@@ -57,14 +57,14 @@ impl SvgPathBuilder {
     fn new() -> Self {
         Self {
             pw: super::path_writer::PathWriter::with_capacity(256),
-            #[cfg(not(mathema_font_tables))]
+            #[cfg(not(all(mathema_font_tables, feature = "mathema-fonts")))]
             scratch: String::with_capacity(16),
         }
     }
 
     /// Format a font-unit coordinate compactly (integer when exact, else one
     /// decimal) into `scratch`, then push it through the minimal writer.
-    #[cfg(not(mathema_font_tables))]
+    #[cfg(not(all(mathema_font_tables, feature = "mathema-fonts")))]
     fn coord(&mut self, v: f32) {
         self.scratch.clear();
         let _ = write!(self.scratch, "{}", fmt_coord(v));
@@ -72,7 +72,7 @@ impl SvgPathBuilder {
     }
 
     // The v2 generator checks every control point is an exact signed integer.
-    #[cfg(mathema_font_tables)]
+    #[cfg(all(mathema_font_tables, feature = "mathema-fonts"))]
     fn coord(&mut self, v: f32) {
         self.pw.push_i32(v as i32);
     }
@@ -83,15 +83,15 @@ impl SvgPathBuilder {
 }
 
 /// Format a font-unit coordinate compactly: integer when exact, 1 decimal otherwise.
-#[cfg(not(mathema_font_tables))]
+#[cfg(not(all(mathema_font_tables, feature = "mathema-fonts")))]
 fn fmt_coord(v: f32) -> CompactCoord {
     CompactCoord(v)
 }
 
-#[cfg(not(mathema_font_tables))]
+#[cfg(not(all(mathema_font_tables, feature = "mathema-fonts")))]
 struct CompactCoord(f32);
 
-#[cfg(not(mathema_font_tables))]
+#[cfg(not(all(mathema_font_tables, feature = "mathema-fonts")))]
 impl std::fmt::Display for CompactCoord {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let v = self.0;
@@ -144,17 +144,17 @@ impl fonts_registry::OutlineBuilder for SvgPathBuilder {
 mod tests {
     use super::*;
 
-    #[cfg(not(mathema_font_tables))]
+    #[cfg(not(all(mathema_font_tables, feature = "mathema-fonts")))]
     static FONT_DATA: &[u8] = include_bytes!("fonts/LatinModernMath-Regular.otf");
 
-    #[cfg(not(mathema_font_tables))]
+    #[cfg(not(all(mathema_font_tables, feature = "mathema-fonts")))]
     #[test]
     fn parse_font_info_returns_valid_metrics() {
         let info = parse_font_info(FONT_DATA).expect("valid font");
         assert!((info.units_per_em - 1000.0).abs() < 1.0);
     }
 
-    #[cfg(not(mathema_font_tables))]
+    #[cfg(not(all(mathema_font_tables, feature = "mathema-fonts")))]
     #[test]
     fn parse_font_info_rejects_garbage() {
         assert!(parse_font_info(b"not a font").is_none());

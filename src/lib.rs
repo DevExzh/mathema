@@ -62,6 +62,11 @@
 
 #![deny(missing_docs)]
 
+#[cfg(all(mathema_font_tables, not(feature = "mathema-fonts")))]
+compile_error!(
+    "mathema_font_tables requires the comparison checkout. Remove it from RUSTFLAGS and run      python3 scripts/font-baseline/capture.py DIR --rev HEAD --generated --checkout-only."
+);
+
 pub mod ast;
 pub mod convert;
 #[path = "render/css_colors.rs"]

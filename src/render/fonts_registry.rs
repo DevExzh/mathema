@@ -11,20 +11,20 @@
 //! fraktur) keep using the Math font via the Unicode-remap path; for those
 //! [`text_font_for_style`] returns `None`.
 
-#[cfg(not(mathema_font_tables))]
+#[cfg(not(all(mathema_font_tables, feature = "mathema-fonts")))]
 mod bytes;
-#[cfg(not(mathema_font_tables))]
+#[cfg(not(all(mathema_font_tables, feature = "mathema-fonts")))]
 pub(crate) use bytes::font_bytes;
-#[cfg(not(mathema_font_tables))]
+#[cfg(not(all(mathema_font_tables, feature = "mathema-fonts")))]
 mod parsed;
-#[cfg(not(mathema_font_tables))]
+#[cfg(not(all(mathema_font_tables, feature = "mathema-fonts")))]
 use parsed as backend;
-#[cfg(not(mathema_font_tables))]
+#[cfg(not(all(mathema_font_tables, feature = "mathema-fonts")))]
 pub(crate) use parsed::{GlyphId, OutlineBuilder, clear_cache, face, font_info};
 
-#[cfg(mathema_font_tables)]
+#[cfg(all(mathema_font_tables, feature = "mathema-fonts"))]
 use crate::render::font_data as backend;
-#[cfg(mathema_font_tables)]
+#[cfg(all(mathema_font_tables, feature = "mathema-fonts"))]
 pub(crate) use backend::{GlyphId, OutlineBuilder, face};
 
 use crate::ast::TextStyle;
@@ -124,7 +124,7 @@ impl FontId {
         }
     }
 
-    #[cfg(mathema_font_tables)]
+    #[cfg(all(mathema_font_tables, feature = "mathema-fonts"))]
     pub(super) const fn physical(self) -> Self {
         match self {
             Self::MathScript | Self::MathScriptScript | Self::MathDisplay => Self::Math,
@@ -179,7 +179,7 @@ pub fn script_top_accent(id: FontId, ch: char) -> Option<f64> {
     Some(f64::from(at) / font_info(id).units_per_em)
 }
 
-#[cfg(mathema_font_tables)]
+#[cfg(all(mathema_font_tables, feature = "mathema-fonts"))]
 pub(crate) fn font_info(id: FontId) -> FontInfo {
     FontInfo {
         units_per_em: f64::from(face(id).units_per_em()),
@@ -245,9 +245,9 @@ pub fn text_metrics(ch: char, italic: bool, font: FontId) -> GlyphMetrics {
             glyph_metrics_upright(ch)
         };
     }
-    #[cfg(not(mathema_font_tables))]
+    #[cfg(not(all(mathema_font_tables, feature = "mathema-fonts")))]
     return backend::cached_metrics(font, ch);
-    #[cfg(mathema_font_tables)]
+    #[cfg(all(mathema_font_tables, feature = "mathema-fonts"))]
     face_glyph_metrics(font, ch).unwrap_or_else(|| glyph_metrics_upright(ch))
 }
 
@@ -256,12 +256,12 @@ pub(super) fn face_glyph_metrics(font: FontId, ch: char) -> Option<GlyphMetrics>
     let f = face(font);
     let upem = f64::from(f.units_per_em());
     let gid = glyph_index(font, ch)?;
-    #[cfg(not(mathema_font_tables))]
+    #[cfg(not(all(mathema_font_tables, feature = "mathema-fonts")))]
     let (advance, bounds) = (
         f.glyph_hor_advance(gid).unwrap_or(0),
         f.glyph_bounding_box(gid),
     );
-    #[cfg(mathema_font_tables)]
+    #[cfg(all(mathema_font_tables, feature = "mathema-fonts"))]
     let (advance, bounds) = {
         let row = f.row(gid)?;
         (row.advance, (row.path != 0).then_some(row.bounds))
@@ -318,7 +318,7 @@ mod tests {
         }
     }
 
-    #[cfg(not(mathema_font_tables))]
+    #[cfg(not(all(mathema_font_tables, feature = "mathema-fonts")))]
     #[test]
     fn math_aliases_shared_font_data() {
         assert!(std::ptr::eq(

@@ -251,7 +251,7 @@ wasm-opt = false
 [lints.rust]
 unsafe_op_in_unsafe_fn = "warn"
 # Selected only by the font-baseline comparison checkout.
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(mathema_font_tables)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(mathema_font_tables)', 'cfg(feature, values("mathema-fonts"))'] }
 
 [lints.clippy]
 manual_checked_ops = "warn"

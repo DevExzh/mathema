@@ -37,7 +37,7 @@ const BITSET_LIMIT: u32 = 0x2_0000;
 
 /// One bit per code point in `0..BITSET_LIMIT`: set when Latin Modern Math maps
 /// it to a real (non-notdef) glyph. 16 KiB, built once from the cmap.
-#[cfg(not(mathema_font_tables))]
+#[cfg(not(all(mathema_font_tables, feature = "mathema-fonts")))]
 static MATH_COVERAGE: LazyLock<Box<[u64]>> = LazyLock::new(|| {
     let mut bits = vec![0_u64; (BITSET_LIMIT / 64) as usize].into_boxed_slice();
     let face = fonts_registry::face(FontId::Math);
@@ -61,9 +61,9 @@ static MATH_COVERAGE: LazyLock<Box<[u64]>> = LazyLock::new(|| {
 fn math_has_glyph(ch: char) -> bool {
     let cp = ch as u32;
     if cp < BITSET_LIMIT {
-        #[cfg(mathema_font_tables)]
+        #[cfg(all(mathema_font_tables, feature = "mathema-fonts"))]
         return super::font_data::covered(cp);
-        #[cfg(not(mathema_font_tables))]
+        #[cfg(not(all(mathema_font_tables, feature = "mathema-fonts")))]
         {
             MATH_COVERAGE[(cp / 64) as usize] & (1 << (cp % 64)) != 0
         }

@@ -36,7 +36,7 @@ The capture also re-encodes the white PNG to check each JPEG's exact color input
 
 ## Generated-renderer comparison
 
-The comparison uses a disposable source export. Its manifest selects the host macro for rendering, and its build script selects the generated consumers. To run arbitrary Cargo checks there, pass `--generated --checkout-only --rev HEAD` to `capture.py` with a new directory.
+The comparison uses a disposable source export. Its manifest enables the optional host macro for rendering. Its package build script sets the internal `mathema_font_tables` cfg when that dependency is enabled. Setting the cfg through `RUSTFLAGS` in the shipping checkout produces a compile error. To run arbitrary Cargo checks there, pass `--generated --checkout-only --rev HEAD` to `capture.py` with a new directory.
 
 ```sh
 python3 scripts/font-baseline/capture.py "$scratch/old"
