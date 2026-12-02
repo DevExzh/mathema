@@ -54,6 +54,22 @@ def compare_glyph(path, other, rows):
             raise ValueError(f"{name}: centroid moved from {ca} to {cb}")
 
 
+def opaque_color_edges(reference):
+    # Ink coverage can vary on top of an opaque paint such as a colorbox.
+    # Locate those boundaries in the reference alone. Interior paint and
+    # isolated solid glyphs on a transparent background still compare exactly.
+    opaque = reference[:, :, 3] == 255
+    edges = np.zeros(opaque.shape, dtype=bool)
+    h, w = opaque.shape
+    for dy, dx in [(0, 1), (1, -1), (1, 0), (1, 1)]:
+        here = np.s_[0:h-dy, max(0, -dx):w-max(0, dx)]
+        near = np.s_[dy:h, max(0, dx):w-max(0, -dx)]
+        boundary = opaque[here] & opaque[near] & np.any(reference[here] != reference[near], axis=2)
+        edges[here] |= boundary
+        edges[near] |= boundary
+    return edges
+
+
 def compare_formula(path, a, b, rows):
     group = "extra-" if path.name.split(".")[0] in {"styles", "metadata"} else ""
     if ".white." in path.name:
@@ -63,11 +79,12 @@ def compare_formula(path, a, b, rows):
         return
     old_alpha, new_alpha = a[:, :, 3:], b[:, :, 3:]
     check_case(path.name, old_alpha, new_alpha, group+"transparent", FORMULA, rows)
-    # Same full coverage must preserve the original paint. Also bound the
-    # visible color error over black and over white for fractional coverage.
+    # Final opacity also includes background paint. At opaque color boundaries
+    # compare the visible channel error under the same bound as other AA edges.
     solid = (old_alpha[:, :, 0] == 255) & (new_alpha[:, :, 0] == 255)
     clear = (old_alpha[:, :, 0] == 0) & (new_alpha[:, :, 0] == 0)
-    if np.any(a[solid | clear] != b[solid | clear]):
+    exact = clear | (solid & ~opaque_color_edges(a))
+    if np.any(a[exact] != b[exact]):
         raise ValueError(f"{path.name}: solid or clear pixels changed")
     for bg in (0, 255):
         def composite(img, alpha):
