@@ -3863,8 +3863,9 @@ fn is_other_symbol(c: char) -> bool {
             | '\u{20D0}'..='\u{20FF}' | '▒' | '■' | '▭' | '┬' | '┴' | '〖' | '〗'
         )
         && (crate::unicode::symbols::is_symbol_glyph(c)
-            // Pictographs and other symbols of the supplementary planes.
-            || matches!(c, '\u{1F000}'..='\u{1FAFF}'))
+            // Pictographs, and the private glyphs of a font (MathType's
+            // U+F700 placeholder), written as they are.
+            || matches!(c, '\u{E000}'..='\u{F8FF}' | '\u{1F000}'..='\u{1FAFF}'))
 }
 
 /// Whether `id` is a pair of parentheses around its content.

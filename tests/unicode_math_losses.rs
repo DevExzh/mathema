@@ -254,6 +254,7 @@ fn edge_losses_are_reported_and_near_misses_are_not() {
         (r"\sin\bigl(x\bigr)", "sin├1(x┤1)"),
         (r"\big(x\big)", "├1(┤ x├ ┤1)"),
         (r"\textcolor{red}{🙂}", "✎(red&🙂)"),
+        ("\u{F700}", "\u{F700}"),
         ("〖a〗", "\\〖a\\〗"),
         (r"((a)_i)'", "├0(├0(a┤0)_i┤0)′"),
         (r"\bigl[x\bigr)", "├1[x┤1)"),
