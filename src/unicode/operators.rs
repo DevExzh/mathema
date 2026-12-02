@@ -540,11 +540,13 @@ pub(crate) fn is_identifier_symbol(text: &str) -> bool {
         | '\u{23B4}'..='\u{23B6}' | '\u{23DC}'..='\u{23E1}' | '\u{27F0}'..='\u{27FF}'
         | '\u{2900}'..='\u{297F}' | '\u{2B00}'..='\u{2BFF}'
     );
-    // U+FFFD stands for a character XML cannot hold, a control character,
-    // which is written as `<mo>`; it is written so itself, or the output
-    // would not read back as itself.
+    // U+FFFD stands for a character XML cannot hold (a control character,
+    // U+FFFE, U+FFFF), which is written as `<mo>`; such a character and
+    // U+FFFD itself are written so, or the output would not read back as
+    // itself.
     !operator
         && ch != '\u{FFFD}'
+        && crate::writer::xml_chars::is_xml_char(ch)
         && !crate::unicode::symbols::is_accent_glyph(ch)
         && is_ordinary_symbol(text)
 }

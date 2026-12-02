@@ -2507,7 +2507,9 @@ impl<'a> MathmlCompactParser<'a> {
             self.name_function(id, sid, true);
             return Ok(id);
         }
-        if is_ordinary_symbol(&text) {
+        // An authored `<mi>�</mi>` stays an identifier: the writer spells a
+        // U+FFFD symbol, a character XML cannot hold, as `<mo>`.
+        if is_ordinary_symbol(&text) && &*text != "\u{FFFD}" {
             let symbol = self
                 .arena
                 .push_node(CompactNode::Symbol(SymbolKind::Ordinary, sid));

@@ -1102,11 +1102,24 @@ fn mod_is_spaced_alike_in_and_out_of_a_group() {
 /// `<mo>`, and that output reads back as itself.
 #[test]
 fn a_replaced_control_character_reads_back_as_written() {
-    for latex in [r"\char2", r"\char0", r"a\char6 b"] {
+    for latex in [
+        r"\char2",
+        r"\char0",
+        r"a\char6 b",
+        r"\char65534",
+        r"\char65535",
+    ] {
         let mathml = convert(latex, LaTeX, MathML).unwrap();
         assert!(mathml.contains("<mo>\u{FFFD}</mo>"), "{mathml}");
         assert_eq!(convert(&mathml, MathML, MathML).unwrap(), mathml);
     }
+    // An authored identifier U+FFFD stays one.
+    let authored = "<math><mi>\u{FFFD}</mi></math>";
+    assert!(
+        convert(authored, MathML, MathML)
+            .unwrap()
+            .contains("<mi>\u{FFFD}</mi>")
+    );
 }
 
 /// What an author wrote on an `<mo>` or `<mi>` is kept: brackets made
