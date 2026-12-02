@@ -38,7 +38,7 @@
 //! - `cli` *(default)* — the `mathema` command-line binary.
 //! - `render` — SVG output via the built-in TeX-style layout engine.
 //! - `raster` — PNG/JPEG output (implies `render`).
-//! - `serde` — `Serialize`/`Deserialize` for the AST.
+//! - `serde` — AST serialization and bounded decoding through `Config::deserialize_ast_slice`.
 //! - `wasm` — WebAssembly bindings (implies `serde`).
 //!
 //! ## Hardening

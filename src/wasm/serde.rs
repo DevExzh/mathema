@@ -41,6 +41,10 @@ pub fn from_js_value<T: ::serde::de::DeserializeOwned>(value: JsValue) -> Result
 mod tests {
     use crate::ast::{ColumnAlign, DisplayStyle, MathExpr, MathNode, MatrixKind, SymbolKind};
 
+    fn from_json(json: &str) -> serde_json::Result<MathExpr> {
+        crate::Config::default().deserialize_ast_slice(json.as_bytes(), serde_json::from_slice)
+    }
+
     #[test]
     fn serialize_simple_expr() {
         let expr = MathExpr::new(vec![MathNode::Identifier("x".into())], DisplayStyle::Inline);
@@ -69,7 +73,7 @@ mod tests {
         let json = serde_json::to_string(&expr).unwrap();
         assert!(json.contains("\"Number\""));
         assert!(json.contains("42"));
-        let roundtrip: MathExpr = serde_json::from_str(&json).unwrap();
+        let roundtrip = from_json(&json).unwrap();
         assert_eq!(roundtrip, expr);
     }
 
@@ -84,7 +88,7 @@ mod tests {
         );
         let json = serde_json::to_string(&expr).unwrap();
         assert!(json.contains("Color"));
-        assert_eq!(serde_json::from_str::<MathExpr>(&json).unwrap(), expr);
+        assert_eq!(from_json(&json).unwrap(), expr);
     }
 
     #[test]
@@ -100,9 +104,9 @@ mod tests {
         let json = serde_json::to_string(&expr).unwrap();
         assert!(json.contains("\"Matrix\""));
         assert!(json.contains("SmallMatrix"));
-        assert_eq!(serde_json::from_str::<MathExpr>(&json).unwrap(), expr);
+        assert_eq!(from_json(&json).unwrap(), expr);
         let legacy = r#"{"nodes":[{"Array":{"columns":["Center"],"rows":[[[{"Identifier":"x"}]]],"arraystretch":null,"add_jot":false}}],"display":"Inline"}"#;
-        assert!(serde_json::from_str::<MathExpr>(legacy).is_ok());
+        assert!(from_json(legacy).is_ok());
     }
 
     #[test]
@@ -124,7 +128,7 @@ mod tests {
         let json = serde_json::to_string(&expr).unwrap();
         assert!(json.contains("\"NativeArray\""));
         assert!(json.contains("\"array_style\":true"));
-        assert_eq!(serde_json::from_str::<MathExpr>(&json).unwrap(), expr);
+        assert_eq!(from_json(&json).unwrap(), expr);
     }
 
     #[test]
@@ -137,10 +141,10 @@ mod tests {
             DisplayStyle::Inline,
         );
         let json = serde_json::to_string(&expr).unwrap();
-        assert_eq!(serde_json::from_str::<MathExpr>(&json).unwrap(), expr);
+        assert_eq!(from_json(&json).unwrap(), expr);
 
         let old = r#"{"nodes":[{"Symbol":["Ordinary","+"]}],"display":"Inline"}"#;
-        let parsed = serde_json::from_str::<MathExpr>(old).unwrap();
+        let parsed = from_json(old).unwrap();
         assert_eq!(
             parsed.nodes,
             vec![MathNode::Symbol(SymbolKind::Ordinary, "+".into())]

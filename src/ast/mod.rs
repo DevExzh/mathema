@@ -15,6 +15,8 @@ mod dangerous;
 mod decimal;
 /// Structural normalization passes over the AST.
 pub mod normalize;
+#[cfg(feature = "serde")]
+mod serde_limits;
 /// TeX math styles and their transitions inside expressions.
 pub mod style;
 /// Undefined LaTeX control sequences kept in the AST.
@@ -28,7 +30,7 @@ pub use attrs::{ExprMeta, FontSize, NodeAttrs, TypeSize};
 
 /// A complete math expression with display mode.
 #[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct MathExpr {
     /// Top-level sequence of nodes making up the expression, in reading order.
@@ -183,22 +185,43 @@ pub(crate) fn table_cell_parts(cell: &[MathNode]) -> (Option<ColumnAlign>, &[Mat
     }
 }
 
+// Keep the public enum and its externally tagged serde representation in one
+// declaration. Only the private wire helper can deserialize a node body, so
+// every recursive child enters the depth and node guard before its fields.
+macro_rules! math_node {
+    ($(#[$attr:meta])* pub enum MathNode { $($variants:tt)* }) => {
+        $(#[$attr])*
+        pub enum MathNode { $($variants)* }
+
+        #[cfg(feature = "serde")]
+        impl<'de> serde::Deserialize<'de> for MathNode {
+            fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                #[derive(serde::Deserialize)]
+                #[serde(remote = "MathNode", rename = "MathNode", deny_unknown_fields)]
+                enum Wire { $($variants)* }
+                serde_limits::node(|| Wire::deserialize(d))
+            }
+        }
+    };
+}
+
+math_node! {
 /// A node in the shared mathematical expression tree.
 #[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub enum MathNode {
     // === Leaf nodes ===
     /// Numeric literal: "3.14", "42"
-    Number(String),
+    Number(#[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::string"))] String),
     /// Variable or identifier: "x", "alpha"
-    Identifier(String),
+    Identifier(#[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::string"))] String),
     /// Named math operator: "sin", "lim", "det"
     Operator(OperatorAttr),
     /// Classified symbol: +, =, (, ), etc.
-    Symbol(SymbolKind, String),
+    Symbol(SymbolKind, #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::string"))] String),
     /// Normal text within math mode
-    Text(TextStyle, String),
+    Text(TextStyle, #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::string"))] String),
     /// Explicit space (width in em as rational number)
     Space(Rational),
     /// Explicit space with its TeX unit basis preserved.
@@ -215,14 +238,17 @@ pub enum MathNode {
 
     // === Grouping / delimiters ===
     /// Group acting as a unit (`{...}` in TeX, `<mrow>` in MathML)
-    Row(Vec<MathNode>),
+    Row(#[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::sequence"))] Vec<MathNode>),
     /// Delimited group with open/close and optional mid-separators
     Fenced {
         /// Opening delimiter (e.g. `(`, `[`, `\{`); empty string for none.
+        #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::string"))]
         open: String,
         /// Closing delimiter (e.g. `)`, `]`, `\}`); empty string for none.
+        #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::string"))]
         close: String,
         /// Inner content, interleaving elements with `\middle` separators.
+        #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::sequence"))]
         content: Vec<FencedItem>,
     },
 
@@ -345,8 +371,10 @@ pub enum MathNode {
     /// Matrix, equation array, cases, etc.
     Array {
         /// Per-column horizontal alignments.
+        #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::sequence"))]
         columns: Vec<ColumnAlign>,
         /// Rows of cells, where each cell is a sequence of nodes.
+        #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::rows"))]
         rows: Vec<Vec<Vec<MathNode>>>,
         /// Optional `\arraystretch` row-height multiplier.
         arraystretch: Option<f64>,
@@ -377,8 +405,10 @@ pub enum MathNode {
         /// Boxed expression.
         content: Box<MathNode>,
         /// Optional background fill color (`\colorbox`/`\fcolorbox`).
+        #[cfg_attr(feature = "serde", serde(default, deserialize_with = "serde_limits::optional_string"))]
         bg_color: Option<String>,
         /// Optional border color (`\fcolorbox`).
+        #[cfg_attr(feature = "serde", serde(default, deserialize_with = "serde_limits::optional_string"))]
         border_color: Option<String>,
     },
     /// Actuarial angle enclosure with a top and right rule.
@@ -414,7 +444,7 @@ pub enum MathNode {
         content: Box<MathNode>,
     },
     /// Applies a text/font style to children
-    Styled(TextStyle, Vec<MathNode>),
+    Styled(TextStyle, #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::sequence"))] Vec<MathNode>),
     /// Style-dependent content: \mathchoice{D}{T}{S}{SS}
     MathChoice {
         /// Variant used in display style.
@@ -444,6 +474,7 @@ pub enum MathNode {
     /// foreground color when callers materialize the heap AST.
     Color {
         /// CSS/TeX color name or value.
+        #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::string"))]
         color: String,
         /// Colored content.
         content: Box<MathNode>,
@@ -459,6 +490,7 @@ pub enum MathNode {
         /// Uniform alignment applied to every matrix column.
         alignment: ColumnAlign,
         /// Rows of cells, where each cell is a sequence of nodes.
+        #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::rows"))]
         rows: Vec<Vec<Vec<MathNode>>>,
     },
     /// A structured operatorname/operatorname-star whose content remains an
@@ -488,8 +520,10 @@ pub enum MathNode {
     /// and default layout semantics.
     NativeArray {
         /// Per-column horizontal alignments.
+        #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::sequence"))]
         columns: Vec<ColumnAlign>,
         /// Rows of cells, where each cell is a sequence of nodes.
+        #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::rows"))]
         rows: Vec<Vec<Vec<MathNode>>>,
         /// Optional `\arraystretch` row-height multiplier.
         arraystretch: Option<f64>,
@@ -517,8 +551,10 @@ pub enum MathNode {
         /// Number of logical columns occupied by this cell.
         span: u16,
         /// Ordered native preamble directives on the left edge.
+        #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::sequence"))]
         left_boundaries: Vec<SpanBoundary>,
         /// Ordered native preamble directives on the right edge.
+        #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::sequence"))]
         right_boundaries: Vec<SpanBoundary>,
         /// Cell content.
         content: Box<MathNode>,
@@ -528,9 +564,11 @@ pub enum MathNode {
     /// being turned into identifier letters. See [`undefined`].
     UndefinedCommand {
         /// The command as written, backslash included (`\foo`).
+        #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::string"))]
         name: String,
         /// The brace groups written directly after it, which may be its
         /// arguments; its arity is unknown. Each is one group's content.
+        #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::groups"))]
         arguments: Vec<Vec<MathNode>>,
     },
     /// Text-size declaration (`\tiny` … `\Huge`, MathML `mathsize="120%"`)
@@ -554,6 +592,7 @@ pub enum MathNode {
         /// The node they apply to.
         content: Box<MathNode>,
     },
+}
 }
 
 /// TeX math class of a symbol, controlling spacing and stretchiness.
@@ -779,14 +818,16 @@ pub enum FencedItem {
     /// A normal content node.
     Element(MathNode),
     /// A `\middle` separator with the given delimiter string.
-    Middle(String),
+    Middle(#[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::string"))] String),
 }
 
 /// A named math operator together with its limit-placement behavior.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct OperatorAttr {
     /// Operator name as it appears in the formula (e.g. `"sin"`, `"lim"`).
+    #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::string"))]
     pub name: String,
     /// How limits attach to this operator.
     pub limit_style: LimitStyle,
@@ -823,6 +864,7 @@ impl OperatorNameForm {
 /// Stored in lowest terms: `gcd(|num|, den) == 1`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Rational {
     /// Signed numerator.
     pub num: i32,
@@ -2006,8 +2048,13 @@ mod tests {
         assert_eq!(nodes.len(), 37);
         #[cfg(feature = "serde")]
         for node in nodes {
-            let json = serde_json::to_value(&node).unwrap();
-            assert_eq!(node, serde_json::from_value(json).unwrap());
+            let json = serde_json::to_vec(&node).unwrap();
+            assert_eq!(
+                node,
+                crate::Config::default()
+                    .deserialize_ast_slice::<MathNode, _>(&json, serde_json::from_slice)
+                    .unwrap()
+            );
         }
     }
 

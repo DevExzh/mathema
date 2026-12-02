@@ -27,7 +27,7 @@ for (const declaration of [
 const stripRustComments = (source) =>
   source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/[^\n]*$/gm, '');
 
-const enumMatch = rustAst.match(/pub enum MathNode\s*\{([\s\S]*?)\n\}\n\n\/\/\/ TeX math class/);
+const enumMatch = rustAst.match(/^pub enum MathNode\s*\{([\s\S]*?)\n\}/m);
 if (!enumMatch) throw new Error(`could not find MathNode in ${rustAstPath.pathname}`);
 
 const rustEnum = stripRustComments(enumMatch[1]);
@@ -37,7 +37,7 @@ for (const match of rustEnum.matchAll(
 )) {
   const shape = match[2] ?? '';
   const fields = shape.startsWith('{')
-    ? [...shape.matchAll(/\b([a-z][A-Za-z0-9_]*)\s*:/g)].map(([, field]) => field)
+    ? [...shape.matchAll(/^\s*([a-z][A-Za-z0-9_]*)\s*:(?!:)/gm)].map(([, field]) => field)
     : [];
   variants.push({ name: match[1], fields });
 }

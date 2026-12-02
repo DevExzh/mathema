@@ -368,7 +368,9 @@ fn the_node_serializes() {
     let expr = from_latex(r"\foo{a}").unwrap().expr();
     let json = serde_json::to_string(&expr).unwrap();
     assert_eq!(
-        serde_json::from_str::<mathema::MathExpr>(&json).unwrap(),
+        mathema::Config::default()
+            .deserialize_ast_slice::<mathema::MathExpr, _>(json.as_bytes(), serde_json::from_slice)
+            .unwrap(),
         expr
     );
 }
@@ -557,7 +559,9 @@ fn api_names_that_are_not_undefined_commands_are_written_as_text() {
 #[test]
 fn serde_input_is_validated_when_written() {
     let json = r#"{"nodes":[{"UndefinedCommand":{"name":"}\\input{x","arguments":[]}}],"display":"Block"}"#;
-    let expr: mathema::MathExpr = serde_json::from_str(json).unwrap();
+    let expr: mathema::MathExpr = mathema::Config::default()
+        .deserialize_ast_slice(json.as_bytes(), serde_json::from_slice)
+        .unwrap();
     let [tex, ..] = write_all(&expr, &keep());
     assert_eq!(tex, r"\mathord{\text{\}\textbackslash{}input\{x}}");
 }

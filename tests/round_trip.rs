@@ -982,7 +982,9 @@ fn size_declarations_and_line_breaks_survive_serde() {
     let expr = from_latex(r"a \\ \large b").unwrap().expr();
     let json = serde_json::to_string(&expr).unwrap();
     assert_eq!(
-        serde_json::from_str::<mathema::MathExpr>(&json).unwrap(),
+        mathema::Config::default()
+            .deserialize_ast_slice::<mathema::MathExpr, _>(json.as_bytes(), serde_json::from_slice)
+            .unwrap(),
         expr
     );
 }

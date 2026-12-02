@@ -80,6 +80,14 @@ let mathml = convert_with_control_and_limits(
 Ok::<(), mathema::Error>(())
 ```
 
+With the `serde` feature, decode a serialized AST through
+`Config::deserialize_ast_slice(bytes, serde_json::from_slice)` (or the slice
+decoder for your format). This checks the original encoded length before
+decoding and charges the node count and depth as the tree is built. Bare
+`Deserialize` calls for `MathExpr` and `MathNode` return an error because
+the format's deserializer owns the source byte count. Existing serialized
+documents use the same representation.
+
 Conversions allow 32 output bytes per input byte, with a 256 KiB minimum
 and an 8 MiB maximum. The budget counts UTF-8 for text (including hex MTEF)
 and encoded bytes for PNG, JPEG or binary MTEF. Writers given an AST without
