@@ -32,8 +32,18 @@ for (const [limits, input, error] of [
   const limited = new wasm.MathemaConverter('latex');
   limited.configure(limits);
   assert.throws(() => limited.parse(input), error);
+  limited.configure({ [Object.keys(limits)[0]]: null });
+  limited.parse(input).free();
   limited.free();
 }
+for (const limits of [{ maxnodes: 1 }, { maxDepth: 129 }, { maxNodes: -1 }, { maxInputBytes: 2 ** 32 }, { maxNodes: 1.5 }]) {
+  assert.throws(() => converter.configure(limits));
+}
+converter.configure({ maxNodes: 0 });
+assert.throws(() => converter.configure({ maxNodes: 10, maxDepth: 129 }));
+assert.throws(() => converter.parse('x'));
+converter.configure(null);
+converter.parse('x').free();
 for (const [write, bounded] of [['toSvg', 'toSvgWithLimits'], ['toSvgText', 'toSvgTextWithLimits']]) {
   const svg = parsed[write](24, true);
   const bytes = Buffer.byteLength(svg);

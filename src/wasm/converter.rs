@@ -24,7 +24,7 @@ unsafe extern "C" {
     #[wasm_bindgen(typescript_type = "Diagnostic[]")]
     pub type DiagnosticArray;
     /// Reader budgets supplied by the JavaScript caller.
-    #[wasm_bindgen(typescript_type = "ReaderLimits")]
+    #[wasm_bindgen(typescript_type = "ReaderLimits | null")]
     pub type ReaderLimitsJs;
     /// Per-call SVG output options supplied by the JavaScript caller.
     #[cfg(feature = "render")]
@@ -40,26 +40,48 @@ use crate::error::{Config, DiagnosticKind, DiagnosticRecord, Format, Strictness}
 
 use super::to_js_err;
 
-#[derive(::serde::Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct ReaderLimits {
-    max_input_bytes: Option<usize>,
-    max_nodes: Option<usize>,
-    max_depth: Option<usize>,
+#[derive(::serde::Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "camelCase")]
+enum ReaderLimit {
+    MaxInputBytes,
+    MaxNodes,
+    MaxDepth,
 }
 
-impl ReaderLimits {
-    fn apply(self, config: &mut Config) {
-        if let Some(bytes) = self.max_input_bytes {
-            config.max_input_bytes = Some(bytes);
-        }
-        if let Some(nodes) = self.max_nodes {
-            config.max_nodes = Some(nodes);
-        }
-        if let Some(depth) = self.max_depth {
-            config.max_depth = depth;
+// Deserializing a map enumerates the object's own keys in serde-wasm-bindgen.
+// Its struct deserializer only asks JS for fields it already knows.
+type ReaderLimits = std::collections::BTreeMap<ReaderLimit, Option<u32>>;
+
+fn configure_reader(config: &mut Config, patch: Option<ReaderLimits>) -> Result<(), String> {
+    let defaults = Config::default();
+    let Some(patch) = patch else {
+        config.max_input_bytes = defaults.max_input_bytes;
+        config.max_nodes = defaults.max_nodes;
+        config.max_depth = defaults.max_depth;
+        return Ok(());
+    };
+    let mut updated = *config;
+    for (key, value) in patch {
+        let value = value.map(|v| v as usize);
+        match key {
+            ReaderLimit::MaxInputBytes => {
+                updated.max_input_bytes = value.or(defaults.max_input_bytes)
+            },
+            ReaderLimit::MaxNodes => updated.max_nodes = value.or(defaults.max_nodes),
+            ReaderLimit::MaxDepth => {
+                let depth = value.unwrap_or(defaults.max_depth);
+                if depth > defaults.max_depth {
+                    return Err(format!(
+                        "maxDepth must be between 0 and {}",
+                        defaults.max_depth
+                    ));
+                }
+                updated.max_depth = depth;
+            },
         }
     }
+    *config = updated;
+    Ok(())
 }
 
 #[cfg(feature = "render")]
@@ -134,11 +156,14 @@ impl MathemaConverter {
         })
     }
 
-    /// Set budgets for subsequent parses. Omitted fields keep their current values.
+    /// Set reader budgets. Omitted fields keep their values. Null resets a field
+    /// to its default, and passing null resets all three reader budgets.
     pub fn configure(&mut self, limits: ReaderLimitsJs) -> Result<(), JsValue> {
-        let limits: ReaderLimits = super::serde::from_js_value(limits.into())?;
-        limits.apply(&mut self.config);
-        Ok(())
+        configure_reader(
+            &mut self.config,
+            super::serde::from_js_value(limits.into())?,
+        )
+        .map_err(|error| JsValue::from_str(&error))
     }
 
     /// Parse input and return a reusable result for multi-format output.
@@ -454,9 +479,11 @@ mod tests {
         ] {
             let mut converter = MathemaConverter::new("latex").unwrap();
             assert!(converter.parse(input).is_ok());
-            serde_json::from_str::<ReaderLimits>(options)
-                .unwrap()
-                .apply(&mut converter.config);
+            configure_reader(
+                &mut converter.config,
+                serde_json::from_str(options).unwrap(),
+            )
+            .unwrap();
             assert!(converter.parse(input).is_err(), "{options}");
         }
     }

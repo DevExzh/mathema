@@ -7,9 +7,12 @@
  */
 
 export interface ReaderLimits {
-  maxInputBytes?: number;
-  maxNodes?: number;
-  maxDepth?: number;
+  /** Integer from 0 to 2^32 - 1. Null restores the default. */
+  maxInputBytes?: number | null;
+  /** Integer from 0 to 2^32 - 1. Null restores the default. */
+  maxNodes?: number | null;
+  /** Integer from 0 to 128. Null restores the default. */
+  maxDepth?: number | null;
 }
 
 export interface SvgOutputLimits {
