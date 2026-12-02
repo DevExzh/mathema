@@ -399,6 +399,13 @@ pub fn structure(mathml: &str) -> String {
                     !matches!(text, "⊥" | ":" | ".") && part.starts_with("data-mjx-texclass")
                 })
                 .collect();
+            // MathML keeps a space at the end of a text as a no-break space;
+            // in the middle of one, as merged texts have it, as a space.
+            let text = if name == "mtext" {
+                text.replace('\u{a0}', " ")
+            } else {
+                text.to_owned()
+            };
             children = vec![format!("{text}{class}")];
         }
         // UnicodeMath does not say whether the limit of a big operator or a
@@ -425,22 +432,6 @@ pub fn structure(mathml: &str) -> String {
     element(&mut tokens, tag, text).1.join(" ")
 }
 
-/// Hand-written leading scripts whose round trips are known to fail: those
-/// on a fence or a matrix, or after a function that is an n-aryand (there the
-/// MathML reader's normalization reads the scripts of `wanted` otherwise).
-fn known(input: &str, mathml: &str, from: Format) -> bool {
-    from == Format::UnicodeMath
-        && (input.contains('■')
-            || input.contains(['∑', '∫']) && (input.contains(" _") || input.contains(" ^"))
-            || input.contains(['(', '[', '{']))
-        && ["<msub>", "<msup>", "<msubsup>", "<mmultiscripts>"]
-            .iter()
-            .any(|tag| {
-                mathml.contains(&format!("{tag}<mrow></mrow>"))
-                    || *tag == "<mmultiscripts>" && mathml.contains(tag)
-            })
-}
-
 /// What went wrong for `input`, or `None`.
 pub fn check(input: &str, from: Format) -> Option<(&'static str, String)> {
     let parsed = match from {
@@ -455,9 +446,6 @@ pub fn check(input: &str, from: Format) -> Option<(&'static str, String)> {
         return None;
     }
     let source = parsed.to_mathml().ok()?;
-    if known(input, &source, from) {
-        return None;
-    }
     let builder = parsed.to_unicode_math().ok()?;
     let converted = convert(input, from, Format::UnicodeMath).ok()?;
     let normalized = convert(input, from, Format::MathML).ok()?;

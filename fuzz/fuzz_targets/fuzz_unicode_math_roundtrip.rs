@@ -7,10 +7,18 @@ use mathema::{Format, convert};
 mod support;
 
 fuzz_target!(|data: &[u8]| {
-    // Odd first bytes: hand-written UnicodeMath.
+    // Odd first bytes: hand-written UnicodeMath of pieces, and after
+    // 0xFF also as it is (for the dictionary, `fuzz/dict/unicode_math.dict`).
     if let Some((first, data)) = data.split_first()
         && first % 2 == 1
     {
+        // Raw UnicodeMath is checked besides the pieces the bytes pick.
+        if *first == 0xFF
+            && let Ok(text) = std::str::from_utf8(data)
+            && let Some((kind, what)) = support::check(text, Format::UnicodeMath)
+        {
+            panic!("{kind} of UnicodeMath {text}\n  {what}");
+        }
         let unicode = support::unicode_math(&mut support::Choices(data));
         if let Some((kind, what)) = support::check(&unicode, Format::UnicodeMath) {
             panic!("{kind} of UnicodeMath {unicode}\n  {what}");
