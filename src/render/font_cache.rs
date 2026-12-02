@@ -54,3 +54,28 @@ impl<K: Eq + Hash, V: Clone> FontCache<K, V> {
         entries.payload_bytes = 0;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn entries_and_owned_path_capacity_have_independent_ceilings() {
+        let cache = FontCache::new();
+        for key in 0..MAX_ENTRIES {
+            cache.insert(key, key, 0);
+        }
+        cache.insert(MAX_ENTRIES, MAX_ENTRIES, 0);
+        assert_eq!(cache.get(&(MAX_ENTRIES - 1)), Some(MAX_ENTRIES - 1));
+        assert_eq!(cache.get(&MAX_ENTRIES), None);
+
+        cache.clear();
+        cache.insert(0, 1, MAX_PAYLOAD_BYTES - 1);
+        cache.insert(0, 2, 1);
+        cache.insert(1, 3, 1);
+        cache.insert(2, 4, 1);
+        assert_eq!(cache.get(&0), Some(1));
+        assert_eq!(cache.get(&1), Some(3));
+        assert_eq!(cache.get(&2), None);
+    }
+}
