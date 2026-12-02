@@ -477,19 +477,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - UnicodeMath reports the style and layout it cannot express, on every route
   that returns diagnostics: `\dfrac`, `\cfrac`, `\tfrac` and `\sfrac`, math
   style switches, `\substack` and other tables with stretched rows or styled
-  cells, wide accents, stretchy arrows and braces above or below, `\middle`,
-  fences other than bracket pairs, unknown operator names, a math alphabet on
-  more than letters and digits, `\sideset`, line breaks, size switches, and
-  (as `Info`) brackets of fixed size, which UnicodeMath brackets grow from.
-  Dropped font sizes are now reported as `Info` under
-  `TypesettingPolicy::Semantic` too.
-- UnicodeMath writes what it can express instead: a text style as math
-  alphanumerics in quoted text (`\textbf{bold}` as `"𝐛𝐨𝐥𝐝"`, read back as
-  bold text), movable limits outside display style as scripts (`∑2_i`), and
-  `_ ^ " # $ % & @ \ ~ '` as literal operators (`\#`, UTN #28 section 3.2).
-  The reader reads those, math alphanumeric digits, combining overlines and
-  underlines as `\overline`/`\underline`, and a scripted base in `〖…〗`
-  before a script as that base (`〖V_b〗^2` is `{V_b}^2`, not an inner atom).
+  cells, wide accents, stretchy brackets other than braces, a fixed
+  `\overbar`, delimiters UTN #28 has no character for, unknown operator
+  names, a math alphabet on symbols without a styled form, text in a face
+  that does not cover all of it, a symbol read back in another class (`⟌`),
+  `\sideset`, line breaks and backgrounds. Dropped font sizes, including the
+  size of the whole equation (MathML `mathsize` on `<math>`, OMML `w:sz`),
+  are `Info`; every other loss is a `Warning`.
+- UnicodeMath writes what it can express instead (UTN #28): a text style as
+  math alphanumerics in quoted text when every character has the face
+  (`\textbf{bold}` as `"𝐛𝐨𝐥𝐝"`), movable limits outside display style as
+  scripts (`∑2_i`), `_ ^ " # $ % & @ \ ~ '` and brackets as literal operators
+  (`\#`, `\[`), brackets of fixed size and TeX's `\big` sizes as `├0(x┤0)`
+  and `├1(x┤1)`, mixed and one-sided fences as `├[0,1┤)` and `├ x┤|`,
+  `\middle` as `│` or `║‖`, skewed fractions as `a⁄b`, `\cancel` as a masked
+  box (`▭(143&x)`), `\color` as `✎(red&x)`, braces as prefix operators
+  (`⏞(a+b)`), stretchy arrows as bounds read back as the arrow accent
+  (`〖AB〗┴→`), and a styled script base grouped (`〖𝐀𝐁〗^2`). The reader reads
+  those, math alphanumeric digits as numbers, combining overlines and
+  underlines as `\overline`/`\underline`, parentheses before an accent as
+  its group (`(a+b)̂`), and a scripted base in `〖…〗` before a script as that
+  base (`〖V_b〗^2` is `{V_b}^2`, not an inner atom).
+- A request checkpoint outside a controlled request reads one thread-local
+  flag instead of borrowing the control cell, which makes parsing and writing
+  cheaper.
 - A script on nothing no longer leads a closing delimiter, in every format;
   writers lead a plain group's first node, as normalization does.
 
