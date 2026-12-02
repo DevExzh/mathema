@@ -30,6 +30,13 @@ const LOSSES: &[(&str, &str)] = &[
     (r"\sideset{_1}{^2}\sum x", r"\sideset"),
     (r"{\large x}y", "size"),
     (r"\textit{2}", r"\textit"),
+    // A character without a form of the face keeps the text out of it.
+    (r"\textit{it 2}", r"\textit"),
+    (r"\textbf{A!}", r"\textbf"),
+    (r"\textbf{a𝑧}", r"\textbf"),
+    (r"a\textbf{ }b", r"\textbf"),
+    // Plain text of bold math letters reads back as bold text.
+    (r"\text{𝐀𝐁}", r"\textbf"),
 ];
 
 fn names(messages: impl IntoIterator<Item = String>, word: &str) -> bool {
@@ -102,7 +109,7 @@ fn losses_are_reported_on_every_route() {
 fn text_styles_are_written_and_read_back() {
     for (latex, written) in [
         (r"\textbf{bold}", "\"𝐛𝐨𝐥𝐝\""),
-        (r"\textit{it 2}", "\"𝑖𝑡 2\""),
+        (r"\textit{it}", "\"𝑖𝑡\""),
         (r"\texttt{ab1}", "\"𝚊𝚋𝟷\""),
         (r"\textsf{a b}", "\"𝖺 𝖻\""),
     ] {
@@ -200,9 +207,13 @@ fn edge_losses_are_reported_and_near_misses_are_not() {
     // Fixed brackets around a tall operand are noted: UnicodeMath brackets grow.
     let fixed = unicode_math_messages(r"(\frac{a}{b})");
     assert!(names(fixed.clone(), "brackets grow"), "{fixed:?}");
-    // A blank bold text has nothing to lose.
-    let blank = unicode_math_messages(r"a\textbf{ }b");
-    assert!(blank.is_empty(), "{blank:?}");
+    // Plain text with a character outside the face stays as it is.
+    let mixed = from_latex(r"\text{𝐀!}").unwrap();
+    let (unicode, diagnostics) = mixed.to_unicode_math_with_diagnostics().unwrap();
+    assert_eq!(unicode, "\"𝐀!\"");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let back = from_unicode_math(&unicode).unwrap();
+    assert_eq!(back.to_latex().unwrap(), r"\text{𝐀!}");
     // A cell's own style is reported with the table, not as a style switch.
     let small = unicode_math_messages(r"\begin{smallmatrix}a\end{smallmatrix}");
     assert!(names(small.clone(), "no style for the cells"), "{small:?}");

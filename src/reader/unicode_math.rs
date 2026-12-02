@@ -83,17 +83,10 @@ fn unquoted_chars(source: &str) -> impl Iterator<Item = (usize, char)> + '_ {
     })
 }
 
-/// The style and plain characters of quoted text written in one style of
-/// math alphanumerics (`"𝐛𝐨𝐥𝐝"`, as the writer writes `\textbf{bold}`), or
-/// `None`. Every letter and digit that has a form of that style must be in
-/// it; others (punctuation, spaces, digits of an italic style) stand as they
-/// are. Only the faces of text (bold, italic, monospace, sans-serif) are
-/// styles of text: `"ℝ"` is the letter ℝ.
-fn styled_text(text: &str) -> Option<(TextStyle, String)> {
-    use crate::unicode::fonts::{styled_char, unstyled_char};
-    let styled = |c: char| unstyled_char(c).filter(|&(_, style)| style != TextStyle::Normal);
-    let style = text.chars().find_map(styled)?.1;
-    if !matches!(
+/// Whether `style` is a face of text (bold, italic, monospace, sans-serif),
+/// the styles quoted text takes from math alphanumerics.
+pub(crate) fn is_text_face(style: TextStyle) -> bool {
+    matches!(
         style,
         TextStyle::Bold
             | TextStyle::Italic
@@ -103,19 +96,41 @@ fn styled_text(text: &str) -> Option<(TextStyle, String)> {
             | TextStyle::SansSerifBold
             | TextStyle::SansSerifItalic
             | TextStyle::SansSerifBoldItalic
-    ) {
-        return None;
-    }
-    let mut plain = String::with_capacity(text.len());
+    )
+}
+
+/// The face quoted `text` is read in: the one text face (see
+/// [`is_text_face`]) every character but white space is a math alphanumeric
+/// of, if there is at least one such character. Any other character (`!`,
+/// a plain letter, a letter of another style) keeps the text as it is, so
+/// `"𝐀!"` is the text 𝐀!.
+pub(crate) fn text_face(text: &str) -> Option<TextStyle> {
+    use crate::unicode::fonts::unstyled_char;
+    let mut face = None;
     for c in text.chars() {
-        match styled(c) {
-            Some((base, found)) if found == style => plain.push(base),
-            Some(_) => return None,
-            // The writer would have written it in the style.
-            None if styled_char(c, style).is_some_and(|form| form != c) => return None,
-            None => plain.push(c),
+        if c.is_whitespace() {
+            continue;
+        }
+        let (_, style) = unstyled_char(c)?;
+        match face {
+            None if is_text_face(style) => face = Some(style),
+            Some(found) if found == style => {},
+            _ => return None,
         }
     }
+    face
+}
+
+/// The style and plain characters of quoted text written in one face of
+/// math alphanumerics (`"𝐛𝐨𝐥𝐝"`, as the writer writes `\textbf{bold}`;
+/// see [`text_face`]), or `None`: `"ℝ"` is the letter ℝ.
+fn styled_text(text: &str) -> Option<(TextStyle, String)> {
+    use crate::unicode::fonts::unstyled_char;
+    let style = text_face(text)?;
+    let plain = text
+        .chars()
+        .map(|c| unstyled_char(c).map_or(c, |(base, _)| base))
+        .collect();
     Some((style, plain))
 }
 

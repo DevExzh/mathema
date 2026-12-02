@@ -201,3 +201,18 @@ fn scripted_group_bases_read_back() {
     let read = from_unicode_math("m〖V_b〗^2").unwrap();
     assert!(!read.to_latex().unwrap().contains("mathinner"));
 }
+
+/// Raw inputs the round-trip fuzzer found: quoted text with a math
+/// alphanumeric beside other characters stays as it is.
+#[test]
+fn quoted_text_keeps_characters_outside_a_face() {
+    for input in [
+        "#𝐱\"",
+        "x_2^\u{2}𝟿",
+        "1.14\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}𝟿\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}`\u{1}\u{0}\u{0}\u{0}\u{1}\u{0}\u{0}\u{0}\u{0}\u{0}\u{0}\u{9}\u{0}\u{0}\u{0}",
+    ] {
+        if let Some((kind, what)) = support::check(input, Format::UnicodeMath) {
+            panic!("{kind} of {input:?}\n  {what}");
+        }
+    }
+}

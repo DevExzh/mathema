@@ -887,30 +887,40 @@ fn write_quoted_text(out: &mut dyn UnicodeSink, style: TextStyle, text: &str) {
 }
 
 /// The loss of writing text of `style` as [`write_quoted_text`] does. The
-/// reader takes the style of a text face (bold, italic, monospace,
-/// sans-serif) from any character of the text written in it, so only a text
-/// with none loses it; in the other styles each letter or digit without a
-/// form of the style loses it.
+/// reader reads quoted text in a text face only if every character but
+/// white space is a math alphanumeric of that face
+/// ([`text_face`](crate::reader::unicode_math::text_face)), so text in a
+/// face reads back only if each of those characters has a form of it, and
+/// plain text made of such forms reads back in the face. In the other
+/// styles each letter or digit without a form of the style loses it.
 fn text_style_loss(style: TextStyle, text: &str) -> Option<String> {
-    use crate::unicode::fonts::styled_char;
+    use crate::reader::unicode_math::{is_text_face, text_face};
+    use crate::unicode::fonts::{styled_char, unstyled_char};
     let has_form = |c: char| styled_char(c, style).is_some_and(|form| form != c);
-    let lost = match style {
-        TextStyle::Normal => false,
-        TextStyle::Bold
-        | TextStyle::Italic
-        | TextStyle::BoldItalic
-        | TextStyle::Monospace
-        | TextStyle::SansSerif
-        | TextStyle::SansSerifBold
-        | TextStyle::SansSerifItalic
-        | TextStyle::SansSerifBoldItalic => {
-            !text.chars().any(has_form) && text.chars().any(|c| !c.is_whitespace())
-        },
-        _ => text.chars().any(|c| c.is_alphanumeric() && !has_form(c)),
+    if style == TextStyle::Normal {
+        return text_face(text).map(|face| {
+            format!(
+                "UnicodeMath reads quoted math alphanumerics of one face back as {} text; the characters of this text were read back as letters of that face",
+                text_style_name(face)
+            )
+        });
+    }
+    let lost = if is_text_face(style) {
+        // Each character the reader would see: white space, or the form of
+        // a character that reads back to that character in this style.
+        let reads_back = |c: char| {
+            c.is_whitespace()
+                || styled_char(c, style)
+                    .is_some_and(|form| form != c && unstyled_char(form) == Some((c, style)))
+        };
+        !text.is_empty()
+            && !(text.chars().all(reads_back) && text.chars().any(|c| !c.is_whitespace()))
+    } else {
+        text.chars().any(|c| c.is_alphanumeric() && !has_form(c))
     };
     lost.then(|| {
         format!(
-            "UnicodeMath has no {} form of some characters of the text; they were written upright",
+            "UnicodeMath has no {} form of some characters of the text; they were written upright and the text is read back without the face",
             text_style_name(style)
         )
     })
