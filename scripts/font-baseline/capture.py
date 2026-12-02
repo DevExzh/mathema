@@ -11,7 +11,8 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-BASE = "4838687f6bd44c307b215da332a27ebc64dc706b"
+BASE = "126948b4242fdfd4c99a83107f9220c88fbf183a"
+ORIGINAL = "4838687f6bd44c307b215da332a27ebc64dc706b"
 FROZEN = ROOT / "tests/fixtures/font-baseline"
 
 
@@ -90,9 +91,12 @@ def main():
     if args.print_manifest:
         print(manifest(directory), end="")
         return
-    capture(directory, args.rev, args.render_only)
-    if args.rev == BASE and (FROZEN / "SHA256SUMS").exists():
-        expected = (FROZEN / "SHA256SUMS").read_text().splitlines()
+    rev = subprocess.check_output(["git", "-C", ROOT, "rev-parse", "--verify",
+                                   f"{args.rev}^{{commit}}"], text=True).strip()
+    capture(directory, rev, args.render_only)
+    pinned = {BASE: "SHA256SUMS", ORIGINAL: "4838687.sha256"}.get(rev)
+    if pinned:
+        expected = (FROZEN / pinned).read_text().splitlines()
         if args.render_only:
             expected = [line for line in expected if re.search(r"  (images|svg|traces)/", line)]
         got = manifest(directory).splitlines()

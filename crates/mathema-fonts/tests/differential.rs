@@ -420,8 +420,12 @@ fn lookups(maps: &[Map], aliases: &Aliases, coverage: &[u8]) {
         let map = &maps[if i < 13 { i } else { 0 }];
         let mut out = String::new();
         let mut codes = covered.clone();
-        if i != 0 {
-            codes.extend(map.keys());
+        if (1..FACES.len()).contains(&i) {
+            // Text faces supplement the math coverage only with a real glyph.
+            codes.extend(
+                map.iter()
+                    .filter_map(|(&cp, &gid)| (gid != 0).then_some(cp)),
+            );
         }
         for cp in codes {
             writeln!(out, "covered {cp}").unwrap();

@@ -1,18 +1,30 @@
-# Renderer reference at 4838687
+# Font and renderer references
 
-`SHA256SUMS` fixes each file in a complete capture. The 13 upstream inputs are pinned individually in `inputs.sha256` and `NOTICE-FONTS.txt`. The capture runs in a temporary export of the specified Git revision. The public goldens in `scripts/font-baseline/render.rs` compile as an external integration test against that revision's public APIs. The corpus and options in `cases.rs` are shared with the internal trace adapter.
+`SHA256SUMS` pins the complete capture at `126948b4`. The font compiler tests check its font records, and both browser modules check its public SVG hashes. `4838687.sha256` preserves the original 448-file capture at `4838687`. The 13 upstream inputs are pinned individually in `inputs.sha256` and `NOTICE-FONTS.txt`.
+
+The capture runs in a temporary export of the specified Git revision. The public judge in `scripts/font-baseline/render.rs` compiles as an external integration test against that revision’s public API. The corpus and options in `cases.rs` are shared with the internal trace adapter.
 
 The adapter emits heap and arena traces for each formula, plus `thresholds.txt` and `font-layout.txt`. Each captured revision selects its adapter with `scripts/font-baseline/traces/VERSION`. Revisions before the split use `v1.rs`. When renderer internals change, add an adapter for the new representation and update the version in the same commit. The capture joins the internal trace to each formula's public geometry, diagnostics and byte-limit records in their frozen order.
 
-From the repository root, using a scratch directory for the outputs:
+Use Python 3.12 or newer, Pillow and NumPy. Run the native CI comparison from the repository root with a scratch directory for the outputs.
 
 ```sh
-python3 scripts/font-baseline/capture.py "$scratch/old"
+python3 scripts/font-baseline/capture.py "$scratch/reference" --render-only
 python3 scripts/font-baseline/capture.py "$scratch/candidate" --rev HEAD --render-only
-python3 scripts/font-baseline/compare.py "$scratch/old" "$scratch/candidate" --render-only
+python3 scripts/font-baseline/compare.py "$scratch/reference" "$scratch/candidate" --render-only
 ```
 
-Use Python 3.12 or newer, Pillow and NumPy. The first command checks the committed hashes. A full second capture can also be compared without `--render-only`. The tool reports the first changed text record or pixel. Each face dump enumerates every Unicode scalar, records mapped GIDs and raster overrides, and includes each original GID's advance, optional control bounds, y-up command stream and complete y-down SVG path. The Math records keep presence, order, both script targets, variants in both directions and vertical assembly parts. The lookup files cover all 16 logical font IDs.
+The first command checks the active renderer hashes. To regenerate the full manifest, including font records and the dependency tree, use a fresh output directory.
+
+```sh
+python3 scripts/font-baseline/capture.py "$scratch/full" --rev HEAD
+python3 scripts/font-baseline/capture.py "$scratch/full" --print-manifest > "$scratch/SHA256SUMS"
+diff -u tests/fixtures/font-baseline/SHA256SUMS "$scratch/SHA256SUMS"
+```
+
+For an intentional baseline change, review the differences, update the manifest and its companion text fixtures, and pin the measured implementation commit as `BASE` in `capture.py`. To verify all original hashes, run `python3 scripts/font-baseline/capture.py "$scratch/original" --rev 4838687`.
+
+Each face dump enumerates every Unicode scalar, records mapped GIDs and raster overrides, and includes each original GID's advance, optional control bounds, y-up command stream and complete y-down SVG path. The Math records keep presence, order, both script targets, variants in both directions and vertical assembly parts. The lookup files cover all 16 logical font IDs.
 
 The renderer snapshots contain heap and arena traces with hexadecimal float bits, public geometry, diagnostics and byte-limit failures. They record variant and assembly choices at each threshold and the two adjacent floats. Complete SVGs exercise standalone and client text, both layout representations, prepared output, metadata and prefixes. The 26 parity formulas are supplemented by style, color, missing-character and fixed-geometry cases. Both PNG scales and backgrounds are decoded in comparisons. JPEG fixtures use the renderer's default quality.
 
