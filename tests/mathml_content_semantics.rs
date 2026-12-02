@@ -607,7 +607,7 @@ fn content_qualified_nary_operators_become_big_operators() {
          </apply></condition><ci>x</ci></apply>",
     );
     let output = max.to_latex().unwrap();
-    assert!(output.contains("\\max_{x\\in S}"), "{output}");
+    assert!(output.contains("\\max_{x,{x\\in S}}"), "{output}");
     assert!(max.diagnostics().is_empty(), "{:?}", messages(&max));
 }
 
@@ -855,4 +855,225 @@ fn content_qualifier_details_survive() {
             .iter()
             .any(|message| message.contains("malformed MathML element name"))
     );
+}
+
+/// Read the visible text of one output slot (including nested scripts).
+fn xml_text(xml: &str, element: &str) -> String {
+    let doc = roxmltree::Document::parse(xml).unwrap();
+    doc.descendants()
+        .find(|n| n.is_element() && n.tag_name().name() == element)
+        .unwrap_or_else(|| panic!("missing {element} in {xml}"))
+        .descendants()
+        .filter(|n| n.is_text())
+        .filter_map(|n| n.text())
+        .collect()
+}
+
+#[test]
+fn interval_valued_bodies_keep_their_position() {
+    let var = "<bvar><ci>x</ci></bvar>";
+    let interval = "<interval><cn>0</cn><ci>x</ci></interval>";
+    for body in [
+        format!("<lambda>{var}{interval}</lambda>"),
+        format!("<bind><csymbol cd=\"fns1\">lambda</csymbol>{var}{interval}</bind>"),
+    ] {
+        let parsed = lenient(&body);
+        assert_eq!(xml_text(&parsed.to_mathml().unwrap(), "math"), "λx.[0,x]");
+    }
+    let union = lenient(&format!(
+        "<apply><union/>{var}<domainofapplication><ci>S</ci></domainofapplication>{interval}</apply>"
+    ));
+    let omml = union.to_omml().unwrap();
+    assert_eq!(xml_text(&omml, "sub"), "x∈S");
+    assert_eq!(xml_text(&omml, "e"), "0,x");
+    assert!(omml.contains(r#"<m:begChr m:val="[""#), "{omml}");
+
+    let set = lenient(&format!(
+        "<set>{var}<condition><ci>P</ci></condition>{interval}</set>"
+    ));
+    assert!(xml_text(&set.to_mathml().unwrap(), "math").starts_with("{[0,x]∣"));
+}
+
+#[test]
+fn binder_domains_restrict_the_variable() {
+    let body = "<apply><eq/><ci>x</ci><cn>0</cn></apply>";
+    for (open, close, symbol, separator) in [
+        ("<apply><forall/>", "</apply>", "∀", ":"),
+        ("<apply><exists/>", "</apply>", "∃", ":"),
+        ("<lambda>", "</lambda>", "λ", "."),
+    ] {
+        for (range, expected) in [
+            ("<interval><cn>0</cn><cn>1</cn></interval>", "x∈[0,1]"),
+            (
+                "<lowlimit><cn>0</cn></lowlimit><uplimit><cn>1</cn></uplimit>",
+                "0≤x≤1",
+            ),
+            ("<lowlimit><cn>0</cn></lowlimit>", "0≤x"),
+            ("<uplimit><cn>1</cn></uplimit>", "x≤1"),
+        ] {
+            let parsed = lenient(&format!(
+                "{open}<bvar><ci>x</ci></bvar>{range}{body}{close}"
+            ));
+            assert_eq!(
+                xml_text(&parsed.to_mathml().unwrap(), "math"),
+                format!("{symbol}{expected}{separator}x=0")
+            );
+        }
+    }
+}
+
+#[test]
+fn condition_preserves_binding_scope() {
+    let condition = "<condition><apply><eq/><ci>i</ci><ci>j</ci></apply></condition>";
+    for (extra, expected) in [("", "i,i=j"), ("<bvar><ci>j</ci></bvar>", "i,j,i=j")] {
+        let sum = lenient(&format!(
+            "<apply><sum/><bvar><ci>i</ci></bvar>{extra}{condition}<cn>1</cn></apply>"
+        ));
+        let omml = sum.to_omml().unwrap();
+        assert_eq!(xml_text(&omml, "sub"), expected);
+        assert_eq!(xml_text(&omml, "e"), "1");
+    }
+    for tag in ["set", "list"] {
+        let set = lenient(&format!("<{tag}><bvar><ci>i</ci></bvar><cn>1</cn></{tag}>"));
+        assert!(xml_text(&set.to_mathml().unwrap(), "math").contains("1∣i"));
+    }
+}
+
+#[test]
+fn wrapped_unknown_operators_keep_their_name() {
+    for wrapper in ["semantics", "fn"] {
+        let parsed = lenient(&format!(
+            "<apply><{wrapper}><unknownfun/></{wrapper}><ci>x</ci></apply>"
+        ));
+        let omml = parsed.to_omml().unwrap();
+        assert_eq!(xml_text(&omml, "fName"), "unknownfun");
+        assert_eq!(xml_text(&omml, "e"), "x");
+        assert!(messages(&parsed).iter().any(|m| m.contains("<unknownfun>")));
+    }
+}
+
+#[test]
+fn strict_minus_preserves_identity_and_arity() {
+    let unary = r#"<csymbol cd="arith1">unary_minus</csymbol>"#;
+    let binary = r#"<csymbol cd="arith1">minus</csymbol>"#;
+    let arg = "<ci>x</ci>";
+    assert_ne!(latex(unary), latex(binary));
+    assert_ne!(
+        latex(&format!("<apply><ci>f</ci>{unary}</apply>")),
+        latex(&format!("<apply><ci>f</ci>{binary}</apply>"))
+    );
+    let neg = lenient(&format!("<apply>{unary}{arg}</apply>"));
+    assert_eq!(xml_text(&neg.to_mathml().unwrap(), "math"), "−x");
+    assert!(neg.diagnostics().is_empty());
+    for (head, args, name, count) in [
+        (unary, "<ci>x</ci><ci>y</ci>", "unary_minus", 1),
+        (binary, arg, "minus", 2),
+    ] {
+        let parsed = lenient(&format!("<apply>{head}{args}</apply>"));
+        assert_eq!(xml_text(&parsed.to_omml().unwrap(), "fName"), name);
+        assert!(
+            messages(&parsed)
+                .iter()
+                .any(|m| m.contains(name) && m.contains(&format!("expects {count}")))
+        );
+    }
+}
+
+#[test]
+fn partialdiff_keeps_total_and_local_degrees() {
+    let parsed = lenient(
+        "<apply><partialdiff/><bvar><ci>x</ci><degree><ci>m</ci></degree></bvar>\
+        <degree><ci>k</ci></degree><ci>f</ci></apply>",
+    );
+    let omml = parsed.to_omml().unwrap();
+    assert_eq!(xml_text(&omml, "num"), "∂k");
+    assert_eq!(xml_text(&omml, "den"), "∂xm");
+}
+
+#[test]
+fn partialdiff_requires_a_content_list_for_indices() {
+    let parsed =
+        lenient("<apply><partialdiff/><interval><cn>1</cn><cn>2</cn></interval><ci>f</ci></apply>");
+    assert!(
+        messages(&parsed)
+            .iter()
+            .any(|m| m.contains("function index list"))
+    );
+    let extra = lenient(
+        "<apply><partialdiff/><degree><ci>k</ci></degree><list><cn>1</cn></list><ci>f</ci></apply>",
+    );
+    assert!(
+        messages(&extra)
+            .iter()
+            .any(|m| m.contains("degree") && m.contains("partialdiff"))
+    );
+}
+
+#[test]
+fn indexed_compound_body_is_fenced() {
+    let parsed = lenient(
+        "<apply><plus/><bvar><ci>i</ci></bvar><apply><plus/><ci>i</ci><cn>1</cn></apply></apply>",
+    );
+    let tex = parsed.to_latex().unwrap();
+    assert!(tex.contains(r"\left(") && tex.contains(r"\right)"), "{tex}");
+    assert_eq!(xml_text(&parsed.to_mathml().unwrap(), "math"), "∑i(i+1)");
+    assert!(parsed.to_omml().unwrap().contains("<m:e><m:d>"));
+}
+
+#[test]
+fn applied_composition_has_visible_fences() {
+    let parsed = lenient("<apply><apply><compose/><ci>f</ci><ci>g</ci></apply><ci>x</ci></apply>");
+    assert_eq!(xml_text(&parsed.to_mathml().unwrap(), "math"), "(f∘g)⁡(x)");
+    let omml = parsed.to_omml().unwrap();
+    assert!(
+        omml.contains("<m:fName><m:d>") && omml.contains("</m:fName><m:e><m:d>"),
+        "{omml}"
+    );
+}
+
+#[test]
+fn strict_bind_and_lambda_have_the_same_depth_limit() {
+    // Use the same stack size as the CLI while exercising the configured parser limit.
+    std::thread::Builder::new()
+        .stack_size(8 << 20)
+        .spawn(|| {
+            for count in [64, 127, 128] {
+                for (tag, head) in [
+                    ("lambda", ""),
+                    ("bind", r#"<csymbol cd="fns1">lambda</csymbol>"#),
+                ] {
+                    let open = format!("<{tag}>{head}<bvar><ci>x</ci></bvar>").repeat(count);
+                    let close = format!("</{tag}>").repeat(count);
+                    let source = format!("<math>{open}<ci>x</ci>{close}</math>");
+                    let parsed = from_mathml_with(&source, &Config::default());
+                    if count == 128 {
+                        assert!(parsed.unwrap_err().to_string().contains("depth"));
+                    } else {
+                        let latex = parsed.unwrap().to_latex().unwrap();
+                        assert_eq!(latex.matches(r"\lambda").count(), count, "{tag}");
+                    }
+                }
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn repeated_domains_form_an_intersection() {
+    let parsed = lenient(
+        "<apply><sum/><bvar><ci>i</ci></bvar><domainofapplication><ci>A</ci></domainofapplication>\
+        <domainofapplication><ci>B</ci></domainofapplication><ci>i</ci></apply>",
+    );
+    assert_eq!(xml_text(&parsed.to_omml().unwrap(), "sub"), "i∈A∩B");
+    assert!(parsed.diagnostics().is_empty());
+}
+
+#[test]
+fn identifier_text_and_markup_keep_source_order() {
+    for token in ["ci", "csymbol"] {
+        let parsed = lenient(&format!("<{token}>A<mi>B</mi>C</{token}>"));
+        assert_eq!(xml_text(&parsed.to_mathml().unwrap(), "math"), "ABC");
+    }
 }

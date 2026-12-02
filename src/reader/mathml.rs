@@ -1,5 +1,5 @@
 use quick_xml::Reader;
-use quick_xml::events::{BytesText, Event};
+use quick_xml::events::Event;
 use smallvec::SmallVec;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -773,6 +773,8 @@ impl<'a> MathmlCompactParser<'a> {
                     {
                         body_in_text_style = true;
                         self.parse_mstyle(&e, true)?
+                    } else if parent_tag == "semantics" {
+                        self.content_child(name, &e, false)?
                     } else {
                         self.parse_element_by_name(name, &e)?
                     };
@@ -795,7 +797,11 @@ impl<'a> MathmlCompactParser<'a> {
                             self.enter_accent_child_style(parent_tag, nodes.len())
                         },
                     };
-                    let id = self.parse_empty_element(name, &e)?;
+                    let id = if parent_tag == "semantics" {
+                        self.content_child(name, &e, true)?
+                    } else {
+                        self.parse_empty_element(name, &e)?
+                    };
                     self.restore_style(previous);
                     nodes.push(id);
                 },
@@ -4010,20 +4016,6 @@ fn table_length_error() -> Error {
     Error::LimitExceeded {
         kind: crate::error::LimitKind::ListLength,
         limit: AstArena::MAX_CHILDREN,
-    }
-}
-
-/// Decode XML text and MathML named entities while retaining unknown entities.
-/// Content MathML token readers use this helper when a text node contains an
-/// escaped built-in or named entity. General references are handled as their
-/// own streaming events by the presentation reader.
-fn unescape_text(e: &BytesText<'_>) -> String {
-    let raw = e.as_ref();
-    match quick_xml::escape::unescape_with(raw, |name| {
-        crate::unicode::MATHML_ENTITIES.get(name).copied()
-    }) {
-        Ok(cow) => cow.into_owned(),
-        Err(_) => resolve_entities_lossy(raw).into_owned(),
     }
 }
 
