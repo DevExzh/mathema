@@ -399,13 +399,10 @@ fn run_convert_batch(
     config: &mathema::Config,
     options: ConvertOptions,
 ) -> Result<(), CliError> {
-    // If output is given, it must be a directory
-    if let Some(ref out_dir) = output
-        && !out_dir.is_dir()
-    {
-        std::fs::create_dir_all(out_dir)
-            .map_err(|e| CliError::Io(format!("creating {}: {e}", out_dir.display())))?;
-    }
+    // If output is given, it must be a directory. Every target is checked
+    // before the directory is created or any file is written.
+    let targets = batch_output_paths(&inputs, output.as_deref(), format_extension(options.to))?;
+    create_output_dir(output.as_deref())?;
 
     let total = inputs.len() as u64;
     let pb = ProgressBar::new(total);
@@ -419,7 +416,7 @@ fn run_convert_batch(
     let mut failures: Vec<(String, CliError)> = Vec::new();
     let mut success_count: u64 = 0;
 
-    for input in &inputs {
+    for (input, out_path) in inputs.iter().zip(&targets) {
         let path = match input {
             Input::File(p) => p,
             _ => unreachable!("batch mode only has File inputs"),
@@ -457,17 +454,7 @@ fn run_convert_batch(
         match conversion {
             Ok((result, diagnostics)) => {
                 print_diagnostics(&source_name, &diagnostics, options.include_info);
-                let out_path = match &output {
-                    Some(dir) => {
-                        let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-                        dir.join(format!("{stem}.{}", format_extension(options.to)))
-                    },
-                    None => {
-                        // Write next to input file with new extension
-                        path.with_extension(format_extension(options.to))
-                    },
-                };
-                if let Err(e) = std::fs::write(&out_path, &result) {
+                if let Err(e) = std::fs::write(out_path, &result) {
                     failures.push((
                         source_name,
                         CliError::Io(format!("{}: {e}", out_path.display())),
@@ -986,12 +973,9 @@ fn run_render_batch(
     svg_mode: SvgMode,
     input_options: InputOptions,
 ) -> Result<(), CliError> {
-    if let Some(ref out_dir) = output
-        && !out_dir.is_dir()
-    {
-        std::fs::create_dir_all(out_dir)
-            .map_err(|e| CliError::Io(format!("creating {}: {e}", out_dir.display())))?;
-    }
+    let ext = format_extension(render_format);
+    let targets = batch_output_paths(&inputs, output.as_deref(), ext)?;
+    create_output_dir(output.as_deref())?;
 
     let total = inputs.len() as u64;
     let pb = ProgressBar::new(total);
@@ -1002,11 +986,10 @@ fn run_render_batch(
             .progress_chars("#>-"),
     );
 
-    let ext = format_extension(render_format);
     let mut failures: Vec<(String, CliError)> = Vec::new();
     let mut success_count: u64 = 0;
 
-    for input in &inputs {
+    for (input, out_path) in inputs.iter().zip(&targets) {
         let path = match input {
             Input::File(p) => p,
             _ => unreachable!("batch mode only has File inputs"),
@@ -1042,14 +1025,6 @@ fn run_render_batch(
                 pb.inc(1);
                 continue;
             },
-        };
-
-        let out_path = match &output {
-            Some(dir) => {
-                let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-                dir.join(format!("{stem}.{ext}"))
-            },
-            None => path.with_extension(ext),
         };
 
         let rendered = match render_format {
@@ -1120,7 +1095,7 @@ fn run_render_batch(
         };
 
         let write_result = rendered.and_then(|bytes| {
-            std::fs::write(&out_path, bytes)
+            std::fs::write(out_path, bytes)
                 .map_err(|e| CliError::Io(format!("{}: {e}", out_path.display())))
         });
         match write_result {
@@ -1339,6 +1314,103 @@ fn validate_mathml_profile(
 fn validate_svg_mode(mode: SvgMode, target: Format) -> Result<(), CliError> {
     if mode == SvgMode::Text && target != Format::Svg {
         return Err(CliError::Unsupported("--svg-mode requires --to svg".into()));
+    }
+    Ok(())
+}
+
+/// Plan the output file of every batch input before anything is written.
+///
+/// With `-o <dir>` each output is `<dir>/<stem>.<ext>`; without it the output
+/// sits next to its input with the new extension. A plan in which an output
+/// is one of the inputs (`a.tex` converted to LaTeX in place, or `a.tex` and
+/// `a.mml` converted to MathML) or two inputs share an output (`a/x.tex` and
+/// `b/x.tex` with `-o out`) is refused as a whole.
+fn batch_output_paths(
+    inputs: &[Input],
+    output: Option<&Path>,
+    ext: &str,
+) -> Result<Vec<PathBuf>, CliError> {
+    let sources: Vec<&Path> = inputs
+        .iter()
+        .map(|input| match input {
+            Input::File(path) => path.as_path(),
+            _ => unreachable!("batch mode only has File inputs"),
+        })
+        .collect();
+    let targets: Vec<PathBuf> = sources
+        .iter()
+        .map(|source| match output {
+            Some(dir) => dir.join(output_file_name(Some(source), ext)),
+            None => source.with_extension(ext),
+        })
+        .collect();
+
+    let source_keys: std::collections::HashMap<PathBuf, &Path> = sources
+        .iter()
+        .map(|source| (path_key(source), *source))
+        .collect();
+    let mut written: std::collections::HashMap<PathBuf, &Path> =
+        std::collections::HashMap::with_capacity(targets.len());
+    for (source, target) in sources.iter().zip(&targets) {
+        let key = path_key(target);
+        if let Some(input) = source_keys.get(&key) {
+            return Err(CliError::OutputConflict(if path_key(source) == key {
+                format!("refusing to overwrite the input {}", source.display())
+            } else {
+                format!(
+                    "the output of {} would overwrite the input {}",
+                    source.display(),
+                    input.display()
+                )
+            }));
+        }
+        if let Some(first) = written.insert(key, source) {
+            return Err(CliError::OutputConflict(format!(
+                "{} and {} would both be written to {}",
+                first.display(),
+                source.display(),
+                target.display()
+            )));
+        }
+    }
+    Ok(targets)
+}
+
+/// The file name an input's output gets inside an output directory.
+fn output_file_name(source: Option<&Path>, ext: &str) -> String {
+    let stem = source
+        .and_then(Path::file_stem)
+        .map_or_else(|| "formula".into(), |stem| stem.to_string_lossy());
+    format!("{stem}.{ext}")
+}
+
+/// A comparable form of a path that may not exist yet: the canonical path when
+/// it exists, else its canonical parent joined with its file name, else the
+/// absolute path.
+fn path_key(path: &Path) -> PathBuf {
+    if let Ok(canonical) = path.canonicalize() {
+        return canonical;
+    }
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+        let parent = if parent.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            parent
+        };
+        if let Ok(parent) = parent.canonicalize() {
+            return parent.join(name);
+        }
+    }
+    std::path::absolute(path).unwrap_or_else(|_| path.to_owned())
+}
+
+/// Create the batch output directory if one was given and it does not exist.
+fn create_output_dir(output: Option<&Path>) -> Result<(), CliError> {
+    if let Some(dir) = output
+        && !dir.is_dir()
+    {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| CliError::Io(format!("creating {}: {e}", dir.display())))?;
     }
     Ok(())
 }

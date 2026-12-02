@@ -1055,3 +1055,94 @@ fn render_flags_limit_pixel_allocation_and_encoded_output() {
         .assert()
         .success();
 }
+
+#[test]
+fn batch_conversion_refuses_to_overwrite_its_inputs() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = dir.path().join("a.tex");
+    let b = dir.path().join("b.tex");
+    std::fs::write(&a, "x^2").unwrap();
+    std::fs::write(&b, "y").unwrap();
+    mathema()
+        .current_dir(dir.path())
+        .args(["convert", "-f", "latex", "-t", "latex", "a.tex", "b.tex"])
+        .assert()
+        .failure()
+        .code(73)
+        .stderr(predicate::str::contains("refusing to overwrite the input"))
+        .stderr(predicate::str::contains("nothing was written"));
+    assert_eq!(std::fs::read_to_string(&a).unwrap(), "x^2");
+    assert_eq!(std::fs::read_to_string(&b).unwrap(), "y");
+}
+
+#[test]
+fn batch_conversion_refuses_an_output_that_is_another_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let tex = dir.path().join("a.tex");
+    let mml = dir.path().join("a.mml");
+    let original = "<math><mi>y</mi></math>";
+    std::fs::write(&tex, "x").unwrap();
+    std::fs::write(&mml, original).unwrap();
+    mathema()
+        .current_dir(dir.path())
+        .args(["convert", "-t", "mathml", "a.tex", "a.mml"])
+        .assert()
+        .failure()
+        .code(73)
+        .stderr(predicate::str::contains("would overwrite the input"));
+    assert_eq!(std::fs::read_to_string(&mml).unwrap(), original);
+}
+
+#[test]
+fn batch_conversion_detects_stem_collisions_before_writing() {
+    let dir = tempfile::tempdir().unwrap();
+    for sub in ["a", "b"] {
+        std::fs::create_dir(dir.path().join(sub)).unwrap();
+        std::fs::write(dir.path().join(sub).join("x.tex"), "x").unwrap();
+    }
+    let out = dir.path().join("out");
+    // Relative paths keep the message short enough not to be wrapped.
+    mathema()
+        .current_dir(dir.path())
+        .args([
+            "convert", "-f", "latex", "-t", "mathml", "-o", "out", "a/x.tex", "b/x.tex",
+        ])
+        .assert()
+        .failure()
+        .code(73)
+        .stderr(predicate::str::contains("would both be written to"));
+    assert!(!out.exists(), "no output directory or file may be created");
+}
+
+#[test]
+fn batch_conversion_detects_a_repeated_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = dir.path().join("a.tex");
+    std::fs::write(&a, "x").unwrap();
+    mathema()
+        .current_dir(dir.path())
+        .args(["convert", "-f", "latex", "-t", "mathml", "a.tex", "./a.tex"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("would both be written to"));
+    assert!(!dir.path().join("a.mml").exists());
+}
+
+#[cfg(feature = "render")]
+#[test]
+fn batch_render_detects_stem_collisions_before_writing() {
+    let dir = tempfile::tempdir().unwrap();
+    for sub in ["a", "b"] {
+        std::fs::create_dir(dir.path().join(sub)).unwrap();
+        std::fs::write(dir.path().join(sub).join("x.tex"), "x").unwrap();
+    }
+    let out = dir.path().join("out");
+    mathema()
+        .current_dir(dir.path())
+        .args(["render", "-f", "latex", "-o", "out", "a/x.tex", "b/x.tex"])
+        .assert()
+        .failure()
+        .code(73)
+        .stderr(predicate::str::contains("would both be written to"));
+    assert!(!out.exists());
+}

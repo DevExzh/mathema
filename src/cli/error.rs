@@ -9,6 +9,7 @@ pub mod exit {
     pub const DATAERR: i32 = 65; // EX_DATAERR
     pub const NOINPUT: i32 = 66; // EX_NOINPUT
     pub const SOFTWARE: i32 = 70; // EX_SOFTWARE
+    pub const CANTCREAT: i32 = 73; // EX_CANTCREAT
     pub const IOERR: i32 = 74; // EX_IOERR
 }
 
@@ -40,6 +41,15 @@ pub enum CliError {
     #[error("I/O error: {0}")]
     #[diagnostic(code(mathema::io))]
     Io(String),
+
+    /// An output path that would overwrite an input or another output.
+    /// Reported before anything is written.
+    #[error("{0}; nothing was written")]
+    #[diagnostic(
+        code(mathema::output),
+        help("choose another output directory with -o <dir>, or rename the inputs")
+    )]
+    OutputConflict(String),
 
     #[error("{0}")]
     #[diagnostic(code(mathema::render))]
@@ -75,6 +85,7 @@ impl CliError {
             CliError::DetectionFailed { .. } | CliError::Unsupported(_) => exit::USAGE,
             CliError::FileNotFound(_) => exit::NOINPUT,
             CliError::Io(_) => exit::IOERR,
+            CliError::OutputConflict(_) => exit::CANTCREAT,
             CliError::Render(_) => exit::SOFTWARE,
         }
     }
@@ -153,6 +164,14 @@ mod tests {
     #[test]
     fn exit_code_io() {
         assert_eq!(CliError::Io("x".into()).exit_code(), exit::IOERR);
+    }
+
+    #[test]
+    fn exit_code_output_conflict() {
+        assert_eq!(
+            CliError::OutputConflict("x".into()).exit_code(),
+            exit::CANTCREAT
+        );
     }
 
     #[test]
