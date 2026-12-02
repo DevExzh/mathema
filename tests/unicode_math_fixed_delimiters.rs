@@ -129,3 +129,28 @@ fn bracket_letters_are_literals() {
     assert_eq!(written, r"\(x");
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
 }
+
+/// A script on nothing before two numbers that normalization keeps apart
+/// leads the first on every route (fuzz: `∫|!max ^x½½`).
+#[test]
+fn script_on_nothing_leads_an_unjoined_number() {
+    for unicode in ["〖〗^x½½", "∫|!max ^x½½"] {
+        let builder = from_unicode_math(unicode).unwrap().to_mathml().unwrap();
+        let converted = mathema::convert(unicode, Format::UnicodeMath, Format::MathML).unwrap();
+        assert_eq!(builder, converted, "{unicode}");
+        assert!(builder.contains("<mmultiscripts><mn>½</mn>"), "{builder}");
+    }
+    // Digits are joined first, so the builder leaves the script on nothing
+    // and its MathML reads back with the script leading the whole number.
+    let digits = from_unicode_math("〖〗^x 1 2")
+        .unwrap()
+        .to_mathml()
+        .unwrap();
+    let reread = mathema::convert(&digits, Format::MathML, Format::MathML).unwrap();
+    let converted = mathema::convert("〖〗^x 1 2", Format::UnicodeMath, Format::MathML).unwrap();
+    assert_eq!(
+        reread,
+        mathema::convert(&converted, Format::MathML, Format::MathML).unwrap()
+    );
+    assert!(reread.contains("<mn>12</mn><mprescripts/>"), "{reread}");
+}

@@ -1403,9 +1403,17 @@ fn joins_next(arena: &AstArena, node: NodeId, after: Option<NodeId>) -> bool {
     let Some(after) = after else {
         return false;
     };
+    // As `merge_runs` joins them: alike attributes, and numbers of ASCII
+    // digits with one decimal point at most (`½½` stays two numbers).
+    let alike = arena.attrs(node) == arena.attrs(after);
     match (*arena.node(node), *arena.node(after)) {
-        (CompactNode::Text(style, _), CompactNode::Text(other, _)) => style == other,
-        (CompactNode::Number(_), CompactNode::Number(_)) => true,
+        (CompactNode::Text(style, _), CompactNode::Text(other, _)) => alike && style == other,
+        (CompactNode::Number(first), CompactNode::Number(second)) => {
+            alike
+                && number_decimal_points(arena.str_val(first))
+                    .zip(number_decimal_points(arena.str_val(second)))
+                    .is_some_and(|(first, second)| first + second <= 1)
+        },
         (CompactNode::Text(..) | CompactNode::Number(_), CompactNode::Space(width)) => {
             width == Rational::zero()
         },
