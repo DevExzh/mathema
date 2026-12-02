@@ -45,7 +45,7 @@ const fn section(index: usize) -> usize {
 pub(crate) struct GlyphId(pub u16);
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Bounds {
+pub(crate) struct Bounds {
     pub x_min: i16,
     pub y_min: i16,
     pub x_max: i16,
@@ -202,22 +202,6 @@ pub(super) const fn math_word(index: usize) -> u16 {
     word(section(7) + 2 * index)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cmap_preserves_mapped_zero_and_empty_outlines() {
-        let roman = face(FontId::RomanRegular);
-        assert_eq!(roman.glyph_index('\u{ffff}'), Some(GlyphId(0)));
-        assert_eq!(roman.glyph_index('漢'), None);
-        let space = roman.row(roman.glyph_index(' ').unwrap()).unwrap();
-        assert!(space.advance > 0);
-        assert_eq!(space.path, 0);
-        assert!(roman.row(GlyphId(roman.number_of_glyphs())).is_none());
-    }
-}
-
 pub(super) struct Construction(usize);
 
 impl Construction {
@@ -270,4 +254,20 @@ pub(super) struct Part {
     pub end: u16,
     pub advance: u16,
     pub extender: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cmap_preserves_mapped_zero_and_empty_outlines() {
+        let roman = face(FontId::RomanRegular);
+        assert_eq!(roman.glyph_index('\u{ffff}'), Some(GlyphId(0)));
+        assert_eq!(roman.glyph_index('漢'), None);
+        let space = roman.row(roman.glyph_index(' ').unwrap()).unwrap();
+        assert!(space.advance > 0);
+        assert_eq!(space.path, 0);
+        assert!(roman.row(GlyphId(roman.number_of_glyphs())).is_none());
+    }
 }

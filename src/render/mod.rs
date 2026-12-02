@@ -42,7 +42,7 @@ pub(crate) mod subset;
 pub(crate) mod svg_writer;
 
 /// Embedded Latin Modern Math font data, shared between font-embed and raster features.
-#[cfg(any(not(mathema_font_tables), feature = "raster"))]
+#[cfg(not(mathema_font_tables))]
 pub(crate) static FONT_DATA: &[u8] = include_bytes!("fonts/LatinModernMath-Regular.otf");
 
 use std::cell::RefCell;

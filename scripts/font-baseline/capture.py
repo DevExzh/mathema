@@ -34,7 +34,8 @@ def checkout_revision(checkout, rev, generated):
         manifest = checkout / "Cargo.toml"
         text = manifest.read_text()
         text = text.replace('[dependencies]\n', '[dependencies]\nmathema-fonts = { path = "crates/mathema-fonts", optional = true }\n', 1)
-        text = text.replace('render = ["dep:ttf-parser"', 'render = ["dep:mathema-fonts", "dep:ttf-parser"')
+        text = text.replace('"dep:ttf-parser"', '"dep:mathema-fonts"').replace('"dep:fontdue", ', '')
+        text = re.sub(r'^(?:ttf-parser|fontdue) = .*\n', '', text, flags=re.MULTILINE)
         manifest.write_text(text)
         (checkout / "build.rs").write_text('fn main() { println!("cargo::rustc-cfg=mathema_font_tables"); }\n')
         subprocess.run(["cargo", "metadata", "--offline", "--format-version=1"],

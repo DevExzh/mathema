@@ -1,7 +1,7 @@
 //! Direct raster rendering: converts a LayoutBox tree into PNG or JPEG image bytes.
 //!
 //! Pipeline: MathExpr → LayoutBox tree → tiny_skia::Pixmap → PNG/JPEG bytes.
-//! Glyphs are rasterized with `fontdue` using an embedded Latin Modern Math font.
+//! Raster glyph placement and compositing are shared by both font sources.
 mod color;
 
 use color::{parse_color, parse_color_checked, resolve_color};
@@ -10,7 +10,6 @@ use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
 use std::sync::LazyLock;
 
-use fontdue::{Font, FontSettings};
 use tiny_skia::{Color, Paint, PathBuilder, Pixmap, PixmapPaint, Rect, Stroke, Transform};
 
 use super::RenderOptions;
@@ -23,50 +22,35 @@ use crate::ast::compact::CompactExpr;
 use crate::error::{Diagnostic, DiagnosticCode, DiagnosticKind, DiagnosticRecord, Result};
 use crate::writer::limits::OutputLimits;
 
-// ---------------------------------------------------------------------------
-// Embedded font (Latin Modern Math, GUST Font License)
-// ---------------------------------------------------------------------------
+#[cfg(not(mathema_font_tables))]
+mod parsed;
+#[cfg(not(mathema_font_tables))]
+use parsed::rasterize;
+#[cfg(mathema_font_tables)]
+pub(super) mod grid;
+#[cfg(mathema_font_tables)]
+use grid::rasterize;
 
-static MATH_FONT: LazyLock<Font> = LazyLock::new(|| {
-    Font::from_bytes(super::FONT_DATA, FontSettings::default())
-        .expect("embedded font must be valid")
-});
-
-/// Per-id lazily-initialized `fontdue` fonts for the registered text faces.
-/// `FontId::Math` is served by [`MATH_FONT`]; text faces are parsed on first use.
-static FONTDUE_CELLS: [std::sync::OnceLock<Font>; 13] = [const { std::sync::OnceLock::new() }; 13];
-
-/// `fontdue` font for a font identity (used to rasterize text-face glyphs).
-fn fontdue_font(id: FontId) -> &'static Font {
-    if matches!(
-        id,
-        FontId::Math | FontId::MathScript | FontId::MathScriptScript | FontId::MathDisplay
-    ) {
-        return &MATH_FONT;
-    }
-    FONTDUE_CELLS[id.index()].get_or_init(|| {
-        Font::from_bytes(fonts_registry::font_bytes(id), FontSettings::default())
-            .expect("embedded font must be valid")
-    })
-}
-
-/// Rasterize the glyph of `ch` in a font.
-fn rasterize(id: FontId, ch: char, px: f32) -> (fontdue::Metrics, Vec<u8>) {
-    let font = fontdue_font(id);
-    match id {
-        FontId::MathScript | FontId::MathScriptScript => {
-            let gid = fonts_registry::glyph_index(id, ch).map_or(0, |gid| gid.0);
-            font.rasterize_indexed(gid, px)
-        },
-        _ => font.rasterize(ch, px),
-    }
+/// Integer-grid mask in y-up font coordinates, before destination placement.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Placement {
+    pub(super) xmin: i32,
+    pub(super) ymin: i32,
+    pub(super) width: usize,
+    pub(super) height: usize,
 }
 
 type RasterGlyphKey = (FontId, char, u32);
 
 struct RasterizedGlyph {
-    metrics: fontdue::Metrics,
+    metrics: Placement,
     bitmap: Vec<u8>,
+}
+
+impl RasterizedGlyph {
+    fn has_ink(&self) -> bool {
+        self.metrics.width != 0 && self.metrics.height != 0
+    }
 }
 
 type RasterGlyphs = HashMap<RasterGlyphKey, RasterizedGlyph>;
@@ -82,7 +66,7 @@ impl RasterGlyphCache {
         &'a mut self,
         local: &'a mut RasterGlyphs,
         key: RasterGlyphKey,
-        rasterize: impl FnOnce() -> (fontdue::Metrics, Vec<u8>),
+        rasterize: impl FnOnce() -> (Placement, Vec<u8>),
     ) -> &'a RasterizedGlyph {
         use std::collections::hash_map::Entry;
         let has_room = self.entries.len() < MAX_RASTER_GLYPH_CACHE_ENTRIES;
@@ -1782,9 +1766,9 @@ fn draw_glyph(
             if let Some(italic_ch) = super::layout::math_italic_codepoint(ch) {
                 let key = (FontId::Math, italic_ch, bits);
                 let glyph = ctx.cache.get_or_rasterize(&mut ctx.local_glyphs, key, || {
-                    MATH_FONT.rasterize(italic_ch, font_size_px)
+                    rasterize(FontId::Math, italic_ch, font_size_px)
                 });
-                if glyph.metrics.width > 0 && glyph.metrics.height > 0 && !glyph.bitmap.is_empty() {
+                if glyph.has_ink() {
                     (FontId::Math, italic_ch, false)
                 } else {
                     (FontId::Math, ch, true)
@@ -1800,7 +1784,7 @@ fn draw_glyph(
         let glyph = ctx.cache.get_or_rasterize(&mut ctx.local_glyphs, key, || {
             rasterize(font, ch, font_size_px)
         });
-        if glyph.metrics.width > 0 && glyph.metrics.height > 0 && !glyph.bitmap.is_empty() {
+        if glyph.has_ink() {
             (font, ch, false)
         } else {
             (FontId::Math, ch, false)
@@ -1812,7 +1796,7 @@ fn draw_glyph(
     let glyph = ctx.cache.get_or_rasterize(&mut ctx.local_glyphs, key, || {
         rasterize(used_font, render_ch, font_size_px)
     });
-    if glyph.metrics.width == 0 || glyph.metrics.height == 0 || glyph.bitmap.is_empty() {
+    if !glyph.has_ink() {
         // No face can draw it (and it is not a space/control): draw a hollow
         // notdef box instead of a silent gap. The SVG emitters keep `<text>`.
         if super::glyph_fallback::needs_fallback(ch, font) {
@@ -1828,62 +1812,100 @@ fn draw_glyph(
     let gx = x + glyph.metrics.xmin as f64;
     let gy = (baseline_y as f32) - glyph.metrics.ymin as f32 - glyph.metrics.height as f32;
 
-    // Reuse the RGBA buffer from ctx to avoid per-glyph Pixmap allocation.
-    let gw = glyph.metrics.width as u32;
-    let gh = glyph.metrics.height as u32;
-    let needed = (gw as usize) * (gh as usize) * 4;
-    let buf = &mut ctx.glyph_rgba_buf;
-    buf.resize(needed, 0);
     let mirrored = xform.sign < 0.0;
-    let gw_usize = gw as usize;
-    let ink = fg.to_color_u8();
-    // Walk one bitmap row at a time so rasterization avoids a modulo and
-    // division for every pixel. The old flat-index loop made these integer
-    // operations a visible part of the cost for large text runs and matrices.
-    for (row, source_row) in glyph.bitmap.chunks(gw_usize).enumerate() {
-        let row_start = row * gw_usize;
-        for (src_x, &coverage) in source_row.iter().enumerate() {
-            let dst_x = if mirrored {
-                gw_usize - 1 - src_x
-            } else {
-                src_x
-            };
-            let idx = (row_start + dst_x) * 4;
-            if idx + 3 < buf.len() {
-                // Glyph coverage and paint opacity both contribute to pixel alpha.
-                let alpha = (u16::from(coverage) * u16::from(ink.alpha()) + 127) / 255;
-                buf[idx] = (u16::from(ink.red()) * alpha / 255) as u8;
-                buf[idx + 1] = (u16::from(ink.green()) * alpha / 255) as u8;
-                buf[idx + 2] = (u16::from(ink.blue()) * alpha / 255) as u8;
-                buf[idx + 3] = alpha as u8;
+    // Apply synthetic italic shear (≈12° slant) only when real italic glyph unavailable.
+    // Pivot the shear about the baseline (not the glyph-bitmap top) so it matches the
+    // embedded-SVG emitter, which applies `skewX(-12)` about the baseline. Without this
+    // the two paths slant identically but offset horizontally, diverging in PNG vs SVG.
+    //
+    // Separately, the Latin Modern Math `∂` (U+2202) outline is nearly
+    // upright; MathJax gives `∂` the slight forward italic lean standard in
+    // math typography. Apply that forward shear (negative angle).
+    let skew = if use_shear {
+        -0.21_f32
+    } else if used_font == FontId::Math && render_ch == '\u{2202}' {
+        partial_deslant_skew()
+    } else {
+        0.0
+    };
+    let effective_skew = if mirrored { -skew } else { skew };
+    let base_x = if mirrored {
+        xform.map(gx + glyph.metrics.width as f64) as f32
+    } else {
+        xform.map(gx) as f32
+    };
+    let tx = base_x - effective_skew * (baseline_y as f32 - gy);
+    let transform = Transform::from_row(1.0, 0.0, effective_skew, 1.0, tx, gy);
+    let mut blit = GlyphBlit {
+        pixmap,
+        buf: &mut ctx.glyph_rgba_buf,
+        fg,
+        mirrored,
+        transform,
+    };
+    #[cfg(mathema_font_tables)]
+    if glyph.bitmap.is_empty() {
+        grid::draw_clipped(&mut blit, used_font, render_ch, font_size_px, glyph.metrics);
+        return;
+    }
+    blit.draw(
+        &glyph.bitmap,
+        glyph.metrics.width as u32,
+        glyph.metrics.height as u32,
+        0,
+        0,
+    );
+}
+
+struct GlyphBlit<'a> {
+    pixmap: &'a mut Pixmap,
+    buf: &'a mut Vec<u8>,
+    fg: Color,
+    mirrored: bool,
+    transform: Transform,
+}
+
+impl GlyphBlit<'_> {
+    fn draw(&mut self, bitmap: &[u8], gw: u32, gh: u32, x: i32, y: i32) {
+        let buf = &mut self.buf;
+        let Some(needed) = bitmap.len().checked_mul(4) else {
+            return;
+        };
+        buf.resize(needed, 0);
+        let gw_usize = gw as usize;
+        let ink = self.fg.to_color_u8();
+        // Walk one bitmap row at a time so rasterization avoids a modulo and
+        // division for every pixel. The old flat-index loop made these integer
+        // operations a visible part of the cost for large text runs and matrices.
+        for (row, source_row) in bitmap.chunks_exact(gw_usize).enumerate() {
+            let row_start = row * gw_usize;
+            for (src_x, &coverage) in source_row.iter().enumerate() {
+                let dst_x = if self.mirrored {
+                    gw_usize - 1 - src_x
+                } else {
+                    src_x
+                };
+                let idx = (row_start + dst_x) * 4;
+                if idx + 3 < buf.len() {
+                    // Glyph coverage and paint opacity both contribute to pixel alpha.
+                    let alpha = (u16::from(coverage) * u16::from(ink.alpha()) + 127) / 255;
+                    buf[idx] = (u16::from(ink.red()) * alpha / 255) as u8;
+                    buf[idx + 1] = (u16::from(ink.green()) * alpha / 255) as u8;
+                    buf[idx + 2] = (u16::from(ink.blue()) * alpha / 255) as u8;
+                    buf[idx + 3] = alpha as u8;
+                }
             }
         }
-    }
-    if let Some(glyph_ref) = tiny_skia::PixmapRef::from_bytes(buf, gw, gh) {
-        // Apply synthetic italic shear (≈12° slant) only when real italic glyph unavailable.
-        // Pivot the shear about the baseline (not the glyph-bitmap top) so it matches the
-        // embedded-SVG emitter, which applies `skewX(-12)` about the baseline. Without this
-        // the two paths slant identically but offset horizontally, diverging in PNG vs SVG.
-        //
-        // Separately, the Latin Modern Math `∂` (U+2202) outline is nearly
-        // upright; MathJax gives `∂` the slight forward italic lean standard in
-        // math typography. Apply that forward shear (negative angle).
-        let skew = if use_shear {
-            -0.21_f32
-        } else if used_font == FontId::Math && render_ch == '\u{2202}' {
-            partial_deslant_skew()
-        } else {
-            0.0
-        };
-        let effective_skew = if mirrored { -skew } else { skew };
-        let base_x = if mirrored {
-            xform.map(gx + gw as f64) as f32
-        } else {
-            xform.map(gx) as f32
-        };
-        let tx = base_x - effective_skew * (baseline_y as f32 - gy);
-        let transform = Transform::from_row(1.0, 0.0, effective_skew, 1.0, tx, gy);
-        pixmap.draw_pixmap(0, 0, glyph_ref, &PixmapPaint::default(), transform, None);
+        if let Some(glyph_ref) = tiny_skia::PixmapRef::from_bytes(buf, gw, gh) {
+            self.pixmap.draw_pixmap(
+                x,
+                y,
+                glyph_ref,
+                &PixmapPaint::default(),
+                self.transform,
+                None,
+            );
+        }
     }
 }
 
@@ -2854,9 +2876,8 @@ mod tests {
         let key = (FontId::Math, 'x', 16.0_f32.to_bits());
         let mut cache = RasterGlyphCache::default();
         let mut local = RasterGlyphs::default();
-        let first = cache.get_or_rasterize(&mut local, key, || {
-            (fontdue::Metrics::default(), vec![1, 2, 3, 4])
-        });
+        let first =
+            cache.get_or_rasterize(&mut local, key, || (Placement::default(), vec![1, 2, 3, 4]));
         assert_eq!(first.bitmap, [1, 2, 3, 4]);
         assert!(local.is_empty());
         let mut next_render = RasterGlyphs::default();
@@ -2876,9 +2897,8 @@ mod tests {
         let mut local = RasterGlyphs::default();
         let bytes = MAX_RASTER_GLYPH_BYTES + 1;
         for _ in 0..2 {
-            let glyph = cache.get_or_rasterize(&mut local, key, || {
-                (fontdue::Metrics::default(), vec![0; bytes])
-            });
+            let glyph =
+                cache.get_or_rasterize(&mut local, key, || (Placement::default(), vec![0; bytes]));
             assert_eq!(glyph.bitmap.len(), bytes);
             let hit = cache.get_or_rasterize(&mut local, key, || panic!("expected per-image hit"));
             assert_eq!(hit.bitmap.len(), bytes);
@@ -2895,9 +2915,7 @@ mod tests {
         let mut spill = RasterGlyphs::default();
         for index in 0..(MAX_RASTER_GLYPH_CACHE_ENTRIES - 1) {
             let key = (FontId::Math, 'x', index as u32);
-            cache.get_or_rasterize(&mut spill, key, || {
-                (fontdue::Metrics::default(), vec![0; 1])
-            });
+            cache.get_or_rasterize(&mut spill, key, || (Placement::default(), vec![0; 1]));
         }
         assert_eq!(cache.entries.len(), MAX_RASTER_GLYPH_CACHE_ENTRIES - 1);
         prepare_raster_glyph_cache(&mut cache);
@@ -2907,9 +2925,7 @@ mod tests {
             'x',
             (MAX_RASTER_GLYPH_CACHE_ENTRIES - 1) as u32,
         );
-        cache.get_or_rasterize(&mut spill, key, || {
-            (fontdue::Metrics::default(), vec![0; 1])
-        });
+        cache.get_or_rasterize(&mut spill, key, || (Placement::default(), vec![0; 1]));
         prepare_raster_glyph_cache(&mut cache);
         assert!(cache.entries.is_empty());
         assert_eq!(cache.bytes, 0);
@@ -2921,13 +2937,11 @@ mod tests {
         with_raster_glyph_cache(|cache| {
             let key = (FontId::Math, 'x', 16.0_f32.to_bits());
             let mut spill = RasterGlyphs::default();
-            cache.get_or_rasterize(&mut spill, key, || {
-                (fontdue::Metrics::default(), vec![0; 4])
-            });
+            cache.get_or_rasterize(&mut spill, key, || (Placement::default(), vec![0; 4]));
             with_raster_glyph_cache(|nested| {
                 let mut nested_spill = RasterGlyphs::default();
                 nested.get_or_rasterize(&mut nested_spill, key, || {
-                    (fontdue::Metrics::default(), vec![0; 8])
+                    (Placement::default(), vec![0; 8])
                 });
                 assert_eq!(nested.bytes, 8);
             });

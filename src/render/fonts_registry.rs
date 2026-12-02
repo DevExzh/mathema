@@ -12,9 +12,9 @@
 //! fraktur) keep using the Math font via the Unicode-remap path; for those
 //! [`text_font_for_style`] returns `None`.
 
-#[cfg(any(not(mathema_font_tables), feature = "raster"))]
+#[cfg(not(mathema_font_tables))]
 mod bytes;
-#[cfg(any(not(mathema_font_tables), feature = "raster"))]
+#[cfg(not(mathema_font_tables))]
 pub(crate) use bytes::font_bytes;
 #[cfg(not(mathema_font_tables))]
 mod parsed;
