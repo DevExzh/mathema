@@ -3,7 +3,7 @@ set -euo pipefail
 
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/mathema-package.XXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
-if ! cargo package --locked >"$scratch/package.log" 2>&1; then
+if ! cargo package --locked -p mathema -p mathema-fonts >"$scratch/package.log" 2>&1; then
     cat "$scratch/package.log" >&2
     exit 1
 fi
@@ -56,8 +56,20 @@ with tarfile.open(archive) as crate:
             sys.exit(f"Packaged font hash differs from NOTICE-FONTS.txt: {path}")
 
 subprocess.run(["tar", "-xzf", archive, "-C", scratch], check=True)
+env = {**os.environ, "CARGO_TARGET_DIR": str(target / "package-target")}
 subprocess.run(["cargo", "check", "--locked", "--all-features", "--examples", "--benches"],
-               cwd=scratch / prefix, env={**os.environ, "CARGO_TARGET_DIR": str(target / "package-target")},
-               check=True)
+               cwd=scratch / prefix, env=env, check=True)
 print(f"Verified {archive} with its notices, {len(sums)} fonts, examples and benchmarks")
+
+generator = next(p for p in meta["packages"] if p["name"] == "mathema-fonts")
+generator_prefix = f"{generator['name']}-{generator['version']}"
+generator_archive = target / "package" / (generator_prefix + ".crate")
+subprocess.run(["tar", "-xzf", generator_archive, "-C", scratch], check=True)
+for license_file in ("LICENSE", "LICENSE-UNICODE"):
+    if (scratch / generator_prefix / license_file).read_bytes() != Path(license_file).read_bytes():
+        sys.exit(f"Packaged generator license differs from the root: {license_file}")
+for name in (prefix, generator_prefix):
+    subprocess.run(["cargo", "test", "--locked", "--all-features"], cwd=scratch / name,
+                   env=env, check=True)
+    print(f"Passed extracted-crate tests for {name}")
 PY

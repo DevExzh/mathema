@@ -17,7 +17,7 @@ readme = "README.md"
 keywords = ["latex", "mathml", "omml", "math", "tex"]
 categories = ["mathematics", "parsing", "text-processing"]
 # Keep the published tarball lean: drop multi-megabyte format specs, internal
-# planning docs, the demo web/WASM apps, and test fixtures. The small examples
+# planning docs, the demo web/WASM apps, and workspace-only captures. The small examples
 # and benches remain available in the archive so Cargo can package every
 # manifest-declared target without ignoring it.
 exclude = [
@@ -30,7 +30,7 @@ exclude = [
     "wasm/example/",
     "fuzz/",
     "tests/data/",
-    "tests/fixtures/",
+    "tests/fixtures/font-baseline/",
     "testsuite.zip",
     ".github/",
     "scripts/",

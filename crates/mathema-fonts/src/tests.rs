@@ -2,7 +2,15 @@ use super::*;
 use read_fonts::{FontRef, TableProvider, ps::charstring::CommandSink, types::Fixed};
 use syn::parse::Parser;
 
-const MATH: &[u8] = include_bytes!("../../../src/render/fonts/LatinModernMath-Regular.otf");
+fn workspace_math() -> Option<Vec<u8>> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    // Cargo omits the workspace differential suite from the published package.
+    // In a checkout a missing font must still fail its tests.
+    dir.join("tests/differential.rs")
+        .try_exists()
+        .unwrap()
+        .then(|| fs::read(dir.join("../../src/render/fonts/LatinModernMath-Regular.otf")).unwrap())
+}
 
 fn tag_offset(data: &[u8], tag: &[u8; 4]) -> usize {
     let dir = FontRef::new(data).unwrap();
@@ -20,8 +28,9 @@ fn be16(bytes: &[u8], pos: usize) -> usize {
 
 #[test]
 fn malformed_tables_have_specific_errors() {
+    let Some(math) = workspace_math() else { return };
     let check = |edit: fn(&mut [u8]), needle: &str| {
-        let mut bytes = MATH.to_vec();
+        let mut bytes = math.clone();
         edit(&mut bytes);
         let msg = extract::face(&mut pack::Family::default(), 0, &bytes).unwrap_err();
         assert!(msg.contains(needle), "{needle}: {msg}");
@@ -130,7 +139,8 @@ fn validates_face_inventory_before_io() {
 
 #[test]
 fn unused_math_fields_in_the_source_profile() {
-    let font = FontRef::new(MATH).unwrap();
+    let Some(math) = workspace_math() else { return };
+    let font = FontRef::new(&math).unwrap();
     let info = font.math().unwrap().math_glyph_info().unwrap();
     assert_eq!(
         info.extended_shape_coverage()
