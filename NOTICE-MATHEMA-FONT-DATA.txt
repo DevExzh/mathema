@@ -55,28 +55,33 @@ Complete upstream works
 
 Latin Modern 2.004 (CTAN lm)
   https://ctan.org/pkg/lm
+  Fetch both lm.tar.xz (fonts and TeX support) and lm.doc.tar.xz
+  (documentation and licenses) from the TeX Live r28119 archive mirror.
+  Together they cover the 1,070 files listed in the upstream manifest.
+  https://archive.netbsd.org/pub/pkgsrc-archive/distfiles/2019Q4/tex-lm-28119/
+
+  Archive SHA-512 values
+
+  7230703c18e9558b5ec004649dd9152146f8cdbe9eca8fc833d4f9c170395226d934bf81ae90bfaae9e23e334dca433897b192493e96cf1e54ad4f393504b59a  lm.tar.xz
+  f91dbb14223eec48487114702db2a51bcbf043374356a4613735fc9028c419f7aecf374169bf72be1425467fb70248b4cf59db782400457215ace23593f9c3d9  lm.doc.tar.xz
+
+  The original basic, METATYPE1 source and flat OpenType ZIP distributions
+  are also available in the historical release directory.
   https://ftp.math.utah.edu/pub/tex/historic/fonts/lm/lm-2.004/
-  The historical release directory contains the basic distribution
-  (lm2004bas.zip), METATYPE1 sources (lm2004mt1.zip) and the flat
-  OpenType distribution (lm2004otf.zip). Use the versioned directory
-  for 2.004. The current CTAN catalogue labels lm 2.005.
 
 Latin Modern Math 1.959 (CTAN lm-math)
   https://ctan.org/pkg/lm-math
-  https://mirrors.ctan.org/fonts/lm-math.zip
+  Fetch the upstream release with its documentation.
   https://www.gust.org.pl/projects/e-foundry/lm-math/download/latinmodern-math-1959.zip
+
+  Archive SHA-256
+
+  aaaa060b4ffc091461e875efb9498b9abfa7c7a48f38eb33882868839903a4f8  latinmodern-math-1959.zip
 
 The bundled upstream inventories identify the files in each work. Their
 SHA-256 values are
 
 402c79f4ede8548a6fe6f82f42f0288cb0243ba2403dfdeeaadf55d189a46fae  MANIFEST-Latin-Modern.txt
 1daa729f7922c42ba5ce8da7dfe4ecdc9e5c878ad86217fd6f32c4671505b007  MANIFEST-Latin-Modern-Math.txt
-
-A pinned archive of the TeX Live font and documentation packages for
-both releases is available from Debian. Its recorded SHA-256 is
-
-ae220d066dae128130a454ff3d599de2ffbb13dc2008d2b792c0467c295ca8f5  lmodern_2.004.5.orig.tar.gz
-  https://archive.debian.org/debian/pool/main/l/lmodern/lmodern_2.004.5.orig.tar.gz
-  https://bugs.debian.org/799731#10
 
 Verify the extracted OTFs against the individual input digests above.
