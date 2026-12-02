@@ -818,8 +818,10 @@ fn every_format_escapes_characters() {
     );
 }
 
-/// Fuzzer inputs that wrote unbalanced braces, or a script argument that is
-/// not one token.
+/// MTEF shapes that once wrote unbalanced braces, or a script argument that
+/// is not one token: an n-ary operator without a LaTeX command as a whole
+/// script, and a relation without one as a whole limit. The fixtures were
+/// written by mathema's MTEF writer; their README gives the sources.
 #[test]
 fn mtef_fuzz_inputs() {
     let lenient = Config::default().with_strictness(Strictness::Lenient);

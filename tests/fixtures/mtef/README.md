@@ -62,7 +62,7 @@ Equation Editor habit that Strict mode now accepts.
 | `govdocs-v3-size-typesize.bin` (OLE) | `zipfiles/832.zip` | `832/832299.ppt` | PowerPoint OLE object at offset 133125 | 3 | a typesize set by hand: digits beside letters at the Subscript size; the preview picture draws them at 224/384 of the text |
 | `govdocs-v5-size-typesize.bin` (OLE) | `zipfiles/848.zip` | `848/848516.ppt` | PowerPoint OLE object at offset 479105 | 5 | a letter at the Sub-Subscript size; the preview picture draws it at 161/32 pt, 42 % of 12 pt |
 `Equation Native` streams of documents in the govdocs1 corpus (Digital
-Corpora; documents of the U.S. government, public domain). Each file is one
+Corpora; see "Terms of the govdocs1 corpus" below). Each file is one
 unmodified stream; the table names the corpus archive and its member.
 
 | File | Archive | Member | MTEF | Exercises |
@@ -136,3 +136,20 @@ LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
+
+## Terms of the govdocs1 corpus
+
+The `govdocs-*`, `*-govdocs-*` and MTEF 2 and 4 files above come from the
+govdocs1 corpus published by Digital Corpora
+(<https://digitalcorpora.org/corpora/file-corpora/files/>). The publisher
+describes its files as "verbatim copies of files downloaded from USG
+webservers", found on web servers in the `.gov` domain, and states that the
+corpus "may be (to the best of our knowledge) freely redistributed". Its terms
+of use (<https://digitalcorpora.org/about-digitalcorpora/terms-of-use/>) place
+material made by U.S. Government employees as part of their official duties
+under CC0, and state that "any material that explicitly claims a copyright is
+not subject to the CC0 license". These fixtures are single equation streams,
+not the documents they came from; a document that carries its own copyright or
+reproduction notice (for example a photo credit in `871/871082.doc`) is
+redistributable only as far as that notice allows, and its equation should be
+replaced if that is in doubt.
