@@ -1,0 +1,15 @@
+artifact	bytes	gzip9	brotli11	otf_copies
+native-cli	4420368	1828925	1444637	0
+native-cli.stripped	3883856	1730435	1372070	0
+native-font-embed	7340160	3246013	2486662	13
+native-font-embed.stripped	6702952	3131779	2402430	13
+native-raster	8072672	3517737	2705316	13
+native-raster.stripped	7370480	3390550	2610835	13
+native-render	7340192	3246123	2486963	13
+native-render.stripped	6702968	3131875	2402464	13
+wasm/mathema.js	36468	6842	5922	0
+wasm/mathema_bg.wasm	4992728	2187277	1570568	13
+wasm-core/mathema.js	31029	6101	5306	0
+wasm-core/mathema_bg.wasm	2436013	874136	638274	0
+wasm-simd/mathema.js	36468	6842	5922	0
+wasm-simd/mathema_bg.wasm	4978909	2184786	1572896	13

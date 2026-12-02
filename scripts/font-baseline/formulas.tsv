@@ -1,0 +1,29 @@
+ident_ops	false	x + y = z - w
+script_designs	true	x^{y^{z_{ab}}} e^{\hat x^{\mathrm{ab}}}
+frac_nested	true	\frac{a + \frac{b}{c}}{d - e}
+sqrt_index	true	\sqrt{x} + \sqrt[3]{y} + \sqrt[n]{1+x^2}
+supersub	false	x^{2} + y_{i}^{2} + z_{i+1}^{2k}
+sum_int_display	true	\sum_{i=1}^{n} i^2 + \int_{0}^{\infty} e^{-x} dx
+matrix_p	true	\begin{pmatrix} a & b \\ c & d \end{pmatrix}
+matrix_b	true	\begin{bmatrix} 1 & 0 & 0 \\ 0 & 1 & 0 \\ 0 & 0 & 1 \end{bmatrix}
+dashed_rules	true	\begin{array}{|c:c|} \hdashline a & b \\ \hline c & d \\ \hdashline e & f \end{array}
+cases	true	f(x) = \begin{cases} x^2 & \text{if } x > 0 \\ 0 & \text{otherwise} \end{cases}
+accents	false	\hat{x} + \widehat{xyz} + \vec{v} + \tilde{a} + \widetilde{abc} + \bar{y}
+braces	true	\overbrace{a+b+c}^{n} + \underbrace{x+y}_{m}
+delims_big	true	\left( \frac{1}{1 + \frac{1}{1 + x}} \right) \left[ \sum_k a_k \right]
+big_family	false	\bigl( \Bigl[ \biggl\{ \Biggl\langle x \Biggr\rangle \biggr\} \Bigr] \bigr)
+big_family_bars	false	\big| \Big\| \bigg/ \Bigg\backslash \big\uparrow \Bigg\uparrow \big.
+big_family_sizes	false	x_{\big( a \Big]} \bigl\lgroup y \bigr\rgroup \Huge \Bigg\langle \Bigg/ \Big\uparrow
+actuarial	true	A_{\angl n}+B_{\angl g}
+mirrored	true	\mathreflectbox{b+\frac{x}{y}}
+middle	true	\left\langle x \middle| y \right\rangle
+quadratic	true	x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}
+binom	true	\binom{n}{k} = \frac{n!}{k!(n-k)!}
+nested_supersub	false	e^{e^{e^{x}}} + a_{b_{c_{d}}}
+color_boxed	false	\boxed{\color{red}{E = mc^2}}
+integral_triple	true	\iiint_V f \, dV + \oint_C \vec{F} \cdot d\vec{r}
+tall_frac_paren	true	\left( \frac{\frac{a}{b}}{\frac{c}{d}} \right)
+missing_glyph_fallbacks	true	a \Coloneqq b \bigstar \pitchfork \subseteqq \Game ⪵ \text{★⩴} \left⦃ \frac{x}{y} \right⦄
+styles	false	\mathrm{Aé}\mathbf{f}\mathit{j}\mathsf{Ay}\mathtt{0}\partial αϵ
+metadata	true	\mathreflectbox{\boxed{\color{#2683ae}{x^{y_z}}}}+漢
+fixed	false	\rule{2em}{.2em}\Bigg\uparrow\bigg(

@@ -1,0 +1,193 @@
+mathema v0.1.0 (.)
+├── clap v4.6.8
+│   ├── clap_builder v4.6.7
+│   │   ├── anstream v1.0.0
+│   │   │   ├── anstyle v1.0.14
+│   │   │   ├── anstyle-parse v1.0.0
+│   │   │   │   └── utf8parse v0.2.2
+│   │   │   ├── anstyle-query v1.1.5
+│   │   │   ├── colorchoice v1.0.5
+│   │   │   ├── is_terminal_polyfill v1.70.2
+│   │   │   └── utf8parse v0.2.2
+│   │   ├── anstyle v1.0.14
+│   │   ├── clap_lex v1.1.1
+│   │   └── strsim v0.11.1
+│   └── clap_derive v4.6.8 (proc-macro)
+│       ├── heck v0.5.0
+│       ├── proc-macro2 v1.0.107
+│       │   └── unicode-ident v1.0.27
+│       ├── quote v1.0.47
+│       │   └── proc-macro2 v1.0.107 (*)
+│       └── syn v3.0.10
+│           ├── proc-macro2 v1.0.107 (*)
+│           ├── quote v1.0.47 (*)
+│           └── unicode-ident v1.0.27
+├── fontdue v0.9.5
+│   ├── hashbrown v0.15.5
+│   │   ├── allocator-api2 v0.2.21
+│   │   ├── equivalent v1.0.3
+│   │   └── foldhash v0.1.5
+│   └── ttf-parser v0.25.1
+│       └── core_maths v0.1.1
+│           └── libm v0.2.16
+├── indicatif v0.18.6
+│   ├── console v0.16.6
+│   │   ├── libc v0.2.191
+│   │   └── unicode-width v0.2.3
+│   ├── portable-atomic v1.15.0
+│   ├── unicode-width v0.2.3
+│   └── unit-prefix v0.5.2
+├── jpeg-encoder v0.7.1
+├── miette v7.6.0
+│   ├── backtrace v0.3.77
+│   │   ├── addr2line v0.27.1
+│   │   │   └── gimli v0.34.0
+│   │   ├── cfg-if v1.0.5
+│   │   ├── libc v0.2.191
+│   │   ├── miniz_oxide v0.9.1
+│   │   │   ├── adler2 v2.0.1
+│   │   │   └── simd-adler32 v0.3.10
+│   │   ├── object v0.40.0
+│   │   │   └── memchr v2.8.3
+│   │   └── rustc-demangle v0.1.28
+│   ├── backtrace-ext v0.2.1
+│   │   └── backtrace v0.3.77 (*)
+│   ├── cfg-if v1.0.5
+│   ├── miette-derive v7.6.0 (proc-macro)
+│   │   ├── proc-macro2 v1.0.107 (*)
+│   │   ├── quote v1.0.47 (*)
+│   │   └── syn v2.0.119
+│   │       ├── proc-macro2 v1.0.107 (*)
+│   │       ├── quote v1.0.47 (*)
+│   │       └── unicode-ident v1.0.27
+│   ├── owo-colors v4.4.0
+│   ├── supports-color v3.0.2
+│   │   └── is_ci v1.2.0
+│   ├── supports-hyperlinks v3.2.0
+│   ├── supports-unicode v3.0.0
+│   ├── terminal_size v0.4.4
+│   │   └── rustix v1.1.6
+│   │       ├── bitflags v2.13.2
+│   │       └── linux-raw-sys v0.12.1
+│   ├── textwrap v0.16.4
+│   │   ├── icu_segmenter v2.4.0
+│   │   │   ├── icu_collections v2.4.0
+│   │   │   │   ├── displaydoc v0.2.7 (proc-macro)
+│   │   │   │   │   ├── proc-macro2 v1.0.107 (*)
+│   │   │   │   │   ├── quote v1.0.47 (*)
+│   │   │   │   │   └── syn v3.0.10 (*)
+│   │   │   │   ├── potential_utf v0.1.6
+│   │   │   │   │   ├── writeable v0.6.4
+│   │   │   │   │   └── zerovec v0.11.9
+│   │   │   │   │       ├── yoke v0.8.4
+│   │   │   │   │       │   ├── stable_deref_trait v1.2.1
+│   │   │   │   │       │   ├── yoke-derive v0.8.4 (proc-macro)
+│   │   │   │   │       │   │   ├── proc-macro2 v1.0.107 (*)
+│   │   │   │   │       │   │   ├── quote v1.0.47 (*)
+│   │   │   │   │       │   │   ├── syn v3.0.10 (*)
+│   │   │   │   │       │   │   └── synstructure v0.14.0
+│   │   │   │   │       │   │       ├── proc-macro2 v1.0.107 (*)
+│   │   │   │   │       │   │       ├── quote v1.0.47 (*)
+│   │   │   │   │       │   │       └── syn v3.0.10 (*)
+│   │   │   │   │       │   └── zerofrom v0.1.8
+│   │   │   │   │       │       └── zerofrom-derive v0.1.8 (proc-macro)
+│   │   │   │   │       │           ├── proc-macro2 v1.0.107 (*)
+│   │   │   │   │       │           ├── quote v1.0.47 (*)
+│   │   │   │   │       │           ├── syn v3.0.10 (*)
+│   │   │   │   │       │           └── synstructure v0.14.0 (*)
+│   │   │   │   │       ├── zerofrom v0.1.8 (*)
+│   │   │   │   │       └── zerovec-derive v0.11.7 (proc-macro)
+│   │   │   │   │           ├── proc-macro2 v1.0.107 (*)
+│   │   │   │   │           ├── quote v1.0.47 (*)
+│   │   │   │   │           └── syn v3.0.10 (*)
+│   │   │   │   ├── utf8_iter v1.1.0
+│   │   │   │   │   └── utf_types v1.0.0
+│   │   │   │   ├── yoke v0.8.4 (*)
+│   │   │   │   ├── zerofrom v0.1.8 (*)
+│   │   │   │   └── zerovec v0.11.9 (*)
+│   │   │   ├── icu_locale_fallback v2.4.0
+│   │   │   │   ├── icu_locale_core v2.4.0
+│   │   │   │   │   ├── displaydoc v0.2.7 (proc-macro) (*)
+│   │   │   │   │   ├── litemap v0.8.3
+│   │   │   │   │   ├── tinystr v0.8.5
+│   │   │   │   │   │   ├── displaydoc v0.2.7 (proc-macro) (*)
+│   │   │   │   │   │   └── zerovec v0.11.9 (*)
+│   │   │   │   │   ├── writeable v0.6.4
+│   │   │   │   │   └── zerovec v0.11.9 (*)
+│   │   │   │   ├── icu_locale_fallback_data v2.4.0
+│   │   │   │   ├── icu_provider v2.4.0
+│   │   │   │   │   ├── displaydoc v0.2.7 (proc-macro) (*)
+│   │   │   │   │   ├── icu_locale_core v2.4.0 (*)
+│   │   │   │   │   ├── stable_deref_trait v1.2.1
+│   │   │   │   │   ├── writeable v0.6.4
+│   │   │   │   │   ├── yoke v0.8.4 (*)
+│   │   │   │   │   ├── zerofrom v0.1.8 (*)
+│   │   │   │   │   ├── zerotrie v0.2.5
+│   │   │   │   │   │   ├── displaydoc v0.2.7 (proc-macro) (*)
+│   │   │   │   │   │   ├── yoke v0.8.4 (*)
+│   │   │   │   │   │   └── zerofrom v0.1.8 (*)
+│   │   │   │   │   └── zerovec v0.11.9 (*)
+│   │   │   │   ├── potential_utf v0.1.6 (*)
+│   │   │   │   ├── tinystr v0.8.5 (*)
+│   │   │   │   └── zerovec v0.11.9 (*)
+│   │   │   ├── icu_provider v2.4.0 (*)
+│   │   │   ├── icu_segmenter_data v2.4.0
+│   │   │   ├── potential_utf v0.1.6 (*)
+│   │   │   ├── smallvec v1.16.6
+│   │   │   ├── utf8_iter v1.1.0 (*)
+│   │   │   ├── zerotrie v0.2.5 (*)
+│   │   │   └── zerovec v0.11.9 (*)
+│   │   └── unicode-width v0.2.3
+│   └── unicode-width v0.1.14
+├── nom v8.0.0
+│   └── memchr v2.8.3
+├── phf v0.14.0
+│   ├── phf_macros v0.14.0 (proc-macro)
+│   │   ├── phf_generator v0.14.0
+│   │   │   ├── fastrand v2.5.0
+│   │   │   └── phf_shared v0.14.0
+│   │   │       └── siphasher v1.0.4
+│   │   ├── phf_shared v0.14.0 (*)
+│   │   ├── proc-macro2 v1.0.107 (*)
+│   │   ├── quote v1.0.47 (*)
+│   │   └── syn v2.0.119 (*)
+│   └── phf_shared v0.14.0
+│       └── siphasher v1.0.4
+├── png v0.18.1
+│   ├── bitflags v2.13.2
+│   ├── crc32fast v1.5.5
+│   │   └── cfg-if v1.0.5
+│   ├── fdeflate v0.3.7
+│   │   └── simd-adler32 v0.3.10
+│   ├── flate2 v1.1.11
+│   │   ├── crc32fast v1.5.5 (*)
+│   │   └── miniz_oxide v0.9.1 (*)
+│   └── miniz_oxide v0.8.9
+│       ├── adler2 v2.0.1
+│       └── simd-adler32 v0.3.10
+├── quick-xml v0.42.0
+│   └── memchr v2.8.3
+├── serde v1.0.229
+│   ├── serde_core v1.0.229
+│   └── serde_derive v1.0.229 (proc-macro)
+│       ├── proc-macro2 v1.0.107 (*)
+│       ├── quote v1.0.47 (*)
+│       └── syn v3.0.10 (*)
+├── smallvec v1.16.6
+├── thiserror v2.0.21
+│   └── thiserror-impl v2.0.21 (proc-macro)
+│       ├── proc-macro2 v1.0.107 (*)
+│       ├── quote v1.0.47 (*)
+│       └── syn v3.0.10 (*)
+├── tiny-skia v0.12.0
+│   ├── arrayref v0.3.9
+│   ├── arrayvec v0.7.8
+│   ├── bytemuck v1.25.2
+│   ├── cfg-if v1.0.5
+│   ├── log v0.4.35
+│   ├── png v0.18.1 (*)
+│   └── tiny-skia-path v0.12.0
+│       ├── arrayref v0.3.9
+│       ├── bytemuck v1.25.2
+│       └── strict-num v0.1.1
+└── ttf-parser v0.25.1 (*)
