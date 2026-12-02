@@ -1060,20 +1060,21 @@ fn fixed_pairs<T>(nodes: &[T], opens_at: impl Fn(&T) -> Option<bool>) -> Vec<usi
     paired
 }
 
-/// Whether a group of several nodes in a list holds an operator, whose
-/// spacing changes once the group is written in line (`{x=}a`).
+/// Whether a group in a list starts or ends with an operator, whose spacing
+/// changes once the group is written in line (`{x=}a`, `a{+b}`, `{a,}b`).
 fn groups_operators(arena: &AstArena, span: crate::ast::compact::NodeSpan) -> bool {
     let children = arena.children(span);
-    children.len() > 1
-        && children.iter().any(|&child| {
-            matches!(
-                *arena.node(child),
-                CompactNode::Symbol(
-                    SymbolKind::Relation | SymbolKind::BinaryOp | SymbolKind::Punctuation,
-                    _
-                )
-            )
-        })
+    let kind = |id: Option<&NodeId>| match id.map(|&id| arena.node(id)) {
+        Some(&CompactNode::Symbol(kind, _)) => Some(kind),
+        _ => None,
+    };
+    matches!(
+        kind(children.first()),
+        Some(SymbolKind::Relation | SymbolKind::BinaryOp)
+    ) || matches!(
+        kind(children.last()),
+        Some(SymbolKind::Relation | SymbolKind::BinaryOp | SymbolKind::Punctuation)
+    )
 }
 
 /// How UTN #28 section 3.1 writes a `\middle` delimiter: `│` for a bar,
@@ -1126,11 +1127,11 @@ fn style_is_dropped_on(arena: &AstArena, style: TextStyle, id: NodeId) -> bool {
         CompactNode::Identifier(sid) | CompactNode::Symbol(_, sid) => {
             arena.str_val(sid).chars().any(formless)
         },
-        // The renderer draws a decimal mark in an upright text face too
+        // The renderer draws a decimal mark in a text face too
         // (`\\mathbf{0.5}`).
         CompactNode::Number(sid) => {
-            let marked =
-                style != TextStyle::Italic && crate::reader::unicode_math::is_text_face(style);
+            // (Digits have no italic form, so `\\mathit` is reported anyway.)
+            let marked = crate::reader::unicode_math::is_text_face(style);
             arena
                 .str_val(sid)
                 .chars()
@@ -3162,11 +3163,25 @@ fn breaks_word(name: &str) -> bool {
     })
 }
 
+/// Push a letter or a word of a list; a bracket or an operator character as
+/// a letter (`<mi>(</mi>`) is a literal, or the reader would build with it.
+fn push_word(out: &mut dyn UnicodeSink, word: &str) {
+    if is_literal_symbol(word) {
+        out.push('\\');
+    }
+    out.push_str(word);
+}
+
 /// Write a word, broken by a space where it would read as a function name
 /// (the word `inf` is `i nf`, not the function inf). The reader joins the
 /// letters into one word again.
 fn write_identifier(out: &mut dyn UnicodeSink, name: &str) {
     if name.len() == 1 {
+        // A bracket or an operator character as a letter (`<mi>(</mi>`) is
+        // a literal, or the reader would build with it.
+        if is_literal_symbol(name) {
+            out.push('\\');
+        }
         out.push_str(name);
         return;
     }
@@ -3271,7 +3286,7 @@ fn is_word_c(arena: &AstArena, id: NodeId) -> bool {
 /// Write a node that is a word ([`is_word`]) as it is.
 fn write_word(out: &mut dyn UnicodeSink, node: &MathNode) {
     match node {
-        MathNode::Identifier(text) | MathNode::Number(text) => out.push_str(text),
+        MathNode::Identifier(text) | MathNode::Number(text) => push_word(out, text),
         MathNode::Row(children) => children.iter().for_each(|child| write_word(out, child)),
         _ => {},
     }
@@ -5963,7 +5978,7 @@ fn write_nodes_c_tracking(
             open && next().is_some_and(|&next| splits_naryand_c(arena, next, current_style));
         // Within a list a word is broken once what follows it is written.
         if let CompactNode::Identifier(sid) | CompactNode::Number(sid) = node {
-            out.push_str(arena.str_val(sid));
+            push_word(out, arena.str_val(sid));
         } else if !paired.is_empty() && paired.binary_search(&index).is_ok() {
             match fixed_delimiter_c(arena, id) {
                 Some(delimiter) => delimiter.write(out, false),
