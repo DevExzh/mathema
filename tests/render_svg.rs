@@ -2865,23 +2865,58 @@ fn sizes_are_scoped_as_in_tex() {
 #[test]
 #[allow(deprecated)]
 fn deprecated_svg_names_alias_the_text_backend() {
+    use mathema::render as r;
     let parsed = mathema::from_latex(r"\frac{a}{b}").unwrap();
     let options = RenderOptions::default();
     let expr = parsed.expr();
+    let compact = parsed.compact_expr();
     let text = mathema::render_to_svg_text(&expr, &options).unwrap();
     assert!(text.contains("<text") && !text.contains("<path"));
+    assert!(text.contains("<title>Mathematical expression</title>"));
     assert_eq!(mathema::render_to_svg(&expr, &options).unwrap(), text);
+    let exact = SvgLimits::with_max_bytes(text.len());
     assert_eq!(
-        mathema::render_to_svg_with_diagnostics(&expr, &options)
-            .unwrap()
-            .0,
+        r::render_to_svg_with_limits(&expr, &options, &exact).unwrap(),
         text
     );
     assert_eq!(
-        mathema::render::render_to_svg_compact(parsed.compact_expr(), &options).unwrap(),
-        mathema::render::render_to_svg_text_compact(parsed.compact_expr(), &options).unwrap()
+        r::render_to_svg_compact_with_limits(compact, &options, &exact).unwrap(),
+        text
     );
+    assert_eq!(r::render_to_svg_compact(compact, &options).unwrap(), text);
+    for (output, diagnostics) in [
+        mathema::render_to_svg_with_diagnostics(&expr, &options).unwrap(),
+        mathema::render_to_svg_text_with_diagnostics(&expr, &options).unwrap(),
+        r::render_to_svg_compact_with_diagnostics(compact, &options).unwrap(),
+        r::render_to_svg_text_compact_with_diagnostics(compact, &options).unwrap(),
+    ] {
+        assert_eq!(output, text);
+        assert!(diagnostics.is_empty());
+    }
+    assert_eq!(
+        r::render_to_svg_compact_arena(compact, &options, &mut LayoutArena::new()).unwrap(),
+        text
+    );
+    for metadata in [None, Some(true), Some(false)] {
+        let profile = SvgOptions::default().with_source_metadata(metadata);
+        let heap = r::render_to_svg_text_with_options(&expr, &profile).unwrap();
+        assert_eq!(
+            heap,
+            r::render_to_svg_text_compact_with_options(compact, &profile).unwrap()
+        );
+        assert!(heap.contains("<text"));
+        assert_eq!(heap.contains("<annotation"), metadata == Some(true));
+        assert_eq!(heap.contains("<desc>"), metadata != Some(false));
+        if metadata.is_none() {
+            assert_eq!(heap, text);
+        }
+    }
     let standalone = mathema::render_to_svg_standalone(&expr, &options).unwrap();
     assert!(standalone.contains("<path"));
-    assert_eq!(standalone, parsed.to_svg().unwrap());
+    let annotated = parsed.to_svg().unwrap();
+    assert!(annotated.contains("application/x-tex"));
+    assert_eq!(
+        svg_compare::drawing(standalone),
+        svg_compare::drawing(annotated)
+    );
 }

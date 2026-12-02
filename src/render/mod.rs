@@ -137,7 +137,7 @@ pub struct RenderOptions {
     pub font_family: String,
 }
 
-/// Options for standalone SVG output and document metadata.
+/// Options for SVG output and document metadata on either backend.
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct SvgOptions {
@@ -1018,7 +1018,7 @@ pub fn render_to_svg_text(expr: &MathExpr, options: &RenderOptions) -> Result<St
     render_to_svg_text_with_limits(expr, options, &SvgLimits::default())
 }
 
-/// Render a standalone SVG with metadata and compositing options.
+/// Render an SVG using the backend and document metadata in `options`.
 pub fn render_to_svg_with_options(expr: &MathExpr, options: &SvgOptions) -> Result<String> {
     let compact = CompactExpr::from_math_expr(expr)?;
     render_to_svg_compact_with_options(&compact, options)
@@ -1318,6 +1318,8 @@ pub fn render_to_svg_compact_arena(
 /// so they need no client font. A character no embedded face covers (CJK
 /// text, for example) stays a `<text>` fallback that depends on a client font;
 /// [`render_to_svg_standalone_with_diagnostics`] reports each one.
+/// Rendering a bare AST gives the image a generic title and description.
+/// Rendering the parsed LaTeX result also includes its source annotation.
 ///
 /// ```
 /// use mathema::{RenderOptions, from_latex, render_to_svg_standalone};
@@ -1325,7 +1327,7 @@ pub fn render_to_svg_compact_arena(
 /// let parsed = from_latex("x^2").unwrap();
 /// let svg = render_to_svg_standalone(&parsed.expr(), &RenderOptions::default()).unwrap();
 /// assert!(svg.contains("<path"));
-/// assert_eq!(svg, parsed.to_svg().unwrap());
+/// assert!(parsed.to_svg().unwrap().contains("application/x-tex"));
 /// ```
 #[cfg(feature = "render")]
 pub fn render_to_svg_standalone(expr: &MathExpr, options: &RenderOptions) -> Result<String> {
