@@ -2,10 +2,10 @@
 
 Inputs with font sizes nested in operator slots, primes, fences and matrices,
 used by `tests/typesetting.rs` (`nested_sizes_settle_after_one_rewrite` reads
-all 13 leniently and checks that writing MTEF 3 and 5 settles after one
+all 14 leniently and checks that writing MTEF 3 and 5 settles after one
 rewrite; the size-route tests use those that read strictly). `01.bin` to
 `10.bin` were found by the `fuzz_mtef` target while font sizes were being
-added; `11.bin` to `13.bin` are written by mathema itself. None is a
+added; `11.bin` to `14.bin` are written by mathema itself. None is a
 document.
 
 ## `01.bin` to `10.bin`
@@ -55,4 +55,29 @@ Parentheses as the base of an operator with limits: a sized double prime below, 
 
 ```xml
 <math><munderover><mrow><mo>(</mo><mi mathsize="14pt" mathcolor="#000083">O</mi><mo>)</mo></mrow><mrow><mi mathsize="7pt">″</mi></mrow><mrow><mo>[</mo><munder><mrow><msubsup><mi mathsize="10pt">y</mi><mi mathsize="6pt">i</mi><mrow><mo>(</mo><mi mathsize="5pt">s</mi><mo>)</mo></mrow></msubsup></mrow><mrow><mover><mo>=</mo><mi mathsize="8pt">x</mi></mover></mrow></munder><mo>]</mo></mrow></munderover><msub><mo>∫</mo><mi mathsize="6pt">′</mi></msub><mrow><msup><mi mathsize="12pt" mathcolor="#000083">l</mi><mi mathsize="7pt">′</mi></msup><mi>d</mi><mi mathsize="9pt">t</mi></mrow></math>
+```
+
+## `14.bin`
+
+Written by mathema's MTEF writer from the MathML below, with one byte edited:
+the selector of the superscript template (`03 00 1c 00 00`, `tmSUP`) is
+changed from `1c` to `60`, a selector MTEF 5 does not define. Strict mode
+rejects it (`unknown MTEF 5 template: selector 96`); Lenient mode keeps the
+template's slots without it, so the double prime becomes a sized operator
+after `L` rather than its superscript. Writing that makes the prime a
+superscript again at a script size, and the reread size differs from the
+written one, so, unlike `11.bin` to `13.bin`, this file needs the second
+rewrite in MTEF 3 and 5 before it settles, as the fuzzer inputs do.
+
+```sh
+mathema convert -t mtef 14.mml | xxd -r -p > 14.bin
+printf '\x60' | dd of=14.bin bs=1 seek=206 conv=notrunc   # byte 0xce
+```
+
+Made with the writer at commit `1c16bc4d`.
+
+### `14.mml`
+
+```xml
+<math><msup><mi mathsize="10pt">L</mi><mi mathsize="6pt">″</mi></msup><mi>x</mi></math>
 ```
