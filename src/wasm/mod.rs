@@ -69,8 +69,14 @@ pub fn convert(input: &str, from: &str, to: &str) -> Result<String, JsValue> {
 /// Convert an input expression to SVG. Standalone outlines are the default;
 /// pass `true` for the explicit client-font text backend.
 #[cfg(feature = "render")]
+pub fn convert_svg(input: &str, from: &str, text_backend: Option<bool>) -> Result<String, JsValue> {
+    convert_svg_with_metadata(input, from, text_backend, None)
+}
+
+/// Convert an expression to SVG with optional source metadata.
+#[cfg(feature = "render")]
 #[wasm_bindgen(js_name = "convertSvg")]
-pub fn convert_svg(
+pub fn convert_svg_with_metadata(
     input: &str,
     from: &str,
     text_backend: Option<bool>,

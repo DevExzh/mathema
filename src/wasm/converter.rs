@@ -210,6 +210,41 @@ pub struct ParsedMath {
     result: crate::convert::ConvertResult,
 }
 
+// Rust callers of these bindings retain the original arity. JavaScript can
+// omit the new trailing argument to get the same defaults.
+#[cfg(feature = "render")]
+impl ParsedMath {
+    /// Render standalone SVG with default source metadata.
+    pub fn to_svg(
+        &self,
+        font_size_px: Option<f64>,
+        display: Option<bool>,
+    ) -> Result<String, JsValue> {
+        self.to_svg_with_metadata(font_size_px, display, None)
+    }
+
+    /// Render labelled standalone SVG with default source metadata.
+    pub fn to_svg_with_options(
+        &self,
+        font_size_px: Option<f64>,
+        display: Option<bool>,
+        title: Option<String>,
+        aria_label: Option<String>,
+        id_prefix: Option<String>,
+    ) -> Result<String, JsValue> {
+        self.to_svg_with_profile(font_size_px, display, title, aria_label, id_prefix, None)
+    }
+
+    /// Render text SVG with default source metadata.
+    pub fn to_svg_text(
+        &self,
+        font_size_px: Option<f64>,
+        display: Option<bool>,
+    ) -> Result<String, JsValue> {
+        self.to_svg_text_with_metadata(font_size_px, display, None)
+    }
+}
+
 #[wasm_bindgen]
 impl ParsedMath {
     /// Write as LaTeX.
@@ -249,7 +284,7 @@ impl ParsedMath {
     /// parsed expression's own style).
     #[cfg(feature = "render")]
     #[wasm_bindgen(js_name = "toSvg")]
-    pub fn to_svg(
+    pub fn to_svg_with_metadata(
         &self,
         font_size_px: Option<f64>,
         display: Option<bool>,
@@ -266,7 +301,7 @@ impl ParsedMath {
     /// Render standalone SVG with accessibility metadata and an ID prefix.
     #[cfg(feature = "render")]
     #[wasm_bindgen(js_name = "toSvgWithOptions")]
-    pub fn to_svg_with_options(
+    pub fn to_svg_with_profile(
         &self,
         font_size_px: Option<f64>,
         display: Option<bool>,
@@ -295,7 +330,7 @@ impl ParsedMath {
     /// Smaller output, but appearance depends on installed fonts.
     #[cfg(feature = "render")]
     #[wasm_bindgen(js_name = "toSvgText")]
-    pub fn to_svg_text(
+    pub fn to_svg_text_with_metadata(
         &self,
         font_size_px: Option<f64>,
         display: Option<bool>,
