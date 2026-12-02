@@ -132,12 +132,10 @@ and `render`, and `--max-pixels N` on raster-enabled `render`. Both accept
 
 Long-lived workers can call `release_thread_render_cache()` to release their
 layout scratch and raster bitmaps (up to 4,096 cached bitmaps and 8 MiB per
-thread). `clear_font_caches()` releases the process-wide outline, text metric,
-script-glyph and assembled fallback caches. Each glyph cache allows 3,968
-positive entries and 128 slots for missing glyphs. Each of the two outline
-caches also caps path data at 4 MiB. The font's fixed ASCII and mathematical
-alphanumeric script tables stay initialized. Assembled fallbacks are bounded
-by the embedded recipe table.
+thread). `clear_font_caches()` releases the process-wide SVG path cache and
+assembled fallback paths. The cache shares paths by physical face and glyph
+ID and holds up to 3,968 paths, 128 misses and 4 MiB of path strings. Metrics,
+script alternates and outline commands reside in immutable tables.
 
 ## CLI
 
@@ -345,7 +343,7 @@ alone.
 ```sh
 cargo build --features render          # SVG rendering
 cargo build --features raster          # PNG/JPEG rendering
-cargo build --features font-embed      # standalone SVG with embedded fonts
+cargo build --features font-embed      # alias for render, including standalone SVG
 cargo build --features cli,raster      # the command-line tool with PNG/JPEG
 cargo build --all-features             # every optional feature
 ```
@@ -373,10 +371,22 @@ Input string ──Reader──▸ MathExpr (AST) ──Writer──▸ Output s
 
 The shared AST (`MathExpr` / `MathNode`) models the union of all supported formats. Readers parse format-specific input into the heap AST; writers serialize it back out. `CompactExpr` stores the same expression in an arena, with compact-only helper nodes for table alignment and fenced separators plus side metadata for typesetting attributes and source provenance.
 
-The optional render pipeline applies core TeXBook typesetting rules (radicals — Rule 11; accent skew — Rule 12; axis centering — Rule 13a; fractions — Rule 15; sub/superscript positioning — Rules 18a/c–f) to produce positioned layout boxes, then emits them as SVG. The `raster` feature adds PNG/JPEG rasterization via `fontdue` + `tiny-skia`. Standalone SVG embeds glyph `<path>` outlines for rendering without external fonts; this is available under the `render` feature (the `font-embed` feature is currently an alias of `render`).
+The optional `render` feature applies TeX layout rules for radicals, accents,
+fractions and scripts, then emits standalone SVG paths or client-font SVG text.
+At compile time, the `mathema-fonts` host macro reads the 13 Latin Modern OTFs
+and generates the metrics, MATH records and outlines used by every renderer.
+`font-embed` is an alias for `render`. With `raster`, tiny-skia draws ordinary
+characters using bounded 4× supersampled masks and fills variants and assembly
+parts directly. The PNG and JPEG encoders consume the resulting pixels.
 
 ## License
 
 The Mathema source code is licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE) for details. `src/unicode/math_class.rs` is generated from Unicode data, used under the Unicode License V3; see [LICENSE-UNICODE](LICENSE-UNICODE).
 
-The optional render feature embeds Latin Modern text and math fonts. Those third-party fonts are released under the GUST Font License. The exact upstream license texts are included in [LICENSE-LATIN-MODERN.txt](LICENSE-LATIN-MODERN.txt) and [LICENSE-LATIN-MODERN-MATH.txt](LICENSE-LATIN-MODERN-MATH.txt), with the referenced [LPPL 1.3c text](LICENSE-LPPL-1.3c.txt). The project manifests and byte-level provenance are documented in [NOTICE-FONTS.txt](NOTICE-FONTS.txt).
+The renderer links compiled Latin Modern font tables. The 13 original fonts
+ship as separate files with the crate, npm packages, website and native release
+archives. Their GUST licences refer to LPPL 1.3c. See the upstream notices and
+the description of the generated data. [Font notices](NOTICE-FONTS.txt) ·
+[Compiled font data](NOTICE-MATHEMA-FONT-DATA.txt) ·
+[Text font licence](LICENSE-LATIN-MODERN.txt) ·
+[Math font licence](LICENSE-LATIN-MODERN-MATH.txt) · [LPPL](LICENSE-LPPL-1.3c.txt)

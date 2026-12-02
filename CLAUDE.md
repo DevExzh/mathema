@@ -45,22 +45,22 @@ The MathML reader handles **both Presentation and Content MathML**. Content form
 **Render pipeline** (`src/render/`, feature-gated):
 - `style.rs` — TeX math styles (Display/Text/Script/ScriptScript)
 - `params.rs` — TeX typesetting constants from the TeXBook
-- `metrics.rs` — glyph metrics from embedded Latin Modern Math font data (font-aware via the font registry)
-- `fonts_registry.rs` — **multi-font registry**: a `FontId` enum (Math + Latin Modern text faces — roman/sans/mono in regular/bold/italic/oblique, extracted from `fonts/lm.zip` into `fonts/lm*10-*.otf`) with lazily-parsed `ttf_parser::Face`s, per-`(FontId,char)` metrics cache, and `TextStyle -> FontId` selection. `\text`/`\mathrm`→roman, `\mathbf`→roman-bold, `\mathsf`→sans, `\mathtt`→mono; `\mathbb`/`\mathcal`/`\mathfrak` (DoubleStruck/Script/Fraktur) keep using the Math font's Unicode math-alphanumeric glyphs. MATH-table features (constants, stretchy delimiters, big-operator variants, italic corrections) always come from the Math font.
+- `font_data.rs` expands `mathema_fonts::include_fonts!`. The host generator reads the 13 original OTFs and emits immutable glyph, cmap, MATH and outline tables. Font parsing finishes at compile time.
+- `metrics.rs` and `fonts_registry.rs` select the physical glyph and its metrics for each logical `FontId`. `\text` and `\mathrm` use Roman, `\mathbf` uses Roman bold, `\mathsf` uses sans and `\mathtt` uses mono. Script, fraktur and double-struck use the Math character map. Math also supplies constants, stretchy delimiters, operator variants and italic corrections.
 - `layout.rs` — recursive layout producing a `LayoutBox` tree (TeXBook Rules 11-18)
 - `spacing.rs` — inter-atom spacing per Knuth's spacing table
 - `emit.rs` — SVG serialization from positioned layout boxes
 - `glyph_fallback.rs` — characters no embedded face covers (O(1) coverage bitset, checked when glyph boxes and text runs are laid out): substitute in-font code point → Latin Modern text face → data-driven `RECIPES` (transformed/composed in-font outlines, emitted as a filled `SvgPath` so all backends match) → notdef (SVG keeps `<text>`, raster draws a hollow box). Add a missing symbol by adding one recipe row
 - `glyph_variants.rs` — OpenType MATH-table size variants (stretchy delimiters, display large operators); shared by the raster and embedded-SVG emitters so both draw the same glyphs
-- `font_embed.rs` / `subset.rs` — glyph outline extraction via `ttf-parser` (now under the `render` feature)
+- `font_embed.rs` / `subset.rs` — format compiled outline commands and gather the glyphs used by standalone SVG
 - `svg_writer.rs` — standalone SVG with embedded `<path>` glyph outlines (under `render`)
-- `raster.rs` — PNG/JPEG rasterization via `fontdue` + `tiny-skia` (feature `raster`)
+- `raster.rs` — tiny-skia fills bounded 4× character masks and direct variant paths for the PNG and JPEG encoders
 
 **SVG output modes:** `ConvertResult::to_svg()` produces a **standalone, embedded-outline SVG** (Latin Modern Math glyph outlines as `<path>`/`<use>`), so it renders identically everywhere and **visually matches the PNG/JPEG output** (the shared layout pass + identical outlines + identical MATH-table variant glyphs). `ConvertResult::to_svg_text()` produces the older `<text>`-based SVG that depends on client-side fonts. SVG↔PNG parity is guarded by `tests/svg_png_parity.rs` (rasterizes the SVG with `resvg` and pixel-compares against the PNG).
 
 **Render performance notes:**
 - SVG path strings (radical, scaled KaTeX accents) are built during layout with `layout::fmt_fixed4` / `fmt_fixed4_trim` — manual fixed-point formatters that avoid `core::fmt`'s `{:.4}` float path (~300 ns/value). This cut `\sqrt` layout ~12× and wide accents (`\widehat`/`\widetilde`) ~6×.
-- The embedded font's glyph outlines are cached in `font_embed.rs` (`GLYPH_CACHE` / `VARIANT_CACHE`, keyed by char / glyph id), so repeated renders reuse extracted `<path>` data instead of re-interpreting CFF charstrings each time (`to_svg()` ~2.7× faster). The cache only applies to the embedded `FONT_DATA` (gated on `ptr::eq`).
+- `font_embed.rs` shares formatted SVG paths by physical face and glyph ID. The cache allows 3,968 paths, 128 misses and 4 MiB of retained path strings. `clear_font_caches()` releases this storage and the assembled fallback paths.
 - The LaTeX parser pre-sizes its arena from the input length and borrows the input on the common no-macro path (`preprocess_cow`).
 
 **Unicode tables** (`src/unicode/`): `symbols.rs` and `operators.rs` are `phf` perfect-hash maps for symbol/operator lookup. `fonts.rs` has embedded font metrics.
@@ -84,9 +84,9 @@ The MathML reader handles **both Presentation and Content MathML**. Content form
 
 | Feature  | Gate                | Deps added                            |
 |----------|---------------------|---------------------------------------|
-| `render` | SVG output                            | `ttf-parser` (embedded-outline SVG)   |
-| `raster` | PNG/JPEG output     | `fontdue`, `tiny-skia`, `jpeg-encoder` (implies `render`) |
-| `font-embed` | Standalone SVG (alias of `render`; outline embedding now lives under `render`) | — |
+| `render` | SVG output                            | `mathema-fonts` (host macro), `unicode-width`   |
+| `raster` | PNG/JPEG output     | `tiny-skia`, `png`, `jpeg-encoder` (implies `render`) |
+| `font-embed` | Alias of `render`, including standalone SVG | — |
 | `serde`  | AST serialization   | `serde`                               |
 | `wasm`   | WASM bindings       | `wasm-bindgen`                        |
 

@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `RequestControl::fork()` creates an independent counter and cancellation flag
   with the parent's work ceiling. Clones share both across calls and threads.
   Cancelling a parent leaves its forks running. `clear_font_caches()` releases
-  process-wide outline, metrics, script-glyph and assembled fallback caches.
+  the process-wide SVG path cache and assembled fallback paths.
 - `SECURITY.md` (private reporting through GitHub), `CONTRIBUTING.md`,
   `deny.toml`, issue templates, and a `documentation` link in `Cargo.toml`.
 
@@ -71,6 +71,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   writers. Irreducible target losses remain explicit writer diagnostics.
 
 ### Changed
+
+- Rendering compiles the Latin Modern tables on the host. The public API and
+  Cargo feature names are compatible. Standalone and text SVG retain their
+  exact bytes. Ordinary PNG/JPEG glyph edges now use 4× supersampled
+  antialiasing. On 2,992 fuzz formulas at 16 px and 1× scale, transparent PNGs
+  measured 0.494% pooled coverage error and a peak difference of 15/255.
+- On x86-64 Linux, the stripped raster CLI is 819,552 bytes smaller. The
+  portable and SIMD renderer WASM modules shrink by 646,717 and 642,198 bytes.
+  First-render instruction counts for one review formula fell 99.4% for
+  standalone SVG and 97.1% for PNG. The original 13 OTF files accompany
+  each distribution separately from the linked renderer.
 
 - **Breaking behavior.** Text, SVG and binary MTEF output now have finite
   defaults across library, CLI and WebAssembly entry points, including

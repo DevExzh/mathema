@@ -35,7 +35,7 @@ vector pixels compare exactly in both checks. Each glyph file holds 15 alpha fra
 
 The capture also re-encodes the white PNG to check each JPEG's exact color input, quality and encoder output. The AA comparison measures the decoded mixed-content JPEGs separately. `traces/font-layout.txt` fixes upright and italic metrics, script accent attachments, fallback resolution, and transformed recipe paths. `faces/math-coverage.bin` records the nonzero Unicode coverage bitmap independently of the primary cmap.
 
-`sizes.tsv` measures the pinned Linux x86-64 release binaries and both web modules with Rust 1.98.1 and wasm-bindgen 0.2.130. Regenerate with `bash scripts/font-baseline/build-sizes.sh "$scratch/artifacts"` in the measured checkout and `python3 scripts/font-baseline/sizes.py "$scratch/artifacts"` (Python Brotli). Compression is per file. Native sizes may depend on checkout path and strip tool. Run `node scripts/font-baseline/compare-wasm.mjs "$scratch/artifacts"` to compare standalone and text SVG from both web modules against the native public-API hashes.
+`sizes.tsv` preserves the original pre-switch Linux x86-64 release binaries and both web modules with Rust 1.98.1 and wasm-bindgen 0.2.130. Regenerate with `bash scripts/font-baseline/build-sizes.sh "$scratch/artifacts"` in the measured checkout and `python3 scripts/font-baseline/sizes.py "$scratch/artifacts"` (Python Brotli). Compression is per file. Native sizes may depend on checkout path and strip tool. Run `node scripts/font-baseline/compare-wasm.mjs "$scratch/artifacts"` to compare standalone and text SVG from both web modules against the native public-API hashes.
 
 ## Raster fixture changes
 

@@ -95,7 +95,7 @@ pub fn glyph_metrics_upright(ch: char) -> GlyphMetrics {
     {
         return m;
     }
-    // Font-derived metrics from embedded Latin Modern Math OTF
+    // Metrics compiled from Latin Modern Math
     if let Some(m) = super::math_table::font_glyph_metrics_upright(ch) {
         return m;
     }
