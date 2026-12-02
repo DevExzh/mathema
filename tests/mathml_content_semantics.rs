@@ -1056,6 +1056,20 @@ fn presentation_and_content_parse_at_the_depth_limit() {
             "</mstyle>",
             ">y</mi>",
         ),
+        // Fractions and rows, whose child loops the presentation reader
+        // nests once per level.
+        (
+            "<mfrac><mi>y</mi>",
+            r#"<mi xmlns="http://www.w3.org/1998/Math/MathML">x</mi>"#,
+            "</mfrac>",
+            "<mfrac>",
+        ),
+        (
+            "<mrow><mi>y</mi>",
+            r#"<mi xmlns="http://www.w3.org/1998/Math/MathML">x</mi>"#,
+            "</mrow>",
+            ">y</mi>",
+        ),
         (
             "<apply><conjugate/>",
             r#"<ci xmlns="http://www.w3.org/1998/Math/MathML">x</ci>"#,

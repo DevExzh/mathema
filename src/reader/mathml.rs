@@ -717,6 +717,43 @@ impl<'a> MathmlCompactParser<'a> {
     /// row a fence around what is between them, as `\left(…\right)` is: a
     /// bare TeX bracket keeps its size. One without a partner is reported.
     #[cold]
+    /// What a child read in a list of children means to the function before
+    /// it: a row that makes a name and its U+2061 one argument, or the
+    /// U+2061 that applies it. Out of line, as the loop that reads children
+    /// is on the stack once for every level of nesting.
+    #[inline(never)]
+    fn applied_child(&mut self, parent_tag: &str, nodes: &[NodeId], id: NodeId) -> NodeId {
+        let id = if self.named_identifiers.is_empty() || is_list(parent_tag) {
+            id
+        } else {
+            self.function_argument(id)
+        };
+        if self.application.take() == Some(id)
+            && is_list(parent_tag)
+            && let Some(&function) = nodes.last()
+        {
+            self.mark_applied_function(function, true);
+        }
+        id
+    }
+
+    /// Pair the stretchy brackets of a finished list into fences, and drop a
+    /// trailing U+2061 that nothing is applied to (KaTeX's `\sin^2` has it
+    /// within the base): it only says that its name is a function's.
+    #[inline(never)]
+    fn finish_list(&mut self, nodes: &mut SmallVec<[NodeId; 8]>) {
+        if !self.stretchy_brackets.is_empty() {
+            self.fence_stretchy_brackets(nodes);
+        }
+        if let [.., function, sign] = nodes[..]
+            && matches!(*self.arena.node(sign), CompactNode::Symbol(_, sid)
+                if self.arena.str_val(sid) == "\u{2061}")
+            && self.is_function(function)
+        {
+            nodes.pop();
+        }
+    }
+
     fn fence_stretchy_brackets(&mut self, nodes: &mut SmallVec<[NodeId; 8]>) {
         if !nodes.iter().any(|id| self.stretchy_brackets.contains(id)) {
             return;
@@ -886,18 +923,13 @@ impl<'a> MathmlCompactParser<'a> {
                         self.parse_element_by_name(name, &e)?
                     };
                     self.restore_style(previous);
-                    // A row that makes a name and its U+2061 one argument.
-                    let id = if empty || self.named_identifiers.is_empty() || is_list(parent_tag) {
+                    let id = if empty
+                        || self.named_identifiers.is_empty() && self.application.is_none()
+                    {
                         id
                     } else {
-                        self.function_argument(id)
+                        self.applied_child(parent_tag, &nodes, id)
                     };
-                    if self.application.take() == Some(id)
-                        && is_list(parent_tag)
-                        && let Some(&function) = nodes.last()
-                    {
-                        self.mark_applied_function(function, true);
-                    }
                     nodes.push(id);
                 },
                 Event::End(e) => {
@@ -920,18 +952,8 @@ impl<'a> MathmlCompactParser<'a> {
             }
         }
         self.depth -= 1;
-        if !self.stretchy_brackets.is_empty() && is_list(parent_tag) {
-            self.fence_stretchy_brackets(&mut nodes);
-        }
-        // A sign that nothing is applied to (KaTeX's `\sin^2` has it within
-        // the base) only says that its name is a function's.
-        if let [.., function, sign] = nodes[..]
-            && matches!(*self.arena.node(sign), CompactNode::Symbol(_, sid)
-                if self.arena.str_val(sid) == "\u{2061}")
-            && is_list(parent_tag)
-            && self.is_function(function)
-        {
-            nodes.pop();
+        if is_list(parent_tag) && nodes.len() > 1 {
+            self.finish_list(&mut nodes);
         }
         // The runs of an `mrow` are opened once its fences are known.
         if self.size_runs.len() > runs_start && parent_tag != "mrow" {
