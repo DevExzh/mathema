@@ -947,13 +947,13 @@ fn cell_style_lost(arena: &AstArena, cells: crate::ast::compact::NodeSpan) -> bo
 /// section 3.2): `\/`, `\_`, `\#`, ….
 fn is_literal_symbol(text: &str) -> bool {
     use crate::reader::unicode_math::{is_literal_delimiter, is_literal_operator};
-    match text.as_bytes() {
-        &[byte] => {
+    match *text.as_bytes() {
+        [byte] => {
             let c = char::from(byte);
             is_literal_operator(c) || is_literal_delimiter(c)
         },
         // The other literals are three-byte characters (`⁄`, `⏞`, `│`, `〖`).
-        &[0xE2 | 0xE3, _, _] => {
+        [0xE2 | 0xE3, _, _] => {
             single_char(text).is_some_and(|c| is_literal_operator(c) || is_literal_delimiter(c))
         },
         _ => false,
