@@ -102,8 +102,8 @@ impl RasterGlyphCache {
 
 // Glyph bitmaps are reusable between renders on the same worker. Keeping this
 // cache thread-local avoids a lock on every glyph while avoiding the repeated
-// fontdue rasterization cost of the old per-image cache. Font sizes are part of
-// the key because fontdue's bitmap depends on the exact pixel size. Entry and
+// rasterization cost of the old per-image cache. Font sizes are part of
+// the key because coverage depends on the exact pixel size. Entry and
 // byte caps prevent an application that renders many arbitrary sizes from
 // retaining an unbounded amount of bitmap data.
 const MAX_RASTER_GLYPH_CACHE_ENTRIES: usize = 4096;
@@ -1807,7 +1807,7 @@ fn draw_glyph(
     }
 
     // Position the glyph bitmap using sub-pixel coordinates for spacing accuracy.
-    // fontdue metrics: ymin is y-up from baseline to bottom of glyph bounding box.
+    // ymin is y-up from baseline to bottom of glyph bounding box.
     // Keep fractional positions; tiny-skia's transform handles sub-pixel placement.
     let gx = x + glyph.metrics.xmin as f64;
     let gy = (baseline_y as f32) - glyph.metrics.ymin as f32 - glyph.metrics.height as f32;
@@ -1953,9 +1953,7 @@ fn draw_notdef(
 
 /// Render a glyph by its font glyph index (for MATH table variants).
 ///
-/// Uses ttf-parser for outline extraction and tiny-skia for path rendering,
-/// because fontdue cannot rasterize non-cmap glyph IDs (MATH table variants
-/// are typically not mapped to Unicode codepoints).
+/// Fill the outline directly into the destination for variants and assembly parts.
 fn draw_glyph_variant(
     pixmap: &mut Pixmap,
     fg: Color,
