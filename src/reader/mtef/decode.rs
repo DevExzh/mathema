@@ -393,13 +393,38 @@ pub(super) struct Decoder<'a> {
     reported_integral_expansion: bool,
 }
 
+/// Length field of a complete Equation Native header.
+fn native_object_size(data: &[u8]) -> Option<u32> {
+    let header = data.first_chunk::<OLE_HEADER_LEN>()?;
+    Some(u32::from_le_bytes(header[8..12].try_into().unwrap()))
+}
+
 impl<'a> Decoder<'a> {
     pub(super) fn new(data: &'a [u8], config: &Config) -> Self {
+        Self::at(data, config, 0, data.len())
+    }
+
+    fn at(data: &'a [u8], config: &Config, pos: usize, end: usize) -> Self {
+        let remaining = &data[pos..end];
+        let wire_bytes = if pos == 0 && remaining.starts_with(&[OLE_HEADER_LEN as u8, 0]) {
+            // Trailing storage is outside the equation. A damaged length can
+            // never increase the reservation beyond the bytes actually here.
+            native_object_size(remaining).map_or(0, |size| {
+                (remaining.len() - OLE_HEADER_LEN).min(size as usize)
+            })
+        } else {
+            remaining.len()
+        };
+        // A character record takes several bytes. Most such records become a
+        // leaf with a short string and a reference from its enclosing list.
+        let estimated_nodes = (wire_bytes.min(1 << 16) / 4)
+            .min(config.max_nodes.unwrap_or(usize::MAX))
+            .min(crate::error::remaining_request_work());
         Self {
             data,
-            pos: 0,
+            pos,
             last_error_offset: None,
-            end: data.len(),
+            end,
             v5: false,
             legacy: false,
             mac: false,
@@ -408,8 +433,8 @@ impl<'a> Decoder<'a> {
             max_nodes: config.max_nodes,
             source_ranges: config.source_ranges,
             depth: 0,
-            heights: Vec::new(),
-            arena: AstArena::with_capacity(data.len().min(1 << 16) / 2, 0, 0),
+            heights: Vec::with_capacity(estimated_nodes),
+            arena: AstArena::with_capacity(estimated_nodes, estimated_nodes, estimated_nodes),
             diagnostics: Vec::new(),
             diagnostic_metadata: Vec::new(),
             info: None,
@@ -822,19 +847,18 @@ impl<'a> Decoder<'a> {
     /// Detect and validate an `EQNOLEFILEHDR` (cbHdr = 28 as a 16-bit value;
     /// no MTEF version byte is 28, so the two cannot be confused).
     fn ole_header(&mut self) -> Result<Option<OleHeader>> {
-        if self.data.len() < 2 || self.data[0] != OLE_HEADER_LEN as u8 || self.data[1] != 0 {
+        if !self.data.starts_with(&[OLE_HEADER_LEN as u8, 0]) {
             return Ok(None);
         }
-        if self.data.len() < OLE_HEADER_LEN {
+        let Some(object_size) = native_object_size(self.data) else {
             return Err(self.error_at(
                 self.data.len(),
                 "truncated Equation Native header: it needs 28 bytes",
             ));
-        }
+        };
         self.pos = 2;
         let version = self.u32()?;
         let clipboard_format = self.u16()?;
-        let object_size = self.u32()?;
         self.pos = OLE_HEADER_LEN;
         if version != OLE_HEADER_VERSION {
             self.recover(
@@ -1081,9 +1105,7 @@ impl<'a> Decoder<'a> {
 
     /// A Strict decoder that reads from `at` with this one's fonts.
     fn trial_at(&self, at: usize, config: &Config) -> Decoder<'a> {
-        let mut trial = Decoder::new(self.data, config);
-        trial.pos = at;
-        trial.end = self.end;
+        let mut trial = Decoder::at(self.data, config, at, self.end);
         trial.v5 = self.v5;
         trial.legacy = self.legacy;
         trial.mac = self.mac;

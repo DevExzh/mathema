@@ -467,6 +467,21 @@ pub(crate) fn request_checkpoint(units: usize) -> Result<()> {
     })
 }
 
+/// Cap speculative storage by the work the active request can still perform.
+pub(crate) fn remaining_request_work() -> usize {
+    ACTIVE_CONTROL.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .and_then(|control| {
+                control
+                    .state
+                    .max_work
+                    .map(|limit| limit.saturating_sub(control.work()))
+            })
+            .unwrap_or(usize::MAX)
+    })
+}
+
 pub(crate) fn active_request_control() -> Option<RequestControl> {
     ACTIVE_CONTROL.with(|slot| slot.borrow().clone())
 }

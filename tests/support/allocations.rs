@@ -1,14 +1,16 @@
-//! Observe large byte-buffer allocations on the calling test thread.
+//! Observe allocation requests on the calling test thread.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
+type Observer = fn(Layout, usize);
+
 thread_local! {
-    static OBSERVER: Cell<Option<fn(usize)>> = const { Cell::new(None) };
+    static OBSERVER: Cell<Option<Observer>> = const { Cell::new(None) };
 }
 
-pub fn observe<T>(observer: fn(usize), operation: impl FnOnce() -> T) -> T {
-    struct Restore(Option<fn(usize)>);
+pub fn observe<T>(observer: Observer, operation: impl FnOnce() -> T) -> T {
+    struct Restore(Option<Observer>);
     impl Drop for Restore {
         fn drop(&mut self) {
             OBSERVER.set(self.0);
@@ -18,14 +20,16 @@ pub fn observe<T>(observer: fn(usize), operation: impl FnOnce() -> T) -> T {
     operation()
 }
 
+pub fn large_byte_buffer(layout: Layout, size: usize) -> bool {
+    layout.align() == 1 && size >= 4096
+}
+
 fn record(layout: Layout, size: usize) {
-    if layout.align() == 1 && size >= 4096 {
-        let _ = OBSERVER.try_with(|slot| {
-            if let Some(observer) = slot.get() {
-                observer(size);
-            }
-        });
-    }
+    let _ = OBSERVER.try_with(|slot| {
+        if let Some(observer) = slot.get() {
+            observer(layout, size);
+        }
+    });
 }
 
 struct Allocator;

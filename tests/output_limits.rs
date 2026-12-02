@@ -192,8 +192,8 @@ fn source_scaled_budget_has_a_floor_a_ceiling_and_an_explicit_override() {
 }
 
 #[cfg(feature = "render")]
-#[path = "support/byte_buffers.rs"]
-mod byte_buffers;
+#[path = "support/allocations.rs"]
+mod allocations;
 
 #[cfg(feature = "render")]
 #[test]
@@ -205,8 +205,12 @@ fn default_svg_budget_rejects_983_kb_of_brace_groups() {
     thread_local! {
         static LARGEST: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
-    let result = byte_buffers::observe(
-        |size| LARGEST.set(LARGEST.get().max(size)),
+    let result = allocations::observe(
+        |layout, size| {
+            if allocations::large_byte_buffer(layout, size) {
+                LARGEST.set(LARGEST.get().max(size));
+            }
+        },
         || parsed.to_svg(),
     );
     assert!(matches!(

@@ -6,8 +6,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, atomic::AtomicBool};
 use std::thread;
 
-#[path = "support/byte_buffers.rs"]
-mod byte_buffers;
+#[path = "support/allocations.rs"]
+mod allocations;
 
 #[test]
 fn mathml_observes_cancellation_during_emission() {
@@ -25,8 +25,11 @@ fn mathml_observes_cancellation_during_emission() {
         CANCEL.set(Some(control.cancellation_handle()));
         // Cancel as the already-running writer grows its output buffer. This
         // exercises mid-write cancellation independently of thread scheduling.
-        let result = byte_buffers::observe(
-            |size| {
+        let result = allocations::observe(
+            |layout, size| {
+                if !allocations::large_byte_buffer(layout, size) {
+                    return;
+                }
                 LARGEST.set(LARGEST.get().max(size));
                 if size >= 8192
                     && let Some(flag) = CANCEL.take()
@@ -807,4 +810,49 @@ fn controlled_one_shot_svg_completes_with_a_generous_budget() {
     .unwrap();
     assert!(output.starts_with("<svg "));
     assert!(control.work() > 0);
+}
+
+#[test]
+fn mtef_decoder_reservations_follow_available_input_and_request_limits() {
+    fn check_allocations(read: impl FnOnce() -> mathema::Result<mathema::ConvertResult>) {
+        thread_local! { static BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+        BYTES.set(0);
+        let result = allocations::observe(|_, size| BYTES.set(BYTES.get() + size), read);
+        assert!(matches!(result, Err(Error::MtefParse { .. })));
+        // Include every allocation and reallocation, including the decoder's
+        // fixed font table and the error message.
+        assert!(
+            BYTES.get() < 8 * 1024,
+            "decoder requested {} bytes",
+            BYTES.get()
+        );
+    }
+
+    let config = Config::default();
+    // A 28-byte Equation Native header claiming almost 4 GiB of payload.
+    let mut header = [0; 28];
+    header[0] = 28;
+    header[2..6].copy_from_slice(&0x0002_0000u32.to_le_bytes());
+    header[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
+    check_allocations(|| mathema::from_mtef_bytes_with(&header, &config));
+
+    // A 255 × 255 matrix truncated immediately after the declared dimensions.
+    let matrix = [5, 1, 1, 5, 0, 0, 0, 5, 0, 0, 0, 0, 255, 255];
+    check_allocations(|| mathema::from_mtef_bytes_with(&matrix, &config));
+
+    // A small declared payload can be followed by unused container storage.
+    let mut padded = vec![0; 65_536];
+    padded[..28].copy_from_slice(&header);
+    padded[8..12].copy_from_slice(&(matrix.len() as u32).to_le_bytes());
+    padded[28..28 + matrix.len()].copy_from_slice(&matrix);
+    check_allocations(|| mathema::from_mtef_bytes_with(&padded, &config));
+
+    // Even a large wire buffer gets a small reservation with one node or one
+    // work unit left. The first record after the valid header is unknown.
+    let mut input = vec![0; 65_536];
+    input[..8].copy_from_slice(&[5, 1, 1, 5, 0, 0, 0, 98]);
+    check_allocations(|| mathema::from_mtef_bytes_with(&input, &config.with_max_nodes(Some(1))));
+    let control = RequestControl::with_max_work(65_536);
+    control.checkpoint(65_535).unwrap();
+    check_allocations(|| mathema::from_mtef_bytes_with_control(&input, &config, &control));
 }
