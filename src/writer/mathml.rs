@@ -5,7 +5,8 @@ use std::borrow::Cow;
 mod xml_bytes;
 use xml_bytes::{XmlBytes, to_err};
 
-use super::limits::{OutputFailure, OutputLimits};
+use super::buffer::OutputBuffer;
+use super::limits::OutputLimits;
 use super::xml_chars;
 use crate::ast::arena::{AstArena, RuleDashes};
 use crate::ast::compact::{CompactExpr, CompactNode, NodeId, NodeSpan, StrId};
@@ -155,7 +156,7 @@ impl MathWriter for MathmlWriter {
             super::normalize_leading_scripts_for_write(&mut compact, config)?;
             return write_compact_limited_validated(&compact, &config.output_limits());
         }
-        let mut writer = MathOutput::new(Writer::new(XmlBytes::new(512, &config.output_limits())));
+        let mut writer = MathOutput::new(Writer::new(XmlBytes::new(512, &config.output_limits())?));
 
         let mut math = BytesStart::new("math");
         math.push_attribute(("xmlns", "http://www.w3.org/1998/Math/MathML"));
@@ -179,7 +180,7 @@ impl MathWriter for MathmlWriter {
             .write_event(Event::End(BytesEnd::new("math")))
             .map_err(to_err)?;
 
-        let buf = writer.target.into_inner().bytes;
+        let buf = writer.target.into_inner().finish()?;
         let raw = String::from_utf8(buf)
             .map_err(|error| crate::Error::Unsupported(format!("invalid MathML UTF-8: {error}")))?;
         if xml_chars::has_non_xml_char(&raw) {
@@ -319,7 +320,7 @@ fn write_compact_limited_validated_with_replacement(
         buf = write_math_fast(expr, true, limits);
     }
     let invalid_glyph = buf.invalid_glyph;
-    let raw = buf.finish_limited()?;
+    let raw = buf.target.finish()?;
     let suspect = invalid_glyph || xml_chars::has_non_xml_char(expr.arena.string_storage());
     if suspect && xml_chars::has_non_xml_char(&raw) {
         let repaired_len = repaired_xml_len(&raw, limits)?;
@@ -357,7 +358,7 @@ struct StandardizedMathml {
 fn standardize_mathml(input: &str, limits: &OutputLimits) -> Result<StandardizedMathml> {
     let mut reader = quick_xml::Reader::from_str(input);
     reader.config_mut().trim_text(false);
-    let mut writer = Writer::new(XmlBytes::new(input.len(), limits));
+    let mut writer = Writer::new(XmlBytes::new(input.len(), limits)?);
     let mut private = 0usize;
     let mut scriptlevel = 0usize;
     let mut colors = 0usize;
@@ -406,7 +407,7 @@ fn standardize_mathml(input: &str, limits: &OutputLimits) -> Result<Standardized
             event => writer.write_event(event).map_err(to_err)?,
         }
     }
-    let output = String::from_utf8(writer.into_inner().bytes).map_err(|error| {
+    let output = String::from_utf8(writer.into_inner().finish()?).map_err(|error| {
         crate::error::Error::Unsupported(format!("MathML output contained invalid UTF-8: {error}"))
     })?;
     let mut diagnostics = Vec::new();
@@ -721,7 +722,7 @@ fn token_tag_len(element: &str) -> Option<usize> {
 
 fn write_math_fast(expr: &CompactExpr, has_sizes: bool, limits: &OutputLimits) -> XmlBuffer {
     let arena = &expr.arena;
-    let mut buf = MathOutput::new_with_limits(String::with_capacity(512), Some(limits.clone()));
+    let mut buf = MathOutput::new(OutputBuffer::new(512, limits.clone()));
     buf.has_sizes = has_sizes;
 
     if expr.display == DisplayStyle::Block {
@@ -749,8 +750,6 @@ fn write_math_fast(expr: &CompactExpr, has_sizes: bool, limits: &OutputLimits) -
 /// the operator-name font in scope through fractions, accents and scripts.
 struct MathOutput<T> {
     target: T,
-    limits: Option<OutputLimits>,
-    failure: Option<OutputFailure>,
     operator_font: Option<TextStyle>,
     /// The style of the `mstyle` around, which a letter spells itself where
     /// that of the `mstyle` is not enough.
@@ -776,14 +775,8 @@ struct MathOutput<T> {
 
 impl<T> MathOutput<T> {
     fn new(target: T) -> Self {
-        Self::new_with_limits(target, None)
-    }
-
-    fn new_with_limits(target: T, limits: Option<OutputLimits>) -> Self {
         Self {
             target,
-            limits,
-            failure: None,
             operator_font: None,
             letter_style: None,
             base_pt: f64::from(crate::ast::attrs::DEFAULT_BASE_SIZE_PT),
@@ -830,45 +823,7 @@ impl<T> MathOutput<T> {
     }
 }
 
-impl MathOutput<String> {
-    fn check_output(&mut self, additional: usize) -> bool {
-        if self.failure.is_some() {
-            return false;
-        }
-        let Some(limits) = self.limits.as_ref() else {
-            return true;
-        };
-        if let Err(error) = crate::error::request_checkpoint(1) {
-            self.failure = Some(OutputFailure::from_error(error));
-            return false;
-        }
-        if limits.is_cancelled() {
-            self.failure = Some(OutputFailure::Cancelled);
-            return false;
-        }
-        if let Some(max_bytes) = limits.max_bytes
-            && self.target.len().saturating_add(additional) > max_bytes
-        {
-            self.failure = Some(OutputFailure::Bytes(max_bytes));
-            return false;
-        }
-        true
-    }
-
-    #[inline]
-    fn push_str(&mut self, value: &str) {
-        if self.check_output(value.len()) {
-            self.target.push_str(value);
-        }
-    }
-
-    #[inline]
-    fn push(&mut self, value: char) {
-        if self.check_output(value.len_utf8()) {
-            self.target.push(value);
-        }
-    }
-
+impl MathOutput<OutputBuffer> {
     fn push_decimal(&mut self, value: Rational, multiplier: u32) {
         if !self.stopped() {
             let mut decimal = String::new();
@@ -876,27 +831,9 @@ impl MathOutput<String> {
             self.push_str(&decimal);
         }
     }
-
-    fn insert_str(&mut self, at: usize, value: &str) {
-        if self.check_output(value.len()) {
-            self.target.insert_str(at, value);
-        }
-    }
-
-    #[inline]
-    fn stopped(&self) -> bool {
-        self.failure.is_some()
-    }
-
-    fn finish_limited(self) -> Result<String> {
-        if let Some(failure) = self.failure {
-            return Err(failure.into_error());
-        }
-        Ok(self.target)
-    }
 }
 
-impl std::fmt::Write for MathOutput<String> {
+impl std::fmt::Write for MathOutput<OutputBuffer> {
     fn write_str(&mut self, value: &str) -> std::fmt::Result {
         self.push_str(value);
         if self.stopped() {
@@ -921,7 +858,7 @@ impl<T> std::ops::DerefMut for MathOutput<T> {
 }
 
 type XmlWriter = MathOutput<Writer<XmlBytes>>;
-type XmlBuffer = MathOutput<String>;
+type XmlBuffer = MathOutput<OutputBuffer>;
 
 fn math_style_attrs(style: MathStyle) -> (&'static str, &'static str) {
     let depth = match style.size_class() {

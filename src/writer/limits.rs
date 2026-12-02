@@ -66,7 +66,7 @@ impl OutputLimits {
     }
 
     /// Share a cancellation flag with the caller. Setting it to `true` stops
-    /// the writer at its next emission boundary.
+    /// text and SVG sinks within 4 KiB of additional output.
     #[must_use]
     pub fn with_cancellation(mut self, cancelled: Arc<AtomicBool>) -> Self {
         self.cancelled = Some(cancelled);
@@ -109,8 +109,11 @@ impl OutputLimits {
 
     /// Share cancellation with a [`RequestControl`](crate::RequestControl).
     #[must_use]
-    pub fn with_request_control(mut self, control: &crate::RequestControl) -> Self {
-        let handle = control.cancellation_handle();
+    pub fn with_request_control(self, control: &crate::RequestControl) -> Self {
+        self.with_request_flag(control.cancellation_handle())
+    }
+
+    pub(crate) fn with_request_flag(mut self, handle: Arc<AtomicBool>) -> Self {
         if self.request_cancelled.is_none() {
             self.request_cancelled = Some(handle);
         } else if self
@@ -129,6 +132,10 @@ impl OutputLimits {
             self.request_cancelled_extra.push(handle);
         }
         self
+    }
+
+    pub(crate) fn has_cancellation(&self) -> bool {
+        self.cancelled.is_some() || self.request_cancelled.is_some()
     }
 
     #[inline]

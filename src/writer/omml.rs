@@ -25,7 +25,8 @@ use crate::reader::omml::{
     FUNCTION_APPLICATION, MATH_SPACES, OmmlJustification, OmmlParagraph, argument_style, cell_style,
 };
 use crate::writer::Writer as MathWriter;
-use crate::writer::limits::{OutputFailure, OutputLimits};
+use crate::writer::buffer::OutputBuffer;
+use crate::writer::limits::OutputLimits;
 
 const MATH_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/math";
 const WML_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -190,7 +191,7 @@ impl OmmlWriter {
         e.seq(prepared.arena.children(prepared.roots), Fmt::default());
         e.buf.push_str("</m:oMath>");
         let diagnostics = e.diags;
-        e.buf.finish_limited()?;
+        e.buf.finish()?;
         Ok(diagnostics)
     }
 
@@ -246,7 +247,7 @@ impl OmmlWriter {
             &expr.arena,
             options.run_properties,
             MathStyle::from(expr.display),
-            Some(limits.clone()),
+            limits.clone(),
         );
         if options.display_block {
             e.host_style = MathStyle::Display;
@@ -262,7 +263,7 @@ impl OmmlWriter {
         if options.display_block {
             e.buf.push_str("</m:oMathPara>");
         }
-        Ok((e.buf.finish_limited()?, e.diags))
+        Ok((e.buf.finish()?, e.diags))
     }
 
     /// Write a display-math paragraph (`m:oMathPara`) holding one `m:oMath`
@@ -296,7 +297,7 @@ impl OmmlWriter {
             &empty,
             options.run_properties,
             MathStyle::Text,
-            Some(config.output_limits()),
+            config.output_limits(),
         );
         e.open_root("m:oMathPara");
         e.paragraph_props(paragraph.justification.or(options.justification));
@@ -316,7 +317,7 @@ impl OmmlWriter {
             e.buf.push_str("<m:oMath></m:oMath>");
         }
         e.buf.push_str("</m:oMathPara>");
-        Ok((e.buf.finish_limited()?, e.diags))
+        Ok((e.buf.finish()?, e.diags))
     }
 }
 
@@ -418,111 +419,8 @@ enum Leaf {
     Symbol,
 }
 
-struct BoundedText {
-    text: String,
-    logical_len: usize,
-    retain: bool,
-    limits: Option<OutputLimits>,
-    failure: Option<OutputFailure>,
-}
-
-impl BoundedText {
-    fn new(limits: Option<OutputLimits>) -> Self {
-        Self {
-            text: String::with_capacity(512),
-            logical_len: 0,
-            retain: true,
-            limits,
-            failure: None,
-        }
-    }
-
-    fn diagnostics(limits: &OutputLimits) -> Self {
-        Self {
-            text: String::new(),
-            logical_len: 0,
-            retain: false,
-            limits: Some(limits.with_byte_ceiling(None)),
-            failure: None,
-        }
-    }
-
-    fn check(&mut self, additional: usize) -> bool {
-        if self.failure.is_some() {
-            return false;
-        }
-        let Some(limits) = self.limits.as_ref() else {
-            return true;
-        };
-        if let Err(error) = crate::error::request_checkpoint(1) {
-            self.failure = Some(OutputFailure::from_error(error));
-            return false;
-        }
-        if limits.is_cancelled() {
-            self.failure = Some(OutputFailure::Cancelled);
-            return false;
-        }
-        if let Some(max) = limits.max_bytes
-            && self.logical_len.saturating_add(additional) > max
-        {
-            self.failure = Some(OutputFailure::Bytes(max));
-            return false;
-        }
-        true
-    }
-
-    fn push(&mut self, value: char) {
-        if self.check(value.len_utf8()) {
-            self.logical_len += value.len_utf8();
-            if self.retain {
-                self.text.push(value);
-            }
-        }
-    }
-
-    fn push_str(&mut self, value: &str) {
-        if self.check(value.len()) {
-            self.logical_len += value.len();
-            if self.retain {
-                self.text.push_str(value);
-            }
-        }
-    }
-
-    fn len(&self) -> usize {
-        self.logical_len
-    }
-
-    fn truncate(&mut self, len: usize) {
-        self.logical_len = len;
-        if self.retain {
-            self.text.truncate(len);
-        }
-    }
-
-    fn finish_limited(self) -> Result<String> {
-        if let Some(failure) = self.failure {
-            return Err(failure.into_error());
-        }
-        Ok(self.text)
-    }
-}
-
-impl std::ops::Deref for BoundedText {
-    type Target = String;
-    fn deref(&self) -> &String {
-        &self.text
-    }
-}
-
-impl std::ops::DerefMut for BoundedText {
-    fn deref_mut(&mut self) -> &mut String {
-        &mut self.text
-    }
-}
-
 struct Emitter<'a> {
-    buf: BoundedText,
+    buf: OutputBuffer,
     arena: &'a AstArena,
     host: OmmlRunProperties,
     /// The size of ordinary text in points.
@@ -562,10 +460,10 @@ impl<'a> Emitter<'a> {
         arena: &'a AstArena,
         host: OmmlRunProperties,
         style: MathStyle,
-        limits: Option<OutputLimits>,
+        limits: OutputLimits,
     ) -> Self {
         Self {
-            buf: BoundedText::new(limits),
+            buf: OutputBuffer::new(512, limits),
             arena,
             host,
             base_pt: f64::from(crate::ast::attrs::DEFAULT_BASE_SIZE_PT),
@@ -588,7 +486,7 @@ impl<'a> Emitter<'a> {
         limits: &OutputLimits,
     ) -> Self {
         Self {
-            buf: BoundedText::diagnostics(limits),
+            buf: OutputBuffer::counting(limits),
             arena,
             host,
             base_pt: f64::from(crate::ast::attrs::DEFAULT_BASE_SIZE_PT),
@@ -698,16 +596,6 @@ impl<'a> Emitter<'a> {
             }
         }
 
-        if self.buf.limits.is_some() {
-            for c in s.chars() {
-                match entity(c) {
-                    Some(escaped) => self.buf.push_str(escaped),
-                    None => self.buf.push(c),
-                }
-            }
-            return;
-        }
-
         let mut start = 0;
         for (at, b) in s.bytes().enumerate() {
             if let Some(escaped) = entity(char::from(b)) {
@@ -757,9 +645,7 @@ impl<'a> Emitter<'a> {
     /// and text.
     fn run(&mut self, text: &str, sty: Option<&str>, scr: Option<&str>, nor: bool, host: Host) {
         // Most unstyled runs are a single identifier, numeral or operator.
-        // Keep bounded writes on their usual per-fragment checkpoints.
-        if self.buf.limits.is_none()
-            && !nor
+        if !nor
             && sty.is_none()
             && scr.is_none()
             && self.run_size.is_none()
@@ -1156,7 +1042,7 @@ impl<'a> Emitter<'a> {
         host: Host,
     ) {
         let mut text = text.to_owned();
-        let mut start = self.buf.len();
+        let mut start = self.buf.logical_len();
         let size = self.run_size;
         if let Some(last) = self.name_run.take()
             && last.end == start
@@ -1173,7 +1059,7 @@ impl<'a> Emitter<'a> {
         self.run(&text, sty, scr, false, host);
         self.name_run = Some(NameRun {
             start,
-            end: self.buf.len(),
+            end: self.buf.logical_len(),
             text,
             plain,
             sty,
@@ -1288,6 +1174,9 @@ impl<'a> Emitter<'a> {
     }
 
     fn node(&mut self, id: NodeId, fmt: Fmt) {
+        if self.buf.stopped() {
+            return;
+        }
         if self.sized && !std::mem::take(&mut self.entered) {
             return self.sized_node(id, fmt);
         }

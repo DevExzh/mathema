@@ -1,12 +1,10 @@
 //! Emit SVG from a laid-out expression.
 
-use std::borrow::Cow;
-
 use super::RenderOptions;
-use super::SvgLimits;
 use super::SvgMetadata;
 use super::fonts_registry::FontId;
 use super::layout::{BoxKind, LayoutBox};
+use super::{SvgLayout, SvgLimits};
 use crate::error::Result;
 use crate::writer::xml_chars;
 
@@ -17,9 +15,6 @@ pub(crate) trait SvgSink {
     fn push_str(&mut self, value: &str);
     fn push(&mut self, value: char);
     fn stopped(&self) -> bool;
-    fn is_bounded(&self) -> bool {
-        false
-    }
 
     /// Prefix the next generated SVG ID or reference.
     #[inline]
@@ -55,123 +50,22 @@ pub(crate) fn push_svg_root_end(svg: &mut impl SvgSink, metadata: Option<&SvgMet
     }
 }
 
-pub(crate) struct BoundedSvg {
-    output: String,
-    limits: SvgLimits,
-    failure: Option<SvgFailure>,
-}
+use crate::writer::buffer::OutputBuffer;
 
-enum SvgFailure {
-    Cancelled,
-    WorkLimit(usize),
-    Error(crate::error::Error),
-    OutputLimit,
-}
-
-impl BoundedSvg {
-    pub(crate) fn new(limits: &SvgLimits) -> Self {
-        Self {
-            output: String::new(),
-            limits: limits.clone(),
-            failure: None,
-        }
-    }
-
-    pub(crate) fn finish(self) -> Result<String> {
-        match self.failure {
-            Some(SvgFailure::Cancelled) => Err(crate::error::Error::RequestCancelled),
-            Some(SvgFailure::WorkLimit(limit)) => Err(crate::error::Error::LimitExceeded {
-                kind: crate::error::LimitKind::Work,
-                limit,
-            }),
-            Some(SvgFailure::Error(error)) => Err(error),
-            Some(SvgFailure::OutputLimit) => Err(crate::error::Error::OutputLimit {
-                limit: self.limits.max_bytes.unwrap_or(usize::MAX),
-            }),
-            _ => Ok(self.output),
-        }
-    }
-
-    fn check(&mut self, additional: usize) -> bool {
-        if self.failure.is_some() {
-            return false;
-        }
-        if self.limits.is_cancelled() {
-            self.failure = Some(SvgFailure::Cancelled);
-            return false;
-        }
-        if let Err(error) = crate::error::request_checkpoint(1) {
-            self.failure = Some(match error {
-                crate::error::Error::RequestCancelled => SvgFailure::Cancelled,
-                crate::error::Error::LimitExceeded {
-                    kind: crate::error::LimitKind::Work,
-                    limit,
-                } => SvgFailure::WorkLimit(limit),
-                error => SvgFailure::Error(error),
-            });
-            return false;
-        }
-        if let Some(limit) = self.limits.max_bytes {
-            let needed = self.output.len().saturating_add(additional);
-            if needed > limit {
-                self.failure = Some(SvgFailure::OutputLimit);
-                return false;
-            }
-            // String normally doubles its allocation. Cap the final growth at
-            // the actual byte limit, including small first allocations.
-            let capacity = self.output.capacity();
-            if needed > capacity && capacity.saturating_mul(2).max(8) > limit {
-                self.output.reserve_exact(limit - self.output.len());
-            }
-        }
-        true
-    }
-}
-
-impl SvgSink for BoundedSvg {
+impl SvgSink for OutputBuffer {
     #[inline]
     fn push_str(&mut self, value: &str) {
-        const CHUNK_BYTES: usize = 1024;
-        if value.len() <= CHUNK_BYTES {
-            if self.check(value.len()) {
-                self.output.push_str(value);
-            }
-            return;
-        }
-
-        // Font outlines and text attributes can be much larger than the
-        // ordinary markup fragments. Keep cancellation and work accounting
-        // responsive while retaining UTF-8 boundaries.
-        let mut start = 0;
-        for (index, _) in value.char_indices() {
-            if index > start && index - start >= CHUNK_BYTES {
-                if !self.check(index - start) {
-                    return;
-                }
-                self.output.push_str(&value[start..index]);
-                start = index;
-            }
-        }
-        if start < value.len() && self.check(value.len() - start) {
-            self.output.push_str(&value[start..]);
-        }
-    }
-
-    #[inline]
-    fn push(&mut self, value: char) {
-        let mut encoded = [0; 4];
-        let value = value.encode_utf8(&mut encoded);
         self.push_str(value);
     }
 
     #[inline]
-    fn stopped(&self) -> bool {
-        self.failure.is_some()
+    fn push(&mut self, value: char) {
+        self.push(value);
     }
 
     #[inline]
-    fn is_bounded(&self) -> bool {
-        true
+    fn stopped(&self) -> bool {
+        self.stopped()
     }
 }
 
@@ -237,6 +131,9 @@ pub(crate) fn push_xml_escaped(out: &mut impl SvgSink, s: &str) {
 /// Escape a string already known to need XML repair or entity references.
 fn push_xml_escaped_repaired(out: &mut impl SvgSink, s: &str) {
     for ch in s.chars() {
+        if out.stopped() {
+            return;
+        }
         let ch = if xml_chars::is_xml_char(ch) {
             ch
         } else {
@@ -251,20 +148,6 @@ fn push_xml_escaped_repaired(out: &mut impl SvgSink, s: &str) {
             _ => out.push(ch),
         }
     }
-}
-
-/// Borrow an attribute value when the XML scanner finds nothing to repair.
-/// Unbounded SVG emission can then reuse the caller's `RenderOptions` strings
-/// without allocating temporary escaped copies. Values containing XML-sensitive
-/// bytes retain the existing repaired representation.
-#[inline]
-fn preescaped_attr(value: &str) -> Cow<'_, str> {
-    if !xml_chars::needs_xml_sanitization(value) {
-        return Cow::Borrowed(value);
-    }
-    let mut escaped = String::with_capacity(value.len() + 4);
-    push_xml_escaped_repaired(&mut escaped, value);
-    Cow::Owned(escaped)
 }
 
 /// Write a float as a minimal SVG attribute value (up to 3 decimal places,
@@ -287,30 +170,41 @@ pub(crate) fn push_f3(out: &mut impl SvgSink, v: f64) {
         return;
     }
 
-    let integer_part = scaled / 1000;
-    let frac_part = (scaled % 1000) as u32;
+    let mut integer = scaled / 1000;
+    let fraction = (scaled % 1000) as u32;
+    if fraction == 0 && integer < 10 && !neg {
+        out.push(char::from(b'0' + integer as u8));
+        return;
+    }
 
+    // Format one number into one fragment, including the sign and fraction.
+    let mut bytes = [0; 25];
+    let mut start = 21;
+    while integer != 0 {
+        start -= 1;
+        bytes[start] = b'0' + (integer % 10) as u8;
+        integer /= 10;
+    }
     if neg {
-        out.push('-');
+        start -= 1;
+        bytes[start] = b'-';
     }
-    // Strip a redundant leading zero (`0.04` → `.04`); a bare integer keeps its
-    // digits.
-    if integer_part != 0 {
-        push_u64(out, integer_part);
+    let mut end = 21;
+    if fraction != 0 {
+        bytes[21] = b'.';
+        bytes[22] = b'0' + (fraction / 100) as u8;
+        bytes[23] = b'0' + (fraction / 10 % 10) as u8;
+        bytes[24] = b'0' + (fraction % 10) as u8;
+        end = if bytes[24] != b'0' {
+            25
+        } else if bytes[23] != b'0' {
+            24
+        } else {
+            23
+        };
     }
-    if frac_part != 0 {
-        let d0 = (frac_part / 100) as u8;
-        let d1 = ((frac_part / 10) % 10) as u8;
-        let d2 = (frac_part % 10) as u8;
-        out.push('.');
-        out.push((b'0' + d0) as char);
-        if d1 != 0 || d2 != 0 {
-            out.push((b'0' + d1) as char);
-            if d2 != 0 {
-                out.push((b'0' + d2) as char);
-            }
-        }
-    }
+    // SAFETY: every byte in this range is an ASCII digit, minus or decimal point.
+    out.push_str(unsafe { std::str::from_utf8_unchecked(&bytes[start..end]) });
 }
 
 /// Write a u64 in decimal to a String buffer (manual, no fmt overhead).
@@ -339,16 +233,24 @@ struct EscapedAttrs<'a> {
     font_family_preescaped: bool,
     fg_color: &'a str,
     fg_color_preescaped: bool,
-    raw_fg_color: &'a str,
 }
 
-impl EscapedAttrs<'_> {
+impl<'a> EscapedAttrs<'a> {
+    fn new(font_family: &'a str, fg_color: &'a str) -> Self {
+        Self {
+            font_family,
+            font_family_preescaped: !xml_chars::needs_xml_sanitization(font_family),
+            fg_color,
+            fg_color_preescaped: !xml_chars::needs_xml_sanitization(fg_color),
+        }
+    }
+
     #[inline]
     fn push_font_family(&self, svg: &mut impl SvgSink) {
         if self.font_family_preescaped {
             svg.push_str(self.font_family);
         } else {
-            push_xml_escaped(svg, self.font_family);
+            push_xml_escaped_repaired(svg, self.font_family);
         }
     }
 
@@ -357,7 +259,7 @@ impl EscapedAttrs<'_> {
         if self.fg_color_preescaped {
             svg.push_str(self.fg_color);
         } else {
-            push_xml_escaped(svg, self.fg_color);
+            push_xml_escaped_repaired(svg, self.fg_color);
         }
     }
 }
@@ -555,18 +457,7 @@ fn emit_svg_to(
     // strokes, delimiter curves) are not clipped at the exact bounding box edge.
     let pad = 0.08 * em;
 
-    let preescaped = !svg.is_bounded();
-    let font_family_escaped = preescaped.then(|| preescaped_attr(&options.font_family));
-    let fg_color_escaped = preescaped.then(|| preescaped_attr(&options.fg_color));
-    let attrs = EscapedAttrs {
-        font_family: font_family_escaped
-            .as_deref()
-            .unwrap_or(&options.font_family),
-        font_family_preescaped: preescaped,
-        fg_color: fg_color_escaped.as_deref().unwrap_or(&options.fg_color),
-        fg_color_preescaped: preescaped,
-        raw_fg_color: &options.fg_color,
-    };
+    let attrs = EscapedAttrs::new(&options.font_family, &options.fg_color);
 
     // SVG header — use fast float formatter
     svg.push_str(r#"<svg xmlns="http://www.w3.org/2000/svg" width=""#);
@@ -600,7 +491,7 @@ pub fn emit_svg_with_limits(
     options: &RenderOptions,
     limits: &SvgLimits,
 ) -> Result<String> {
-    let mut svg = BoundedSvg::new(limits);
+    let mut svg = OutputBuffer::new(4096, limits.emission_limits());
     emit_svg_to(root, options, &mut svg, None);
     svg.finish()
 }
@@ -900,8 +791,7 @@ fn emit_box(
                 font_family: attrs.font_family,
                 font_family_preescaped: attrs.font_family_preescaped,
                 fg_color: color,
-                fg_color_preescaped: false,
-                raw_fg_color: color,
+                fg_color_preescaped: !xml_chars::needs_xml_sanitization(color),
             };
             svg.push_str(r#"<g fill=""#);
             push_xml_escaped(svg, color);
@@ -926,7 +816,7 @@ fn emit_box(
         } => {
             let extent = (layout.width, layout.height, layout.depth);
             let colors = (bg_color.as_deref(), border_color.as_deref());
-            push_box(svg, (x, y), extent, em, colors, attrs.raw_fg_color);
+            push_box(svg, (x, y), extent, em, colors, attrs.fg_color);
 
             // Content
             let cx = x + child.dx * em;
@@ -963,30 +853,22 @@ pub fn emit_svg_arena(
 }
 
 fn emit_svg_arena_to(
-    arena: &LayoutArena,
-    root: LayoutBoxId,
-    options: &RenderOptions,
+    layout: SvgLayout<'_>,
     svg: &mut impl SvgSink,
     metadata: Option<&SvgMetadata>,
 ) {
+    let SvgLayout {
+        arena,
+        root,
+        options,
+        x_bounds: (view_x_px, width_px),
+    } = layout;
     let root_box = arena.get(root);
     let em = options.font_size_px;
-    let (view_x_px, width_px) = svg_x_bounds_px_arena(arena, root, em);
     let height_px = (root_box.height + root_box.depth) * em;
     let depth_px = root_box.depth * em;
 
-    let preescaped = !svg.is_bounded();
-    let font_family_escaped = preescaped.then(|| preescaped_attr(&options.font_family));
-    let fg_color_escaped = preescaped.then(|| preescaped_attr(&options.fg_color));
-    let attrs = EscapedAttrs {
-        font_family: font_family_escaped
-            .as_deref()
-            .unwrap_or(&options.font_family),
-        font_family_preescaped: preescaped,
-        fg_color: fg_color_escaped.as_deref().unwrap_or(&options.fg_color),
-        fg_color_preescaped: preescaped,
-        raw_fg_color: &options.fg_color,
-    };
+    let attrs = EscapedAttrs::new(&options.font_family, &options.fg_color);
 
     // SVG header — identical format to emit_svg
     let pad = 0.08 * em;
@@ -1021,21 +903,16 @@ pub fn emit_svg_arena_with_limits(
     options: &RenderOptions,
     limits: &SvgLimits,
 ) -> Result<String> {
-    let mut svg = BoundedSvg::new(limits);
-    emit_svg_arena_to(arena, root, options, &mut svg, None);
-    svg.finish()
+    emit_text_svg(SvgLayout::new(arena, root, options), limits, None)
 }
 
-/// Emit an arena text SVG with profile metadata while enforcing output limits.
-pub(crate) fn emit_svg_arena_with_metadata_and_limits(
-    arena: &LayoutArena,
-    root: LayoutBoxId,
-    options: &RenderOptions,
-    metadata: &SvgMetadata,
+pub(super) fn emit_text_svg(
+    layout: SvgLayout<'_>,
     limits: &SvgLimits,
+    metadata: Option<&SvgMetadata>,
 ) -> Result<String> {
-    let mut svg = BoundedSvg::new(limits);
-    emit_svg_arena_to(arena, root, options, &mut svg, Some(metadata));
+    let mut svg = OutputBuffer::new(4096, limits.emission_limits());
+    emit_svg_arena_to(layout, &mut svg, metadata);
     svg.finish()
 }
 
@@ -1298,8 +1175,7 @@ fn emit_box_arena(
                 font_family: attrs.font_family,
                 font_family_preescaped: attrs.font_family_preescaped,
                 fg_color: color,
-                fg_color_preescaped: false,
-                raw_fg_color: color,
+                fg_color_preescaped: !xml_chars::needs_xml_sanitization(color),
             };
             svg.push_str(r#"<g fill=""#);
             push_xml_escaped(svg, color);
@@ -1323,7 +1199,7 @@ fn emit_box_arena(
         } => {
             let extent = (layout.width, layout.height, layout.depth);
             let colors = (bg_color.as_deref(), border_color.as_deref());
-            push_box(svg, (x, y), extent, em, colors, attrs.raw_fg_color);
+            push_box(svg, (x, y), extent, em, colors, attrs.fg_color);
 
             // Content — arena version stores child without position offset,
             // so we must apply padding here (heap version stored dx=padding in PositionedBox)
@@ -1471,11 +1347,11 @@ mod tests {
 
     #[test]
     fn preescaped_attrs_borrow_clean_values_and_repair_sensitive_values() {
-        assert!(matches!(preescaped_attr("serif"), Cow::Borrowed("serif")));
-        assert!(matches!(
-            preescaped_attr("A&B\u{13}"),
-            Cow::Owned(value) if value == "A&amp;B\u{FFFD}"
-        ));
+        let attrs = EscapedAttrs::new("serif", "A&B\u{13}");
+        assert!(attrs.font_family_preescaped);
+        let mut output = String::new();
+        attrs.push_fg_color(&mut output);
+        assert_eq!(output, "A&amp;B\u{FFFD}");
     }
     use crate::ast::*;
     use crate::render::layout::{PositionedBox, layout_expr};

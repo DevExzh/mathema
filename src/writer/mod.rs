@@ -1,3 +1,4 @@
+pub(crate) mod buffer;
 pub mod latex;
 pub mod limits;
 pub mod mathml;

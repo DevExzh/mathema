@@ -20,13 +20,17 @@ fn mathml_observes_cancellation_during_emission() {
     thread_local! {
         static CANCEL: std::cell::Cell<Option<Arc<AtomicBool>>> = const { std::cell::Cell::new(None) };
     }
+    thread_local! { static LARGEST: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
     let result = control.scope(|| {
         CANCEL.set(Some(control.cancellation_handle()));
         // Cancel as the already-running writer grows its output buffer. This
         // exercises mid-write cancellation independently of thread scheduling.
         let result = byte_buffers::observe(
-            |_| {
-                if let Some(flag) = CANCEL.take() {
+            |size| {
+                LARGEST.set(LARGEST.get().max(size));
+                if size >= 8192
+                    && let Some(flag) = CANCEL.take()
+                {
                     flag.store(true, std::sync::atomic::Ordering::Release);
                 }
             },
@@ -37,6 +41,11 @@ fn mathml_observes_cancellation_during_emission() {
         Ok(())
     });
     assert!(matches!(result, Err(Error::RequestCancelled)));
+    assert_eq!(
+        LARGEST.get(),
+        8192,
+        "the cancelled writer grew the buffer again"
+    );
     assert!(control.work() > 0 && control.work() < baseline.work() / 2);
 }
 
@@ -578,10 +587,11 @@ fn clones_share_work_and_cancellation_while_forks_start_fresh() {
         .unwrap();
     assert_eq!(control.work(), 2);
     assert!(control.checkpoint(2).is_err());
+    let independent = control.fork();
     control.cancel();
     assert!(control.clone().is_cancelled());
-
-    let independent = control.fork();
+    assert!(!independent.is_cancelled());
+    assert!(!control.fork().is_cancelled());
     assert_eq!(independent.work(), 0);
     independent.checkpoint(3).unwrap();
     assert!(matches!(

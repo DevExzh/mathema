@@ -4,16 +4,16 @@
 //! Glyph outlines are defined once in `<defs>` and referenced via `<use>`.
 
 use super::RenderOptions;
+use super::SvgLayout;
 use super::SvgLimits;
 use super::SvgMetadata;
 use super::arena::{ArenaBoxKind, LayoutArena, LayoutBoxId};
-use super::emit::{BoundedSvg, SvgSink};
-use super::emit::{
-    push_f3, push_u64, push_xml_escaped, svg_x_bounds_px, svg_x_bounds_px_arena, write_escaped_char,
-};
+use super::emit::SvgSink;
+use super::emit::{push_f3, push_u64, push_xml_escaped, svg_x_bounds_px, write_escaped_char};
 use super::fonts_registry::{self, FontId};
 use super::layout::{BoxKind, LayoutBox};
 use super::subset::GlyphSet;
+use crate::writer::buffer::OutputBuffer;
 
 /// Wrap an SVG sink and prefix only the static glyph ID/reference tokens
 /// emitted by this module. Text, path data, metadata, and CSS values pass
@@ -40,11 +40,6 @@ impl<S: SvgSink> SvgSink for PrefixedSink<'_, S> {
 
     fn stopped(&self) -> bool {
         self.inner.stopped()
-    }
-
-    #[inline]
-    fn is_bounded(&self) -> bool {
-        self.inner.is_bounded()
     }
 
     fn push_id_prefix(&mut self) {
@@ -157,17 +152,16 @@ fn push_svg_open(
 /// The `<defs>` path strings dominate the byte count and are cheap to sum, so a
 /// single pass over them gives a good initial allocation and avoids repeated
 /// `String` regrowth on larger formulas.
-#[cfg(test)]
 fn estimate_capacity(glyphs: &GlyphSet) -> usize {
     let mut cap = 256usize; // header + closing tag
     for fg in glyphs.fonts.values() {
         for outline in fg.glyphs.values() {
             // `<path id="…" d="…"/>` plus a reference (`<use …/>`) per glyph.
-            cap += outline.svg_path_data().len() + 96;
+            cap = cap.saturating_add(outline.svg_path_data().len() + 96);
         }
     }
     for outline in glyphs.variants.values() {
-        cap += outline.svg_path_data().len() + 96;
+        cap = cap.saturating_add(outline.svg_path_data().len() + 96);
     }
     cap.max(4096)
 }
@@ -222,7 +216,7 @@ pub fn emit_svg_with_fonts_limits(
     glyphs: &GlyphSet,
     limits: &SvgLimits,
 ) -> crate::error::Result<String> {
-    let mut svg = BoundedSvg::new(limits);
+    let mut svg = OutputBuffer::new(estimate_capacity(glyphs), limits.emission_limits());
     emit_svg_with_fonts_to(root, options, glyphs, &mut svg, None);
     svg.finish()
 }
@@ -236,7 +230,7 @@ pub fn emit_svg_with_fonts_limits_prefixed(
     limits: &SvgLimits,
     prefix: &str,
 ) -> crate::error::Result<String> {
-    let mut svg = BoundedSvg::new(limits);
+    let mut svg = OutputBuffer::new(estimate_capacity(glyphs), limits.emission_limits());
     let mut sink = PrefixedSink::new(&mut svg, prefix);
     emit_svg_with_fonts_to(root, options, glyphs, &mut sink, None);
     svg.finish()
@@ -789,21 +783,24 @@ pub fn emit_svg_with_fonts_arena(
     glyphs: &GlyphSet,
 ) -> String {
     let mut svg = String::with_capacity(estimate_capacity(glyphs));
-    emit_svg_with_fonts_arena_to(arena, root, options, glyphs, &mut svg, None);
+    emit_svg_with_fonts_arena_to(SvgLayout::new(arena, root, options), glyphs, &mut svg, None);
     svg
 }
 
 fn emit_svg_with_fonts_arena_to(
-    arena: &LayoutArena,
-    root: LayoutBoxId,
-    options: &RenderOptions,
+    layout: SvgLayout<'_>,
     glyphs: &GlyphSet,
     svg: &mut impl SvgSink,
     metadata: Option<&SvgMetadata>,
 ) {
+    let SvgLayout {
+        arena,
+        root,
+        options,
+        x_bounds: (view_x_px, width_px),
+    } = layout;
     let root_box = arena.get(root);
     let em = options.font_size_px;
-    let (view_x_px, width_px) = svg_x_bounds_px_arena(arena, root, em);
     let height_px = (root_box.height + root_box.depth) * em;
     let depth_px = root_box.depth * em;
 
@@ -831,61 +828,20 @@ fn emit_svg_with_fonts_arena_to(
     svg.push_str("</svg>");
 }
 
-/// Emit an arena embedded-outline SVG while enforcing output and cancellation limits.
-pub fn emit_svg_with_fonts_arena_limits(
-    arena: &LayoutArena,
-    root: LayoutBoxId,
-    options: &RenderOptions,
+pub(super) fn emit_outline_svg(
+    layout: SvgLayout<'_>,
     glyphs: &GlyphSet,
     limits: &SvgLimits,
-) -> crate::error::Result<String> {
-    let mut svg = BoundedSvg::new(limits);
-    emit_svg_with_fonts_arena_to(arena, root, options, glyphs, &mut svg, None);
-    svg.finish()
-}
-
-/// Emit an arena standalone SVG with profile metadata while enforcing limits.
-pub(crate) fn emit_svg_with_fonts_arena_metadata_limits(
-    arena: &LayoutArena,
-    root: LayoutBoxId,
-    options: &RenderOptions,
-    glyphs: &GlyphSet,
-    metadata: &SvgMetadata,
-    limits: &SvgLimits,
-) -> crate::error::Result<String> {
-    let mut svg = BoundedSvg::new(limits);
-    emit_svg_with_fonts_arena_to(arena, root, options, glyphs, &mut svg, Some(metadata));
-    svg.finish()
-}
-
-/// Emit a bounded arena-based outlined SVG while prefixing generated IDs.
-pub fn emit_svg_with_fonts_arena_limits_prefixed(
-    arena: &LayoutArena,
-    root: LayoutBoxId,
-    options: &RenderOptions,
-    glyphs: &GlyphSet,
-    limits: &SvgLimits,
-    prefix: &str,
-) -> crate::error::Result<String> {
-    let mut svg = BoundedSvg::new(limits);
-    let mut sink = PrefixedSink::new(&mut svg, prefix);
-    emit_svg_with_fonts_arena_to(arena, root, options, glyphs, &mut sink, None);
-    svg.finish()
-}
-
-/// Emit a bounded arena standalone SVG with profile metadata and prefixed IDs.
-pub(crate) fn emit_svg_with_fonts_arena_metadata_limits_prefixed(
-    arena: &LayoutArena,
-    root: LayoutBoxId,
-    options: &RenderOptions,
-    glyphs: &GlyphSet,
-    metadata: &SvgMetadata,
-    limits: &SvgLimits,
-    prefix: &str,
-) -> crate::error::Result<String> {
-    let mut svg = BoundedSvg::new(limits);
-    let mut sink = PrefixedSink::new(&mut svg, prefix);
-    emit_svg_with_fonts_arena_to(arena, root, options, glyphs, &mut sink, Some(metadata));
+    prefix: Option<&str>,
+    metadata: Option<&SvgMetadata>,
+) -> crate::Result<String> {
+    let mut svg = OutputBuffer::new(estimate_capacity(glyphs), limits.emission_limits());
+    if let Some(prefix) = prefix {
+        let mut sink = PrefixedSink::new(&mut svg, prefix);
+        emit_svg_with_fonts_arena_to(layout, glyphs, &mut sink, metadata);
+    } else {
+        emit_svg_with_fonts_arena_to(layout, glyphs, &mut svg, metadata);
+    }
     svg.finish()
 }
 

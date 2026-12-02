@@ -2,38 +2,69 @@
 
 use std::io::{self, Write};
 
+use crate::writer::buffer::{EmissionControl, POLL_BYTES};
 use crate::{Error, OutputLimits, Result};
 
 pub(super) struct XmlBytes {
     pub bytes: Vec<u8>,
-    limits: OutputLimits,
+    max_bytes: usize,
+    poll_at: usize,
+    control: EmissionControl,
 }
 
 impl XmlBytes {
-    pub(super) fn new(capacity: usize, limits: &OutputLimits) -> Self {
-        Self {
-            bytes: Vec::with_capacity(capacity.min(limits.max_bytes.unwrap_or(capacity))),
-            limits: limits.clone(),
-        }
+    pub(super) fn new(capacity: usize, limits: &OutputLimits) -> Result<Self> {
+        let max_bytes = limits.max_bytes.unwrap_or(usize::MAX);
+        let control = EmissionControl::new(limits.clone());
+        control.poll()?;
+        Ok(Self {
+            bytes: Vec::with_capacity(capacity.min(max_bytes)),
+            max_bytes,
+            poll_at: control.initial_boundary(),
+            control,
+        })
     }
 
-    pub(super) fn insert(&mut self, at: usize, value: &[u8]) -> Result<()> {
-        self.check(value.len())?;
-        self.bytes.splice(at..at, value.iter().copied());
+    pub(super) fn finish(self) -> Result<Vec<u8>> {
+        self.control.poll()?;
+        Ok(self.bytes)
+    }
+
+    pub(super) fn insert(&mut self, mut at: usize, mut value: &[u8]) -> Result<()> {
+        while !value.is_empty() {
+            let size = self.writable(value.len())?;
+            self.bytes.splice(at..at, value[..size].iter().copied());
+            value = &value[size..];
+            at += size;
+        }
         Ok(())
     }
 
-    fn check(&self, additional: usize) -> Result<()> {
-        self.limits
-            .check_bytes(self.bytes.len().saturating_add(additional))
+    fn writable(&mut self, additional: usize) -> Result<usize> {
+        let len = self.bytes.len();
+        if additional > self.max_bytes - len {
+            return Err(Error::OutputLimit {
+                limit: self.max_bytes,
+            });
+        }
+        if len == self.poll_at {
+            self.control.poll()?;
+            self.poll_at = len.saturating_add(POLL_BYTES);
+        }
+        let size = additional.min(self.poll_at - len);
+        let capacity = self.bytes.capacity();
+        if len + size > capacity && capacity.saturating_mul(2).max(8) > self.max_bytes {
+            self.bytes.reserve_exact(self.max_bytes - len);
+        }
+        Ok(size)
     }
 }
 
 impl Write for XmlBytes {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.check(buf.len()).map_err(io::Error::other)?;
-        self.bytes.extend_from_slice(buf);
-        Ok(buf.len())
+        let size = self.writable(buf.len()).map_err(io::Error::other)?;
+        self.bytes.extend_from_slice(&buf[..size]);
+        Ok(size)
     }
 
     fn flush(&mut self) -> io::Result<()> {

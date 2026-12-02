@@ -8,13 +8,12 @@ use super::LossReport;
 use crate::ast::Rational;
 use crate::error::LatexProfile;
 use crate::unicode::tex_letters::is_tex_letter;
-use crate::writer::limits::{OutputFailure, OutputLimits};
+use crate::writer::buffer::OutputBuffer;
+use crate::writer::limits::OutputLimits;
 
 /// A named operator gives literal punctuation different TeX math codes.
 pub(super) struct LatexBuffer {
-    text: String,
-    limits: Option<OutputLimits>,
-    failure: Option<OutputFailure>,
+    text: OutputBuffer,
     /// Where the output ended when it last ended with a control word.
     word_end: usize,
     pub(super) in_operator_name: bool,
@@ -112,9 +111,7 @@ impl LatexBuffer {
         limits: Option<OutputLimits>,
     ) -> Self {
         Self {
-            text: String::with_capacity(256),
-            limits,
-            failure: None,
+            text: OutputBuffer::new(256, limits.unwrap_or_else(OutputLimits::unlimited)),
             word_end: usize::MAX,
             in_operator_name: false,
             keep_undefined,
@@ -128,40 +125,13 @@ impl LatexBuffer {
 
     #[inline]
     pub(super) fn stopped(&self) -> bool {
-        self.failure.is_some()
-    }
-
-    fn reserve_output(&mut self, additional: usize) -> bool {
-        if self.failure.is_some() {
-            return false;
-        }
-        let Some(limits) = self.limits.as_ref() else {
-            return true;
-        };
-        if let Err(error) = crate::error::request_checkpoint(1) {
-            self.failure = Some(OutputFailure::from_error(error));
-            return false;
-        }
-        if limits.is_cancelled() {
-            self.failure = Some(OutputFailure::Cancelled);
-            return false;
-        }
-        if let Some(limit) = limits.max_bytes
-            && self.text.len().saturating_add(additional) > limit
-        {
-            self.failure = Some(OutputFailure::Bytes(limit));
-            return false;
-        }
-        true
+        self.text.stopped()
     }
 
     /// Write a character that is not the start of a control sequence.
     #[inline]
     pub(super) fn push(&mut self, ch: char) {
         let separator = self.word_end == self.text.len() && extends_word(ch);
-        if !self.reserve_output(ch.len_utf8() + usize::from(separator)) {
-            return;
-        }
         if separator {
             self.text.push(' ');
         }
@@ -171,10 +141,6 @@ impl LatexBuffer {
     /// Write `text`, which holds the control words in it whole.
     #[inline]
     pub(super) fn push_str(&mut self, text: &str) {
-        let extra = usize::from(self.word_end == self.text.len() && text.starts_with(extends_word));
-        if !self.reserve_output(text.len() + extra) {
-            return;
-        }
         if self.word_end == self.text.len() && text.starts_with(extends_word) {
             self.text.push(' ');
         }
@@ -201,7 +167,7 @@ impl LatexBuffer {
     /// Write the control sequence `\name` + `suffix`.
     pub(super) fn command_with_suffix(&mut self, name: &str, suffix: &str) {
         let extra = 1 + name.len() + suffix.len();
-        if !self.reserve_output(extra) {
+        if !self.text.fits(extra) {
             return;
         }
         #[cfg(debug_assertions)]
@@ -239,7 +205,7 @@ impl LatexBuffer {
     /// control word, at byte offset `at`, keeping the recorded ends on the
     /// same output.
     pub(super) fn insert_text(&mut self, at: usize, text: &str) {
-        if !self.reserve_output(text.len()) {
+        if !self.text.fits(text.len()) {
             return;
         }
         debug_assert!(!text.starts_with(extends_word) && !ends_with_word(text));
@@ -260,7 +226,7 @@ impl LatexBuffer {
         let Some(&first) = at.first() else {
             return;
         };
-        if !self.reserve_output(text.len().saturating_mul(at.len())) {
+        if !self.text.fits(text.len().saturating_mul(at.len())) {
             return;
         }
         debug_assert!(!text.starts_with(extends_word) && !ends_with_word(text));
@@ -285,11 +251,11 @@ impl LatexBuffer {
     /// Replace the character at byte offset `at` by `text`, which is at least
     /// as long.
     pub(super) fn replace_char(&mut self, at: usize, text: &str) {
-        if self.failure.is_some() || at > self.text.len() {
+        if self.text.stopped() || at > self.text.len() {
             return;
         }
         let len = self.text[at..].chars().next().map_or(0, char::len_utf8);
-        if !self.reserve_output(text.len().saturating_sub(len)) {
+        if !self.text.fits(text.len().saturating_sub(len)) {
             return;
         }
         self.record(text);
@@ -308,7 +274,7 @@ impl LatexBuffer {
 
     /// Cut the output back to `len` bytes.
     pub(super) fn truncate_text(&mut self, len: usize) {
-        if self.failure.is_some() || len > self.text.len() {
+        if self.text.stopped() || len > self.text.len() {
             return;
         }
         self.text.truncate(len);
@@ -329,18 +295,18 @@ impl LatexBuffer {
     }
 
     pub(super) fn finish_result(mut self) -> crate::Result<String> {
-        if let Some(failure) = self.failure {
-            return Err(failure.into_error());
+        if self.stopped() {
+            return self.text.finish();
         }
         self.command_ends.sort_unstable();
         self.command_ends.dedup();
         for at in std::mem::take(&mut self.command_ends).into_iter().rev() {
             if self.text[at..].trim_start().starts_with('{') {
                 self.record("\\relax");
-                if !self.reserve_output(6) {
-                    return Err(self.failure.expect("reserve failure").into_error());
-                }
                 self.text.insert_str(at, "\\relax");
+                if self.stopped() {
+                    return self.text.finish();
+                }
             }
         }
         #[cfg(debug_assertions)]
@@ -351,16 +317,13 @@ impl LatexBuffer {
                 excerpt(&self.text, word)
             );
         }
-        if let Some(limits) = &self.limits {
-            limits.check_bytes(self.text.len())?;
-        }
-        Ok(self.text)
+        self.text.finish()
     }
 }
 
 impl std::ops::Deref for LatexBuffer {
-    type Target = String;
-    fn deref(&self) -> &String {
+    type Target = str;
+    fn deref(&self) -> &str {
         &self.text
     }
 }

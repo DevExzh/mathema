@@ -118,7 +118,9 @@ pub enum Error {
     Io(#[from] std::io::Error),
 
     /// The input exceeded the configured [`Config::max_input_bytes`] limit.
-    #[error("input size {size} bytes exceeds configured limit of {limit} bytes")]
+    #[error(
+        "input size {size} bytes exceeds configured limit of {limit} bytes (set Config::with_max_input_bytes to override)"
+    )]
     InputTooLarge {
         /// Size of the rejected input, in bytes.
         size: usize,
@@ -128,7 +130,7 @@ pub enum Error {
 
     /// Parsing stopped because the input needed more of a bounded resource
     /// than the [`Config`] allows (see [`LimitKind`]).
-    #[error("{kind} limit of {limit} exceeded")]
+    #[error("{kind} limit of {limit} exceeded{hint}", hint = kind.override_hint(*limit))]
     LimitExceeded {
         /// Which configured limit was exceeded.
         kind: LimitKind,
@@ -261,6 +263,19 @@ pub enum LimitKind {
     OutputBytes,
 }
 
+impl LimitKind {
+    fn override_hint(self, limit: usize) -> &'static str {
+        match self {
+            Self::Work => " (set RequestControl::with_max_work to override)",
+            Self::Nodes => " (set Config::with_max_nodes to override)",
+            Self::Depth if limit < DEFAULT_MAX_DEPTH => " (set Config::with_max_depth to override)",
+            Self::Depth => " (maximum supported AST depth)",
+            Self::OutputBytes => " (set Config::with_max_output_bytes to override)",
+            Self::ListLength | Self::ArenaSize => "",
+        }
+    }
+}
+
 impl std::fmt::Display for LimitKind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
@@ -308,14 +323,16 @@ impl RequestControl {
 
     /// Create a request control with a maximum number of cooperative work
     /// units. A work unit is intentionally abstract and stable only within a
-    /// reader implementation.
+    /// implementation. During text and SVG emission, writers poll at entry,
+    /// exit and at least every 4 KiB copied into the sink. MTEF also polls
+    /// at node and glyph boundaries.
     #[must_use]
     pub fn with_max_work(max_work: usize) -> Self {
         Self::with_ceiling(Some(max_work))
     }
 
     /// Start a fresh, uncancelled request with this control's work ceiling and
-    /// a zero work counter. Cancelling either request affects only its clones.
+    /// a zero work counter. Parent cancellation leaves existing forks running.
     #[must_use]
     pub fn fork(&self) -> Self {
         Self::with_ceiling(self.state.max_work)
@@ -437,6 +454,10 @@ pub(crate) fn request_checkpoint(units: usize) -> Result<()> {
         Some(control) => control.checkpoint(units),
         None => Ok(()),
     })
+}
+
+pub(crate) fn active_request_control() -> Option<RequestControl> {
+    ACTIVE_CONTROL.with(|slot| slot.borrow().clone())
 }
 
 /// Whether the current thread is inside a controlled request. This lets
@@ -953,7 +974,7 @@ impl Config {
         self
     }
 
-    /// Override the input-scaled output byte budget. Pass `None` for unlimited
+    /// Override the default text, SVG and raster encoded-byte budgets. Pass `None` for unlimited
     /// output. Explicit per-call output limits take precedence.
     #[must_use]
     pub fn with_max_output_bytes(mut self, max_bytes: Option<usize>) -> Self {

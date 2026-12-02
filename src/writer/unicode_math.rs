@@ -43,89 +43,34 @@ impl UnicodeSink for String {
     }
 }
 
-struct LimitedUnicode {
-    text: String,
-    limits: OutputLimits,
-    failure: Option<crate::writer::limits::OutputFailure>,
-}
+use super::buffer::OutputBuffer;
 
-impl LimitedUnicode {
-    fn new(limits: &OutputLimits) -> Self {
-        Self {
-            text: String::new(),
-            limits: limits.clone(),
-            failure: None,
-        }
-    }
-
-    fn check(&mut self, additional: usize) -> bool {
-        if self.failure.is_some() {
-            return false;
-        }
-        if let Err(error) = crate::error::request_checkpoint(1) {
-            self.failure = Some(crate::writer::limits::OutputFailure::from_error(error));
-            return false;
-        }
-        if self.limits.is_cancelled() {
-            self.failure = Some(crate::writer::limits::OutputFailure::Cancelled);
-            return false;
-        }
-        if let Some(limit) = self.limits.max_bytes
-            && self.text.len().saturating_add(additional) > limit
-        {
-            self.failure = Some(crate::writer::limits::OutputFailure::Bytes(limit));
-            return false;
-        }
-        true
-    }
-
-    fn finish(self) -> Result<String> {
-        if let Some(failure) = self.failure {
-            return Err(failure.into_error());
-        }
-        Ok(self.text)
-    }
-}
-
-impl std::ops::Deref for LimitedUnicode {
-    type Target = str;
-    fn deref(&self) -> &str {
-        &self.text
-    }
-}
-
-impl UnicodeSink for LimitedUnicode {
+impl UnicodeSink for OutputBuffer {
     fn push(&mut self, value: char) {
-        if self.check(value.len_utf8()) {
-            self.text.push(value);
-        }
+        self.push(value);
     }
     fn push_str(&mut self, value: &str) {
-        if self.check(value.len()) {
-            self.text.push_str(value);
-        }
+        self.push_str(value);
     }
     fn insert(&mut self, at: usize, value: char) {
-        if self.check(value.len_utf8()) {
-            self.text.insert(at, value);
-        }
+        self.insert_str(at, value.encode_utf8(&mut [0; 4]));
     }
     fn truncate(&mut self, at: usize) {
-        self.text.truncate(at);
+        self.truncate(at);
     }
     fn replace_range(&mut self, range: std::ops::Range<usize>, value: &str) {
-        let old = range.end.saturating_sub(range.start);
-        if value.len() <= old || self.check(value.len() - old) {
-            self.text.replace_range(range, value);
-        }
+        self.replace_range(range, value);
     }
     fn repeat_char(&mut self, value: char, count: usize) {
         for _ in 0..count {
+            if self.stopped() {
+                break;
+            }
             self.push(value);
         }
     }
     fn stopped(&self) -> bool {
-        self.failure.is_some()
+        self.stopped()
     }
 }
 
@@ -574,7 +519,7 @@ impl MathWriter for UnicodeMathWriter {
             super::normalize_leading_scripts_for_write(&mut compact, config)?;
             return write_compact_limited_validated(&compact, &config.output_limits());
         }
-        let mut out = LimitedUnicode::new(&config.output_limits());
+        let mut out = OutputBuffer::new(256, config.output_limits());
         write_nodes_with_style(&mut out, &expr.nodes, MathStyle::from(expr.display));
         out.finish()
     }
@@ -595,7 +540,7 @@ impl MathWriter for UnicodeMathWriter {
 }
 
 fn write_compact_limited_validated(expr: &CompactExpr, limits: &OutputLimits) -> Result<String> {
-    let mut out = LimitedUnicode::new(limits);
+    let mut out = OutputBuffer::new(256, limits.clone());
     let arena = &expr.arena;
     write_nodes_c_with_style(&mut out, arena, expr.roots, MathStyle::from(expr.display));
     out.finish()
