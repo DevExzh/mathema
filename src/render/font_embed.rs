@@ -45,13 +45,13 @@ pub struct FontInfo {
 /// are static, so caching turns repeated renders into cheap clones. Outlines are
 /// stored behind an [`Arc`] so a cache hit is a refcount bump rather than a deep
 /// clone of the (potentially large) `path_data: String`.
-type OutlineCache<K> = FontCache<K, Arc<GlyphOutline>>;
+type OutlineCache = FontCache<Arc<GlyphOutline>>;
 
-static GLYPH_CACHE: LazyLock<OutlineCache<(FontId, char)>> = LazyLock::new(FontCache::new);
+static GLYPH_CACHE: LazyLock<OutlineCache> = LazyLock::new(FontCache::new);
 
 /// Cache of extracted outlines keyed by `(font, glyph id)` for MATH-table size
 /// variants (delimiters / large operators) that are not reachable via cmap.
-static VARIANT_CACHE: LazyLock<OutlineCache<(FontId, u16)>> = LazyLock::new(FontCache::new);
+static VARIANT_CACHE: LazyLock<OutlineCache> = LazyLock::new(FontCache::new);
 
 /// Font-level metrics (units per em) for a font identity.
 #[inline]
@@ -77,16 +77,15 @@ pub fn parse_font_info(font_data: &[u8]) -> Option<FontInfo> {
 /// [`crate::render::subset::build_glyph_set`]) only pay a refcount bump on a
 /// cache hit rather than cloning the outline's `path_data`.
 pub fn extract_glyph(font: FontId, ch: char) -> Option<Arc<GlyphOutline>> {
-    if let Some(hit) = GLYPH_CACHE.get(&(font, ch)) {
-        return Some(hit);
-    }
-    let gid = fonts_registry::glyph_index(font, ch)?;
-    let outline = Arc::new(extract_glyph_by_id_from_face(
-        fonts_registry::face(font),
-        gid.0,
-    )?);
-    GLYPH_CACHE.insert((font, ch), outline.clone(), outline.path_data.capacity());
-    Some(outline)
+    GLYPH_CACHE.lookup(
+        font,
+        ch as u32,
+        || {
+            let gid = fonts_registry::glyph_index(font, ch)?;
+            extract_glyph_by_id_from_face(fonts_registry::face(font), gid.0).map(Arc::new)
+        },
+        |outline| outline.path_data.capacity(),
+    )
 }
 
 /// Extract a glyph outline directly by its font glyph index.
@@ -98,19 +97,12 @@ pub fn extract_glyph(font: FontId, ch: char) -> Option<Arc<GlyphOutline>> {
 ///
 /// Returns `None` if the glyph has no outline.
 pub fn extract_glyph_by_id(font: FontId, glyph_id: u16) -> Option<Arc<GlyphOutline>> {
-    if let Some(hit) = VARIANT_CACHE.get(&(font, glyph_id)) {
-        return Some(hit);
-    }
-    let outline = Arc::new(extract_glyph_by_id_from_face(
-        fonts_registry::face(font),
-        glyph_id,
-    )?);
-    VARIANT_CACHE.insert(
-        (font, glyph_id),
-        outline.clone(),
-        outline.path_data.capacity(),
-    );
-    Some(outline)
+    VARIANT_CACHE.lookup(
+        font,
+        u32::from(glyph_id),
+        || extract_glyph_by_id_from_face(fonts_registry::face(font), glyph_id).map(Arc::new),
+        |outline| outline.path_data.capacity(),
+    )
 }
 
 pub(super) fn clear_caches() {

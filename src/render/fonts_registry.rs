@@ -13,7 +13,7 @@
 //! [`text_font_for_style`] returns `None`.
 
 use super::font_cache::FontCache;
-use std::sync::{LazyLock, OnceLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 
 use crate::ast::TextStyle;
 
@@ -214,8 +214,8 @@ static ASCII_SCRIPT_GLYPHS: [OnceLock<Option<ScriptGlyph>>; 128] = [const { Once
 static ALPHANUMERIC_SCRIPT_GLYPHS: [OnceLock<Option<ScriptGlyph>>; 1024] =
     [const { OnceLock::new() }; 1024];
 
-/// Borrow a cached design for common scripts. Read the occasional other
-/// design directly from the immutable font.
+static OTHER_SCRIPT_GLYPHS: LazyLock<FontCache<Arc<ScriptGlyph>>> = LazyLock::new(FontCache::new);
+
 #[inline]
 fn with_script_glyph<T>(ch: char, use_glyph: impl FnOnce(&ScriptGlyph) -> T) -> Option<T> {
     let code = ch as u32;
@@ -234,7 +234,15 @@ fn with_script_glyph<T>(ch: char, use_glyph: impl FnOnce(&ScriptGlyph) -> T) -> 
             .as_ref()
             .map(use_glyph);
     }
-    read_script_glyph(ch).as_ref().map(use_glyph)
+    OTHER_SCRIPT_GLYPHS
+        .lookup(
+            FontId::Math,
+            ch as u32,
+            || read_script_glyph(ch).map(Arc::new),
+            |_| std::mem::size_of::<ScriptGlyph>(),
+        )
+        .as_deref()
+        .map(use_glyph)
 }
 
 /// The font for `ch`, a character of the Math font, in a style of the given size
@@ -293,11 +301,11 @@ pub fn font_info(id: FontId) -> FontInfo {
 /// Cache of font-derived metrics keyed by `(FontId, char)` for the text faces.
 /// Metric extraction parses CFF/glyf tables, so caching avoids redoing the work
 /// for repeated glyphs across the layout and the emitters.
-static TEXT_METRICS_CACHE: LazyLock<FontCache<(FontId, char), GlyphMetrics>> =
-    LazyLock::new(FontCache::new);
+static TEXT_METRICS_CACHE: LazyLock<FontCache<GlyphMetrics>> = LazyLock::new(FontCache::new);
 
 pub(super) fn clear_cache() {
     TEXT_METRICS_CACHE.clear();
+    OTHER_SCRIPT_GLYPHS.clear();
 }
 
 /// Map a styled-text [`TextStyle`] to the Latin Modern text face that best
@@ -366,15 +374,9 @@ pub fn text_metrics(ch: char, italic: bool, font: FontId) -> GlyphMetrics {
     {
         return metrics.unwrap_or_else(|| glyph_metrics_upright(ch));
     }
-    if let Some(hit) = TEXT_METRICS_CACHE.get(&(font, ch)) {
-        return hit;
-    }
-    if let Some(metrics) = face_glyph_metrics(font, ch) {
-        TEXT_METRICS_CACHE.insert((font, ch), metrics, 0);
-        metrics
-    } else {
-        glyph_metrics_upright(ch)
-    }
+    TEXT_METRICS_CACHE
+        .lookup(font, ch as u32, || face_glyph_metrics(font, ch), |_| 0)
+        .unwrap_or_else(|| glyph_metrics_upright(ch))
 }
 
 /// Read advance/bbox metrics for `ch` from `font`'s face, or `None` if absent.

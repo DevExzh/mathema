@@ -1,56 +1,77 @@
-//! Shared storage for lazily computed metrics and outlines.
+//! Shared storage for lazily computed metrics, script designs and outlines.
 
 use std::collections::HashMap;
-use std::hash::Hash;
 use std::sync::{PoisonError, RwLock};
 
+use super::fonts_registry::FontId;
+
 const MAX_ENTRIES: usize = 4096;
+const MISS_SLOTS: usize = 128;
 const MAX_PAYLOAD_BYTES: usize = 4 * 1024 * 1024;
 
-pub(super) struct FontCache<K, V> {
-    inner: RwLock<Entries<K, V>>,
+pub(super) struct FontCache<V> {
+    inner: RwLock<Entries<V>>,
 }
 
-struct Entries<K, V> {
-    values: HashMap<K, V>,
+struct Entries<V> {
+    values: HashMap<u32, V>,
+    // Missing glyphs compete only with other misses. A stream of arbitrary
+    // Unicode characters cannot displace hot outlines or grow this table.
+    misses: [u32; MISS_SLOTS],
     payload_bytes: usize,
 }
 
-impl<K: Eq + Hash, V: Clone> FontCache<K, V> {
+impl<V: Clone> FontCache<V> {
     pub(super) fn new() -> Self {
         Self {
             inner: RwLock::new(Entries {
                 values: HashMap::new(),
+                misses: [0; MISS_SLOTS],
                 payload_bytes: 0,
             }),
         }
     }
 
-    pub(super) fn get(&self, key: &K) -> Option<V> {
-        self.inner
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .values
-            .get(key)
-            .cloned()
-    }
-
-    /// Keep hot entries across requests. New entries that do not fit are
-    /// still usable by the current render.
-    pub(super) fn insert(&self, key: K, value: V, heap_bytes: usize) {
-        let mut entries = self.inner.write().unwrap_or_else(PoisonError::into_inner);
-        if entries.values.len() < MAX_ENTRIES
-            && heap_bytes <= MAX_PAYLOAD_BYTES - entries.payload_bytes
-            && !entries.values.contains_key(&key)
+    pub(super) fn lookup(
+        &self,
+        font: FontId,
+        glyph: u32,
+        compute: impl FnOnce() -> Option<V>,
+        payload: impl FnOnce(&V) -> usize,
+    ) -> Option<V> {
+        // Unicode scalars and font glyph indices both fit in 21 bits.
+        let key = 1 + ((font.index() as u32) << 21 | glyph);
+        let slot = (glyph as usize ^ font.index()) % MISS_SLOTS;
         {
-            entries.values.insert(key, value);
-            entries.payload_bytes += heap_bytes;
+            let entries = self.inner.read().unwrap_or_else(PoisonError::into_inner);
+            if entries.misses[slot] == key {
+                return None;
+            }
+            if let Some(hit) = entries.values.get(&key) {
+                return Some(hit.clone());
+            }
         }
+        let value = compute();
+        let mut entries = self.inner.write().unwrap_or_else(PoisonError::into_inner);
+        if let Some(hit) = &value {
+            let bytes = payload(hit);
+            if entries.values.len() < MAX_ENTRIES - MISS_SLOTS
+                && bytes <= MAX_PAYLOAD_BYTES - entries.payload_bytes
+                && !entries.values.contains_key(&key)
+            {
+                entries.values.insert(key, hit.clone());
+                entries.payload_bytes += bytes;
+            }
+        } else {
+            entries.misses[slot] = key;
+        }
+        value
     }
 
     pub(super) fn clear(&self) {
         let mut entries = self.inner.write().unwrap_or_else(PoisonError::into_inner);
         entries.values = HashMap::new();
+        entries.misses.fill(0);
         entries.payload_bytes = 0;
     }
 }
@@ -62,20 +83,28 @@ mod tests {
     #[test]
     fn entries_and_owned_path_capacity_have_independent_ceilings() {
         let cache = FontCache::new();
-        for key in 0..MAX_ENTRIES {
-            cache.insert(key, key, 0);
+        let insert = |key, bytes| cache.lookup(FontId::Math, key, || Some(key), |_| bytes);
+        for key in 0..MAX_ENTRIES as u32 {
+            insert(key, 0);
         }
-        cache.insert(MAX_ENTRIES, MAX_ENTRIES, 0);
-        assert_eq!(cache.get(&(MAX_ENTRIES - 1)), Some(MAX_ENTRIES - 1));
-        assert_eq!(cache.get(&MAX_ENTRIES), None);
+        assert_eq!(
+            cache.inner.read().unwrap().values.len(),
+            MAX_ENTRIES - MISS_SLOTS
+        );
 
         cache.clear();
-        cache.insert(0, 1, MAX_PAYLOAD_BYTES - 1);
-        cache.insert(0, 2, 1);
-        cache.insert(1, 3, 1);
-        cache.insert(2, 4, 1);
-        assert_eq!(cache.get(&0), Some(1));
-        assert_eq!(cache.get(&1), Some(3));
-        assert_eq!(cache.get(&2), None);
+        insert(0, MAX_PAYLOAD_BYTES - 1);
+        insert(0, 1);
+        insert(1, 1);
+        insert(2, 1);
+        assert_eq!(cache.inner.read().unwrap().values.len(), 2);
+        assert_eq!(cache.inner.read().unwrap().payload_bytes, MAX_PAYLOAD_BYTES);
+        assert_eq!(cache.lookup(FontId::Math, 3, || None, |_| 0), None);
+        assert_eq!(
+            cache.lookup(FontId::Math, 3, || panic!("cached miss"), |_| 0),
+            None
+        );
+        cache.clear();
+        assert_eq!(insert(3, 0), Some(3));
     }
 }
