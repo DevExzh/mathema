@@ -30,6 +30,10 @@ jobs:
         run: bun run wasm
       - name: Check generated WASM declarations
         run: node wasm/check-generated-types.mjs web/src/lib/wasm/mathema.d.ts
+      - name: Check npm packages ship the licence and font notices
+        run: |
+          node wasm/package-notices.mjs check web/src/lib/wasm
+          node wasm/package-notices.mjs check web/src/lib/wasm-simd
       - name: Verify portable and SIMD128 WASM packages
         run: |
           sudo apt-get update -qq

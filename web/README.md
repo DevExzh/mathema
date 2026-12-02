@@ -42,7 +42,9 @@ bun run preview
 
 `bun run wasm` builds two web packages. The portable module is generated in
 `src/lib/wasm/` and the SIMD128 module in `src/lib/wasm-simd/`. The loader
-checks SIMD support before fetching the matching package. Run this build after
+checks SIMD support before fetching the matching package. Each package also
+receives the licence and Latin Modern font notices (`../wasm/package-notices.mjs`),
+which must accompany the embedded fonts. Run this build after
 cloning or changing the Rust library. Both output directories are Git-ignored.
 
 ## How it works

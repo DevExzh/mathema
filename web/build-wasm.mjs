@@ -14,4 +14,9 @@ for (const [name, features] of [['wasm', '-relaxed-simd,-simd128'], ['wasm-simd'
     'build', '..', '--target', 'web', '--out-dir', `web/src/lib/${name}`, '--release',
     '--', '--no-default-features', '--features', 'wasm,render',
   ], { cwd: new URL('.', import.meta.url), env, stdio: 'inherit' });
+  // Ship the licence and embedded-font notices with each package.
+  execFileSync(process.execPath, ['../wasm/package-notices.mjs', 'add', `src/lib/${name}`], {
+    cwd: new URL('.', import.meta.url),
+    stdio: 'inherit',
+  });
 }

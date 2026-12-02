@@ -18,7 +18,17 @@ wasm-pack build --target nodejs --no-default-features --features wasm
 wasm-pack build --target bundler --no-default-features --features wasm
 ```
 
-Output goes to `pkg/`. To build a SIMD128 variant with the same public API,
+Output goes to `pkg/`. The module embeds the Latin Modern fonts, so a package
+you distribute must carry their notices; wasm-pack does not add them. Copy them
+in and list them in `package.json` before `npm pack` or `npm publish`, and check
+the result:
+
+```sh
+node wasm/package-notices.mjs add pkg
+node wasm/package-notices.mjs check pkg   # runs npm pack --dry-run
+```
+
+The web demo's `bun run wasm` does this for both of its packages. To build a SIMD128 variant with the same public API,
 enable the WebAssembly target feature and give it its own output directory.
 
 ```sh
