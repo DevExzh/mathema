@@ -10,6 +10,7 @@ pub mod arena;
 pub(crate) mod delimiter_paths;
 #[doc(hidden)]
 pub mod emit;
+mod font_cache;
 #[cfg(feature = "render")]
 #[allow(dead_code)]
 pub(crate) mod font_embed;
@@ -102,6 +103,18 @@ pub fn release_thread_render_cache() -> bool {
     #[cfg(not(feature = "raster"))]
     let raster_released = true;
     arena_released && raster_released
+}
+
+/// Release the process-wide outline, text metric and assembled fallback caches.
+/// Each of the two outline maps holds at most 4,096 entries and 4 MiB of path
+/// string capacity. The text metrics map holds at most 4,096 entries. Fallback
+/// outlines are limited to the embedded recipe table. Fixed font tables are
+/// initialized once per process. In-flight renders can retain their own
+/// references and later renders can refill the caches.
+pub fn clear_font_caches() {
+    font_embed::clear_caches();
+    fonts_registry::clear_cache();
+    glyph_fallback::clear_cache();
 }
 
 /// Options controlling SVG rendering output.

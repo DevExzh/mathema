@@ -761,6 +761,12 @@ struct Assembled {
 static ASSEMBLED: LazyLock<RwLock<HashMap<char, Arc<Assembled>>>> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
 
+pub(super) fn clear_cache() {
+    *ASSEMBLED
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = HashMap::new();
+}
+
 /// The assembled outline for `ch`'s recipe; a recipe whose components vanished
 /// from the font (guarded by tests) yields an empty-but-valid outline.
 fn assemble(ch: char) -> Arc<Assembled> {

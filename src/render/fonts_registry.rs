@@ -12,8 +12,8 @@
 //! fraktur) keep using the Math font via the Unicode-remap path; for those
 //! [`text_font_for_style`] returns `None`.
 
-use std::collections::HashMap;
-use std::sync::{LazyLock, OnceLock, RwLock};
+use super::font_cache::FontCache;
+use std::sync::{LazyLock, OnceLock};
 
 use crate::ast::TextStyle;
 
@@ -209,37 +209,32 @@ fn read_script_glyph(ch: char) -> Option<ScriptGlyph> {
 const MATH_ALPHANUMERICS: u32 = 0x1D400;
 
 /// The designs for scripts, read as characters are first drawn: ASCII and the
-/// math alphanumerics in tables, others (only those of the font) in a map.
+/// math alphanumerics in fixed tables.
 static ASCII_SCRIPT_GLYPHS: [OnceLock<Option<ScriptGlyph>>; 128] = [const { OnceLock::new() }; 128];
 static ALPHANUMERIC_SCRIPT_GLYPHS: [OnceLock<Option<ScriptGlyph>>; 1024] =
     [const { OnceLock::new() }; 1024];
-static OTHER_SCRIPT_GLYPHS: LazyLock<RwLock<HashMap<char, Option<&'static ScriptGlyph>>>> =
-    LazyLock::new(|| RwLock::new(HashMap::new()));
 
-/// The designs of `ch` for scripts, if the Math font has them.
+/// Borrow a cached design for common scripts. Read the occasional other
+/// design directly from the immutable font.
 #[inline]
-fn script_glyph(ch: char) -> Option<&'static ScriptGlyph> {
+fn with_script_glyph<T>(ch: char, use_glyph: impl FnOnce(&ScriptGlyph) -> T) -> Option<T> {
     let code = ch as u32;
     if let Some(cell) = ASCII_SCRIPT_GLYPHS.get(code as usize) {
-        return cell.get_or_init(|| read_script_glyph(ch)).as_ref();
+        return cell
+            .get_or_init(|| read_script_glyph(ch))
+            .as_ref()
+            .map(use_glyph);
     }
     if let Some(cell) = code
         .checked_sub(MATH_ALPHANUMERICS)
         .and_then(|index| ALPHANUMERIC_SCRIPT_GLYPHS.get(index as usize))
     {
-        return cell.get_or_init(|| read_script_glyph(ch)).as_ref();
+        return cell
+            .get_or_init(|| read_script_glyph(ch))
+            .as_ref()
+            .map(use_glyph);
     }
-    if let Some(&hit) = OTHER_SCRIPT_GLYPHS.read().expect("script glyphs").get(&ch) {
-        return hit;
-    }
-    // (Only characters of the font are kept, so the map stays small.)
-    face(FontId::Math).glyph_index(ch)?;
-    let glyph = read_script_glyph(ch).map(|glyph| &*Box::leak(Box::new(glyph)));
-    *OTHER_SCRIPT_GLYPHS
-        .write()
-        .expect("script glyphs")
-        .entry(ch)
-        .or_insert(glyph)
+    read_script_glyph(ch).as_ref().map(use_glyph)
 }
 
 /// The font for `ch`, a character of the Math font, in a style of the given size
@@ -251,7 +246,7 @@ pub fn script_font(ch: char, size_class: usize) -> Option<FontId> {
         1 => FontId::MathScript,
         _ => FontId::MathScriptScript,
     };
-    script_glyph(ch).map(|_| font)
+    with_script_glyph(ch, |_| font)
 }
 
 /// The level of a font of designs for scripts.
@@ -274,7 +269,7 @@ pub fn glyph_index(id: FontId, ch: char) -> Option<ttf_parser::GlyphId> {
     let Some(level) = script_level(id) else {
         return face(id).glyph_index(ch);
     };
-    script_glyph(ch).map(|glyph| ttf_parser::GlyphId(glyph.glyphs[level]))
+    with_script_glyph(ch, |glyph| ttf_parser::GlyphId(glyph.glyphs[level]))
 }
 
 /// The point of `ch` in a design for scripts that an accent is centred on, em.
@@ -298,9 +293,12 @@ pub fn font_info(id: FontId) -> FontInfo {
 /// Cache of font-derived metrics keyed by `(FontId, char)` for the text faces.
 /// Metric extraction parses CFF/glyf tables, so caching avoids redoing the work
 /// for repeated glyphs across the layout and the emitters.
-type MetricsCache = RwLock<HashMap<(FontId, char), Option<GlyphMetrics>>>;
+static TEXT_METRICS_CACHE: LazyLock<FontCache<(FontId, char), GlyphMetrics>> =
+    LazyLock::new(FontCache::new);
 
-static TEXT_METRICS_CACHE: LazyLock<MetricsCache> = LazyLock::new(|| RwLock::new(HashMap::new()));
+pub(super) fn clear_cache() {
+    TEXT_METRICS_CACHE.clear();
+}
 
 /// Map a styled-text [`TextStyle`] to the Latin Modern text face that best
 /// renders it, or `None` when the style must keep the Math-font remap path.
@@ -362,25 +360,21 @@ pub fn text_metrics(ch: char, italic: bool, font: FontId) -> GlyphMetrics {
         };
     }
     if let Some(level) = script_level(font)
-        && let Some(glyph) = script_glyph(ch)
+        && let Some(metrics) = with_script_glyph(ch, |glyph| {
+            *glyph.metrics[level].get_or_init(|| face_glyph_metrics(font, ch))
+        })
     {
-        return glyph.metrics[level]
-            .get_or_init(|| face_glyph_metrics(font, ch))
-            .unwrap_or_else(|| glyph_metrics_upright(ch));
+        return metrics.unwrap_or_else(|| glyph_metrics_upright(ch));
     }
-    if let Some(hit) = TEXT_METRICS_CACHE
-        .read()
-        .expect("metrics cache")
-        .get(&(font, ch))
-    {
-        return hit.unwrap_or_else(|| glyph_metrics_upright(ch));
+    if let Some(hit) = TEXT_METRICS_CACHE.get(&(font, ch)) {
+        return hit;
     }
-    let computed = face_glyph_metrics(font, ch);
-    TEXT_METRICS_CACHE
-        .write()
-        .expect("metrics cache")
-        .insert((font, ch), computed);
-    computed.unwrap_or_else(|| glyph_metrics_upright(ch))
+    if let Some(metrics) = face_glyph_metrics(font, ch) {
+        TEXT_METRICS_CACHE.insert((font, ch), metrics, 0);
+        metrics
+    } else {
+        glyph_metrics_upright(ch)
+    }
 }
 
 /// Read advance/bbox metrics for `ch` from `font`'s face, or `None` if absent.
