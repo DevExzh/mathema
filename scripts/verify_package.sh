@@ -54,6 +54,16 @@ with tarfile.open(archive) as crate:
     for path, expected in sums.items():
         if hashlib.sha256(contents(path)).hexdigest() != expected:
             sys.exit(f"Packaged font hash differs from NOTICE-FONTS.txt: {path}")
+    data_notice = contents("NOTICE-MATHEMA-FONT-DATA.txt").decode()
+    inputs = re.findall(r"^([0-9a-f]{64})  (\S+\.otf)$", data_notice, re.MULTILINE)
+    if sorted(inputs) != sorted((digest, Path(path).name) for path, digest in sums.items()):
+        sys.exit("Generated-data notice differs from the source OTF inventory")
+    payload = Path("crates/mathema-fonts/tests/inputs/payload.sha256").read_text().strip()
+    if not re.search(rf"^Payload SHA-256 +{payload}$", data_notice, re.MULTILINE):
+        sys.exit("Generated-data notice differs from the verified payload digest")
+    for name in ("MANIFEST-Latin-Modern.txt", "MANIFEST-Latin-Modern-Math.txt"):
+        if f"{hashlib.sha256(contents(name)).hexdigest()}  {name}" not in data_notice.splitlines():
+            sys.exit(f"Generated-data notice differs from the upstream inventory: {name}")
 
 subprocess.run(["tar", "-xzf", archive, "-C", scratch], check=True)
 env = {**os.environ, "CARGO_TARGET_DIR": str(target / "package-target")}
