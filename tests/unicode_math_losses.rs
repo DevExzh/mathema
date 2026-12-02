@@ -285,9 +285,22 @@ fn edge_losses_are_reported_and_near_misses_are_not() {
                 display_mode: Some(false),
                 ..Default::default()
             };
+            // Only the drawing: the title and metadata name the source.
+            let drawing = |svg: String| {
+                let cut = |svg: String, open: &str, close: &str| match svg.find(open) {
+                    Some(start) => {
+                        let end = svg[start..]
+                            .find(close)
+                            .map_or(svg.len(), |end| start + end + close.len());
+                        format!("{}{}", &svg[..start], &svg[end..])
+                    },
+                    None => svg,
+                };
+                cut(cut(svg, "<title>", "</desc>"), "<metadata>", "</metadata>")
+            };
             assert_eq!(
-                back.to_svg_with(&inline).unwrap(),
-                read.to_svg_with(&inline).unwrap(),
+                drawing(back.to_svg_with(&inline).unwrap()),
+                drawing(read.to_svg_with(&inline).unwrap()),
                 "{latex}: {}",
                 back.to_latex().unwrap()
             );
