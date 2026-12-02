@@ -81,7 +81,9 @@ fn bench_depth_and_shape_sweep(c: &mut Criterion) {
             b.iter(|| {
                 arena.clear();
                 let root = builder.layout(&mut arena, std::hint::black_box(&expr));
-                std::hint::black_box(emit_svg_arena(std::hint::black_box(&arena), root, &options))
+                std::hint::black_box(
+                    emit_svg_arena(std::hint::black_box(&arena), root, &options).unwrap(),
+                )
             })
         });
     }
@@ -175,7 +177,7 @@ fn bench_full_pipeline_arena(c: &mut Criterion) {
             b.iter(|| {
                 arena.clear();
                 let root = builder.layout(&mut arena, std::hint::black_box(&expr));
-                emit_svg_arena(std::hint::black_box(&arena), root, &options)
+                emit_svg_arena(std::hint::black_box(&arena), root, &options).unwrap()
             })
         });
     }
@@ -193,7 +195,7 @@ fn bench_full_pipeline_heap(c: &mut Criterion) {
         group.bench_function(name, |b| {
             b.iter(|| {
                 let root = layout_expr(std::hint::black_box(&mexpr), MathStyle::Display, &options);
-                emit_svg(std::hint::black_box(&root), &options)
+                emit_svg(std::hint::black_box(&root), &options).unwrap()
             })
         });
     }

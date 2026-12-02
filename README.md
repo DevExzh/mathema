@@ -93,7 +93,8 @@ and an 8 MiB maximum. The budget counts UTF-8 for text (including hex MTEF)
 and encoded bytes for PNG, JPEG or binary MTEF. Writers given an AST without
 a source length use the 8 MiB ceiling. Set `Config::with_max_output_bytes(Some(n))`
 to choose a fixed budget or pass `None` for unlimited output. Explicit
-`OutputLimits` and `SvgLimits` take precedence, including `unlimited()`.
+`OutputLimits` and `SvgLimits` take precedence, including `unlimited()`. The low-level layout emitters `emit_svg` and
+`emit_svg_arena` now return `Result<String>` so callers can handle the ceiling.
 
 Raster output defaults to 4,194,304 pixels (16 MiB of RGBA pixels). Raise the
 area budget with `Config::with_max_pixels(n)` or `RasterLimits::with_max_pixels(n)`.

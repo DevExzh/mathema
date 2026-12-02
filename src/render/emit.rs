@@ -111,11 +111,18 @@ impl BoundedSvg {
             });
             return false;
         }
-        if let Some(limit) = self.limits.max_bytes
-            && self.output.len().saturating_add(additional) > limit
-        {
-            self.failure = Some(SvgFailure::OutputLimit);
-            return false;
+        if let Some(limit) = self.limits.max_bytes {
+            let needed = self.output.len().saturating_add(additional);
+            if needed > limit {
+                self.failure = Some(SvgFailure::OutputLimit);
+                return false;
+            }
+            // String normally doubles its allocation. Cap the final growth at
+            // the actual byte limit, including small first allocations.
+            let capacity = self.output.capacity();
+            if needed > capacity && capacity.saturating_mul(2).max(8) > limit {
+                self.output.reserve_exact(limit - self.output.len());
+            }
         }
         true
     }
@@ -528,11 +535,9 @@ fn compute_x_bounds_arena(arena: &LayoutArena, id: LayoutBoxId, x: f64) -> (f64,
     }
 }
 
-/// Emit the final SVG string from a laid-out box tree.
-pub fn emit_svg(root: &LayoutBox, options: &RenderOptions) -> String {
-    let mut svg = String::with_capacity(4096);
-    emit_svg_to(root, options, &mut svg, None);
-    svg
+/// Emit a laid-out box tree with the default SVG byte ceiling.
+pub fn emit_svg(root: &LayoutBox, options: &RenderOptions) -> Result<String> {
+    emit_svg_with_limits(root, options, &SvgLimits::default())
 }
 
 fn emit_svg_to(
@@ -949,10 +954,12 @@ use super::arena::{ArenaBoxKind, LayoutArena, LayoutBoxId};
 
 /// Emit the final SVG string from an arena-based layout.
 /// Produces byte-identical output to `emit_svg` for the same expression.
-pub fn emit_svg_arena(arena: &LayoutArena, root: LayoutBoxId, options: &RenderOptions) -> String {
-    let mut svg = String::with_capacity(4096);
-    emit_svg_arena_to(arena, root, options, &mut svg, None);
-    svg
+pub fn emit_svg_arena(
+    arena: &LayoutArena,
+    root: LayoutBoxId,
+    options: &RenderOptions,
+) -> Result<String> {
+    emit_svg_arena_with_limits(arena, root, options, &SvgLimits::default())
 }
 
 fn emit_svg_arena_to(
@@ -1478,7 +1485,7 @@ mod tests {
         let expr = MathExpr::inline(latex_nodes);
         let options = RenderOptions::default();
         let root = layout_expr(&expr, MathStyle::Text, &options);
-        emit_svg(&root, &options)
+        emit_svg(&root, &options).unwrap()
     }
 
     #[test]
@@ -1518,7 +1525,7 @@ mod tests {
         let expr = MathExpr::block(latex_nodes);
         let options = RenderOptions::default();
         let root = layout_expr(&expr, MathStyle::Display, &options);
-        emit_svg(&root, &options)
+        emit_svg(&root, &options).unwrap()
     }
 
     #[test]
@@ -1660,7 +1667,7 @@ mod tests {
                 child: Box::new(PositionedBox::new(0.0, 0.0, child_layout)),
             },
         };
-        let svg = emit_svg(&color_box, &options);
+        let svg = emit_svg(&color_box, &options).unwrap();
         assert!(svg.contains("fill=\"red\""), "color group should set fill");
         assert!(
             svg.contains("stroke=\"red\""),
@@ -1677,7 +1684,7 @@ mod tests {
             depth: 0.0,
             kind: BoxKind::Kern,
         };
-        let svg = emit_svg(&kern_box, &options);
+        let svg = emit_svg(&kern_box, &options).unwrap();
         // Kern should only produce the svg wrapper, no content elements
         assert!(!svg.contains("<text"), "kern should not produce text");
         assert!(!svg.contains("<rect"), "kern should not produce rect");
@@ -1750,7 +1757,7 @@ mod tests {
             ..RenderOptions::default()
         };
         let root = layout_expr(&expr, MathStyle::Text, &options);
-        let svg = emit_svg(&root, &options);
+        let svg = emit_svg(&root, &options).unwrap();
         assert!(svg.contains("#ff0000"), "custom color should appear in SVG");
     }
 
@@ -1762,7 +1769,7 @@ mod tests {
             ..RenderOptions::default()
         };
         let root = layout_expr(&expr, MathStyle::Text, &options);
-        let svg = emit_svg(&root, &options);
+        let svg = emit_svg(&root, &options).unwrap();
         assert!(
             svg.contains("monospace"),
             "custom font family should appear in SVG"
@@ -1829,13 +1836,13 @@ mod tests {
 
         // Heap path
         let heap_root = layout_expr(&result.expr.to_math_expr(), MathStyle::Text, &options);
-        let heap_svg = emit_svg(&heap_root, &options);
+        let heap_svg = emit_svg(&heap_root, &options).unwrap();
 
         // Arena path
         let mut arena = LayoutArena::new();
         let builder = LayoutBuilder::new(MathStyle::Text, &options);
         let arena_root = builder.layout(&mut arena, &result.expr);
-        let arena_svg = emit_svg_arena(&arena, arena_root, &options);
+        let arena_svg = emit_svg_arena(&arena, arena_root, &options).unwrap();
 
         assert_eq!(heap_svg, arena_svg, "arena emit must match heap emit");
     }
@@ -1855,12 +1862,12 @@ mod tests {
         let options = RenderOptions::default();
 
         let heap_root = layout_expr(&result.expr.to_math_expr(), MathStyle::Display, &options);
-        let heap_svg = emit_svg(&heap_root, &options);
+        let heap_svg = emit_svg(&heap_root, &options).unwrap();
 
         let mut arena = LayoutArena::new();
         let builder = LayoutBuilder::new(MathStyle::Display, &options);
         let arena_root = builder.layout(&mut arena, &result.expr);
-        let arena_svg = emit_svg_arena(&arena, arena_root, &options);
+        let arena_svg = emit_svg_arena(&arena, arena_root, &options).unwrap();
 
         assert_eq!(heap_svg, arena_svg);
     }

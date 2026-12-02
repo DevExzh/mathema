@@ -2202,12 +2202,12 @@ fn assert_arena_heap_equivalent(latex: &str, style: MathStyle) {
     let options = default_options();
 
     let heap_root = layout_expr(&result.expr.to_math_expr(), style, &options);
-    let heap_svg = emit_svg(&heap_root, &options);
+    let heap_svg = emit_svg(&heap_root, &options).unwrap();
 
     let mut arena = LayoutArena::new();
     let builder = LayoutBuilder::new(style, &options);
     let arena_root = builder.layout(&mut arena, &result.expr);
-    let arena_svg = emit_svg_arena(&arena, arena_root, &options);
+    let arena_svg = emit_svg_arena(&arena, arena_root, &options).unwrap();
 
     assert_eq!(heap_svg, arena_svg, "mismatch for {latex:?}");
 }
@@ -3600,7 +3600,7 @@ fn text_svg_squeezes_assembled_big_arrows_into_their_box() {
     // The text SVG has no assembly: it draws the arrow glyph at the full
     // height, squeezed to the assembly's width so it cannot overlap `x`.
     let root = big_delimiter_layout(r"\Bigg\uparrow \Bigg\Downarrow x");
-    let svg = crate::render::emit::emit_svg(&root, &default_options());
+    let svg = crate::render::emit::emit_svg(&root, &default_options()).unwrap();
     assert_eq!(
         svg.matches(r#"<text transform="translate("#).count(),
         2,
@@ -3677,8 +3677,8 @@ fn leading_scripts_ignore_trailing_ones() {
         let mut arena = LayoutArena::new();
         let arena_root = LayoutBuilder::new(MathStyle::Text, &options).layout(&mut arena, &compact);
         assert_eq!(
-            emit_svg(&heap_root, &options),
-            emit_svg_arena(&arena, arena_root, &options),
+            emit_svg(&heap_root, &options).unwrap(),
+            emit_svg_arena(&arena, arena_root, &options).unwrap(),
             "{base:?}"
         );
         [

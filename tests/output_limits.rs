@@ -192,16 +192,34 @@ fn source_scaled_budget_has_a_floor_a_ceiling_and_an_explicit_override() {
 }
 
 #[cfg(feature = "render")]
+#[path = "support/byte_buffers.rs"]
+mod byte_buffers;
+
+#[cfg(feature = "render")]
 #[test]
 fn default_svg_budget_rejects_983_kb_of_brace_groups() {
     let group = format!("{{{}}}", "x".repeat(3838));
     let source = group.repeat(256);
     assert_eq!(source.len(), 983_040);
     let parsed = from_latex(&source).unwrap();
+    thread_local! {
+        static LARGEST: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+    let result = byte_buffers::observe(
+        |size| LARGEST.set(LARGEST.get().max(size)),
+        || parsed.to_svg(),
+    );
     assert!(matches!(
-        parsed.to_svg(),
+        result,
         Err(mathema::Error::OutputLimit { limit: 8_388_608 })
     ));
+    // Check the actual allocation requests, including String growth.
+    let largest = LARGEST.get();
+    assert!(
+        (4096..=8_388_608).contains(&largest),
+        "largest byte buffer: {largest}"
+    );
+    eprintln!("largest byte buffer during SVG rendering: {largest} bytes");
 }
 
 #[cfg(feature = "render")]
