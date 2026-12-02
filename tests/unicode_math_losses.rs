@@ -247,6 +247,8 @@ fn edge_losses_are_reported_and_near_misses_are_not() {
     for (latex, written) in [
         (r"(\frac{a}{b})", "├0(a/b┤0)"),
         (r"a(x)b", "a├0(x┤0)b"),
+        (r"(x-a)^2", "├0(x−a┤0)^2"),
+        (r"((a)_i)'", "├0(├0(a┤0)_i┤0)′"),
         (r"\bigl[x\bigr)", "├1[x┤1)"),
         (r"\Bigg\{", "├4{┤ "),
         (r"a[b", "a\\[b"),

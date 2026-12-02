@@ -862,11 +862,15 @@ struct FixedDelimiter<'a> {
 
 impl<'a> FixedDelimiter<'a> {
     fn bracket(glyph: &'a str) -> Option<Self> {
-        let c = single_char(glyph)?;
-        crate::reader::unicode_math::is_literal_delimiter(c).then(|| Self {
+        let opens = match glyph.as_bytes() {
+            [b'(' | b'[' | b'{'] => true,
+            [b')' | b']' | b'}'] => false,
+            _ => return None,
+        };
+        Some(Self {
             glyph,
             digit: '0',
-            opens: Some(delimiter_kind(c) == SymbolKind::Open),
+            opens: Some(opens),
         })
     }
 
@@ -945,6 +949,51 @@ fn fixed_delimiter(node: &MathNode) -> Option<FixedDelimiter<'_>> {
 /// The positions of the delimiters of fixed size in `nodes` that pair
 /// (`(` … `)`, `\bigl[` … `\bigr)`), in order. They are written `├0(` …
 /// `┤0)`: plain brackets would be read back as a pair that grows.
+fn fixed_pairs_c(arena: &AstArena, children: &[NodeId]) -> SmallVec<[usize; 8]> {
+    fixed_pairs(children, |&id| match *arena.node(id) {
+        // Most symbols are operators: only a bracket's kind is checked.
+        CompactNode::Symbol(SymbolKind::Open | SymbolKind::Close, _)
+        | CompactNode::Scaled { .. }
+        | CompactNode::MathAtom { .. } => fixed_delimiter_c(arena, id)?.opens,
+        // A closing bracket may have scripts (`(x+1)^2`).
+        CompactNode::Superscript { base, .. }
+        | CompactNode::Subscript { base, .. }
+        | CompactNode::SubSup { base, .. } => scripted_close_c(arena, base).map(|_| false),
+        _ => None,
+    })
+}
+
+/// The glyph of a closing bracket that is a script base.
+fn scripted_close_c(arena: &AstArena, base: NodeId) -> Option<&str> {
+    match *arena.node(base) {
+        CompactNode::Symbol(SymbolKind::Close, sid) => {
+            let glyph = arena.str_val(sid);
+            (FixedDelimiter::bracket(glyph)?.opens == Some(false)).then_some(glyph)
+        },
+        _ => None,
+    }
+}
+
+fn scripted_close(base: &MathNode) -> Option<&str> {
+    match base {
+        MathNode::Symbol(SymbolKind::Close, glyph) => {
+            (FixedDelimiter::bracket(glyph)?.opens == Some(false)).then_some(glyph.as_str())
+        },
+        _ => None,
+    }
+}
+
+/// Write the closing bracket of a pair with its scripts (`┤0)^2`): what is
+/// written for it as a script base is the literal `\)`.
+fn write_scripted_close(out: &mut dyn UnicodeSink, write: impl FnOnce(&mut dyn UnicodeSink)) {
+    out.push_str("┤0");
+    let start = out.len();
+    write(out);
+    if out[start..].starts_with('\\') {
+        out.replace_range(start..start + 1, "");
+    }
+}
+
 fn fixed_pairs<T>(nodes: &[T], opens_at: impl Fn(&T) -> Option<bool>) -> SmallVec<[usize; 8]> {
     let mut opens: SmallVec<[usize; 4]> = SmallVec::new();
     let mut paired = SmallVec::new();
@@ -3395,7 +3444,15 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
     // Start of the letters of the identifiers written last.
     let mut word = None;
     let mut struck = false;
-    let paired = fixed_pairs(nodes, |node| fixed_delimiter(node.borrow())?.opens);
+    let paired = fixed_pairs(nodes, |node| match node.borrow() {
+        node @ (MathNode::Symbol(SymbolKind::Open | SymbolKind::Close, _)
+        | MathNode::Scaled { .. }
+        | MathNode::MathAtom { .. }) => fixed_delimiter(node)?.opens,
+        MathNode::Superscript { base, .. }
+        | MathNode::Subscript { base, .. }
+        | MathNode::SubSup { base, .. } => scripted_close(base).map(|_| false),
+        _ => None,
+    });
     for (index, node) in nodes.iter().enumerate() {
         let node = node.borrow();
         if let MathNode::StyleSwitch(value) = node {
@@ -3444,11 +3501,11 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
         // Within a list a word is broken once what follows it is written.
         if identifier {
             write_word(out, selected);
-        } else if !paired.is_empty()
-            && paired.binary_search(&index).is_ok()
-            && let Some(delimiter) = fixed_delimiter(node)
-        {
-            delimiter.write(out, false);
+        } else if !paired.is_empty() && paired.binary_search(&index).is_ok() {
+            match fixed_delimiter(node) {
+                Some(delimiter) => delimiter.write(out, false),
+                None => write_scripted_close(out, |out| write_node(out, node, current_style)),
+            }
         } else if grouped {
             write_nary(out, node, current_style, true);
         } else {
@@ -5714,7 +5771,7 @@ fn write_nodes_c_tracking(
     // Start of the letters of the identifiers written last.
     let mut word = None;
     let mut struck = false;
-    let paired = fixed_pairs(children, |&id| fixed_delimiter_c(arena, id)?.opens);
+    let paired = fixed_pairs_c(arena, children);
     for (index, &id) in children.iter().enumerate() {
         if let CompactNode::StyleSwitch(value) = *arena.node(id) {
             current_style = MathStyle::branch_from_switch(value);
@@ -5796,11 +5853,13 @@ fn write_nodes_c_tracking(
         // Within a list a word is broken once what follows it is written.
         if let CompactNode::Identifier(sid) | CompactNode::Number(sid) = node {
             out.push_str(arena.str_val(sid));
-        } else if !paired.is_empty()
-            && paired.binary_search(&index).is_ok()
-            && let Some(delimiter) = fixed_delimiter_c(arena, id)
-        {
-            delimiter.write(out, false);
+        } else if !paired.is_empty() && paired.binary_search(&index).is_ok() {
+            match fixed_delimiter_c(arena, id) {
+                Some(delimiter) => delimiter.write(out, false),
+                None => write_scripted_close(out, |out| {
+                    write_node_c(out, arena, selected, current_style);
+                }),
+            }
         } else if let CompactNode::Symbol(_, sid) = node
             && !is_literal_symbol(arena.str_val(sid))
         {

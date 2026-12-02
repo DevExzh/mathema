@@ -2529,12 +2529,13 @@ impl CompactParser {
             nodes.push(self.fixed_delimiter(open, open_size, both.then_some(MathAtomType::Open)));
         }
         nodes.extend(children);
+        let mut rest = rest;
         if let Some(close) = close {
-            nodes.push(self.fixed_delimiter(
-                close,
-                close_size,
-                both.then_some(MathAtomType::Close),
-            ));
+            let id = self.fixed_delimiter(close, close_size, both.then_some(MathAtomType::Close));
+            // Scripts after it are its own (`├0(x+1┤0)^2`).
+            let (after, id) = self.parse_attached_scripts(rest, id)?;
+            rest = after;
+            nodes.push(id);
         }
         let id = self.flatten_single(&nodes);
         if nodes.len() > 1 {
