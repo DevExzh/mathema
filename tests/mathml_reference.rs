@@ -4,6 +4,20 @@
 use mathema::Format::{LaTeX, MathML, Omml, UnicodeMath};
 use mathema::{convert, from_latex, from_mathml};
 
+/// The drawing of a formula, without metadata naming its source spelling.
+#[cfg(feature = "render")]
+trait Drawing {
+    fn drawing(&self) -> String;
+}
+
+#[cfg(feature = "render")]
+impl Drawing for mathema::ConvertResult {
+    fn drawing(&self) -> String {
+        let options = mathema::render::SvgOptions::default().with_source_metadata(false);
+        self.to_svg_with_svg_options(&options).unwrap()
+    }
+}
+
 /// The MathML of a formula, without its `<math>` element.
 fn mathml(latex: &str) -> String {
     inner(&convert(latex, LaTeX, MathML).unwrap())
@@ -266,8 +280,8 @@ fn greek_capitals_are_upright_from_tex_and_omml_and_italic_from_mathml() {
     );
     #[cfg(feature = "render")]
     assert_eq!(
-        from_latex(r"\mathit{\Gamma}").unwrap().to_svg().unwrap(),
-        from_latex(r"\varGamma").unwrap().to_svg().unwrap()
+        from_latex(r"\mathit{\Gamma}").unwrap().drawing(),
+        from_latex(r"\varGamma").unwrap().drawing()
     );
 }
 
@@ -498,8 +512,8 @@ fn colons_mod_commas_and_implications_are_spaced_as_in_tex() {
     #[cfg(feature = "render")]
     for (latex, same) in [("a:b", r"a\mathrel{:}b"), (r"a{,}b", r"a\mathord{,}b")] {
         assert_eq!(
-            from_latex(latex).unwrap().to_svg().unwrap(),
-            from_latex(same).unwrap().to_svg().unwrap()
+            from_latex(latex).unwrap().drawing(),
+            from_latex(same).unwrap().drawing()
         );
     }
 }
@@ -528,8 +542,8 @@ fn bare_delimiters_keep_their_size() {
     check("a/b", "<mi>a</mi><mo>/</mo><mi>b</mi>");
     #[cfg(feature = "render")]
     assert_eq!(
-        from_latex("a/b").unwrap().to_svg().unwrap(),
-        from_latex(r"a\mathord{/}b").unwrap().to_svg().unwrap()
+        from_latex("a/b").unwrap().drawing(),
+        from_latex(r"a\mathord{/}b").unwrap().drawing()
     );
     // The bars of `|x|` are ordinary symbols in TeX.
     check("|x|", "<mi>|</mi><mi>x</mi><mi>|</mi>");
@@ -752,7 +766,7 @@ fn bars_are_the_same_tree_from_every_spelling() {
         let read = from_mathml(&format!(r#"<math display="block">{theirs}</math>"#)).unwrap();
         assert_eq!(read.expr(), source.expr());
         #[cfg(feature = "render")]
-        assert_eq!(read.to_svg().unwrap(), source.to_svg().unwrap());
+        assert_eq!(read.drawing(), source.drawing());
     }
 }
 
@@ -904,11 +918,11 @@ fn smashes_and_phantoms_survive_mathml() {
     assert!(!smash.contains("mphantom"), "{smash}");
     #[cfg(feature = "render")]
     {
-        let svg = from_mathml(&smash).unwrap().to_svg().unwrap();
+        let svg = from_mathml(&smash).unwrap().drawing();
         assert!(svg.contains("<use "), "{svg}");
-        assert_eq!(svg, from_latex(r"\smash{x}").unwrap().to_svg().unwrap());
+        assert_eq!(svg, from_latex(r"\smash{x}").unwrap().drawing());
         let hidden = from_latex(r"\phantom{x}").unwrap().to_mathml().unwrap();
-        let svg = from_mathml(&hidden).unwrap().to_svg().unwrap();
+        let svg = from_mathml(&hidden).unwrap().drawing();
         assert!(!svg.contains("<use "), "{svg}");
     }
 }
@@ -1158,7 +1172,7 @@ fn mod_is_spaced_alike_in_and_out_of_a_group() {
             .contains(r#"<mrow data-mjx-texclass="ORD"><mi>mod</mi></mrow>"#)
     );
     #[cfg(feature = "render")]
-    assert_eq!(flat.to_svg().unwrap(), grouped.to_svg().unwrap());
+    assert_eq!(flat.drawing(), grouped.drawing());
 }
 
 /// A control character, which XML cannot hold, is written as U+FFFD in an
