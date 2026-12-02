@@ -1771,18 +1771,24 @@ fn a_single_image_reaches_a_fifo_reader() {
     if !made.is_ok_and(|s| s.success()) {
         return; // no mkfifo on this system
     }
-    let reader = {
-        let fifo = fifo.clone();
-        std::thread::spawn(move || std::fs::read(fifo).unwrap())
-    };
-    mathema()
-        .args(["render", "-f", "latex", "--format", "png", "--inline", "-o"])
-        .arg(&fifo)
-        .arg("x^2")
-        .timeout(std::time::Duration::from_secs(30))
-        .assert()
-        .success();
-    let bytes = reader.join().unwrap();
+    let (sender, received) = std::sync::mpsc::channel();
+    let read_path = fifo.clone();
+    std::thread::spawn(move || {
+        let _ = sender.send(std::fs::read(read_path));
+    });
+    let mut child = KillOnDrop(
+        std::process::Command::new(assert_cmd::cargo::cargo_bin("mathema"))
+            .args(["render", "-f", "latex", "--format", "png", "--inline", "-o"])
+            .arg(&fifo)
+            .arg("x^2")
+            .spawn()
+            .unwrap(),
+    );
+    let bytes = received
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .unwrap()
+        .unwrap();
+    assert!(child.0.wait().unwrap().success());
     assert!(bytes.starts_with(b"\x89PNG"), "{} bytes", bytes.len());
 }
 

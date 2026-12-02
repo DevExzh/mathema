@@ -209,15 +209,38 @@ fn clean_up_on_signals() {
     static INSTALLED: std::sync::Once = std::sync::Once::new();
     INSTALLED.call_once(|| {
         use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
-        let caught: Vec<i32> = [SIGINT, SIGTERM, SIGHUP]
-            .into_iter()
-            .filter(|&signal| !is_ignored(signal))
-            .collect();
-        let Ok(mut signals) = signal_hook::iterator::Signals::new(&caught) else {
+        use std::io::Read as _;
+        use std::os::fd::AsRawFd as _;
+        use std::sync::Arc;
+
+        let Ok((mut reader, writer)) = io::pipe() else {
             return;
         };
+        // SAFETY: the fresh pipe owns this write end. A signal must never
+        // block on a full pipe, including while another thread holds CLEANUP.
+        if unsafe { libc::fcntl(writer.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) } == -1 {
+            return;
+        }
+        let writer = Arc::new(writer);
+        for signal in [SIGINT, SIGTERM, SIGHUP]
+            .into_iter()
+            .filter(|&s| !is_ignored(s))
+        {
+            let writer = Arc::clone(&writer);
+            let byte = [signal as u8];
+            // SAFETY: the handler only writes a single byte to an owned,
+            // nonblocking descriptor. POSIX write is async-signal-safe. A full
+            // pipe already holds a terminating signal for the cleanup thread.
+            unsafe {
+                let _ = signal_hook::low_level::register(signal, move || {
+                    libc::write(writer.as_raw_fd(), byte.as_ptr().cast(), 1);
+                });
+            }
+        }
         std::thread::spawn(move || {
-            if let Some(signal) = signals.forever().next() {
+            let mut byte = [0];
+            if reader.read_exact(&mut byte).is_ok() {
+                let signal = i32::from(byte[0]);
                 let mut cleanup = cleanup();
                 cleanup.run();
                 let _ = signal_hook::low_level::emulate_default_handler(signal);
