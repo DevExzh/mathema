@@ -10,6 +10,7 @@ pub mod arena;
 pub(crate) mod delimiter_paths;
 #[doc(hidden)]
 pub mod emit;
+#[cfg(not(mathema_font_tables))]
 mod font_cache;
 #[cfg(mathema_font_tables)]
 mod font_data;
@@ -41,6 +42,7 @@ pub(crate) mod subset;
 pub(crate) mod svg_writer;
 
 /// Embedded Latin Modern Math font data, shared between font-embed and raster features.
+#[cfg(any(not(mathema_font_tables), feature = "raster"))]
 pub(crate) static FONT_DATA: &[u8] = include_bytes!("fonts/LatinModernMath-Regular.otf");
 
 use std::cell::RefCell;
@@ -121,6 +123,7 @@ pub fn release_thread_render_cache() -> bool {
 /// initialized once per process. In-flight renders can retain their own
 /// references and later renders can refill the caches.
 pub fn clear_font_caches() {
+    #[cfg(not(mathema_font_tables))]
     font_embed::clear_caches();
     #[cfg(not(mathema_font_tables))]
     fonts_registry::clear_cache();

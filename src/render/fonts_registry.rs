@@ -12,19 +12,21 @@
 //! fraktur) keep using the Math font via the Unicode-remap path; for those
 //! [`text_font_for_style`] returns `None`.
 
+#[cfg(any(not(mathema_font_tables), feature = "raster"))]
+mod bytes;
+#[cfg(any(not(mathema_font_tables), feature = "raster"))]
+pub(crate) use bytes::font_bytes;
 #[cfg(not(mathema_font_tables))]
 mod parsed;
 #[cfg(not(mathema_font_tables))]
 use parsed as backend;
 #[cfg(not(mathema_font_tables))]
-pub(crate) use parsed::{GlyphId, OutlineBuilder, clear_cache, face, font_bytes, font_info};
+pub(crate) use parsed::{GlyphId, OutlineBuilder, clear_cache, face, font_info};
 
 #[cfg(mathema_font_tables)]
 use crate::render::font_data as backend;
 #[cfg(mathema_font_tables)]
-pub(crate) use backend::{GlyphId, face};
-#[cfg(mathema_font_tables)]
-pub(crate) use ttf_parser::OutlineBuilder;
+pub(crate) use backend::{GlyphId, OutlineBuilder, face};
 
 use crate::ast::TextStyle;
 

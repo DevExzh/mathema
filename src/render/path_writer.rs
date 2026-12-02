@@ -34,6 +34,19 @@ impl PathWriter {
         }
     }
 
+    #[cfg(mathema_font_tables)]
+    pub(super) fn reset(&mut self) {
+        self.buf.clear();
+        self.last_cmd = 0;
+        self.prev_was_number = false;
+        self.prev_had_dot = false;
+    }
+
+    #[cfg(mathema_font_tables)]
+    pub(super) fn as_str(&self) -> &str {
+        &self.buf
+    }
+
     /// Start with a verbatim prefix (e.g. `"F:"`) that is not path data.
     pub(crate) fn with_prefix(prefix: &str) -> Self {
         let mut w = Self::with_capacity(prefix.len() + 96);

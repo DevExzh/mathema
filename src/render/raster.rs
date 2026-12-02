@@ -62,11 +62,6 @@ fn rasterize(id: FontId, ch: char, px: f32) -> (fontdue::Metrics, Vec<u8>) {
     }
 }
 
-/// Lazily-parsed ttf-parser face for MATH-table variant outline extraction.
-static TTF_FACE: LazyLock<ttf_parser::Face<'static>> = LazyLock::new(|| {
-    ttf_parser::Face::parse(super::FONT_DATA, 0).expect("embedded font data must be valid")
-});
-
 type RasterGlyphKey = (FontId, char, u32);
 
 struct RasterizedGlyph {
@@ -1951,11 +1946,11 @@ fn draw_glyph_variant(
     if font_size_px < 0.5 {
         return;
     }
-    let face = &*TTF_FACE;
+    let face = fonts_registry::face(FontId::Math);
     let upem = face.units_per_em() as f64;
     let scale = font_size_px / upem;
 
-    let gid = ttf_parser::GlyphId(glyph_id);
+    let gid = fonts_registry::GlyphId(glyph_id);
 
     // Extract the outline as a tiny-skia path.
     let mut builder = GlyphPathBuilder::new();
@@ -2043,7 +2038,7 @@ impl GlyphPathBuilder {
     }
 }
 
-impl ttf_parser::OutlineBuilder for GlyphPathBuilder {
+impl fonts_registry::OutlineBuilder for GlyphPathBuilder {
     fn move_to(&mut self, x: f32, y: f32) {
         self.pb.move_to(x, y);
     }

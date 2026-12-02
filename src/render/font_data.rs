@@ -3,6 +3,9 @@
 
 use super::{fonts_registry::FontId, glyph_variants::Axis};
 
+mod outline;
+pub(crate) use outline::{OutlineBuilder, replay};
+
 mathema_fonts::include_fonts! {
     Math => math("src/render/fonts/LatinModernMath-Regular.otf"),
     RomanRegular => text("src/render/fonts/lmroman10-regular.otf"),
