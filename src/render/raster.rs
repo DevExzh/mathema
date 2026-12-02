@@ -858,7 +858,7 @@ fn rasterize_layout_with_output(
 ) -> Result<Vec<u8>> {
     output.check_bytes(0)?;
     let em = options.render.font_size_px * options.scale;
-    let padding = 2.0 * options.scale; // 2px padding at 1x
+    let padding = super::CANVAS_PADDING_EM * em;
 
     // Guard against excessive dimensions that could cause OOM
     const MAX_PIXMAP_DIMENSION: u32 = 8192;
@@ -932,7 +932,7 @@ pub(crate) fn rasterize_layout_arena_with_output(
 ) -> Result<Vec<u8>> {
     output.check_bytes(0)?;
     let em = options.render.font_size_px * options.scale;
-    let padding = 2.0 * options.scale; // 2px padding at 1x
+    let padding = super::CANVAS_PADDING_EM * em;
 
     // Guard against excessive dimensions that could cause OOM
     const MAX_PIXMAP_DIMENSION: u32 = 8192;

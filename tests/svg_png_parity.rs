@@ -220,6 +220,11 @@ fn svg_matches_png_on_corpus() {
         };
         let png_img = decode_png(&parsed.to_png_with(&ropts).unwrap()).expect("decode png");
 
+        assert_eq!(
+            (svg_img.0, svg_img.1),
+            (png_img.0, png_img.1),
+            "{name} canvas"
+        );
         let diff = compare(&svg_img, &png_img);
         if diff > worst.1 {
             worst = (name.to_string(), diff);
@@ -415,5 +420,35 @@ fn wide_accent_ink_spans_the_base_without_clipping() {
             "{accent}: {} vs {width}",
             last - first + 1
         );
+    }
+}
+
+#[test]
+fn large_font_keeps_a_margin_on_each_canvas() {
+    let parsed = mathema::from_latex("x").unwrap();
+    for size in [96.0, 200.0] {
+        let render = RenderOptions {
+            font_size_px: size,
+            ..Default::default()
+        };
+        let svg = rasterize_svg(&parsed.to_svg_with(&render).unwrap(), 1.0).unwrap();
+        let png = decode_png(
+            &parsed
+                .to_png_with(&RasterOptions {
+                    render,
+                    ..Default::default()
+                })
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!((svg.0, svg.1), (png.0, png.1));
+        for (w, h, pixels) in [svg, png] {
+            for (i, px) in pixels.chunks_exact(4).enumerate() {
+                let (x, y) = (i as u32 % w, i as u32 / w);
+                if x == 0 || y == 0 || x == w - 1 || y == h - 1 {
+                    assert!(px[3] == 0 || px[..3] == [255; 3], "{size}px at {x},{y}");
+                }
+            }
+        }
     }
 }

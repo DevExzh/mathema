@@ -188,7 +188,7 @@ fn emit_svg_with_fonts_to(
 
     // Small padding so paths are not clipped at the exact bounding box edge
     // (matches the padding in emit.rs).
-    let pad = 0.08 * em;
+    let pad = super::CANVAS_PADDING_EM * em;
 
     push_svg_open(svg, view_x_px, width_px, height_px, depth_px, pad, metadata);
 
@@ -806,7 +806,7 @@ fn emit_svg_with_fonts_arena_to(
 
     // Small padding so paths are not clipped at the exact bounding box edge
     // (matches the padding in emit.rs).
-    let pad = 0.08 * em;
+    let pad = super::CANVAS_PADDING_EM * em;
 
     push_svg_open(svg, view_x_px, width_px, height_px, depth_px, pad, metadata);
 

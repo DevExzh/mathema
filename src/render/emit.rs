@@ -455,7 +455,7 @@ fn emit_svg_to(
 
     // Small padding around the viewBox so that paths (radical signs, accent
     // strokes, delimiter curves) are not clipped at the exact bounding box edge.
-    let pad = 0.08 * em;
+    let pad = super::CANVAS_PADDING_EM * em;
 
     let attrs = EscapedAttrs::new(&options.font_family, &options.fg_color);
 
@@ -871,7 +871,7 @@ fn emit_svg_arena_to(
     let attrs = EscapedAttrs::new(&options.font_family, &options.fg_color);
 
     // SVG header — identical format to emit_svg
-    let pad = 0.08 * em;
+    let pad = super::CANVAS_PADDING_EM * em;
     svg.push_str(r#"<svg xmlns="http://www.w3.org/2000/svg" width=""#);
     push_f3(svg, width_px + 2.0 * pad);
     svg.push_str(r#"" height=""#);

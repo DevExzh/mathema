@@ -53,6 +53,9 @@ use crate::error::{Diagnostic, DiagnosticCode, DiagnosticKind, DiagnosticRecord,
 use crate::writer::xml_chars;
 use std::collections::HashSet;
 
+/// Space on each side of the output canvas in layout ems.
+const CANVAS_PADDING_EM: f64 = 0.08;
+
 thread_local! {
     /// Per-thread reusable layout arena for the cold-by-default compact SVG
     /// entry points. Reusing it lets the *default* public API capture the
@@ -468,7 +471,7 @@ impl<'a> SvgLayout<'a> {
     fn geometry(self) -> RenderGeometry {
         let root = self.arena.get(self.root);
         let em = self.options.font_size_px;
-        let pad = 0.08 * em;
+        let pad = CANVAS_PADDING_EM * em;
         RenderGeometry {
             width_px: self.x_bounds.1 + 2.0 * pad,
             height_px: (root.height + root.depth) * em + 2.0 * pad,
@@ -1130,7 +1133,7 @@ pub fn render_to_svg_text_with_limits(
     let (view_x_px, width_px) = emit::svg_x_bounds_px(&root, em);
     let height_px = (root.height + root.depth) * em;
     let depth_px = root.depth * em;
-    let pad = 0.08 * em;
+    let pad = CANVAS_PADDING_EM * em;
     emit::validate_svg_geometry(
         view_x_px - pad,
         width_px + 2.0 * pad,
@@ -1439,7 +1442,7 @@ fn render_to_svg_standalone_with_prefix_and_limits(
     let (view_x_px, width_px) = emit::svg_x_bounds_px(&root, em);
     let height_px = (root.height + root.depth) * em;
     let depth_px = root.depth * em;
-    let pad = 0.08 * em;
+    let pad = CANVAS_PADDING_EM * em;
     emit::validate_svg_geometry(
         view_x_px - pad,
         width_px + 2.0 * pad,
@@ -1619,7 +1622,7 @@ fn validate_svg_layout(root: &layout::LayoutBox, options: &RenderOptions) -> Res
     let (view_x_px, width_px) = emit::svg_x_bounds_px(root, em);
     let height_px = (root.height + root.depth) * em;
     let depth_px = root.depth * em;
-    let pad = 0.08 * em;
+    let pad = CANVAS_PADDING_EM * em;
     emit::validate_svg_geometry(
         view_x_px - pad,
         width_px + 2.0 * pad,
