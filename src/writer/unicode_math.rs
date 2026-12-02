@@ -380,9 +380,10 @@ fn symbol_loss(kind: SymbolKind, text: &str) -> Option<String> {
             SymbolKind::Ordinary | SymbolKind::Open | SymbolKind::Close | SymbolKind::Fence
         )
     };
+    // Asked only of a class that changes: the marker looks the glyph up.
     let alike =
-        fence(kind) && fence(read) && symbol_marker(kind, text) == symbol_marker(read, text);
-    (read != kind && !alike).then(|| {
+        || fence(kind) && fence(read) && symbol_marker(kind, text) == symbol_marker(read, text);
+    (read != kind && !alike()).then(|| {
         format!(
             "UnicodeMath does not preserve the math atom spacing class: {ch} ({}) is read back as {}",
             class_name(kind),
@@ -945,10 +946,18 @@ fn cell_style_lost(arena: &AstArena, cells: crate::ast::compact::NodeSpan) -> bo
 /// Whether a symbol is an operator character written as a literal (UTN #28
 /// section 3.2): `\/`, `\_`, `\#`, ….
 fn is_literal_symbol(text: &str) -> bool {
-    single_char(text).is_some_and(|c| {
-        crate::reader::unicode_math::is_literal_operator(c)
-            || crate::reader::unicode_math::is_literal_delimiter(c)
-    })
+    use crate::reader::unicode_math::{is_literal_delimiter, is_literal_operator};
+    match text.as_bytes() {
+        &[byte] => {
+            let c = char::from(byte);
+            is_literal_operator(c) || is_literal_delimiter(c)
+        },
+        // The other literals are three-byte characters (`⁄`, `⏞`, `│`, `〖`).
+        &[0xE2 | 0xE3, _, _] => {
+            single_char(text).is_some_and(|c| is_literal_operator(c) || is_literal_delimiter(c))
+        },
+        _ => false,
+    }
 }
 
 /// The one character of `text`.
@@ -1118,6 +1127,10 @@ fn write_scripted_close(out: &mut dyn UnicodeSink, write: impl FnOnce(&mut dyn U
 }
 
 fn fixed_pairs<T>(nodes: &[T], opens_at: impl Fn(&T) -> Option<bool>) -> Vec<usize> {
+    // A pair takes two nodes.
+    if nodes.len() < 2 {
+        return Vec::new();
+    }
     let mut opens: SmallVec<[usize; 4]> = SmallVec::new();
     let mut paired = Vec::new();
     for (index, node) in nodes.iter().enumerate() {
@@ -3753,7 +3766,7 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
         // As in `write_nodes_c_tracking`: a point of punctuation.
         if std::mem::replace(
             &mut point,
-            matches!(selected, MathNode::Symbol(SymbolKind::Punctuation, text) if text == "."),
+            matches!(selected, MathNode::Symbol(SymbolKind::Punctuation, _)),
         ) {
             separate_point(out, start);
         }
@@ -6163,8 +6176,8 @@ fn write_nodes_c_tracking(
         // `.2`); an ordinary one draws the same either way.
         if std::mem::replace(
             &mut point,
-            matches!(node, CompactNode::Symbol(SymbolKind::Punctuation, sid)
-                if arena.str_val(sid) == "."),
+            // The point itself is checked in the output.
+            matches!(node, CompactNode::Symbol(SymbolKind::Punctuation, _)),
         ) {
             separate_point(out, start);
         }
