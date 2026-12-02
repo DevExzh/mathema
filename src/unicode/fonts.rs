@@ -92,17 +92,8 @@ pub fn unstyled_char(ch: char) -> Option<(char, TextStyle)> {
     // code points, so they cannot be represented by the contiguous ranges
     // below. Use the forward table as the source of truth for these sparse
     // mappings.
-    let greek = '\u{0391}'..='\u{03A9}';
-    let greek_lower = '\u{03B1}'..='\u{03C9}';
-    for style in [TextStyle::Bold, TextStyle::Italic, TextStyle::BoldItalic] {
-        for base in greek.clone().chain(greek_lower.clone()).chain([
-            '\u{03F5}', '\u{03D1}', '\u{03F0}', '\u{03D5}', '\u{03F1}', '\u{03D6}', '\u{2202}',
-            '\u{2207}',
-        ]) {
-            if styled_char(base, style) == Some(ch) {
-                return Some((base, style));
-            }
-        }
+    if let Some(found) = unstyled_greek(ch) {
+        return Some(found);
     }
 
     // Contiguous SMP ranges: (start, end_inclusive, ascii_base, style).
@@ -181,6 +172,38 @@ pub(crate) fn italic_greek_capitals(text: &str) -> std::borrow::Cow<'_, str> {
 pub(crate) fn upright_greek_capital(ch: char) -> Option<char> {
     let offset = u32::from(ch).checked_sub(0x1D6E2)?;
     char::from_u32(0x0391 + offset).filter(|&capital| offset < 25 && is_greek_capital(capital))
+}
+
+/// The Greek letter and style of a bold, italic or bold-italic Greek math
+/// alphanumeric. Each style's block holds 58 code points in one order
+/// (`Α…Ρ ϴ Σ…Ω ∇ α…ω ∂ ϵ ϑ ϰ ϕ ϱ ϖ`); the forward table confirms the slot.
+fn unstyled_greek(ch: char) -> Option<(char, TextStyle)> {
+    const START: u32 = 0x1D6A8;
+    const BLOCK: u32 = 58;
+    let offset = (ch as u32).checked_sub(START)?;
+    let style = match offset / BLOCK {
+        0 => TextStyle::Bold,
+        1 => TextStyle::Italic,
+        2 => TextStyle::BoldItalic,
+        _ => return None,
+    };
+    let base = match offset % BLOCK {
+        slot @ 0..=16 => 0x0391 + slot,
+        // `ϴ` has no reverse mapping (TeX has no command for it).
+        17 => return None,
+        slot @ 18..=24 => 0x03A3 + slot - 18,
+        25 => 0x2207,
+        slot @ 26..=50 => 0x03B1 + slot - 26,
+        51 => 0x2202,
+        52 => 0x03F5,
+        53 => 0x03D1,
+        54 => 0x03F0,
+        55 => 0x03D5,
+        56 => 0x03F1,
+        _ => 0x03D6,
+    };
+    let base = char::from_u32(base)?;
+    (styled_char(base, style) == Some(ch)).then_some((base, style))
 }
 
 // --- Offset helpers ---
@@ -471,6 +494,32 @@ mod tests {
             assert_eq!(upright_greek_capital(other), None, "{other:?}");
         }
         assert_eq!(italic_greek_capitals("ϴα"), "ϴα");
+    }
+
+    /// The Greek reverse lookup agrees with a search of the forward table.
+    #[test]
+    fn greek_reverse_matches_forward_search() {
+        let bases: Vec<char> = ('\u{0391}'..='\u{03A9}')
+            .chain('\u{03B1}'..='\u{03C9}')
+            .chain([
+                '\u{03F5}', '\u{03D1}', '\u{03F0}', '\u{03D5}', '\u{03F1}', '\u{03D6}', '\u{2202}',
+                '\u{2207}',
+            ])
+            .collect();
+        for cp in 0x1D400..=0x1D7FF {
+            let Some(ch) = char::from_u32(cp) else {
+                continue;
+            };
+            let searched = [TextStyle::Bold, TextStyle::Italic, TextStyle::BoldItalic]
+                .into_iter()
+                .find_map(|style| {
+                    bases
+                        .iter()
+                        .find(|&&base| styled_char(base, style) == Some(ch))
+                        .map(|&base| (base, style))
+                });
+            assert_eq!(unstyled_greek(ch), searched, "U+{cp:X}");
+        }
     }
 
     #[test]

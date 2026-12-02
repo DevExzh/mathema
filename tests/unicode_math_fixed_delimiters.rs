@@ -26,8 +26,11 @@ fn unicode(latex: &str) -> String {
 
 #[test]
 fn explicit_sides_read_back() {
-    // A size with a blank side is no delimiter.
-    assert_eq!(latex("├1 x┤1)"), r"x\big)");
+    // A size with a blank side is a sized null delimiter (`\bigl.`).
+    assert_eq!(latex("├1 x┤1)"), r"\bigl.x\bigr)");
+    assert_eq!(latex("├1┤"), r"\big.");
+    assert_eq!(unicode(r"a\Big. b"), "a├2 ┤ b");
+    assert_eq!(unicode(r"\bigl( x \bigr. \frac{a}{b}"), "├1(x┤1 a/b");
     // A sized brace opens.
     let braces = format!("{:?}", nodes("├1{x┤1}"));
     assert!(braces.contains(r#"Symbol(Open, "{")"#), "{braces}");
@@ -153,4 +156,128 @@ fn script_on_nothing_leads_an_unjoined_number() {
         mathema::convert(&converted, Format::MathML, Format::MathML).unwrap()
     );
     assert!(reread.contains("<mn>12</mn><mprescripts/>"), "{reread}");
+}
+
+/// Whether `latex` written as UnicodeMath reads back to the same MathML, or
+/// its writer reports a loss.
+fn kept_or_reported(latex: &str) -> Result<(), String> {
+    let config = mathema::Config::default().with_display(mathema::ast::DisplayStyle::Inline);
+    let read = mathema::from_latex_with(latex, &config).unwrap();
+    let (unicode, diagnostics) = read.to_unicode_math_with_diagnostics().unwrap();
+    if !diagnostics.is_empty() {
+        return Ok(());
+    }
+    let inline = |mathml: String| mathml.replace(" display=\"block\"", " display=\"inline\"");
+    let normal =
+        |mathml: String| inline(mathema::convert(&mathml, Format::MathML, Format::MathML).unwrap());
+    let back = from_unicode_math(&unicode).map_err(|e| format!("{latex}: {unicode}: {e}"))?;
+    let (wanted, found) = (
+        normal(read.to_mathml().unwrap()),
+        normal(back.to_mathml().unwrap()),
+    );
+    if wanted == found {
+        Ok(())
+    } else {
+        Err(format!(
+            "{latex}: {unicode}\n  wanted {wanted}\n  found  {found}"
+        ))
+    }
+}
+
+/// A brace without a label is a prefix operator (UTN #28 section 3.10), so
+/// one after an operand braces what follows it, not the operand.
+#[test]
+fn braces_after_an_operand_read_back() {
+    for (latex, written) in [
+        (r"x\overbrace{a+b}", "x⏞(a+b)"),
+        (r"x\underbrace{a+b}", "x⏟(a+b)"),
+        (r"2\underbrace{x}", "2⏟x"),
+        (r"a+\overbrace{b+c}", "a+⏞(b+c)"),
+        (r"\{\underbrace{2x}", r"\{⏟(2x)"),
+        (r"\#\overbrace{y}", r"\#⏞y"),
+        (r"\overbrace{a}\overbrace{b}", "⏞a⏞b"),
+        (r"\text{t}\overbrace{ab}", "\"t\"⏞(ab)"),
+    ] {
+        assert_eq!(unicode(latex), written, "{latex}");
+        kept_or_reported(latex).unwrap();
+    }
+    for latex in [
+        r"f(x)\overbrace{a}",
+        r"x_{\overbrace{a+b}}",
+        r"\left(x\right)\overbrace{ab}",
+    ] {
+        kept_or_reported(latex).unwrap();
+    }
+    // A brace with nothing after it still ends the operand before it.
+    assert_eq!(latex("x⏞"), r"\overbrace{x}");
+    assert_eq!(latex("x⏞+y"), r"\overbrace{x}+ y");
+}
+
+/// The blank of an empty fence side leaves the space that ends the operand
+/// before a fraction, so the delimiter stays out of the numerator.
+#[test]
+fn lone_delimiters_stay_out_of_fractions() {
+    for latex in [
+        r"\big(\frac{a}{b}",
+        r"\frac{a}{b}\big)",
+        r"\big( \frac{a}{b} \big)",
+        r"\bigl( \frac{a}{b} \bigr)",
+        r"\big| \frac{a}{b}",
+        r"x \big( \frac{a}{b}",
+        r"\bigl(\frac{a}{b}",
+        r"\big( x/y",
+        r"2\big(\frac{1}{2}",
+        r"\big(\frac{a}{b}\big)^2",
+        r"\left( x \right. \frac{a}{b}",
+        r"\left| x \right. \frac{a}{b}",
+        r"\left. x \right) \frac{a}{b}",
+        r"\big( {a \atop b}",
+        r"\big| \binom{a}{b}",
+        r"\big\} \frac{a}{b}",
+        r"\bigl( x \bigr. \frac{a}{b}",
+        r"a \bigm| \frac{b}{c}",
+    ] {
+        kept_or_reported(latex).unwrap();
+    }
+    assert_eq!(latex("├1(┤ a/b"), r"\big(\frac{a}{b}");
+    // A styled row with a comma is one denominator; math digits go on with
+    // a script run of math letters.
+    assert_eq!(unicode(r"\frac{a}{\mathrm{1,000}}"), "a/(1,000)");
+    assert_eq!(latex("a/(1,000)"), r"\frac{a}{1,000}");
+    assert_eq!(latex("x^𝐀𝟏"), "x^{𝐀𝟏}");
+    assert_eq!(latex("a┴𝗑𝟤"), r"\overset{𝗑𝟤}{a}");
+}
+
+/// Shapes a random UnicodeMath generator found written in a form that read
+/// back as something else.
+#[test]
+fn generated_shapes_read_back() {
+    for (source, written) in [
+        // A lone brace glyph is a literal, not a brace over a neighbour.
+        (r"\{  ⏞", r"\{\⏞"),
+        ("⎵ ⟨", "\\⎵⟨"),
+        // An overlined script base needs no group (`〖x̅〗′` is an inner atom).
+        ("x̅′", "x̅′"),
+        // An empty base of a bound is no inner atom.
+        ("├┤0┬b", "〖〗┬b"),
+        // A point of punctuation stays apart from a digit after it.
+        (r"\[. 2", r"\[. 2"),
+        // A separator outside a fence is a literal.
+        ("├║│|┤2", "\\│|├2 ┤ "),
+    ] {
+        let read = from_unicode_math(source).unwrap();
+        let unicode = read.to_unicode_math().unwrap();
+        assert_eq!(unicode, written, "{source}");
+        let back = from_unicode_math(&unicode).unwrap();
+        assert_eq!(back.expr().nodes, read.expr().nodes, "{source}: {unicode}");
+    }
+    // A stacked script base keeps its class.
+    kept_or_reported(r"a\overset{=}{x}^{2}b").unwrap();
+    assert_eq!(latex("〖x┴=〗^2"), r"{\overset{=}{x}}^{2}");
+    // An inner atom the reader takes for a group only is reported.
+    assert!(
+        messages(r"a\mathinner{x_1}^2")
+            .iter()
+            .any(|message| message.contains("spacing class"))
+    );
 }

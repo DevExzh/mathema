@@ -55,6 +55,12 @@ pub(crate) fn is_literal_operator(c: char) -> bool {
     matches!(
         c,
         '/' | '_' | '^' | '"' | '#' | '$' | '%' | '&' | '@' | '\\' | '~' | '\'' | '`' | '\u{2044}'
+            // A bracket above or below (section 3.10), which would otherwise
+            // take the operand before or after it (`a\⏞`).
+            | '\u{23B4}' | '\u{23B5}' | '\u{23DC}'
+            ..='\u{23E1}'
+            // A fence separator outside a fence (section 3.1).
+            | '│' | '║'
     )
 }
 
@@ -220,7 +226,9 @@ fn explicit_side(input: &str) -> (&str, Option<u8>, Option<char>) {
         _ => (input, None),
     };
     match rest.chars().next() {
-        Some(' ') => (&rest[1..], size, None),
+        // A blank side (`┤ `) leaves its space to end the operand before
+        // it, so `├1(┤ a/b` is a delimiter before the fraction `a/b`.
+        Some(' ') => (rest, size, None),
         Some(c) if is_explicit_delimiter(c) => (&rest[c.len_utf8()..], size, Some(c)),
         _ => (rest, size, None),
     }
@@ -2348,11 +2356,13 @@ impl CompactParser {
     fn parse_group_as<'a>(&mut self, input: &'a str, is_base: bool) -> IResult<&'a str, NodeId> {
         if input.starts_with('〖') {
             let (rest, children) = self.parse_delimited(input, '〖', '〗')?;
+            let bound = rest.starts_with(['┬', '┴']) || unicode_accent_suffix(rest).is_some();
             let is_base = is_base && starts_script(rest);
             // An empty invisible group before a script is the script's empty
             // base (`x〖〗_1`, LaTeX `x{}_1`): x and an empty atom carrying
-            // the subscript, not a subscript on x.
-            if children.is_empty() && is_base {
+            // the subscript, not a subscript on x. So is one before a bound
+            // or an accent (`〖〗┬b`, LaTeX `\underset{b}{}`).
+            if children.is_empty() && (is_base || bound) {
                 return Ok((rest, self.push_node(CompactNode::Row(NodeSpan::EMPTY))));
             }
             let base = self.flatten_single(&children);
@@ -2407,6 +2417,11 @@ impl CompactParser {
                         CompactNode::Subscript { .. }
                             | CompactNode::Superscript { .. }
                             | CompactNode::SubSup { .. }
+                            // So is a stacked operand
+                            // (`〖x┴=〗^2` is LaTeX `{\overset{=}{x}}^2`).
+                            | CompactNode::Underscript { .. }
+                            | CompactNode::Overscript { .. }
+                            | CompactNode::UnderOver { .. }
                     ) && !self.breaks_operand(base))
             {
                 return Ok((rest, base));
@@ -2523,6 +2538,13 @@ impl CompactParser {
                 *child = self.push_node(CompactNode::Symbol(SymbolKind::Ordinary, sid));
             }
         }
+        // A sized side without a delimiter (`├1(x┤1 `) is TeX's sized null
+        // delimiter (`\bigr.`).
+        let side = |glyph: Option<char>, size: Option<u8>| match glyph {
+            Some(glyph) => Some(Some(glyph)),
+            None => size.and_then(delimiter_factor).map(|_| None),
+        };
+        let (open, close) = (side(open, open_size), side(close, close_size));
         let both = open.is_some() && close.is_some();
         let mut nodes: SmallVec<[NodeId; 8]> = SmallVec::new();
         if let Some(open) = open {
@@ -2549,12 +2571,15 @@ impl CompactParser {
     /// bar).
     fn fixed_delimiter(
         &mut self,
-        glyph: char,
+        glyph: Option<char>,
         size: Option<u8>,
         atom: Option<MathAtomType>,
     ) -> NodeId {
-        let kind = delimiter_kind(glyph);
-        let sid = self.arena.push_str(glyph.encode_utf8(&mut [0; 4]));
+        let kind = glyph.map_or(SymbolKind::Fence, delimiter_kind);
+        let mut buf = [0; 4];
+        let sid = self
+            .arena
+            .push_str(glyph.map_or("", |glyph| glyph.encode_utf8(&mut buf)));
         let mut id = self.push_node(CompactNode::Symbol(kind, sid));
         // A sized delimiter alone is an ordinary atom (TeX `\big(`); one of
         // a pair opens or closes (`\bigl(`).
@@ -3641,6 +3666,8 @@ fn class_breaks_operand(kind: SymbolKind) -> bool {
 /// (UTN #28 section 2.2).
 pub(crate) fn is_run_char(c: char) -> bool {
     c.is_ascii_alphanumeric()
+        // Math digits are decimal digits (Nd) too (`x^𝐀𝟏`).
+        || is_math_digit(c)
         || (!c.is_ascii()
             && is_alphanumeric(c)
             && script_character(c).is_none()
@@ -3778,7 +3805,43 @@ fn unicode_accent_suffix(input: &str) -> Option<(&str, char, AccentPosition, boo
         '\u{23B5}' | '\u{23DF}' => (AccentPosition::Below, true),
         _ => return None,
     };
-    Some((&input[ch.len_utf8()..], ch, position, wide))
+    let rest = &input[ch.len_utf8()..];
+    // UTN #28 section 3.10: a bracket above or below is a prefix operator
+    // (`x⏞(a+b)` braces `a+b`); it ends the operand before it only where
+    // no operand follows (`x⏞`, `x⏞+y`).
+    if wide && starts_operand(rest) {
+        return None;
+    }
+    Some((rest, ch, position, wide))
+}
+
+/// Whether `input` starts with an operand a prefix operator takes: not the
+/// end, a space, a script, a closing bracket, a separator or an operator.
+fn starts_operand(input: &str) -> bool {
+    let Some(c) = input.chars().next() else {
+        return false;
+    };
+    match c {
+        '(' | '[' | '{' | '〖' | '"' | '\\' | '├' | '√' | '∛' | '∜' | '▭' | '■' | '█' | '✎' => {
+            true
+        },
+        _ if c.is_whitespace() => false,
+        _ if c.is_ascii() => c.is_ascii_alphanumeric(),
+        '\u{23B4}'..='\u{23B5}' | '\u{23DC}'..='\u{23E1}' => true,
+        _ => {
+            is_alphanumeric(c)
+                || is_math_digit(c)
+                || matches!(
+                    crate::unicode::symbols::glyph_class(c),
+                    None | Some(SymbolKind::Ordinary | SymbolKind::Open | SymbolKind::LargeOp)
+                ) && !matches!(
+                    c,
+                    '┬' | '┴' | '〗' | '┤' | '│' | '║' | '¦' | '⁄' | '▒' | '\u{2061}'
+                        ..='\u{2064}' | '\u{200B}'
+                ) && !crate::unicode::symbols::is_mark_below(c)
+                    && !matches!(c, '\u{0300}'..='\u{036F}' | '\u{20D0}'..='\u{20FF}')
+        },
+    }
 }
 
 /// The space characters of UTN #28 section 3.16 with their widths in em.

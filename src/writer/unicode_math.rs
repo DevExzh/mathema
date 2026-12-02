@@ -283,6 +283,15 @@ fn unicode_math_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
         {
             None
         },
+        // A sized delimiter of one side (`\\bigl(` alone) or between (`\\bigm|`).
+        CompactNode::MathAtom { atom_type, content }
+            if fixed_delimiter_c(arena, *content).is_some() =>
+        {
+            Some(match atom_type {
+                MathAtomType::Open | MathAtomType::Close => "UnicodeMath writes a sized opening or closing delimiter without its other side as one alone (├1(┤ ); it is read back as an ordinary delimiter (\\big( for \\bigl()".into(),
+                _ => "UnicodeMath has no sized delimiter between operands (\\bigm|); it was written as one alone (├1|┤ ) and is read back as an ordinary delimiter, without the relation's spacing".into(),
+            })
+        },
         CompactNode::MathAtom { .. } => {
             Some("UnicodeMath does not preserve the math atom spacing class".into())
         },
@@ -596,6 +605,13 @@ impl CompactVisitor for UnicodeMathLossVisitor {
         if matches!(node, CompactNode::SizeScale(_)) {
             self.size_switches = true;
         }
+        if let Some(inner) = unwrapped_inner(arena, node) {
+            self.diagnostics.push(Diagnostic {
+                kind: DiagnosticKind::Warning,
+                message: "UnicodeMath does not preserve the math atom spacing class".into(),
+                span: arena.source_range(inner),
+            });
+        }
         match *node {
             CompactNode::Row(span) | CompactNode::Styled(_, span) => {
                 self.visit_sequence(arena, arena.children(span));
@@ -621,6 +637,66 @@ impl CompactVisitor for UnicodeMathLossVisitor {
             _ => walk_compact_node(self, arena, id),
         }
     }
+}
+
+/// An inner atom of `node` that is written `〖…〗` where the reader takes
+/// the group for grouping only: the base of a script (`〖x_1〗^2`, `〖a/b〗^2`),
+/// of a bound or accent (`〖a+b〗┴→`), or the whole n-aryand (`∑〖a+b〗`).
+fn unwrapped_inner(arena: &AstArena, node: &CompactNode) -> Option<NodeId> {
+    let inner = |id: NodeId| match *arena.node(id) {
+        CompactNode::MathAtom {
+            atom_type: MathAtomType::Inner,
+            content,
+        } => Some((id, arena.node(content))),
+        _ => None,
+    };
+    let compound = |content: &CompactNode| match *content {
+        CompactNode::Row(span) => !span.is_empty(),
+        _ => false,
+    };
+    match *node {
+        CompactNode::Subscript { base, .. }
+        | CompactNode::Superscript { base, .. }
+        | CompactNode::SubSup { base, .. } => inner(base).filter(|(_, content)| {
+            compound(content)
+                || matches!(
+                    content,
+                    CompactNode::Fraction { .. }
+                        | CompactNode::Nary { .. }
+                        | CompactNode::Subscript { .. }
+                        | CompactNode::Superscript { .. }
+                        | CompactNode::SubSup { .. }
+                        | CompactNode::Underscript { .. }
+                        | CompactNode::Overscript { .. }
+                        | CompactNode::UnderOver { .. }
+                        | CompactNode::Operator { .. }
+                )
+        }),
+        CompactNode::Underscript { base, .. }
+        | CompactNode::Overscript { base, .. }
+        | CompactNode::UnderOver { base, .. }
+        | CompactNode::Accent { base, .. } => inner(base).filter(|(_, content)| {
+            compound(content)
+                || !matches!(
+                    content,
+                    CompactNode::Identifier(_)
+                        | CompactNode::Number(_)
+                        | CompactNode::Symbol(..)
+                        | CompactNode::Text(..)
+                        | CompactNode::MathAtom { .. }
+                        | CompactNode::Row(_)
+                )
+        }),
+        CompactNode::Nary { body, .. } => inner(body).filter(|(_, content)| {
+            compound(content)
+                || matches!(
+                    content,
+                    CompactNode::Text(..) | CompactNode::Operator { .. }
+                )
+        }),
+        _ => None,
+    }
+    .map(|(id, _)| id)
 }
 
 fn write_unicode_space(out: &mut dyn UnicodeSink, width: Rational) {
@@ -869,14 +945,10 @@ fn cell_style_lost(arena: &AstArena, cells: crate::ast::compact::NodeSpan) -> bo
 /// Whether a symbol is an operator character written as a literal (UTN #28
 /// section 3.2): `\/`, `\_`, `\#`, ….
 fn is_literal_symbol(text: &str) -> bool {
-    match text.as_bytes() {
-        &[byte] => {
-            let c = char::from(byte);
-            crate::reader::unicode_math::is_literal_operator(c)
-                || crate::reader::unicode_math::is_literal_delimiter(c)
-        },
-        _ => matches!(text, "\u{2044}" | "〖" | "〗"),
-    }
+    single_char(text).is_some_and(|c| {
+        crate::reader::unicode_math::is_literal_operator(c)
+            || crate::reader::unicode_math::is_literal_delimiter(c)
+    })
 }
 
 /// The one character of `text`.
@@ -921,8 +993,10 @@ impl<'a> FixedDelimiter<'a> {
 
     fn scaled(factor: Rational, glyph: &'a str) -> Option<Self> {
         let digit = size_digit(factor)?;
-        let c = single_char(glyph)?;
-        if !crate::reader::unicode_math::is_explicit_delimiter(c) {
+        // An empty glyph is the null delimiter (`\\big.`), a sized blank side.
+        if !glyph.is_empty()
+            && !single_char(glyph).is_some_and(crate::reader::unicode_math::is_explicit_delimiter)
+        {
             return None;
         }
         // Alone, a sized delimiter is an ordinary atom; an opening or
@@ -958,7 +1032,11 @@ impl<'a> FixedDelimiter<'a> {
         }
         out.push(if closes { '┤' } else { '├' });
         out.push(self.digit);
-        out.push_str(self.glyph);
+        out.push_str(if self.glyph.is_empty() {
+            " "
+        } else {
+            self.glyph
+        });
         if alone && !closes {
             out.push_str("┤ ");
         }
@@ -1905,16 +1983,8 @@ fn structured_content_needs_group(node: &MathNode) -> bool {
         | MathNode::MathAtom { content, .. }
         | MathNode::StructuredOperator { content, .. } => structured_content_needs_group(content),
         MathNode::Accent { accent, .. } => !is_unicode_combining_accent(*accent),
-        MathNode::Overscript {
-            over,
-            movable_limits,
-            ..
-        } => !*movable_limits || !is_overunder_line_node(over),
-        MathNode::Underscript {
-            under,
-            movable_limits,
-            ..
-        } => !*movable_limits || !is_overunder_line_node(under),
+        MathNode::Overscript { over, .. } => !is_overunder_line_node(over),
+        MathNode::Underscript { under, .. } => !is_overunder_line_node(under),
         MathNode::UnderOver { .. } => true,
         MathNode::Fraction { .. }
         | MathNode::Subscript { .. }
@@ -2332,6 +2402,14 @@ fn write_base(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
             out.push('〖');
             write_node(out, node, style);
             out.push('〗');
+        },
+        // A combining overline or low line ends its operand, which the
+        // script after it takes as its base (`x̅^2`); a group around it
+        // would read back as an inner atom.
+        MathNode::Overscript { over: line, .. } | MathNode::Underscript { under: line, .. }
+            if is_overunder_line_node(line) =>
+        {
+            write_node(out, node, style);
         },
         MathNode::Subscript { .. }
         | MathNode::Superscript { .. }
@@ -3434,6 +3512,17 @@ fn write_fraction_arg(out: &mut dyn UnicodeSink, node: &MathNode, style: MathSty
             write_node(out, node, style);
             out.push(')');
         },
+        // A styled run with a symbol in it (`\mathrm{1,000}`) is a row too.
+        MathNode::Styled(_, children)
+            if children.len() > 1
+                && children.iter().any(|child| {
+                    !matches!(child, MathNode::Identifier(_) | MathNode::Number(_))
+                }) =>
+        {
+            out.push('(');
+            write_node(out, node, style);
+            out.push(')');
+        },
         MathNode::Fraction { .. } => {
             out.push('(');
             write_node(out, node, style);
@@ -3561,6 +3650,8 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
     let mut current_style = style;
     let mut wrote_node = false;
     let mut previous = None;
+    // Whether the node written last is a point of punctuation.
+    let mut point = false;
     let mut takes_prime = false;
     let mut function = false;
     let mut edge = OperandEdge::Break;
@@ -3658,6 +3749,13 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
             _ => (current, current),
         };
         separate_following_operand(out, start, previous_operator, takes_prime, edge, first);
+        // As in `write_nodes_c_tracking`: a point of punctuation.
+        if std::mem::replace(
+            &mut point,
+            matches!(selected, MathNode::Symbol(SymbolKind::Punctuation, text) if text == "."),
+        ) {
+            separate_point(out, start);
+        }
         if let Some(applied) = applied.as_deref_mut() {
             record_applied_space(applied, out, before, function);
         }
@@ -3839,6 +3937,14 @@ fn separate_following_operand(
         || nary_control
         || sign;
     if joins && !out[..start].ends_with(' ') {
+        out.insert(start, ' ');
+    }
+}
+
+/// Set a digit at `out[start..]` apart from the point before it, which the
+/// reader would take as the number's decimal point.
+fn separate_point(out: &mut dyn UnicodeSink, start: usize) {
+    if out[..start].ends_with('.') && out[start..].starts_with(|c: char| c.is_ascii_digit()) {
         out.insert(start, ' ');
     }
 }
@@ -5108,16 +5214,8 @@ fn structured_content_needs_group_c(arena: &AstArena, id: NodeId) -> bool {
             structured_content_needs_group_c(arena, content)
         },
         CompactNode::Accent { accent, .. } => !is_unicode_combining_accent(accent),
-        CompactNode::Overscript {
-            over,
-            movable_limits,
-            ..
-        } => !movable_limits || !is_overunder_line(arena, over),
-        CompactNode::Underscript {
-            under,
-            movable_limits,
-            ..
-        } => !movable_limits || !is_overunder_line(arena, under),
+        CompactNode::Overscript { over, .. } => !is_overunder_line(arena, over),
+        CompactNode::Underscript { under, .. } => !is_overunder_line(arena, under),
         CompactNode::UnderOver { .. } => true,
         CompactNode::Fraction { .. }
         | CompactNode::Subscript { .. }
@@ -5432,6 +5530,13 @@ fn write_base_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
             write_node_c(out, arena, id, style);
             out.push('〗');
         },
+        // Compact counterpart of the heap path above (`x̅^2`).
+        CompactNode::Overscript { over: line, .. }
+        | CompactNode::Underscript { under: line, .. }
+            if is_overunder_line(arena, line) =>
+        {
+            write_node_c(out, arena, id, style);
+        },
         CompactNode::Subscript { .. }
         | CompactNode::Superscript { .. }
         | CompactNode::SubSup { .. }
@@ -5717,6 +5822,20 @@ fn write_fraction_arg_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId,
             write_node_c(out, arena, id, style);
             out.push(')');
         },
+        // A styled run with a symbol in it (`\mathrm{1,000}`) is a row too.
+        CompactNode::Styled(_, span)
+            if arena.children(span).len() > 1
+                && arena.children(span).iter().any(|&child| {
+                    !matches!(
+                        *arena.node(child),
+                        CompactNode::Identifier(_) | CompactNode::Number(_)
+                    )
+                }) =>
+        {
+            out.push('(');
+            write_node_c(out, arena, id, style);
+            out.push(')');
+        },
         CompactNode::Fraction { .. } => {
             out.push('(');
             write_node_c(out, arena, id, style);
@@ -5891,6 +6010,8 @@ fn write_nodes_c_tracking(
     let mut current_style = style;
     let mut wrote_node = false;
     let mut previous = None;
+    // Whether the node written last is a point of punctuation.
+    let mut point = false;
     let mut takes_prime = false;
     let mut function = false;
     let mut edge = OperandEdge::Break;
@@ -6027,6 +6148,15 @@ fn write_nodes_c_tracking(
             _ => (current, current),
         };
         separate_following_operand(out, start, previous_operator, takes_prime, edge, first);
+        // A point of punctuation would read as a number's (`. 2` is not
+        // `.2`); an ordinary one draws the same either way.
+        if std::mem::replace(
+            &mut point,
+            matches!(node, CompactNode::Symbol(SymbolKind::Punctuation, sid)
+                if arena.str_val(sid) == "."),
+        ) {
+            separate_point(out, start);
+        }
         if let Some(applied) = applied.as_deref_mut() {
             record_applied_space(applied, out, before, function);
         }

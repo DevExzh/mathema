@@ -124,7 +124,7 @@ const READS: &[(&str, &str, &str)] = &[
     // Empty operands are empty groups.
     ("\u{200B}/y", "〖〗/y", r"\frac{\mathinner{}}{y}"),
     ("√\u{200B}", "√〖〗", r"\sqrt{\mathinner{}}"),
-    ("\u{200B}̂", "〖〗̂", r"\hat{\mathinner{}}"),
+    ("\u{200B}̂", "〖〗̂", r"\hat{}"),
     // Adjacent numbers and a number after a fraction stay apart.
     ("1 12′", "1 12′", r"1{12}^{\prime}"),
     ("x/y^3 2", "x/y^3 2", r"\frac{x}{y^{3}}2"),
@@ -224,7 +224,7 @@ const READS: &[(&str, &str, &str)] = &[
     (
         "〖〖ab〗┬n〗^2",
         "〖〖ab〗┬n〗^2",
-        r"{\mathinner{\underset{n}{ab}}}^{2}",
+        r"{\underset{n}{ab}}^{2}",
     ),
 ];
 
