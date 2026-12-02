@@ -1647,3 +1647,46 @@ fn shares_identify_the_reference_without_claiming_expansion() {
     assert_eq!(xml_text(&p.to_mathml().unwrap(), "math"), "fallback");
     assert!(messages(&p).iter().any(|s| s.contains("#ref")));
 }
+
+#[test]
+fn native_binary_operators_reject_chains_and_nary_relations_keep_them() {
+    let operands = "<ci>a</ci><ci>b</ci><ci>c</ci>";
+    for token in [
+        "in",
+        "notin",
+        "notsubset",
+        "notprsubset",
+        "setdiff",
+        "implies",
+        "equivalent",
+        "factorof",
+        "vectorproduct",
+        "scalarproduct",
+        "outerproduct",
+        "neq",
+        "approx",
+        "minus",
+        "tendsto",
+        "rem",
+        "quotient",
+    ] {
+        let p = lenient(&format!("<apply><{token}/>{operands}</apply>"));
+        assert!(
+            messages(&p)
+                .iter()
+                .any(|m| m.contains(&format!("<{token}> expects 2 operands, got 3")))
+        );
+        assert_eq!(
+            xml_text(&p.to_mathml().unwrap(), "math"),
+            format!("{token}⁡(a,b,c)")
+        );
+    }
+    for (token, op) in [("subset", "⊆"), ("prsubset", "⊂"), ("eq", "="), ("lt", "<")] {
+        let p = lenient(&format!("<apply><{token}/>{operands}</apply>"));
+        assert!(p.diagnostics().is_empty());
+        assert_eq!(
+            xml_text(&p.to_mathml().unwrap(), "math"),
+            format!("a{op}b{op}c")
+        );
+    }
+}

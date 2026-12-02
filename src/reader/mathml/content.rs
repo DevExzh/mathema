@@ -415,28 +415,29 @@ fn strict_content_symbol(cd: &str, name: &str) -> Option<&'static str> {
     })
 }
 
-/// Fixed application signatures of the mapped OpenMath symbols. Some have
-/// different arity from their MathML counterparts (e.g. relation1.eq).
-fn strict_arity(cd: &str, name: &str) -> Option<usize> {
-    match (cd, name) {
+/// Shared fixed-arity forms. Native MathML also admits unary minus, which
+/// is dispatched before its binary spelling.
+fn fixed_arity(token: &str) -> Option<usize> {
+    match token {
+        "minus" | "divide" | "power" | "quotient" | "rem" | "neq" | "approx" | "tendsto" | "in"
+        | "notin" | "notsubset" | "notprsubset" | "setdiff" | "implies" | "equivalent"
+        | "factorof" | "vectorproduct" | "scalarproduct" | "outerproduct" => Some(2),
+        "factorial" | "not" => Some(1),
+        _ => None,
+    }
+}
+
+/// Some mapped OpenMath symbols have stricter signatures than their
+/// MathML counterparts, e.g. relation1.eq and set1.subset are binary.
+fn strict_arity(cd: &str, token: &str) -> Option<usize> {
+    match (cd, token) {
         ("transc1" | "complex1" | "rounding1" | "veccalc1" | "minmax1", _)
         | ("arith1", "unary_minus" | "abs")
-        | ("set1", "size")
-        | ("logic1", "not")
-        | ("integer1", "factorial")
+        | ("set1", "card")
         | ("linalg1", "determinant" | "transpose")
-        | ("fns1", "domain" | "range" | "image" | "inverse" | "identity") => Some(1),
-        ("relation1", _)
-        | ("arith1", "minus" | "divide" | "power")
-        | (
-            "set1",
-            "in" | "notin" | "subset" | "prsubset" | "notsubset" | "notprsubset" | "setdiff",
-        )
-        | ("logic1", "implies" | "equivalent")
-        | ("integer1", "factorof" | "quotient" | "remainder")
-        | ("linalg1", "vectorproduct" | "scalarproduct" | "outerproduct")
-        | ("fns1", "left_compose") => Some(2),
-        _ => None,
+        | ("fns1", "domain" | "codomain" | "image" | "inverse" | "ident") => Some(1),
+        ("relation1", _) | ("set1", "subset" | "prsubset") | ("fns1", "compose") => Some(2),
+        _ => fixed_arity(token),
     }
 }
 
@@ -1479,7 +1480,7 @@ impl<'a> MathmlCompactParser<'a> {
                 {
                     return Ok(COp::Strict {
                         token,
-                        arity: strict_arity(cd.trim(), name.trim()),
+                        arity: strict_arity(cd.trim(), token),
                         name: name.into_owned(),
                     });
                 }
@@ -2397,24 +2398,7 @@ impl<'a> MathmlCompactParser<'a> {
             let row = [m, arg];
             return self.c_row(&row);
         }
-        if let Some(spec) = Self::infix_spec(token) {
-            if args.is_empty() || (args.len() == 1 && Self::infix_needs_two(token)) {
-                self.style_warning(format!(
-                    "Content MathML <{token}> has fewer operands than its infix form needs; it was written as a named function"
-                ));
-                a.args = args;
-                return self.generic_named(token, a);
-            }
-            return self.join_classified_infix(&args, spec);
-        }
-        // Operators of fixed arity. Another operand count has no faithful
-        // special form, so it keeps the named function form, reported.
-        let arity = match token {
-            "divide" | "power" => Some(2),
-            "factorial" | "not" => Some(1),
-            _ => None,
-        };
-        if let Some(arity) = arity
+        if let Some(arity) = fixed_arity(token)
             && args.len() != arity
         {
             self.style_warning(format!(
@@ -2424,6 +2408,16 @@ impl<'a> MathmlCompactParser<'a> {
             ));
             a.args = args;
             return self.generic_named(token, a);
+        }
+        if let Some(spec) = Self::infix_spec(token) {
+            if args.is_empty() || (args.len() == 1 && Self::infix_needs_two(token)) {
+                self.style_warning(format!(
+                    "Content MathML <{token}> has fewer operands than its infix form needs; it was written as a named function"
+                ));
+                a.args = args;
+                return self.generic_named(token, a);
+            }
+            return self.join_classified_infix(&args, spec);
         }
         match token {
             "divide" => self.c_frac(args[0], args[1]),
