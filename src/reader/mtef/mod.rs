@@ -3,9 +3,35 @@
 //! `MTEFv5.md`, and versions 2 (Equation Editor 1.x and 2.x, MathType 3.0)
 //! and 4 (MathType 3.5), which are MTEF 3 with 8-bit characters (`docs/mtef-legacy.md`).
 //!
-//! Input is either bare MTEF data or an OLE `Equation Native` stream, which
-//! starts with a 28-byte `EQNOLEFILEHDR`. The [`Reader`] implementation takes
-//! the bytes hex-encoded; [`crate::from_mtef_bytes`] takes them as they are.
+//! Input is bare MTEF data, an OLE `Equation Native` stream, which starts
+//! with a 28-byte `EQNOLEFILEHDR`, or an OLE compound file (CFB, signature
+//! `D0 CF 11 E0`) such as the `oleObject1.bin` of a `.docx`. The [`Reader`]
+//! implementation takes the bytes hex-encoded; [`crate::from_mtef_bytes`]
+//! takes them as they are.
+//!
+//! # OLE compound files
+//!
+//! A container is searched, with bounded time and memory, for its equation:
+//!
+//! - an `Equation Native` stream (MathType, Equation Editor 2.0 and 3.x),
+//!   in the root storage (an equation object) or in any storage up to 32
+//!   levels deep (`ObjectPool/_1234/Equation Native` in a `.doc`);
+//! - in a storage without one, a `\u{1}Ole10Native` stream whose
+//!   `\u{1}CompObj` names an equation class (`Equation`, `Equation.2`,
+//!   `Equation.3`, `Equation.DSMT4`, ...) and whose data starts with an MTEF
+//!   version: an OLE 1 equation object as older Office and PowerPoint
+//!   versions converted them. Its data is bare MTEF in a buffer the 4-byte
+//!   length counts, so bytes after the final END that decode as nothing are
+//!   buffer slack, reported as a note.
+//!
+//! The root storage's equation is read when there is one, else the only
+//! equation in the file. A container with several equations (a `.doc`) is an
+//! error; [`MtefReader::ole_equations`] lists them. A container without one,
+//! or a damaged container, is an error naming the container (a warning and
+//! an empty equation in Lenient mode). Equations PowerPoint compresses into
+//! its `PowerPoint Document` stream are not searched. Byte offsets in
+//! diagnostics and errors count from the start of the stream read, which
+//! [`MtefInfo::ole_stream`] names.
 //!
 //! # What the AST keeps
 //!
@@ -94,11 +120,13 @@ impl PartitionMask {
 pub(crate) mod chars;
 mod decode;
 mod info;
+mod ole;
 mod templates;
 #[cfg(test)]
 mod tests;
 
 pub use info::{MtefInfo, MtefPlatform, MtefProduct, MtefVersion, OleHeader};
+pub use ole::OleEquation;
 
 use crate::ast::DisplayStyle;
 use crate::ast::arena::AstArena;
@@ -189,10 +217,93 @@ impl MtefReader {
         if bytes.is_empty() {
             return Ok((empty_result(DisplayStyle::Inline, Vec::new()), None));
         }
+        if ole::is_container(bytes) {
+            return Self::parse_container(bytes, config);
+        }
+        Self::decode(bytes, config, false)
+    }
+
+    /// Every equation in an OLE compound file (CFB), such as the
+    /// `oleObject1.bin` of a `.docx` or a whole `.doc`, in directory order.
+    ///
+    /// [`parse_bytes`](Self::parse_bytes) and [`crate::from_mtef_bytes`]
+    /// read a container holding one equation by themselves; use this for a
+    /// container that holds several, and pass each
+    /// [`data`](OleEquation::data) to them.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::MtefParse`] when `bytes` are not an OLE compound file or the
+    /// container is damaged. The container is read with bounded time and
+    /// memory (linear in its length) whatever it holds.
+    ///
+    /// ```
+    /// use mathema::reader::mtef::MtefReader;
+    ///
+    /// // Not an OLE compound file.
+    /// assert!(MtefReader::ole_equations(&[3, 1, 1, 3, 0]).is_err());
+    /// ```
+    pub fn ole_equations(bytes: &[u8]) -> Result<Vec<OleEquation>> {
+        if !ole::is_container(bytes) {
+            return Err(Error::MtefParse {
+                message: "not an OLE compound file (CFB): the signature D0 CF 11 E0 is missing"
+                    .into(),
+            });
+        }
+        ole::equations(bytes)
+    }
+
+    /// Read the one equation an OLE compound file holds.
+    fn parse_container(
+        bytes: &[u8],
+        config: &Config,
+    ) -> std::result::Result<(CompactParseResult, Option<MtefInfo>), LocatedError> {
+        let equation = match ole::single_equation(bytes) {
+            Ok(equation) => equation,
+            Err(e @ Error::MtefParse { .. }) if config.strictness == Strictness::Lenient => {
+                return Ok((
+                    empty_result(config.display, vec![warning(format!("{e} (recovered)"))]),
+                    None,
+                ));
+            },
+            Err(e) => return Err(LocatedError::with_span(e, Some(Format::Mtef), None)),
+        };
+        let path = equation.path;
+        match Self::decode(&equation.data, config, equation.ole1) {
+            Ok((result, mut info)) => {
+                if let Some(info) = info.as_mut() {
+                    info.ole_stream = Some(path);
+                }
+                Ok((result, info))
+            },
+            Err(mut located) => {
+                if let Error::MtefParse { message } = &mut located.error {
+                    message.push_str(&format!(
+                        " in the {} stream of the OLE compound file",
+                        path.escape_debug()
+                    ));
+                }
+                Err(located)
+            },
+        }
+    }
+
+    /// Decode bare MTEF data or an `Equation Native` stream; `ole1_buffer`
+    /// when the bytes are the buffer of an OLE 1 equation object.
+    fn decode(
+        bytes: &[u8],
+        config: &Config,
+        ole1_buffer: bool,
+    ) -> std::result::Result<(CompactParseResult, Option<MtefInfo>), LocatedError> {
+        if bytes.is_empty() {
+            return Ok((empty_result(DisplayStyle::Inline, Vec::new()), None));
+        }
         let mut decoder = Decoder::new(bytes, config);
+        decoder.ole1_buffer = ole1_buffer;
         let mut outcome = decoder.run();
         if outcome.is_ok() && decoder.decodes_again() {
             decoder = Decoder::new(bytes, config);
+            decoder.ole1_buffer = ole1_buffer;
             decoder.keep_full_sizes();
             outcome = decoder.run();
         }

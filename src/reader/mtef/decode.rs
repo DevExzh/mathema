@@ -354,6 +354,9 @@ pub(super) struct Decoder<'a> {
     script_sizes: bool,
     /// Whether text at full size in a smaller slot has that size.
     keeps_full: bool,
+    /// The data is the buffer of an OLE 1 equation object, whose length
+    /// counts the buffer the equation was written into.
+    pub(super) ole1_buffer: bool,
     /// Whether there was such text while it had not.
     met_full: std::cell::Cell<bool>,
     /// Where the sizes of MTEF 5 equation preferences are.
@@ -420,6 +423,7 @@ impl<'a> Decoder<'a> {
             template: OpenTemplate::NONE,
             script_sizes: false,
             keeps_full: false,
+            ole1_buffer: false,
             met_full: std::cell::Cell::new(false),
             sizes_at: None,
             preferences: std::cell::OnceCell::new(),
@@ -909,6 +913,7 @@ impl<'a> Decoder<'a> {
             application_key,
             inline,
             ole_header,
+            ole_stream: None,
         });
         Ok(())
     }
@@ -929,14 +934,15 @@ impl<'a> Decoder<'a> {
         }
         let (pos, len) = (self.pos, rest.len());
         let is_slack = !self.tail_holds_equation_data()
-            && self
-                .info
-                .as_ref()
-                .and_then(|info| info.ole_header)
-                .is_some_and(|header| {
-                    header.object_size.is_multiple_of(4)
-                        && (len < 8 || header.object_size == 400 || self.legacy_slack(len))
-                });
+            && (self.ole1_buffer && self.data.len().is_multiple_of(4)
+                || self
+                    .info
+                    .as_ref()
+                    .and_then(|info| info.ole_header)
+                    .is_some_and(|header| {
+                        header.object_size.is_multiple_of(4)
+                            && (len < 8 || header.object_size == 400 || self.legacy_slack(len))
+                    }));
         if is_slack {
             self.note(format!(
                 "ignored {len} bytes of buffer slack after the end of the equation (at byte {pos})"

@@ -1689,8 +1689,11 @@ pub fn from_mtef_with_control(
 ///
 /// Accepts bare MTEF 2 (Equation Editor 1.x and 2.x, MathType 3.0), MTEF 3
 /// (Equation Editor 3.x), MTEF 4 (MathType 3.5) or MTEF 5 (MathType 4 and
-/// later) data, or the contents of an OLE `Equation Native` stream, whose 28-byte
-/// `EQNOLEFILEHDR` is detected and validated. The result is normalized and
+/// later) data, the contents of an OLE `Equation Native` stream, whose 28-byte
+/// `EQNOLEFILEHDR` is detected and validated, or a whole OLE compound file
+/// (the `oleObject1.bin` a `.docx` embeds, signature `D0 CF 11 E0`) holding
+/// one equation; see [`MtefReader::ole_equations`](crate::reader::mtef::MtefReader::ole_equations)
+/// for a container holding several. The result is normalized and
 /// depth-checked exactly as [`convert`] does, and
 /// [`ConvertResult::mtef_info`] reports the version and product the input
 /// declared.

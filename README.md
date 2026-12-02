@@ -34,7 +34,7 @@ let umath  = result.to_unicode_math().unwrap();
 | MathML | Yes (Presentation + Content) | Yes (Presentation only) |
 | Office MathML (OMML) | Yes | Yes |
 | UnicodeMath | Yes | Yes |
-| MathType (MTEF 2 to 5) | Yes (MTEF 2, 3, 4 or 5; binary or hex; bare or OLE `Equation Native`) | Yes (MTEF 3 or 5; binary or hex; bare or OLE `Equation Native`) |
+| MathType (MTEF 2 to 5) | Yes (MTEF 2, 3, 4 or 5; binary or hex; bare, OLE `Equation Native`, or the OLE compound file `oleObject*.bin` itself) | Yes (MTEF 3 or 5; binary or hex; bare or OLE `Equation Native`) |
 | SVG | -- | Yes (`render`) |
 | PNG | -- | Yes (`raster`) |
 | JPEG | -- | Yes (`raster`) |
@@ -43,7 +43,10 @@ let umath  = result.to_unicode_math().unwrap();
 > is lowered to Presentation on read); output emits **Presentation MathML only**.
 
 > **MTEF note:** `from_mtef_bytes` reads MTEF 2–5, including streams with a
-> 28-byte OLE `Equation Native` header. `ConvertResult::mtef_info()` returns
+> 28-byte OLE `Equation Native` header and OLE compound files (the
+> `word/embeddings/oleObject1.bin` of a `.docx`) that hold one equation;
+> `MtefReader::ole_equations` lists every equation of a container that holds
+> several, such as a `.doc`. `ConvertResult::mtef_info()` returns
 > the version and header details. Supported character styles, sizes and v5
 > RGB colors survive conversion. Reader diagnostics identify dropped features
 > such as positional nudges and tab stops. To write the supported source
@@ -155,7 +158,8 @@ mathema render --format png -o out/ *.tex
 The `--from` / `-f` flag is optional; the format is auto-detected from file extension or content when omitted.
 MTEF file arguments are treated as UTF-8 hex text by default. Pass
 `--mtef-binary` (or its `--binary` alias) to read raw MTEF bytes, including an
-OLE `Equation Native` header. The flag implies `--from mtef`, though an
+OLE `Equation Native` header or a whole OLE object such as a `.docx`'s
+`oleObject1.bin`. The flag implies `--from mtef`, though an
 explicit `--from` may still be used. The binary mode accepts files and stdin,
 including streams that are not valid UTF-8. File and stdin reads are bounded
 by the library's configured input-size limit before parsing starts.

@@ -124,4 +124,10 @@ pub struct MtefInfo {
     pub inline: Option<bool>,
     /// The OLE header, when the input was an `Equation Native` stream.
     pub ole_header: Option<OleHeader>,
+    /// Where the equation was in an OLE compound file (CFB), when the input
+    /// was one: the stream's path, such as `Equation Native` for the
+    /// `oleObject1.bin` of a `.docx` (see
+    /// [`OleEquation::path`](super::OleEquation::path)). Byte offsets in
+    /// diagnostics then count from the start of that stream.
+    pub ole_stream: Option<String>,
 }

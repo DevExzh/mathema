@@ -23,6 +23,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Cancelling a parent leaves its forks running. `clear_font_caches()` releases
   process-wide outline, metrics, script-glyph and assembled fallback caches.
 
+- The MTEF reader opens the OLE compound file (CFB) that Office embeds an
+  equation in (`oleObject1.bin` in a `.docx`, signature `D0 CF 11 E0`): it
+  takes the `Equation Native` stream of the root storage or the only one in
+  the file, or the MTEF data of an OLE 1 `\u{1}Ole10Native` equation object.
+  `MtefReader::ole_equations` lists every equation of a container holding
+  several (a `.doc`), `MtefInfo::ole_stream` names the stream read, and a
+  container without an equation is an error that names it. The bounded
+  in-crate reader adds no dependency and refuses looping chains, sizes past
+  the input and out-of-range sectors.
 - Rendering now defaults to embedded-outline SVG. The text backend remains an
   explicit choice through `to_svg_text`, `SvgMode::Text`, `--svg-mode text`, or
   `toSvgText`. `SvgOptions` can add a title, an ARIA label, and an XML-safe ID
