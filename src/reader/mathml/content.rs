@@ -958,12 +958,11 @@ impl<'a> MathmlCompactParser<'a> {
                 let symbol = self.parse_csymbol(start)?;
                 Ok(self.operator_value(symbol))
             },
-            "set" => self.parse_set_like("set", "{", "}"),
-            "list" => self.parse_set_like("list", "[", "]"),
+            "set" => self.parse_bound_container("set", "{", "}"),
+            "list" => self.parse_bound_container("list", "[", "]"),
             "interval" => self.parse_interval(start),
-            "vector" => self.parse_container("vector", "(", ")"),
+            "vector" | "matrixrow" => self.parse_bound_container(name, "(", ")"),
             "matrix" => self.parse_matrix(),
-            "matrixrow" => self.parse_container("matrixrow", "(", ")"),
             "piecewise" => self.parse_piecewise(),
             "lambda" => self.parse_lambda(),
             "share" => {
@@ -1280,7 +1279,7 @@ impl<'a> MathmlCompactParser<'a> {
         self.bump_depth(tag)?;
         let op = self.read_content_operator()?;
         let id = if let Some(op) = op {
-            let mut a = self.collect_arguments(tag)?;
+            let mut a = self.collect_arguments(tag, Applied::default(), usize::MAX)?;
             if tag == "bind" {
                 a.claim_intervals(false);
                 self.build_bind(op, a)
@@ -1759,29 +1758,27 @@ impl<'a> MathmlCompactParser<'a> {
 
     /// Read the children of a binding container (`set`, `list`, `lambda`,
     /// `bind`) with the same qualifier handling as `<apply>`.
-    fn collect_bound(&mut self, tag: &str) -> Result<Applied> {
+    fn collect_bound(&mut self, tag: &str, max_args: usize) -> Result<Applied> {
         self.bump_depth(tag)?;
-        let mut acc = self.collect_arguments(tag)?;
+        let mut acc = self.collect_arguments(tag, Applied::default(), max_args)?;
         self.unbump_depth();
         acc.claim_intervals(false);
         Ok(acc)
     }
 
-    fn collect_arguments(&mut self, tag: &str) -> Result<Applied> {
-        let mut acc = Applied::default();
+    fn collect_arguments(
+        &mut self,
+        tag: &str,
+        mut acc: Applied,
+        max_args: usize,
+    ) -> Result<Applied> {
         loop {
-            match self
+            let (element, empty) = match self
                 .reader_read_event()
-                .map_err(|error| super::event_error(tag, error))?
+                .map_err(|e| super::event_error(tag, e))?
             {
-                Event::Start(e) => {
-                    let n = e.local_name().into_inner();
-                    self.collect_apply_child(n, &e, false, &mut acc)?;
-                },
-                Event::Empty(e) => {
-                    let n = e.local_name().into_inner();
-                    self.collect_apply_child(n, &e, true, &mut acc)?;
-                },
+                Event::Start(e) => (e, false),
+                Event::Empty(e) => (e, true),
                 Event::End(e) if e.local_name().into_inner() == tag => break,
                 Event::Eof => {
                     self.note_unclosed(tag);
@@ -1791,22 +1788,33 @@ impl<'a> MathmlCompactParser<'a> {
                     if let Some(text) = super::character_data(event)
                         && !text.trim().is_empty()
                     {
-                        let id = self.classify_text_compact(&text);
-                        acc.args.push(id);
+                        if acc.args.len() >= max_args {
+                            return Err(super::table_length_error());
+                        }
+                        acc.args.push(self.classify_text_compact(&text));
                     }
+                    continue;
                 },
+            };
+            if acc.args.len() >= max_args {
+                return Err(super::table_length_error());
             }
+            self.collect_apply_child(element.local_name().into_inner(), &element, empty, &mut acc)?;
         }
         Ok(acc)
     }
 
-    /// `<set>`/`<list>`: an enumeration `{a, b}`, or with bound variables a
-    /// set-builder `{x² ∣ x ∈ D, x < 5}` (MathML 3 §4.4.6.1).
-    fn parse_set_like(&mut self, tag: &str, open: &str, close: &str) -> Result<NodeId> {
-        let mut a = self.collect_bound(tag)?;
+    /// A constructor can enumerate values or specify them by a rule
+    /// (MathML 3 §4.4.6.1 and §4.4.9).
+    fn parse_bound_container(&mut self, tag: &str, open: &str, close: &str) -> Result<NodeId> {
+        let a = self.collect_bound(tag, usize::MAX)?;
+        Ok(self.bound_container(tag, open, close, a))
+    }
+
+    fn bound_container(&mut self, tag: &str, open: &str, close: &str, mut a: Applied) -> NodeId {
         if !a.has_qualifiers() {
             let items = self.comma_items(&a.args);
-            return Ok(self.c_fenced(open, close, &items));
+            return self.c_fenced(open, close, &items);
         }
         let args = std::mem::take(&mut a.args);
         let body = if args.is_empty() {
@@ -1821,7 +1829,7 @@ impl<'a> MathmlCompactParser<'a> {
             items.push(self.c_sym("\u{2223}", SymbolKind::Relation));
             items.push(qualifier);
         }
-        Ok(self.c_fenced(open, close, &items))
+        self.c_fenced(open, close, &items)
     }
 
     fn list_bvars(&mut self, bvars: &[NodeId]) -> NodeId {
@@ -1886,66 +1894,75 @@ impl<'a> MathmlCompactParser<'a> {
         let mut rows: Vec<Vec<NodeId>> = Vec::new();
         let mut max_columns = 0usize;
         loop {
-            match self.reader_read_event()? {
-                Event::Start(e) => {
-                    let n = e.local_name().into_inner();
-                    if n == "matrixrow" {
-                        let row_count = rows
-                            .len()
-                            .checked_add(1)
-                            .ok_or_else(super::table_length_error)?;
-                        if row_count > super::AstArena::MAX_CHILDREN {
-                            return Err(super::table_length_error());
-                        }
-                        let max_row_width = super::AstArena::MAX_CHILDREN / row_count;
-                        if max_columns > max_row_width {
-                            return Err(super::table_length_error());
-                        }
-                        let cells = self.parse_children_bounded("matrixrow", max_row_width)?;
-                        max_columns = max_columns.max(cells.len());
-                        if max_columns > max_row_width {
-                            return Err(super::table_length_error());
-                        }
-                        rows.push(cells.to_vec());
-                    } else {
-                        let _ = self.content_child(n, &e, false)?;
-                        self.style_warning(format!(
-                            "Content MathML <matrix> holds <{n}>, which is not a <matrixrow>; it was dropped"
-                        ));
-                    }
-                },
-                Event::Empty(e) => {
-                    if e.local_name().into_inner() != "matrixrow" {
-                        let n = e.local_name().into_inner();
-                        let id = self.content_child(n, &e, true)?;
-                        if !self.is_empty_node(id) {
-                            self.style_warning(format!(
-                                "Content MathML <matrix> holds <{n}>, which is not a <matrixrow>; it was dropped"
-                            ));
-                        }
-                    } else {
-                        let row_count = rows
-                            .len()
-                            .checked_add(1)
-                            .ok_or_else(super::table_length_error)?;
-                        if row_count > super::AstArena::MAX_CHILDREN
-                            || max_columns > super::AstArena::MAX_CHILDREN / row_count
-                        {
-                            return Err(super::table_length_error());
-                        }
-                        rows.push(Vec::new());
-                    }
-                },
-                Event::End(e) if e.local_name().into_inner() == "matrix" => {
+            let (element, empty) = match self.reader_read_event()? {
+                Event::Start(e) => (e, false),
+                Event::Empty(e) => (e, true),
+                Event::End(e) if e.local_name().into_inner() == "matrix" => break,
+                Event::Eof => {
+                    self.note_unclosed("matrix");
                     break;
                 },
-                Event::Eof => break,
-                _ => {},
+                _ => continue,
+            };
+            let name = element.local_name().into_inner();
+            if rows.is_empty()
+                && matches!(
+                    name,
+                    "bvar"
+                        | "condition"
+                        | "domainofapplication"
+                        | "lowlimit"
+                        | "uplimit"
+                        | "interval"
+                        | "degree"
+                        | "logbase"
+                        | "momentabout"
+                )
+            {
+                // In a matrix defined by rule the body can be any Content
+                // expression, including a scalar formula in two indices.
+                let mut rule = Applied::default();
+                self.collect_apply_child(name, &element, empty, &mut rule)?;
+                let mut rule = self.collect_arguments("matrix", rule, usize::MAX)?;
+                rule.claim_intervals(true);
+                if !rule.has_range_qualifiers() {
+                    self.style_warning("Content MathML <matrix> has no index or domain for its rule; the operands were kept".into());
+                }
+                self.unbump_depth();
+                return Ok(self.bound_container("matrix", "[", "]", rule));
             }
+            if name != "matrixrow" {
+                let id = self.content_child(name, &element, empty)?;
+                if !empty || !self.is_empty_node(id) {
+                    self.style_warning(format!(
+                        "Content MathML <matrix> holds <{name}>, which is not a <matrixrow>; it was dropped"
+                    ));
+                }
+                continue;
+            }
+            let row_count = rows.len() + 1;
+            if row_count > super::AstArena::MAX_CHILDREN {
+                return Err(super::table_length_error());
+            }
+            let max_row_width = super::AstArena::MAX_CHILDREN / row_count;
+            if max_columns > max_row_width {
+                return Err(super::table_length_error());
+            }
+            let cells = if empty {
+                Vec::new()
+            } else {
+                let row = self.collect_bound("matrixrow", max_row_width)?;
+                if row.has_qualifiers() {
+                    vec![self.bound_container("matrixrow", "(", ")", row)]
+                } else {
+                    row.args
+                }
+            };
+            max_columns = max_columns.max(cells.len());
+            rows.push(cells);
         }
         self.unbump_depth();
-        let num_cols = rows.iter().map(Vec::len).max().unwrap_or(0);
-        let num_cols = u16::try_from(num_cols).map_err(|_| super::table_length_error())?;
+        let num_cols = u16::try_from(max_columns).map_err(|_| super::table_length_error())?;
         let mut cells: Vec<NodeId> = Vec::new();
         for r in &rows {
             for c in 0..num_cols as usize {
@@ -2075,12 +2092,19 @@ impl<'a> MathmlCompactParser<'a> {
     }
 
     fn parse_lambda(&mut self) -> Result<NodeId> {
-        let a = self.collect_bound("lambda")?;
+        let a = self.collect_bound("lambda", usize::MAX)?;
         Ok(self.lambda(a))
     }
 
     /// `λ x ∈ D, cond . body` (MathML 3 §4.3.10.1).
     fn lambda(&mut self, mut a: Applied) -> NodeId {
+        if a.bvars.iter().all(|&id| self.is_empty_node(id))
+            && (!a.conditions.is_empty() || !a.domains.is_empty() || a.interval.is_some())
+        {
+            self.style_warning(
+                "Content MathML <lambda> has a restriction but no bound variable; its condition or domain was kept before the body".into(),
+            );
+        }
         let mut row: SmallVec<[NodeId; 8]> = SmallVec::new();
         let lambda = self.c_sym("\u{03BB}", SymbolKind::Alphabetic);
         row.push(lambda);
@@ -2240,7 +2264,12 @@ impl<'a> MathmlCompactParser<'a> {
                     token.map_or_else(|| "a function".to_owned(), |t| format!("<{t}>"))
                 ));
             }
-            self.qualified_head(head, &mut a)
+            let notation = if matches!(token, Some("max" | "min")) {
+                RangeNotation::Predicate { show_vars: true }
+            } else {
+                RangeNotation::Limits
+            };
+            self.qualified_head(head, &mut a, notation)
         } else {
             head
         };
@@ -2248,9 +2277,9 @@ impl<'a> MathmlCompactParser<'a> {
         self.apply_function(head, &args)
     }
 
-    fn qualified_head(&mut self, head: NodeId, a: &mut Applied) -> NodeId {
+    fn qualified_head(&mut self, head: NodeId, a: &mut Applied, notation: RangeNotation) -> NodeId {
         let (mut lower, mut upper) = self
-            .lower_qualifier(a, RangeNotation::Limits)
+            .lower_qualifier(a, notation)
             .map_or((None, None), |(lower, upper)| (Some(lower), upper));
         let mut lower_extra: SmallVec<[NodeId; 4]> = SmallVec::new();
         lower_extra.extend(lower.take());
@@ -2286,6 +2315,12 @@ impl<'a> MathmlCompactParser<'a> {
 
     fn build_token_apply(&mut self, token: &str, variant: Option<&str>, a: &mut Applied) -> NodeId {
         use SymbolKind::*;
+        if matches!(token, "max" | "min") && a.has_range_qualifiers() && a.args.len() != 1 {
+            self.style_warning(format!(
+                "Content MathML qualified <{token}> expects 1 operand, got {}; its arguments were kept",
+                a.args.len()
+            ));
+        }
         if matches!(token, "selector" | "domain" | "codomain" | "image") {
             self.style_warning(format!(
                 "Content MathML operator <{token}> was lowered generically; its semantic metadata is not represented"
@@ -2787,6 +2822,11 @@ impl<'a> MathmlCompactParser<'a> {
     fn integral(&mut self, a: &mut Applied) -> NodeId {
         let bvars = a.bvars.clone();
         let degrees = std::mem::take(&mut a.bvar_degrees);
+        if degrees.iter().any(Option::is_some) {
+            self.style_warning(
+                "Content MathML <degree> on an <int> bound variable was shown as a power on the differential variable; the integration order is not represented".into(),
+            );
+        }
         let (sub, sup) = match self.lower_qualifier(a, RangeNotation::Integral) {
             Some((lower, upper)) => (lower, upper.unwrap_or_else(|| self.empty_row())),
             None => (self.empty_row(), self.empty_row()),
@@ -2799,8 +2839,6 @@ impl<'a> MathmlCompactParser<'a> {
         for (index, &bv) in bvars.iter().enumerate() {
             let d = self.c_ident("d");
             body.push(d);
-            // A degree on an integration variable (a repeated integral
-            // written as `dx^n`) stays on the differential.
             let bv = match degrees.get(index).copied().flatten() {
                 Some(degree) => self.c_sup(bv, degree),
                 None => bv,

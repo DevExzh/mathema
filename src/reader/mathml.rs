@@ -548,15 +548,6 @@ impl<'a> MathmlCompactParser<'a> {
             .map(|(children, _)| children)
     }
 
-    fn parse_children_bounded(
-        &mut self,
-        parent_tag: &str,
-        max_children: usize,
-    ) -> Result<SmallVec<[NodeId; 8]>> {
-        self.read_children_bounded(parent_tag, false, max_children)
-            .map(|(children, _)| children)
-    }
-
     /// Recover explicitly marked delimiters of a single MathML row. Interior
     /// brackets may belong to separate pairs; a prefix or postfix vertical
     /// bar inside parentheses is an ordinary child rather than a middle.

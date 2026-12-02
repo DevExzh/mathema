@@ -1478,3 +1478,122 @@ fn limit_groups_its_complete_body() {
     assert_eq!(xml_text(&p.to_mathml().unwrap(), "math"), "limx→0(a⁢b)");
     assert_eq!(xml_text(&p.to_omml().unwrap(), "d"), "a⁢b");
 }
+
+#[test]
+fn vector_and_matrix_constructors_keep_the_component_rule() {
+    let body = "<apply><power/><ci>i</ci><cn>2</cn></apply>";
+    for (restriction, predicate) in [
+        (
+            "<lowlimit><cn>1</cn></lowlimit><uplimit><cn>3</cn></uplimit>",
+            "1≤i≤3",
+        ),
+        (
+            "<domainofapplication><ci>S</ci></domainofapplication>",
+            "i∈S",
+        ),
+        ("<condition><ci>P</ci></condition>", "i,P"),
+        ("<interval><cn>1</cn><cn>3</cn></interval>", "i∈[1,3]"),
+    ] {
+        let rule = format!("<bvar><ci>i</ci></bvar>{restriction}{body}");
+        for tag in ["vector", "matrixrow", "matrix"] {
+            let p = lenient(&format!("<{tag}>{rule}</{tag}>"));
+            let (open, close) = if tag == "matrix" {
+                ('[', ']')
+            } else {
+                ('(', ')')
+            };
+            assert_eq!(
+                xml_text(&p.to_mathml().unwrap(), "math"),
+                format!("{open}i2∣{predicate}{close}")
+            );
+            assert!(p.diagnostics().is_empty(), "{:?}", messages(&p));
+        }
+        let p = lenient(&format!("<matrix><matrixrow>{rule}</matrixrow></matrix>"));
+        let mml = p.to_mathml().unwrap();
+        assert_eq!(mml.matches("<mtd").count(), 1, "{mml}");
+        assert_eq!(xml_text(&mml, "mtd"), format!("(i2∣{predicate})"));
+    }
+    let enumerated =
+        lenient("<vector><interval><cn>0</cn><cn>1</cn></interval><ci>v</ci></vector>");
+    assert_eq!(
+        xml_text(&enumerated.to_mathml().unwrap(), "math"),
+        "([0,1],v)"
+    );
+}
+
+#[test]
+fn extrema_use_membership_and_report_surplus_bodies() {
+    for head in ["<min/>", "<max/>", "<csymbol cd='minmax1'>max</csymbol>"] {
+        let p = lenient(&format!(
+            "<apply>{head}<bvar><ci>x</ci></bvar><interval><cn>0</cn><cn>2</cn></interval><ci>f</ci></apply>"
+        ));
+        let mml = p.to_mathml().unwrap();
+        assert!(xml_text(&mml, "math").ends_with("x∈[0,2]⁡f"), "{mml}");
+        assert!(p.diagnostics().is_empty(), "{:?}", messages(&p));
+    }
+    let p = lenient("<apply><min/><bvar><ci>x</ci></bvar><ci>a</ci><ci>b</ci></apply>");
+    assert!(
+        messages(&p)
+            .iter()
+            .any(|m| m.contains("<min> expects 1 operand, got 2"))
+    );
+    assert_eq!(xml_text(&p.to_mathml().unwrap(), "math"), "minx⁡(a,b)");
+}
+
+#[test]
+fn binder_restrictions_and_degrees_have_defined_owners() {
+    for restriction in [
+        "<condition><ci>P</ci></condition>",
+        "<domainofapplication><ci>D</ci></domainofapplication>",
+    ] {
+        for (start, end) in [
+            ("<lambda>", "</lambda>"),
+            ("<bind><csymbol cd='fns1'>lambda</csymbol>", "</bind>"),
+        ] {
+            let p = lenient(&format!("{start}{restriction}<ci>f</ci>{end}"));
+            assert!(
+                messages(&p)
+                    .iter()
+                    .any(|m| m.contains("<lambda>") && m.contains("no bound variable"))
+            );
+        }
+    }
+    let var = "<bvar><ci>x</ci><degree><cn>3</cn></degree></bvar>";
+    let int = lenient(&format!("<apply><int/>{var}<ci>f</ci></apply>"));
+    assert!(
+        messages(&int)
+            .iter()
+            .any(|m| m.contains("<degree>") && m.contains("<int>"))
+    );
+    assert!(xml_text(&int.to_mathml().unwrap(), "math").ends_with("fdx3"));
+    let sum = lenient(&format!("<apply><sum/>{var}<ci>f</ci></apply>"));
+    assert!(
+        messages(&sum)
+            .iter()
+            .any(|m| m.contains("<degree> is not used by <sum>"))
+    );
+}
+
+#[test]
+fn domain_alone_selects_indexed_notation_and_joint_domains_bind_a_tuple() {
+    let indexed = lenient(
+        "<apply><plus/><domainofapplication><ci>S</ci></domainofapplication><ci>a</ci></apply>",
+    );
+    assert_eq!(xml_text(&indexed.to_mathml().unwrap(), "math"), "∑Sa");
+    for (domain, expected) in [
+        (
+            "<domainofapplication><ci>D</ci></domainofapplication>",
+            "(i,j)∈D",
+        ),
+        ("<interval><cn>1</cn><cn>4</cn></interval>", "(i,j)∈[1,4]"),
+    ] {
+        let p = lenient(&format!(
+            "<apply><sum/><bvar><ci>i</ci></bvar><bvar><ci>j</ci></bvar>{domain}<ci>f</ci></apply>"
+        ));
+        assert_eq!(
+            xml_text(&p.to_mathml().unwrap(), "math"),
+            format!("∑{expected}f")
+        );
+        assert!(p.to_omml().unwrap().contains("<m:sub><m:d>"));
+    }
+}
