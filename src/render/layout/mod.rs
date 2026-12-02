@@ -1980,6 +1980,50 @@ fn layout_row_segment_arena(
     })
 }
 
+fn layout_symbol_arena(
+    kind: SymbolKind,
+    s: &str,
+    arena: &mut LayoutArena,
+    ctx: &ArenaLayoutCtx,
+) -> LayoutBoxId {
+    if let Some(ch) = s.chars().next() {
+        if kind == SymbolKind::LargeOp && ctx.branch_style().is_display() {
+            let size = ctx.size() * metrics::display_op_scale(ch);
+            let m = metrics::glyph_metrics_display(ch);
+            alloc_glyph_with_metrics(arena, ch, m, size, display_font(ch))
+        } else {
+            let (ch, _, font) = math_glyph(ch, false, ctx.style.size_class());
+            let glyph_id = alloc_glyph_font(arena, ch, ctx.size(), false, font);
+            if kind == SymbolKind::Punctuation && ch == ':' {
+                let (before, after) = colon_space(ctx.size());
+                let (width, height, depth) = {
+                    let glyph = arena.get(glyph_id);
+                    (glyph.width, glyph.height, glyph.depth)
+                };
+                let start = arena.begin_children();
+                arena.push_child(ArenaPositionedBox {
+                    dx: before,
+                    dy: 0.0,
+                    id: glyph_id,
+                });
+                let children = arena.finish_children(start);
+                arena.alloc(ArenaLayoutBox {
+                    width: before + width + after,
+                    height,
+                    depth,
+                    kind: ArenaBoxKind::HBox { children },
+                })
+            } else if is_axis_centered_char(ch) {
+                center_glyph_on_axis_arena(glyph_id, arena, ctx)
+            } else {
+                glyph_id
+            }
+        }
+    } else {
+        arena.alloc(ArenaLayoutBox::kern(0.0))
+    }
+}
+
 fn layout_node_arena(
     ast: &AstArena,
     id: NodeId,
@@ -2052,44 +2096,10 @@ fn layout_node_arena(
         {
             layout_text_run_arena(ast.str_val(sid), arena, ctx, false, ctx.styled_face)
         },
-        CompactNode::Symbol(kind, sid) => {
+        CompactNode::Symbol(kind, sid) => layout_symbol_arena(kind, ast.str_val(sid), arena, ctx),
+        CompactNode::Middle(sid) => {
             let s = ast.str_val(sid);
-            if let Some(ch) = s.chars().next() {
-                if kind == SymbolKind::LargeOp && ctx.branch_style().is_display() {
-                    let size = ctx.size() * metrics::display_op_scale(ch);
-                    let m = metrics::glyph_metrics_display(ch);
-                    alloc_glyph_with_metrics(arena, ch, m, size, display_font(ch))
-                } else {
-                    let (ch, _, font) = math_glyph(ch, false, ctx.style.size_class());
-                    let glyph_id = alloc_glyph_font(arena, ch, ctx.size(), false, font);
-                    if kind == SymbolKind::Punctuation && ch == ':' {
-                        let (before, after) = colon_space(ctx.size());
-                        let (width, height, depth) = {
-                            let glyph = arena.get(glyph_id);
-                            (glyph.width, glyph.height, glyph.depth)
-                        };
-                        let start = arena.begin_children();
-                        arena.push_child(ArenaPositionedBox {
-                            dx: before,
-                            dy: 0.0,
-                            id: glyph_id,
-                        });
-                        let children = arena.finish_children(start);
-                        arena.alloc(ArenaLayoutBox {
-                            width: before + width + after,
-                            height,
-                            depth,
-                            kind: ArenaBoxKind::HBox { children },
-                        })
-                    } else if is_axis_centered_char(ch) {
-                        center_glyph_on_axis_arena(glyph_id, arena, ctx)
-                    } else {
-                        glyph_id
-                    }
-                }
-            } else {
-                arena.alloc(ArenaLayoutBox::kern(0.0))
-            }
+            layout_symbol_arena(crate::ast::compact::middle_symbol_kind(s), s, arena, ctx)
         },
         CompactNode::Text(style, sid) => {
             let italic = matches!(
@@ -2335,7 +2345,7 @@ fn layout_node_arena(
             arena,
             &ctx.with_styled_face(TextStyle::Normal),
         ),
-        CompactNode::Middle(_) | CompactNode::ColAlign(_) => arena.alloc(ArenaLayoutBox::kern(0.0)),
+        CompactNode::ColAlign(_) => arena.alloc(ArenaLayoutBox::kern(0.0)),
         CompactNode::StyleSwitch(_) => arena.alloc(ArenaLayoutBox::kern(0.0)),
         CompactNode::SizeScale(_) => arena.alloc(ArenaLayoutBox::kern(0.0)),
         CompactNode::Newline => arena.alloc(ArenaLayoutBox::kern(0.0)),

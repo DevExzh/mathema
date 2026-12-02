@@ -1135,6 +1135,19 @@ fn push_opt(arena: &mut AstArena, node: Option<&MathNode>) -> NodeId {
 
 // ── CompactNode → MathNode (arena reader) ──────────────────────────────
 
+/// A middle delimiter nested beneath the enclosing fence's immediate list
+/// is an ordinary symbol of its delimiter's class.
+pub(crate) fn middle_symbol_kind(delim: &str) -> SymbolKind {
+    match delim
+        .chars()
+        .next()
+        .map(crate::unicode::symbols::symbol_kind)
+    {
+        None | Some(SymbolKind::Open | SymbolKind::Close) => SymbolKind::Fence,
+        Some(kind) => kind,
+    }
+}
+
 fn reconstruct_node(arena: &AstArena, id: NodeId) -> MathNode {
     let node = reconstruct_bare_node(arena, id);
     match arena.attrs(id) {
@@ -1512,15 +1525,7 @@ fn reconstruct_bare_node(arena: &AstArena, id: NodeId) -> MathNode {
         // without `\middle`.
         CompactNode::Middle(sid) => {
             let delim = arena.str_val(sid);
-            let kind = match delim
-                .chars()
-                .next()
-                .map(crate::unicode::symbols::symbol_kind)
-            {
-                None | Some(SymbolKind::Open | SymbolKind::Close) => SymbolKind::Fence,
-                Some(kind) => kind,
-            };
-            MathNode::Symbol(kind, delim.to_owned())
+            MathNode::Symbol(middle_symbol_kind(delim), delim.to_owned())
         },
         CompactNode::ColAlign(_) => MathNode::Space(Rational::zero()),
         CompactNode::Rule {

@@ -374,8 +374,11 @@ fn classify_node_c_depth(arena: &AstArena, id: NodeId, style: MathStyle, depth: 
             MathAtomType::Punct => AtomType::Punct,
             MathAtomType::Inner => AtomType::Inner,
         },
-        CompactNode::Middle(_)
-        | CompactNode::ColAlign(_)
+        CompactNode::Middle(sid) => {
+            let s = arena.str_val(sid);
+            symbol_atom(crate::ast::compact::middle_symbol_kind(s), s)
+        },
+        CompactNode::ColAlign(_)
         | CompactNode::Rule { .. }
         | CompactNode::StyleSwitch(_)
         | CompactNode::SizeScale(_)

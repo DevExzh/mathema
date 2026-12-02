@@ -3820,3 +3820,16 @@ fn cancellation_and_inline_integrals_match_xetex_boxes() {
         }
     }
 }
+
+#[test]
+fn nested_middle_delimiters_in_fractions_agree_on_heap_and_arena() {
+    for style in [MathStyle::Display, MathStyle::Text] {
+        for latex in [
+            r"\left( {\color{red} a \middle| b} \atop c \right)",
+            r"\left( \color{red} a \atop b \middle| c \right)",
+            r"\left( \color{red} a \middle| b \over c \right)",
+        ] {
+            assert_arena_heap_equivalent(latex, style);
+        }
+    }
+}
