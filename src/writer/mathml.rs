@@ -4581,8 +4581,8 @@ mod tests {
             assert_eq!(mathml, roundtrip.to_mathml().unwrap(), "{source}");
             #[cfg(feature = "render")]
             assert_eq!(
-                parsed.to_svg().unwrap(),
-                roundtrip.to_svg().unwrap(),
+                crate::test_svg::drawing(parsed.to_svg().unwrap()),
+                crate::test_svg::drawing(roundtrip.to_svg().unwrap()),
                 "{source}"
             );
         }
@@ -4723,8 +4723,8 @@ mod tests {
             assert_eq!(imported.to_mathml().unwrap(), mathml, "{source}");
             #[cfg(feature = "render")]
             assert_eq!(
-                imported.to_svg_text().unwrap(),
-                original.to_svg_text().unwrap()
+                crate::test_svg::drawing(imported.to_svg_text().unwrap()),
+                crate::test_svg::drawing(original.to_svg_text().unwrap())
             );
 
             let raw_heap = LatexReader::parse(source, &config).unwrap().expr;
@@ -5465,8 +5465,8 @@ mod tests {
             );
             #[cfg(feature = "render")]
             assert_eq!(
-                again.to_svg().unwrap(),
-                crate::from_latex(source).unwrap().to_svg().unwrap()
+                crate::test_svg::drawing(again.to_svg().unwrap()),
+                crate::test_svg::drawing(crate::from_latex(source).unwrap().to_svg().unwrap())
             );
         }
     }

@@ -134,3 +134,84 @@ fn metadata_is_counted_before_bounded_emission_and_prepared_output_matches() {
             .is_err()
     );
 }
+
+#[test]
+fn default_metadata_preserves_tex_source_on_both_backends() {
+    let source = r"  x ^ {2} < y \quad \text{a\&b}";
+    let parsed = from_latex(source).unwrap();
+    for mode in [mathema::SvgMode::Text, mathema::SvgMode::Standalone] {
+        let options = SvgOptions::default().with_mode(mode);
+        let svg = parsed.to_svg_with_svg_options(&options).unwrap();
+        let document = roxmltree::Document::parse(&svg).unwrap();
+        let root = document.root_element();
+        assert_eq!(root.attribute("role"), Some("img"));
+        assert_eq!(
+            root.children()
+                .find(|n| n.has_tag_name("title"))
+                .unwrap()
+                .text(),
+            Some(source)
+        );
+        assert!(
+            root.children()
+                .find(|n| n.has_tag_name("desc"))
+                .unwrap()
+                .text()
+                .is_some()
+        );
+        let annotation = root
+            .descendants()
+            .find(|n| n.has_tag_name(("http://www.w3.org/1998/Math/MathML", "annotation")))
+            .unwrap();
+        assert_eq!(annotation.attribute("encoding"), Some("application/x-tex"));
+        assert_eq!(annotation.text(), Some(source));
+        let prepared = parsed.prepare_render(&options.render).unwrap();
+        assert_eq!(prepared.to_svg_with_svg_options(&options).unwrap(), svg);
+        let exact = mathema::SvgLimits::with_max_bytes(svg.len());
+        assert_eq!(
+            parsed
+                .to_svg_with_svg_options_and_limits(&options, &exact)
+                .unwrap(),
+            svg
+        );
+        assert!(
+            parsed
+                .to_svg_with_svg_options_and_limits(
+                    &options,
+                    &mathema::SvgLimits::with_max_bytes(svg.len() - 1)
+                )
+                .is_err()
+        );
+        assert_eq!(
+            mathema::convert_with_svg_options(source, Format::LaTeX, Format::Svg, &options)
+                .unwrap(),
+            svg
+        );
+        let custom = parsed
+            .to_svg_with_svg_options(&options.with_source_metadata(false).with_title("Quadratic"))
+            .unwrap();
+        assert!(custom.contains("<title>Quadratic</title>"));
+        assert!(!custom.contains("<annotation"));
+    }
+}
+
+#[test]
+fn mathml_annotations_are_diagnosed_and_svg_describes_the_presentation() {
+    let input = r#"<math><semantics><mi>x</mi><annotation encoding="application/x-tex">wrong</annotation><annotation-xml><mi>z</mi></annotation-xml></semantics></math>"#;
+    let parsed = mathema::from_mathml(input).unwrap();
+    assert!(
+        parsed
+            .diagnostics()
+            .iter()
+            .any(|d| d.message.contains("annotation") && d.message.contains("dropped"))
+    );
+    let svg = parsed.to_svg().unwrap();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    assert_eq!(
+        doc.descendants()
+            .find(|n| n.has_tag_name("annotation"))
+            .unwrap()
+            .text(),
+        Some("x")
+    );
+}

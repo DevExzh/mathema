@@ -6042,8 +6042,8 @@ mod tests {
             assert_eq!(imported.to_latex().unwrap(), original.to_latex().unwrap());
             #[cfg(feature = "render")]
             assert_eq!(
-                imported.to_svg_text().unwrap(),
-                original.to_svg_text().unwrap()
+                crate::test_svg::drawing(imported.to_svg_text().unwrap()),
+                crate::test_svg::drawing(original.to_svg_text().unwrap())
             );
         }
         let empty = r#"<math><mrow><mo fence="true">(</mo><mo fence="true"/><mi>x</mi><mo fence="true">)</mo></mrow></math>"#;
@@ -6148,7 +6148,10 @@ mod tests {
             assert!(mathml.contains("rowspacing=\"0.1em\""), "{mathml}");
             assert!(mathml.contains("columnspacing=\"0.2778em\""), "{mathml}");
             let reimported = crate::from_mathml(&mathml).unwrap();
-            assert_eq!(original.to_svg().unwrap(), reimported.to_svg().unwrap());
+            assert_eq!(
+                crate::test_svg::drawing(original.to_svg().unwrap()),
+                crate::test_svg::drawing(reimported.to_svg().unwrap())
+            );
             assert_eq!(mathml, reimported.to_mathml().unwrap());
             assert!(
                 reimported

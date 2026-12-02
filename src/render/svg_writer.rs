@@ -168,13 +168,13 @@ fn estimate_capacity(glyphs: &GlyphSet) -> usize {
 
 /// Emit SVG with embedded font paths from a heap-based layout tree.
 #[cfg(test)]
-pub fn emit_svg_with_fonts(root: &LayoutBox, options: &RenderOptions, glyphs: &GlyphSet) -> String {
+fn emit_svg_with_fonts(root: &LayoutBox, options: &RenderOptions, glyphs: &GlyphSet) -> String {
     let mut svg = String::with_capacity(estimate_capacity(glyphs));
     emit_svg_with_fonts_to(root, options, glyphs, &mut svg, None);
     svg
 }
 
-fn emit_svg_with_fonts_to(
+pub(super) fn emit_svg_with_fonts_to(
     root: &LayoutBox,
     options: &RenderOptions,
     glyphs: &GlyphSet,
@@ -206,33 +206,6 @@ fn emit_svg_with_fonts_to(
     );
 
     svg.push_str("</svg>");
-}
-
-/// Emit an embedded-outline SVG while enforcing output and cancellation limits.
-pub fn emit_svg_with_fonts_limits(
-    root: &LayoutBox,
-    options: &RenderOptions,
-    glyphs: &GlyphSet,
-    limits: &SvgLimits,
-) -> crate::error::Result<String> {
-    let mut svg = OutputBuffer::new(estimate_capacity(glyphs), limits.emission_limits());
-    emit_svg_with_fonts_to(root, options, glyphs, &mut svg, None);
-    svg.finish()
-}
-
-/// Emit a bounded outlined SVG while prefixing only generated glyph IDs and
-/// references.
-pub fn emit_svg_with_fonts_limits_prefixed(
-    root: &LayoutBox,
-    options: &RenderOptions,
-    glyphs: &GlyphSet,
-    limits: &SvgLimits,
-    prefix: &str,
-) -> crate::error::Result<String> {
-    let mut svg = OutputBuffer::new(estimate_capacity(glyphs), limits.emission_limits());
-    let mut sink = PrefixedSink::new(&mut svg, prefix);
-    emit_svg_with_fonts_to(root, options, glyphs, &mut sink, None);
-    svg.finish()
 }
 
 /// Write `<defs>` block with glyph path definitions, sorted for determinism.

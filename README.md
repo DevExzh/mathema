@@ -281,8 +281,12 @@ Format names: `latex` (`tex`), `mathml` (`mml`), `omml`, `mtef`, `unicodemath` (
 
 Conversion and render commands use embedded-outline SVG by default. The builder
 method to_svg_text and the WASM method toSvgText explicitly select the
-client-font text backend. Rust callers can use SvgOptions to add a title, an
-ARIA label, and an ID prefix for composing several inline SVG documents.
+client-font text backend. Both include an accessible title, description and
+MathML `application/x-tex` annotation by default. LaTeX conversions use the
+XML-escaped input. AST and other input formats use the expression’s generated
+TeX. MathML reader diagnostics identify discarded source annotations.
+`SvgOptions::with_source_metadata(false)` omits source-derived metadata.
+Callers can supply their own title, ARIA label and glyph ID prefix.
 
 ### LaTeX output profile
 

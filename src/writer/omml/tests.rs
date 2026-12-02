@@ -46,8 +46,8 @@ fn decorated_structured_operator_limits_keep_native_omml_geometry() {
             crate::from_omml_with(&omml, &Config::default().with_display(DisplayStyle::Block))
                 .unwrap();
         assert_eq!(
-            original.to_svg().unwrap(),
-            reimported.to_svg().unwrap(),
+            crate::test_svg::drawing(original.to_svg().unwrap()),
+            crate::test_svg::drawing(reimported.to_svg().unwrap()),
             "{source}\n{omml}"
         );
         assert!(

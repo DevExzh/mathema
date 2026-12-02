@@ -465,7 +465,7 @@ pub fn emit_svg(root: &LayoutBox, options: &RenderOptions) -> Result<String> {
     emit_svg_with_limits(root, options, &SvgLimits::default())
 }
 
-fn emit_svg_to(
+pub(super) fn emit_svg_to(
     root: &LayoutBox,
     options: &RenderOptions,
     svg: &mut impl SvgSink,

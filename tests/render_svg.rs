@@ -1,5 +1,9 @@
 #![cfg(feature = "render")]
 
+#[cfg(feature = "render")]
+#[path = "common/svg.rs"]
+mod svg_compare;
+
 use mathema::ast::{
     AccentPosition, FractionKind, MathExpr, MathNode, OperatorNameForm, Rational, TextStyle,
 };
@@ -765,11 +769,15 @@ fn scoped_color_preserves_the_enclosing_math_font() {
     for font in [r"\mathbf", r"\mathsf", r"\mathbb"] {
         let inner = mathema::from_latex(&format!(r"{font}{{\textcolor{{red}}{{a}}}}")).unwrap();
         let outer = mathema::from_latex(&format!(r"\textcolor{{red}}{{{font}{{a}}}}")).unwrap();
-        let svg = outer.to_svg_text_with(&options).unwrap();
+        let svg = svg_compare::drawing(outer.to_svg_text_with(&options).unwrap());
         assert!(svg.contains(r#"fill="red""#), "{font}");
-        assert_eq!(inner.to_svg_text_with(&options).unwrap(), svg, "{font}");
         assert_eq!(
-            render_to_svg_text(&inner.expr(), &options).unwrap(),
+            svg_compare::drawing(inner.to_svg_text_with(&options).unwrap()),
+            svg,
+            "{font}"
+        );
+        assert_eq!(
+            svg_compare::drawing(render_to_svg_text(&inner.expr(), &options).unwrap()),
             svg,
             "{font}"
         );
@@ -844,9 +852,10 @@ fn custom_color() {
 
 #[test]
 fn convert_api_matches_render_api() {
-    let via_convert =
-        mathema::convert("x^2", mathema::Format::LaTeX, mathema::Format::Svg).unwrap();
-    let via_render = render_latex_standalone("x^2");
+    let via_convert = svg_compare::drawing(
+        mathema::convert("x^2", mathema::Format::LaTeX, mathema::Format::Svg).unwrap(),
+    );
+    let via_render = svg_compare::drawing(render_latex_standalone("x^2"));
     // Both paths use default options, should produce identical output
     assert_eq!(
         via_convert, via_render,
@@ -2247,7 +2256,11 @@ fn svg_mathchoice_spacing_uses_the_selected_atom_class() {
         (format!(r"\textstyle a{choice}^2 b"), r"\textstyle a=^2 b"),
     ] {
         for render in [latex_to_svg, render_latex] {
-            assert_eq!(render(&source), render(expected), "{source}");
+            assert_eq!(
+                svg_compare::drawing(render(&source)),
+                svg_compare::drawing(render(expected)),
+                "{source}"
+            );
         }
     }
 }
@@ -2270,7 +2283,11 @@ fn svg_fence_style_applies_until_the_next_middle() {
         ),
     ] {
         for render in [latex_to_svg, render_latex] {
-            assert_eq!(render(&source), render(expected), "{source}");
+            assert_eq!(
+                svg_compare::drawing(render(&source)),
+                svg_compare::drawing(render(expected)),
+                "{source}"
+            );
         }
     }
 }
@@ -2314,13 +2331,13 @@ fn svg_styled_mathchoice_keeps_the_active_branch_and_font() {
         ),
     ] {
         assert_eq!(
-            latex_to_svg(&source),
-            latex_to_svg(&expected),
+            svg_compare::drawing(latex_to_svg(&source)),
+            svg_compare::drawing(latex_to_svg(&expected)),
             "compact SVG changed the styled choice: {source}"
         );
         assert_eq!(
-            render_latex(&source),
-            render_latex(&expected),
+            svg_compare::drawing(render_latex(&source)),
+            svg_compare::drawing(render_latex(&expected)),
             "heap SVG changed the styled choice: {source}"
         );
     }

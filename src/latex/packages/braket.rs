@@ -151,7 +151,10 @@ mod tests {
         let expansion_mathml = expansion.to_mathml().unwrap();
         assert!(source_mathml.contains('∣') && expansion_mathml.contains('∣'));
         #[cfg(feature = "render")]
-        assert_eq!(source.to_svg().unwrap(), expansion.to_svg().unwrap());
+        assert_eq!(
+            crate::test_svg::drawing(source.to_svg().unwrap()),
+            crate::test_svg::drawing(expansion.to_svg().unwrap())
+        );
         let canonical = source.to_latex().unwrap();
         assert_eq!(
             canonical,

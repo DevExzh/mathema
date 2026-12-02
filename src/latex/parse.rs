@@ -9946,8 +9946,8 @@ mod tests {
             );
             #[cfg(feature = "render")]
             assert_eq!(
-                parsed.to_svg().unwrap(),
-                reparsed.to_svg().unwrap(),
+                crate::test_svg::drawing(parsed.to_svg().unwrap()),
+                crate::test_svg::drawing(reparsed.to_svg().unwrap()),
                 "{source}: {latex}"
             );
         }

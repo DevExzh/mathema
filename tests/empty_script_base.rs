@@ -4,6 +4,10 @@
 //! kerning against it), not `x_1`. Leading scripts (`{}_1 x`) still belong to
 //! the node after them.
 
+#[cfg(feature = "render")]
+#[path = "common/svg.rs"]
+mod svg_compare;
+
 use mathema::{Format, MathNode, convert, from_latex};
 
 fn latex(input: &str) -> String {
@@ -176,7 +180,8 @@ fn operators_still_take_a_script_after_an_empty_group_as_limit() {
 #[cfg(feature = "render")]
 #[test]
 fn layout_keeps_the_empty_base() {
-    let svg = |input: &str| convert(input, Format::LaTeX, Format::Svg).unwrap();
+    let svg =
+        |input: &str| svg_compare::drawing(convert(input, Format::LaTeX, Format::Svg).unwrap());
     // Only the second is under the slope of the letter.
     assert_ne!(svg(r"f{}_1"), svg(r"f_1"));
     assert_eq!(svg(r"x{}_1"), svg(r"x{}_{1}"));

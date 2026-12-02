@@ -856,7 +856,9 @@ fn legacy_font_declarations_scope_like_grouped_fonts() {
 fn matrix_canonicalization_and_smallmatrix_roundtrip_preserve_geometry() {
     let latex =
         |source: &str| crate::convert(source, crate::Format::LaTeX, crate::Format::LaTeX).unwrap();
-    let svg = |source: &str| crate::from_latex(source).unwrap().to_svg().unwrap();
+    let svg = |source: &str| {
+        crate::test_svg::drawing(crate::from_latex(source).unwrap().to_svg().unwrap())
+    };
 
     for source in [
         r"\begin{matrix}x\end{matrix}",
@@ -915,7 +917,10 @@ fn starred_matrix_alignment_extends_through_later_rows() {
         );
         assert_eq!(mathml, reparsed.to_mathml().unwrap());
         #[cfg(feature = "render")]
-        assert_eq!(parsed.to_svg().unwrap(), reparsed.to_svg().unwrap());
+        assert_eq!(
+            crate::test_svg::drawing(parsed.to_svg().unwrap()),
+            crate::test_svg::drawing(reparsed.to_svg().unwrap())
+        );
     }
     let config = Config::default().with_strictness(Strictness::Strict);
     for source in [r"\begin{matrix*}[", r"\begin{matrix*}[左"] {
@@ -953,7 +958,10 @@ fn mathtools_smallmatrices_preserve_fence_spacing_and_cell_alignment() {
             assert_eq!(again.to_latex().unwrap(), canonical);
             assert_eq!(again.to_mathml().unwrap(), b.to_mathml().unwrap());
             #[cfg(feature = "render")]
-            assert_eq!(again.to_svg().unwrap(), b.to_svg().unwrap());
+            assert_eq!(
+                crate::test_svg::drawing(again.to_svg().unwrap()),
+                crate::test_svg::drawing(b.to_svg().unwrap())
+            );
         }
     }
 }
@@ -1066,13 +1074,16 @@ fn matrix_cell_display_choice_survives_raw_and_normalized_export() {
         let raw_latex = raw.to_latex().unwrap();
         let reparsed = from_latex(&raw_latex).unwrap();
         assert!(raw_latex.contains(r"\displaystyle"));
-        assert_eq!(raw.to_svg().unwrap(), reparsed.to_svg().unwrap());
+        assert_eq!(
+            crate::test_svg::drawing(raw.to_svg().unwrap()),
+            crate::test_svg::drawing(reparsed.to_svg().unwrap())
+        );
 
         let canonical = convert(source, Format::LaTeX, Format::LaTeX).unwrap();
         assert!(canonical.contains(r"\displaystyle"));
         assert_eq!(
-            convert(source, Format::LaTeX, Format::Svg).unwrap(),
-            convert(&canonical, Format::LaTeX, Format::Svg).unwrap(),
+            crate::test_svg::drawing(convert(source, Format::LaTeX, Format::Svg).unwrap()),
+            crate::test_svg::drawing(convert(&canonical, Format::LaTeX, Format::Svg).unwrap()),
         );
     }
 }
@@ -2768,8 +2779,8 @@ fn structured_operatorname_preserves_mixed_content_and_outer_placement() {
         );
         #[cfg(feature = "render")]
         assert_eq!(
-            first.to_svg().unwrap(),
-            second.to_svg().unwrap(),
+            crate::test_svg::drawing(first.to_svg().unwrap()),
+            crate::test_svg::drawing(second.to_svg().unwrap()),
             "{source}"
         );
     }
@@ -3109,14 +3120,18 @@ fn structured_operator_mathml_preserves_spelling_and_script_geometry() {
         let source_with_script = format!("{source}_i^j x");
         let canonical_with_script = format!("{canonical}_i^j x");
         assert_eq!(
-            crate::from_latex(&source_with_script)
-                .unwrap()
-                .to_svg()
-                .unwrap(),
-            crate::from_latex(&canonical_with_script)
-                .unwrap()
-                .to_svg()
-                .unwrap(),
+            crate::test_svg::drawing(
+                crate::from_latex(&source_with_script)
+                    .unwrap()
+                    .to_svg()
+                    .unwrap()
+            ),
+            crate::test_svg::drawing(
+                crate::from_latex(&canonical_with_script)
+                    .unwrap()
+                    .to_svg()
+                    .unwrap()
+            ),
             "{source}: {canonical}"
         );
     }
@@ -3127,8 +3142,8 @@ fn structured_operator_mathml_preserves_spelling_and_script_geometry() {
     let generic_back = crate::from_mathml(&generic_xml).unwrap();
     let generic_latex = generic_back.to_latex().unwrap();
     assert_eq!(
-        generic.to_svg().unwrap(),
-        crate::from_latex(&generic_latex).unwrap().to_svg().unwrap()
+        crate::test_svg::drawing(generic.to_svg().unwrap()),
+        crate::test_svg::drawing(crate::from_latex(&generic_latex).unwrap().to_svg().unwrap())
     );
 }
 

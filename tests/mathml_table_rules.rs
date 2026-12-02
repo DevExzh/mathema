@@ -1,3 +1,7 @@
+#[cfg(feature = "render")]
+#[path = "common/svg.rs"]
+mod svg_compare;
+
 use mathema::ast::MathNode;
 use mathema::error::{Config, DiagnosticKind};
 use mathema::writer::Writer;
@@ -44,7 +48,10 @@ fn native_latex_rules_and_padding_survive_heap_compact_mathml_and_latex() {
         r"\begin{array}{|l|} a \\ b \\ \hline c \end{array}"
     );
     #[cfg(feature = "render")]
-    assert_eq!(parsed.to_svg().unwrap(), reimported.to_svg().unwrap());
+    assert_eq!(
+        svg_compare::drawing(parsed.to_svg().unwrap()),
+        svg_compare::drawing(reimported.to_svg().unwrap())
+    );
 }
 
 #[test]
@@ -260,7 +267,10 @@ fn one_sided_native_exterior_edges_use_the_mathema_extension() {
         let reimported = mathema::from_mathml(&mathml).unwrap();
         assert_eq!(reimported.to_mathml().unwrap(), mathml);
         #[cfg(feature = "render")]
-        assert_eq!(parsed.to_svg().unwrap(), reimported.to_svg().unwrap());
+        assert_eq!(
+            svg_compare::drawing(parsed.to_svg().unwrap()),
+            svg_compare::drawing(reimported.to_svg().unwrap())
+        );
     }
 }
 
@@ -346,7 +356,10 @@ fn padding_and_global_rules_are_reported_on_lossy_table_readback() {
             !xml.contains("data-mathema-array-style") && !xml.contains("data-mathema-col-seps")
         );
         #[cfg(feature = "render")]
-        assert_ne!(back.to_svg().unwrap(), source.to_svg().unwrap());
+        assert_ne!(
+            svg_compare::drawing(back.to_svg().unwrap()),
+            svg_compare::drawing(source.to_svg().unwrap())
+        );
     }
 }
 
@@ -368,7 +381,10 @@ fn explicitly_trimmed_native_array_keeps_its_outer_edges_on_reparse() {
         assert_eq!(back.to_latex().unwrap(), canonical);
         assert_eq!(back.expr(), parsed.expr());
         #[cfg(feature = "render")]
-        assert_eq!(back.to_svg().unwrap(), parsed.to_svg().unwrap());
+        assert_eq!(
+            svg_compare::drawing(back.to_svg().unwrap()),
+            svg_compare::drawing(parsed.to_svg().unwrap())
+        );
     }
 }
 

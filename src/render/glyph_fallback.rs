@@ -1112,11 +1112,20 @@ mod render_tests {
         ] {
             let r = crate::from_latex(tex).unwrap();
             let cjk = tex.chars().find(|c| !c.is_ascii()).unwrap();
-            assert!(r.to_svg().unwrap().contains(cjk), "{tex}: to_svg");
-            assert!(r.to_svg_text().unwrap().contains(cjk), "{tex}: to_svg_text");
+            assert!(
+                crate::test_svg::drawing(r.to_svg().unwrap()).contains(cjk),
+                "{tex}: to_svg"
+            );
+            assert!(
+                crate::test_svg::drawing(r.to_svg_text().unwrap()).contains(cjk),
+                "{tex}: to_svg_text"
+            );
         }
         let r = crate::from_latex(r"\text{a★b}").unwrap();
-        for svg in [r.to_svg().unwrap(), r.to_svg_text().unwrap()] {
+        for svg in [
+            crate::test_svg::drawing(r.to_svg().unwrap()),
+            crate::test_svg::drawing(r.to_svg_text().unwrap()),
+        ] {
             assert!(!svg.contains('★'), "recipe char must be drawn as a path");
             assert!(svg.contains("<path"), "recipe path missing");
         }
@@ -1148,7 +1157,9 @@ mod render_tests {
     /// characters (stretchy braces, overline accent), not as notdef.
     #[test]
     fn mathml_overbar_and_presentation_braces() {
-        let svg = |mml: String| crate::from_mathml(&mml).unwrap().to_svg().unwrap();
+        let svg = |mml: String| {
+            crate::test_svg::drawing(crate::from_mathml(&mml).unwrap().to_svg().unwrap())
+        };
         let over = |base: &str, op: &str, tag: &str, attr: &str| {
             format!("<math><{tag}{attr}>{base}<mo>{op}</mo></{tag}></math>")
         };

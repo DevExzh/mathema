@@ -140,3 +140,7 @@ pub use writer::limits::OutputLimits;
 pub use writer::mathml::{MathmlOptions, MathmlProfile};
 pub use writer::mtef::MtefWriteOptions;
 pub use writer::omml::{OmmlOptions, OmmlRunProperties};
+
+#[cfg(all(test, feature = "render"))]
+#[path = "../tests/common/svg.rs"]
+mod test_svg;

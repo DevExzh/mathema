@@ -27,6 +27,18 @@ use crate::writer::unicode_math::UnicodeMathWriter;
 use std::fmt;
 use std::sync::OnceLock;
 
+#[cfg(feature = "render")]
+use crate::render::{SvgMode, SvgOptions};
+
+#[cfg(feature = "render")]
+fn svg_input_options(options: &SvgOptions, from: Format, input: &str) -> SvgOptions {
+    let mut options = options.clone();
+    if from == Format::LaTeX {
+        options.source = Some(input.into());
+    }
+    options
+}
+
 /// One-liner conversion between any two supported formats.
 ///
 /// ```
@@ -40,6 +52,16 @@ pub fn convert(input: &str, from: Format, to: Format) -> Result<String> {
 
 /// Conversion with custom configuration.
 pub fn convert_with(input: &str, from: Format, to: Format, config: &Config) -> Result<String> {
+    #[cfg(feature = "render")]
+    if to == Format::Svg {
+        return convert_with_config_and_svg_options(
+            input,
+            from,
+            to,
+            config,
+            &SvgOptions::default(),
+        );
+    }
     let config = &config.for_input(input.len());
     let mut compact = parse_checked(input, from, config)?;
     normalize_for(&mut compact.expr, from, to)?;
@@ -200,7 +222,7 @@ pub fn convert_with_config_and_svg_options(
     normalize_for(&mut compact.expr, from, to)?;
     crate::render::render_to_svg_compact_with_options_and_limits(
         &compact.expr,
-        options,
+        &svg_input_options(options, from, input),
         &config.svg_limits(),
     )
 }
@@ -243,7 +265,7 @@ pub fn convert_with_config_and_svg_options_and_diagnostics(
     let (output, render_diagnostics) =
         crate::render::render_to_svg_compact_with_options_and_limits_and_diagnostics(
             &compact.expr,
-            options,
+            &svg_input_options(options, from, input),
             &config.svg_limits(),
         )?;
     diagnostics.extend(render_diagnostics);
@@ -296,6 +318,15 @@ pub fn convert_with_config_and_location(
     .map_err(|error| LocatedError::new(error, Some(from)))?;
     normalize_for(&mut compact.expr, from, to)
         .map_err(|error| LocatedError::with_span(error, None, None))?;
+    #[cfg(feature = "render")]
+    if to == Format::Svg {
+        return crate::render::render_to_svg_compact_with_options_and_limits(
+            &compact.expr,
+            &svg_input_options(&SvgOptions::default(), from, input),
+            &config.svg_limits(),
+        )
+        .map_err(|e| LocatedError::with_span(e, None, None));
+    }
     write_compact(&compact.expr, to, config)
         .map_err(|error| LocatedError::with_span(error, None, None))
 }
@@ -387,6 +418,7 @@ fn convert_bounded(
             control,
             &limits,
             report && before.is_none(),
+            (from == Format::LaTeX).then_some(input),
         )?;
         if report {
             parsed.diagnostics.extend(before.unwrap_or(writer));
@@ -402,6 +434,7 @@ fn write_bounded_target(
     _control: &RequestControl,
     limits: &OutputLimits,
     report: bool,
+    _latex_source: Option<&str>,
 ) -> Result<(String, Vec<Diagnostic>)> {
     crate::writer::validate_compact_trusted(expr, config)?;
     let plain = |output| (output, Vec::new());
@@ -447,7 +480,8 @@ fn write_bounded_target(
         .map(plain),
         #[cfg(feature = "render")]
         (Format::Svg, _) => {
-            let options = crate::render::SvgOptions::default();
+            let mut options = SvgOptions::default();
+            options.source = _latex_source.map(Into::into);
             let svg_limits = crate::render::SvgLimits::unlimited()
                 .with_output_limits(limits)
                 .with_request_control(_control);
@@ -513,6 +547,16 @@ pub fn convert_with_config_and_diagnostics(
     to: Format,
     config: &Config,
 ) -> Result<(String, Vec<Diagnostic>)> {
+    #[cfg(feature = "render")]
+    if to == Format::Svg {
+        return convert_with_config_and_svg_options_and_diagnostics(
+            input,
+            from,
+            to,
+            config,
+            &SvgOptions::default(),
+        );
+    }
     let config = &config.for_input(input.len());
     let mut parsed = parse_checked(input, from, config)?;
     let (output, writer) = write_converted_with_diagnostics(&mut parsed.expr, from, to, config)?;
@@ -538,7 +582,11 @@ pub fn convert_with_config_and_diagnostic_records(
     if to == Format::Svg {
         normalize_for(&mut parsed.expr, from, to)?;
         let options = crate::render::RenderOptions::default();
-        let prepared = crate::render::prepare_render_compact(&parsed.expr, &options)?;
+        let prepared = crate::render::prepare_render_with_source(
+            &parsed.expr,
+            &options,
+            (from == Format::LaTeX).then(|| input.into()),
+        )?;
         records.extend(prepared.svg_diagnostic_records(&options)?);
         return Ok((
             prepared.to_svg_with_limits(&options, &config.svg_limits())?,
@@ -769,6 +817,8 @@ fn write_compact_with_diagnostics(
 
 /// Builder-style conversion result. Parse once, write to multiple formats.
 pub struct ConvertResult {
+    #[cfg(feature = "render")]
+    latex_source: Option<std::sync::Arc<str>>,
     with_leading_scripts: OnceLock<Option<Box<CompactExpr>>>,
     /// Cached compact tree for pure OMML, which cannot carry colors or
     /// typesetting attributes. Colored builder calls otherwise clone and
@@ -1161,6 +1211,13 @@ impl ConvertResult {
         Ok((output, diagnostics))
     }
 
+    #[cfg(feature = "render")]
+    fn svg_options(&self, options: &SvgOptions) -> SvgOptions {
+        let mut options = options.clone();
+        options.source.clone_from(&self.latex_source);
+        options
+    }
+
     /// Render to a standalone SVG with embedded glyph outlines.
     ///
     /// This is the default for [`to_svg`](Self::to_svg): covered characters
@@ -1170,23 +1227,19 @@ impl ConvertResult {
     /// to report those fallbacks.
     #[cfg(feature = "render")]
     pub fn to_svg(&self) -> Result<String> {
-        self.to_svg_with(&crate::RenderOptions::default())
+        self.to_svg_with_svg_options(&SvgOptions::default())
     }
 
     /// Render to a standalone SVG and report missing embedded glyphs.
     #[cfg(feature = "render")]
     pub fn to_svg_with_diagnostics(&self) -> Result<(String, Vec<crate::error::Diagnostic>)> {
-        self.to_svg_with_svg_options_and_diagnostics(&crate::SvgOptions::default())
+        self.to_svg_with_svg_options_and_diagnostics(&SvgOptions::default())
     }
 
     /// Render a standalone SVG using custom [`RenderOptions`](crate::render::RenderOptions).
     #[cfg(feature = "render")]
     pub fn to_svg_with(&self, options: &crate::render::RenderOptions) -> Result<String> {
-        crate::render::render_to_svg_standalone_compact_with_limits(
-            self.output_expr()?,
-            options,
-            &self.config.svg_limits(),
-        )
+        self.to_svg_with_svg_options(&SvgOptions::new(options.clone()))
     }
 
     /// Render a standalone SVG with metadata and compositing options.
@@ -1204,7 +1257,7 @@ impl ConvertResult {
     ) -> Result<String> {
         crate::render::render_to_svg_compact_with_options_and_limits(
             self.output_expr()?,
-            options,
+            &self.svg_options(options),
             limits,
         )
     }
@@ -1215,7 +1268,7 @@ impl ConvertResult {
         &self,
         options: &crate::render::RenderOptions,
     ) -> Result<(String, Vec<crate::error::Diagnostic>)> {
-        self.to_svg_with_svg_options_and_diagnostics(&crate::SvgOptions::new(options.clone()))
+        self.to_svg_with_svg_options_and_diagnostics(&SvgOptions::new(options.clone()))
     }
 
     /// Render a standalone SVG with metadata and report glyph fallbacks.
@@ -1236,7 +1289,7 @@ impl ConvertResult {
     ) -> Result<(String, Vec<Diagnostic>)> {
         crate::render::render_to_svg_compact_with_options_and_limits_and_diagnostics(
             self.output_expr()?,
-            options,
+            &self.svg_options(options),
             limits,
         )
     }
@@ -1251,10 +1304,11 @@ impl ConvertResult {
         &self,
         options: &crate::render::RenderOptions,
     ) -> Result<crate::render::PreparedRender> {
-        Ok(
-            crate::render::prepare_render_compact(self.output_expr()?, options)?
-                .with_config(self.config),
-        )
+        crate::render::prepare_render_with_source(
+            self.output_expr()?,
+            options,
+            self.latex_source.clone(),
+        ).map(|render| render.with_config(self.config))
     }
 
     /// Render to a text-based SVG that relies on client-side fonts (`<text>`
@@ -1262,13 +1316,13 @@ impl ConvertResult {
     /// viewer has installed and will not match the raster output.
     #[cfg(feature = "render")]
     pub fn to_svg_text(&self) -> Result<String> {
-        self.to_svg_text_with(&crate::RenderOptions::default())
+        self.to_svg_text_with_svg_options(&SvgOptions::default())
     }
 
     /// Render a text-based SVG and report glyphs absent from the embedded fonts.
     #[cfg(feature = "render")]
     pub fn to_svg_text_with_diagnostics(&self) -> Result<(String, Vec<Diagnostic>)> {
-        self.to_svg_text_with_svg_options_and_diagnostics(&crate::SvgOptions::default())
+        self.to_svg_text_with_svg_options_and_diagnostics(&SvgOptions::default())
     }
 
     /// Render text-based SVG with metadata and report glyph fallbacks.
@@ -1277,20 +1331,13 @@ impl ConvertResult {
         &self,
         options: &crate::render::SvgOptions,
     ) -> Result<(String, Vec<Diagnostic>)> {
-        self.to_svg_text_with_svg_options_and_limits_and_diagnostics(
-            options,
-            &self.config.svg_limits(),
-        )
+        self.to_svg_with_svg_options_and_diagnostics(&options.clone().with_mode(SvgMode::Text))
     }
 
     /// Render a text-based (client-font) SVG using custom [`RenderOptions`](crate::render::RenderOptions).
     #[cfg(feature = "render")]
     pub fn to_svg_text_with(&self, options: &crate::render::RenderOptions) -> Result<String> {
-        crate::render::render_to_svg_text_compact_with_limits(
-            self.output_expr()?,
-            options,
-            &self.config.svg_limits(),
-        )
+        self.to_svg_text_with_svg_options(&SvgOptions::new(options.clone()))
     }
 
     /// Render text-based SVG with metadata and compositing options.
@@ -1299,7 +1346,7 @@ impl ConvertResult {
         &self,
         options: &crate::render::SvgOptions,
     ) -> Result<String> {
-        self.to_svg_text_with_svg_options_and_limits(options, &self.config.svg_limits())
+        self.to_svg_with_svg_options(&options.clone().with_mode(SvgMode::Text))
     }
 
     /// Render text-based SVG with metadata, a byte budget, and cancellation.
@@ -1309,12 +1356,7 @@ impl ConvertResult {
         options: &crate::render::SvgOptions,
         limits: &crate::render::SvgLimits,
     ) -> Result<String> {
-        let options = options.clone().with_mode(crate::render::SvgMode::Text);
-        crate::render::render_to_svg_compact_with_options_and_limits(
-            self.output_expr()?,
-            &options,
-            limits,
-        )
+        self.to_svg_with_svg_options_and_limits(&options.clone().with_mode(SvgMode::Text), limits)
     }
 
     /// Render text-based SVG with metadata, a budget, and fallback diagnostics.
@@ -1324,10 +1366,8 @@ impl ConvertResult {
         options: &crate::render::SvgOptions,
         limits: &crate::render::SvgLimits,
     ) -> Result<(String, Vec<Diagnostic>)> {
-        let options = options.clone().with_mode(crate::render::SvgMode::Text);
-        crate::render::render_to_svg_compact_with_options_and_limits_and_diagnostics(
-            self.output_expr()?,
-            &options,
+        self.to_svg_with_svg_options_and_limits_and_diagnostics(
+            &options.clone().with_mode(SvgMode::Text),
             limits,
         )
     }
@@ -1568,6 +1608,8 @@ pub fn from_latex_with(input: &str, config: &Config) -> Result<ConvertResult> {
     let compact = LatexReader::parse_compact(input, config)?;
     check_depth(&compact, config)?;
     Ok(ConvertResult {
+        #[cfg(feature = "render")]
+        latex_source: Some(input.into()),
         with_leading_scripts: OnceLock::new(),
         pure_omml: OnceLock::new(),
         compact,
@@ -1606,6 +1648,8 @@ pub fn from_mathml_with_location(
     check_depth(&compact, config)
         .map_err(|error| LocatedError::new(error, Some(Format::MathML)))?;
     Ok(ConvertResult {
+        #[cfg(feature = "render")]
+        latex_source: None,
         with_leading_scripts: OnceLock::new(),
         pure_omml: OnceLock::new(),
         compact,
@@ -1625,6 +1669,8 @@ pub fn from_unicode_math_with_location(
     check_depth(&compact, config)
         .map_err(|error| LocatedError::new(error, Some(Format::UnicodeMath)))?;
     Ok(ConvertResult {
+        #[cfg(feature = "render")]
+        latex_source: None,
         with_leading_scripts: OnceLock::new(),
         pure_omml: OnceLock::new(),
         compact,
@@ -1662,6 +1708,8 @@ pub fn from_omml_with_location(
         .map_err(|error| error.in_format(Format::Omml))?;
     check_depth(&compact, config).map_err(|error| LocatedError::new(error, Some(Format::Omml)))?;
     Ok(ConvertResult {
+        #[cfg(feature = "render")]
+        latex_source: None,
         with_leading_scripts: OnceLock::new(),
         pure_omml: OnceLock::new(),
         compact,
@@ -1799,6 +1847,8 @@ fn finish_mtef(
     // Builder writes reuse this check on the normalized expression held by the result.
     check_depth(&compact, config)?;
     Ok(ConvertResult {
+        #[cfg(feature = "render")]
+        latex_source: None,
         with_leading_scripts: OnceLock::new(),
         pure_omml: OnceLock::new(),
         compact,

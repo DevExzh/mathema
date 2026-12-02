@@ -1525,11 +1525,11 @@ fn png_explicit_1em_rule_is_not_vertically_clipped() {
         occupied_rows.len()
     );
     assert!(
-        first_row <= 3,
-        "unlifted rule should start near the 2px top padding, got first painted row {first_row} in {image_height}px image"
+        first_row > 0 && first_row <= 2,
+        "unlifted rule should start near the 0.08em top padding, got first painted row {first_row} in {image_height}px image"
     );
     assert!(
-        last_row + 2 < image_height as usize,
+        last_row + 1 < image_height as usize,
         "unlifted rule should leave bottom padding and not be clipped, got last painted row {last_row} in {image_height}px image"
     );
 }

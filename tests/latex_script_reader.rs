@@ -1,6 +1,10 @@
 //! The LaTeX reader takes exactly one TeX token or one brace group as a
 //! script argument, as TeX, KaTeX and MathJax do: `x^22` is `x^{2}2`.
 
+#[cfg(feature = "render")]
+#[path = "common/svg.rs"]
+mod svg_compare;
+
 use mathema::error::{Config, DiagnosticKind, Span, Strictness};
 use mathema::{Format, convert, from_latex_with};
 
@@ -257,15 +261,15 @@ fn split_numbers_render_as_braced() {
         (r"x^2.5", r"x^{2}.5"),
         (r"x^\frac12", r"x^{\frac{1}{2}}"),
     ] {
-        let svg = convert(input, Format::LaTeX, Format::Svg).unwrap();
+        let svg = svg_compare::drawing(convert(input, Format::LaTeX, Format::Svg).unwrap());
         assert_eq!(
             svg,
-            convert(braced, Format::LaTeX, Format::Svg).unwrap(),
+            svg_compare::drawing(convert(braced, Format::LaTeX, Format::Svg).unwrap()),
             "{input}"
         );
         assert_ne!(
             svg,
-            convert(r"x^{22}", Format::LaTeX, Format::Svg).unwrap(),
+            svg_compare::drawing(convert(r"x^{22}", Format::LaTeX, Format::Svg).unwrap()),
             "{input}"
         );
     }
