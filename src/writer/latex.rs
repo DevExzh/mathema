@@ -140,7 +140,7 @@ impl LatexWriter {
         normalize: Option<Normalize>,
     ) -> Result<String> {
         super::validate_compact_trusted(expr, config)?;
-        let grouped = colors::grouped(expr);
+        let grouped = colors::grouped(expr)?;
         let report = LossReport::default();
         write_lowered(grouped.as_ref().unwrap_or(expr), config, report, normalize)
             .map(|(latex, _)| latex)
@@ -155,7 +155,7 @@ impl LatexWriter {
         super::validate_compact_trusted(expr, config)?;
         let mut report = LossReport::collecting();
         colors::report_dropped(expr, &mut report)?;
-        let grouped = colors::grouped(expr);
+        let grouped = colors::grouped(expr)?;
         let expr = grouped.as_ref().unwrap_or(expr);
         let (latex, report) = write_lowered(expr, config, report, normalize)?;
         Ok((latex, report.finish()))
@@ -673,12 +673,6 @@ fn write_escaped_undefined_command(
             write_empty_base_script_markers(buf, arena, first);
             children = &children[1..];
         }
-        // A trailing script without a base becomes the leading script of
-        // the `\}` on the next read; write it so already.
-        let (children, trailing_script) = match children.split_last() {
-            Some((&last, rest)) if is_script_with_empty_base(arena, last) => (rest, Some(last)),
-            _ => (children, None),
-        };
         // On the next read the group's first node follows the `\{` in one
         // row, so it gets the space `write_sequence` puts before a node with
         // leading scripts.
@@ -708,13 +702,6 @@ fn write_escaped_undefined_command(
         if empty_nary_body {
             buf.push_str("{}");
         }
-        if let Some(script) = trailing_script {
-            if !buf.ends_with(' ') {
-                buf.push(' ');
-            }
-            write_brace_prescripts(buf, arena, script);
-            continue;
-        }
         // Rows of nothing write nothing: the `\}` follows the node before them.
         if !empty_nary_body
             && let Some(&last) = children.iter().rev().find(|&&id| !is_blank_row(arena, id))
@@ -733,25 +720,6 @@ fn is_idotsint_triple_at_end(arena: &AstArena, nodes: &[NodeId]) -> bool {
     nodes
         .last_chunk::<3>()
         .is_some_and(|triple| is_idotsint_triple(arena, triple))
-}
-
-/// `\}` with the scripts of the empty-base script `script` as its leading
-/// scripts, spelled as the writer spells such a node: `{{}^{2}\}}`.
-fn write_brace_prescripts(buf: &mut LatexBuffer, arena: &AstArena, script: NodeId) {
-    let (sub, sup) = match *arena.node(script) {
-        CompactNode::Subscript { sub, .. } => (sub, NodeId::NONE),
-        CompactNode::Superscript { sup, .. } => (NodeId::NONE, sup),
-        CompactNode::SubSup { sub, sup, .. } => (sub, sup),
-        _ => (NodeId::NONE, NodeId::NONE),
-    };
-    buf.push_str("{{}");
-    for (mark, script) in [('_', sub), ('^', sup)] {
-        if script.is_some() && !is_effectively_empty_arg(arena, script) {
-            buf.push(mark);
-            write_script_arg(buf, arena, script, ScriptArgGroup::Always);
-        }
-    }
-    buf.push_str("\\}}");
 }
 
 /// One brace group after an undefined command.

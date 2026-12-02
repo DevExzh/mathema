@@ -587,11 +587,11 @@ fn by_default_undefined_commands_are_written_as_inert_text() {
             r"\foo{a}^2",
             r"{\mathord{\text{\textbackslash{}foo}\{a\}}}^{2}",
         ),
-        // A script left without a base at the end of a group is the
-        // literal brace's leading script on the next read.
+        // A script left without a base at the end of a group stays one: a
+        // closing brace takes no leading scripts.
         (
             r"\foo{a^2{}^3}",
-            r"\mathord{\text{\textbackslash{}foo}\{a^{2} {{}^{3}\}}}",
+            r"\mathord{\text{\textbackslash{}foo}\{a^{2}{}^{3}\}}",
         ),
         (r"\foo{a-}", r"\mathord{\text{\textbackslash{}foo}\{a- \}}"),
         // Found by fuzzing: an operator with an empty body before the brace,
@@ -602,7 +602,7 @@ fn by_default_undefined_commands_are_written_as_inert_text() {
         ),
         (
             r"\foo{{}''}",
-            r"\mathord{\text{\textbackslash{}foo}\{ {{}^{\prime\prime}\}}}",
+            r"\mathord{\text{\textbackslash{}foo}\{{}^{\prime\prime}\}}",
         ),
         (
             r"\text{a}\foo\text{b}",
@@ -732,15 +732,15 @@ fn an_escaped_group_starting_with_leading_scripts_is_stable() {
     for (input, expected) in [
         (
             "imMpod'''_$\n_$,4\t\tn\\txettbfexttt{'\n\n=\n'\n'\n'}n",
-            r"imMpo{d}^{\prime\prime\prime},4n\mathord{\text{\textbackslash{}txettbfexttt}\{ {{}^{\prime}=^{\prime}}{}^{\prime} {{}^{\prime}\}}}n",
+            r"imMpo{d}^{\prime\prime\prime},4n\mathord{\text{\textbackslash{}txettbfexttt}\{ {{}^{\prime}=^{\prime}}{}^{\prime}{}^{\prime}\}}n",
         ),
         (
             r"\foo{' = ' ' '}",
-            r"\mathord{\text{\textbackslash{}foo}\{ {{}^{\prime}=^{\prime}}{}^{\prime} {{}^{\prime}\}}}",
+            r"\mathord{\text{\textbackslash{}foo}\{ {{}^{\prime}=^{\prime}}{}^{\prime}{}^{\prime}\}}",
         ),
         (
             r"\foo{{}^2x{}^4{}^5}",
-            r"\mathord{\text{\textbackslash{}foo}\{ {{}^{2}x}{}^{4} {{}^{5}\}}}",
+            r"\mathord{\text{\textbackslash{}foo}\{ {{}^{2}x}{}^{4}{}^{5}\}}",
         ),
         (
             r"\foo{{}^2x{}^4{}^5y}",
@@ -748,15 +748,15 @@ fn an_escaped_group_starting_with_leading_scripts_is_stable() {
         ),
         (
             r"\foo{{}^1{}^2x{}^4{}^5}",
-            r"\mathord{\text{\textbackslash{}foo}\{^{1} {{}^{2}x}{}^{4} {{}^{5}\}}}",
+            r"\mathord{\text{\textbackslash{}foo}\{^{1} {{}^{2}x}{}^{4}{}^{5}\}}",
         ),
         (
             r"\foo{{}^2=^3{}^4{}^5}",
-            r"\mathord{\text{\textbackslash{}foo}\{ {{}^{2}=^{3}}{}^{4} {{}^{5}\}}}",
+            r"\mathord{\text{\textbackslash{}foo}\{ {{}^{2}=^{3}}{}^{4}{}^{5}\}}",
         ),
         (
             r"\foo{{}^2x{}^4}",
-            r"\mathord{\text{\textbackslash{}foo}\{ {{}^{2}x} {{}^{4}\}}}",
+            r"\mathord{\text{\textbackslash{}foo}\{ {{}^{2}x}{}^{4}\}}",
         ),
         (
             r"\foo{{}^2x{}^4y}",
@@ -771,14 +771,14 @@ fn an_escaped_group_starting_with_leading_scripts_is_stable() {
 
 #[test]
 fn an_empty_nary_body_before_a_trailing_script_keeps_its_group() {
-    // Found by fuzzing: the group's last script without a base becomes the
-    // closing brace's leading script, but the empty `{}` body the integral
-    // before it needs was dropped, so the second write added it.
+    // Found by fuzzing: the empty `{}` body the integral before the group's
+    // last script without a base needs was dropped, so the second write
+    // added it.
     let input = r"\foo{' \int {} {}'}";
     let first = latex_default(input);
     assert_eq!(
         first,
-        r"\mathord{\text{\textbackslash{}foo}\{ {{}^{\prime}\int}{} {{}^{\prime}\}}}"
+        r"\mathord{\text{\textbackslash{}foo}\{ {{}^{\prime}\int}{}{}^{\prime}\}}"
     );
     assert_eq!(latex_default(&first), first, "{input} is not stable");
 }

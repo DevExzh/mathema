@@ -25,6 +25,11 @@ fuzz/seeds/latex`).
 
 - `fuzz/dict/latex.dict` is generated from the reader's sources:
   `python3 scripts/gen_latex_dict.py`, after adding commands or environments.
+- `fuzz/dict/unicode_math.dict` is generated in the same way
+  (`python3 scripts/gen_unicode_math_dict.py`). `fuzz_unicode_math` reads its
+  input as UnicodeMath; `fuzz_unicode_math_roundtrip` does after a first byte
+  0xFF, besides the pieces its bytes pick (as after any odd first byte; even
+  ones build LaTeX).
 - `fuzz/seeds/latex/` is written by hand, one construct or package per file;
   `tests/latex_fuzz_seeds.rs` checks that every environment of the dictionary is
   in one, and that each is read and stable.

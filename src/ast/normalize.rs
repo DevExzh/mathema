@@ -534,6 +534,7 @@ fn is_idotsint_math(nodes: &[MathNode]) -> bool {
 fn can_take_prescripts_math(node: &MathNode) -> bool {
     match peel_attributes(node) {
         MathNode::PreScripts { .. }
+        | MathNode::Symbol(SymbolKind::Close, _)
         | MathNode::Space(_)
         | MathNode::ExplicitSpace { .. }
         | MathNode::StyleSwitch(_)
@@ -1284,7 +1285,6 @@ fn settle_list(
     // sets x after an empty atom). Any other script keeps its empty base
     // (`x{}_1`); the MTEF writer's `attaches_to_previous` mirrors this.
     let mut with_limits: SmallVec<[NodeId; 8]> = SmallVec::new();
-    let mut blocked_leading_scripts: SmallVec<[NodeId; 4]> = SmallVec::new();
     for &id in &merged_ids {
         if empty_base_for_rules(arena, id, rules)
             && let Some(previous) = with_limits.last_mut()
@@ -1292,27 +1292,6 @@ fn settle_list(
         {
             *previous = make_script_with_base(arena, *previous, id);
             continue;
-        }
-        if rules.leading_only
-            && empty_base_for_rules(arena, id, rules)
-            && with_limits.last().is_some_and(|&previous| {
-                (matches!(
-                    *arena.node(previous),
-                    CompactNode::Subscript { .. }
-                        | CompactNode::Superscript { .. }
-                        | CompactNode::SubSup { .. }
-                        | CompactNode::PreScripts { .. }
-                )
-                    && !script_has_large_operator(arena, previous)
-                    && !empty_base_for_rules(arena, previous, rules))
-                    || (is_effectively_empty_node(arena, previous)
-                        && !matches!(*arena.node(previous), CompactNode::Row(span) if span.is_empty()))
-            })
-        {
-            // An explicit empty group immediately after a scripted atom is a
-            // separate atom. Keep its script detached so a rewrite does not
-            // change `a^'{}^'Ze` into a script on `Z`.
-            blocked_leading_scripts.push(id);
         }
         with_limits.push(id);
     }
@@ -1334,8 +1313,9 @@ fn settle_list(
             }
         }
         if empty_base_for_rules(arena, id, rules)
-            && !blocked_leading_scripts.contains(&id)
             && let Some(&next_id) = coalesced.last()
+            && !(rules.leading_only
+                && joins_next(arena, next_id, coalesced.iter().rev().nth(1).copied()))
             && let Some(prescripts) = leading_scripts_on(arena, id, next_id, rules)?
         {
             coalesced.pop();
@@ -1375,13 +1355,23 @@ fn leading_scripts_on(
     let Some((pre_sub, pre_sup)) = empty_base_scripts(arena, script) else {
         return Ok(None);
     };
+    // A plain group is spliced by full normalization, so a script before it
+    // leads its first node there; writing it so keeps the routes alike (and
+    // MathML `msup` on nothing before `mrow` reads back so).
     if let CompactNode::Row(span) = *arena.node(next)
-        && has_direct_newline(arena, span)
+        && (has_direct_newline(arena, span)
+            || rules.leading_only
+                && !span.is_empty()
+                && !is_idotsint_row(arena, span)
+                && !has_direct_declaration(arena, span))
     {
         let mut children: SmallVec<[NodeId; 8]> = arena.children(span).into();
         let Some(&first) = children.first() else {
             return Ok(None);
         };
+        if rules.leading_only && joins_next(arena, first, children.get(1).copied()) {
+            return Ok(None);
+        }
         let Some(led) = leading_scripts_on(arena, script, first, rules)? else {
             return Ok(None);
         };
@@ -1403,6 +1393,24 @@ fn leading_scripts_on(
             pre_sup,
         })
     }))
+}
+
+/// Whether full normalization joins `node` with `after` before a script on
+/// nothing before `node` leads it: texts of one style, numbers, and a text or
+/// number before a zero-width space it drops. A writer that leads `node`
+/// alone would have the reader lead only part of the joined run.
+fn joins_next(arena: &AstArena, node: NodeId, after: Option<NodeId>) -> bool {
+    let Some(after) = after else {
+        return false;
+    };
+    match (*arena.node(node), *arena.node(after)) {
+        (CompactNode::Text(style, _), CompactNode::Text(other, _)) => style == other,
+        (CompactNode::Number(_), CompactNode::Number(_)) => true,
+        (CompactNode::Text(..) | CompactNode::Number(_), CompactNode::Space(width)) => {
+            width == Rational::zero()
+        },
+        _ => false,
+    }
 }
 
 /// The node kinds whose adjacent runs normalization merges.
@@ -2153,22 +2161,6 @@ fn empty_base_for_rules(arena: &AstArena, id: NodeId, rules: Rules) -> bool {
     matches!(*arena.node(base), CompactNode::Row(span) if span.is_empty())
 }
 
-fn script_has_large_operator(arena: &AstArena, id: NodeId) -> bool {
-    let scripts = match *arena.node(id) {
-        CompactNode::Subscript { sub, .. } => [sub, NodeId::NONE],
-        CompactNode::Superscript { sup, .. } => [NodeId::NONE, sup],
-        CompactNode::SubSup { sub, sup, .. } => [sub, sup],
-        _ => return false,
-    };
-    scripts.into_iter().any(|script| {
-        script.is_some()
-            && matches!(
-                *arena.node(script),
-                CompactNode::Symbol(SymbolKind::LargeOp, _)
-            )
-    })
-}
-
 /// True for an implicit empty script base. An expressible color remains
 /// an explicit atom even when its body is empty.
 fn is_empty_script_base(arena: &AstArena, id: NodeId) -> bool {
@@ -2246,10 +2238,15 @@ pub(crate) fn takes_limits(arena: &AstArena, node: CompactNode) -> bool {
 }
 
 /// Whether a node can be the base of leading scripts.
+///
+/// A closing delimiter ends what is before it: a script on nothing before
+/// one (MathML `<msup><mrow/>…</msup><mo>)</mo>`, as KaTeX writes `{}^n)`)
+/// stays one. Leading scripts written as such (`mmultiscripts`) are kept.
 pub(crate) fn can_take_prescripts(node: CompactNode) -> bool {
     !matches!(
         node,
         CompactNode::PreScripts { .. }
+            | CompactNode::Symbol(SymbolKind::Close, _)
             | CompactNode::Middle(_)
             | CompactNode::ColAlign(_)
             | CompactNode::StyleSwitch(_)
