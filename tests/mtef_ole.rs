@@ -1086,6 +1086,34 @@ fn ole1_leftovers_are_accepted_only_when_they_cannot_be_content() {
 }
 
 #[test]
+fn ole1_leftovers_have_bounds() {
+    // An equation of a multiple of 4 bytes.
+    let mtef = fixture("mtef/v3-bars.bin");
+    assert_eq!(mtef.len() % 4, 0);
+    let golden = latex(&mtef);
+    let with = |tail: &[u8]| {
+        let mut out = mtef.clone();
+        out.extend_from_slice(tail);
+        ole1_object(&out)
+    };
+    // Up to 72 bytes of leftovers, not more.
+    let mut tail = b"Equation Editor".to_vec();
+    tail.resize(72, 0);
+    assert_eq!(latex(&with(&tail).bytes), golden);
+    tail.resize(76, 0);
+    assert!(strict_error(&with(&tail).bytes).contains("more than an OLE 1 buffer leaves"));
+    // Records that close lists right up to the end are what an early END
+    // inside a nested structure leaves (a FULL size, an empty LINE and two
+    // ENDs); followed by a run of zeros they are leftovers.
+    let closing = [0, 0, 0, 0, 0x0A, 0x01, 0x00, 0x00];
+    let error = strict_error(&with(&closing).bytes);
+    assert!(error.contains("close lists"), "{error}");
+    let mut padded = closing.to_vec();
+    padded.extend([0; 4]);
+    assert_eq!(latex(&with(&padded).bytes), golden);
+}
+
+#[test]
 fn the_class_must_be_an_equation_class() {
     let mtef = fixture("mtef/v3-pile.bin");
     for (user_type, prog_id) in [
