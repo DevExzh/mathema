@@ -1,22 +1,26 @@
 //! Output safety: plan every output before anything is written, then stage
-//! each output in a temporary file beside its destination and move them all
+//! each output in a temporary file beside its destination and rename each
 //! into place only when every conversion has succeeded.
 //!
 //! The plan refuses an output that is one of the inputs or the file stdin is
 //! redirected from, two outputs that are the same file, an output that is a
 //! directory, read-only, not a regular file (except the single explicit
-//! output of a one-input run), too long a name, or the would-be parent
-//! directory of another output. Paths are compared after resolving every
-//! symbolic link (dangling ones included) and `..` component; existing files
-//! also by identity (device and inode, or the Windows file index), so hard
-//! links count as the same file; and, in a directory that a probe finds
-//! case- or normalization-insensitive, without regard to case or Unicode
-//! normalization.
+//! output of a one-input run), a path component longer than 255 bytes, or the
+//! would-be parent directory of another output. Paths are compared after
+//! resolving every symbolic link (dangling ones included) and `..` component,
+//! and after full Unicode case folding and NFC normalization, since a
+//! case- or normalization-insensitive file system would make such names one
+//! file; existing files are also compared by identity (device and inode, or
+//! the Windows file index), so hard links count as the same file. Nothing is
+//! created or changed on disk while planning.
+//!
+//! Publication is atomic per file, not per batch: a failure or signal after
+//! the first rename leaves the outputs already renamed in place.
 
-use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{self, Write as _};
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use same_file::Handle;
 use unicode_normalization::UnicodeNormalization as _;
@@ -75,60 +79,27 @@ fn resolve_into(mut out: PathBuf, path: &Path, links: &mut u32) -> io::Result<Pa
     Ok(out)
 }
 
-/// How a directory compares names, found by probing it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Folding {
-    case: bool,
-    normalization: bool,
-}
-
-/// Probe the nearest existing directory at or above `dir`: create a file
-/// there and look it up under its case-swapped and NFD spellings. A directory
-/// that cannot be probed (read-only, say) gets the platform's usual rules.
-fn probe_folding(dir: &Path) -> Folding {
-    let Some(existing) = dir.ancestors().find(|d| d.is_dir()) else {
-        return Folding::default();
-    };
-    let stem = format!(".mathema-probe-{}-", std::process::id());
-    let name = format!("{stem}a\u{e9}.tmp");
-    let path = existing.join(&name);
-    let Ok(file) = File::options().write(true).create_new(true).open(&path) else {
-        return Folding {
-            case: cfg!(any(target_os = "macos", windows)),
-            normalization: cfg!(target_os = "macos"),
-        };
-    };
-    drop(file);
-    let same = |other: String| {
-        let other = existing.join(other);
-        match (Handle::from_path(&path), Handle::from_path(&other)) {
-            (Ok(a), Ok(b)) => a == b,
-            _ => false,
-        }
-    };
-    let folding = Folding {
-        case: same(name.to_uppercase()),
-        normalization: same(name.nfd().collect()),
-    };
-    let _ = fs::remove_file(&path);
-    folding
+/// `name` with full Unicode case folding (`Straße` and `STRASSE`, `ς` and
+/// `σ` match) and NFC normalization applied: two names with the same key may
+/// be one file on a case- or normalization-insensitive file system.
+fn fold(name: &str) -> String {
+    caseless::default_case_fold_str(&name.nfd().collect::<String>())
+        .nfc()
+        .collect()
 }
 
 /// One file the run reads or writes, in comparable form.
 struct Place {
     /// The resolved path.
     resolved: PathBuf,
-    /// The resolved path, folded the way its directory compares names.
+    /// The resolved path, case-folded and normalized.
     key: String,
     /// The identity of the file, when it exists and is a regular file.
     handle: Option<Handle>,
 }
 
 impl Place {
-    fn of(
-        path: &Path,
-        probes: &mut HashMap<PathBuf, Folding>,
-    ) -> Result<(Self, Option<fs::Metadata>), CliError> {
+    fn of(path: &Path) -> Result<(Self, Option<fs::Metadata>), CliError> {
         // The kernel's own lookup decides what the file is: a link such as
         // `/dev/stdout` may resolve to a pipe with no path of its own.
         let meta = fs::metadata(path).ok();
@@ -142,17 +113,7 @@ impl Place {
                 resolve_path(path).map_err(|e| CliError::Io(format!("{}: {e}", path.display())))?
             },
         };
-        let parent = resolved.parent().unwrap_or(Path::new("")).to_owned();
-        let folding = *probes
-            .entry(parent)
-            .or_insert_with_key(|parent| probe_folding(parent));
-        let mut key = resolved.to_string_lossy().into_owned();
-        if folding.normalization {
-            key = key.nfc().collect();
-        }
-        if folding.case {
-            key = key.to_lowercase();
-        }
+        let key = fold(&resolved.to_string_lossy());
         // Only a regular file is opened: opening a FIFO would block.
         let handle = meta
             .as_ref()
@@ -168,9 +129,17 @@ impl Place {
         ))
     }
 
-    fn is(&self, other: &Place) -> bool {
-        self.key == other.key
+    /// Why `self` and `other` count as one file, if they do.
+    fn same_as(&self, other: &Place) -> Option<&'static str> {
+        if self.resolved == other.resolved
             || matches!((&self.handle, &other.handle), (Some(a), Some(b)) if a == b)
+        {
+            Some("")
+        } else if self.key == other.key {
+            Some(" (the names differ only in case or Unicode normalization)")
+        } else {
+            None
+        }
     }
 
     /// Whether `self` is a directory above `other`.
@@ -196,16 +165,66 @@ struct Output {
     resolved: PathBuf,
     /// An existing FIFO, device or socket: written in place, not staged.
     special: bool,
-    /// The staged temporary file, once written.
+    /// The staged temporary file, once created.
     staged: Option<PathBuf>,
 }
+
+/// The files and directories a run has created and not yet published,
+/// removed on failure, on unwinding and on SIGINT/SIGTERM/SIGHUP.
+struct Cleanup {
+    temps: Vec<PathBuf>,
+    dirs: Vec<PathBuf>,
+}
+
+static CLEANUP: Mutex<Cleanup> = Mutex::new(Cleanup {
+    temps: Vec::new(),
+    dirs: Vec::new(),
+});
+
+fn cleanup() -> MutexGuard<'static, Cleanup> {
+    CLEANUP.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Cleanup {
+    /// Remove every staged file, then every created directory that is
+    /// empty, deepest first.
+    fn run(&mut self) {
+        for temp in self.temps.drain(..) {
+            let _ = fs::remove_file(temp);
+        }
+        for dir in self.dirs.drain(..).rev() {
+            let _ = fs::remove_dir(dir);
+        }
+    }
+}
+
+/// On SIGINT, SIGTERM or SIGHUP, remove what the run staged or created and
+/// exit with 128 plus the signal number. The cleanup lock is held through
+/// the exit, so the main thread can stage or publish nothing further.
+#[cfg(unix)]
+fn clean_up_on_signals() {
+    static INSTALLED: std::sync::Once = std::sync::Once::new();
+    INSTALLED.call_once(|| {
+        use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+        let Ok(mut signals) = signal_hook::iterator::Signals::new([SIGINT, SIGTERM, SIGHUP]) else {
+            return;
+        };
+        std::thread::spawn(move || {
+            if let Some(signal) = signals.forever().next() {
+                let mut cleanup = cleanup();
+                cleanup.run();
+                std::process::exit(128 + signal);
+            }
+        });
+    });
+}
+
+#[cfg(not(unix))]
+fn clean_up_on_signals() {}
 
 /// Every output of a run, checked, then staged and committed together.
 pub(super) struct Plan {
     outputs: Vec<Output>,
-    /// An output directory this run created, removed again on failure if
-    /// it is still empty.
-    created_dir: Option<PathBuf>,
     committed: bool,
 }
 
@@ -221,18 +240,17 @@ impl Plan {
         single: bool,
     ) -> Result<Self, CliError> {
         let conflict = |message: String| Err(CliError::OutputConflict(message));
-        let mut probes = HashMap::new();
         let inputs = sources
             .files
             .iter()
-            .map(|path| Place::of(path, &mut probes).map(|(place, _)| (place, *path)))
+            .map(|path| Place::of(path).map(|(place, _)| (place, *path)))
             .collect::<Result<Vec<_>, _>>()?;
         let mut planned: Vec<(Place, &Path)> = Vec::with_capacity(targets.len());
         let mut outputs = Vec::with_capacity(targets.len());
         for (index, target) in targets.iter().enumerate() {
             let owner = owners.get(index).copied();
             let shown_owner = || owner.unwrap_or(target).display().to_string();
-            let (place, meta) = Place::of(target, &mut probes)?;
+            let (place, meta) = Place::of(target)?;
             let mut special = false;
             if let Some(meta) = &meta {
                 if meta.is_dir() {
@@ -253,11 +271,11 @@ impl Plan {
             }
             if place
                 .resolved
-                .file_name()
-                .is_some_and(|name| name.len() > NAME_MAX)
+                .components()
+                .any(|part| part.as_os_str().len() > NAME_MAX)
             {
                 return conflict(format!(
-                    "the output file name {} is longer than {NAME_MAX} bytes",
+                    "a name in the output path {} is longer than {NAME_MAX} bytes",
                     target.display()
                 ));
             }
@@ -268,16 +286,19 @@ impl Plan {
                     blocker.display()
                 ));
             }
-            if let Some((input_place, input)) = inputs.iter().find(|(input, _)| input.is(&place)) {
+            if let Some((input_place, input, why)) = inputs
+                .iter()
+                .find_map(|(input, path)| input.same_as(&place).map(|why| (input, path, why)))
+            {
                 let own_input = match owner {
-                    Some(owner) => Place::of(owner, &mut probes)?.0.is(input_place),
+                    Some(owner) => Place::of(owner)?.0.same_as(input_place).is_some(),
                     None => true,
                 };
                 return conflict(if own_input {
-                    format!("refusing to overwrite the input {}", input.display())
+                    format!("refusing to overwrite the input {}{why}", input.display())
                 } else {
                     format!(
-                        "the output of {} would overwrite the input {}",
+                        "the output of {} would overwrite the input {}{why}",
                         shown_owner(),
                         input.display()
                     )
@@ -292,9 +313,9 @@ impl Plan {
                 ));
             }
             for (other, first) in &planned {
-                if other.is(&place) {
+                if let Some(why) = other.same_as(&place) {
                     return conflict(format!(
-                        "{} and {} would both be written to {}",
+                        "{} and {} would both be written to {}{why}",
                         first.display(),
                         shown_owner(),
                         target.display()
@@ -316,28 +337,29 @@ impl Plan {
             });
             planned.push((place, owner.unwrap_or(target)));
         }
+        clean_up_on_signals();
         Ok(Self {
             outputs,
-            created_dir: None,
             committed: false,
         })
     }
 
     /// Create the output directory of a batch (or of a single output named
-    /// with a trailing separator) when it does not exist yet.
+    /// with a trailing separator), at its resolved path, before anything is
+    /// staged. Each directory created is recorded, so a failure, even part
+    /// way through, removes them again.
     pub(super) fn create_dir(&mut self, dir: &Path) -> Result<(), CliError> {
-        if dir.is_dir() {
-            return Ok(());
+        let error = |e: io::Error| CliError::Io(format!("creating {}: {e}", dir.display()));
+        let resolved = resolve_path(dir).map_err(error)?;
+        let missing: Vec<&Path> = resolved.ancestors().take_while(|d| !d.is_dir()).collect();
+        for dir in missing.into_iter().rev() {
+            let mut cleanup = cleanup();
+            match fs::create_dir(dir) {
+                Ok(()) => cleanup.dirs.push(dir.to_owned()),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists && dir.is_dir() => {},
+                Err(e) => return Err(error(e)),
+            }
         }
-        // Remember the topmost directory this run creates.
-        let topmost = dir
-            .ancestors()
-            .take_while(|d| !d.as_os_str().is_empty() && !d.exists())
-            .last()
-            .map(Path::to_owned);
-        fs::create_dir_all(dir)
-            .map_err(|e| CliError::Io(format!("creating {}: {e}", dir.display())))?;
-        self.created_dir = topmost;
         Ok(())
     }
 
@@ -349,10 +371,14 @@ impl Plan {
 
     /// Write output `index` to a temporary file beside its destination. An
     /// existing FIFO, device or socket (allowed only as the single output) is
-    /// written in place instead, since it cannot be replaced.
+    /// opened once and written in place instead, since it cannot be replaced.
+    ///
+    /// The temporary file is created with the destination's permissions (or
+    /// the default ones for a new file) before any data goes into it.
     pub(super) fn stage(&mut self, index: usize, bytes: &[u8]) -> Result<(), CliError> {
         let output = &mut self.outputs[index];
-        let io_error = |e: io::Error| CliError::Io(format!("{}: {e}", output.shown.display()));
+        let shown = output.shown.display().to_string();
+        let io_error = |e: io::Error| CliError::Io(format!("{shown}: {e}"));
         if output.special {
             return fs::OpenOptions::new()
                 .write(true)
@@ -362,66 +388,69 @@ impl Plan {
         }
         let dir = output.resolved.parent().unwrap_or(Path::new("."));
         let temp = dir.join(format!(".mathema-{}-{index}.tmp", std::process::id()));
-        let mut file = File::options()
-            .write(true)
-            .create_new(true)
-            .open(&temp)
-            .map_err(|e| CliError::Io(format!("{}: {e}", temp.display())))?;
+        let temp_error = |e: io::Error| CliError::Io(format!("{}: {e}", temp.display()));
+        let existing = fs::metadata(&output.resolved).ok();
+        let mut options = File::options();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        let mode = {
+            use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+            let mode = existing
+                .as_ref()
+                .map_or(0o666, |meta| meta.permissions().mode() & 0o777);
+            options.mode(mode);
+            mode
+        };
+        let mut file = {
+            let mut cleanup = cleanup();
+            let file = options.open(&temp).map_err(temp_error)?;
+            cleanup.temps.push(temp.clone());
+            file
+        };
         output.staged = Some(temp.clone());
-        let written = file.write_all(bytes).and_then(|()| file.sync_all());
-        drop(file);
-        written.map_err(|e| CliError::Io(format!("{}: {e}", output.shown.display())))?;
-        // A replaced file keeps its permissions.
-        if let Ok(meta) = fs::metadata(&output.resolved) {
-            let _ = fs::set_permissions(&temp, meta.permissions());
+        // The umask may have narrowed the mode; restore the destination's.
+        #[cfg(unix)]
+        if existing.is_some() {
+            use std::os::unix::fs::PermissionsExt as _;
+            file.set_permissions(fs::Permissions::from_mode(mode))
+                .map_err(temp_error)?;
         }
-        Ok(())
+        file.write_all(bytes)
+            .and_then(|()| file.sync_all())
+            .map_err(io_error)
     }
 
-    /// Move every staged output into place. Call only once every output
-    /// has been staged.
+    /// Rename every staged output into place. Call only once every output
+    /// has been staged. Each rename is atomic; if one fails, the outputs
+    /// already renamed stay and the rest are removed.
     pub(super) fn commit(mut self) -> Result<(), CliError> {
-        self.committed = true;
         for output in &mut self.outputs {
             if let Some(temp) = output.staged.take() {
-                fs::rename(&temp, &output.resolved).map_err(|e| {
-                    let _ = fs::remove_file(&temp);
-                    CliError::Io(format!("{}: {e}", output.shown.display()))
-                })?;
+                let mut cleanup = cleanup();
+                fs::rename(&temp, &output.resolved)
+                    .map_err(|e| CliError::Io(format!("{}: {e}", output.shown.display())))?;
+                cleanup.temps.retain(|t| *t != temp);
+                // A directory holding a published output is kept.
+                cleanup.dirs.retain(|d| !output.resolved.starts_with(d));
             }
         }
+        self.committed = true;
+        let mut cleanup = cleanup();
+        cleanup.temps.clear();
+        cleanup.dirs.clear();
         Ok(())
     }
 }
 
 impl Drop for Plan {
-    /// Without a commit (a conversion or a write failed), remove the staged
-    /// files and the directory this run created, leaving existing files as
-    /// they were.
+    /// Without a complete commit (a conversion or a write failed, or the
+    /// thread is unwinding), remove the staged files and the directories this
+    /// run created, leaving existing files as they were.
     fn drop(&mut self) {
-        for output in &mut self.outputs {
-            if let Some(temp) = output.staged.take() {
-                let _ = fs::remove_file(temp);
-            }
-        }
-        if !self.committed
-            && let Some(dir) = &self.created_dir
-        {
-            remove_empty_dirs(dir);
+        if !self.committed {
+            cleanup().run();
         }
     }
-}
-
-/// Remove `dir` and the empty directories below it, bottom up.
-fn remove_empty_dirs(dir: &Path) {
-    if let Ok(entries) = fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            if entry.file_type().is_ok_and(|t| t.is_dir()) {
-                remove_empty_dirs(&entry.path());
-            }
-        }
-    }
-    let _ = fs::remove_dir(dir);
 }
 
 /// The nearest existing ancestor of `path` when it is not a directory.
@@ -460,21 +489,24 @@ mod tests {
     }
 
     #[test]
-    fn the_probe_leaves_nothing_behind() {
-        let dir = tempfile::tempdir().unwrap();
-        let folding = probe_folding(dir.path());
-        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
-        // This test directory is case-sensitive on Linux.
-        if cfg!(target_os = "linux") {
-            assert_eq!(folding, Folding::default());
-        }
+    fn names_fold_case_and_normalization() {
+        assert_eq!(fold("Straße.mml"), fold("STRASSE.mml"));
+        assert_eq!(fold("ος.mml"), fold("οσ.mml"));
+        assert_eq!(fold("caf\u{e9}.mml"), fold("CAFE\u{301}.mml"));
+        assert_ne!(fold("a.mml"), fold("b.mml"));
     }
 
+    /// One test, since plans share the process-wide cleanup list.
     #[test]
     fn a_failed_stage_leaves_the_existing_output_and_no_temporary_file() {
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("out.mml");
         fs::write(&target, "previous").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
+        }
         {
             let mut plan = Plan::new(
                 &Sources {
@@ -487,6 +519,16 @@ mod tests {
             )
             .unwrap();
             plan.stage(0, b"new").unwrap();
+            // The staged file is no more open than its destination.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                let temp = plan.outputs[0].staged.as_ref().unwrap();
+                assert_eq!(
+                    fs::metadata(temp).unwrap().permissions().mode() & 0o777,
+                    0o600
+                );
+            }
             // Dropped without a commit, as after a failed conversion.
         }
         assert_eq!(fs::read_to_string(&target).unwrap(), "previous");

@@ -60,6 +60,7 @@ miette = { version = "7", features = ["fancy"], optional = true }
 indicatif = { version = "0.18", optional = true }
 same-file = { version = "1", optional = true }
 unicode-normalization = { version = "0.1", optional = true }
+caseless = { version = "0.2", optional = true }
 
 # Serialization
 serde = { version = "1", features = ["derive"], optional = true }
@@ -78,6 +79,10 @@ jpeg-encoder = { version = "0.7", optional = true }
 png = { version = "0.18", optional = true }
 ttf-parser = { version = "0.25", optional = true }
 
+# CLI: remove staged outputs when the run is interrupted.
+[target.'cfg(unix)'.dependencies]
+signal-hook = { version = "0.3", optional = true, default-features = false, features = ["iterator"] }
+
 [dev-dependencies]
 proptest = "1"
 criterion = { version = "0.8", features = ["html_reports"] }
@@ -93,7 +98,7 @@ roxmltree = "0.21"
 # The default is the library alone. The `mathema` binary needs `cli`:
 # `cargo install mathema --features cli` (add `raster` for PNG/JPEG).
 default = []
-cli = ["dep:clap", "dep:miette", "dep:indicatif", "dep:same-file", "dep:unicode-normalization"]
+cli = ["dep:clap", "dep:miette", "dep:indicatif", "dep:same-file", "dep:unicode-normalization", "dep:caseless", "dep:signal-hook"]
 serde = ["dep:serde"]
 wasm = ["dep:wasm-bindgen", "dep:serde-wasm-bindgen", "dep:console_error_panic_hook", "dep:wasm-bindgen-futures", "dep:js-sys", "serde"]
 render = ["dep:ttf-parser"]

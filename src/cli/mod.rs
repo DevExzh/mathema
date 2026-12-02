@@ -1387,9 +1387,17 @@ fn ends_with_separator(path: &Path) -> bool {
 }
 
 /// Whether an explicit output path is a terminal device (`/dev/stdout`,
-/// `/dev/tty`). A regular file or a path that does not exist is not.
+/// `/dev/tty`). A regular file or a path that does not exist is not. Only a
+/// character device is opened to ask: opening a FIFO here would take the
+/// reader that is waiting for the image.
 #[cfg(feature = "render")]
 fn output_is_terminal(path: &Path) -> bool {
+    #[cfg(unix)]
+    let is_device = {
+        use std::os::unix::fs::FileTypeExt as _;
+        std::fs::metadata(path).is_ok_and(|meta| meta.file_type().is_char_device())
+    };
+    #[cfg(not(unix))]
     let is_device = std::fs::metadata(path).is_ok_and(|meta| !meta.is_file() && !meta.is_dir());
     is_device
         && std::fs::OpenOptions::new()

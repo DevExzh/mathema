@@ -203,18 +203,34 @@ an expression or stdin). Before anything is written, every output is checked:
 - its file name must fit in 255 bytes, and no file may stand where a parent
   directory is needed;
 - no two outputs of a batch may be the same file (`a/x.tex` and `b/x.tex` with
-  `-o out/`, two names linked to one file, or names that differ only in case
-  or Unicode normalization in a directory that ignores them, which is found by
-  creating and looking up a probe file there), and no output may be the
-  directory another output needs.
+  `-o out/`, or two names linked to one file), and no output may be the
+  directory another output needs. Names that differ only in case or Unicode
+  normalization (`Straße` and `STRASSE`, composed and decomposed `é`) count as
+  the same file on every file system, since a case- or
+  normalization-insensitive one would make them one; such a batch is refused
+  with exit code 73. Planning reads the file system but changes nothing.
 
-Each output is then written to a temporary file in its destination directory
-and renamed over the destination only after every input has converted, so a
-failed conversion or write (a full disk, a file-size limit) leaves existing
-files as they were and writes no output; an output directory the run created
-is removed again. Hard links and stdin are compared by file identity on Unix
-and Windows. The check cannot see a file created or linked by another program
-while the run is in progress.
+Each output is then written to a temporary file in its destination directory,
+created with the destination's permissions (or the default ones for a new
+file) before any data is written, and renamed over the destination only after
+every input has converted. A failed conversion or write (exit code 65 or 74,
+a full disk, a file-size limit) therefore leaves existing files as they were
+and writes no output, and output directories the run created are removed
+again. On SIGINT, SIGTERM or SIGHUP the CLI removes its temporary files and the
+empty directories it created and exits with 130, 143 or 129. Each rename is
+atomic, but a batch is not: outputs already renamed when a later rename fails
+or a signal arrives stay in place. SIGKILL, or a SIGXFSZ whose default action
+is not ignored, can leave a `.mathema-<pid>-<n>.tmp` file behind. On Windows
+an interrupted run may leave its temporary files.
+
+Outputs are replaced, not rewritten in place: an existing output becomes a new
+file with the old permission bits, so another hard link to it keeps the old
+contents, and extended attributes, ACLs and ownership are not carried over.
+A symbolic link given as an output is followed, and the file it points to is
+replaced. A FIFO, socket or device given as the single output is written in
+place. Hard links and stdin are compared by file identity on Unix and Windows.
+The check cannot see a file created or linked by another program while the
+run is in progress.
 
 `render --format png|jpeg` refuses to write image bytes to a terminal, through
 stdout or an explicit `-o /dev/stdout`; give `-o <file>`, redirect stdout, or

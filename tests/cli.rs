@@ -1555,3 +1555,160 @@ fn batch_images_never_go_to_a_device() {
         .stdout(predicate::str::is_empty());
     assert_eq!(names_in(&dir.path().join("out")), ["b.png"]);
 }
+
+/// The output directory is created at its resolved path, so a dangling
+/// link elsewhere in the plan does not gain a directory to rename onto.
+#[cfg(unix)]
+#[test]
+fn the_output_directory_is_created_where_the_plan_resolved_it() {
+    let dir = batch_dir();
+    std::fs::write(dir.path().join("c.tex"), "z").unwrap();
+    std::fs::write(dir.path().join("out/a.mml"), "sentinel").unwrap();
+    std::os::unix::fs::symlink("../pending", dir.path().join("out/b.mml")).unwrap();
+    mathema()
+        .current_dir(dir.path())
+        .args([
+            "convert",
+            "-f",
+            "latex",
+            "-t",
+            "mathml",
+            "-o",
+            "pending/../out/",
+        ])
+        .args(["a.tex", "b.tex", "c.tex"])
+        .assert()
+        .success();
+    assert!(
+        dir.path().join("pending").is_file(),
+        "b.mml's link target is written"
+    );
+    assert!(dir.path().join("out/c.mml").is_file());
+}
+
+#[test]
+fn a_failed_conversion_removes_the_directories_the_run_created() {
+    let dir = batch_dir();
+    std::fs::write(dir.path().join("b.tex"), r"\frac{").unwrap();
+    for output in ["step/../actual/", "step/nested/"] {
+        mathema()
+            .current_dir(dir.path())
+            .args([
+                "convert", "-f", "latex", "-t", "mathml", "-o", output, "a.tex", "b.tex",
+            ])
+            .assert()
+            .failure()
+            .code(65);
+        assert!(!dir.path().join("step").exists(), "{output}");
+        assert!(!dir.path().join("actual").exists(), "{output}");
+    }
+}
+
+#[test]
+fn an_overlong_directory_name_is_refused_before_creating_anything() {
+    let dir = batch_dir();
+    let output = format!("step/{}/", "l".repeat(256));
+    mathema()
+        .current_dir(dir.path())
+        .args([
+            "convert", "-f", "latex", "-t", "mathml", "-o", &output, "a.tex", "b.tex",
+        ])
+        .assert()
+        .failure()
+        .code(73)
+        .stderr(predicate::str::contains("longer than 255 bytes"));
+    assert!(!dir.path().join("step").exists());
+}
+
+/// Names that a case- or normalization-insensitive file system would make
+/// one file are refused everywhere, without touching any directory.
+#[test]
+fn names_that_differ_only_in_case_are_refused_without_writing() {
+    let dir = tempfile::tempdir().unwrap();
+    for (sub, name) in [("x", "Stra\u{df}e.tex"), ("y", "STRASSE.tex")] {
+        std::fs::create_dir(dir.path().join(sub)).unwrap();
+        std::fs::write(dir.path().join(sub).join(name), "x").unwrap();
+    }
+    std::fs::create_dir(dir.path().join("out")).unwrap();
+    let times = |dir: &std::path::Path| {
+        ["x", "y", "out"].map(|d| std::fs::metadata(dir.join(d)).unwrap().modified().unwrap())
+    };
+    let before = times(dir.path());
+    mathema()
+        .current_dir(dir.path())
+        .args(["convert", "-f", "latex", "-t", "mathml", "-o", "out"])
+        .args(["x/Stra\u{df}e.tex", "y/STRASSE.tex"])
+        .assert()
+        .failure()
+        .code(73)
+        .stderr(predicate::str::contains("only in case"));
+    assert_eq!(times(dir.path()), before);
+    assert!(names_in(&dir.path().join("out")).is_empty());
+}
+
+/// SIGTERM while the second input is pending removes the first staged
+/// output and the directory the run created.
+#[cfg(unix)]
+#[test]
+fn an_interrupted_batch_leaves_no_staged_files() {
+    let dir = batch_dir();
+    let fifo = dir.path().join("b.tex");
+    std::fs::remove_file(&fifo).unwrap();
+    let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+    if !made.is_ok_and(|s| s.success()) {
+        return; // no mkfifo on this system
+    }
+    let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin("mathema"))
+        .current_dir(dir.path())
+        .args(["convert", "-f", "latex", "-t", "mathml", "-o", "new/"])
+        .args(["a.tex", "b.tex"])
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    // Wait until the first output is staged (the second input blocks).
+    let new = dir.path().join("new");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !(new.is_dir() && !names_in(&new).is_empty()) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the first output was never staged"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    std::process::Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .unwrap();
+    let status = child.wait().unwrap();
+    assert_eq!(status.code(), Some(143));
+    assert!(
+        !new.exists(),
+        "the staged file and new directory are removed"
+    );
+}
+
+/// A single image written to a FIFO reaches the reader already waiting on
+/// it: nothing opens the FIFO before the write.
+#[cfg(all(unix, feature = "raster"))]
+#[test]
+fn a_single_image_reaches_a_fifo_reader() {
+    let dir = tempfile::tempdir().unwrap();
+    let fifo = dir.path().join("image.png");
+    let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+    if !made.is_ok_and(|s| s.success()) {
+        return; // no mkfifo on this system
+    }
+    let reader = {
+        let fifo = fifo.clone();
+        std::thread::spawn(move || std::fs::read(fifo).unwrap())
+    };
+    mathema()
+        .args(["render", "-f", "latex", "--format", "png", "--inline", "-o"])
+        .arg(&fifo)
+        .arg("x^2")
+        .timeout(std::time::Duration::from_secs(30))
+        .assert()
+        .success();
+    let bytes = reader.join().unwrap();
+    assert!(bytes.starts_with(b"\x89PNG"), "{} bytes", bytes.len());
+}
