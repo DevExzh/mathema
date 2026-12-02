@@ -184,6 +184,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The heap normalizer normalizes trees with typesetting attributes as their
   compact form. MTEF SIZE records with nothing added are read as the typesize
   records they spell out.
+- `menclose` notations are read as what draws them: `top` and `bottom` as
+  `\overline` and `\underline`, `left` and `right` as bars that grow with the
+  content (reported), `radical` as `\sqrt`; a notation with no such node
+  (`longdiv`, MathML 3's default, `phasorangle`, arrows, unknown names) keeps
+  the content with a `reader_interpretation` diagnostic naming it. Only `box`,
+  the four sides, and the reported `roundedbox` and `circle` are a box.
 - KaTeX's `\Bbb`, `\frak`, `\bold`, `\AA`, `\space`, `\lparen`, `\Doteq`,
   `\backsimeq`, `\backepsilon` and some more names are known commands.
 - Bare delimiters (`f(\frac ab)`, `\{x\}`, `\uparrow`) keep their size in

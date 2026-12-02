@@ -1197,6 +1197,147 @@ impl<'a> MathmlCompactParser<'a> {
             .push_node(CompactNode::Phantom(hidden.unwrap_or(content), kind))
     }
 
+    /// An `<menclose>` as the nodes that draw its notations: strikes as
+    /// cancels, `top` and `bottom` as `\overline` and `\underline`, `left`
+    /// and `right` as bars that grow with the content, `radical` as a square
+    /// root, `actuarial` (or `top` with `right`) as itself and `box` (or the
+    /// four sides) as a box. A notation without such a node keeps only the
+    /// content, with a diagnostic that names it: none is taken for a box.
+    fn menclose(
+        &mut self,
+        start: &quick_xml::events::BytesStart<'_>,
+        content: NodeId,
+        text_mode: bool,
+    ) -> NodeId {
+        let notation = get_attr(start, "notation");
+        // MathML 3's default (§3.3.9.2).
+        let notation = notation.as_deref().unwrap_or("longdiv");
+        let has = |mark: &str| notation.split_ascii_whitespace().any(|n| n == mark);
+        let mut id = content;
+        let diagonal = match (has("updiagonalstrike"), has("downdiagonalstrike")) {
+            (true, true) => Some(StrokeKind::Cross),
+            (true, false) => Some(StrokeKind::Forward),
+            (false, true) => Some(StrokeKind::Backward),
+            (false, false) => None,
+        };
+        let strokes = [
+            diagonal,
+            has("horizontalstrike").then_some(StrokeKind::Horizontal),
+            has("verticalstrike").then_some(StrokeKind::Vertical),
+        ];
+        for stroke in strokes.into_iter().flatten() {
+            id = self.arena.push_node(CompactNode::Cancel {
+                stroke,
+                content: id,
+            });
+        }
+        let rounded_box = has("roundedbox");
+        let circle = has("circle");
+        let (top, bottom, left, right) = (has("top"), has("bottom"), has("left"), has("right"));
+        let full_box = has("box") || rounded_box || circle || top && bottom && left && right;
+        let actuarial = !full_box && (has("actuarial") || top && right);
+        if !full_box {
+            // The sides that neither a box nor the actuarial sign draws.
+            if left || right && !actuarial {
+                let bar = self.arena.push_str("|");
+                let none = self.arena.push_str("");
+                let content = match *self.arena.node(id) {
+                    CompactNode::Row(span) => span,
+                    _ => self.arena.push_children_deferred(&[id]),
+                };
+                id = self.arena.push_node(CompactNode::Fenced {
+                    open: if left { bar } else { none },
+                    close: if right && !actuarial { bar } else { none },
+                    content,
+                });
+                let sides = match (left, right && !actuarial) {
+                    (true, true) => "left right",
+                    (true, false) => "left",
+                    _ => "right",
+                };
+                self.style_warning(format!(
+                    "menclose notation=\"{sides}\" was read as a bar that grows with its content"
+                ));
+            }
+            if bottom {
+                id = self.overline(id, false);
+            }
+            if top && !actuarial {
+                id = self.overline(id, true);
+            }
+        }
+        if has("radical") {
+            id = self.arena.push_node(CompactNode::Sqrt(id));
+        }
+        if actuarial {
+            id = self.arena.push_node(CompactNode::Actuarial {
+                content: id,
+                text_mode,
+            });
+        }
+        if rounded_box || circle {
+            let notation = if circle { "circle" } else { "roundedbox" };
+            self.style_warning(format!(
+                "menclose notation=\"{notation}\" was approximated as a rectangular box"
+            ));
+        }
+        if full_box {
+            let (background, border) = menclose_colors(start);
+            let bg_color = self.arena.push_str(background.as_deref().unwrap_or(""));
+            let border_color = self.arena.push_str(border.as_deref().unwrap_or(""));
+            id = self.arena.push_node(CompactNode::Boxed {
+                content: id,
+                bg_color,
+                border_color,
+            });
+        }
+        for mark in notation.split_ascii_whitespace() {
+            if !matches!(
+                mark,
+                "box"
+                    | "roundedbox"
+                    | "circle"
+                    | "top"
+                    | "bottom"
+                    | "left"
+                    | "right"
+                    | "actuarial"
+                    | "radical"
+                    | "updiagonalstrike"
+                    | "downdiagonalstrike"
+                    | "horizontalstrike"
+                    | "verticalstrike"
+            ) {
+                self.style_warning(format!(
+                    "menclose notation=\"{mark}\" is not represented; only its content was kept"
+                ));
+            }
+        }
+        id
+    }
+
+    /// `\overline` (`over`) or `\underline` of a node, as the LaTeX reader
+    /// builds them.
+    fn overline(&mut self, base: NodeId, over: bool) -> NodeId {
+        let line = self.arena.push_str("\u{203E}");
+        let line = self
+            .arena
+            .push_node(CompactNode::Symbol(SymbolKind::Ordinary, line));
+        self.arena.push_node(if over {
+            CompactNode::Overscript {
+                base,
+                over: line,
+                movable_limits: false,
+            }
+        } else {
+            CompactNode::Underscript {
+                base,
+                under: line,
+                movable_limits: false,
+            }
+        })
+    }
+
     /// The text size a `mathsize` selects: its `SizeScale` index, `None` when
     /// that is the inherited one, and its multiple of the normal size. The value is
     /// a percentage, unitless multiple or `em`/`ex` length of the inherited
@@ -2556,63 +2697,10 @@ impl<'a> MathmlCompactParser<'a> {
 
     #[inline(never)]
     fn parse_menclose(&mut self, start: &quick_xml::events::BytesStart<'_>) -> Result<NodeId> {
-        let notation = get_attr(start, "notation").unwrap_or_default();
         let (children, sized) = self.read_children("menclose", true)?;
-        let mut id = self.flatten_ids(&children);
+        let content = self.flatten_ids(&children);
         let text_mode = sized || has_explicit_text_size(start);
-        let has = |mark: &str| notation.split_ascii_whitespace().any(|n| n == mark);
-        let diagonal = match (has("updiagonalstrike"), has("downdiagonalstrike")) {
-            (true, true) => Some(StrokeKind::Cross),
-            (true, false) => Some(StrokeKind::Forward),
-            (false, true) => Some(StrokeKind::Backward),
-            (false, false) => None,
-        };
-        let strokes = [
-            diagonal,
-            has("horizontalstrike").then_some(StrokeKind::Horizontal),
-            has("verticalstrike").then_some(StrokeKind::Vertical),
-        ];
-        let has_stroke = strokes.iter().any(Option::is_some);
-        for stroke in strokes.into_iter().flatten() {
-            id = self.arena.push_node(CompactNode::Cancel {
-                stroke,
-                content: id,
-            });
-        }
-        let top_right = has("actuarial") || (has("top") && has("right"));
-        let rounded_box = has("roundedbox");
-        let circle = has("circle");
-        if rounded_box || circle {
-            let notation = if circle { "circle" } else { "roundedbox" };
-            self.style_warning(format!(
-                "menclose notation=\"{notation}\" was approximated as a rectangular box"
-            ));
-        }
-        let full_box =
-            has("box") || rounded_box || circle || (top_right && has("bottom") && has("left"));
-        if top_right && !full_box {
-            Ok(self.arena.push_node(CompactNode::Actuarial {
-                content: id,
-                text_mode,
-            }))
-        } else if full_box || !has_stroke {
-            let (background, border) = menclose_colors(start);
-            let bg_color = background
-                .as_deref()
-                .map(|color| self.arena.push_str(color))
-                .unwrap_or_else(|| self.arena.push_str(""));
-            let border_color = border
-                .as_deref()
-                .map(|color| self.arena.push_str(color))
-                .unwrap_or_else(|| self.arena.push_str(""));
-            Ok(self.arena.push_node(CompactNode::Boxed {
-                content: id,
-                bg_color,
-                border_color,
-            }))
-        } else {
-            Ok(id)
-        }
+        Ok(self.menclose(start, content, text_mode))
     }
 
     #[inline(never)]

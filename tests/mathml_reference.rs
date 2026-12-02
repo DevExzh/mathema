@@ -874,3 +874,86 @@ fn what_the_reader_makes_of_functions_bars_rules_and_mod() {
         r#"<mo data-mathema-operator="name" lspace="0.1667em" rspace="0.1667em">Γ</mo><mi>x</mi>"#,
     );
 }
+
+/// `\smash` and the directional phantoms keep their dimensions through
+/// MathML, and a smash read from MathML is drawn.
+#[test]
+fn smashes_and_phantoms_survive_mathml() {
+    for latex in [
+        r"\smash{x}",
+        r"\smash[t]{x}",
+        r"\smash[b]{x}",
+        r"\vphantom{x}",
+        r"\hphantom{x}",
+        r"\phantom{x}",
+    ] {
+        let mathml = convert(latex, LaTeX, MathML).unwrap();
+        assert_eq!(convert(&mathml, MathML, LaTeX).unwrap(), latex, "{mathml}");
+    }
+    let smash = convert(r"\smash{x}", LaTeX, MathML).unwrap();
+    assert!(!smash.contains("mphantom"), "{smash}");
+    #[cfg(feature = "render")]
+    {
+        let svg = from_mathml(&smash).unwrap().to_svg().unwrap();
+        assert!(svg.contains("<use "), "{svg}");
+        assert_eq!(svg, from_latex(r"\smash{x}").unwrap().to_svg().unwrap());
+        let hidden = from_latex(r"\phantom{x}").unwrap().to_mathml().unwrap();
+        let svg = from_mathml(&hidden).unwrap().to_svg().unwrap();
+        assert!(!svg.contains("<use "), "{svg}");
+    }
+}
+
+/// Each `menclose` notation is drawn by the node that draws it in LaTeX, or
+/// kept as its content with a diagnostic naming it; none becomes a box
+/// unless it is one.
+#[test]
+fn menclose_notations_are_drawn_or_reported() {
+    let config = mathema::Config::default().with_strictness(mathema::Strictness::Lenient);
+    for (notation, latex, reported) in [
+        ("top", r"\overline{x}", None),
+        ("bottom", r"\underline{x}", None),
+        ("top bottom", r"\overline{\underline{x}}", None),
+        ("radical", r"\sqrt{x}", None),
+        ("box", r"\boxed{x}", None),
+        ("top bottom left right", r"\boxed{x}", None),
+        ("updiagonalstrike", r"\cancel{x}", None),
+        ("downdiagonalstrike", r"\bcancel{x}", None),
+        ("updiagonalstrike downdiagonalstrike", r"\xcancel{x}", None),
+        ("left", r"\left| x \right.", Some("left")),
+        ("right", r"\left. x \right|", Some("right")),
+        ("left right", r"\left| x \right|", Some("left right")),
+        ("circle", r"\boxed{x}", Some("circle")),
+        ("roundedbox", r"\boxed{x}", Some("roundedbox")),
+        ("longdiv", "x", Some("longdiv")),
+        ("phasorangle", "x", Some("phasorangle")),
+        ("madruwb", "x", Some("madruwb")),
+        ("northeastarrow", "x", Some("northeastarrow")),
+        ("updiagonalarrow", "x", Some("updiagonalarrow")),
+        ("nonsense", "x", Some("nonsense")),
+        ("radical nonsense", r"\sqrt{x}", Some("nonsense")),
+    ] {
+        let xml = format!(r#"<math><menclose notation="{notation}"><mi>x</mi></menclose></math>"#);
+        let parsed = mathema::from_mathml_with(&xml, &config).unwrap();
+        assert_eq!(parsed.to_latex().unwrap(), latex, "{notation}");
+        let records = parsed.diagnostic_records();
+        match reported {
+            Some(name) => assert!(
+                records.iter().any(|record| record.code
+                    == mathema::DiagnosticCode::ReaderInterpretation
+                    && record.message.contains(&format!("notation=\"{name}\""))),
+                "{notation}: {records:?}"
+            ),
+            None => assert!(records.is_empty(), "{notation}: {records:?}"),
+        }
+    }
+    // MathML 3's default notation is `longdiv`.
+    let parsed =
+        mathema::from_mathml_with("<math><menclose><mi>x</mi></menclose></math>", &config).unwrap();
+    assert_eq!(parsed.to_latex().unwrap(), "x");
+    assert!(
+        parsed
+            .diagnostics()
+            .iter()
+            .any(|d| d.message.contains("longdiv"))
+    );
+}
