@@ -974,8 +974,14 @@ pub(crate) fn operator_glyph_kind(ch: char) -> Option<SymbolKind> {
         // A relation wherever it is an operator (TeX's `:`, not `\colon`).
         return (ch == ':').then_some(SymbolKind::Relation);
     }
-    mapped_symbol_kind(ch)
-        .filter(|kind| !matches!(kind, SymbolKind::Ordinary | SymbolKind::Alphabetic))
+    match mapped_symbol_kind(ch) {
+        Some(kind) => {
+            Some(kind).filter(|kind| !matches!(kind, SymbolKind::Ordinary | SymbolKind::Alphabetic))
+        },
+        // A sign only a package names (mathtools' `\coloneqq`, ≔) has its
+        // class there.
+        None => crate::latex::packages::package_symbol_kind(ch.encode_utf8(&mut [0; 4])),
+    }
 }
 
 /// The class TeX and KaTeX give an ASCII character of a formula: the one table

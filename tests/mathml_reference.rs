@@ -968,6 +968,19 @@ fn mpadded_rules_in_points_and_ems_keep_their_advance_at_every_size() {
                 "{size} {padded}: {got} vs {bare}"
             );
         }
+        // A width is never negative: an unsigned one below zero is zero,
+        // whatever the lspace, and reported.
+        for padded in [
+            r#"width="negativethinmathspace""#,
+            r#"width="negativeveryverythickmathspace" lspace="0.5em""#,
+        ] {
+            let (got, reported) = width(size, Some(padded));
+            assert!(reported, "{size} {padded}");
+            assert!(
+                (got - bare).abs() < 1e-9,
+                "{size} {padded}: {got} vs {bare}"
+            );
+        }
         // Grown in points, whatever the size.
         let (got, reported) = width(size, Some(r#"width="+2pt" lspace="1em""#));
         assert!(!reported, "{size}");
@@ -1328,6 +1341,41 @@ fn authored_operator_properties_are_kept() {
             r#"<msup><mo stretchy="true">(</mo><mn>2</mn></msup><mfrac><mi>b</mi><mi>c</mi></mfrac>"#,
             "(",
         ),
+        // Whatever the operator: a bar or a slash otherwise written as an
+        // `<mi>`, an arrow the writer marks fixed, an integral, an n-ary sum
+        // with scripts, also as the base of `mmultiscripts`.
+        (
+            r#"<mi>a</mi><mo stretchy="true">|</mo><mfrac><mi>b</mi><mi>c</mi></mfrac>"#,
+            "|",
+        ),
+        (
+            r#"<msup><mo stretchy="true">‖</mo><mn>2</mn></msup><mfrac><mi>b</mi><mi>c</mi></mfrac>"#,
+            "‖",
+        ),
+        (
+            r#"<mi>a</mi><mo stretchy="true">↑</mo><mfrac><mi>b</mi><mi>c</mi></mfrac>"#,
+            "↑",
+        ),
+        (
+            r#"<mi>a</mi><mo stretchy="true">∕</mo><mfrac><mi>b</mi><mi>c</mi></mfrac>"#,
+            "∕",
+        ),
+        (
+            r#"<mi>a</mi><mo stretchy="true">→</mo><mfrac><mi>b</mi><mi>c</mi></mfrac>"#,
+            "→",
+        ),
+        (
+            r#"<mi>a</mi><mo stretchy="true">∫</mo><mfrac><mi>b</mi><mi>c</mi></mfrac>"#,
+            "∫",
+        ),
+        (
+            r#"<msub><mo stretchy="true">∑</mo><mn>2</mn></msub><mfrac><mi>b</mi><mi>c</mi></mfrac>"#,
+            "∑",
+        ),
+        (
+            r#"<mmultiscripts><mo stretchy="true">∏</mo><mn>1</mn><none/></mmultiscripts><mi>x</mi>"#,
+            "∏",
+        ),
     ] {
         let parsed = read(&format!("<math>{xml}</math>"));
         assert!(
@@ -1338,10 +1386,13 @@ fn authored_operator_properties_are_kept() {
             parsed.diagnostics()
         );
         let mathml = parsed.to_mathml().unwrap();
+        let sign = mathml.find(&format!(">{glyph}</mo>")).expect(&mathml);
+        let tag = &mathml[mathml[..sign].rfind('<').unwrap()..sign];
         assert!(
-            mathml.contains(&format!(r#"<mo stretchy="true">{glyph}</mo>"#)),
+            tag.starts_with("<mo ") && tag.contains(r#"stretchy="true""#),
             "{mathml}"
         );
+        assert!(!mathml.contains(&format!(">{glyph}</mi>")), "{mathml}");
         let again = read(&mathml);
         assert_eq!(again.to_mathml().unwrap(), mathml);
         assert_eq!(again.expr(), parsed.expr(), "{xml}");
@@ -1530,4 +1581,26 @@ fn the_first_of_a_repeated_attribute_counts() {
             .replace("left", "right");
         assert_ne!(lenient(single), lenient(&second), "{single}");
     }
+}
+
+#[test]
+fn a_separator_bar_in_a_fence_reads_back_as_content() {
+    let mut mathml = read(
+        r#"<menclose notation="right"><mo separator="true">|</mo></menclose>"#,
+        MathML,
+    );
+    for _ in 0..3 {
+        let again = read(&inner(&mathml), MathML);
+        assert_eq!(again, mathml);
+        mathml = again;
+    }
+}
+
+#[test]
+fn a_sign_only_a_package_names_keeps_its_class() {
+    // mathtools' `\coloneqq`, a relation, as MathJax has it.
+    let source = "<mi>a</mi><mo>\u{2254}</mo><mi>b</mi>";
+    let mathml = read(source, MathML);
+    assert!(mathml.contains("<mo>\u{2254}</mo>"), "{mathml}");
+    assert_eq!(read(source, LaTeX), r"a\coloneqq b");
 }

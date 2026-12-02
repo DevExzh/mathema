@@ -242,7 +242,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a signed one (even `+0em`) changes it. A smashed or raised rule, ours or
   KaTeX's and MathJax's, reads back as the rule; `width` and `lspace` padding
   becomes space, kerns in points and in ems kept apart so the box is the same
-  at every size, a rule's width shrinking in ems at most to zero; any other
+  at every size, a rule's width shrinking in ems at most to zero and an
+  unsigned negative width read as zero, with a diagnostic; any other
   attribute that cannot be kept (a decrement of unknown width or in points,
   a width set in points, `mathcolor`, `mathbackground`, `style`) is named in
   a diagnostic.
@@ -252,10 +253,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   notation. Past the reader's 100 interpretations, a summary counts the ones
   not listed, by kind.
 - Authored MathML operator properties are kept: `stretchy="true"` brackets
-  are paired as growing fences; an unpaired one, one that is a script's base
-  and an operator the dictionary does not stretch (`/`) keep the stretch as
-  the new `NodeAttrs::stretchy`, which MathML writes back, and a reader
-  diagnostic says the other formats give it its natural size. A
+  are paired as growing fences; any other operator its author made stretchy
+  (an unpaired bracket, a bar, a slash, an arrow, a large operator, also with
+  scripts) keeps the stretch as the new `NodeAttrs::stretchy`, which MathML
+  writes back as `<mo stretchy="true">`, and a reader diagnostic says the
+  other formats give it its natural size. A separator `|` in a fence of bars
+  stays content, and a sign only a package names (mathtools' `≔`) has that
+  package's class. A
   zero-spaced `:` stays ordinary, one with other authored spaces keeps them
   as spaces, and `<mi>∣</mi>` and `<mi>∥</mi>` keep their code points,
   upright too.

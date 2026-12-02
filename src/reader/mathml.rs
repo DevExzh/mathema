@@ -77,8 +77,11 @@ impl MathmlReader {
             },
         };
         let parsed = parser.parse_root();
-        if parsed.is_ok() {
+        if let Ok(ids) = &parsed {
             parser.stretch_unpaired_brackets();
+            if !parser.stretched.is_empty() {
+                parser.report_stretches(ids);
+            }
         }
         parser.report_suppressed_warnings();
         match parsed {
@@ -193,6 +196,8 @@ struct MathmlCompactParser<'a> {
     prefix_rows: NodeHashSet,
     /// Standard MathML `stretchy` state for operator tokens used as accent scripts.
     wide_accents: NodeHashSet,
+    /// Operators given an author's stretch, reported once the formula is read.
+    stretched: Vec<NodeId>,
     /// Opening and closing `<mo>` an author made stretchy outside a marked
     /// fence: a pair in one row becomes a fence that grows with its content.
     stretchy_brackets: NodeHashSet,
@@ -307,6 +312,7 @@ impl<'a> MathmlCompactParser<'a> {
             movable_limit_operators: HashMap::new(),
             prefix_rows: NodeHashSet::default(),
             wide_accents: NodeHashSet::default(),
+            stretched: Vec::new(),
             stretchy_brackets: NodeHashSet::default(),
             diagnostics: Vec::new(),
             diagnostic_metadata: Vec::new(),
@@ -779,19 +785,67 @@ impl<'a> MathmlCompactParser<'a> {
 
     /// An operator an author made stretchy that no fence draws: it keeps
     /// the stretch as an attribute, which MathML writes back; elsewhere it
-    /// has its natural size, which is reported.
+    /// has its natural size, which is reported once the formula is read, if
+    /// it is still a part of it (a wide accent is not: its node draws it).
     #[cold]
     fn stretch(&mut self, id: NodeId) {
-        let CompactNode::Symbol(_, sid) = *self.arena.node(id) else {
-            return;
+        if matches!(
+            *self.arena.node(id),
+            CompactNode::Symbol(..) | CompactNode::Identifier(_)
+        ) {
+            self.arena.add_attrs(id, &NodeAttrs::stretched());
+            self.stretched.push(id);
+        }
+    }
+
+    /// Report the stretched operators that the formula holds.
+    #[cold]
+    #[inline(never)]
+    fn report_stretches(&mut self, roots: &[NodeId]) {
+        use crate::ast::visit::{CompactVisitor, walk_compact_node};
+        struct Reach {
+            stretched: NodeHashSet,
+            found: Vec<NodeId>,
+            depth: usize,
+        }
+        impl CompactVisitor for Reach {
+            fn visit_node(&mut self, arena: &AstArena, id: NodeId) {
+                if self.stretched.remove(&id) {
+                    self.found.push(id);
+                }
+                // Past the depth any writer takes, a node is not written.
+                if self.depth < crate::ast::MAX_AST_DEPTH {
+                    self.depth += 1;
+                    walk_compact_node(self, arena, id);
+                    self.depth -= 1;
+                }
+            }
+        }
+        let mut reach = Reach {
+            stretched: std::mem::take(&mut self.stretched).into_iter().collect(),
+            found: Vec::new(),
+            depth: 0,
         };
-        let glyph = self.arena.str_val(sid);
-        let mut message = String::with_capacity(96);
-        message.push_str("mo stretchy=\"true\" on \"");
-        message.push_str(glyph);
-        message.push_str("\" is kept only in MathML; elsewhere it keeps its natural size");
-        self.arena.add_attrs(id, &NodeAttrs::stretched());
-        self.style_warning(message);
+        for &root in roots {
+            reach.visit_node(&self.arena, root);
+        }
+        let mut found = reach.found;
+        found.sort_unstable_by_key(|id| id.index());
+        for id in found {
+            let mut buf = [0; 4];
+            let glyph = match *self.arena.node(id) {
+                CompactNode::Symbol(_, sid) | CompactNode::Identifier(sid) => {
+                    self.arena.str_val(sid)
+                },
+                CompactNode::Nary { op, .. } => op.encode_utf8(&mut buf),
+                _ => continue,
+            };
+            let mut message = String::with_capacity(96);
+            message.push_str("mo stretchy=\"true\" on \"");
+            message.push_str(glyph);
+            message.push_str("\" is kept only in MathML; elsewhere it keeps its natural size");
+            self.style_warning(message);
+        }
     }
 
     /// Brackets made stretchy that were not in a list, as the base of a
@@ -1331,6 +1385,7 @@ impl<'a> MathmlCompactParser<'a> {
         let Some((left, right)) = sides else {
             return id;
         };
+        self.report_negative_width(start);
         let mut row: SmallVec<[NodeId; 4]> = SmallVec::new();
         if let Some(left) = left {
             row.push(self.padding_space(left));
@@ -1448,12 +1503,15 @@ impl<'a> MathmlCompactParser<'a> {
             Some(value) => {
                 let own = own()?;
                 match kern(value)? {
+                    // A width is never negative (MathJax takes the larger of
+                    // it and zero): a negative one is zero, reported.
+                    MathLength::FontRelative(set) | MathLength::Absolute(set)
+                        if set.as_f64() <= 0.0 =>
+                    {
+                        Some(MathLength::FontRelative(own.negated()?))
+                    },
                     MathLength::FontRelative(set) => {
                         Some(MathLength::FontRelative(set.plus(own.negated()?)?))
-                    },
-                    // A zero in any unit is zero.
-                    MathLength::Absolute(set) if set.as_f64() == 0.0 => {
-                        Some(MathLength::FontRelative(own.negated()?))
                     },
                     _ => return None,
                 }
@@ -1480,6 +1538,25 @@ impl<'a> MathmlCompactParser<'a> {
         Some((left, right))
     }
 
+    /// Report an unsigned `width` below zero, which is read as zero.
+    #[inline(never)]
+    fn report_negative_width(&mut self, start: &quick_xml::events::BytesStart<'_>) {
+        let Some(width) = get_attr(start, "width") else {
+            return;
+        };
+        let negative = !is_signed(&width)
+            && matches!(
+                self.length(width.trim()),
+                Some(MathLength::FontRelative(set) | MathLength::Absolute(set)) if set.as_f64() < 0.0
+            );
+        if negative {
+            self.style_warning(format!(
+                "mpadded width {:?} is negative; the width is zero",
+                width.trim()
+            ));
+        }
+    }
+
     fn padding_space(&mut self, length: MathLength) -> NodeId {
         match length {
             MathLength::Absolute(r) => self.arena.push_space(r, SpaceBasis::Physical),
@@ -1495,6 +1572,9 @@ impl<'a> MathmlCompactParser<'a> {
     /// root, `actuarial` (or `top` with `right`) as itself and `box` (or the
     /// four sides) as a box. A notation without such a node keeps only the
     /// content, with a diagnostic that names it: none is taken for a box.
+    /// Out of line: its notations and reports would otherwise widen the frame
+    /// of `parse_menclose`, which every nested enclosure keeps on the stack.
+    #[inline(never)]
     fn menclose(
         &mut self,
         start: &quick_xml::events::BytesStart<'_>,
@@ -2403,9 +2483,14 @@ impl<'a> MathmlCompactParser<'a> {
         self.sized_operator |= attrs.has_size;
         if attrs.separator {
             let sid = self.arena.push_str(name);
-            return self
+            let id = self
                 .arena
                 .push_node(CompactNode::Symbol(SymbolKind::Punctuation, sid));
+            // A separator is content, even a `|` in a fence of bars.
+            if mark_fences {
+                self.fence_marks.push((id, FenceRole::LiteralContent));
+            }
+            return id;
         }
         // MathJax writes `\big(` as an `<mo>` fixed at one of the TeX sizes.
         if let Some(factor) = attrs.big_delim_factor()
@@ -2506,24 +2591,13 @@ impl<'a> MathmlCompactParser<'a> {
         };
         if attrs.stretchy && !named {
             self.wide_accents.insert(id);
-            // A bracket pairs into a fence; another operator that does not
-            // stretch by itself is reported in its row.
-            let unstretched = || {
-                let mut chars = name.chars();
-                matches!((chars.next(), chars.next()), (Some(ch), None)
-                    if !crate::unicode::operators::is_stretchy(ch))
-            };
+            // A bracket pairs into a fence; any other operator keeps its
+            // author's stretch, which MathML writes back, whether or not the
+            // operator dictionary makes it stretch by itself.
             if attrs.fenced {
             } else if matches!(kind, SymbolKind::Open | SymbolKind::Close) {
                 self.stretchy_brackets.insert(id);
-            } else if matches!(
-                kind,
-                SymbolKind::BinaryOp
-                    | SymbolKind::Relation
-                    | SymbolKind::Ordinary
-                    | SymbolKind::Punctuation
-            ) && unstretched()
-            {
+            } else {
                 self.stretch(id);
             }
         }
@@ -4076,10 +4150,20 @@ impl<'a> MathmlCompactParser<'a> {
                 } else {
                     LimitStyle::Default
                 };
-                let sign = self.arena.attrs(base).and_then(|attrs| attrs.size);
+                let sign = self
+                    .arena
+                    .attrs(base)
+                    .map(|attrs| (attrs.size, attrs.stretchy));
                 let id = self.make_nary(op, sub, sup, limits);
-                if let Some(size) = sign {
-                    self.arena.add_attrs(id, &NodeAttrs::with_glyph_size(size));
+                if let Some((size, stretchy)) = sign {
+                    if let Some(size) = size {
+                        self.arena.add_attrs(id, &NodeAttrs::with_glyph_size(size));
+                    }
+                    // The n-ary's sign keeps its author's stretch.
+                    if stretchy {
+                        self.arena.add_attrs(id, &NodeAttrs::stretched());
+                        self.stretched.push(id);
+                    }
                 }
                 Some(id)
             },
@@ -4127,6 +4211,18 @@ impl<'a> MathmlCompactParser<'a> {
         pre: &[NodeId],
     ) -> NodeId {
         let base = self.function_argument(base);
+        let no_pre = !has_pre || pre.iter().all(|&id| self.is_empty_row_id(id));
+        // One pair of scripts and no prescripts is an `msubsup`: a large
+        // operator takes them as its limits, as there.
+        if no_pre && (1..=2).contains(&post.len()) {
+            let sub = self.optional_script_id(post.first());
+            let sup = self.optional_script_id(post.get(1));
+            if (sub != NodeId::NONE || sup != NodeId::NONE)
+                && let Some(node) = self.scripted_operator(base, sub, sup, false)
+            {
+                return node;
+            }
+        }
         let base = self.apply_script_pair(base, post);
         if has_pre {
             let pre_sub = self.optional_script_id(pre.first());

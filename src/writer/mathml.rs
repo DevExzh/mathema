@@ -649,18 +649,32 @@ fn write_attributed_fast(
     }
 }
 
-/// Make the first `<mo>` written from byte `start` stretch, as its author
-/// had it.
+/// Make the first token written from byte `start` an `<mo>` that stretches,
+/// as its author had it: a sign written as an `<mi>` (a bar, an ordinary
+/// slash) becomes an `<mo>` again, which reads back as the same sign.
 #[cold]
 #[inline(never)]
 fn stretch_sign(buf: &mut XmlBuffer, start: usize) {
     let written = &buf.bytes()[start..];
     let Some(tag) = written
         .windows(4)
-        .position(|window| matches!(window, [b'<', b'm', b'o', b' ' | b'>']))
+        .position(|window| matches!(window, [b'<', b'm', b'i' | b'o', b' ' | b'>']))
     else {
         return;
     };
+    if written[tag + 2] == b'i' {
+        let Some(close) = written[tag..]
+            .windows(5)
+            .position(|window| window == b"</mi>")
+        else {
+            return;
+        };
+        let close = start + tag + close;
+        let _ = buf.replace(close..close + 5, "</mo>");
+        let open = start + tag;
+        let _ = buf.replace(open..open + 3, "<mo stretchy=\"true\"");
+        return;
+    }
     let end = written[tag..]
         .iter()
         .position(|&byte| byte == b'>')

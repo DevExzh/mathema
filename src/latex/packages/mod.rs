@@ -215,6 +215,21 @@ pub fn package_command_for_symbol(text: &str, class: SymbolClass) -> Option<&'st
     package_symbol_reverse_map().get(&(text, class)).copied()
 }
 
+/// The operator class a package gives a sign no core table lists.
+pub(crate) fn package_symbol_kind(text: &str) -> Option<SymbolClass> {
+    let map = package_symbol_reverse_map();
+    [
+        SymbolClass::Relation,
+        SymbolClass::BinaryOp,
+        SymbolClass::Punctuation,
+        SymbolClass::Open,
+        SymbolClass::Close,
+        SymbolClass::LargeOp,
+    ]
+    .into_iter()
+    .find(|&class| map.contains_key(&(text, class)))
+}
+
 /// Parser fallback: look up a package-contributed symbol by command name.
 ///
 /// Returns `(unicode_str, class)`. Consulted only after the core PHF tables
