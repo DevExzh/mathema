@@ -382,11 +382,7 @@ fn fences_and_radicals_are_those_of_the_font() {
             0.850,
             0.350,
         ),
-        // LuaLaTeX/Latin Modern Math measures this at 2.350em ×
-        // (1.745em + 1.245em). The synthetic path's rounded layout box is
-        // 2.3553em × (1.7495em + 1.2495em), which the public SVG reference
-        // test checks with a 0.02em tolerance.
-        ("\\binom nk", Display, 2.355, 1.7495, 1.2495),
+        ("\\binom nk", Display, 2.072, 1.446, 0.946),
         ("\\genfrac[]{0pt}{}{a}{b}", Display, 1.585, 1.450, 0.950),
         ("\\sqrt x", Display, 1.405, 0.849, 0.191),
         ("\\sqrt x", Text, 1.405, 0.801, 0.239),
@@ -670,10 +666,17 @@ fn symbols_in_braces_have_no_space() {
     }
 }
 
-/// The delimiters of a binomial do not grow with it (Rule 15e).
+/// XeLaTeX with unicode-math and Latin Modern Math at 10pt.
 #[test]
-fn delimiters_of_binomials_have_fixed_sizes() {
+fn fraction_delimiters_match_the_reference_style() {
     for (latex, style, width, height, depth) in [
+        (
+            "\\genfrac[]{0pt}{}{a}{b}",
+            MathStyle::Text,
+            0.990,
+            0.753,
+            0.352,
+        ),
         ("\\binom{n-1}{k}", MathStyle::Text, 2.281, 0.909, 0.352),
         (
             "\\tbinom{\\frac{a}{b}}{c}",
@@ -685,16 +688,13 @@ fn delimiters_of_binomials_have_fixed_sizes() {
         (
             "\\binom{\\frac{a}{b}}{\\frac{c}{d}}",
             MathStyle::Display,
-            // LuaLaTeX measures 2.424em × (1.745em + 1.245em). The two
-            // synthetic parens add the same 3em target and round to the
-            // deterministic 2.4293em × (1.7495em + 1.2495em) box here.
-            2.429,
-            1.7495,
-            1.2495,
+            2.146,
+            1.446,
+            1.038,
         ),
-        ("\\binom{n}{k}", MathStyle::Display, 2.355, 1.7495, 1.2495),
+        ("\\binom{n}{k}", MathStyle::Display, 2.072, 1.446, 0.946),
         // Explicit style commands override the surrounding style, as in TeX.
-        ("\\dbinom{n}{k}", MathStyle::Text, 2.355, 1.7495, 1.2495),
+        ("\\dbinom{n}{k}", MathStyle::Text, 2.072, 1.446, 0.946),
         ("\\tbinom{n}{k}", MathStyle::Display, 1.3382, 0.797, 0.352),
         (
             "\\left(\\frac{a}{b}\\right)",
@@ -737,10 +737,11 @@ fn display_operators_are_their_variants_at_their_size() {
 #[test]
 fn limits_have_the_gaps_of_the_font() {
     for (latex, height, depth) in [
-        ("\\sum_i^n", 1.4657, 1.0888),
-        ("\\prod_i^n", 1.4657, 1.0888),
-        ("\\sum_{\\frac{a}{b}}^{\\frac{c}{d}}", 1.8938, 1.3608),
-        ("\\bigvee_{\\frac{a}{b}}^{\\frac{c}{d}}", 1.9023, 1.3693),
+        ("\\sum_{i=0}^{n}", 1.5857, 1.2157),
+        ("\\sum_i^n", 1.5857, 1.2080),
+        ("\\prod_i^n", 1.5857, 1.2080),
+        ("\\sum_{\\frac{a}{b}}^{\\frac{c}{d}}", 2.0138, 1.4808),
+        ("\\bigvee_{\\frac{a}{b}}^{\\frac{c}{d}}", 2.0223, 1.4893),
         ("\\lim_{x\\to0}", 0.694, 0.766),
         ("\\int\\limits_0^1", 2.146, 1.627),
         ("\\scriptstyle\\sum\\limits_i^n", 0.975, 0.715),

@@ -1,9 +1,5 @@
 use super::*;
 
-/// Display `\binom`/round `\genfrac` delimiters use TeX's size-3 glyphs.
-/// Other fenced zero-rule fractions keep the ordinary display delimiter
-/// minimum from [`TexParams`], as square-bracket `\genfrac` does.
-const DISPLAY_ROUND_GENFRAC_HEIGHT: f64 = 3.0;
 use crate::render::delimiter_paths;
 
 /// Returns true if `ch` is an extensible arrow character used by \xrightarrow etc.
@@ -592,6 +588,28 @@ fn fence_atom_gap(
     })
 }
 
+/// Rule 19 measures the greater distance from the math axis. For a round
+/// display genfrac, Rule 15e also sets a minimum delimiter size.
+fn fence_target(
+    params: &TexParams,
+    size: f64,
+    display: bool,
+    genfrac: bool,
+    round: bool,
+    height: f64,
+    depth: f64,
+) -> f64 {
+    let distance = (height - params.axis_height * size).max(depth + params.axis_height * size);
+    let required = (distance / 500.0 * 901.0).max(2.0 * distance - 0.5 * size);
+    let target = match (genfrac, display, round) {
+        (false, _, _) => required,
+        (true, true, true) => required.max(params.delim1 * size),
+        (true, true, false) => params.delim1 * size,
+        (true, false, _) => params.delim2 * size,
+    };
+    quantize_delim_height(target)
+}
+
 pub(super) fn layout_fenced(
     open: &str,
     close: &str,
@@ -662,29 +680,15 @@ pub(super) fn layout_fenced(
     let is_genfrac = element_count == 1 && sole_nobar_frac;
 
     let axis = ctx.params.axis_height * ctx.size();
-    let target_h = if is_genfrac {
-        // TeX Rule 15e: fixed minimum delimiter height for fractions. The
-        // round delimiters selected by `\binom`/round `\genfrac` use the
-        // display size-3 glyph in display style. Other delimiter characters
-        // retain their ordinary display minimum.
-        if ctx.branch_style().is_display()
-            && fence_char(open) == Some('(')
-            && fence_char(close) == Some(')')
-        {
-            DISPLAY_ROUND_GENFRAC_HEIGHT * ctx.size()
-        } else if ctx.branch_style().is_display() {
-            ctx.params.delim1 * ctx.size()
-        } else {
-            ctx.params.delim2 * ctx.size()
-        }
-    } else {
-        // TeX Rule 19: delimiterFactor/delimiterShortfall for \left...\right
-        let max_dist_from_axis = (max_h - axis).max(max_d + axis);
-        let delim_factor = 901.0_f64;
-        let delim_shortfall = 0.5 * ctx.size();
-        (max_dist_from_axis / 500.0 * delim_factor).max(2.0 * max_dist_from_axis - delim_shortfall)
-    };
-    let target_h = quantize_delim_height(target_h);
+    let target_h = fence_target(
+        &ctx.params,
+        ctx.size(),
+        ctx.branch_style().is_display(),
+        is_genfrac,
+        fence_char(open) == Some('(') && fence_char(close) == Some(')'),
+        max_h,
+        max_d,
+    );
     let fence = FenceSize {
         target: target_h,
         size: ctx.size(),
@@ -836,24 +840,15 @@ pub(super) fn layout_fenced_arena(
     let is_genfrac = element_count == 1 && sole_nobar_frac;
 
     let axis = ctx.params.axis_height * ctx.size();
-    let target_h = if is_genfrac {
-        if ctx.branch_style().is_display()
-            && fence_char(ast.str_val(open)) == Some('(')
-            && fence_char(ast.str_val(close)) == Some(')')
-        {
-            DISPLAY_ROUND_GENFRAC_HEIGHT * ctx.size()
-        } else if ctx.branch_style().is_display() {
-            ctx.params.delim1 * ctx.size()
-        } else {
-            ctx.params.delim2 * ctx.size()
-        }
-    } else {
-        let max_dist_from_axis = (max_h - axis).max(max_d + axis);
-        let delim_factor = 901.0_f64;
-        let delim_shortfall = 0.5 * ctx.size();
-        (max_dist_from_axis / 500.0 * delim_factor).max(2.0 * max_dist_from_axis - delim_shortfall)
-    };
-    let target_h = quantize_delim_height(target_h);
+    let target_h = fence_target(
+        &ctx.params,
+        ctx.size(),
+        ctx.branch_style().is_display(),
+        is_genfrac,
+        fence_char(ast.str_val(open)) == Some('(') && fence_char(ast.str_val(close)) == Some(')'),
+        max_h,
+        max_d,
+    );
     let fence = FenceSize {
         target: target_h,
         size: ctx.size(),

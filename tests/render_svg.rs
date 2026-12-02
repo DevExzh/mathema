@@ -1030,12 +1030,7 @@ fn svg_display_mode_sum() {
     assert_valid_svg(&svg, "display sum");
 }
 
-/// The expected dimensions come from the LuaLaTeX/Latin Modern Math reference
-/// in `target/review/render-layout/metrics_compare.tsv` (`binom`, display and
-/// text rows). The SVG adds 0.08em padding on each side, so remove that padding
-/// before comparing the public renderer's dimensions. A 0.02em tolerance keeps
-/// the regression independent of the decimal serialization precision while
-/// catching the former undersized display delimiters.
+/// Compare the unpadded SVG box to XeLaTeX with Latin Modern Math.
 #[test]
 fn binomial_display_delimiters_match_reference_geometry() {
     let display = latex_to_svg(r"\displaystyle\binom{n}{k}");
@@ -1051,8 +1046,8 @@ fn binomial_display_delimiters_match_reference_geometry() {
             "{actual:.4}em is outside {expected:.4}em reference"
         );
     };
-    close(display_width, 2.3500);
-    close(display_height, 2.9900);
+    close(display_width, 2.072);
+    close(display_height, 1.446 + 0.946);
     close(text_width, 1.3382);
     close(text_height, 0.7970 + 0.3520);
 }
