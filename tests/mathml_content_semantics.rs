@@ -1031,33 +1031,80 @@ fn applied_composition_has_visible_fences() {
     );
 }
 
-#[test]
-fn strict_bind_and_lambda_have_the_same_depth_limit() {
-    // Use the same stack size as the CLI while exercising the configured parser limit.
+fn parse_on_limited_stack(source: String) -> mathema::error::Result<mathema::ConvertResult> {
+    #[cfg(debug_assertions)]
+    const STACK_BYTES: usize = 2 * 1024 * 1024;
+    #[cfg(not(debug_assertions))]
+    const STACK_BYTES: usize = 256 * 1024;
+
     std::thread::Builder::new()
-        .stack_size(8 << 20)
-        .spawn(|| {
-            for count in [64, 127, 128] {
-                for (tag, head) in [
-                    ("lambda", ""),
-                    ("bind", r#"<csymbol cd="fns1">lambda</csymbol>"#),
-                ] {
-                    let open = format!("<{tag}>{head}<bvar><ci>x</ci></bvar>").repeat(count);
-                    let close = format!("</{tag}>").repeat(count);
-                    let source = format!("<math>{open}<ci>x</ci>{close}</math>");
-                    let parsed = from_mathml_with(&source, &Config::default());
-                    if count == 128 {
-                        assert!(parsed.unwrap_err().to_string().contains("depth"));
-                    } else {
-                        let latex = parsed.unwrap().to_latex().unwrap();
-                        assert_eq!(latex.matches(r"\lambda").count(), count, "{tag}");
-                    }
-                }
-            }
-        })
+        .stack_size(STACK_BYTES)
+        .spawn(move || from_mathml_with(&source, &Config::default()))
         .unwrap()
         .join()
-        .unwrap();
+        .unwrap()
+}
+
+#[test]
+fn presentation_and_content_parse_at_the_depth_limit() {
+    // A fragment can use all 128 levels for containers. Declare a namespace at
+    // the leaf to exercise XML scope tracking throughout the descent.
+    for (open, leaf, close, marker) in [
+        (
+            r#"<mstyle mathsize="12pt"><mi>y</mi>"#,
+            r#"<mi xmlns="http://www.w3.org/1998/Math/MathML">x</mi>"#,
+            "</mstyle>",
+            ">y</mi>",
+        ),
+        (
+            "<apply><conjugate/>",
+            r#"<ci xmlns="http://www.w3.org/1998/Math/MathML">x</ci>"#,
+            "</apply>",
+            "<mover",
+        ),
+    ] {
+        for count in [128, 129] {
+            let source = format!("{}{leaf}{}", open.repeat(count), close.repeat(count));
+            let parsed = parse_on_limited_stack(source);
+            if count == 128 {
+                let xml = parsed.unwrap().to_mathml().unwrap();
+                assert_eq!(xml.matches(marker).count(), count, "{open}");
+            } else {
+                assert!(
+                    parsed
+                        .unwrap_err()
+                        .to_string()
+                        .contains("maximum nesting depth (128)")
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn strict_bind_and_lambda_have_the_same_depth_limit() {
+    // The math root consumes the first level, leaving 127 for bindings.
+    for count in [64, 127, 128] {
+        for (tag, head) in [
+            ("lambda", ""),
+            ("bind", r#"<csymbol cd="fns1">lambda</csymbol>"#),
+        ] {
+            let open = format!("<{tag}>{head}<bvar><ci>x</ci></bvar>").repeat(count);
+            let close = format!("</{tag}>").repeat(count);
+            let parsed = parse_on_limited_stack(format!("<math>{open}<ci>x</ci>{close}</math>"));
+            if count == 128 {
+                assert!(
+                    parsed
+                        .unwrap_err()
+                        .to_string()
+                        .contains("maximum nesting depth (128)")
+                );
+            } else {
+                let latex = parsed.unwrap().to_latex().unwrap();
+                assert_eq!(latex.matches(r"\lambda").count(), count, "{tag}");
+            }
+        }
+    }
 }
 
 #[test]
