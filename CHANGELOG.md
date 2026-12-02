@@ -551,7 +551,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `scripts/verify_package.sh` builds every target of the extracted archive.
 - The npm packages built from the WASM bindings ship `NOTICE-FONTS.txt`, the
   Latin Modern and LPPL licences, the upstream manifests and `LICENSE-UNICODE`
-  (`wasm/package-notices.mjs`; CI checks `npm pack --dry-run`).
+  (`wasm/package-notices.mjs`; CI checks `npm pack --dry-run`), and the static
+  web site serves them under `notices/`.
 
 - MathML and SVG: a character XML 1.0 cannot carry (a C0 control other than tab, line
   feed and carriage return, or U+FFFE/U+FFFF; from `\char'23` for one) is written as
