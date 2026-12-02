@@ -285,12 +285,10 @@ fn unicode_math_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
         },
         // A sized delimiter of one side (`\\bigl(` alone) or between (`\\bigm|`).
         CompactNode::MathAtom { atom_type, content }
-            if fixed_delimiter_c(arena, *content).is_some() =>
+            if matches!(arena.node(*content), CompactNode::Scaled { .. }) =>
         {
-            Some(match atom_type {
-                MathAtomType::Open | MathAtomType::Close => "UnicodeMath writes a sized opening or closing delimiter without its other side as one alone (├1(┤ ); it is read back as an ordinary delimiter (\\big( for \\bigl()".into(),
-                _ => "UnicodeMath has no sized delimiter between operands (\\bigm|); it was written as one alone (├1|┤ ) and is read back as an ordinary delimiter, without the relation's spacing".into(),
-            })
+            let delimiter = fixed_delimiter_c(arena, *content)?;
+            Some(lone_delimiter_loss(*atom_type, delimiter))
         },
         CompactNode::MathAtom { .. } => {
             Some("UnicodeMath does not preserve the math atom spacing class".into())
@@ -947,16 +945,65 @@ fn cell_style_lost(arena: &AstArena, cells: crate::ast::compact::NodeSpan) -> bo
 /// section 3.2): `\/`, `\_`, `\#`, ….
 fn is_literal_symbol(text: &str) -> bool {
     use crate::reader::unicode_math::{is_literal_delimiter, is_literal_operator};
+    // The ASCII literals: / _ ^ " # $ % & @ \\ ~ ' ` ( ) [ ] { }.
+    const ASCII: u128 = {
+        let mut mask = 0_u128;
+        let bytes = b"/_^\"#$%&@\\~'`()[]{}";
+        let mut index = 0;
+        while index < bytes.len() {
+            mask |= 1 << bytes[index];
+            index += 1;
+        }
+        mask
+    };
     match *text.as_bytes() {
-        [byte] => {
-            let c = char::from(byte);
-            is_literal_operator(c) || is_literal_delimiter(c)
-        },
+        [byte] => byte < 128 && ASCII >> byte & 1 == 1,
         // The other literals are three-byte characters (`⁄`, `⏞`, `│`, `〖`).
         [0xE2 | 0xE3, _, _] => {
             single_char(text).is_some_and(|c| is_literal_operator(c) || is_literal_delimiter(c))
         },
         _ => false,
+    }
+}
+
+/// The loss of a sized delimiter that is not one of a pair: `\\bigl(` alone or
+/// `\\Bigm]`, named as written in TeX and in UnicodeMath.
+fn lone_delimiter_loss(atom: MathAtomType, delimiter: FixedDelimiter<'_>) -> String {
+    let size = match delimiter.digit {
+        '1' => "big",
+        '2' => "Big",
+        '3' => "bigg",
+        _ => "Bigg",
+    };
+    let glyph = match delimiter.glyph {
+        "" => ".",
+        "{" => "\\{",
+        "}" => "\\}",
+        "\u{2016}" => "\\|",
+        glyph => glyph,
+    };
+    let mut written = String::new();
+    FixedDelimiter {
+        opens: None,
+        ..delimiter
+    }
+    .write(&mut written, true);
+    let written = written.trim_end();
+    match atom {
+        MathAtomType::Open | MathAtomType::Close => {
+            let side = if atom == MathAtomType::Open { 'l' } else { 'r' };
+            format!(
+                "UnicodeMath has no sized {} delimiter without its other side; \\{size}{side}{glyph} was written alone ({written} ) and is read back as \\{size}{glyph}, an ordinary delimiter",
+                if atom == MathAtomType::Open {
+                    "opening"
+                } else {
+                    "closing"
+                }
+            )
+        },
+        _ => format!(
+            "UnicodeMath has no sized delimiter between operands; \\{size}m{glyph} was written alone ({written} ) and is read back as \\{size}{glyph}, an ordinary delimiter without the relation's spacing"
+        ),
     }
 }
 
@@ -1082,17 +1129,38 @@ fn fixed_delimiter(node: &MathNode) -> Option<FixedDelimiter<'_>> {
 /// (`(` … `)`, `\bigl[` … `\bigr)`), in order. They are written `├0(` …
 /// `┤0)`: plain brackets would be read back as a pair that grows.
 fn fixed_pairs_c(arena: &AstArena, children: &[NodeId]) -> Vec<usize> {
-    fixed_pairs(children, |&id| match *arena.node(id) {
-        // Most symbols are operators: only a bracket's kind is checked.
-        CompactNode::Symbol(SymbolKind::Open | SymbolKind::Close, _)
+    fixed_pairs(children, |&id, pending| match *arena.node(id) {
+        // Most symbols are operators: only a bracket's kind is checked, and
+        // a closing one only after an opening one.
+        CompactNode::Symbol(SymbolKind::Open, _)
         | CompactNode::Scaled { .. }
         | CompactNode::MathAtom { .. } => fixed_delimiter_c(arena, id)?.opens,
+        CompactNode::Symbol(SymbolKind::Close, _) if pending => fixed_delimiter_c(arena, id)?.opens,
         // A closing bracket may have scripts (`(x+1)^2`).
         CompactNode::Superscript { base, .. }
         | CompactNode::Subscript { base, .. }
-        | CompactNode::SubSup { base, .. } => scripted_close_c(arena, base).map(|_| false),
+        | CompactNode::SubSup { base, .. }
+            if pending =>
+        {
+            scripted_close_c(arena, base).map(|_| false)
+        },
         _ => None,
     })
+}
+
+/// Whether a node may be one of a pair of brackets (see [`fixed_pairs_c`]).
+fn may_pair_c(arena: &AstArena, id: NodeId) -> bool {
+    match *arena.node(id) {
+        CompactNode::Symbol(SymbolKind::Open | SymbolKind::Close, _)
+        | CompactNode::Scaled { .. }
+        | CompactNode::MathAtom { .. } => true,
+        CompactNode::Superscript { base, .. }
+        | CompactNode::Subscript { base, .. }
+        | CompactNode::SubSup { base, .. } => {
+            matches!(*arena.node(base), CompactNode::Symbol(SymbolKind::Close, _))
+        },
+        _ => false,
+    }
 }
 
 /// The glyph of a closing bracket that is a script base.
@@ -1126,7 +1194,10 @@ fn write_scripted_close(out: &mut dyn UnicodeSink, write: impl FnOnce(&mut dyn U
     }
 }
 
-fn fixed_pairs<T>(nodes: &[T], opens_at: impl Fn(&T) -> Option<bool>) -> Vec<usize> {
+/// The indices of the paired brackets of `nodes`; `opens_at(node, pending)`
+/// tells whether a node opens or closes one, asked of a closing one only
+/// while an opening one is `pending`.
+fn fixed_pairs<T>(nodes: &[T], opens_at: impl Fn(&T, bool) -> Option<bool>) -> Vec<usize> {
     // A pair takes two nodes.
     if nodes.len() < 2 {
         return Vec::new();
@@ -1134,7 +1205,7 @@ fn fixed_pairs<T>(nodes: &[T], opens_at: impl Fn(&T) -> Option<bool>) -> Vec<usi
     let mut opens: SmallVec<[usize; 4]> = SmallVec::new();
     let mut paired = Vec::new();
     for (index, node) in nodes.iter().enumerate() {
-        match opens_at(node) {
+        match opens_at(node, !opens.is_empty()) {
             Some(true) => opens.push(index),
             Some(false) => {
                 if let Some(open) = opens.pop() {
@@ -3672,13 +3743,18 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
     // Start of the letters of the identifiers written last.
     let mut word = None;
     let mut struck = false;
-    let paired = fixed_pairs(nodes, |node| match node.borrow() {
-        node @ (MathNode::Symbol(SymbolKind::Open | SymbolKind::Close, _)
+    let paired = fixed_pairs(nodes, |node, pending| match node.borrow() {
+        node @ (MathNode::Symbol(SymbolKind::Open, _)
         | MathNode::Scaled { .. }
         | MathNode::MathAtom { .. }) => fixed_delimiter(node)?.opens,
+        node @ MathNode::Symbol(SymbolKind::Close, _) if pending => fixed_delimiter(node)?.opens,
         MathNode::Superscript { base, .. }
         | MathNode::Subscript { base, .. }
-        | MathNode::SubSup { base, .. } => scripted_close(base).map(|_| false),
+        | MathNode::SubSup { base, .. }
+            if pending =>
+        {
+            scripted_close(base).map(|_| false)
+        },
         _ => None,
     });
     for (index, node) in nodes.iter().enumerate() {
@@ -6042,7 +6118,9 @@ fn write_nodes_c_tracking(
     // Start of the letters of the identifiers written last.
     let mut word = None;
     let mut struck = false;
-    let paired = fixed_pairs_c(arena, children);
+    // The paired brackets, found when the first node that may be one is
+    // written: most lists have none.
+    let mut paired: Option<Vec<usize>> = None;
     for (index, &id) in children.iter().enumerate() {
         if let CompactNode::StyleSwitch(value) = *arena.node(id) {
             current_style = MathStyle::branch_from_switch(value);
@@ -6124,7 +6202,12 @@ fn write_nodes_c_tracking(
         // Within a list a word is broken once what follows it is written.
         if let CompactNode::Identifier(sid) | CompactNode::Number(sid) = node {
             push_word(out, arena.str_val(sid));
-        } else if !paired.is_empty() && paired.binary_search(&index).is_ok() {
+        } else if may_pair_c(arena, id)
+            && paired
+                .get_or_insert_with(|| fixed_pairs_c(arena, children))
+                .binary_search(&index)
+                .is_ok()
+        {
             match fixed_delimiter_c(arena, id) {
                 Some(delimiter) => delimiter.write(out, false),
                 None => write_scripted_close(out, |out| {
@@ -6336,6 +6419,24 @@ fn needs_space_before_c_with_style(arena: &AstArena, id: NodeId, style: MathStyl
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn literal_symbols_match_the_reader() {
+        use crate::reader::unicode_math::{is_literal_delimiter, is_literal_operator};
+        for byte in 0..=127_u8 {
+            let c = char::from(byte);
+            assert_eq!(
+                is_literal_symbol(c.encode_utf8(&mut [0; 4])),
+                is_literal_operator(c) || is_literal_delimiter(c),
+                "{c:?}"
+            );
+        }
+        for c in ['⁄', '⏞', '⎵', '│', '║', '〖', '〗'] {
+            assert!(is_literal_symbol(c.encode_utf8(&mut [0; 4])), "{c}");
+        }
+        assert!(!is_literal_symbol("+="));
+        assert!(!is_literal_symbol("α"));
+    }
+
     use super::*;
 
     /// The UnicodeMath of `latex` from the builder, `convert`, and the heap

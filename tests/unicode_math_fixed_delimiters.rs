@@ -283,3 +283,26 @@ fn generated_shapes_read_back() {
             .any(|message| message.contains("spacing class"))
     );
 }
+
+/// A lone sized delimiter's loss names it as written.
+#[test]
+fn lone_delimiter_losses_name_the_delimiter() {
+    let bigm = messages(r"a\Bigm] b");
+    assert!(
+        bigm.iter()
+            .any(|m| m.contains(r"\Bigm]") && m.contains("├ ┤2]") && m.contains(r"\Big]")),
+        "{bigm:?}"
+    );
+    let bigl = messages(r"\biggl\{ x");
+    assert!(
+        bigl.iter()
+            .any(|m| m.contains(r"\biggl\{") && m.contains("├3{┤") && m.contains("opening")),
+        "{bigl:?}"
+    );
+    let bigr = messages(r"x \Biggr)");
+    assert!(
+        bigr.iter()
+            .any(|m| m.contains(r"\Biggr)") && m.contains("├ ┤4)") && m.contains("closing")),
+        "{bigr:?}"
+    );
+}
