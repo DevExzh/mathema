@@ -226,6 +226,32 @@ fn font_layout_trace() -> String {
     out
 }
 
+// JPEG uses white for the default background. Its only permitted input change
+// during the AA cutover is the coverage already checked in the white PNG.
+fn jpeg_from_white_png(path: &Path) -> Vec<u8> {
+    let mut png = png::Decoder::new(std::io::BufReader::new(fs::File::open(path).unwrap()))
+        .read_info()
+        .unwrap();
+    let mut rgba = vec![0; png.output_buffer_size().unwrap()];
+    let info = png.next_frame(&mut rgba).unwrap();
+    assert_eq!(info.color_type, png::ColorType::Rgba);
+    let mut rgb = Vec::new();
+    for &[r, g, b, a] in rgba[..info.buffer_size()].as_chunks::<4>().0 {
+        assert_eq!(a, 255);
+        rgb.extend([r, g, b]);
+    }
+    let mut jpeg = Vec::new();
+    jpeg_encoder::Encoder::new(&mut jpeg, 90)
+        .encode(
+            &rgb,
+            info.width.try_into().unwrap(),
+            info.height.try_into().unwrap(),
+            jpeg_encoder::ColorType::Rgb,
+        )
+        .unwrap();
+    jpeg
+}
+
 #[test]
 fn capture_renderer() {
     let dir = std::env::var_os("MATHEMA_BASELINE_DIR").unwrap();
@@ -348,11 +374,23 @@ fn capture_renderer() {
                 assert_eq!(image, prepared.to_png(&raster).unwrap());
                 fs::write(dir.join(format!("images/{name}.{scale}.{bg}.png")), image).unwrap();
                 if name == "fixed" || name == "metadata" {
-                    fs::write(
-                        dir.join(format!("images/{name}.{scale}.{bg}.jpg")),
-                        parsed.to_jpeg_with(&raster).unwrap(),
-                    )
-                    .unwrap();
+                    let jpeg_opts = raster::RasterOptions {
+                        format: raster::ImageFormat::Jpeg,
+                        ..raster
+                    };
+                    let jpeg = parsed.to_jpeg_with(&jpeg_opts).unwrap();
+                    assert_eq!(jpeg, prepared.to_jpeg(&jpeg_opts).unwrap());
+                    fs::write(dir.join(format!("images/{name}.{scale}.{bg}.jpg")), jpeg).unwrap();
+                }
+            }
+            if name == "fixed" || name == "metadata" {
+                let expected =
+                    jpeg_from_white_png(&dir.join(format!("images/{name}.{scale}.white.png")));
+                for bg in ["transparent", "white"] {
+                    assert_eq!(
+                        fs::read(dir.join(format!("images/{name}.{scale}.{bg}.jpg"))).unwrap(),
+                        expected
+                    );
                 }
             }
         }

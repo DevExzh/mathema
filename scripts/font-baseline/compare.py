@@ -11,6 +11,9 @@ from PIL import Image
 
 def image(path):
     with Image.open(path) as im:
+        expected = {".jpg": "JPEG", ".png": "PNG"}[path.suffix]
+        if im.format != expected:
+            raise ValueError(f"{path.name}: expected {expected}, found {im.format}")
         return np.asarray(im.convert("RGBA"), dtype=np.int32)
 
 
@@ -91,6 +94,10 @@ def compare(ref, candidate, aa, render_only):
                 raise ValueError(f"{path}: dimensions changed")
             if aa and path.suffix == ".png" and not path.name.startswith("fixed."):
                 compare_formula(path, p, q, groups)
+            elif aa and path.suffix == ".jpg" and not path.name.startswith("fixed."):
+                # capture_renderer independently verifies the exact encoding of the
+                # corresponding white PNG. Compare the visible JPEG pixels as well.
+                check_case(path.name, 255-p[:, :, :3], 255-q[:, :, :3], "jpeg", FORMULA, groups)
             elif not np.array_equal(p, q):
                 raise ValueError(f"{path}: first changed pixel/channel {np.argwhere(p != q)[0]}")
             elif a.read_bytes() != b.read_bytes():
@@ -99,7 +106,10 @@ def compare(ref, candidate, aa, render_only):
             if path.suffix in {".txt", ".svg"}:
                 for i, (x,y) in enumerate(zip_longest(a.read_text().splitlines(), b.read_text().splitlines()), 1):
                     if x != y:
-                        raise ValueError(f"{path}:{i}: {str(x)[:120]} != {str(y)[:120]}")
+                        x, y = str(x), str(y)
+                        pos = next((n for n, (l,r) in enumerate(zip(x,y)) if l != r), min(len(x),len(y)))
+                        window = slice(max(0,pos-32),pos+48)
+                        raise ValueError(f"{path}:{i}:{pos+1}: {x[window]!r} != {y[window]!r}")
             raise ValueError(f"{path}: bytes differ")
     for group, rows in sorted(groups.items()):
         limits = GLYPH if group == "glyph" else FORMULA
