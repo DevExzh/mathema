@@ -2587,7 +2587,7 @@ fn rule_element(width: Rational, height: Rational, lift: Rational) -> String {
 /// (`\mathord{-}`, `\mathord{\lneqq}`, `\dag`), or a non-ASCII glyph used
 /// with another operator class. ASCII glyphs whose default class already
 /// matches remain unmarked (`:` and `!` keep their natural spellings).
-fn symbol_marker(kind: SymbolKind, text: &str) -> Option<&'static str> {
+pub(crate) fn symbol_marker(kind: SymbolKind, text: &str) -> Option<&'static str> {
     if is_directional_bar(kind, text) {
         return crate::unicode::operators::texclass_name(kind);
     }

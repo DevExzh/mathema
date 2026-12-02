@@ -3554,6 +3554,99 @@ mod tests {
         assert_eq!(reparsed.to_mathml().unwrap(), source.to_mathml().unwrap());
     }
 
+    /// Where the text that starts at `at` with a quote ends, as the parser
+    /// reads it.
+    fn text_end(source: &str, at: usize) -> Option<usize> {
+        let mut parser = CompactParser::new(source, 0, &Config::default());
+        let (rest, _) = parser.parse_text_quoted(&source[at..]).ok()?;
+        Some(source.len() - rest.len())
+    }
+
+    /// The pairs a scan from each `(` finds, passing over text as the parser
+    /// reads it.
+    fn scanned_ends(source: &str) -> Vec<(usize, usize)> {
+        // The parentheses outside text.
+        let mut opens = Vec::new();
+        let mut index = 0;
+        while let Some(character) = source[index..].chars().next() {
+            if character == '"'
+                && let Some(end) = text_end(source, index)
+            {
+                index = end;
+                continue;
+            }
+            if character == '(' {
+                opens.push(index);
+            }
+            index += character.len_utf8();
+        }
+        let mut ends = Vec::new();
+        for &open in &opens {
+            let mut depth = 0_u32;
+            let mut index = open;
+            while let Some(character) = source[index..].chars().next() {
+                if character == '"'
+                    && let Some(end) = text_end(source, index)
+                {
+                    index = end;
+                    continue;
+                }
+                index += character.len_utf8();
+                match character {
+                    '(' => depth += 1,
+                    ')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            ends.push((open, index));
+                            break;
+                        }
+                    },
+                    _ => {},
+                }
+            }
+        }
+        ends
+    }
+
+    /// The table finds what a scan from each `(` finds, in balanced and
+    /// unbalanced input, with text.
+    #[test]
+    fn parenthesis_table_agrees_with_a_scan() {
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        let pieces = ["(", ")", "x", "〖", "√", "(", ")", "\"", "\\", "\"\""];
+        for _ in 0..4000 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let length = (state % 40) as usize;
+            let mut source = String::new();
+            let mut bits = state;
+            for _ in 0..length {
+                bits = bits.rotate_left(5) ^ 0xA5A5;
+                source.push_str(pieces[(bits % pieces.len() as u64) as usize]);
+            }
+            assert_eq!(
+                delimiter_ends(&source).parens,
+                scanned_ends(&source),
+                "{source:?}"
+            );
+        }
+    }
+
+    /// Unbalanced and deeply nested parentheses are paired in one pass.
+    #[test]
+    fn deep_and_unbalanced_parentheses_are_paired_in_one_pass() {
+        let open = "(".repeat(4 << 20);
+        assert!(delimiter_ends(&open).parens.is_empty());
+        let deep = format!("{}{}", "(".repeat(100_000), ")".repeat(100_000));
+        let ends = delimiter_ends(&deep).parens;
+        assert_eq!(ends.len(), 100_000);
+        assert_eq!(ends[0], (0, 200_000));
+        assert_eq!(ends[99_999], (99_999, 100_001));
+        // The parse stops at the depth limit.
+        assert!(crate::from_unicode_math(&format!("x^{deep}")).is_err());
+    }
+
     #[test]
     fn parentheses_are_matched_however_far() {
         assert_eq!(delimiter_ends("(x)y").parens, [(0, 3)]);

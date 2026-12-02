@@ -149,6 +149,11 @@ fn unicode_math_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
             "UnicodeMath has no source-level StructuredOperator marker; the body and representable bounds were written with standard grouping and script syntax".into(),
         ),
         CompactNode::Array { .. } => table_loss(arena, node),
+        // An inner atom is written `〖…〗`, which is read as one.
+        CompactNode::MathAtom {
+            atom_type: MathAtomType::Inner,
+            ..
+        } => None,
         CompactNode::MathAtom { .. } => {
             Some("UnicodeMath does not preserve the math atom spacing class".into())
         },
@@ -220,9 +225,13 @@ fn symbol_loss(kind: SymbolKind, text: &str) -> Option<String> {
                     .into(),
             );
         },
-        _ => crate::unicode::symbols::glyph_class(ch)?,
+        _ => crate::unicode::symbols::glyph_class(ch).unwrap_or(SymbolKind::Ordinary),
     };
-    (read != kind).then(|| "UnicodeMath does not preserve the math atom spacing class".into())
+    // A class the reader gives another kind but MathML spells alike (`|` as
+    // an opening or a symmetric fence) is no loss.
+    use crate::writer::mathml::symbol_marker;
+    (read != kind && symbol_marker(kind, text) != symbol_marker(read, text))
+        .then(|| "UnicodeMath does not preserve the math atom spacing class".into())
 }
 
 pub struct UnicodeMathWriter;
@@ -2744,7 +2753,14 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
         // Asked only where it matters: it follows the previous node down.
         let previous_operator =
             || previous.is_some_and(|(node, style)| needs_operator_terminator(node, style));
-        separate_following_operand(out, start, previous_operator, takes_prime, edge, current);
+        // As in `write_nodes_c_tracking`: a row written without a group.
+        let (first, current) = match selected {
+            MathNode::Row(children) if !out[start..].starts_with('〖') => {
+                row_edges(children).unwrap_or((current, current))
+            },
+            _ => (current, current),
+        };
+        separate_following_operand(out, start, previous_operator, takes_prime, edge, first);
         if let Some(applied) = applied.as_deref_mut() {
             record_applied_space(applied, out, before, function);
         }
@@ -3146,6 +3162,12 @@ fn write_naryand(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle, g
                     operand_edge(select_mathchoice(child, style)),
                     OperandEdge::Operand | OperandEdge::Fraction
                 )
+                // A script on nothing ends an n-aryand (`∑ 〖〗^n⌉`).
+                && !matches!(child,
+                    MathNode::Subscript { base, .. }
+                    | MathNode::Superscript { base, .. }
+                    | MathNode::SubSup { base, .. }
+                        if matches!(&**base, MathNode::Row(c) if c.is_empty()))
         }),
         MathNode::Text(..) => false,
         // A word broken by a space (`i nf`) is not one operand.
@@ -3203,6 +3225,15 @@ fn reads_whole_with_bars(out: &str, start: usize, grouped: bool) -> bool {
         && reads_as_naryand(written)
 }
 
+/// A script whose base is empty, written `〖〗_2`.
+fn is_script_on_nothing_c(arena: &AstArena, id: NodeId) -> bool {
+    matches!(*arena.node(id),
+        CompactNode::Subscript { base, .. }
+        | CompactNode::Superscript { base, .. }
+        | CompactNode::SubSup { base, .. }
+            if matches!(*arena.node(base), CompactNode::Row(span) if span.is_empty()))
+}
+
 /// Compact counterpart of [`write_naryand`].
 fn write_naryand_c(
     out: &mut dyn UnicodeSink,
@@ -3221,6 +3252,8 @@ fn write_naryand_c(
                     operand_edge_c(arena, select_mathchoice_c(arena, child, style)),
                     OperandEdge::Operand | OperandEdge::Fraction
                 )
+                // A script on nothing ends an n-aryand (`∑ 〖〗^n⌉`).
+                && !is_script_on_nothing_c(arena, child)
         }),
         CompactNode::Text(..) => false,
         // A word broken by a space (`i nf`) is not one operand.
@@ -3346,13 +3379,14 @@ fn operand_edge(node: &MathNode) -> OperandEdge {
         {
             OperandEdge::Operand
         },
-        // A space is grouped to take a script.
+        // A space is grouped to take a script, and so is a base with
+        // leading scripts (`〖(_2)⟨〗^−1`).
         MathNode::Subscript { base, .. }
         | MathNode::Superscript { base, .. }
         | MathNode::SubSup { base, .. }
             if matches!(
                 select_mathchoice(base, MathStyle::Text),
-                MathNode::Space(_) | MathNode::ExplicitSpace { .. }
+                MathNode::Space(_) | MathNode::PreScripts { .. } | MathNode::ExplicitSpace { .. }
             ) =>
         {
             OperandEdge::Operand
@@ -3437,13 +3471,14 @@ fn operand_edge_c(arena: &AstArena, id: NodeId) -> OperandEdge {
         {
             OperandEdge::Operand
         },
-        // A space is grouped to take a script.
+        // A space is grouped to take a script, and so is a base with
+        // leading scripts (`〖(_2)⟨〗^−1`).
         CompactNode::Subscript { base, .. }
         | CompactNode::Superscript { base, .. }
         | CompactNode::SubSup { base, .. }
             if matches!(
                 *arena.node(select_mathchoice_c(arena, base, MathStyle::Text)),
-                CompactNode::Space(_)
+                CompactNode::Space(_) | CompactNode::PreScripts { .. }
             ) =>
         {
             OperandEdge::Operand
@@ -4959,7 +4994,15 @@ fn write_nodes_c_tracking(
         let previous_operator = || {
             previous.is_some_and(|(node, style)| needs_operator_terminator_c(arena, node, style))
         };
-        separate_following_operand(out, start, previous_operator, takes_prime, edge, current);
+        // A row written without a group starts as its first node does and
+        // ends as its last (`x 〖x/x〗` is written `x x/x`).
+        let (first, current) = match node {
+            CompactNode::Row(span) if !out[start..].starts_with('〖') => {
+                row_edges_c(arena, arena.children(span)).unwrap_or((current, current))
+            },
+            _ => (current, current),
+        };
+        separate_following_operand(out, start, previous_operator, takes_prime, edge, first);
         if let Some(applied) = applied.as_deref_mut() {
             record_applied_space(applied, out, before, function);
         }
@@ -4984,6 +5027,43 @@ fn write_nodes_c_tracking(
         let end = out.len();
         break_function_names(out, from, end);
     }
+}
+
+/// The edges a row of nodes written one after another starts and ends with.
+fn row_edges(children: &[MathNode]) -> Option<(OperandEdge, OperandEdge)> {
+    let written = |node: &&MathNode| match node {
+        MathNode::StyleSwitch(_) => false,
+        MathNode::Row(children) => !children.is_empty(),
+        _ => true,
+    };
+    let edge = |node: &MathNode, last: bool| match node {
+        MathNode::Identifier(_) | MathNode::Number(_) => Some(OperandEdge::Operand),
+        MathNode::Row(children) => {
+            row_edges(children).map(|(first, end)| if last { end } else { first })
+        },
+        _ => Some(operand_edge(node)),
+    };
+    let first = children.iter().find(written)?;
+    let last = children.iter().rev().find(written)?;
+    Some((edge(first, false)?, edge(last, true)?))
+}
+
+/// [`row_edges`] for compact trees.
+fn row_edges_c(arena: &AstArena, children: &[NodeId]) -> Option<(OperandEdge, OperandEdge)> {
+    let written = |id: &&NodeId| match *arena.node(**id) {
+        CompactNode::StyleSwitch(_) => false,
+        CompactNode::Row(span) => !span.is_empty(),
+        _ => true,
+    };
+    let edge = |id: NodeId, last: bool| match *arena.node(id) {
+        CompactNode::Identifier(_) | CompactNode::Number(_) => Some(OperandEdge::Operand),
+        CompactNode::Row(span) => row_edges_c(arena, arena.children(span))
+            .map(|(first, end)| if last { end } else { first }),
+        _ => Some(operand_edge_c(arena, id)),
+    };
+    let first = *children.iter().find(written)?;
+    let last = *children.iter().rev().find(written)?;
+    Some((edge(first, false)?, edge(last, true)?))
 }
 
 fn needs_operator_terminator_c(arena: &AstArena, id: NodeId, style: MathStyle) -> bool {
