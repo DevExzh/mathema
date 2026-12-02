@@ -67,6 +67,15 @@ returns both phases. `convert_with_location` keeps the underlying typed error
 and the reader's original byte range when available. MTEF offsets refer to the
 decoded wire bytes for both binary and hex input.
 
+Readers enforce `Config` limits on untrusted input: `max_input_bytes`
+(default 4 MiB), `max_nodes` (default 1,000,000) and `max_depth` (default 128).
+One limit is structural and cannot be configured: a single row, argument list
+or table holds at most **65,535** items (cells, for a table), because the AST stores child
+counts in 16 bits. A wide flat formula, such as a sum of 40,000 terms, fails
+with `Error::LimitExceeded { kind: LimitKind::ListLength, .. }`. Plain brace
+groups and `<mrow>` are flattened into their row and do not help; split the
+formula, or wrap parts in a construct that is kept, such as `\mathord{...}`.
+
 A service can give one conversion a work ceiling and an output-byte limit.
 Clones of the request control share the counter and cancellation flag. A
 worker can call `cancel()` on its clone to stop the request at a checkpoint.

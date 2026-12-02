@@ -271,7 +271,18 @@ impl LimitKind {
             Self::Depth if limit < DEFAULT_MAX_DEPTH => " (set Config::with_max_depth to override)",
             Self::Depth => " (maximum supported AST depth)",
             Self::OutputBytes => " (set Config::with_max_output_bytes to override)",
-            Self::ListLength | Self::ArenaSize => "",
+            // What a fixed structural limit means and how to stay under it.
+            Self::ListLength => {
+                ": a row, argument list or table can hold at most that many items \
+                 (cells, for a table), a fixed limit of the AST that Config cannot \
+                 raise; plain groups and <mrow> are flattened into their row, so split \
+                 the formula, or wrap parts in a construct that is kept, such as \
+                 \\mathord{...} in LaTeX"
+            },
+            Self::ArenaSize => {
+                ": the AST arena indexes nodes, children and text with 32 bits, a fixed \
+                 limit that Config cannot raise; split the formula"
+            },
         }
     }
 }

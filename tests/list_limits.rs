@@ -111,3 +111,30 @@ fn lenient_omml_does_not_hide_limits() {
     let result = mathema::convert_with(&omml, Format::Omml, Format::LaTeX, &lenient);
     assert!(is_list_limit(&result), "{:?}", result.map(|s| s.len()));
 }
+
+/// The error says the list limit is fixed and how to stay under it, and the
+/// advice works: plain brace groups are flattened, `\mathord` groups are kept.
+#[test]
+fn list_limit_message_explains_the_fixed_cap_and_grouping_avoids_it() {
+    let latex = "x".repeat(70_000);
+    let message = convert(&latex, Format::LaTeX, Format::MathML)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        message.starts_with("list length limit of 65535 exceeded"),
+        "{message}"
+    );
+    assert!(message.contains("Config cannot raise"), "{message}");
+    assert!(message.contains(r"\mathord{...}"), "{message}");
+
+    let half = "x".repeat(35_000);
+    let braces = format!("{{{half}}}{{{half}}}");
+    assert!(is_list_limit(&convert(
+        &braces,
+        Format::LaTeX,
+        Format::MathML
+    )));
+    let grouped = format!(r"\mathord{{{half}}}\mathord{{{half}}}");
+    convert(&grouped, Format::LaTeX, Format::MathML)
+        .expect("\\mathord groups stay under the limit");
+}
