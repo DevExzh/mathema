@@ -1,5 +1,6 @@
-use quick_xml::NsReader;
+use quick_xml::Reader;
 use quick_xml::events::Event;
+use quick_xml::name::NamespaceResolver;
 use smallvec::SmallVec;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -159,7 +160,14 @@ enum ScriptChildMode {
 }
 
 struct MathmlCompactParser<'a> {
-    reader: NsReader<&'a [u8]>,
+    reader: Reader<&'a [u8]>,
+    namespaces: Option<NamespaceResolver>,
+    /// XML depth of each element that declared a namespace. The resolver
+    /// only needs a scope for those elements.
+    namespace_scopes: Vec<usize>,
+    xml_depth: usize,
+    empty_namespace_scope: bool,
+    nested_namespace_declarations: bool,
     source: &'a str,
     arena: AstArena,
     /// Byte offset of the XML event most recently read from the source.
@@ -246,7 +254,7 @@ impl<'a> MathmlCompactParser<'a> {
         source_ranges: bool,
         source_lead: usize,
     ) -> Result<Self> {
-        let mut reader = NsReader::from_str(input);
+        let mut reader = Reader::from_str(input);
         // Keep token text bytes intact so token-level MathML whitespace can be
         // normalized by `read_text_content`. Formatting whitespace between
         // token elements is still ignored by `parse_children` and
@@ -256,6 +264,11 @@ impl<'a> MathmlCompactParser<'a> {
         let est_nodes = input.len() / 15 + 4;
         Ok(Self {
             reader,
+            namespaces: None,
+            namespace_scopes: Vec::new(),
+            xml_depth: 0,
+            empty_namespace_scope: false,
+            nested_namespace_declarations: false,
             source: input,
             arena: AstArena::with_capacity_and_node_limit(
                 est_nodes,
@@ -327,6 +340,12 @@ impl<'a> MathmlCompactParser<'a> {
                 Err(e) => return Err(event_error("math", e)),
             }
         };
+        // Most documents declare just the MathML namespace on the root.
+        // Only pay for tracking XML scopes when the rest of the fragment
+        // can actually contain another declaration.
+        self.nested_namespace_declarations =
+            self.source[self.reader.buffer_position() as usize..].contains("xmlns");
+        self.enter_xml_element(&element, empty)?;
         let name = element.local_name().into_inner();
         if name == "math" {
             let mut size = None;
@@ -374,6 +393,9 @@ impl<'a> MathmlCompactParser<'a> {
             self.parse_element_by_name(name, &element)?
         };
         let mut nodes = smallvec::smallvec![id];
+        if !self.nested_namespace_declarations {
+            self.namespaces = None;
+        }
         nodes.extend(self.collect_remaining()?);
         self.finish_document(name)?;
         Ok(nodes)
@@ -923,12 +945,64 @@ impl<'a> MathmlCompactParser<'a> {
         self.arena.check_limits()?;
         self.event_start = self.reader.buffer_position() as usize;
         self.last_error_position = Some(self.event_start);
-        self.reader.read_event().map_err(|e| {
+        let event = self.reader.read_event().map_err(|e| {
             self.last_error_position = Some(self.reader.error_position() as usize);
             Error::MathmlParse {
                 message: format!("XML error: {e}"),
             }
-        })
+        })?;
+        if self.nested_namespace_declarations {
+            self.track_xml_scope(&event)?;
+        }
+        Ok(event)
+    }
+
+    fn track_xml_scope(&mut self, event: &Event<'_>) -> Result<()> {
+        if std::mem::take(&mut self.empty_namespace_scope) {
+            self.pop_namespace_scope();
+        }
+        match event {
+            Event::Start(start) => self.enter_xml_element(start, false)?,
+            Event::Empty(start) => self.enter_xml_element(start, true)?,
+            Event::End(_) => {
+                if self.namespace_scopes.last() == Some(&self.xml_depth) {
+                    self.pop_namespace_scope();
+                }
+                self.xml_depth = self.xml_depth.saturating_sub(1);
+            },
+            _ => {},
+        }
+        Ok(())
+    }
+
+    fn enter_xml_element(
+        &mut self,
+        start: &quick_xml::events::BytesStart<'_>,
+        empty: bool,
+    ) -> Result<()> {
+        let depth = self.xml_depth + 1;
+        if !empty {
+            self.xml_depth = depth;
+        }
+        let attrs = start.attributes_raw();
+        if attrs.len() >= 6 && attrs.contains("xmlns") {
+            self.namespaces
+                .get_or_insert_with(Default::default)
+                .push(start)
+                .map_err(|e| Error::MathmlParse {
+                    message: format!("XML error: {e}"),
+                })?;
+            self.namespace_scopes.push(depth);
+            self.empty_namespace_scope = empty;
+        }
+        Ok(())
+    }
+
+    fn pop_namespace_scope(&mut self) {
+        self.namespace_scopes.pop();
+        if let Some(resolver) = &mut self.namespaces {
+            resolver.pop();
+        }
     }
 
     fn error_span(&self) -> Option<crate::error::Span> {
@@ -3802,6 +3876,9 @@ fn has_mathsize(start: &quick_xml::events::BytesStart<'_>) -> bool {
 }
 
 fn get_attr(start: &quick_xml::events::BytesStart<'_>, key: &str) -> Option<String> {
+    if start.attributes_raw().is_empty() {
+        return None;
+    }
     start
         .attributes()
         .flatten()

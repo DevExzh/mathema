@@ -1510,7 +1510,14 @@ impl<'a> MathmlCompactParser<'a> {
     fn report_operator_namespace(&mut self, element: &quick_xml::events::BytesStart<'_>) {
         use quick_xml::name::{Namespace, ResolveResult};
         let name = element.name();
-        match self.reader.resolver().resolve_element(name).0 {
+        if self.namespaces.is_none() {
+            if name.prefix().is_none() {
+                return;
+            }
+            self.namespaces = Some(Default::default());
+        }
+        let resolver = self.namespaces.as_ref().unwrap();
+        match resolver.resolve_element(name).0 {
             ResolveResult::Bound(Namespace("http://www.w3.org/1998/Math/MathML")) | ResolveResult::Unbound => {},
             ResolveResult::Bound(Namespace(uri)) => self.style_warning(format!(
                 "Content MathML operator <{}> belongs to namespace {uri:?}; only its local name was interpreted",

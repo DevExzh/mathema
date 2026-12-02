@@ -1220,3 +1220,33 @@ fn interpretive_metadata_names_the_approximation() {
     ));
     assert!(parsed.to_mathml().unwrap().contains("unknownfun"));
 }
+
+#[test]
+fn operator_namespace_follows_declaration_scope() {
+    let parsed = lenient(
+        r#"<mrow xmlns:m="http://www.w3.org/1998/Math/MathML">
+             <apply><m:plus xmlns:m="urn:local"/><ci>a</ci><ci>b</ci></apply>
+             <apply><m:times/><ci>a</ci><ci>b</ci></apply>
+             <mrow xmlns="urn:outer">
+               <apply><plus/><ci>a</ci><ci>b</ci></apply>
+               <apply xmlns=""><minus/><ci>a</ci><ci>b</ci></apply>
+             </mrow>
+             <apply><undeclared:minus/><ci>a</ci><ci>b</ci></apply>
+             <apply><plus/><ci>a</ci><ci>b</ci></apply>
+           </mrow>"#,
+    );
+    let warnings = messages(&parsed);
+    assert_eq!(warnings.len(), 3, "{warnings:?}");
+    for (operator, detail) in [
+        ("<m:plus>", "urn:local"),
+        ("<plus>", "urn:outer"),
+        ("<undeclared:minus>", "undeclared prefix"),
+    ] {
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.contains(operator) && w.contains(detail)),
+            "{warnings:?}"
+        );
+    }
+}
