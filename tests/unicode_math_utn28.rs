@@ -140,3 +140,26 @@ fn gaps_are_still_gaps() {
         assert_ne!(found, wanted, "{input}: move it to EXAMPLES");
     }
 }
+
+/// UTN #28 §3.17's horizontal smash (⬌) has no node: its operand is kept at
+/// its own width and the loss is reported. Written alone, ⬌ is the arrow.
+#[test]
+fn horizontal_smash_keeps_its_operand_and_reports() {
+    let parsed = mathema::from_unicode_math("⬌g").unwrap();
+    assert_eq!(parsed.to_latex().unwrap(), "g");
+    assert!(
+        parsed
+            .diagnostics()
+            .iter()
+            .any(|d| d.message.contains("horizontal smash")),
+        "{:?}",
+        parsed.diagnostics()
+    );
+    let arrow = mathema::from_unicode_math("a⬌ b").unwrap();
+    assert_eq!(arrow.to_latex().unwrap(), r"a\mathrel{⬌} b");
+    assert!(arrow.diagnostics().is_empty());
+    assert_eq!(
+        convert(r"a\mathrel{⬌}b", Format::LaTeX, Format::UnicodeMath).unwrap(),
+        "a⬌ b"
+    );
+}

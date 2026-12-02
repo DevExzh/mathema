@@ -285,6 +285,8 @@ struct CompactParser {
     /// Equation-number suffixes accepted by UTN 28 but not represented in the
     /// shared AST.
     equation_number_losses: Vec<(usize, usize)>,
+    /// Horizontal smashes (`⬌`), which the AST cannot represent.
+    horizontal_smashes: Vec<(usize, usize)>,
     /// Legacy one-sided brace forms canonicalized as the UnicodeMath cases
     /// operator.
     legacy_case_warnings: Vec<(usize, usize)>,
@@ -356,6 +358,7 @@ impl CompactParser {
             matrix_skips: Vec::new(),
             unsupported_nary_controls: Vec::new(),
             equation_number_losses: Vec::new(),
+            horizontal_smashes: Vec::new(),
             legacy_case_warnings: Vec::new(),
             literal_fallback: None,
             pending_cells: 0,
@@ -1889,6 +1892,25 @@ impl CompactParser {
         let phantom = match chars.next() {
             Some('\u{25AD}') => None, // ▭ box
             Some(c) if phantom_kind(c).is_some() => phantom_kind(c),
+            // UTN #28's horizontal smash, which no node draws: its operand
+            // is kept at its own width.
+            Some(HORIZONTAL_SMASH) => {
+                let rest = chars.as_str();
+                self.enter(rest)?;
+                let content = if rest.starts_with('(') {
+                    self.parse_absorbing_paren_group(rest)
+                } else {
+                    self.parse_atom(rest)
+                };
+                self.depth -= 1;
+                let content = content?;
+                let start = self.offset(input);
+                if self.horizontal_smashes.len() < MAX_EQUATION_NUMBER_WARNINGS {
+                    self.horizontal_smashes
+                        .push((start, start + HORIZONTAL_SMASH.len_utf8()));
+                }
+                return Ok(content);
+            },
             _ => {
                 return Err(nom::Err::Error(nom::error::Error::new(
                     input,
@@ -2291,6 +2313,15 @@ impl CompactParser {
         for &(start, end) in &self.equation_number_losses {
             diagnostics.push(warning(DiagnosticCode::ReaderInterpretation,
                 "UnicodeMath equation-number metadata was accepted but is not represented in the AST"
+                    .into(),
+                start,
+                end,
+            ));
+        }
+        for &(start, end) in &self.horizontal_smashes {
+            diagnostics.push(warning(
+                DiagnosticCode::ReaderInterpretation,
+                "UnicodeMath horizontal smash (⬌) is not represented; its operand was kept at its own width"
                     .into(),
                 start,
                 end,
@@ -3021,8 +3052,11 @@ pub(crate) fn phantom_sign(kind: PhantomKind) -> char {
 /// Whether `c` is a box, phantom or smash operator, which takes the operand
 /// after it.
 pub(crate) fn takes_box_operand(c: char) -> bool {
-    c == '▭' || phantom_kind(c).is_some()
+    c == '▭' || c == HORIZONTAL_SMASH || phantom_kind(c).is_some()
 }
+
+/// UTN #28's horizontal smash (U+2B0C), which the AST has no node for.
+const HORIZONTAL_SMASH: char = '\u{2B0C}';
 
 /// Whether a symbol atom spelled `glyph` takes the primes after it as its
 /// superscript: not a prime, an operator, an opening delimiter or
