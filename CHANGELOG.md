@@ -481,15 +481,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `\overbar`, delimiters UTN #28 has no character for, unknown operator
   names, a math alphabet on symbols without a styled form, text in a face
   that does not cover all of it, a symbol read back in another class (`⟌`),
-  `\sideset`, line breaks and backgrounds. Dropped font sizes, including the
+  `\sideset`, line breaks and backgrounds, a `\middle` outside its fence's
+  own list, a group that starts or ends with an operator (`{x=}a`), and the
+  decimal point of a number in a text face (`\mathbf{0.5}`). Dropped font sizes, including the
   size of the whole equation (MathML `mathsize` on `<math>`, OMML `w:sz`),
   are `Info`; every other loss is a `Warning`.
 - UnicodeMath writes what it can express instead (UTN #28): a text style as
   math alphanumerics in quoted text when every character has the face
   (`\textbf{bold}` as `"𝐛𝐨𝐥𝐝"`), movable limits outside display style as
   scripts (`∑2_i`), `_ ^ " # $ % & @ \ ~ '` and brackets as literal operators
-  (`\#`, `\[`), brackets of fixed size and TeX's `\big` sizes as `├0(x┤0)`
-  and `├1(x┤1)`, mixed and one-sided fences as `├[0,1┤)` and `├ x┤|`,
+  (`\#`, `\[`, `` \` ``, and a bracket used as a letter), brackets of fixed
+  size and TeX's `\bigl`/`\bigr` pairs as `├0(x┤0)` and `├1(x┤1)` (a lone
+  `\big(` as `├1(┤ `), a script that stacks as `a_(q┴→)`, mixed and one-sided fences as `├[0,1┤)` and `├ x┤|`,
   `\middle` as `│` or `║‖`, skewed fractions as `a⁄b`, `\cancel` as a masked
   box (`▭(143&x)`), `\color` as `✎(red&x)`, braces as prefix operators
   (`⏞(a+b)`), stretchy arrows as bounds read back as the arrow accent
@@ -497,7 +500,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   those, math alphanumeric digits as numbers, combining overlines and
   underlines as `\overline`/`\underline`, parentheses before an accent as
   its group (`(a+b)̂`), and a scripted base in `〖…〗` before a script as that
-  base (`〖V_b〗^2` is `{V_b}^2`, not an inner atom).
+  base (`〖V_b〗^2` is `{V_b}^2`, not an inner atom), `\〖` and `\〗` as
+  literal symbols, and private-use and pictograph characters as symbols.
 - A request checkpoint outside a controlled request reads one thread-local
   flag instead of borrowing the control cell, which makes parsing and writing
   cheaper.
