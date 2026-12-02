@@ -215,19 +215,40 @@ pub fn package_command_for_symbol(text: &str, class: SymbolClass) -> Option<&'st
     package_symbol_reverse_map().get(&(text, class)).copied()
 }
 
-/// The operator class a package gives a sign no core table lists.
-pub(crate) fn package_symbol_kind(text: &str) -> Option<SymbolClass> {
-    let map = package_symbol_reverse_map();
-    [
-        SymbolClass::Relation,
-        SymbolClass::BinaryOp,
-        SymbolClass::Punctuation,
-        SymbolClass::Open,
-        SymbolClass::Close,
-        SymbolClass::LargeOp,
-    ]
-    .into_iter()
-    .find(|&class| map.contains_key(&(text, class)))
+/// The operator class a package gives a one-character sign no core table
+/// lists. A sorted table searched by halves: it is asked of every such sign
+/// an `<mo>` holds, so it costs less than hashing.
+pub(crate) fn package_symbol_kind(ch: char) -> Option<SymbolClass> {
+    static TABLE: OnceLock<Vec<(char, SymbolClass)>> = OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        // Of the classes packages give one sign, a relation wins, then a
+        // binary operator, and so on.
+        const ORDER: [SymbolClass; 6] = [
+            SymbolClass::Relation,
+            SymbolClass::BinaryOp,
+            SymbolClass::Punctuation,
+            SymbolClass::Open,
+            SymbolClass::Close,
+            SymbolClass::LargeOp,
+        ];
+        let mut table: Vec<(char, SymbolClass)> = Vec::new();
+        for &(text, class) in package_symbol_reverse_map().keys() {
+            let mut chars = text.chars();
+            if let (Some(ch), None) = (chars.next(), chars.next())
+                && ORDER.contains(&class)
+            {
+                table.push((ch, class));
+            }
+        }
+        let rank = |class: &SymbolClass| ORDER.iter().position(|c| c == class);
+        table.sort_unstable_by_key(|(ch, class)| (*ch, rank(class)));
+        table.dedup_by_key(|(ch, _)| *ch);
+        table
+    });
+    table
+        .binary_search_by_key(&ch, |&(ch, _)| ch)
+        .ok()
+        .map(|at| table[at].1)
 }
 
 /// Parser fallback: look up a package-contributed symbol by command name.

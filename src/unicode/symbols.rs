@@ -980,7 +980,7 @@ pub(crate) fn operator_glyph_kind(ch: char) -> Option<SymbolKind> {
         },
         // A sign only a package names (mathtools' `\coloneqq`, ≔) has its
         // class there.
-        None => crate::latex::packages::package_symbol_kind(ch.encode_utf8(&mut [0; 4])),
+        None => crate::latex::packages::package_symbol_kind(ch),
     }
 }
 

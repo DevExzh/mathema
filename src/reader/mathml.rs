@@ -804,14 +804,20 @@ impl<'a> MathmlCompactParser<'a> {
     fn report_stretches(&mut self, roots: &[NodeId]) {
         use crate::ast::visit::{CompactVisitor, walk_compact_node};
         struct Reach {
-            stretched: NodeHashSet,
+            stretched: NodeSet,
+            left: usize,
             found: Vec<NodeId>,
             depth: usize,
         }
         impl CompactVisitor for Reach {
             fn visit_node(&mut self, arena: &AstArena, id: NodeId) {
-                if self.stretched.remove(&id) {
+                // All found: the rest of the formula need not be walked.
+                if self.left == 0 {
+                    return;
+                }
+                if self.stretched.remove(id) {
                     self.found.push(id);
+                    self.left -= 1;
                 }
                 // Past the depth any writer takes, a node is not written.
                 if self.depth < crate::ast::MAX_AST_DEPTH {
@@ -821,8 +827,17 @@ impl<'a> MathmlCompactParser<'a> {
                 }
             }
         }
+        let mut stretched = NodeSet::default();
+        let mut left = 0;
+        for id in std::mem::take(&mut self.stretched) {
+            if !stretched.contains(id) {
+                stretched.insert(id);
+                left += 1;
+            }
+        }
         let mut reach = Reach {
-            stretched: std::mem::take(&mut self.stretched).into_iter().collect(),
+            stretched,
+            left,
             found: Vec::new(),
             depth: 0,
         };
@@ -4397,6 +4412,18 @@ impl NodeSet {
 
     fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// Remove `id`, saying whether it was in the set.
+    fn remove(&mut self, id: NodeId) -> bool {
+        let at = id.index();
+        let Some(word) = self.0.get_mut(at / 64) else {
+            return false;
+        };
+        let bit = 1 << (at % 64);
+        let had = *word & bit != 0;
+        *word &= !bit;
+        had
     }
 }
 
