@@ -959,7 +959,7 @@ impl<'a> MathmlCompactParser<'a> {
             "cn" => self.parse_cn(start),
             "csymbol" => {
                 let symbol = self.parse_csymbol(start)?;
-                Ok(self.operator_value(symbol))
+                Ok(self.operator_value(&symbol))
             },
             "set" => self.parse_bound_container("set", "{", "}"),
             "list" => self.parse_bound_container("list", "[", "]"),
@@ -1006,6 +1006,7 @@ impl<'a> MathmlCompactParser<'a> {
     /// event.  Empty qualifiers and containers are complete elements, so a
     /// following sibling must remain available to their parent `<apply>` or
     /// container parser.
+    #[inline(never)]
     fn parse_empty_content_element(
         &mut self,
         name: &str,
@@ -1310,16 +1311,18 @@ impl<'a> MathmlCompactParser<'a> {
     }
 
     /// Applications and strict bindings each have a head followed by qualified operands.
+    #[inline(never)]
     fn parse_apply(&mut self, tag: &str) -> Result<NodeId> {
         self.bump_depth(tag)?;
         let op = self.read_content_operator()?;
         let id = if let Some(op) = op {
-            let mut a = self.collect_arguments(tag, Applied::default(), usize::MAX)?;
+            let mut a = Applied::default();
+            self.collect_arguments(tag, &mut a, usize::MAX)?;
             if tag == "bind" {
                 a.claim_intervals(false);
-                self.build_bind(op, a)
+                self.build_bind(&op, &mut a)
             } else {
-                self.build_apply(op, a)
+                self.build_apply(&op, &mut a)
             }
         } else {
             if tag == "bind" {
@@ -1793,20 +1796,15 @@ impl<'a> MathmlCompactParser<'a> {
 
     /// Read the children of a binding container (`set`, `list`, `lambda`,
     /// `bind`) with the same qualifier handling as `<apply>`.
-    fn collect_bound(&mut self, tag: &str, max_args: usize) -> Result<Applied> {
+    fn collect_bound(&mut self, tag: &str, acc: &mut Applied, max_args: usize) -> Result<()> {
         self.bump_depth(tag)?;
-        let mut acc = self.collect_arguments(tag, Applied::default(), max_args)?;
+        self.collect_arguments(tag, acc, max_args)?;
         self.unbump_depth();
         acc.claim_intervals(false);
-        Ok(acc)
+        Ok(())
     }
 
-    fn collect_arguments(
-        &mut self,
-        tag: &str,
-        mut acc: Applied,
-        max_args: usize,
-    ) -> Result<Applied> {
+    fn collect_arguments(&mut self, tag: &str, acc: &mut Applied, max_args: usize) -> Result<()> {
         loop {
             let (element, empty) = match self
                 .reader_read_event()
@@ -1834,19 +1832,20 @@ impl<'a> MathmlCompactParser<'a> {
             if acc.args.len() >= max_args {
                 return Err(super::table_length_error());
             }
-            self.collect_apply_child(element.local_name().into_inner(), &element, empty, &mut acc)?;
+            self.collect_apply_child(element.local_name().into_inner(), &element, empty, acc)?;
         }
-        Ok(acc)
+        Ok(())
     }
 
     /// A constructor can enumerate values or specify them by a rule
     /// (MathML 3 §4.4.6.1 and §4.4.9).
     fn parse_bound_container(&mut self, tag: &str, open: &str, close: &str) -> Result<NodeId> {
-        let a = self.collect_bound(tag, usize::MAX)?;
-        Ok(self.bound_container(tag, open, close, a))
+        let mut a = Applied::default();
+        self.collect_bound(tag, &mut a, usize::MAX)?;
+        Ok(self.bound_container(tag, open, close, &mut a))
     }
 
-    fn bound_container(&mut self, tag: &str, open: &str, close: &str, mut a: Applied) -> NodeId {
+    fn bound_container(&mut self, tag: &str, open: &str, close: &str, a: &mut Applied) -> NodeId {
         if !a.has_qualifiers() {
             let items = self.comma_items(&a.args);
             return self.c_fenced(open, close, &items);
@@ -1857,8 +1856,8 @@ impl<'a> MathmlCompactParser<'a> {
         } else {
             self.func_arg_raw(&args)
         };
-        let qualifier = self.binding_predicate(&mut a, !args.is_empty());
-        self.report_unused_qualifiers(tag, &a);
+        let qualifier = self.binding_predicate(a, !args.is_empty());
+        self.report_unused_qualifiers(tag, a);
         let mut items: SmallVec<[NodeId; 3]> = smallvec::smallvec![body];
         if let Some(qualifier) = qualifier {
             items.push(self.c_sym("\u{2223}", SymbolKind::Relation));
@@ -1958,13 +1957,13 @@ impl<'a> MathmlCompactParser<'a> {
                 // expression, including a scalar formula in two indices.
                 let mut rule = Applied::default();
                 self.collect_apply_child(name, &element, empty, &mut rule)?;
-                let mut rule = self.collect_arguments("matrix", rule, usize::MAX)?;
+                self.collect_arguments("matrix", &mut rule, usize::MAX)?;
                 rule.claim_intervals(true);
                 if !rule.has_range_qualifiers() {
                     self.style_warning("Content MathML <matrix> has no index or domain for its rule; the operands were kept".into());
                 }
                 self.unbump_depth();
-                return Ok(self.bound_container("matrix", "[", "]", rule));
+                return Ok(self.bound_container("matrix", "[", "]", &mut rule));
             }
             if name != "matrixrow" {
                 let id = self.content_child(name, &element, empty)?;
@@ -1986,9 +1985,10 @@ impl<'a> MathmlCompactParser<'a> {
             let cells = if empty {
                 Vec::new()
             } else {
-                let row = self.collect_bound("matrixrow", max_row_width)?;
+                let mut row = Applied::default();
+                self.collect_bound("matrixrow", &mut row, max_row_width)?;
                 if row.has_qualifiers() {
-                    vec![self.bound_container("matrixrow", "(", ")", row)]
+                    vec![self.bound_container("matrixrow", "(", ")", &mut row)]
                 } else {
                     row.args
                 }
@@ -2127,12 +2127,13 @@ impl<'a> MathmlCompactParser<'a> {
     }
 
     fn parse_lambda(&mut self) -> Result<NodeId> {
-        let a = self.collect_bound("lambda", usize::MAX)?;
-        Ok(self.lambda(a))
+        let mut a = Applied::default();
+        self.collect_bound("lambda", &mut a, usize::MAX)?;
+        Ok(self.lambda(&mut a))
     }
 
     /// `λ x ∈ D, cond . body` (MathML 3 §4.3.10.1).
-    fn lambda(&mut self, mut a: Applied) -> NodeId {
+    fn lambda(&mut self, a: &mut Applied) -> NodeId {
         if a.bvars.iter().all(|&id| self.is_empty_node(id))
             && (!a.conditions.is_empty() || !a.domains.is_empty() || a.interval.is_some())
         {
@@ -2143,7 +2144,7 @@ impl<'a> MathmlCompactParser<'a> {
         let mut row: SmallVec<[NodeId; 8]> = SmallVec::new();
         let lambda = self.c_sym("\u{03BB}", SymbolKind::Alphabetic);
         row.push(lambda);
-        row.extend(self.binding_predicate(&mut a, true));
+        row.extend(self.binding_predicate(a, true));
         let dot = self.c_sym(".", SymbolKind::Punctuation);
         row.push(dot);
         let args = std::mem::take(&mut a.args);
@@ -2151,7 +2152,7 @@ impl<'a> MathmlCompactParser<'a> {
             let body = self.single_body("lambda", &args);
             row.push(body);
         }
-        self.report_unused_qualifiers("lambda", &a);
+        self.report_unused_qualifiers("lambda", a);
         self.prefix_row(&row)
     }
 
@@ -2159,8 +2160,8 @@ impl<'a> MathmlCompactParser<'a> {
     /// usual presentation; any other binder becomes a visible function-like
     /// form `head(bvars): body`, with a warning that binding scope is not
     /// represented.
-    fn build_bind(&mut self, op: COp, a: Applied) -> NodeId {
-        let name = match &op {
+    fn build_bind(&mut self, op: &COp, a: &mut Applied) -> NodeId {
+        let name = match op {
             COp::Token { name, .. } => name.as_str(),
             COp::Strict { token, .. } => token,
             COp::Func(_) => "",
@@ -2178,16 +2179,16 @@ impl<'a> MathmlCompactParser<'a> {
         self.bind_generic(head, a)
     }
 
-    fn operator_value(&mut self, op: COp) -> NodeId {
+    fn operator_value(&mut self, op: &COp) -> NodeId {
         match op {
-            COp::Func(id) => id,
-            COp::Token { name, .. } => self.op_label(&name),
+            COp::Func(id) => *id,
+            COp::Token { name, .. } => self.op_label(name),
             COp::Strict { token, .. } => self.strict_symbol_node(token),
         }
     }
 
-    fn bind_generic(&mut self, head: NodeId, mut a: Applied) -> NodeId {
-        let binders = match self.binding_predicate(&mut a, true) {
+    fn bind_generic(&mut self, head: NodeId, a: &mut Applied) -> NodeId {
+        let binders = match self.binding_predicate(a, true) {
             Some(binders) => self.c_fenced("(", ")", &[binders]),
             None => self.empty_row(),
         };
@@ -2197,7 +2198,7 @@ impl<'a> MathmlCompactParser<'a> {
         } else {
             self.single_body("bind", &args)
         };
-        self.report_unused_qualifiers("bind", &a);
+        self.report_unused_qualifiers("bind", a);
         let colon = self.c_sym(":", SymbolKind::Punctuation);
         self.prefix_row(&[head, binders, colon, body])
     }
@@ -2209,11 +2210,12 @@ impl<'a> MathmlCompactParser<'a> {
     }
 
     /// Build a presentation node from an apply's operator + operands.
-    fn build_apply(&mut self, op: COp, mut a: Applied) -> NodeId {
-        a.claim_intervals(matches!(&op, COp::Token { name, .. } if matches!(name.as_str(), "int" | "sum" | "product")));
-        let (name, variant) = match &op {
+    #[inline(never)]
+    fn build_apply(&mut self, op: &COp, a: &mut Applied) -> NodeId {
+        a.claim_intervals(matches!(op, COp::Token { name, .. } if matches!(name.as_str(), "int" | "sum" | "product")));
+        let (name, variant) = match op {
             COp::Func(head) => {
-                return self.generic_apply(*head, a, None);
+                return self.generic_apply(*head, std::mem::take(a), None);
             },
             COp::Token { name, variant } => (name.as_str(), variant.as_deref()),
             COp::Strict { token, arity, name } => {
@@ -2224,13 +2226,13 @@ impl<'a> MathmlCompactParser<'a> {
                         "Content MathML <csymbol> {name} expects {arity} operand{}, got {}; its name and arguments were kept",
                         if *arity == 1 { "" } else { "s" }, a.args.len()
                     ));
-                    return self.generic_named(name, &mut a);
+                    return self.generic_named(name, a);
                 }
                 (*token, None)
             },
         };
-        let id = self.build_token_apply(name, variant, &mut a);
-        self.report_unused_qualifiers(name, &a);
+        let id = self.build_token_apply(name, variant, a);
+        self.report_unused_qualifiers(name, a);
         id
     }
 
@@ -2527,8 +2529,8 @@ impl<'a> MathmlCompactParser<'a> {
             "moment" => self.moment(&args, a),
             "lambda" => {
                 a.args = args;
-                let taken = std::mem::take(a);
-                self.lambda(taken)
+                let mut taken = std::mem::take(a);
+                self.lambda(&mut taken)
             },
             // Functions with the token as upright label
             "log" => {
@@ -2646,14 +2648,14 @@ impl<'a> MathmlCompactParser<'a> {
         self.c_op_named(token)
     }
 
-    fn quantifier(&mut self, sym: &str, mut a: Applied) -> NodeId {
+    fn quantifier(&mut self, sym: &str, a: &mut Applied) -> NodeId {
         let owner = if sym == "\u{2200}" {
             "forall"
         } else {
             "exists"
         };
-        let id = self.quantifier_in(sym, owner, &mut a);
-        self.report_unused_qualifiers(owner, &a);
+        let id = self.quantifier_in(sym, owner, a);
+        self.report_unused_qualifiers(owner, a);
         id
     }
 

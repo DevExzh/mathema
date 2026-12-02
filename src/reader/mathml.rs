@@ -720,62 +720,23 @@ impl<'a> MathmlCompactParser<'a> {
         let max_children = max_children.min(AstArena::MAX_CHILDREN);
         let mut body_in_text_style = false;
         let runs_start = self.size_runs.len();
-        self.depth += 1;
-        if self.depth > MAX_PARSE_DEPTH {
-            return Err(Error::MathmlParse {
-                message: format!(
-                    "maximum nesting depth ({MAX_PARSE_DEPTH}) exceeded in <{parent_tag}>"
-                ),
-            });
-        }
+        self.bump_depth(parent_tag)?;
         let mut nodes: SmallVec<[NodeId; 8]> = SmallVec::new();
         loop {
             crate::error::request_checkpoint(1)?;
             self.arena.check_limits()?;
-            let event = self.reader_read_event();
+            let event = self
+                .reader_read_event()
+                .map_err(|e| event_error(parent_tag, e))?;
             if nodes.len() >= max_children {
-                match &event {
-                    Ok(Event::Start(_) | Event::Empty(_)) => {
-                        return Err(table_length_error());
-                    },
-                    Ok(Event::Text(text)) if !text.as_ref().trim().is_empty() => {
-                        return Err(table_length_error());
-                    },
-                    Ok(Event::CData(text)) if !text.as_ref().trim().is_empty() => {
-                        return Err(table_length_error());
-                    },
-                    Ok(Event::GeneralRef(reference))
-                        if !crate::unicode::resolve_entity(reference.as_ref())
-                            .is_some_and(|text| text.trim().is_empty()) =>
-                    {
-                        return Err(table_length_error());
-                    },
-                    Ok(Event::End(e)) if e.local_name().into_inner() == parent_tag => break,
-                    Ok(Event::Eof) => {
-                        self.note_unclosed(parent_tag);
-                        break;
-                    },
-                    Err(e) => {
-                        return Err(match e {
-                            Error::RequestCancelled => Error::RequestCancelled,
-                            Error::LimitExceeded { kind, limit } => Error::LimitExceeded {
-                                kind: *kind,
-                                limit: *limit,
-                            },
-                            Error::InputTooLarge { size, limit } => Error::InputTooLarge {
-                                size: *size,
-                                limit: *limit,
-                            },
-                            error => Error::MathmlParse {
-                                message: format!("XML error in <{parent_tag}>: {error}"),
-                            },
-                        });
-                    },
-                    _ => continue,
+                if self.at_child_list_end(parent_tag, event)? {
+                    break;
                 }
+                continue;
             }
+            let empty = matches!(event, Event::Empty(_));
             match event {
-                Ok(Event::Start(e)) => {
+                Event::Start(e) | Event::Empty(e) => {
                     let name = e.local_name().into_inner();
                     let child_style = script_modes
                         .and_then(|modes| modes.get(nodes.len()).copied())
@@ -788,56 +749,33 @@ impl<'a> MathmlCompactParser<'a> {
                             self.enter_accent_child_style(parent_tag, nodes.len())
                         },
                     };
-                    let id = if inspect_style
+                    let text_sized = inspect_style
                         && nodes.is_empty()
                         && name == "mstyle"
-                        && has_explicit_text_size(&e)
-                    {
-                        body_in_text_style = true;
+                        && has_explicit_text_size(&e);
+                    body_in_text_style |= text_sized;
+                    let id = if text_sized && !empty {
                         self.parse_mstyle(&e, true)?
                     } else if parent_tag == "semantics" {
-                        self.content_child(name, &e, false)?
+                        self.content_child(name, &e, empty)?
+                    } else if empty {
+                        self.parse_empty_element(name, &e)?
                     } else {
                         self.parse_element_by_name(name, &e)?
                     };
                     self.restore_style(previous);
                     nodes.push(id);
                 },
-                Ok(Event::Empty(e)) => {
-                    let name = e.local_name().into_inner();
-                    if inspect_style && nodes.is_empty() && name == "mstyle" {
-                        body_in_text_style = has_explicit_text_size(&e);
-                    }
-                    let child_style = script_modes
-                        .and_then(|modes| modes.get(nodes.len()).copied())
-                        .unwrap_or(ScriptChildMode::Script);
-                    let previous = match child_style {
-                        ScriptChildMode::Script => {
-                            self.enter_script_child_style(parent_tag, nodes.len())
-                        },
-                        ScriptChildMode::Accent => {
-                            self.enter_accent_child_style(parent_tag, nodes.len())
-                        },
-                    };
-                    let id = if parent_tag == "semantics" {
-                        self.content_child(name, &e, true)?
-                    } else {
-                        self.parse_empty_element(name, &e)?
-                    };
-                    self.restore_style(previous);
-                    nodes.push(id);
-                },
-                Ok(Event::End(e)) => {
+                Event::End(e) => {
                     if e.local_name().into_inner() == parent_tag {
                         break;
                     }
                 },
-                Ok(Event::Eof) => {
+                Event::Eof => {
                     self.note_unclosed(parent_tag);
                     break;
                 },
-                Err(e) => return Err(event_error(parent_tag, e)),
-                Ok(event) => {
+                event => {
                     let Some(text) = character_data(event) else {
                         continue;
                     };
@@ -873,6 +811,28 @@ impl<'a> MathmlCompactParser<'a> {
             nodes[0] = self.flatten_ids(&[marker, nodes[0]]);
         }
         Ok((nodes, sized))
+    }
+
+    /// Once the list is full, only whitespace and the end of the element fit.
+    #[cold]
+    fn at_child_list_end(&mut self, parent_tag: &str, event: Event<'_>) -> Result<bool> {
+        match event {
+            Event::Start(_) | Event::Empty(_) => Err(table_length_error()),
+            Event::Text(text) if !text.as_ref().trim().is_empty() => Err(table_length_error()),
+            Event::CData(text) if !text.as_ref().trim().is_empty() => Err(table_length_error()),
+            Event::GeneralRef(reference)
+                if !crate::unicode::resolve_entity(reference.as_ref())
+                    .is_some_and(|text| text.trim().is_empty()) =>
+            {
+                Err(table_length_error())
+            },
+            Event::End(e) => Ok(e.local_name().into_inner() == parent_tag),
+            Event::Eof => {
+                self.note_unclosed(parent_tag);
+                Ok(true)
+            },
+            _ => Ok(false),
+        }
     }
 
     fn parse_child_id(&mut self, parent_tag: &str) -> Result<NodeId> {
@@ -952,6 +912,7 @@ impl<'a> MathmlCompactParser<'a> {
         Ok(event)
     }
 
+    #[inline(never)]
     fn track_xml_scope(&mut self, event: &Event<'_>) -> Result<()> {
         if std::mem::take(&mut self.empty_namespace_scope) {
             self.pop_namespace_scope();
@@ -1823,6 +1784,8 @@ impl<'a> MathmlCompactParser<'a> {
         result
     }
 
+    // Each open element keeps this dispatcher on the stack while reading its
+    // children. Keep the larger per-element handlers in their own frames.
     fn parse_element_by_name_inner(
         &mut self,
         name: &str,
@@ -1848,34 +1811,22 @@ impl<'a> MathmlCompactParser<'a> {
         {
             return self.parse_sized_element(name, start, &mathsize);
         }
+        self.parse_element_body(name, start)
+    }
+
+    #[inline(never)]
+    fn parse_element_body(
+        &mut self,
+        name: &str,
+        start: &quick_xml::events::BytesStart<'_>,
+    ) -> Result<NodeId> {
         match name {
             "mn" => {
                 let text = self.read_text_content(name)?;
                 let sid = self.arena.push_str(&text);
                 Ok(self.arena.push_node(CompactNode::Number(sid)))
             },
-            "mi" => {
-                let mathvariant = get_attr(start, "mathvariant");
-                let text = self.read_text_content(name)?;
-                let sid = self.arena.push_str(&text);
-                if let Some(variant) = mathvariant
-                    && let Some(style) = mathvariant_to_style(&variant)
-                    && self.mathvariant_style != Some(style)
-                    && (style != TextStyle::Italic
-                        || self.mathvariant_style.is_some()
-                        || text.chars().count() > 1)
-                    && !(style == TextStyle::Normal
-                        && text.chars().count() > 1
-                        && self
-                            .mathvariant_style
-                            .is_none_or(|inherited| inherited == TextStyle::Normal))
-                {
-                    let inner = self.arena.push_node(CompactNode::Identifier(sid));
-                    let span = self.arena.push_children_deferred(&[inner]);
-                    return Ok(self.arena.push_node(CompactNode::Styled(style, span)));
-                }
-                Ok(self.arena.push_node(CompactNode::Identifier(sid)))
-            },
+            "mi" => self.parse_mi(start),
             "mo" => {
                 let text = self.read_text_content(name)?;
                 Ok(self.operator_token(&text, start))
@@ -1888,17 +1839,7 @@ impl<'a> MathmlCompactParser<'a> {
                 let sid = self.arena.push_str(&text);
                 Ok(self.arena.push_node(CompactNode::Text(mathvariant, sid)))
             },
-            "ms" => {
-                // String literal: render content wrapped in quotes.
-                let lquote = get_attr(start, "lquote").unwrap_or_else(|| "\"".into());
-                let rquote = get_attr(start, "rquote").unwrap_or_else(|| "\"".into());
-                let text = self.read_text_content(name)?;
-                let quoted = format!("{lquote}{text}{rquote}");
-                let sid = self.arena.push_str(&quoted);
-                Ok(self
-                    .arena
-                    .push_node(CompactNode::Text(TextStyle::Normal, sid)))
-            },
+            "ms" => self.parse_ms(start),
             "mglyph" => {
                 // Glyph by font reference; we cannot load arbitrary fonts, so
                 // fall back to the `alt` text (or the referenced character).
@@ -1910,96 +1851,8 @@ impl<'a> MathmlCompactParser<'a> {
                     .push_node(CompactNode::Text(TextStyle::Normal, sid)))
             },
             "mspace" => Ok(self.mspace(start)),
-            "mrow" => {
-                let attrs = mrow_attributes(start);
-                let reflected = match attrs.style.as_deref() {
-                    Some(style) => has_horizontal_reflection(style),
-                    None => matches!(attrs.reflect.as_deref(), Some("text" | "math")),
-                };
-                let mark_start = self.fence_marks.len();
-                let runs_start = self.size_runs.len();
-                let enclosing = self.fence_depth;
-                self.fence_depth = start
-                    .attributes()
-                    .next()
-                    .is_none()
-                    .then_some(self.depth + 1);
-                let previous_variant = self.mathvariant_style;
-                if attrs.atom_type == Some(MathAtomType::Op) && attrs.structured_operator.is_some()
-                {
-                    self.mathvariant_style = Some(TextStyle::Normal);
-                }
-                let result = self.read_children(name, reflected);
-                self.mathvariant_style = previous_variant;
-                let (mut children, sized) = result?;
-                self.fence_depth = enclosing;
-                let fenced = self.recover_fenced_row(&mut children, mark_start, runs_start);
-                self.fence_marks.truncate(mark_start);
-                if let Some(fenced) = fenced {
-                    self.size_runs.truncate(runs_start);
-                    return Ok(fenced);
-                }
-                self.splice_size_runs(&mut children, runs_start);
-                self.size_runs.truncate(runs_start);
-                if reflected {
-                    let content = self.flatten_ids(&children);
-                    let text_mode = attrs.reflect.as_deref() == Some("text")
-                        || sized
-                        || attrs.explicit_text_size;
-                    Ok(self
-                        .arena
-                        .push_node(CompactNode::Reflect { content, text_mode }))
-                } else if let Some(atom_type) = attrs.atom_type
-                    // MathJax's REL row is a `\bigm` atom only around a sized
-                    // delimiter; otherwise it classes the operator it wraps.
-                    && (atom_type != MathAtomType::Rel || self.is_single_scaled(&children))
-                {
-                    let content = self.flatten_ids(&children);
-                    Ok(self.marked_atom(atom_type, content, &attrs))
-                } else if let Some(class) = attrs.operator_class
-                    && let Some(atom) = self.classed_operator(&children, class)
-                {
-                    Ok(atom)
-                } else {
-                    let span = self.arena.push_children_deferred(&children);
-                    Ok(self.arena.push_node(CompactNode::Row(span)))
-                }
-            },
-            "mfrac" => {
-                let children = self.parse_children(name)?;
-                let bevelled =
-                    get_attr(start, "bevelled").is_some_and(|value| is_true_mathml_boolean(&value));
-                let thickness = get_attr(start, "linethickness");
-                for attribute in ["numalign", "denomalign"] {
-                    if get_attr(start, attribute)
-                        .is_some_and(|value| !value.trim().eq_ignore_ascii_case("center"))
-                    {
-                        self.style_warning(format!(
-                            "mfrac {attribute} is not represented; the fraction alignment was approximated"
-                        ));
-                    }
-                }
-                let kind = if bevelled {
-                    // The shared AST already has a skewed fraction variant,
-                    // which is the MathML bevelled presentation.
-                    FractionKind::Skewed
-                } else if thickness.as_deref().is_some_and(is_zero_length) {
-                    FractionKind::NoBar
-                } else {
-                    if let Some(value) = thickness.as_deref()
-                        && !value.trim().eq_ignore_ascii_case("medium")
-                    {
-                        self.style_warning(format!(
-                            "mfrac linethickness=\"{value}\" is not represented; the default fraction rule was used"
-                        ));
-                    }
-                    FractionKind::Normal
-                };
-                let (num, den) = self.two_child_ids(children);
-                Ok(self
-                    .arena
-                    .push_node(CompactNode::Fraction { kind, num, den }))
-            },
+            "mrow" => self.parse_mrow(start),
+            "mfrac" => self.parse_mfrac(start),
             "msqrt" => {
                 let id = self.parse_child_id(name)?;
                 Ok(self.arena.push_node(CompactNode::Sqrt(id)))
@@ -2033,264 +1886,20 @@ impl<'a> MathmlCompactParser<'a> {
                 }
                 Ok(self.arena.push_node(CompactNode::SubSup { base, sub, sup }))
             },
-            "mover" => {
-                let accent = get_attr(start, "accent");
-                let is_accent = accent.as_deref().is_some_and(is_true_mathml_boolean);
-                let movable = !is_accent;
-                let child_styles = [
-                    ScriptChildMode::Script,
-                    if is_accent {
-                        ScriptChildMode::Accent
-                    } else {
-                        ScriptChildMode::Script
-                    },
-                ];
-                let children = self
-                    .read_children_with_script_modes(name, false, Some(&child_styles))
-                    .map(|(children, _)| children)?;
-                let (base, over) = self.two_child_ids(children);
-                if let Some(node) = self.mathml_accent(
-                    base,
-                    over,
-                    AccentPosition::Above,
-                    is_accent,
-                    get_attr(start, "data-mathema-accent-decoration").as_deref(),
-                ) {
-                    return Ok(node);
-                }
-                if movable
-                    && let Some(node) = self.scripted_operator(base, NodeId::NONE, over, true)
-                {
-                    return Ok(node);
-                }
-                Ok(self.arena.push_node(CompactNode::Overscript {
-                    base,
-                    over,
-                    movable_limits: movable,
-                }))
-            },
-            "munder" => {
-                let accent = get_attr(start, "accentunder");
-                let is_accent = accent.as_deref().is_some_and(is_true_mathml_boolean);
-                let child_styles = [
-                    ScriptChildMode::Script,
-                    if is_accent {
-                        ScriptChildMode::Accent
-                    } else {
-                        ScriptChildMode::Script
-                    },
-                ];
-                let children = self
-                    .read_children_with_script_modes(name, false, Some(&child_styles))
-                    .map(|(children, _)| children)?;
-                let (base, under) = self.two_child_ids(children);
-                if let Some(node) = self.mathml_accent(
-                    base,
-                    under,
-                    AccentPosition::Below,
-                    is_accent,
-                    get_attr(start, "data-mathema-accent-decoration").as_deref(),
-                ) {
-                    return Ok(node);
-                }
-                if !is_accent
-                    && let Some(node) = self.scripted_operator(base, under, NodeId::NONE, true)
-                {
-                    return Ok(node);
-                }
-                Ok(self.arena.push_node(CompactNode::Underscript {
-                    base,
-                    under,
-                    movable_limits: !is_accent,
-                }))
-            },
-            "munderover" => {
-                let accent = get_attr(start, "accent")
-                    .as_deref()
-                    .is_some_and(is_true_mathml_boolean);
-                let accent_under = get_attr(start, "accentunder")
-                    .as_deref()
-                    .is_some_and(is_true_mathml_boolean);
-                let child_styles = [
-                    ScriptChildMode::Script,
-                    if accent_under {
-                        ScriptChildMode::Accent
-                    } else {
-                        ScriptChildMode::Script
-                    },
-                    if accent {
-                        ScriptChildMode::Accent
-                    } else {
-                        ScriptChildMode::Script
-                    },
-                ];
-                let children = self
-                    .read_children_with_script_modes(name, false, Some(&child_styles))
-                    .map(|(children, _)| children)?;
-                let (base, under, over) = self.three_child_ids(children);
-                // `munderover` has independent `accent` and `accentunder`
-                // flags. The public AST stores one accent flag per wrapper,
-                // so preserve both flags as nested wrappers when either is
-                // present. This also prevents an explicitly movable integral
-                // from being collapsed into a default TeX n-ary node.
-                if accent || accent_under {
-                    let inner = self.arena.push_node(CompactNode::Underscript {
-                        base,
-                        under,
-                        movable_limits: !accent_under,
-                    });
-                    return Ok(self.arena.push_node(CompactNode::Overscript {
-                        base: inner,
-                        over,
-                        movable_limits: !accent,
-                    }));
-                }
-                if let Some(node) = self.scripted_operator(base, under, over, true) {
-                    return Ok(node);
-                }
-                Ok(self.arena.push_node(CompactNode::UnderOver {
-                    base,
-                    under,
-                    over,
-                    movable_limits: true,
-                }))
-            },
-            "mfenced" => {
-                let open = get_attr(start, "open").unwrap_or_else(|| "(".into());
-                let close = get_attr(start, "close").unwrap_or_else(|| ")".into());
-                let children = self.parse_children(name)?;
-                let separators = get_attr(start, "separators");
-                let content =
-                    self.fenced_content(&children, separators.as_deref().unwrap_or(","))?;
-                let open_sid = self.arena.push_str(&open);
-                let close_sid = self.arena.push_str(&close);
-                Ok(self.arena.push_node(CompactNode::Fenced {
-                    open: open_sid,
-                    close: close_sid,
-                    content,
-                }))
-            },
-            "mtable" => {
-                for attribute in [
-                    "rowalign",
-                    "columnwidth",
-                    "equalrows",
-                    "equalcolumns",
-                    "side",
-                    "minlabelspacing",
-                ] {
-                    if get_attr(start, attribute)
-                        .is_some_and(|value| !table_attribute_is_noop(attribute, &value))
-                    {
-                        self.style_warning(format!(
-                            "MathML mtable {attribute} is not represented; the table layout was approximated"
-                        ));
-                    }
-                }
-                let table_columns = parse_column_aligns(get_attr(start, "columnalign"));
-                let table =
-                    self.with_table_style(start, true, |p| p.parse_table(name, &table_columns))?;
-                self.finish_table(start, table)
-            },
+            "mover" => self.parse_mover(start),
+            "munder" => self.parse_munder(start),
+            "munderover" => self.parse_munderover(start),
+            "mfenced" => self.parse_mfenced(start),
+            "mtable" => self.parse_mtable(start),
             "mphantom" => {
                 let id = self.parse_child_id(name)?;
                 Ok(self
                     .arena
                     .push_node(CompactNode::Phantom(id, PhantomKind::Full)))
             },
-            "menclose" => {
-                let notation = get_attr(start, "notation").unwrap_or_default();
-                let (children, sized) = self.read_children(name, true)?;
-                let mut id = self.flatten_ids(&children);
-                let text_mode = sized || has_explicit_text_size(start);
-                let has = |mark: &str| notation.split_ascii_whitespace().any(|n| n == mark);
-                let diagonal = match (has("updiagonalstrike"), has("downdiagonalstrike")) {
-                    (true, true) => Some(StrokeKind::Cross),
-                    (true, false) => Some(StrokeKind::Forward),
-                    (false, true) => Some(StrokeKind::Backward),
-                    (false, false) => None,
-                };
-                let strokes = [
-                    diagonal,
-                    has("horizontalstrike").then_some(StrokeKind::Horizontal),
-                    has("verticalstrike").then_some(StrokeKind::Vertical),
-                ];
-                let has_stroke = strokes.iter().any(Option::is_some);
-                for stroke in strokes.into_iter().flatten() {
-                    id = self.arena.push_node(CompactNode::Cancel {
-                        stroke,
-                        content: id,
-                    });
-                }
-                let top_right = has("actuarial") || (has("top") && has("right"));
-                let rounded_box = has("roundedbox");
-                let circle = has("circle");
-                if rounded_box || circle {
-                    let notation = if circle { "circle" } else { "roundedbox" };
-                    self.style_warning(format!(
-                        "menclose notation=\"{notation}\" was approximated as a rectangular box"
-                    ));
-                }
-                let full_box = has("box")
-                    || rounded_box
-                    || circle
-                    || (top_right && has("bottom") && has("left"));
-                if top_right && !full_box {
-                    Ok(self.arena.push_node(CompactNode::Actuarial {
-                        content: id,
-                        text_mode,
-                    }))
-                } else if full_box || !has_stroke {
-                    let (background, border) = menclose_colors(start);
-                    let bg_color = background
-                        .as_deref()
-                        .map(|color| self.arena.push_str(color))
-                        .unwrap_or_else(|| self.arena.push_str(""));
-                    let border_color = border
-                        .as_deref()
-                        .map(|color| self.arena.push_str(color))
-                        .unwrap_or_else(|| self.arena.push_str(""));
-                    Ok(self.arena.push_node(CompactNode::Boxed {
-                        content: id,
-                        bg_color,
-                        border_color,
-                    }))
-                } else {
-                    Ok(id)
-                }
-            },
+            "menclose" => self.parse_menclose(start),
             "mstyle" => self.parse_mstyle(start, false),
-            "merror" => {
-                // The writer's form for an undefined LaTeX control sequence:
-                // the command's spelling, then one `<mrow>` per possible
-                // argument. Only a name the LaTeX reader itself keeps as
-                // undefined is read so, never a command it knows or a
-                // dangerous primitive; any other error is read as its
-                // content.
-                let children = self.parse_children(name)?;
-                if let [first, arguments @ ..] = &children[..]
-                    && let CompactNode::Text(TextStyle::Normal, text) = *self.arena.node(*first)
-                    && crate::ast::undefined::writes_as_command(self.arena.str_val(text))
-                {
-                    let groups: SmallVec<[NodeId; 4]> = arguments
-                        .iter()
-                        .map(|&group| {
-                            if matches!(*self.arena.node(group), CompactNode::Row(_)) {
-                                group
-                            } else {
-                                let span = self.arena.push_children_deferred(&[group]);
-                                self.arena.push_node(CompactNode::Row(span))
-                            }
-                        })
-                        .collect();
-                    let arguments = self.arena.push_children_deferred(&groups);
-                    return Ok(self.arena.push_node(CompactNode::UndefinedCommand {
-                        name: text,
-                        arguments,
-                    }));
-                }
-                Ok(self.flatten_ids(&children))
-            },
+            "merror" => self.parse_merror(),
             "mpadded" => {
                 let attributes = ["width", "height", "depth", "lspace", "voffset"];
                 if attributes.into_iter().any(|attribute| {
@@ -2305,51 +1914,7 @@ impl<'a> MathmlCompactParser<'a> {
                 self.parse_child_id(name)
             },
             "mmultiscripts" => self.parse_multiscripts_element(name),
-            "maction" => {
-                let action = get_attr(start, "actiontype").unwrap_or_else(|| "toggle".into());
-                let selection_text = get_attr(start, "selection");
-                let selection = selection_text
-                    .as_deref()
-                    .and_then(|value| value.trim().parse::<usize>().ok())
-                    .filter(|&value| value > 0)
-                    .unwrap_or(1);
-                let children = self.parse_children(name)?;
-                if !matches!(
-                    action.trim(),
-                    "toggle" | "tooltip" | "statusline" | "highlight"
-                ) {
-                    self.style_warning(format!(
-                        "MathML maction actiontype=\"{action}\" is not interactive here; the selected child was kept"
-                    ));
-                }
-                if selection_text.is_some()
-                    && selection == 1
-                    && selection_text.as_deref() != Some("1")
-                {
-                    self.style_warning(
-                        "MathML maction selection was invalid; the first child was kept".into(),
-                    );
-                }
-                if selection > children.len() && !children.is_empty() {
-                    self.style_warning(format!(
-                        "MathML maction selection {selection} exceeded the available children; the first child was kept"
-                    ));
-                }
-                let index = selection
-                    .saturating_sub(1)
-                    .min(children.len().saturating_sub(1));
-                if children.len() > 1 || selection != 1 {
-                    self.style_warning(format!(
-                        "MathML maction alternate content and interactivity were dropped; child {} was kept",
-                        index + 1
-                    ));
-                }
-                Ok(children
-                    .get(index)
-                    .copied()
-                    .or_else(|| children.first().copied())
-                    .unwrap_or_else(|| self.empty_row()))
-            },
+            "maction" => self.parse_maction(start),
             "semantics" => {
                 let children = self.parse_children(name)?;
                 if let Some(&first) = children.first() {
@@ -2370,6 +1935,437 @@ impl<'a> MathmlCompactParser<'a> {
                 Ok(self.flatten_ids(&children))
             },
         }
+    }
+
+    #[inline(never)]
+    fn parse_mi(&mut self, start: &quick_xml::events::BytesStart<'_>) -> Result<NodeId> {
+        let mathvariant = get_attr(start, "mathvariant");
+        let text = self.read_text_content("mi")?;
+        let sid = self.arena.push_str(&text);
+        if let Some(variant) = mathvariant
+            && let Some(style) = mathvariant_to_style(&variant)
+            && self.mathvariant_style != Some(style)
+            && (style != TextStyle::Italic
+                || self.mathvariant_style.is_some()
+                || text.chars().count() > 1)
+            && !(style == TextStyle::Normal
+                && text.chars().count() > 1
+                && self
+                    .mathvariant_style
+                    .is_none_or(|inherited| inherited == TextStyle::Normal))
+        {
+            let inner = self.arena.push_node(CompactNode::Identifier(sid));
+            let span = self.arena.push_children_deferred(&[inner]);
+            return Ok(self.arena.push_node(CompactNode::Styled(style, span)));
+        }
+        Ok(self.arena.push_node(CompactNode::Identifier(sid)))
+    }
+
+    #[inline(never)]
+    fn parse_ms(&mut self, start: &quick_xml::events::BytesStart<'_>) -> Result<NodeId> {
+        // String literal: render content wrapped in quotes.
+        let lquote = get_attr(start, "lquote").unwrap_or_else(|| "\"".into());
+        let rquote = get_attr(start, "rquote").unwrap_or_else(|| "\"".into());
+        let text = self.read_text_content("ms")?;
+        let quoted = format!("{lquote}{text}{rquote}");
+        let sid = self.arena.push_str(&quoted);
+        Ok(self
+            .arena
+            .push_node(CompactNode::Text(TextStyle::Normal, sid)))
+    }
+
+    #[inline(never)]
+    fn parse_mfenced(&mut self, start: &quick_xml::events::BytesStart<'_>) -> Result<NodeId> {
+        let open = get_attr(start, "open").unwrap_or_else(|| "(".into());
+        let close = get_attr(start, "close").unwrap_or_else(|| ")".into());
+        let children = self.parse_children("mfenced")?;
+        let separators = get_attr(start, "separators");
+        let content = self.fenced_content(&children, separators.as_deref().unwrap_or(","))?;
+        let open_sid = self.arena.push_str(&open);
+        let close_sid = self.arena.push_str(&close);
+        Ok(self.arena.push_node(CompactNode::Fenced {
+            open: open_sid,
+            close: close_sid,
+            content,
+        }))
+    }
+
+    #[inline(never)]
+    fn parse_merror(&mut self) -> Result<NodeId> {
+        // The writer's form for an undefined LaTeX control sequence:
+        // the command's spelling, then one `<mrow>` per possible
+        // argument. Only a name the LaTeX reader itself keeps as
+        // undefined is read so, never a command it knows or a
+        // dangerous primitive; any other error is read as its
+        // content.
+        let children = self.parse_children("merror")?;
+        if let [first, arguments @ ..] = &children[..]
+            && let CompactNode::Text(TextStyle::Normal, text) = *self.arena.node(*first)
+            && crate::ast::undefined::writes_as_command(self.arena.str_val(text))
+        {
+            let groups: SmallVec<[NodeId; 4]> = arguments
+                .iter()
+                .map(|&group| {
+                    if matches!(*self.arena.node(group), CompactNode::Row(_)) {
+                        group
+                    } else {
+                        let span = self.arena.push_children_deferred(&[group]);
+                        self.arena.push_node(CompactNode::Row(span))
+                    }
+                })
+                .collect();
+            let arguments = self.arena.push_children_deferred(&groups);
+            return Ok(self.arena.push_node(CompactNode::UndefinedCommand {
+                name: text,
+                arguments,
+            }));
+        }
+        Ok(self.flatten_ids(&children))
+    }
+
+    #[inline(never)]
+    fn parse_mrow(&mut self, start: &quick_xml::events::BytesStart<'_>) -> Result<NodeId> {
+        let attrs = mrow_attributes(start);
+        let reflected = match attrs.style.as_deref() {
+            Some(style) => has_horizontal_reflection(style),
+            None => matches!(attrs.reflect.as_deref(), Some("text" | "math")),
+        };
+        let mark_start = self.fence_marks.len();
+        let runs_start = self.size_runs.len();
+        let enclosing = self.fence_depth;
+        self.fence_depth = start
+            .attributes()
+            .next()
+            .is_none()
+            .then_some(self.depth + 1);
+        let previous_variant = self.mathvariant_style;
+        if attrs.atom_type == Some(MathAtomType::Op) && attrs.structured_operator.is_some() {
+            self.mathvariant_style = Some(TextStyle::Normal);
+        }
+        let result = self.read_children("mrow", reflected);
+        self.mathvariant_style = previous_variant;
+        let (mut children, sized) = result?;
+        self.fence_depth = enclosing;
+        let fenced = self.recover_fenced_row(&mut children, mark_start, runs_start);
+        self.fence_marks.truncate(mark_start);
+        if let Some(fenced) = fenced {
+            self.size_runs.truncate(runs_start);
+            return Ok(fenced);
+        }
+        self.splice_size_runs(&mut children, runs_start);
+        self.size_runs.truncate(runs_start);
+        if reflected {
+            let content = self.flatten_ids(&children);
+            let text_mode =
+                attrs.reflect.as_deref() == Some("text") || sized || attrs.explicit_text_size;
+            Ok(self
+                .arena
+                .push_node(CompactNode::Reflect { content, text_mode }))
+        } else if let Some(atom_type) = attrs.atom_type
+            // MathJax's REL row is a `\bigm` atom only around a sized
+            // delimiter; otherwise it classes the operator it wraps.
+            && (atom_type != MathAtomType::Rel || self.is_single_scaled(&children))
+        {
+            let content = self.flatten_ids(&children);
+            Ok(self.marked_atom(atom_type, content, &attrs))
+        } else if let Some(class) = attrs.operator_class
+            && let Some(atom) = self.classed_operator(&children, class)
+        {
+            Ok(atom)
+        } else {
+            let span = self.arena.push_children_deferred(&children);
+            Ok(self.arena.push_node(CompactNode::Row(span)))
+        }
+    }
+
+    #[inline(never)]
+    fn parse_mfrac(&mut self, start: &quick_xml::events::BytesStart<'_>) -> Result<NodeId> {
+        let children = self.parse_children("mfrac")?;
+        let bevelled =
+            get_attr(start, "bevelled").is_some_and(|value| is_true_mathml_boolean(&value));
+        let thickness = get_attr(start, "linethickness");
+        for attribute in ["numalign", "denomalign"] {
+            if get_attr(start, attribute)
+                .is_some_and(|value| !value.trim().eq_ignore_ascii_case("center"))
+            {
+                self.style_warning(format!(
+                    "mfrac {attribute} is not represented; the fraction alignment was approximated"
+                ));
+            }
+        }
+        let kind = if bevelled {
+            // The shared AST already has a skewed fraction variant,
+            // which is the MathML bevelled presentation.
+            FractionKind::Skewed
+        } else if thickness.as_deref().is_some_and(is_zero_length) {
+            FractionKind::NoBar
+        } else {
+            if let Some(value) = thickness.as_deref()
+                && !value.trim().eq_ignore_ascii_case("medium")
+            {
+                self.style_warning(format!(
+                    "mfrac linethickness=\"{value}\" is not represented; the default fraction rule was used"
+                ));
+            }
+            FractionKind::Normal
+        };
+        let (num, den) = self.two_child_ids(children);
+        Ok(self
+            .arena
+            .push_node(CompactNode::Fraction { kind, num, den }))
+    }
+
+    #[inline(never)]
+    fn parse_mover(&mut self, start: &quick_xml::events::BytesStart<'_>) -> Result<NodeId> {
+        let accent = get_attr(start, "accent");
+        let is_accent = accent.as_deref().is_some_and(is_true_mathml_boolean);
+        let movable = !is_accent;
+        let child_styles = [
+            ScriptChildMode::Script,
+            if is_accent {
+                ScriptChildMode::Accent
+            } else {
+                ScriptChildMode::Script
+            },
+        ];
+        let children = self
+            .read_children_with_script_modes("mover", false, Some(&child_styles))
+            .map(|(children, _)| children)?;
+        let (base, over) = self.two_child_ids(children);
+        if let Some(node) = self.mathml_accent(
+            base,
+            over,
+            AccentPosition::Above,
+            is_accent,
+            get_attr(start, "data-mathema-accent-decoration").as_deref(),
+        ) {
+            return Ok(node);
+        }
+        if movable && let Some(node) = self.scripted_operator(base, NodeId::NONE, over, true) {
+            return Ok(node);
+        }
+        Ok(self.arena.push_node(CompactNode::Overscript {
+            base,
+            over,
+            movable_limits: movable,
+        }))
+    }
+
+    #[inline(never)]
+    fn parse_munder(&mut self, start: &quick_xml::events::BytesStart<'_>) -> Result<NodeId> {
+        let accent = get_attr(start, "accentunder");
+        let is_accent = accent.as_deref().is_some_and(is_true_mathml_boolean);
+        let child_styles = [
+            ScriptChildMode::Script,
+            if is_accent {
+                ScriptChildMode::Accent
+            } else {
+                ScriptChildMode::Script
+            },
+        ];
+        let children = self
+            .read_children_with_script_modes("munder", false, Some(&child_styles))
+            .map(|(children, _)| children)?;
+        let (base, under) = self.two_child_ids(children);
+        if let Some(node) = self.mathml_accent(
+            base,
+            under,
+            AccentPosition::Below,
+            is_accent,
+            get_attr(start, "data-mathema-accent-decoration").as_deref(),
+        ) {
+            return Ok(node);
+        }
+        if !is_accent && let Some(node) = self.scripted_operator(base, under, NodeId::NONE, true) {
+            return Ok(node);
+        }
+        Ok(self.arena.push_node(CompactNode::Underscript {
+            base,
+            under,
+            movable_limits: !is_accent,
+        }))
+    }
+
+    #[inline(never)]
+    fn parse_munderover(&mut self, start: &quick_xml::events::BytesStart<'_>) -> Result<NodeId> {
+        let accent = get_attr(start, "accent")
+            .as_deref()
+            .is_some_and(is_true_mathml_boolean);
+        let accent_under = get_attr(start, "accentunder")
+            .as_deref()
+            .is_some_and(is_true_mathml_boolean);
+        let child_styles = [
+            ScriptChildMode::Script,
+            if accent_under {
+                ScriptChildMode::Accent
+            } else {
+                ScriptChildMode::Script
+            },
+            if accent {
+                ScriptChildMode::Accent
+            } else {
+                ScriptChildMode::Script
+            },
+        ];
+        let children = self
+            .read_children_with_script_modes("munderover", false, Some(&child_styles))
+            .map(|(children, _)| children)?;
+        let (base, under, over) = self.three_child_ids(children);
+        // `munderover` has independent `accent` and `accentunder`
+        // flags. The public AST stores one accent flag per wrapper,
+        // so preserve both flags as nested wrappers when either is
+        // present. This also prevents an explicitly movable integral
+        // from being collapsed into a default TeX n-ary node.
+        if accent || accent_under {
+            let inner = self.arena.push_node(CompactNode::Underscript {
+                base,
+                under,
+                movable_limits: !accent_under,
+            });
+            return Ok(self.arena.push_node(CompactNode::Overscript {
+                base: inner,
+                over,
+                movable_limits: !accent,
+            }));
+        }
+        if let Some(node) = self.scripted_operator(base, under, over, true) {
+            return Ok(node);
+        }
+        Ok(self.arena.push_node(CompactNode::UnderOver {
+            base,
+            under,
+            over,
+            movable_limits: true,
+        }))
+    }
+
+    #[inline(never)]
+    fn parse_mtable(&mut self, start: &quick_xml::events::BytesStart<'_>) -> Result<NodeId> {
+        for attribute in [
+            "rowalign",
+            "columnwidth",
+            "equalrows",
+            "equalcolumns",
+            "side",
+            "minlabelspacing",
+        ] {
+            if get_attr(start, attribute)
+                .is_some_and(|value| !table_attribute_is_noop(attribute, &value))
+            {
+                self.style_warning(format!(
+                    "MathML mtable {attribute} is not represented; the table layout was approximated"
+                ));
+            }
+        }
+        let table_columns = parse_column_aligns(get_attr(start, "columnalign"));
+        let table =
+            self.with_table_style(start, true, |p| p.parse_table("mtable", &table_columns))?;
+        self.finish_table(start, table)
+    }
+
+    #[inline(never)]
+    fn parse_menclose(&mut self, start: &quick_xml::events::BytesStart<'_>) -> Result<NodeId> {
+        let notation = get_attr(start, "notation").unwrap_or_default();
+        let (children, sized) = self.read_children("menclose", true)?;
+        let mut id = self.flatten_ids(&children);
+        let text_mode = sized || has_explicit_text_size(start);
+        let has = |mark: &str| notation.split_ascii_whitespace().any(|n| n == mark);
+        let diagonal = match (has("updiagonalstrike"), has("downdiagonalstrike")) {
+            (true, true) => Some(StrokeKind::Cross),
+            (true, false) => Some(StrokeKind::Forward),
+            (false, true) => Some(StrokeKind::Backward),
+            (false, false) => None,
+        };
+        let strokes = [
+            diagonal,
+            has("horizontalstrike").then_some(StrokeKind::Horizontal),
+            has("verticalstrike").then_some(StrokeKind::Vertical),
+        ];
+        let has_stroke = strokes.iter().any(Option::is_some);
+        for stroke in strokes.into_iter().flatten() {
+            id = self.arena.push_node(CompactNode::Cancel {
+                stroke,
+                content: id,
+            });
+        }
+        let top_right = has("actuarial") || (has("top") && has("right"));
+        let rounded_box = has("roundedbox");
+        let circle = has("circle");
+        if rounded_box || circle {
+            let notation = if circle { "circle" } else { "roundedbox" };
+            self.style_warning(format!(
+                "menclose notation=\"{notation}\" was approximated as a rectangular box"
+            ));
+        }
+        let full_box =
+            has("box") || rounded_box || circle || (top_right && has("bottom") && has("left"));
+        if top_right && !full_box {
+            Ok(self.arena.push_node(CompactNode::Actuarial {
+                content: id,
+                text_mode,
+            }))
+        } else if full_box || !has_stroke {
+            let (background, border) = menclose_colors(start);
+            let bg_color = background
+                .as_deref()
+                .map(|color| self.arena.push_str(color))
+                .unwrap_or_else(|| self.arena.push_str(""));
+            let border_color = border
+                .as_deref()
+                .map(|color| self.arena.push_str(color))
+                .unwrap_or_else(|| self.arena.push_str(""));
+            Ok(self.arena.push_node(CompactNode::Boxed {
+                content: id,
+                bg_color,
+                border_color,
+            }))
+        } else {
+            Ok(id)
+        }
+    }
+
+    #[inline(never)]
+    fn parse_maction(&mut self, start: &quick_xml::events::BytesStart<'_>) -> Result<NodeId> {
+        let action = get_attr(start, "actiontype").unwrap_or_else(|| "toggle".into());
+        let selection_text = get_attr(start, "selection");
+        let selection = selection_text
+            .as_deref()
+            .and_then(|value| value.trim().parse::<usize>().ok())
+            .filter(|&value| value > 0)
+            .unwrap_or(1);
+        let children = self.parse_children("maction")?;
+        if !matches!(
+            action.trim(),
+            "toggle" | "tooltip" | "statusline" | "highlight"
+        ) {
+            self.style_warning(format!(
+                "MathML maction actiontype=\"{action}\" is not interactive here; the selected child was kept"
+            ));
+        }
+        if selection_text.is_some() && selection == 1 && selection_text.as_deref() != Some("1") {
+            self.style_warning(
+                "MathML maction selection was invalid; the first child was kept".into(),
+            );
+        }
+        if selection > children.len() && !children.is_empty() {
+            self.style_warning(format!(
+                "MathML maction selection {selection} exceeded the available children; the first child was kept"
+            ));
+        }
+        let index = selection
+            .saturating_sub(1)
+            .min(children.len().saturating_sub(1));
+        if children.len() > 1 || selection != 1 {
+            self.style_warning(format!(
+                "MathML maction alternate content and interactivity were dropped; child {} was kept",
+                index + 1
+            ));
+        }
+        Ok(children
+            .get(index)
+            .copied()
+            .or_else(|| children.first().copied())
+            .unwrap_or_else(|| self.empty_row()))
     }
 
     /// Whether `children`, ignoring empty style rows, is one sized delimiter.
