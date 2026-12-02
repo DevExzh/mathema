@@ -557,10 +557,10 @@ fn bare_delimiters_keep_their_size() {
         r#"<mrow><mo fence="true" form="prefix" stretchy="true" symmetric="true">|</mo><mi>x</mi><mi>|</mi><mi>y</mi><mo fence="true" form="postfix" stretchy="true" symmetric="true">|</mo></mrow>"#,
     );
     for (theirs, latex) in [
-        // KaTeX, MathJax, and this writer before.
+        // KaTeX's spelling of `|x|` keeps the authored U+2223.
         (
             r#"<mi mathvariant="normal">∣</mi><mi>x</mi><mi mathvariant="normal">∣</mi>"#,
-            "|x|",
+            r"\mathord{\mid}x\mathord{\mid}",
         ),
         (
             r#"<mo data-mjx-texclass="ORD" stretchy="false">|</mo>"#,
@@ -570,7 +570,7 @@ fn bare_delimiters_keep_their_size() {
             r#"<mo fence="true" stretchy="true" form="prefix">|</mo>"#,
             "|",
         ),
-        (r#"<mi mathvariant="normal">∥</mi>"#, r"\|"),
+        (r#"<mi mathvariant="normal">∥</mi>"#, r"\mathord{\parallel}"),
         (r#"<mo stretchy="true" form="prefix">(</mo>"#, "("),
         (r#"<mo largeop="true" form="prefix">∑</mo>"#, r"\sum"),
         (r#"<mo stretchy="false">(</mo>"#, "("),
@@ -968,6 +968,63 @@ fn mpadded_dimensions_are_kept_or_reported() {
         "{:?}",
         parsed.diagnostics()
     );
+    // A width shrunk below zero is zero (MathML 3 §3.3.6.2); around content
+    // of unknown width the decrement is reported.
+    let rule = |padded: &str| {
+        let xml = format!(
+            r#"<math><mi>x</mi><mpadded {padded}><mspace width="1em" height="1em" mathbackground="black"/></mpadded><mi>y</mi></math>"#
+        );
+        let parsed = mathema::from_mathml_with(&xml, &config).unwrap();
+        let messages: Vec<_> = parsed
+            .diagnostics()
+            .iter()
+            .map(|d| d.message.clone())
+            .collect();
+        (parsed.to_latex().unwrap(), messages)
+    };
+    assert_eq!(
+        rule(r#"width="-2em""#),
+        (r"x{\rule{1em}{1em}\hspace{-1em}}y".to_owned(), vec![])
+    );
+    assert_eq!(
+        rule(r#"width="-0.5em""#),
+        (r"x{\rule{1em}{1em}\hspace{-0.5em}}y".to_owned(), vec![])
+    );
+    let parsed = mathema::from_mathml_with(
+        r#"<math><mpadded width="-0.2em"><mi>g</mi></mpadded></math>"#,
+        &config,
+    )
+    .unwrap();
+    assert!(
+        parsed
+            .diagnostics()
+            .iter()
+            .any(|d| d.message.contains("mpadded width")),
+        "{:?}",
+        parsed.diagnostics()
+    );
+    // A raised rule keeps its lift; its paint is reported.
+    let (latex, messages) = rule(r#"voffset="+0.5em" height="+0.5em" mathbackground="red""#);
+    assert_eq!(latex, r"x\rule[0.5em]{1em}{1em}y");
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.contains("mpadded mathbackground")),
+        "{messages:?}"
+    );
+    let parsed = mathema::from_mathml_with(
+        r#"<math><mpadded height="0" depth="0" style="color:red"><mi>g</mi></mpadded></math>"#,
+        &config,
+    )
+    .unwrap();
+    assert!(
+        parsed
+            .diagnostics()
+            .iter()
+            .any(|d| d.message.contains("mpadded style")),
+        "{:?}",
+        parsed.diagnostics()
+    );
 }
 
 /// Each `menclose` notation is drawn by the node that draws it in LaTeX, or
@@ -986,7 +1043,7 @@ fn menclose_notations_are_drawn_or_reported() {
         ("updiagonalstrike", r"\cancel{x}", None),
         ("downdiagonalstrike", r"\bcancel{x}", None),
         ("updiagonalstrike downdiagonalstrike", r"\xcancel{x}", None),
-        ("horizontalstrike", r"\sout{x}", None),
+        ("horizontalstrike", r"\cancel{x}", None),
         ("verticalstrike", r"\cancel{x}", None),
         ("left", r"\left| x \right.", Some("left")),
         ("right", r"\left. x \right|", Some("right")),
@@ -1052,7 +1109,7 @@ fn menclose_notations_are_drawn_or_reported() {
     }
     // A strike keeps its direction through LaTeX, or LaTeX's writer says it
     // could not.
-    for (notation, warned) in [("horizontalstrike", false), ("verticalstrike", true)] {
+    for (notation, warned) in [("horizontalstrike", true), ("verticalstrike", true)] {
         let xml = format!(r#"<math><menclose notation="{notation}"><mi>x</mi></menclose></math>"#);
         let (latex, diagnostics) = from_mathml(&xml)
             .unwrap()
@@ -1063,7 +1120,7 @@ fn menclose_notations_are_drawn_or_reported() {
         assert_eq!(
             diagnostics
                 .iter()
-                .any(|d| d.message.contains("vertical strike")),
+                .any(|d| d.message.contains(" strike has no")),
             warned,
             "{diagnostics:?}"
         );
@@ -1174,11 +1231,30 @@ fn authored_operator_properties_are_kept() {
             "stable after one pass"
         );
     }
-    // KaTeX's own bars are TeX's `|` and `\|`.
-    let katex = read(
-        r#"<math><mi mathvariant="normal">∣</mi><mi>x</mi><mi mathvariant="normal">∣</mi></math>"#,
+    // Upright too, as KaTeX writes `|` and `\|`: the code point is kept.
+    for glyph in ["∣", "∥"] {
+        let parsed = read(&format!(
+            r#"<math><mi mathvariant="normal">{glyph}</mi><mi>x</mi></math>"#
+        ));
+        let mathml = parsed.to_mathml().unwrap();
+        assert!(mathml.contains(glyph), "{mathml}");
+        assert_eq!(read(&mathml).to_mathml().unwrap(), mathml);
+    }
+    // A stretchy operator MathML does not stretch is reported, and a colon
+    // spaced only after it is punctuation.
+    let slash = read(
+        r#"<math><mi>a</mi><mo stretchy="true">/</mo><mfrac><mi>b</mi><mi>c</mi></mfrac></math>"#,
     );
-    assert_eq!(katex.to_latex().unwrap(), "|x|");
+    assert!(
+        slash
+            .diagnostics()
+            .iter()
+            .any(|d| d.message.contains(r#"on "/" is not represented"#)),
+        "{:?}",
+        slash.diagnostics()
+    );
+    let colon = read(r#"<math><mi>a</mi><mo lspace="0em" rspace="0.25em">:</mo><mi>b</mi></math>"#);
+    assert_eq!(colon.to_latex().unwrap(), r"a\colon b");
 }
 
 /// amsmath's `\mod#1`, `\pod#1` and `\pmod#1` do not group their argument:
@@ -1193,6 +1269,9 @@ fn mod_arguments_are_not_groups() {
     assert!(mathml(r"a\pod{n}^2").contains(r#"<msup><mo stretchy="false">)</mo>"#));
     // A single token is the argument as it is.
     assert!(mathml(r"a\mod n^2").contains("<msup><mi>n</mi>"));
+    // A group in the argument is one atom: `\mod{{a+b}}^2` scripts a+b.
+    assert_eq!(mathml(r"a\mod{{a+b}}^2"), mathml(r"a\mod{}{a+b}^2"));
+    assert!(mathml(r"a\mod{{a+b}}^2").contains("<msup><mrow><mi>a</mi>"));
 }
 
 /// What each writer writes reads back as itself: the second serialization
@@ -1202,6 +1281,8 @@ fn first_serializations_are_fixed_points() {
     use mathema::Format::UnicodeMath;
     for (input, from, to) in [
         (r"\pod'+1", LaTeX, UnicodeMath),
+        (r"x{'_0{}}", LaTeX, LaTeX),
+        (r"x{{}_0'}", LaTeX, LaTeX),
         (r"a\mathrel{]}=b", LaTeX, MathML),
         (r"\foo\mathord{\mathrel{>}}>>B", LaTeX, MathML),
         (r"\foo{+\ce{}}x", LaTeX, LaTeX),

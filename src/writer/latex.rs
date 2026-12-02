@@ -1372,6 +1372,12 @@ fn write_empty_base_script_markers(buf: &mut LatexBuffer, arena: &AstArena, scri
 /// Leading scripts, or the group they are read back as where their base can
 /// take none (`{{}_{s}/}`).
 fn is_leading_script_group(arena: &AstArena, prev: Option<NodeId>, id: NodeId) -> bool {
+    // A row written without braces is its one written child.
+    if let CompactNode::Row(span) = *arena.node(id)
+        && let Some(only) = sole_written_child(arena, arena.children(span))
+    {
+        return is_leading_script_group(arena, prev, only);
+    }
     match *arena.node(id) {
         CompactNode::Row(span) => {
             let scripts = |id| is_script_with_empty_base(arena, id);
@@ -2722,12 +2728,18 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                 StrokeKind::Forward => "cancel",
                 StrokeKind::Backward => "bcancel",
                 StrokeKind::Cross => "xcancel",
-                // ulem's, which the reader takes back.
-                StrokeKind::Horizontal => "sout",
-                StrokeKind::Vertical => {
+                // ulem's `\sout` needs a package that MathJax lacks; the
+                // cancel package, KaTeX and MathJax draw only diagonals.
+                StrokeKind::Horizontal | StrokeKind::Vertical => {
+                    let direction = if stroke == StrokeKind::Horizontal {
+                        "horizontal"
+                    } else {
+                        "vertical"
+                    };
                     buf.report.add(|| {
-                        r"a vertical strike has no LaTeX command; it was written as \cancel"
-                            .to_owned()
+                        format!(
+                            r"a {direction} strike has no cancel-package command; it was written as the diagonal \cancel"
+                        )
                     });
                     "cancel"
                 },

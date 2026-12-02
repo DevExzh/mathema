@@ -6477,12 +6477,17 @@ impl LatexCompactParser {
         if !rest.starts_with('{') {
             return Ok(input);
         }
-        let (rest, group) = self.parse_braced_group(rest)?;
-        match *self.arena.node(group) {
-            CompactNode::Row(span) if !span.is_empty() => {
-                nodes.extend_from_slice(self.arena.children(span));
-            },
-            _ => nodes.push(group),
+        // The group's items join the list; a group among them (`{{a+b}}`)
+        // stays one item, the base of what follows.
+        let (rest, _) = char('{')(rest)?;
+        let (rest, ids) = self.parse_node_list(rest)?;
+        let (rest, _) = ws(rest)?;
+        let (rest, _) = char('}')(rest)?;
+        let ids = self.resolve_infix_fraction(ids);
+        if ids.is_empty() {
+            nodes.push(self.arena.push_node(CompactNode::Row(NodeSpan::EMPTY)));
+        } else {
+            nodes.extend_from_slice(&ids);
         }
         let base = nodes[nodes.len() - 1];
         let (rest, scripted) = self.parse_scripts(rest, base)?;

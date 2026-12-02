@@ -703,6 +703,9 @@ impl<'a> MathmlCompactParser<'a> {
             if kind == SymbolKind::Open {
                 opens.push((id, out.len() + 1));
                 out.push(id);
+            } else if kind != SymbolKind::Close {
+                self.unstretched_operator(id);
+                out.push(id);
             } else if let Some((open, from)) = opens.pop() {
                 let (Some(open_sid), Some(close_sid)) =
                     (self.fence_delimiter(open), self.fence_delimiter(id))
@@ -736,6 +739,19 @@ impl<'a> MathmlCompactParser<'a> {
             .to_owned();
         self.style_warning(format!(
             "mo stretchy=\"true\" on \"{glyph}\" has no partner in its row; it keeps its natural size"
+        ));
+    }
+
+    /// An operator an author made stretchy that MathML's dictionary does
+    /// not stretch: no node keeps that.
+    #[cold]
+    fn unstretched_operator(&mut self, id: NodeId) {
+        let glyph = match *self.arena.node(id) {
+            CompactNode::Symbol(_, sid) => self.arena.str_val(sid).to_owned(),
+            _ => return,
+        };
+        self.style_warning(format!(
+            "mo stretchy=\"true\" on \"{glyph}\" is not represented; it keeps its natural size"
         ));
     }
 
@@ -1227,6 +1243,7 @@ impl<'a> MathmlCompactParser<'a> {
                 height,
                 lift,
             };
+            self.report_lost_padding(&paint_attributes(start).collect::<Vec<_>>());
             return content;
         }
         // Only an unsigned zero sets a dimension to zero: a signed value is
@@ -1254,11 +1271,7 @@ impl<'a> MathmlCompactParser<'a> {
             .filter(|attribute| kind.is_none() || !zero(attribute))
             .filter(set)
             .collect();
-        lost.extend(
-            ["mathcolor", "mathbackground"]
-                .into_iter()
-                .filter(|attribute| get_attr(start, attribute).is_some()),
-        );
+        lost.extend(paint_attributes(start));
         // Space beside the content is kept as kerns, unless the padding
         // loses something else anyway (MathJax's `\xrightarrow` label).
         let sides = if kind == Some(PhantomKind::Vertical) || !lost.is_empty() {
@@ -1273,15 +1286,7 @@ impl<'a> MathmlCompactParser<'a> {
                 .filter(set);
             lost.splice(0..0, horizontal);
         }
-        if !lost.is_empty() {
-            let (names, verb, them) = match lost.as_slice() {
-                [one] => ((*one).to_owned(), "is", "it"),
-                _ => (lost.join(", "), "are", "them"),
-            };
-            self.style_warning(format!(
-                "mpadded {names} {verb} not represented; its content was kept without {them}"
-            ));
-        }
+        self.report_lost_padding(&lost);
         let id = match kind {
             Some(kind) => self
                 .arena
@@ -1301,6 +1306,18 @@ impl<'a> MathmlCompactParser<'a> {
         }
         let span = self.arena.push_children_deferred(&row);
         self.arena.push_node(CompactNode::Row(span))
+    }
+
+    /// Report the `mpadded` attributes that were not kept.
+    fn report_lost_padding(&mut self, lost: &[&str]) {
+        let (names, verb, them) = match lost {
+            [] => return,
+            [one] => ((*one).to_owned(), "is", "it"),
+            _ => (lost.join(", "), "are", "them"),
+        };
+        self.style_warning(format!(
+            "mpadded {names} {verb} not represented; its content was kept without {them}"
+        ));
     }
 
     /// The lift of a rule raised (or lowered) by `voffset` in an `mpadded`
@@ -1367,7 +1384,28 @@ impl<'a> MathmlCompactParser<'a> {
         };
         let grow = match width.as_deref() {
             None => None,
-            Some(value) if is_signed(value) => Some(kern(value)?),
+            Some(value) if is_signed(value) => {
+                let delta = kern(value)?;
+                match delta {
+                    MathLength::FontRelative(d) | MathLength::Absolute(d) if d.as_f64() >= 0.0 => {
+                        Some(delta)
+                    },
+                    // A width shrunk below zero is zero (MathML 3 §3.3.6.2),
+                    // which needs the content's own width: a rule's.
+                    MathLength::FontRelative(d) => {
+                        let CompactNode::Rule { width: own, .. } = *self.arena.node(content) else {
+                            return None;
+                        };
+                        let shrunk = own.plus(d)?;
+                        Some(MathLength::FontRelative(if shrunk.as_f64() < 0.0 {
+                            own.negated()?
+                        } else {
+                            d
+                        }))
+                    },
+                    _ => return None,
+                }
+            },
             Some(value) => {
                 let CompactNode::Rule { width: own, .. } = *self.arena.node(content) else {
                     return None;
@@ -2322,6 +2360,18 @@ impl<'a> MathmlCompactParser<'a> {
             || marked_bar && attrs.fixed_literal && attrs.form == FenceRole::Inferred
         {
             kind = SymbolKind::Ordinary;
+        } else if name == ":"
+            && attrs.zero_lspace
+            && get_attr(start, "rspace").is_some_and(|value| {
+                // A relation's own space after it is a relation beside another
+                // (`::`); another space only after it is punctuation, as
+                // `\colon` is.
+                !is_zero_length(&value)
+                    && !matches!(self.length(&value), Some(MathLength::FontRelative(r))
+                        if (r.as_f64() - 5.0 / 18.0).abs() < 1e-3)
+            })
+        {
+            kind = SymbolKind::Punctuation;
         }
         if vertical_line && attrs.fixed_literal && !attrs.fenced {
             match attrs.form {
@@ -2385,7 +2435,23 @@ impl<'a> MathmlCompactParser<'a> {
         };
         if attrs.stretchy && !named {
             self.wide_accents.insert(id);
-            if !attrs.fenced && matches!(kind, SymbolKind::Open | SymbolKind::Close) {
+            // A bracket pairs into a fence; another operator that does not
+            // stretch by itself is reported in its row.
+            let unstretched = || {
+                let mut chars = name.chars();
+                matches!((chars.next(), chars.next()), (Some(ch), None)
+                    if !crate::unicode::operators::is_stretchy(ch))
+            };
+            if !attrs.fenced
+                && (matches!(kind, SymbolKind::Open | SymbolKind::Close)
+                    || matches!(
+                        kind,
+                        SymbolKind::BinaryOp
+                            | SymbolKind::Relation
+                            | SymbolKind::Ordinary
+                            | SymbolKind::Punctuation
+                    ) && unstretched())
+            {
                 self.stretchy_brackets.insert(id);
             }
         }
@@ -2472,16 +2538,16 @@ impl<'a> MathmlCompactParser<'a> {
             });
         }
         let sid = self.arena.push_str(&text);
-        // KaTeX's bars, which TeX takes as ordinary symbols. KaTeX writes
-        // `|` and `\|` as upright U+2223 and U+2225; another producer's
-        // unmarked U+2223 or U+2225 is kept as written.
+        // Bars as identifiers are ordinary symbols, as TeX takes them. An
+        // authored U+2223 or U+2225 keeps its code point, upright or not
+        // (KaTeX writes `|` and `\|` as those).
         let style = mathvariant.as_deref().and_then(mathvariant_to_style);
         if let "|" | "∣" | "‖" | "∥" = &*text
             && matches!(style, None | Some(TextStyle::Normal | TextStyle::Italic))
         {
             let (glyph, kind) = match &*text {
-                "∣" | "∥" if style != Some(TextStyle::Normal) => (&*text, SymbolKind::Ordinary),
-                "|" | "∣" => ("|", SymbolKind::Fence),
+                "∣" | "∥" => (&*text, SymbolKind::Ordinary),
+                "|" => ("|", SymbolKind::Fence),
                 _ => ("‖", SymbolKind::Fence),
             };
             let sid = self.arena.push_str(glyph);
@@ -4383,6 +4449,17 @@ fn table_attribute_is_noop(name: &str, value: &str) -> bool {
 fn mpadded_attribute_is_noop(value: &str) -> bool {
     let value = value.trim();
     is_signed(value) && is_zero_length(&value[1..])
+}
+
+/// The attributes of an `mpadded` that paint, which no padding node keeps.
+fn paint_attributes<'a>(
+    start: &'a quick_xml::events::BytesStart<'_>,
+) -> impl Iterator<Item = &'static str> + 'a {
+    ["mathcolor", "mathbackground", "style"]
+        .into_iter()
+        .filter(|attribute| {
+            get_attr(start, attribute).is_some_and(|value| !value.trim().is_empty())
+        })
 }
 
 /// An `mpadded` value that changes its dimension relatively (`+0.1em`).

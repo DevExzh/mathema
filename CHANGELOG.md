@@ -241,17 +241,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - MathML `<mpadded>` follows MathML 3: an unsigned value sets a dimension and
   a signed one (even `+0em`) changes it. A smashed or raised rule, ours or
   KaTeX's and MathJax's, reads back as the rule; `width` and `lspace` padding
-  becomes space; any other attribute that cannot be kept is named in a
-  diagnostic.
-- `menclose` strikes are kept: horizontal as ulem's `\sout`, vertical as
-  `\cancel` with a writer diagnostic; `roundedbox circle` reports each
+  becomes space, a rule's width shrinking at most to zero; any other
+  attribute that cannot be kept (a decrement of unknown width, `mathcolor`,
+  `mathbackground`, `style`) is named in a diagnostic.
+- `menclose` horizontal and vertical strikes are written to LaTeX as the
+  diagonal `\cancel` with a writer diagnostic (LaTeX's cancel package, KaTeX
+  and MathJax have no straight strike); `roundedbox circle` reports each
   notation. Past the reader's 100 interpretations, a summary counts the ones
   not listed, by kind.
 - Authored MathML operator properties are kept: `stretchy="true"` brackets
-  are paired as growing fences (an unpaired one is reported), a zero-spaced
-  `:` stays ordinary, and `<mi>∣</mi>` and `<mi>∥</mi>` keep their code points.
+  are paired as growing fences (an unpaired one is reported, as is a
+  stretchy operator MathML's dictionary does not stretch, such as `/`), a
+  zero-spaced `:` stays ordinary and one spaced only after it is `\colon`,
+  and `<mi>∣</mi>` and `<mi>∥</mi>` keep their code points, upright too.
 - `\mod` takes its argument as amsmath does, unbraced: `\mod{a+b}^2` puts the
-  exponent on `b`, and `\pmod{n}^2` on the closing parenthesis.
+  exponent on `b`, `\mod{{a+b}}^2` on `a+b`, and `\pmod{n}^2` on the closing
+  parenthesis.
 - UnicodeMath's horizontal smash `⬌` (U+2B0C) reads as its operand with a
   diagnostic; it was an unknown character.
 - A replaced character (U+FFFD from `\char65535`) is the same element on every
