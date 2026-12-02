@@ -539,6 +539,8 @@ pub enum DiagnosticCode {
     RenderMissingGlyph,
     /// A raster renderer rejected a CSS paint spelling.
     RenderColorFallback,
+    /// The raster image was scaled to fit its maximum width.
+    RenderDownscaled,
     /// An SVG paint is resolved by the viewer or surrounding document.
     RenderHostPaint,
     /// An SVG paint could not be recognized and is passed through to the viewer.
@@ -555,6 +557,7 @@ impl DiagnosticCode {
             Self::UndefinedCommand => "undefined_command",
             Self::TargetLoss => "target_loss",
             Self::RenderMissingGlyph => "render_missing_glyph",
+            Self::RenderDownscaled => "render_downscaled",
             Self::RenderColorFallback => "render_color_fallback",
             Self::RenderHostPaint => "render_host_paint",
             Self::RenderUnrecognizedPaint => "render_unrecognized_paint",

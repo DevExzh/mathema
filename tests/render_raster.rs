@@ -1666,3 +1666,36 @@ fn png_prescripts_only_sup() {
 fn png_prescripts_only_sub() {
     assert_png(r"{}_{6}\text{C}");
 }
+
+#[test]
+fn wide_formulas_fit_the_requested_width() {
+    let parsed = from_latex(&vec!["x"; 5000].join("+")).unwrap();
+    let options = RasterOptions::default();
+    let (png, warnings) = parsed
+        .to_png_with_options_and_diagnostics(&options)
+        .unwrap();
+    let (width, height) = png_data_dimensions(&png);
+    assert_eq!(width, 8192);
+    assert!(height > 0);
+    assert!(warnings.iter().any(|w| w.message.contains("downscaled")));
+    let prepared = parsed.prepare_render(&options.render).unwrap();
+    assert!(
+        prepared
+            .raster_diagnostic_records(&options)
+            .unwrap()
+            .iter()
+            .any(|r| r.code == mathema::DiagnosticCode::RenderDownscaled)
+    );
+    let limits = mathema::RasterLimits::default().with_max_width(2048);
+    let smaller = prepared.to_png_with_limits(&options, &limits).unwrap();
+    assert_eq!(png_data_dimensions(&smaller), (2048, height.div_ceil(4)));
+    assert_eq!(
+        smaller,
+        mathema::render_to_image_with_limits(&parsed.expr(), &options, &limits).unwrap()
+    );
+    assert!(
+        prepared
+            .to_png_with_limits(&options, &limits.with_max_width(0))
+            .is_err()
+    );
+}

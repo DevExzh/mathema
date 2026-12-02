@@ -263,6 +263,14 @@ by the library's configured input-size limit before parsing starts.
 
 SVG output is **self-contained** for characters covered by the embedded Latin Modern Math faces: those glyph outlines are emitted as `<path>`/`<use>` elements. Characters without embedded coverage remain visible as `<text>` fallbacks and may depend on a client font. The diagnostic render routes report these fallbacks. SVG preserves CSS paint values for browser interpretation. PNG and JPEG accept named sRGB colors, 3/4/6/8-digit hex, and RGB or HSL functions with optional alpha. Raster diagnostics flag other paint values when the renderer substitutes black. SVG and PNG/JPEG share layout and covered glyph outlines, while rasterizer and fallback differences can affect pixel comparisons, so exact parity depends on the formula, scale, and renderer.
 
+PNG and JPEG fit wide expressions proportionally to 8,192 pixels, including
+the shared 0.08 em canvas padding. Set a smaller width with
+`RasterLimits::with_max_width`. The fitted height must also fit 8,192 pixels
+and the fitted area must fit `max_pixels`. The CLI prints a warning when it
+fits an image. Library callers can retrieve the warning through the diagnostic
+render methods. Use `mathema render --scale 0.5` to request half-size output
+or `--scale 2` for double resolution. SVG keeps the requested dimensions.
+
 Format names: `latex` (`tex`), `mathml` (`mml`), `omml`, `mtef`, `unicodemath` (`um`), `svg`, `png`, `jpeg` (`jpg`).
 
 Conversion and render commands use embedded-outline SVG by default. The builder

@@ -1785,3 +1785,32 @@ fn a_single_image_reaches_a_fifo_reader() {
     let bytes = reader.join().unwrap();
     assert!(bytes.starts_with(b"\x89PNG"), "{} bytes", bytes.len());
 }
+
+#[cfg(feature = "raster")]
+#[test]
+fn render_scale_and_automatic_width_fit() {
+    let png = |scale: &str| {
+        let output = mathema()
+            .args([
+                "render", "--format", "png", "--scale", scale, "--from", "latex", "x^2",
+            ])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        u32::from_be_bytes(output[16..20].try_into().unwrap())
+    };
+    assert!((i64::from(png("2")) - 2 * i64::from(png("1"))).abs() <= 1);
+    mathema()
+        .args(["render", "--format", "png", "--scale", "0", "x"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("scale must be finite"));
+    mathema()
+        .args(["render", "--format", "png", "--from", "latex"])
+        .write_stdin(vec!["x"; 5000].join("+"))
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("downscaled raster"));
+}

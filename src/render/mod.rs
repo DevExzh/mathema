@@ -818,6 +818,7 @@ impl PreparedRender {
             &limits.pixels(),
             limits.output(),
         )
+        .map(|(image, _)| image)
     }
 
     /// Emit a raster image and report missing glyphs and unsupported colors.
@@ -841,11 +842,7 @@ impl PreparedRender {
         options.validate()?;
         self.charge_output_work()?;
         self.validate_options(&options.render)?;
-        Ok(raster::raster_diagnostic_records_arena(
-            &self.layout_arena,
-            self.root,
-            &options.render.fg_color,
-        ))
+        raster::raster_records_for_output(&self.layout_arena, self.root, options)
     }
 
     /// Emit a raster image with diagnostics and a caller-selected pixel budget.
@@ -871,18 +868,19 @@ impl PreparedRender {
         options.validate()?;
         self.charge_output_work()?;
         self.validate_options(&options.render)?;
-        let diagnostics = raster::raster_diagnostics_arena(
+        let mut diagnostics = raster::raster_diagnostics_arena(
             &self.layout_arena,
             self.root,
             &options.render.fg_color,
         );
-        let image = raster::rasterize_layout_arena_with_output(
+        let (image, warning) = raster::rasterize_layout_arena_with_output(
             &self.layout_arena,
             self.root,
             options,
             &limits.pixels(),
             limits.output(),
         )?;
+        diagnostics.extend(warning);
         Ok((image, diagnostics))
     }
 

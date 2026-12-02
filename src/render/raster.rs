@@ -231,21 +231,23 @@ pub enum ImageFormat {
 /// Default raster area budget (25,165,824 pixels, at most 96 MiB of RGBA pixels).
 pub const DEFAULT_MAX_PIXELS: usize = 24 * 1024 * 1024;
 
-/// Resource limits applied before allocating a raster pixmap.
-///
-/// The 8,192-pixel per-side ceiling also applies to explicitly raised budgets.
+const MAX_DIMENSION: u32 = 8192;
+
+/// Limits applied before allocating a raster canvas. Widths above
+/// `max_width` are scaled to fit, preserving the aspect ratio. The height
+/// and pixel count of the fitted image must fit the allocation budget.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct RasterLimits {
     /// Maximum number of pixels allocated for one image.
     pub max_pixels: usize,
+    /// Maximum fitted width in pixels (1–8192, default 8192).
+    pub max_width: u32,
 }
 
 impl Default for RasterLimits {
     fn default() -> Self {
-        Self {
-            max_pixels: DEFAULT_MAX_PIXELS,
-        }
+        Self::with_max_pixels(DEFAULT_MAX_PIXELS)
     }
 }
 
@@ -261,15 +263,23 @@ impl RasterLimits {
 
     /// Permit any encoded length and any area within the hard per-side ceiling.
     pub const fn unlimited() -> Self {
-        Self {
-            max_pixels: usize::MAX,
-        }
+        Self::with_max_pixels(usize::MAX)
+    }
+
+    /// Choose the maximum output width. Rendering rejects values outside 1–8192.
+    #[must_use]
+    pub const fn with_max_width(mut self, max_width: u32) -> Self {
+        self.max_width = max_width;
+        self
     }
 
     /// Return limits with a caller-selected pixel allocation ceiling.
     #[must_use]
     pub const fn with_max_pixels(max_pixels: usize) -> Self {
-        Self { max_pixels }
+        Self {
+            max_pixels,
+            max_width: MAX_DIMENSION,
+        }
     }
 }
 
@@ -293,7 +303,7 @@ impl Default for RasterRequestLimits {
 
 impl From<RasterLimits> for RasterRequestLimits {
     fn from(pixels: RasterLimits) -> Self {
-        Self::with_max_pixels(pixels.max_pixels)
+        Self { pixels, output: pixels.encoded_limits() }
     }
 }
 
@@ -437,7 +447,7 @@ fn render_to_image_with_output_limits(
         MathStyle::Text
     };
     let root = super::layout::layout_expr(expr, style, &options.render);
-    rasterize_layout_with_output(&root, options, limits, output)
+    rasterize_layout_with_output(&root, options, limits, output).map(|(image, _)| image)
 }
 
 /// Render a compact math expression directly to raster image bytes (PNG or JPEG).
@@ -489,6 +499,7 @@ fn render_to_image_compact_with_output_limits(
         layout_arena.clear();
         let root = builder.layout(layout_arena, expr);
         rasterize_layout_arena_with_output(layout_arena, root, options, limits, output)
+            .map(|(image, _)| image)
     })
 }
 
@@ -556,8 +567,9 @@ fn render_to_image_with_diagnostics_and_output_limits(
         MathStyle::Text
     };
     let root = super::layout::layout_expr(expr, style, &options.render);
-    let diagnostics = raster_diagnostics(&root, &options.render.fg_color);
-    let image = rasterize_layout_with_output(&root, options, limits, output)?;
+    let mut diagnostics = raster_diagnostics(&root, &options.render.fg_color);
+    let (image, warning) = rasterize_layout_with_output(&root, options, limits, output)?;
+    diagnostics.extend(warning);
     Ok((image, diagnostics))
 }
 
@@ -621,9 +633,11 @@ fn render_to_image_compact_with_diagnostics_and_output_limits(
         let builder = super::layout::LayoutBuilder::new(style, &options.render);
         layout_arena.clear();
         let root = builder.layout(layout_arena, expr);
-        let diagnostics = raster_diagnostics_arena(layout_arena, root, &options.render.fg_color);
-        let image =
+        let mut diagnostics =
+            raster_diagnostics_arena(layout_arena, root, &options.render.fg_color);
+        let (image, warning) =
             rasterize_layout_arena_with_output(layout_arena, root, options, limits, output)?;
+        diagnostics.extend(warning);
         Ok((image, diagnostics))
     })
 }
@@ -713,6 +727,22 @@ pub(crate) fn raster_diagnostics_arena(
             span: record.span,
         })
         .collect()
+}
+
+pub(crate) fn raster_records_for_output(
+    arena: &LayoutArena,
+    root: LayoutBoxId,
+    options: &RasterOptions,
+) -> Result<Vec<DiagnosticRecord>> {
+    let canvas = RasterCanvas::for_arena(arena, root, options, &RasterLimits::default())?;
+    let mut records = raster_diagnostic_records_arena(arena, root, &options.render.fg_color);
+    if let Some(warning) = canvas.warning() {
+        records.push(DiagnosticRecord::from_owned_write(
+            warning,
+            DiagnosticCode::RenderDownscaled,
+        ));
+    }
+    Ok(records)
 }
 
 pub(crate) fn raster_diagnostic_records_arena(
@@ -841,13 +871,84 @@ fn compute_x_bounds(layout: &LayoutBox, x: f64) -> (f64, f64) {
     }
 }
 
+struct RasterCanvas {
+    width: u32,
+    height: u32,
+    em: f64,
+    origin_x: f64,
+    baseline: f64,
+    requested_width: f64,
+}
+
+impl RasterCanvas {
+    fn fit(
+        (left, width): (f64, f64),
+        height: f64,
+        depth: f64,
+        options: &RasterOptions,
+        limits: &RasterLimits,
+    ) -> Result<Self> {
+        if !(1..=MAX_DIMENSION).contains(&limits.max_width) {
+            return Err(crate::Error::Render {
+                message: format!("max_width must be in 1..={MAX_DIMENSION}"),
+            });
+        }
+        let width_em = width + 2.0 * super::CANVAS_PADDING_EM;
+        let requested_em = options.render.font_size_px * options.scale;
+        let requested_width = width_em * requested_em;
+        let em = requested_em.min(f64::from(limits.max_width) / width_em);
+        let height_px = (height + depth + 2.0 * super::CANVAS_PADDING_EM) * em;
+        if !requested_width.is_finite() || !height_px.is_finite() {
+            return Err(crate::Error::Render {
+                message: "non-finite raster canvas dimensions".into(),
+            });
+        }
+        let width = requested_width
+            .ceil()
+            .clamp(1.0, f64::from(limits.max_width)) as u32;
+        let height_px = height_px.ceil().max(1.0) as u32;
+        check_pixmap_limits(width, height_px, MAX_DIMENSION, limits)?;
+        Ok(Self {
+            width,
+            height: height_px,
+            em,
+            origin_x: (super::CANVAS_PADDING_EM - left) * em,
+            baseline: (height + super::CANVAS_PADDING_EM) * em,
+            requested_width,
+        })
+    }
+
+    fn for_arena(
+        arena: &LayoutArena,
+        root: LayoutBoxId,
+        options: &RasterOptions,
+        limits: &RasterLimits,
+    ) -> Result<Self> {
+        let bounds = super::emit::svg_x_bounds_px_arena(arena, root, 1.0);
+        let root = arena.get(root);
+        Self::fit(bounds, root.height, root.depth, options, limits)
+    }
+
+    fn warning(&self) -> Option<Diagnostic> {
+        (self.requested_width > f64::from(self.width)).then(|| Diagnostic {
+            kind: DiagnosticKind::Warning,
+            message: format!(
+                "downscaled raster from {:.0} px wide to {} px",
+                self.requested_width.ceil(),
+                self.width
+            ),
+            span: None,
+        })
+    }
+}
+
 #[cfg(test)]
 fn rasterize_layout(
     root: &LayoutBox,
     options: &RasterOptions,
     limits: &RasterLimits,
 ) -> Result<Vec<u8>> {
-    rasterize_layout_with_output(root, options, limits, &limits.encoded_limits())
+    rasterize_layout_with_output(root, options, limits, &limits.encoded_limits()).map(|(image, _)| image)
 }
 
 fn rasterize_layout_with_output(
@@ -855,72 +956,13 @@ fn rasterize_layout_with_output(
     options: &RasterOptions,
     limits: &RasterLimits,
     output: &OutputLimits,
-) -> Result<Vec<u8>> {
+) -> Result<(Vec<u8>, Option<Diagnostic>)> {
     output.check_bytes(0)?;
-    let em = options.render.font_size_px * options.scale;
-    let padding = super::CANVAS_PADDING_EM * em;
-
-    // Guard against excessive dimensions that could cause OOM
-    const MAX_PIXMAP_DIMENSION: u32 = 8192;
-
-    // Use the same horizontal bounds policy as SVG so leading negative space
-    // does not clip content and trailing layout width remains represented.
-    let (view_x_px, content_width_px) = super::emit::svg_x_bounds_px(root, em);
-    let x_shift_px = if view_x_px < 0.0 { -view_x_px } else { 0.0 };
-
-    let width = (content_width_px + padding * 2.0).ceil().max(1.0) as u32;
-    let height = ((root.height + root.depth) * em + padding * 2.0)
-        .ceil()
-        .max(1.0) as u32;
-
-    check_pixmap_limits(width, height, MAX_PIXMAP_DIMENSION, limits)?;
-
-    let mut pixmap = Pixmap::new(width, height).ok_or_else(|| crate::error::Error::Render {
-        message: format!("failed to create {width}x{height} pixmap"),
-    })?;
-
-    // Fill background
-    let bg = match options.background {
-        Some(rgba) => Color::from_rgba8(rgba[0], rgba[1], rgba[2], rgba[3]),
-        None => match options.format {
-            ImageFormat::Png => Color::from_rgba8(0, 0, 0, 0), // transparent
-            ImageFormat::Jpeg => Color::from_rgba8(255, 255, 255, 255), // white
-        },
-    };
-    pixmap.fill(bg);
-
-    let fg = parse_color(&options.render.fg_color);
-
-    with_raster_glyph_cache(|cache| {
-        prepare_raster_glyph_cache(cache);
-        let mut ctx = RasterCtx {
-            em,
-            fg,
-            cache,
-            local_glyphs: RasterGlyphs::default(),
-            glyph_rgba_buf: Vec::new(),
-            output,
-            work: 0,
-            failure: None,
-        };
-
-        // Shift content right by |view_x_px| so negatively-positioned glyphs are inside the pixmap.
-        let baseline_y = root.height * em + padding;
-        emit_raster_box(
-            &mut pixmap,
-            &mut ctx,
-            root,
-            padding + x_shift_px,
-            baseline_y,
-            HorizontalTransform::identity(),
-        );
-        if let Some(error) = ctx.failure {
-            return Err(error);
-        }
-
-        Ok(())
-    })?;
-    encode_image(&pixmap, options, output)
+    let bounds = super::emit::svg_x_bounds_px(root, 1.0);
+    let canvas = RasterCanvas::fit(bounds, root.height, root.depth, options, limits)?;
+    paint_canvas(canvas, options, output, |pixmap, ctx, x, y| {
+        emit_raster_box(pixmap, ctx, root, x, y, HorizontalTransform::identity());
+    })
 }
 
 pub(crate) fn rasterize_layout_arena_with_output(
@@ -929,28 +971,29 @@ pub(crate) fn rasterize_layout_arena_with_output(
     options: &RasterOptions,
     limits: &RasterLimits,
     output: &OutputLimits,
-) -> Result<Vec<u8>> {
+) -> Result<(Vec<u8>, Option<Diagnostic>)> {
     output.check_bytes(0)?;
-    let em = options.render.font_size_px * options.scale;
-    let padding = super::CANVAS_PADDING_EM * em;
+    let canvas = RasterCanvas::for_arena(arena, root, options, limits)?;
+    paint_canvas(canvas, options, output, |pixmap, ctx, x, y| {
+        emit_raster_box_arena(
+            pixmap,
+            ctx,
+            arena,
+            root,
+            x,
+            y,
+            HorizontalTransform::identity(),
+        );
+    })
+}
 
-    // Guard against excessive dimensions that could cause OOM
-    const MAX_PIXMAP_DIMENSION: u32 = 8192;
-
-    let root_box = arena.get(root);
-
-    // Use the same horizontal bounds policy as SVG so leading negative space
-    // does not clip content and trailing layout width remains represented.
-    let (view_x_px, content_width_px) = super::emit::svg_x_bounds_px_arena(arena, root, em);
-    let x_shift_px = if view_x_px < 0.0 { -view_x_px } else { 0.0 };
-
-    let width = (content_width_px + padding * 2.0).ceil().max(1.0) as u32;
-    let height = ((root_box.height + root_box.depth) * em + padding * 2.0)
-        .ceil()
-        .max(1.0) as u32;
-
-    check_pixmap_limits(width, height, MAX_PIXMAP_DIMENSION, limits)?;
-
+fn paint_canvas(
+    canvas: RasterCanvas,
+    options: &RasterOptions,
+    output: &OutputLimits,
+    draw: impl FnOnce(&mut Pixmap, &mut RasterCtx<'_>, f64, f64),
+) -> Result<(Vec<u8>, Option<Diagnostic>)> {
+    let (width, height, em) = (canvas.width, canvas.height, canvas.em);
     let mut pixmap = Pixmap::new(width, height).ok_or_else(|| crate::error::Error::Render {
         message: format!("failed to create {width}x{height} pixmap"),
     })?;
@@ -980,24 +1023,14 @@ pub(crate) fn rasterize_layout_arena_with_output(
             failure: None,
         };
 
-        // Shift content right by |view_x_px| so negatively-positioned glyphs are inside the pixmap.
-        let baseline_y = root_box.height * em + padding;
-        emit_raster_box_arena(
-            &mut pixmap,
-            &mut ctx,
-            arena,
-            root,
-            padding + x_shift_px,
-            baseline_y,
-            HorizontalTransform::identity(),
-        );
+        draw(&mut pixmap, &mut ctx, canvas.origin_x, canvas.baseline);
         if let Some(error) = ctx.failure {
             return Err(error);
         }
 
         Ok(())
     })?;
-    encode_image(&pixmap, options, output)
+    Ok((encode_image(&pixmap, options, output)?, canvas.warning()))
 }
 
 fn check_pixmap_limits(

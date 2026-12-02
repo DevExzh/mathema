@@ -204,6 +204,10 @@ pub struct RenderArgs {
     #[arg(long, default_value = "16")]
     pub font_size: f64,
 
+    /// Output scale applied to the font size (e.g. 2 for twice the resolution)
+    #[arg(long, default_value = "1")]
+    pub scale: f64,
+
     /// Foreground color (default: currentColor)
     #[arg(long, default_value = "currentColor")]
     pub color: String,
@@ -663,8 +667,13 @@ fn run_render(args: RenderArgs) -> Result<(), CliError> {
     validate_mtef_binary(args.mtef_binary, args.from, &inputs)?;
     let is_batch = inputs.len() > 1;
 
+    if !args.scale.is_finite() || args.scale <= 0.0 {
+        return Err(CliError::Render(
+            "scale must be finite and greater than zero".into(),
+        ));
+    }
     let render_opts = mathema::RenderOptions {
-        font_size_px: args.font_size,
+        font_size_px: args.font_size * args.scale,
         fg_color: args.color.clone(),
         ..mathema::RenderOptions::default()
     };
@@ -751,41 +760,14 @@ fn run_render(args: RenderArgs) -> Result<(), CliError> {
             write_output(svg.as_bytes(), output.take())?;
         },
         #[cfg(feature = "raster")]
-        Format::Png => {
-            let raster_opts = mathema::RasterOptions {
-                render: render_opts,
-                format: mathema::ImageFormat::Png,
-                ..mathema::RasterOptions::default()
-            };
-            let bytes = if args.diagnostics {
-                let (bytes, diagnostics) = conv
-                    .to_png_with_options_and_diagnostics(&raster_opts)
-                    .map_err(CliError::from_render)?;
-                print_diagnostics(&source_name, &diagnostics, true);
-                bytes
-            } else {
-                conv.to_png_with(&raster_opts)
-                    .map_err(CliError::from_render)?
-            };
-            write_output(&bytes, output.take())?;
-        },
-        #[cfg(feature = "raster")]
-        Format::Jpeg => {
-            let raster_opts = mathema::RasterOptions {
-                render: render_opts,
-                format: mathema::ImageFormat::Jpeg,
-                ..mathema::RasterOptions::default()
-            };
-            let bytes = if args.diagnostics {
-                let (bytes, diagnostics) = conv
-                    .to_jpeg_with_options_and_diagnostics(&raster_opts)
-                    .map_err(CliError::from_render)?;
-                print_diagnostics(&source_name, &diagnostics, true);
-                bytes
-            } else {
-                conv.to_jpeg_with(&raster_opts)
-                    .map_err(CliError::from_render)?
-            };
+        Format::Png | Format::Jpeg => {
+            let bytes = render_raster(
+                &conv,
+                args.format,
+                &render_opts,
+                &source_name,
+                args.diagnostics,
+            )?;
             write_output(&bytes, output.take())?;
         },
         _ => {
@@ -960,6 +942,32 @@ fn convert_binary_input(
     Ok((output, diagnostics))
 }
 
+#[cfg(feature = "raster")]
+fn render_raster(
+    conv: &mathema::ConvertResult,
+    format: Format,
+    render: &mathema::RenderOptions,
+    source: &str,
+    include_info: bool,
+) -> Result<Vec<u8>, CliError> {
+    let options = mathema::RasterOptions {
+        render: render.clone(),
+        format: if format == Format::Jpeg {
+            mathema::ImageFormat::Jpeg
+        } else {
+            mathema::ImageFormat::Png
+        },
+        ..Default::default()
+    };
+    let (bytes, diagnostics) = match options.format {
+        mathema::ImageFormat::Jpeg => conv.to_jpeg_with_options_and_diagnostics(&options),
+        mathema::ImageFormat::Png => conv.to_png_with_options_and_diagnostics(&options),
+    }
+    .map_err(CliError::from_render)?;
+    print_diagnostics(source, &diagnostics, include_info);
+    Ok(bytes)
+}
+
 /// Write a rendering to its planned output, or to stdout.
 #[cfg(feature = "render")]
 fn write_output(bytes: &[u8], output: Option<output::Plan>) -> Result<(), CliError> {
@@ -1073,39 +1081,13 @@ fn run_render_batch(
                 svg.map(String::into_bytes)
             },
             #[cfg(feature = "raster")]
-            _ => {
-                let raster_fmt = match render_format {
-                    Format::Jpeg => mathema::ImageFormat::Jpeg,
-                    _ => mathema::ImageFormat::Png,
-                };
-                let raster_opts = mathema::RasterOptions {
-                    render: svg_opts.render.clone(),
-                    format: raster_fmt,
-                    ..mathema::RasterOptions::default()
-                };
-                if input_options.include_info {
-                    let result = match raster_fmt {
-                        mathema::ImageFormat::Png => {
-                            conv.to_png_with_options_and_diagnostics(&raster_opts)
-                        },
-                        mathema::ImageFormat::Jpeg => {
-                            conv.to_jpeg_with_options_and_diagnostics(&raster_opts)
-                        },
-                    };
-                    result
-                        .map_err(CliError::from_render)
-                        .map(|(bytes, diagnostics)| {
-                            print_diagnostics(&source_name, &diagnostics, true);
-                            bytes
-                        })
-                } else {
-                    let result = match raster_fmt {
-                        mathema::ImageFormat::Png => conv.to_png_with(&raster_opts),
-                        mathema::ImageFormat::Jpeg => conv.to_jpeg_with(&raster_opts),
-                    };
-                    result.map_err(CliError::from_render)
-                }
-            },
+            _ => render_raster(
+                &conv,
+                render_format,
+                &svg_opts.render,
+                &source_name,
+                input_options.include_info,
+            ),
             #[cfg(not(feature = "raster"))]
             _ => Err(CliError::Unsupported(format!(
                 "{render_format:?} requires the 'raster' feature"
