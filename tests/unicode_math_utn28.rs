@@ -56,7 +56,8 @@ const EXAMPLES: &[(&str, &str)] = &[
     ("∜(a+b)", r"\sqrt[4]{a+ b}"),
     ("√(n&a+b)", r"\sqrt[n]{a+ b}"),
     ("▭(E = mc^2)", r"\boxed{E= m{c}^{2}}"),
-    ("(a+b)┴→", r"\overset{\rightarrow}{\left( a+b \right)}"),
+    // Section 3.8: the arrow stretches over a+b; the parentheses group it.
+    ("(a+b)┴→", r"\overrightarrow{a+ b}"),
     ("→┴a + b", r"\overset{a}{\rightarrow}+ b"),
     ("→┴(a+b)", r"\overset{a+ b}{\rightarrow}"),
     ("■(a&b@c&d)", r"\begin{matrix} a & b \\ c & d \end{matrix}"),

@@ -135,13 +135,20 @@ fn unicode_math_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
             "UnicodeMath has no \\middle delimiter that grows; {} was written as a symbol of fixed size",
             arena.str_val(*sid)
         )),
-        // UTN #28 section 3.8: a stretchy bracket above or below is written
-        // `┴⏞`, which is read back as a wide accent, its label as a script.
-        CompactNode::Overscript { over: mark, .. } | CompactNode::Underscript { under: mark, .. }
-            if is_stretchy_bracket(arena, *mark) =>
+        // UTN #28 section 3.8: a brace above or below reads back as it was
+        // (`⏞(a+b)`); the other stretchy brackets read back as accents.
+        CompactNode::Overscript { over: mark, .. }
+            if is_stretchy_bracket(arena, *mark) && !is_brace_mark(arena, *mark, true) =>
         {
             Some(
-                "UnicodeMath writes \\overbrace and \\underbrace as a stretchy bracket above or below (┴⏞, ┬⏟), which is read back as a wide accent with the spacing of one".into(),
+                "UnicodeMath reads a stretchy bracket above other than an overbrace (⎴, ⏜) back as an accent, with the spacing of one".into(),
+            )
+        },
+        CompactNode::Underscript { under: mark, .. }
+            if is_stretchy_bracket(arena, *mark) && !is_brace_mark(arena, *mark, false) =>
+        {
+            Some(
+                "UnicodeMath reads a stretchy bracket below other than an underbrace (⎵, ⏝) back as an accent, with the spacing of one".into(),
             )
         },
         // Math alphanumerics carry a style on letters and digits only
@@ -177,9 +184,21 @@ fn unicode_math_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
         } => Some(
             "UnicodeMath reads the combining overline and low line as a rule over or under their base (UTN #28 section 3.10); the fixed accent (\\overbar) is read back as \\overline or \\underline".into(),
         ),
-        CompactNode::Accent { accent, .. } if !is_unicode_combining_accent(*accent) => Some(format!(
-            "UnicodeMath writes the stretchy accent {accent} (\\overrightarrow and the like) as an above or below script (┴, ┬); it is read back as a script, with a script's spacing"
-        )),
+        CompactNode::Accent { accent, position, wide, .. }
+            if !is_unicode_combining_accent(*accent) && !reads_back_as_accent(*accent, *wide) =>
+        {
+            Some(format!(
+                "UnicodeMath has no accent {accent}; it is written as {} script ({}) and read back as one, with a script's spacing",
+                match position {
+                    AccentPosition::Above => "an above",
+                    AccentPosition::Below => "a below",
+                },
+                match position {
+                    AccentPosition::Above => '┴',
+                    AccentPosition::Below => '┬',
+                },
+            ))
+        },
         CompactNode::UndefinedCommand { .. } => Some(
             "UnicodeMath writes an undefined LaTeX command as text and loses its command identity".into(),
         ),
@@ -868,6 +887,61 @@ fn is_stretchy_bracket(arena: &AstArena, id: NodeId) -> bool {
         if matches!(arena.str_val(sid), "\u{23DC}" | "\u{23DD}" | "\u{23DE}" | "\u{23DF}" | "\u{23E0}" | "\u{23E1}" | "\u{23B4}" | "\u{23B5}"))
 }
 
+/// A brace above (`\\overbrace`, a shell) or below (`\\underbrace`), which
+/// UnicodeMath reads back as a symbol on that side of its base.
+fn is_brace_mark(arena: &AstArena, id: NodeId, above: bool) -> bool {
+    matches!(*arena.node(id), CompactNode::Symbol(_, sid)
+        if brace_side(arena.str_val(sid)) == Some(above))
+}
+
+/// Heap counterpart of [`is_brace_mark`].
+fn heap_brace(mark: &MathNode, above: bool) -> bool {
+    matches!(mark, MathNode::Symbol(_, glyph) if brace_side(glyph) == Some(above))
+}
+
+/// Heap counterpart of [`write_brace_c`].
+fn write_brace(out: &mut dyn UnicodeSink, mark: &MathNode, base: &MathNode, style: MathStyle) {
+    if let MathNode::Symbol(_, glyph) = mark {
+        out.push_str(glyph);
+    }
+    write_paren_if_complex(out, base, style);
+}
+
+/// A brace `mark` before its operand `base`: `⏞(a+b)`.
+fn write_brace_c(
+    out: &mut dyn UnicodeSink,
+    arena: &AstArena,
+    mark: NodeId,
+    base: NodeId,
+    style: MathStyle,
+) {
+    if let CompactNode::Symbol(_, sid) = *arena.node(mark) {
+        out.push_str(arena.str_val(sid));
+    }
+    write_paren_if_complex_c(out, arena, base, style);
+}
+
+/// Whether a brace glyph goes above (`true`) or below its base.
+fn brace_side(glyph: &str) -> Option<bool> {
+    match glyph {
+        "\u{23DE}" | "\u{23E0}" => Some(true),
+        "\u{23DF}" | "\u{23E1}" => Some(false),
+        _ => None,
+    }
+}
+
+/// Whether the reader takes `accent` written after `┴` or `┬` back as the
+/// same accent: a stretchy arrow, `\\overgroup`'s arc, or the wide bracket
+/// of `\\overbracket` (UTN #28 section 3.8).
+fn reads_back_as_accent(accent: char, wide: bool) -> bool {
+    if wide {
+        matches!(accent, '\u{23B4}' | '\u{23B5}')
+    } else {
+        crate::reader::unicode_math::is_stretchy_arrow(accent)
+            || matches!(accent, '\u{23DC}' | '\u{23DD}')
+    }
+}
+
 /// What writing a fraction of `kind` as `/` or `¦` loses.
 fn fraction_loss(kind: FractionKind) -> Option<String> {
     let what = match kind {
@@ -900,7 +974,20 @@ fn write_bound(
     };
     out.push(mark);
     if !line {
+        let start = out.len();
         write_arg(out);
+        // A bare arrow above or below is read as a stretchy accent
+        // (`\\overrightarrow`); in parentheses it is the script it was.
+        let mut written = out[start..].chars();
+        if matches!(mark, '┴' | '┬')
+            && written
+                .next()
+                .is_some_and(crate::reader::unicode_math::is_stretchy_arrow)
+            && written.next().is_none()
+        {
+            out.insert(start, '(');
+            out.push(')');
+        }
     }
 }
 
@@ -1293,6 +1380,21 @@ fn write_node(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
             }
         },
 
+        // UTN #28 section 3.8: a brace is a prefix operator (`⏞(a+b)`).
+        MathNode::Overscript {
+            base,
+            over: mark,
+            movable_limits: false,
+        } if heap_brace(mark, true) => {
+            write_brace(out, mark, base, style);
+        },
+        MathNode::Underscript {
+            base,
+            under: mark,
+            movable_limits: false,
+        } if heap_brace(mark, false) => {
+            write_brace(out, mark, base, style);
+        },
         MathNode::Overscript {
             base,
             over,
@@ -1674,6 +1776,10 @@ fn structured_decorated_base_needs_group(node: &MathNode) -> bool {
             atom_type: MathAtomType::Inner,
             ..
         } => false,
+        // Parentheses before an accent or a bound would group its content
+        // (UTN #28 section 3.10).
+        MathNode::Fenced { open, close, .. } => open == "(" && close == ")",
+        MathNode::Color { color, .. } if is_unicode_math_color(color) => false,
         MathNode::Color { content, .. } | MathNode::MathAtom { content, .. } => {
             structured_decorated_base_needs_group(content)
         },
@@ -1749,6 +1855,24 @@ fn write_structured_content(out: &mut dyn UnicodeSink, node: &MathNode, style: M
     match node {
         MathNode::Identifier(value) => write_structured_identifier_run(out, value),
         MathNode::Row(children) => write_structured_nodes_with_style(out, children, style),
+        // UTN #28 section 3.8: a brace is a prefix operator (`⏞("rate")`).
+        MathNode::Overscript {
+            base,
+            over: mark,
+            movable_limits: false,
+        }
+        | MathNode::Underscript {
+            base,
+            under: mark,
+            movable_limits: false,
+        } if heap_brace(mark, matches!(node, MathNode::Overscript { .. })) => {
+            if let MathNode::Symbol(_, glyph) = &**mark {
+                out.push_str(glyph);
+            }
+            out.push('(');
+            write_structured_content(out, base, style);
+            out.push(')');
+        },
         MathNode::Overscript {
             base,
             over,
@@ -2007,7 +2131,10 @@ fn write_accent_base(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyl
         | MathNode::Boxed { .. }
         | MathNode::Phantom(..)
         | MathNode::Nary { .. } => true,
-        MathNode::Fenced { open, close, .. } => !is_bracket_pair(open, close),
+        // Parentheses would group the accent's base (UTN #28 section 3.10).
+        MathNode::Fenced { open, close, .. } => {
+            !is_bracket_pair(open, close) || (open == "(" && close == ")")
+        },
         _ => false,
     };
     let grouped = grouped || ends_in_bound(node);
@@ -2040,8 +2167,10 @@ fn write_accent_base_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, 
         | CompactNode::Boxed { .. }
         | CompactNode::Phantom(..)
         | CompactNode::Nary { .. } => true,
+        // Parentheses would group the accent's base (UTN #28 section 3.10).
         CompactNode::Fenced { open, close, .. } => {
-            !is_bracket_pair(arena.str_val(open), arena.str_val(close))
+            let (open, close) = (arena.str_val(open), arena.str_val(close));
+            !is_bracket_pair(open, close) || (open == "(" && close == ")")
         },
         _ => false,
     };
@@ -2058,7 +2187,9 @@ fn write_accent_base_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, 
 /// The base of a bound. An accent is itself written with a bound's mark
 /// (`x┴⎴`), which a second one would join (`x┴(⎴┴n)`).
 fn write_bound_base(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
-    if ends_in_bound(node) {
+    if ends_in_bound(node)
+        || matches!(node, MathNode::Fenced { open, close, .. } if open == "(" && close == ")")
+    {
         out.push('〖');
         write_node(out, node, style);
         out.push('〗');
@@ -2074,6 +2205,7 @@ fn ends_in_bound(node: &MathNode) -> bool {
         MathNode::Row(children) | MathNode::Styled(_, children) => {
             matches!(children.as_slice(), [only] if ends_in_bound(only))
         },
+        MathNode::Color { color, .. } if is_unicode_math_color(color) => false,
         MathNode::Color { content, .. } | MathNode::Attributed { content, .. } => {
             ends_in_bound(content)
         },
@@ -2086,7 +2218,10 @@ fn ends_in_bound(node: &MathNode) -> bool {
 
 /// Compact counterpart of [`write_bound_base`].
 fn write_bound_base_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: MathStyle) {
-    if ends_in_bound_c(arena, id) {
+    if ends_in_bound_c(arena, id)
+        || matches!(*arena.node(id), CompactNode::Fenced { open, close, .. }
+            if arena.str_val(open) == "(" && arena.str_val(close) == ")")
+    {
         out.push('〖');
         write_node_c(out, arena, id, style);
         out.push('〗');
@@ -2102,7 +2237,9 @@ fn ends_in_bound_c(arena: &AstArena, id: NodeId) -> bool {
         CompactNode::Row(span) | CompactNode::Styled(_, span) => {
             matches!(*arena.children(span), [only] if ends_in_bound_c(arena, only))
         },
-        CompactNode::Color { content, .. } => ends_in_bound_c(arena, content),
+        CompactNode::Color { color, content } if !is_unicode_math_color(arena.str_val(color)) => {
+            ends_in_bound_c(arena, content)
+        },
         CompactNode::MathAtom { content, atom_type } => {
             atom_type != crate::ast::MathAtomType::Inner && ends_in_bound_c(arena, content)
         },
@@ -4359,6 +4496,21 @@ fn write_node_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
             }
         },
 
+        // UTN #28 section 3.8: a brace is a prefix operator (`⏞(a+b)`).
+        CompactNode::Overscript {
+            base,
+            over: mark,
+            movable_limits: false,
+        } if is_brace_mark(arena, mark, true) => {
+            write_brace_c(out, arena, mark, base, style);
+        },
+        CompactNode::Underscript {
+            base,
+            under: mark,
+            movable_limits: false,
+        } if is_brace_mark(arena, mark, false) => {
+            write_brace_c(out, arena, mark, base, style);
+        },
         CompactNode::Overscript {
             base,
             over,
@@ -4724,6 +4876,12 @@ fn structured_decorated_base_needs_group_c(arena: &AstArena, id: NodeId) -> bool
             atom_type: MathAtomType::Inner,
             ..
         } => false,
+        // Parentheses before an accent or a bound would group its content
+        // (UTN #28 section 3.10).
+        CompactNode::Fenced { open, close, .. } => {
+            arena.str_val(open) == "(" && arena.str_val(close) == ")"
+        },
+        CompactNode::Color { color, .. } if is_unicode_math_color(arena.str_val(color)) => false,
         CompactNode::Color { content, .. } | CompactNode::MathAtom { content, .. } => {
             structured_decorated_base_needs_group_c(arena, content)
         },
@@ -4765,6 +4923,29 @@ fn write_structured_content_c(
             write_structured_identifier_run(out, arena.str_val(value))
         },
         CompactNode::Row(span) => write_structured_nodes_c_with_style(out, arena, span, style),
+        // UTN #28 section 3.8: a brace is a prefix operator (`⏞("rate")`).
+        CompactNode::Overscript {
+            base,
+            over: mark,
+            movable_limits: false,
+        }
+        | CompactNode::Underscript {
+            base,
+            under: mark,
+            movable_limits: false,
+        } if is_brace_mark(
+            arena,
+            mark,
+            matches!(*arena.node(id), CompactNode::Overscript { .. }),
+        ) =>
+        {
+            if let CompactNode::Symbol(_, sid) = *arena.node(mark) {
+                out.push_str(arena.str_val(sid));
+            }
+            out.push('(');
+            write_structured_content_c(out, arena, base, style);
+            out.push(')');
+        },
         CompactNode::Overscript {
             base,
             over,

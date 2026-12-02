@@ -17,9 +17,8 @@ const LOSSES: &[(&str, &str)] = &[
     (r"\cfrac{1}{2}", r"\cfrac"),
     (r"\dfrac{1}{2}", r"\dfrac"),
     (r"\substack{a\\b}", r"\substack"),
-    (r"\overrightarrow{AB}", r"\overrightarrow"),
     (r"\widehat{AB}", r"\widehat"),
-    (r"\overbrace{a+b}", r"\overbrace"),
+    (r"\overset{⏞}{x}", "accent ⏞"),
     (r"{\displaystyle x}^2", r"\displaystyle"),
     (r"\left( a\middle| b\right)", r"\middle"),
     (r"\left\langle x\right|", r"\left"),
@@ -164,6 +163,28 @@ fn expressible_constructs_read_back() {
     assert_eq!(unicode, "𝐏_𝟐");
     let back = from_unicode_math(&unicode).unwrap().to_mathml().unwrap();
     assert!(back.contains("<msub><mi>𝐏</mi><mn>𝟐</mn></msub>"), "{back}");
+    // Stretchy arrows and brackets (UTN #28 section 3.8).
+    for (latex, written) in [
+        (r"\overrightarrow{AB}", "〖AB〗┴→"),
+        (r"\underleftarrow{x}", "x┬←"),
+        (r"\overbrace{a+b}^{k}", "〖⏞(a+b)〗┴k"),
+        (r"\underbrace{x}", "⏟x"),
+        (r"\overset{\rightarrow}{x}", "x┴(→)"),
+    ] {
+        let read = from_latex(latex).unwrap();
+        let (unicode, diagnostics) = read.to_unicode_math_with_diagnostics().unwrap();
+        assert_eq!(unicode, written, "{latex}");
+        assert!(diagnostics.is_empty(), "{latex}: {diagnostics:?}");
+        let back = from_unicode_math(&unicode).unwrap();
+        assert_eq!(
+            back.to_latex().unwrap(),
+            read.to_latex().unwrap(),
+            "{latex}"
+        );
+    }
+    // Parentheses before an accent group its base (section 3.10).
+    let hat = from_unicode_math("(a+b)\u{302}").unwrap();
+    assert_eq!(hat.to_latex().unwrap(), r"\hat{a+ b}");
     // A styled run is one script base.
     let run = from_latex(r"\mathbf{AB}^2").unwrap();
     let (unicode, diagnostics) = run.to_unicode_math_with_diagnostics().unwrap();

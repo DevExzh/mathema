@@ -1483,6 +1483,24 @@ impl CompactParser {
                     return Err(abort_failure(rest));
                 }
                 rest = &rest[marker.len_utf8()..];
+                // Section 3.8: a bare stretchy arrow above or below stretches
+                // over its base, an accent (`(a+b)┴→`); in parentheses it is
+                // a script.
+                if forced.is_empty()
+                    && let Some(arrow) = rest.chars().next().filter(|&c| is_stretchy_arrow(c))
+                {
+                    let id = self.push_node(CompactNode::Accent {
+                        base,
+                        accent: arrow,
+                        position: if marker == '┬' {
+                            AccentPosition::Below
+                        } else {
+                            AccentPosition::Above
+                        },
+                        wide: false,
+                    });
+                    return self.parse_attached_scripts(&rest[arrow.len_utf8()..], id);
+                }
                 let (tail, argument) = self.parse_script_operand(rest)?;
                 forced.push((marker, argument));
                 rest = tail;
@@ -1566,16 +1584,12 @@ impl CompactParser {
         }
         for (mark, parent) in deferred.into_iter().rev() {
             if let Some(accent) = self.wide_bound_accent(base) {
-                base = self.push_node(CompactNode::Accent {
-                    base: parent,
-                    accent,
-                    position: if mark == '┬' {
-                        AccentPosition::Below
-                    } else {
-                        AccentPosition::Above
-                    },
-                    wide: true,
-                });
+                let position = if mark == '┬' {
+                    AccentPosition::Below
+                } else {
+                    AccentPosition::Above
+                };
+                base = self.push_bracket(parent, accent, position);
                 continue;
             }
             base = self.push_node(if mark == '┬' {
@@ -1593,6 +1607,36 @@ impl CompactParser {
             });
         }
         base
+    }
+
+    /// A stretchy bracket above or below `base` (UTN #28 section 3.8), as
+    /// the LaTeX command for it reads: `\overbrace` a symbol above it,
+    /// `\overbracket` a wide accent, `\overgroup` an accent.
+    fn push_bracket(&mut self, base: NodeId, bracket: char, position: AccentPosition) -> NodeId {
+        match bracket {
+            '\u{23DE}' | '\u{23DF}' | '\u{23E0}' | '\u{23E1}' => {
+                let sid = self.arena.push_str(bracket.encode_utf8(&mut [0; 4]));
+                let mark = self.push_node(CompactNode::Symbol(SymbolKind::Ordinary, sid));
+                self.push_node(match position {
+                    AccentPosition::Above => CompactNode::Overscript {
+                        base,
+                        over: mark,
+                        movable_limits: false,
+                    },
+                    AccentPosition::Below => CompactNode::Underscript {
+                        base,
+                        under: mark,
+                        movable_limits: false,
+                    },
+                })
+            },
+            _ => self.push_node(CompactNode::Accent {
+                base,
+                accent: bracket,
+                position,
+                wide: matches!(bracket, '\u{23B4}' | '\u{23B5}'),
+            }),
+        }
     }
 
     fn wide_bound_accent(&self, id: NodeId) -> Option<char> {
@@ -1714,6 +1758,27 @@ impl CompactParser {
                 position,
                 wide,
             }),
+        }
+    }
+
+    /// The content of parentheses before an accent or a bound, which group
+    /// what it decorates (UTN #28 sections 3.8 and 3.10: `(a+b)̂`,
+    /// `(a+b)┴→`); any other base as it is.
+    fn ungrouped_parens(&mut self, base: NodeId) -> NodeId {
+        match *self.arena.node(base) {
+            CompactNode::Fenced { content, .. }
+                if is_paren_pair(&self.arena, base)
+                    && !self
+                        .arena
+                        .children(content)
+                        .iter()
+                        .any(|&id| matches!(*self.arena.node(id), CompactNode::Middle(_))) =>
+            {
+                let children: SmallVec<[NodeId; 8]> =
+                    self.arena.children(content).iter().copied().collect();
+                self.flatten_single(&children)
+            },
+            _ => base,
         }
     }
 
@@ -1906,8 +1971,12 @@ impl CompactParser {
     /// suffix spelling (`x┬⏟`) remains supported for output from this writer.
     fn parse_wide_accent<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
         let (position, accent) = match input.chars().next() {
-            Some('\u{23DE}') => (AccentPosition::Above, '\u{23DE}'),
-            Some('\u{23DF}') => (AccentPosition::Below, '\u{23DF}'),
+            Some(c @ ('\u{23DE}' | '\u{23DC}' | '\u{23E0}' | '\u{23B4}')) => {
+                (AccentPosition::Above, c)
+            },
+            Some(c @ ('\u{23DF}' | '\u{23DD}' | '\u{23E1}' | '\u{23B5}')) => {
+                (AccentPosition::Below, c)
+            },
             _ => return Err(parse_error(input, nom::error::ErrorKind::Char)),
         };
         let rest = &input[accent.len_utf8()..];
@@ -1923,12 +1992,7 @@ impl CompactParser {
         };
         self.depth -= 1;
         let (rest, base) = parsed?;
-        let accented = self.push_node(CompactNode::Accent {
-            base,
-            accent,
-            position,
-            wide: true,
-        });
+        let accented = self.push_bracket(base, accent, position);
         self.parse_attached_scripts(rest, accented)
     }
 
@@ -2141,24 +2205,27 @@ impl CompactParser {
                 return Ok((rest, self.push_node(CompactNode::Row(NodeSpan::EMPTY))));
             }
             let base = self.flatten_single(&children);
-            // One atom that only needed the group to take an accent whole
-            // (`〖x_1〗̂`) is the accent's base itself.
-            if unicode_accent_suffix(rest).is_some()
-                && matches!(
-                    *self.arena.node(base),
-                    CompactNode::Subscript { .. }
-                        | CompactNode::Superscript { .. }
-                        | CompactNode::SubSup { .. }
-                        | CompactNode::Underscript { .. }
-                        | CompactNode::Overscript { .. }
-                        | CompactNode::UnderOver { .. }
-                        | CompactNode::Fraction { .. }
-                        | CompactNode::Nary { .. }
-                        | CompactNode::Sqrt(_)
-                        | CompactNode::Root { .. }
-                        | CompactNode::Boxed { .. }
-                        | CompactNode::Phantom(..)
-                )
+            // One atom that only needed the group to take an accent or a
+            // bound whole (`〖x_1〗̂`, `〖a+b〗┴→`) is its base itself.
+            if (unicode_accent_suffix(rest).is_some() || rest.starts_with(['┬', '┴']))
+                && (self.is_plain_compound(base)
+                    || is_paren_pair(&self.arena, base)
+                    || matches!(
+                        *self.arena.node(base),
+                        CompactNode::Subscript { .. }
+                            | CompactNode::Superscript { .. }
+                            | CompactNode::SubSup { .. }
+                            | CompactNode::Underscript { .. }
+                            | CompactNode::Overscript { .. }
+                            | CompactNode::UnderOver { .. }
+                            | CompactNode::Fraction { .. }
+                            | CompactNode::Nary { .. }
+                            | CompactNode::Sqrt(_)
+                            | CompactNode::Root { .. }
+                            | CompactNode::Boxed { .. }
+                            | CompactNode::Phantom(..)
+                            | CompactNode::Accent { .. }
+                    ))
             {
                 return Ok((rest, base));
             }
@@ -2202,6 +2269,16 @@ impl CompactParser {
             });
             return Ok((rest, grouped));
         }
+        let (rest, group) = self.parse_bracket_groups(input)?;
+        // Section 3.10: parentheses before an accent or a bound group what
+        // it decorates (`(a+b)̂`, `(a+b)┴→`).
+        if unicode_accent_suffix(rest).is_some() || rest.starts_with(['┬', '┴']) {
+            return Ok((rest, self.ungrouped_parens(group)));
+        }
+        Ok((rest, group))
+    }
+
+    fn parse_bracket_groups<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
         try_alt!(
             self,
             input,
@@ -3516,6 +3593,22 @@ fn is_other_symbol(c: char) -> bool {
             | '\u{20D0}'..='\u{20FF}' | '▒' | '■' | '▭' | '┬' | '┴' | '〖' | '〗'
         )
         && crate::unicode::symbols::is_symbol_glyph(c)
+}
+
+/// Whether `id` is a pair of parentheses around its content.
+fn is_paren_pair(arena: &AstArena, id: NodeId) -> bool {
+    matches!(*arena.node(id), CompactNode::Fenced { open, close, .. }
+        if arena.str_val(open) == "(" && arena.str_val(close) == ")")
+}
+
+/// The arrows LaTeX stretches over or under its argument (`\overrightarrow`,
+/// `\underleftarrow`, `\Overrightarrow`, harpoons): a bare one after `┴` or
+/// `┬` is such an accent.
+pub(crate) fn is_stretchy_arrow(c: char) -> bool {
+    matches!(
+        c,
+        '\u{2190}' | '\u{2192}' | '\u{2194}' | '\u{21BC}' | '\u{21C0}' | '\u{21D2}'
+    )
 }
 
 /// The class of a symbol, by [`crate::unicode::symbols::glyph_class`].

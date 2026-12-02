@@ -123,7 +123,7 @@ const READS: &[(&str, &str, &str)] = &[
     (
         "x/〖ab〗̅",
         "x/〖ab〗̅",
-        r"\frac{x}{\overline{\mathinner{ab}}}",
+        r"\frac{x}{\overline{ab}}",
     ),
     // Empty operands are empty groups.
     ("\u{200B}/y", "〖〗/y", r"\frac{\mathinner{}}{y}"),
@@ -228,7 +228,7 @@ const READS: &[(&str, &str, &str)] = &[
     (
         "〖〖ab〗┬n〗^2",
         "〖〖ab〗┬n〗^2",
-        r"{\mathinner{\underset{n}{\mathinner{ab}}}}^{2}",
+        r"{\mathinner{\underset{n}{ab}}}^{2}",
     ),
 ];
 

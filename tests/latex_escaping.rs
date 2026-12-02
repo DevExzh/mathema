@@ -1772,25 +1772,21 @@ fn braces_over_operators_take_labels() {
 fn unicode_math_braces_keep_their_labels() {
     use mathema::Format::{LaTeX, UnicodeMath};
     for (latex, unicode, read) in [
-        (
-            r"\overbracket{x}^n",
-            "〖x┴⎴〗┴n",
-            r"\overset{n}{\mathinner{\overbracket{x}}}",
-        ),
+        (r"\overbracket{x}^n", "〖x┴⎴〗┴n", r"\overbracket{x}^n"),
         (
             r"\underbracket{x+y}_n",
             "〖〖x+y〗┬⎵〗┬n",
-            r"\underset{n}{\mathinner{\underbracket{\mathinner{x+ y}}}}",
+            r"\underbracket{x+ y}_n",
         ),
         (
             r"\overbracket{x}_n^m",
             "〖x┴⎴〗┬n┴m",
-            r"\underset{n}{\overset{m}{\mathinner{\overbracket{x}}}}",
+            r"\underset{n}{\overbracket{x}^m}",
         ),
         (
             r"a+\underbrace{x}_{\text{foo}}=b",
-            "a+〖x┬⏟〗┬\"foo\"=b",
-            r"a+ \underset{\text{foo}}{\mathinner{\underbrace{x}}}= b",
+            "a+〖⏟x〗┬\"foo\"=b",
+            r"a+ \underbrace{x}_{\text{foo}}= b",
         ),
         (r"x_{\text{foo}}=b", "x_\"foo\"=b", r"x_{\text{foo}}= b"),
     ] {
