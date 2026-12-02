@@ -299,7 +299,8 @@ fn ordinary_large_renders_fit_the_defaults() {
     let parsed = from_latex(&input).unwrap();
     let options = mathema::RasterOptions {
         render: mathema::RenderOptions {
-            font_size_px: 100.0,
+            // Keep the encoded PNG above the text budget with either glyph rasterizer.
+            font_size_px: 125.0,
             ..Default::default()
         },
         ..Default::default()
