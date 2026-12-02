@@ -98,6 +98,9 @@ impl MathmlReader {
             },
         };
         let parsed = parser.parse_root();
+        if parsed.is_ok() {
+            parser.stretch_unpaired_brackets();
+        }
         parser.report_suppressed_warnings();
         match parsed {
             Ok(ids) => {
@@ -248,6 +251,8 @@ struct MathmlCompactParser<'a> {
     base_size: Option<Rational>,
     /// Set when an operator has a `mathsize`.
     sized_operator: bool,
+    /// The spaces an author gave the colon just read, which no class has.
+    colon_spaces: Option<(MathLength, MathLength)>,
     /// Set for an element whose `mathsize` is already read.
     size_checked: bool,
     /// Lists whose items all have sizes.
@@ -337,6 +342,7 @@ impl<'a> MathmlCompactParser<'a> {
             text_points: None,
             base_size: None,
             sized_operator: false,
+            colon_spaces: None,
             size_checked: false,
             sized_rows: NodeHashSet::default(),
             lenient: false,
@@ -730,9 +736,6 @@ impl<'a> MathmlCompactParser<'a> {
             if kind == SymbolKind::Open {
                 opens.push((id, out.len() + 1));
                 out.push(id);
-            } else if kind != SymbolKind::Close {
-                self.unstretched_operator(id);
-                out.push(id);
             } else if let Some((open, from)) = opens.pop() {
                 let (Some(open_sid), Some(close_sid)) =
                     (self.fence_delimiter(open), self.fence_delimiter(id))
@@ -748,38 +751,39 @@ impl<'a> MathmlCompactParser<'a> {
                     content,
                 }));
             } else {
-                self.unpaired_stretchy_bracket(id);
+                self.stretch(id);
                 out.push(id);
             }
         }
         for (open, _) in opens {
-            self.unpaired_stretchy_bracket(open);
+            self.stretch(open);
         }
         *nodes = out;
     }
 
+    /// An operator an author made stretchy that no fence draws: it keeps
+    /// the stretch as an attribute, which MathML writes back; elsewhere it
+    /// has its natural size, which is reported.
     #[cold]
-    fn unpaired_stretchy_bracket(&mut self, id: NodeId) {
-        let glyph = self
-            .fence_delimiter(id)
-            .map_or("", |sid| self.arena.str_val(sid))
-            .to_owned();
-        self.style_warning(format!(
-            "mo stretchy=\"true\" on \"{glyph}\" has no partner in its row; it keeps its natural size"
-        ));
-    }
-
-    /// An operator an author made stretchy that MathML's dictionary does
-    /// not stretch: no node keeps that.
-    #[cold]
-    fn unstretched_operator(&mut self, id: NodeId) {
+    fn stretch(&mut self, id: NodeId) {
         let glyph = match *self.arena.node(id) {
             CompactNode::Symbol(_, sid) => self.arena.str_val(sid).to_owned(),
             _ => return,
         };
+        self.arena.add_attrs(id, &NodeAttrs::stretched());
         self.style_warning(format!(
-            "mo stretchy=\"true\" on \"{glyph}\" is not represented; it keeps its natural size"
+            "mo stretchy=\"true\" on \"{glyph}\" is kept only in MathML; elsewhere it keeps its natural size"
         ));
+    }
+
+    /// Brackets made stretchy that were not in a list, as the base of a
+    /// script: no fence pairs them.
+    fn stretch_unpaired_brackets(&mut self) {
+        let mut left: Vec<NodeId> = self.stretchy_brackets.drain().collect();
+        left.sort_unstable_by_key(|id| id.index());
+        for id in left {
+            self.stretch(id);
+        }
     }
 
     fn fence_delimiter(&self, id: NodeId) -> Option<StrId> {
@@ -2316,7 +2320,49 @@ impl<'a> MathmlCompactParser<'a> {
         if std::mem::take(&mut self.sized_operator) {
             self.size_operator(id, start);
         }
-        id
+        match self.colon_spaces.take() {
+            Some(spaces) => self.spaced_colon(id, spaces),
+            None => id,
+        }
+    }
+
+    /// A colon between the spaces its author gave it, which are kept as
+    /// spaces: TeX's colons have other ones.
+    #[cold]
+    #[inline(never)]
+    fn spaced_colon(&mut self, colon: NodeId, (left, right): (MathLength, MathLength)) -> NodeId {
+        let mut row: SmallVec<[NodeId; 3]> = SmallVec::new();
+        if !left.is_zero() {
+            row.push(self.padding_space(left));
+        }
+        row.push(colon);
+        if !right.is_zero() {
+            row.push(self.padding_space(right));
+        }
+        let span = self.arena.push_children_deferred(&row);
+        self.arena.push_node(CompactNode::Row(span))
+    }
+
+    /// The spaces an author gave a colon, if one is neither none nor a
+    /// relation's: a side not given has a relation's.
+    fn authored_colon_spaces(
+        &self,
+        start: &quick_xml::events::BytesStart<'_>,
+    ) -> Option<(MathLength, MathLength)> {
+        let relation = MathLength::FontRelative(Rational::new(5, 18));
+        let side = |key| match get_attr(start, key) {
+            None => Some(relation),
+            Some(value) => match self.length(value.trim())? {
+                length @ (MathLength::FontRelative(_) | MathLength::Absolute(_)) => Some(length),
+                _ => None,
+            },
+        };
+        let (left, right) = (side("lspace")?, side("rspace")?);
+        let usual = |length: MathLength| {
+            length.is_zero()
+                || matches!(length, MathLength::FontRelative(r) if (r.as_f64() - 5.0 / 18.0).abs() < 1e-3)
+        };
+        (!usual(left) || !usual(right)).then_some((left, right))
     }
 
     #[cold]
@@ -2388,17 +2434,11 @@ impl<'a> MathmlCompactParser<'a> {
         {
             kind = SymbolKind::Ordinary;
         } else if name == ":"
-            && attrs.zero_lspace
-            && get_attr(start, "rspace").is_some_and(|value| {
-                // A relation's own space after it is a relation beside another
-                // (`::`); another space only after it is punctuation, as
-                // `\colon` is.
-                !is_zero_length(&value)
-                    && !matches!(self.length(&value), Some(MathLength::FontRelative(r))
-                        if (r.as_f64() - 5.0 / 18.0).abs() < 1e-3)
-            })
+            && let Some(spaces) = self.authored_colon_spaces(start)
         {
-            kind = SymbolKind::Punctuation;
+            // Unspaced, between its own spaces.
+            kind = SymbolKind::Ordinary;
+            self.colon_spaces = Some(spaces);
         }
         if vertical_line && attrs.fixed_literal && !attrs.fenced {
             match attrs.form {
@@ -2469,17 +2509,18 @@ impl<'a> MathmlCompactParser<'a> {
                 matches!((chars.next(), chars.next()), (Some(ch), None)
                     if !crate::unicode::operators::is_stretchy(ch))
             };
-            if !attrs.fenced
-                && (matches!(kind, SymbolKind::Open | SymbolKind::Close)
-                    || matches!(
-                        kind,
-                        SymbolKind::BinaryOp
-                            | SymbolKind::Relation
-                            | SymbolKind::Ordinary
-                            | SymbolKind::Punctuation
-                    ) && unstretched())
-            {
+            if attrs.fenced {
+            } else if matches!(kind, SymbolKind::Open | SymbolKind::Close) {
                 self.stretchy_brackets.insert(id);
+            } else if matches!(
+                kind,
+                SymbolKind::BinaryOp
+                    | SymbolKind::Relation
+                    | SymbolKind::Ordinary
+                    | SymbolKind::Punctuation
+            ) && unstretched()
+            {
+                self.stretch(id);
             }
         }
         if name == "\u{2061}" {

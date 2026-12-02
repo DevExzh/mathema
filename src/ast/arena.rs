@@ -617,6 +617,7 @@ impl AstArena {
         let valid = NodeAttrs {
             size: attrs.size.filter(|size| size.is_valid()),
             glyph_size: attrs.glyph_size.filter(|size| size.is_valid()),
+            stretchy: attrs.stretchy,
         };
         let attrs = &valid;
         // A refused push returns the last existing id (see `push_node`).

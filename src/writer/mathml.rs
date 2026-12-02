@@ -640,9 +640,39 @@ fn write_attributed_fast(
     single_argument: bool,
     display_style: MathStyle,
 ) {
+    let start = buf.len();
     write_sized(buf, arena, id, display_style, |buf| {
         write_bare_node_fast(buf, arena, id, single_argument, display_style);
     });
+    if arena.attrs(id).is_some_and(|attrs| attrs.stretchy) {
+        stretch_sign(buf, start);
+    }
+}
+
+/// Make the first `<mo>` written from byte `start` stretch, as its author
+/// had it.
+#[cold]
+#[inline(never)]
+fn stretch_sign(buf: &mut XmlBuffer, start: usize) {
+    let written = &buf.bytes()[start..];
+    let Some(tag) = written
+        .windows(4)
+        .position(|window| matches!(window, [b'<', b'm', b'o', b' ' | b'>']))
+    else {
+        return;
+    };
+    let end = written[tag..]
+        .iter()
+        .position(|&byte| byte == b'>')
+        .map_or(written.len(), |end| tag + end);
+    let open = &written[tag..end];
+    const FIXED: &[u8] = b" stretchy=\"false\"";
+    if let Some(at) = open.windows(FIXED.len()).position(|window| window == FIXED) {
+        let at = start + tag + at;
+        let _ = buf.replace(at..at + FIXED.len(), " stretchy=\"true\"");
+    } else if !open.windows(9).any(|window| window == b"stretchy=") {
+        let _ = buf.insert(start + tag + "<mo".len(), " stretchy=\"true\"");
+    }
 }
 
 /// Give the `<mo>` that `write` writes for a node's sign the sign's size.

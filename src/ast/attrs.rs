@@ -31,6 +31,17 @@ pub struct NodeAttrs {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub glyph_size: Option<FontSize>,
+    /// An operator its author made stretchy that does not stretch by itself
+    /// (MathML's `stretchy="true"` on `/`): it grows to the height of its
+    /// row. Brackets that stretch are fences instead. Other nodes ignore it.
+    #[cfg_attr(feature = "serde", serde(default, skip_serializing_if = "is_false"))]
+    pub stretchy: bool,
+}
+
+#[cfg(feature = "serde")]
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 impl NodeAttrs {
@@ -40,6 +51,7 @@ impl NodeAttrs {
         Self {
             size: Some(size),
             glyph_size: None,
+            stretchy: false,
         }
     }
 
@@ -49,13 +61,24 @@ impl NodeAttrs {
         Self {
             size: None,
             glyph_size: Some(size),
+            stretchy: false,
+        }
+    }
+
+    /// Attributes holding only an author's stretch.
+    #[must_use]
+    pub fn stretched() -> Self {
+        Self {
+            size: None,
+            glyph_size: None,
+            stretchy: true,
         }
     }
 
     /// Whether no attribute is set.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.size.is_none() && self.glyph_size.is_none()
+        self.size.is_none() && self.glyph_size.is_none() && !self.stretchy
     }
 
     /// Take from `outer` what is not set here: the inner attribute wins.
@@ -64,6 +87,7 @@ impl NodeAttrs {
         Self {
             size: self.size.or(outer.size),
             glyph_size: self.glyph_size.or(outer.glyph_size),
+            stretchy: self.stretchy || outer.stretchy,
         }
     }
 }

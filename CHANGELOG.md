@@ -241,19 +241,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - MathML `<mpadded>` follows MathML 3: an unsigned value sets a dimension and
   a signed one (even `+0em`) changes it. A smashed or raised rule, ours or
   KaTeX's and MathJax's, reads back as the rule; `width` and `lspace` padding
-  becomes space, a rule's width shrinking at most to zero; any other
-  attribute that cannot be kept (a decrement of unknown width, `mathcolor`,
-  `mathbackground`, `style`) is named in a diagnostic.
+  becomes space, kerns in points and in ems kept apart so the box is the same
+  at every size, a rule's width shrinking in ems at most to zero; any other
+  attribute that cannot be kept (a decrement of unknown width or in points,
+  a width set in points, `mathcolor`, `mathbackground`, `style`) is named in
+  a diagnostic.
 - `menclose` horizontal and vertical strikes are written to LaTeX as the
   diagonal `\cancel` with a writer diagnostic (LaTeX's cancel package, KaTeX
   and MathJax have no straight strike); `roundedbox circle` reports each
   notation. Past the reader's 100 interpretations, a summary counts the ones
   not listed, by kind.
 - Authored MathML operator properties are kept: `stretchy="true"` brackets
-  are paired as growing fences (an unpaired one is reported, as is a
-  stretchy operator MathML's dictionary does not stretch, such as `/`), a
-  zero-spaced `:` stays ordinary and one spaced only after it is `\colon`,
-  and `<mi>∣</mi>` and `<mi>∥</mi>` keep their code points, upright too.
+  are paired as growing fences; an unpaired one, one that is a script's base
+  and an operator the dictionary does not stretch (`/`) keep the stretch as
+  the new `NodeAttrs::stretchy`, which MathML writes back, and a reader
+  diagnostic says the other formats give it its natural size. A
+  zero-spaced `:` stays ordinary, one with other authored spaces keeps them
+  as spaces, and `<mi>∣</mi>` and `<mi>∥</mi>` keep their code points,
+  upright too.
 - `\mod` takes its argument as amsmath does, unbraced: `\mod{a+b}^2` puts the
   exponent on `b`, `\mod{{a+b}}^2` on `a+b`, and `\pmod{n}^2` on the closing
   parenthesis.

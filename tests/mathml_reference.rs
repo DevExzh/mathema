@@ -1272,7 +1272,7 @@ fn authored_operator_properties_are_kept() {
     assert!(
         lone.diagnostics()
             .iter()
-            .any(|d| d.message.contains("no partner")),
+            .any(|d| d.message.contains("kept only in MathML")),
         "{:?}",
         lone.diagnostics()
     );
@@ -1305,21 +1305,93 @@ fn authored_operator_properties_are_kept() {
         assert!(mathml.contains(glyph), "{mathml}");
         assert_eq!(read(&mathml).to_mathml().unwrap(), mathml);
     }
-    // A stretchy operator MathML does not stretch is reported, and a colon
-    // spaced only after it is punctuation.
-    let slash = read(
-        r#"<math><mi>a</mi><mo stretchy="true">/</mo><mfrac><mi>b</mi><mi>c</mi></mfrac></math>"#,
-    );
-    assert!(
-        slash
-            .diagnostics()
-            .iter()
-            .any(|d| d.message.contains(r#"on "/" is not represented"#)),
-        "{:?}",
-        slash.diagnostics()
-    );
-    let colon = read(r#"<math><mi>a</mi><mo lspace="0em" rspace="0.25em">:</mo><mi>b</mi></math>"#);
-    assert_eq!(colon.to_latex().unwrap(), r"a\colon b");
+    // An operator made stretchy that does not stretch by itself keeps it in
+    // MathML, also as the base of a script; elsewhere it is reported.
+    for (xml, glyph) in [
+        (
+            r#"<mi>a</mi><mo stretchy="true">/</mo><mfrac><mi>b</mi><mi>c</mi></mfrac>"#,
+            "/",
+        ),
+        (
+            r#"<mi>a</mi><msup><mo stretchy="true">/</mo><mn>2</mn></msup><mfrac><mi>b</mi><mi>c</mi></mfrac>"#,
+            "/",
+        ),
+        (
+            r#"<msub><mo stretchy="true">/</mo><mn>2</mn></msub><mfrac><mi>b</mi><mi>c</mi></mfrac>"#,
+            "/",
+        ),
+        (
+            r#"<msub><mo stretchy="true">∥</mo><mn>2</mn></msub><mfrac><mi>b</mi><mi>c</mi></mfrac>"#,
+            "∥",
+        ),
+        (
+            r#"<msup><mo stretchy="true">(</mo><mn>2</mn></msup><mfrac><mi>b</mi><mi>c</mi></mfrac>"#,
+            "(",
+        ),
+    ] {
+        let parsed = read(&format!("<math>{xml}</math>"));
+        assert!(
+            parsed.diagnostics().iter().any(|d| d
+                .message
+                .contains(&format!(r#"on "{glyph}" is kept only in MathML"#))),
+            "{xml}: {:?}",
+            parsed.diagnostics()
+        );
+        let mathml = parsed.to_mathml().unwrap();
+        assert!(
+            mathml.contains(&format!(r#"<mo stretchy="true">{glyph}</mo>"#)),
+            "{mathml}"
+        );
+        let again = read(&mathml);
+        assert_eq!(again.to_mathml().unwrap(), mathml);
+        assert_eq!(again.expr(), parsed.expr(), "{xml}");
+    }
+    // A slash its author did not make stretchy is written without it.
+    for xml in [
+        r#"<mi>a</mi><mo>/</mo><mfrac><mi>b</mi><mi>c</mi></mfrac>"#,
+        r#"<mi>a</mi><mo stretchy="false">/</mo><mfrac><mi>b</mi><mi>c</mi></mfrac>"#,
+    ] {
+        let mathml = read(&format!("<math>{xml}</math>")).to_mathml().unwrap();
+        assert!(!mathml.contains("stretchy"), "{mathml}");
+    }
+    // A colon its author spaced otherwise than none or a relation keeps
+    // those spaces, in MathML and in LaTeX.
+    for (spaces, latex, mathml) in [
+        (
+            r#"lspace="0em" rspace="0.25em""#,
+            r"a{{:}\ }b",
+            r#"<mspace width="0.25em"/>"#,
+        ),
+        (
+            r#"lspace="0em" rspace="0.5em""#,
+            r"a{{:}\enspace }b",
+            r#"<mspace width="0.5em"/>"#,
+        ),
+        (
+            r#"lspace="0em" rspace="1em""#,
+            r"a{{:}\quad }b",
+            r#"<mspace width="1em"/>"#,
+        ),
+        (
+            r#"lspace="1em" rspace="0em""#,
+            r"a{\quad {:}}b",
+            r#"<mrow><mspace width="1em"/><mo"#,
+        ),
+    ] {
+        let colon = read(&format!(
+            r#"<math><mi>a</mi><mo {spaces}>:</mo><mi>b</mi></math>"#
+        ));
+        assert_eq!(colon.to_latex().unwrap(), latex, "{spaces}");
+        assert!(colon.diagnostics().is_empty(), "{spaces}");
+        let written = colon.to_mathml().unwrap();
+        assert!(written.contains(mathml), "{spaces}: {written}");
+        assert!(
+            written.contains(r#"lspace="0em" rspace="0em">:</mo>"#),
+            "{written}"
+        );
+        let again = read(&written);
+        assert_eq!(again.expr(), colon.expr(), "{spaces}");
+    }
 }
 
 /// amsmath's `\mod#1`, `\pod#1` and `\pmod#1` do not group their argument:
@@ -1385,11 +1457,15 @@ fn an_unpaired_stretchy_bracket_is_reported() {
     ] {
         let parsed = from_mathml(xml).unwrap();
         assert_eq!(parsed.to_latex().unwrap(), latex);
+        // MathML says it, and reads it back.
+        let mathml = parsed.to_mathml().unwrap();
+        assert!(mathml.contains(r#"stretchy="true""#), "{mathml}");
+        assert_eq!(from_mathml(&mathml).unwrap().to_mathml().unwrap(), mathml);
         assert!(
             parsed
                 .diagnostics()
                 .iter()
-                .any(|d| d.message.contains("has no partner")),
+                .any(|d| d.message.contains("kept only in MathML")),
             "{xml}: {:?}",
             parsed.diagnostics()
         );
