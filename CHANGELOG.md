@@ -114,6 +114,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one input writes `<dir>/<stem>.<ext>`. `render` refuses to write PNG or JPEG
   bytes to a terminal, including `-o /dev/stdout`, unless `--force` is given.
   The README lists the exit codes.
+- CLI outputs are written to a temporary file beside each destination and
+  renamed into place only after every input has converted, so a failed
+  conversion or write leaves existing files untouched and a batch writes all
+  of its outputs or none. A batch refuses, before writing anything, an output
+  that is a FIFO, socket, device or read-only file, a file name over 255 bytes,
+  and an output that another needs as its directory; images in a batch
+  therefore never reach a terminal. Names are compared without regard to case
+  or Unicode normalization when a probe finds the output directory ignores
+  them, and hard links and stdin are compared by file identity on Windows too.
 - The list-length error explains that 65,535 items per row, argument list or
   table is a fixed AST limit and how to stay under it; the README documents it.
 

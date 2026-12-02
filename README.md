@@ -183,23 +183,43 @@ The `--from` / `-f` flag is optional; the format is auto-detected from file exte
 A single argument is read as a file when one of that name exists, and as an
 expression otherwise. An argument that looks like a path but names no file is
 an error rather than an expression: it starts with `./`, `../` or `~/`, has a
-file extension such as `.tex` or `.mml`, is an absolute path such as
-`/data/eq`, or sits in an existing directory. Pass `--inline` to convert any
-argument as an expression. A bare word such as `x2` is still read as an
-expression when no file of that name exists.
+file extension such as `.tex` or `.mml`, is an absolute path with at least two
+components such as `/data/eq`, or sits in an existing directory and contains no
+whitespace. Two kinds of missing path are therefore still read as expressions:
+an absolute path with a single component (`/no_such_file`, which is also valid
+LaTeX), and a relative path without an extension that contains whitespace
+(`here/no such file`). Pass `--inline` to convert any argument as an
+expression. A bare word such as `x2` is still read as an expression when no
+file of that name exists.
 
 `-o <dir>` with a single input writes `<dir>/<stem>.<ext>` (`formula.<ext>` for
 an expression or stdin). Before anything is written, every output is checked:
-none may be an input (the same path, a symbolic or hard link to it, or the file
-stdin is redirected from), none may be an existing directory, and no two
-outputs of a batch may be the same file (`a/x.tex` and `b/x.tex` with
-`-o out/`, two names linked to one file, or names that differ only in case in
-a directory that ignores case). The check cannot see a file created or linked
-by another program while the run is in progress.
+
+- none may be an input (the same path, a symbolic or hard link to it, or the
+  file stdin is redirected from);
+- each must be a writable regular file or not exist yet; a FIFO, socket or
+  device is accepted only as the one output of a single-input run (such as
+  `-o /dev/stdout`), never in a batch;
+- its file name must fit in 255 bytes, and no file may stand where a parent
+  directory is needed;
+- no two outputs of a batch may be the same file (`a/x.tex` and `b/x.tex` with
+  `-o out/`, two names linked to one file, or names that differ only in case
+  or Unicode normalization in a directory that ignores them, which is found by
+  creating and looking up a probe file there), and no output may be the
+  directory another output needs.
+
+Each output is then written to a temporary file in its destination directory
+and renamed over the destination only after every input has converted, so a
+failed conversion or write (a full disk, a file-size limit) leaves existing
+files as they were and writes no output; an output directory the run created
+is removed again. Hard links and stdin are compared by file identity on Unix
+and Windows. The check cannot see a file created or linked by another program
+while the run is in progress.
 
 `render --format png|jpeg` refuses to write image bytes to a terminal, through
 stdout or an explicit `-o /dev/stdout`; give `-o <file>`, redirect stdout, or
-pass `--force`.
+pass `--force`. A batch writes only regular files, so its images never reach a
+terminal, with or without `--force`.
 
 Exit codes follow sysexits(3):
 
@@ -211,8 +231,8 @@ Exit codes follow sysexits(3):
 | 65 | the input is invalid or exceeds a limit |
 | 66 | an input file does not exist |
 | 70 | rendering failed |
-| 73 | an output would overwrite an input or another output; nothing was written |
-| 74 | reading or writing a file failed |
+| 73 | an output would overwrite an input or another output, or cannot be a regular file; nothing was written |
+| 74 | reading or writing a file failed; no output was changed |
 MTEF file arguments are treated as UTF-8 hex text by default. Pass
 `--mtef-binary` (or its `--binary` alias) to read raw MTEF bytes, including an
 OLE `Equation Native` header or a whole OLE object such as a `.docx`'s

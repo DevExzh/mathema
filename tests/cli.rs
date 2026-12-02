@@ -1397,3 +1397,161 @@ fn a_missing_path_with_spaces_or_an_absolute_path_is_not_an_expression() {
             .stdout(predicate::str::is_empty());
     }
 }
+
+/// Two inputs and an output directory, for the batch-planning tests.
+fn batch_dir() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.tex"), "x^2").unwrap();
+    std::fs::write(dir.path().join("b.tex"), "y").unwrap();
+    std::fs::create_dir(dir.path().join("out")).unwrap();
+    dir
+}
+
+fn batch_into_out(dir: &tempfile::TempDir) -> assert_cmd::assert::Assert {
+    mathema()
+        .current_dir(dir.path())
+        .args([
+            "convert", "-f", "latex", "-t", "mathml", "-o", "out", "a.tex", "b.tex",
+        ])
+        .assert()
+}
+
+fn names_in(dir: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[cfg(unix)]
+#[test]
+fn an_output_that_another_needs_as_its_directory_is_refused() {
+    let dir = batch_dir();
+    std::os::unix::fs::symlink("a.mml/child.mml", dir.path().join("out/b.mml")).unwrap();
+    batch_into_out(&dir)
+        .failure()
+        .code(73)
+        .stderr(predicate::str::contains("each need"));
+    assert_eq!(names_in(&dir.path().join("out")), ["b.mml"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fifo_among_batch_outputs_is_refused_before_writing() {
+    let dir = batch_dir();
+    let fifo = dir.path().join("out/b.mml");
+    let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+    if !made.is_ok_and(|s| s.success()) {
+        return; // no mkfifo on this system
+    }
+    batch_into_out(&dir)
+        .failure()
+        .code(73)
+        .stderr(predicate::str::contains("not a regular file"));
+    assert_eq!(names_in(&dir.path().join("out")), ["b.mml"]);
+}
+
+#[test]
+fn a_read_only_output_is_refused_before_writing() {
+    let dir = batch_dir();
+    let locked = dir.path().join("out/b.mml");
+    std::fs::write(&locked, "kept").unwrap();
+    let mut permissions = std::fs::metadata(&locked).unwrap().permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(&locked, permissions).unwrap();
+    batch_into_out(&dir)
+        .failure()
+        .code(73)
+        .stderr(predicate::str::contains("read-only"));
+    assert_eq!(names_in(&dir.path().join("out")), ["b.mml"]);
+    assert_eq!(std::fs::read_to_string(&locked).unwrap(), "kept");
+}
+
+#[test]
+fn an_output_name_that_is_too_long_is_refused_before_writing() {
+    let dir = batch_dir();
+    // A 255-byte input name whose output extension is one byte longer.
+    let long = format!("{}.um", "l".repeat(252));
+    std::fs::write(dir.path().join(&long), "x").unwrap();
+    mathema()
+        .current_dir(dir.path())
+        .args([
+            "convert", "-f", "latex", "-t", "mathml", "-o", "out", "a.tex",
+        ])
+        .arg(&long)
+        .assert()
+        .failure()
+        .code(73)
+        .stderr(predicate::str::contains("longer than 255 bytes"));
+    assert!(names_in(&dir.path().join("out")).is_empty());
+}
+
+#[test]
+fn a_batch_with_a_failed_input_writes_nothing() {
+    let dir = batch_dir();
+    std::fs::write(dir.path().join("b.tex"), r"\frac{").unwrap();
+    std::fs::write(dir.path().join("out/a.mml"), "previous").unwrap();
+    mathema()
+        .current_dir(dir.path())
+        .args([
+            "convert", "-f", "latex", "-t", "mathml", "-o", "new", "a.tex", "b.tex",
+        ])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("no output was written"));
+    assert!(
+        !dir.path().join("new").exists(),
+        "the created directory is removed"
+    );
+    batch_into_out(&dir).failure();
+    assert_eq!(names_in(&dir.path().join("out")), ["a.mml"]);
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("out/a.mml")).unwrap(),
+        "previous"
+    );
+}
+
+/// A write that fails part way (here a file-size limit of zero blocks)
+/// leaves the existing output as it was and no temporary file behind.
+#[cfg(unix)]
+#[test]
+fn a_failed_write_keeps_the_existing_output() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.tex"), "x^2").unwrap();
+    std::fs::write(dir.path().join("a.mml"), "sentinel").unwrap();
+    let binary = assert_cmd::cargo::cargo_bin("mathema");
+    let script = format!(
+        "trap '' XFSZ; ulimit -f 0; exec '{}' convert -f latex -t mathml -o a.mml a.tex 2>/dev/null",
+        binary.display()
+    );
+    let status = std::process::Command::new("sh")
+        .current_dir(dir.path())
+        .args(["-c", &script])
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(74));
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("a.mml")).unwrap(),
+        "sentinel"
+    );
+    assert_eq!(names_in(dir.path()), ["a.mml", "a.tex"]);
+}
+
+#[cfg(all(unix, feature = "raster"))]
+#[test]
+fn batch_images_never_go_to_a_device() {
+    let dir = batch_dir();
+    std::os::unix::fs::symlink("/dev/stdout", dir.path().join("out/b.png")).unwrap();
+    mathema()
+        .current_dir(dir.path())
+        .args([
+            "render", "-f", "latex", "--format", "png", "-o", "out", "a.tex", "b.tex",
+        ])
+        .assert()
+        .failure()
+        .code(73)
+        .stdout(predicate::str::is_empty());
+    assert_eq!(names_in(&dir.path().join("out")), ["b.png"]);
+}

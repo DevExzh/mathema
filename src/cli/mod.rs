@@ -2,7 +2,7 @@ pub mod detect;
 pub mod error;
 mod output;
 
-#[cfg(feature = "raster")]
+#[cfg(feature = "render")]
 use std::io::Write as _;
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
@@ -366,7 +366,7 @@ fn run_convert(args: ConvertArgs) -> Result<(), CliError> {
 
     // Single input. Check the output path before doing any work.
     let input = &inputs[0];
-    let out_path = single_output_path(input, args.output.as_deref(), format_extension(args.to))?;
+    let plan = single_output_plan(input, args.output.as_deref(), format_extension(args.to))?;
     let source_name = input_source_name(input);
     let (result, diagnostics) = if args.mtef_binary {
         let bytes = read_binary_input(input, &config)?;
@@ -401,10 +401,10 @@ fn run_convert(args: ConvertArgs) -> Result<(), CliError> {
     };
     print_diagnostics(&source_name, &diagnostics, args.diagnostics);
 
-    match out_path {
-        Some(out_path) => {
-            std::fs::write(&out_path, &result)
-                .map_err(|e| CliError::Io(format!("{}: {e}", out_path.display())))?;
+    match plan {
+        Some(mut plan) => {
+            plan.stage(0, result.as_bytes())?;
+            plan.commit()?;
         },
         None => {
             println!("{result}");
@@ -421,9 +421,12 @@ fn run_convert_batch(
     options: ConvertOptions,
 ) -> Result<(), CliError> {
     // If output is given, it must be a directory. Every target is checked
-    // before the directory is created or any file is written.
-    let targets = batch_output_paths(&inputs, output.as_deref(), format_extension(options.to))?;
-    create_output_dir(output.as_deref())?;
+    // before the directory is created or any file is written, and outputs
+    // are only moved into place once every input has converted.
+    let mut plan = batch_output_plan(&inputs, output.as_deref(), format_extension(options.to))?;
+    if let Some(dir) = output.as_deref() {
+        plan.create_dir(dir)?;
+    }
 
     let total = inputs.len() as u64;
     let pb = ProgressBar::new(total);
@@ -437,7 +440,7 @@ fn run_convert_batch(
     let mut failures: Vec<(String, CliError)> = Vec::new();
     let mut success_count: u64 = 0;
 
-    for (input, out_path) in inputs.iter().zip(&targets) {
+    for (index, input) in inputs.iter().enumerate() {
         let path = match input {
             Input::File(p) => p,
             _ => unreachable!("batch mode only has File inputs"),
@@ -475,13 +478,9 @@ fn run_convert_batch(
         match conversion {
             Ok((result, diagnostics)) => {
                 print_diagnostics(&source_name, &diagnostics, options.include_info);
-                if let Err(e) = std::fs::write(out_path, &result) {
-                    failures.push((
-                        source_name,
-                        CliError::Io(format!("{}: {e}", out_path.display())),
-                    ));
-                } else {
-                    success_count += 1;
+                match plan.stage(index, result.as_bytes()) {
+                    Ok(()) => success_count += 1,
+                    Err(e) => failures.push((source_name, e)),
                 }
             },
             Err(e) => {
@@ -493,21 +492,7 @@ fn run_convert_batch(
 
     pb.finish_and_clear();
 
-    // Print summary
-    let total = inputs.len();
-    if failures.is_empty() {
-        eprintln!("Converted {total} files successfully.");
-        Ok(())
-    } else {
-        eprintln!(
-            "Processed {total} files: {success_count} succeeded, {} failed.",
-            failures.len()
-        );
-        for (name, err) in &failures {
-            eprintln!("  {name}: {err}");
-        }
-        Err(failures.into_iter().next().unwrap().1)
-    }
+    finish_batch(plan, inputs.len(), success_count, failures, "Converted")
 }
 
 fn run_validate(args: ValidateArgs) -> Result<(), CliError> {
@@ -714,12 +699,13 @@ fn run_render(args: RenderArgs) -> Result<(), CliError> {
 
     // Single input. Check where the output goes before doing any work.
     let input = &inputs[0];
-    let output = single_output_path(input, args.output.as_deref(), format_extension(args.format))?;
+    let mut output =
+        single_output_plan(input, args.output.as_deref(), format_extension(args.format))?;
     if args.format != Format::Svg {
         // Stdout, or an explicit terminal device such as `-o /dev/stdout`.
         let to_terminal = match &output {
             None => io::IsTerminal::is_terminal(&io::stdout()),
-            Some(path) => output_is_terminal(path),
+            Some(plan) => output_is_terminal(plan.shown(0)),
         };
         check_binary_stdout(args.format, to_terminal, args.force)?;
     }
@@ -762,11 +748,7 @@ fn run_render(args: RenderArgs) -> Result<(), CliError> {
                 conv.to_svg_with_svg_options(&svg_opts)
                     .map_err(CliError::from_render)?
             };
-            match &output {
-                Some(p) => std::fs::write(p, &svg)
-                    .map_err(|e| CliError::Io(format!("{}: {e}", p.display())))?,
-                None => print!("{svg}"),
-            }
+            write_output(svg.as_bytes(), output.take())?;
         },
         #[cfg(feature = "raster")]
         Format::Png => {
@@ -785,7 +767,7 @@ fn run_render(args: RenderArgs) -> Result<(), CliError> {
                 conv.to_png_with(&raster_opts)
                     .map_err(CliError::from_render)?
             };
-            write_binary(&bytes, output.as_deref())?;
+            write_output(&bytes, output.take())?;
         },
         #[cfg(feature = "raster")]
         Format::Jpeg => {
@@ -804,7 +786,7 @@ fn run_render(args: RenderArgs) -> Result<(), CliError> {
                 conv.to_jpeg_with(&raster_opts)
                     .map_err(CliError::from_render)?
             };
-            write_binary(&bytes, output.as_deref())?;
+            write_output(&bytes, output.take())?;
         },
         _ => {
             return Err(CliError::Unsupported(format!(
@@ -978,11 +960,13 @@ fn convert_binary_input(
     Ok((output, diagnostics))
 }
 
-#[cfg(feature = "raster")]
-fn write_binary(bytes: &[u8], output: Option<&Path>) -> Result<(), CliError> {
+/// Write a rendering to its planned output, or to stdout.
+#[cfg(feature = "render")]
+fn write_output(bytes: &[u8], output: Option<output::Plan>) -> Result<(), CliError> {
     match output {
-        Some(p) => {
-            std::fs::write(p, bytes).map_err(|e| CliError::Io(format!("{}: {e}", p.display())))?;
+        Some(mut plan) => {
+            plan.stage(0, bytes)?;
+            plan.commit()?;
         },
         None => {
             io::stdout()
@@ -1004,8 +988,12 @@ fn run_render_batch(
     input_options: InputOptions,
 ) -> Result<(), CliError> {
     let ext = format_extension(render_format);
-    let targets = batch_output_paths(&inputs, output.as_deref(), ext)?;
-    create_output_dir(output.as_deref())?;
+    // Every destination must be a regular file or absent, so no image can
+    // reach a terminal; outputs are moved into place only once all rendered.
+    let mut plan = batch_output_plan(&inputs, output.as_deref(), ext)?;
+    if let Some(dir) = output.as_deref() {
+        plan.create_dir(dir)?;
+    }
 
     let total = inputs.len() as u64;
     let pb = ProgressBar::new(total);
@@ -1019,7 +1007,7 @@ fn run_render_batch(
     let mut failures: Vec<(String, CliError)> = Vec::new();
     let mut success_count: u64 = 0;
 
-    for (input, out_path) in inputs.iter().zip(&targets) {
+    for (index, input) in inputs.iter().enumerate() {
         let path = match input {
             Input::File(p) => p,
             _ => unreachable!("batch mode only has File inputs"),
@@ -1124,10 +1112,7 @@ fn run_render_batch(
             ))),
         };
 
-        let write_result = rendered.and_then(|bytes| {
-            std::fs::write(out_path, bytes)
-                .map_err(|e| CliError::Io(format!("{}: {e}", out_path.display())))
-        });
+        let write_result = rendered.and_then(|bytes| plan.stage(index, &bytes));
         match write_result {
             Ok(()) => success_count += 1,
             Err(e) => failures.push((source_name, e)),
@@ -1136,21 +1121,32 @@ fn run_render_batch(
     }
 
     pb.finish_and_clear();
+    finish_batch(plan, inputs.len(), success_count, failures, "Rendered")
+}
 
-    let total = inputs.len();
+/// Commit a batch whose every input converted, or report the failures and
+/// write nothing.
+fn finish_batch(
+    plan: output::Plan,
+    total: usize,
+    success_count: u64,
+    failures: Vec<(String, CliError)>,
+    verb: &str,
+) -> Result<(), CliError> {
     if failures.is_empty() {
-        eprintln!("Rendered {total} files successfully.");
-        Ok(())
-    } else {
-        eprintln!(
-            "Processed {total} files: {success_count} succeeded, {} failed.",
-            failures.len()
-        );
-        for (name, err) in &failures {
-            eprintln!("  {name}: {err}");
-        }
-        Err(failures.into_iter().next().unwrap().1)
+        plan.commit()?;
+        eprintln!("{verb} {total} files successfully.");
+        return Ok(());
     }
+    drop(plan);
+    eprintln!(
+        "Processed {total} files: {success_count} succeeded, {} failed; no output was written.",
+        failures.len()
+    );
+    for (name, err) in &failures {
+        eprintln!("  {name}: {err}");
+    }
+    Err(failures.into_iter().next().unwrap().1)
 }
 
 // --- Helpers ---
@@ -1348,16 +1344,17 @@ fn validate_svg_mode(mode: SvgMode, target: Format) -> Result<(), CliError> {
     Ok(())
 }
 
-/// The file a single input's output is written to, or `None` for stdout.
+/// The plan for a single input's output, or `None` for stdout.
 ///
 /// `-o <dir>` (an existing directory, or a path ending in a separator) writes
 /// `<dir>/<stem>.<ext>`, named after the input file, or `formula.<ext>` for an
-/// expression or stdin. An output that is the input itself is refused.
-fn single_output_path(
+/// expression or stdin. The output is checked as [`output::Plan`] describes;
+/// it may be an existing FIFO or device, which is written in place.
+fn single_output_plan(
     input: &Input,
     output: Option<&Path>,
     ext: &str,
-) -> Result<Option<PathBuf>, CliError> {
+) -> Result<Option<output::Plan>, CliError> {
     let Some(output) = output else {
         return Ok(None);
     };
@@ -1376,11 +1373,11 @@ fn single_output_path(
             .then(output::stdin_identity)
             .flatten(),
     };
-    output::check_outputs(&sources, &[], std::slice::from_ref(&target))?;
+    let mut plan = output::Plan::new(&sources, &[], std::slice::from_ref(&target), true)?;
     if ends_with_separator(output) {
-        create_output_dir(Some(output))?;
+        plan.create_dir(output)?;
     }
-    Ok(Some(target))
+    Ok(Some(plan))
 }
 
 fn ends_with_separator(path: &Path) -> bool {
@@ -1424,11 +1421,11 @@ fn check_binary_stdout(
 /// is one of the inputs (`a.tex` converted to LaTeX in place, or `a.tex` and
 /// `a.mml` converted to MathML) or two inputs share an output (`a/x.tex` and
 /// `b/x.tex` with `-o out`) is refused as a whole; see [`output`].
-fn batch_output_paths(
+fn batch_output_plan(
     inputs: &[Input],
     output: Option<&Path>,
     ext: &str,
-) -> Result<Vec<PathBuf>, CliError> {
+) -> Result<output::Plan, CliError> {
     let sources: Vec<&Path> = inputs
         .iter()
         .map(|input| match input {
@@ -1444,15 +1441,15 @@ fn batch_output_paths(
         })
         .collect();
 
-    output::check_outputs(
+    output::Plan::new(
         &output::Sources {
             files: sources.clone(),
             stdin: None,
         },
         &sources,
         &targets,
-    )?;
-    Ok(targets)
+        false,
+    )
 }
 
 /// The file name an input's output gets inside an output directory.
@@ -1461,17 +1458,6 @@ fn output_file_name(source: Option<&Path>, ext: &str) -> String {
         .and_then(Path::file_stem)
         .map_or_else(|| "formula".into(), |stem| stem.to_string_lossy());
     format!("{stem}.{ext}")
-}
-
-/// Create the batch output directory if one was given and it does not exist.
-fn create_output_dir(output: Option<&Path>) -> Result<(), CliError> {
-    if let Some(dir) = output
-        && !dir.is_dir()
-    {
-        std::fs::create_dir_all(dir)
-            .map_err(|e| CliError::Io(format!("creating {}: {e}", dir.display())))?;
-    }
-    Ok(())
 }
 
 /// Determine output extension for a given format.
