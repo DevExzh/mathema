@@ -24,6 +24,8 @@ const LOSSES: &[(&str, &str)] = &[
     (r"\left( a\middle| b\right)", r"\middle"),
     (r"\left\langle x\right|", r"\left"),
     (r"a\\b", r"line break"),
+    (r"a⟌b", "large operator"),
+    (r"\overbar{x}", r"\overbar"),
     (r"\operatorname{Re} x", r"\operatorname"),
     (r"\mathbf{x^2}", r"\mathbf"),
     (r"a\mathbf{=}b", r"\mathbf"),

@@ -158,6 +158,14 @@ fn unicode_math_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
         CompactNode::Accent { accent, wide: true, .. } if is_unicode_combining_accent(*accent) => Some(
             "UnicodeMath has no wide accent (\\widehat, \\widetilde); it was written as a combining accent and is read back with the width of one character".into(),
         ),
+        // Section 3.10 reads U+0305 and U+0332 as over- and underscoring.
+        CompactNode::Accent {
+            accent: '\u{0305}' | '\u{0332}',
+            wide: false,
+            ..
+        } => Some(
+            "UnicodeMath reads the combining overline and low line as a rule over or under their base (UTN #28 section 3.10); the fixed accent (\\overbar) is read back as \\overline or \\underline".into(),
+        ),
         CompactNode::Accent { accent, .. } if !is_unicode_combining_accent(*accent) => Some(format!(
             "UnicodeMath writes the stretchy accent {accent} (\\overrightarrow and the like) as an above or below script (┴, ┬); it is read back as a script, with a script's spacing"
         )),
@@ -311,11 +319,41 @@ fn symbol_loss(kind: SymbolKind, text: &str) -> Option<String> {
         },
         _ => crate::unicode::symbols::glyph_class(ch).unwrap_or(SymbolKind::Ordinary),
     };
-    // A class the reader gives another kind but MathML spells alike (`|` as
-    // an opening or a symmetric fence) is no loss.
+    // An ordinary symbol or fence the reader gives another of these kinds
+    // that MathML spells alike (`|` as an opening or a symmetric fence) is
+    // no loss; any other change of class changes spacing or size (`⟌` read
+    // as a large operator).
     use crate::writer::mathml::symbol_marker;
-    (read != kind && symbol_marker(kind, text) != symbol_marker(read, text))
-        .then(|| "UnicodeMath does not preserve the math atom spacing class".into())
+    let fence = |kind| {
+        matches!(
+            kind,
+            SymbolKind::Ordinary | SymbolKind::Open | SymbolKind::Close | SymbolKind::Fence
+        )
+    };
+    let alike =
+        fence(kind) && fence(read) && symbol_marker(kind, text) == symbol_marker(read, text);
+    (read != kind && !alike).then(|| {
+        format!(
+            "UnicodeMath does not preserve the math atom spacing class: {ch} ({}) is read back as {}",
+            class_name(kind),
+            class_name(read)
+        )
+    })
+}
+
+/// The name of a symbol class, for loss messages.
+fn class_name(kind: SymbolKind) -> &'static str {
+    match kind {
+        SymbolKind::Ordinary => "an ordinary symbol",
+        SymbolKind::BinaryOp => "a binary operator",
+        SymbolKind::Relation => "a relation",
+        SymbolKind::Open => "an opening delimiter",
+        SymbolKind::Close => "a closing delimiter",
+        SymbolKind::Punctuation => "punctuation",
+        SymbolKind::LargeOp => "a large operator",
+        SymbolKind::Fence => "a fence",
+        SymbolKind::Alphabetic => "a letter",
+    }
 }
 
 pub struct UnicodeMathWriter;
