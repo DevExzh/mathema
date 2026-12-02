@@ -1144,3 +1144,79 @@ fn piecewise_value_and_predicate_occupy_their_own_cells() {
     let omml = parsed.to_omml().unwrap();
     assert_eq!(xml_text(&omml, "mr"), "Vif P");
 }
+
+#[test]
+fn restrictions_combine_with_the_bound_variable() {
+    let sum = lenient(
+        "<apply><sum/><bvar><ci>i</ci></bvar><lowlimit><cn>0</cn></lowlimit>\
+        <uplimit><cn>1</cn></uplimit><domainofapplication><ci>S</ci></domainofapplication>\
+        <condition><ci>P</ci></condition><condition><ci>Q</ci></condition><ci>i</ci></apply>",
+    );
+    let omml = sum.to_omml().unwrap();
+    assert_eq!(xml_text(&omml, "sub"), "i=0,i∈S,P∧Q");
+    assert_eq!(xml_text(&omml, "sup"), "1");
+    let domains = "<domainofapplication><ci>D</ci></domainofapplication>".repeat(150);
+    let sum = lenient(&format!(
+        "<apply><sum/><bvar><ci>i</ci></bvar>{domains}<ci>i</ci></apply>"
+    ));
+    assert_eq!(
+        xml_text(&sum.to_omml().unwrap(), "sub")
+            .matches('∩')
+            .count(),
+        149
+    );
+}
+
+#[test]
+fn wrapped_dictionary_heads_enforce_their_signature() {
+    let parsed = lenient(
+        r#"<apply><fn><semantics><csymbol cd="arith1">unary_minus</csymbol>
+        <annotation encoding="text/plain">negation</annotation></semantics></fn><ci>a</ci><ci>b</ci></apply>"#,
+    );
+    assert_eq!(xml_text(&parsed.to_omml().unwrap(), "fName"), "unary_minus");
+    assert!(
+        messages(&parsed)
+            .iter()
+            .any(|m| m.contains("unary_minus expects 1"))
+    );
+    let lambda = lenient("<bind><lambda/><bvar><ci>x</ci></bvar><ci>x</ci></bind>");
+    assert_eq!(xml_text(&lambda.to_mathml().unwrap(), "math"), "λx.x");
+}
+
+#[test]
+fn interpretive_metadata_names_the_approximation() {
+    for (body, detail) in [
+        (
+            r#"<list order="numeric"><bvar><ci>x</ci></bvar><ci>x</ci></list>"#,
+            "numeric",
+        ),
+        (
+            r#"<set type="multiset"><ci>x</ci><ci>x</ci></set>"#,
+            "multiset",
+        ),
+        (
+            r#"<set><bvar><ci type="integer">x</ci></bvar><ci>x</ci></set>"#,
+            "integer",
+        ),
+        (
+            r#"<apply><tendsto type="all"/><ci>x</ci><cn>0</cn></apply>"#,
+            "all",
+        ),
+        (
+            r#"<apply xmlns:u="urn:foreign"><u:plus/><ci>a</ci><ci>b</ci></apply>"#,
+            "urn:foreign",
+        ),
+        ("<set><pi><ci>stray</ci></pi></set>", "<pi>"),
+    ] {
+        let parsed = lenient(body);
+        assert!(
+            messages(&parsed).iter().any(|m| m.contains(detail)),
+            "{body}"
+        );
+    }
+    let prefix = (0..100).map(|i| format!("<q{i}/>")).collect::<String>();
+    let parsed = lenient(&format!(
+        "<set>{prefix}<unknownfun><ci>x</ci></unknownfun></set>"
+    ));
+    assert!(parsed.to_mathml().unwrap().contains("unknownfun"));
+}

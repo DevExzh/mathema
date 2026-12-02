@@ -1,4 +1,4 @@
-use quick_xml::Reader;
+use quick_xml::NsReader;
 use quick_xml::events::Event;
 use smallvec::SmallVec;
 use std::borrow::Cow;
@@ -159,7 +159,7 @@ enum ScriptChildMode {
 }
 
 struct MathmlCompactParser<'a> {
-    reader: Reader<&'a [u8]>,
+    reader: NsReader<&'a [u8]>,
     source: &'a str,
     arena: AstArena,
     /// Byte offset of the XML event most recently read from the source.
@@ -246,7 +246,7 @@ impl<'a> MathmlCompactParser<'a> {
         source_ranges: bool,
         source_lead: usize,
     ) -> Result<Self> {
-        let mut reader = Reader::from_str(input);
+        let mut reader = NsReader::from_str(input);
         // Keep token text bytes intact so token-level MathML whitespace can be
         // normalized by `read_text_content`. Formatting whitespace between
         // token elements is still ignored by `parse_children` and
@@ -337,6 +337,11 @@ impl<'a> MathmlCompactParser<'a> {
                     } else {
                         DisplayStyle::Inline
                     });
+                } else if attr.key.as_ref() == "cdgroup" {
+                    self.style_warning(format!(
+                        "MathML cdgroup {:?} is not resolved; standard Content dictionaries were assumed",
+                        attr_text(attr.value)
+                    ));
                 } else if attr.key.as_ref() == "mathsize" {
                     let value = attr_text(attr.value);
                     if let Some(points) = length_points(&value).filter(|points| points.num > 0) {

@@ -870,6 +870,25 @@ impl<'a> MathmlCompactParser<'a> {
         start: &quick_xml::events::BytesStart<'_>,
         is_empty: bool,
     ) -> Result<NodeId> {
+        match name {
+            "list" => {
+                if let Some(order) = get_attr(start, "order") {
+                    self.style_warning(format!(
+                        "Content MathML <list> order {order:?} is not represented"
+                    ));
+                }
+            },
+            "set" => {
+                if let Some(ty) = get_attr(start, "type")
+                    && ty != "set"
+                {
+                    self.style_warning(format!(
+                        "Content MathML <set> type {ty:?} was presented as an ordinary set"
+                    ));
+                }
+            },
+            _ => {},
+        }
         if is_empty {
             return self.parse_empty_content_element(name, start);
         }
@@ -878,9 +897,9 @@ impl<'a> MathmlCompactParser<'a> {
             "fn" => self.parse_qualifier("fn", false),
             "ci" => self.parse_ci(start),
             "cn" => self.parse_cn(start),
-            "csymbol" => match self.parse_csymbol(start)? {
-                Ok(token) => Ok(self.strict_symbol_node(token)),
-                Err(id) => Ok(id),
+            "csymbol" => {
+                let symbol = self.parse_csymbol(start)?;
+                Ok(self.operator_value(symbol))
             },
             "set" => self.parse_set_like("set", "{", "}"),
             "list" => self.parse_set_like("list", "[", "]"),
@@ -994,12 +1013,20 @@ impl<'a> MathmlCompactParser<'a> {
     }
 
     fn parse_ci(&mut self, start: &quick_xml::events::BytesStart<'_>) -> Result<NodeId> {
-        let ty = get_attr(start, "type").or_else(|| get_attr(start, "mathvariant"));
+        let ty = get_attr(start, "type");
+        if let Some(ty) = ty.as_deref()
+            && !matches!(ty, "vector" | "matrix" | "function")
+        {
+            self.style_warning(format!(
+                "Content MathML <ci> type {ty:?} is not represented by its identifier"
+            ));
+        }
         let id = match self.identifier_content("ci")? {
             IdentifierContent::Text(text) => self.c_ident(text.trim()),
             IdentifierContent::Markup(id) => id,
         };
         // type="vector"/"matrix" → bold
+        let ty = ty.or_else(|| get_attr(start, "mathvariant"));
         if matches!(ty.as_deref(), Some("vector") | Some("matrix")) {
             let span = self.arena.push_children_deferred(&[id]);
             return Ok(self
@@ -1019,7 +1046,12 @@ impl<'a> MathmlCompactParser<'a> {
                 Event::Start(e) => (e, false),
                 Event::Empty(e) => (e, true),
                 Event::End(e) if e.local_name().into_inner() == tag => break,
-                Event::Eof => break,
+                Event::Eof => {
+                    if tag == "csymbol" {
+                        self.note_unclosed(tag);
+                    }
+                    break;
+                },
                 event => {
                     if let Some(part) = super::character_data(event) {
                         text.push_str(&part);
@@ -1333,28 +1365,30 @@ impl<'a> MathmlCompactParser<'a> {
     /// Read a `<csymbol>`. A symbol of a standard content dictionary that has
     /// a MathML 3 element equivalent is returned as that element's name;
     /// any other symbol is lowered to an identifier, with a warning.
-    fn parse_csymbol(
-        &mut self,
-        start: &quick_xml::events::BytesStart<'_>,
-    ) -> Result<std::result::Result<&'static str, NodeId>> {
+    fn parse_csymbol(&mut self, start: &quick_xml::events::BytesStart<'_>) -> Result<COp> {
+        if let Some(url) = get_attr(start, "definitionURL") {
+            self.style_warning(format!(
+                "Content MathML <csymbol> definitionURL {url:?} is not resolved; its displayed symbol was kept"
+            ));
+        }
         match self.identifier_content("csymbol")? {
             IdentifierContent::Text(text) => {
                 let name = super::collapse_mathml_token_text(text.into());
                 if let Some(token) = get_attr(start, "cd")
                     .and_then(|cd| strict_content_symbol(cd.trim(), name.trim()))
                 {
-                    return Ok(Ok(token));
+                    return Ok(COp::Strict(token));
                 }
                 self.style_warning(
                     "Content MathML <csymbol> operator identity was lowered to an ordinary identifier".into(),
                 );
-                Ok(Err(self.c_ident(name.trim())))
+                Ok(COp::Func(self.c_ident(name.trim())))
             },
             IdentifierContent::Markup(id) => {
                 self.style_warning(
                     "Content MathML <csymbol> dictionary identity is not represented; its presentation was kept".into(),
                 );
-                Ok(Err(id))
+                Ok(COp::Func(id))
             },
         }
     }
@@ -1473,64 +1507,79 @@ impl<'a> MathmlCompactParser<'a> {
         }
     }
 
-    /// Read the head operator of an apply (first element child).
+    fn report_operator_namespace(&mut self, element: &quick_xml::events::BytesStart<'_>) {
+        use quick_xml::name::{Namespace, ResolveResult};
+        let name = element.name();
+        match self.reader.resolver().resolve_element(name).0 {
+            ResolveResult::Bound(Namespace("http://www.w3.org/1998/Math/MathML")) | ResolveResult::Unbound => {},
+            ResolveResult::Bound(Namespace(uri)) => self.style_warning(format!(
+                "Content MathML operator <{}> belongs to namespace {uri:?}; only its local name was interpreted",
+                name.into_inner()
+            )),
+            ResolveResult::Unknown(prefix) => self.style_warning(format!(
+                "Content MathML operator <{}> has undeclared prefix {prefix:?}; only its local name was interpreted",
+                name.into_inner()
+            )),
+        }
+    }
+
+    /// Read the head without losing its operator identity inside a transparent wrapper.
     fn read_content_operator(&mut self) -> Result<Option<COp>> {
-        loop {
+        let (element, empty) = loop {
             match self.reader_read_event()? {
-                Event::Start(e) => {
-                    let name = e.local_name().into_inner();
-                    if is_op_token(name) {
-                        self.report_definition_url(name, &e);
-                        let variant = get_attr(&e, "type");
-                        let children = self.content_children(name)?;
-                        if !children.is_empty() {
-                            self.style_warning(format!(
-                                "Content MathML <{name}> is an empty operator element; its children were dropped"
-                            ));
-                        }
-                        return Ok(Some(COp::Token {
-                            name: name.to_owned(),
-                            variant,
-                        }));
-                    }
-                    if name == "csymbol" {
-                        return Ok(Some(match self.parse_csymbol(&e)? {
-                            Ok(token) => COp::Strict(token),
-                            Err(id) => COp::Func(id),
-                        }));
-                    }
-                    let id = if is_known_element(name) {
-                        self.parse_element_by_name(name, &e)?
-                    } else {
-                        self.unknown_content_element(name, false, true)?
-                    };
-                    return Ok(Some(COp::Func(id)));
-                },
-                Event::Empty(e) => {
-                    let name = e.local_name().into_inner();
-                    if is_op_token(name) {
-                        self.report_definition_url(name, &e);
-                        return Ok(Some(COp::Token {
-                            name: name.to_owned(),
-                            variant: get_attr(&e, "type"),
-                        }));
-                    }
-                    let id = self.content_child(name, &e, true)?;
-                    return Ok(Some(COp::Func(id)));
-                },
+                Event::Start(e) => break (e, false),
+                Event::Empty(e) => break (e, true),
                 Event::End(_) | Event::Eof => return Ok(None),
                 event => {
-                    // Character data before any element is the operator
-                    // itself (`<apply>f<ci>x</ci></apply>`), not padding.
                     if let Some(text) = super::character_data(event)
                         && !text.trim().is_empty()
                     {
-                        let id = self.classify_text_compact(&text);
-                        return Ok(Some(COp::Func(id)));
+                        return Ok(Some(COp::Func(self.classify_text_compact(&text))));
                     }
                 },
             }
+        };
+        let name = element.local_name().into_inner();
+        self.report_operator_namespace(&element);
+        if is_op_token(name) || (name == "lambda" && empty) {
+            self.report_definition_url(name, &element);
+            let variant = get_attr(&element, "type");
+            if !empty && !self.content_children(name)?.is_empty() {
+                self.style_warning(format!(
+                    "Content MathML <{name}> is an empty operator element; its children were dropped"
+                ));
+            }
+            return Ok(Some(COp::Token {
+                name: name.to_owned(),
+                variant,
+            }));
         }
+        if !empty {
+            match name {
+                "csymbol" => return Ok(Some(self.parse_csymbol(&element)?)),
+                "semantics" | "fn" => {
+                    self.bump_depth(name)?;
+                    let head = self.read_content_operator()?;
+                    self.unbump_depth();
+                    if let Some(head) = head {
+                        // The primary expression is followed only by annotations in semantics.
+                        let tail = self.content_children(name)?;
+                        if tail.iter().any(|&id| !self.is_empty_node(id)) {
+                            self.style_warning(format!("Content MathML <{name}> has extra expressions after the head; they were dropped"));
+                        }
+                        return Ok(Some(head));
+                    }
+                    return Ok(Some(COp::Func(self.empty_row())));
+                },
+                _ => {},
+            }
+        }
+        let head = if !empty && !is_known_element(name) {
+            self.unknown_content_element(name, false, true)?
+        } else {
+            self.content_child(name, &element, empty)?
+        };
+        Ok(Some(COp::Func(head)))
     }
 
     /// `<bvar>` may contain a variable and an optional `<degree>`.
@@ -1988,12 +2037,16 @@ impl<'a> MathmlCompactParser<'a> {
         self.style_warning(
             "Content MathML <bind> binding scope was lowered to a visible presentation form".into(),
         );
-        let head = match op {
+        let head = self.operator_value(op);
+        self.bind_generic(head, a)
+    }
+
+    fn operator_value(&mut self, op: COp) -> NodeId {
+        match op {
             COp::Func(id) => id,
             COp::Token { name, .. } => self.op_label(&name),
             COp::Strict(name) => self.strict_symbol_node(name),
-        };
-        self.bind_generic(head, a)
+        }
     }
 
     fn bind_generic(&mut self, head: NodeId, mut a: Applied) -> NodeId {
@@ -2036,8 +2089,8 @@ impl<'a> MathmlCompactParser<'a> {
                     && a.args.len() != arity
                 {
                     self.style_warning(format!(
-                        "Content MathML <csymbol> {name} expects {arity} operand(s), got {}; its name and arguments were kept",
-                        a.args.len()
+                        "Content MathML <csymbol> {name} expects {arity} operand{}, got {}; its name and arguments were kept",
+                        if arity == 1 { "" } else { "s" }, a.args.len()
                     ));
                     return self.generic_named(name, &mut a);
                 }
@@ -2105,7 +2158,12 @@ impl<'a> MathmlCompactParser<'a> {
     /// interpretation and are reported.
     fn generic_apply(&mut self, head: NodeId, mut a: Applied, token: Option<&str>) -> NodeId {
         let head = if a.has_qualifiers() {
-            if !token.is_some_and(qualified_named_operator) {
+            if !token.is_some_and(qualified_named_operator)
+                || a.degree.is_some()
+                || a.logbase.is_some()
+                || a.momentabout.is_some()
+                || a.bvar_degrees.iter().any(Option::is_some)
+            {
                 self.style_warning(format!(
                     "Content MathML qualifiers on {} were shown as scripts on the operator",
                     token.map_or_else(|| "a function".to_owned(), |t| format!("<{t}>"))
@@ -2168,9 +2226,20 @@ impl<'a> MathmlCompactParser<'a> {
             return self.nary(op, token, a);
         }
         let mut args = std::mem::take(&mut a.args);
+        if token == "tendsto"
+            && args.len() != 2
+            && let Some(side) = variant
+        {
+            self.style_warning(format!(
+                "Content MathML <tendsto> direction {side:?} needs a source and a destination; its direction was dropped"
+            ));
+        }
         if token == "tendsto" && args.len() == 2 {
             match variant.map(str::trim) {
-                None | Some("" | "two-sided" | "all") => {},
+                None | Some("") => {},
+                Some(side @ ("two-sided" | "all")) => self.style_warning(format!(
+                    "Content MathML <tendsto> direction {side:?} was presented as an ordinary approach arrow"
+                )),
                 Some(side @ ("above" | "below")) => {
                     let sign = if side == "above" { "+" } else { "\u{2212}" };
                     let sign = self.c_sym(sign, BinaryOp);
@@ -2528,7 +2597,8 @@ impl<'a> MathmlCompactParser<'a> {
         a: &mut Applied,
         notation: RangeNotation,
     ) -> Option<(NodeId, Option<NodeId>)> {
-        let vars = (!a.bvars.is_empty()).then(|| self.list_bvars(&a.bvars));
+        let variable_count = a.bvars.len();
+        let vars = (variable_count > 0).then(|| self.list_bvars(&a.bvars));
         a.bvars.clear();
         let mut show_vars = matches!(
             notation,
@@ -2539,6 +2609,9 @@ impl<'a> MathmlCompactParser<'a> {
         let mut upper = a.uplimit.take();
         let mut interval = a.interval.take();
 
+        if variable_count > 1 && (low.is_some() || upper.is_some()) {
+            self.style_warning("Content MathML lowlimit/uplimit with multiple bound variables were shown as joint limits".into());
+        }
         if matches!(notation, RangeNotation::Predicate { .. }) {
             if low.is_some() || upper.is_some() {
                 let mut bounds: SmallVec<[NodeId; 5]> = SmallVec::new();
@@ -2560,7 +2633,8 @@ impl<'a> MathmlCompactParser<'a> {
                 parts.push(self.c_row(&bounds));
             }
         } else {
-            if low.is_none()
+            if variable_count <= 1
+                && low.is_none()
                 && upper.is_none()
                 && let Some((from, to)) = interval.and_then(|id| self.closed_interval_bounds(id))
             {
@@ -2586,6 +2660,11 @@ impl<'a> MathmlCompactParser<'a> {
         }
         if let Some(domain) = self.join_restrictions(&domains, "intersect") {
             if let Some(vars) = vars {
+                let vars = if variable_count > 1 {
+                    self.c_fenced("(", ")", &[vars])
+                } else {
+                    vars
+                };
                 let belongs = self.c_sym("∈", SymbolKind::Relation);
                 parts.push(self.c_row(&[vars, belongs, domain]));
                 show_vars = false;
