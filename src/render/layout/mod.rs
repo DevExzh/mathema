@@ -2361,7 +2361,7 @@ fn layout_node_arena(
                 width: w,
                 height: h,
                 depth: 0.0,
-                kind: if w > 1e-6 {
+                kind: if w > 0.0 && h > 0.0 {
                     ArenaBoxKind::Rule { thickness: h }
                 } else {
                     ArenaBoxKind::Kern

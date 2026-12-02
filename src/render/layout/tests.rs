@@ -3839,3 +3839,18 @@ fn nested_middle_delimiters_in_fractions_agree_on_heap_and_arena() {
         }
     }
 }
+
+#[test]
+fn nonpositive_explicit_rules_keep_their_advance_without_ink() {
+    for (tex, width) in [
+        (r"\rule{-1em}{-0.2em}", -1.0),
+        (r"\rule{1em}{-0.2em}", 1.0),
+        (r"\rule{0em}{1em}", 0.0),
+    ] {
+        assert_arena_heap_equivalent(tex, MathStyle::Text);
+        let parsed = crate::from_latex(tex).unwrap();
+        let root = layout_expr(&parsed.expr(), MathStyle::Text, &default_options());
+        assert_eq!(root.width, width);
+        assert!(!parsed.to_svg().unwrap().contains("<rect"));
+    }
+}

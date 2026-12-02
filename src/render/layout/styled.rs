@@ -369,7 +369,11 @@ pub(super) fn layout_rule(
         width: w,
         height: h,
         depth: 0.0,
-        kind: BoxKind::Rule { thickness: h },
+        kind: if w > 0.0 && h > 0.0 {
+            BoxKind::Rule { thickness: h }
+        } else {
+            BoxKind::Kern
+        },
     };
     LayoutBox {
         width: w,
