@@ -972,7 +972,7 @@ fn mod_is_spaced_alike_in_and_out_of_a_group() {
     );
     assert_eq!(
         rows(flat.to_mathml().unwrap()),
-        convert(r"a\mod n", LaTeX, MathML).unwrap()
+        rows(convert(r"a\mod n", LaTeX, MathML).unwrap())
     );
     assert!(
         flat.to_mathml()
