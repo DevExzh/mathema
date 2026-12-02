@@ -984,6 +984,8 @@ fn menclose_notations_are_drawn_or_reported() {
         ("updiagonalstrike", r"\cancel{x}", None),
         ("downdiagonalstrike", r"\bcancel{x}", None),
         ("updiagonalstrike downdiagonalstrike", r"\xcancel{x}", None),
+        ("horizontalstrike", r"\sout{x}", None),
+        ("verticalstrike", r"\cancel{x}", None),
         ("left", r"\left| x \right.", Some("left")),
         ("right", r"\left. x \right|", Some("right")),
         ("left right", r"\left| x \right|", Some("left right")),
@@ -1010,6 +1012,55 @@ fn menclose_notations_are_drawn_or_reported() {
             ),
             None => assert!(records.is_empty(), "{notation}: {records:?}"),
         }
+    }
+    // Every approximated shape is named.
+    let parsed = mathema::from_mathml_with(
+        r#"<math><menclose notation="roundedbox circle"><mi>x</mi></menclose></math>"#,
+        &config,
+    )
+    .unwrap();
+    for name in ["roundedbox", "circle"] {
+        assert!(
+            parsed
+                .diagnostics()
+                .iter()
+                .any(|d| d.message.contains(name)),
+            "{name}: {:?}",
+            parsed.diagnostics()
+        );
+    }
+    // Past the cap on listed interpretations, a summary still counts the
+    // approximations by kind.
+    let names: Vec<String> = (0..100).map(|i| format!("vendor{i}")).collect();
+    let xml = format!(
+        r#"<math><menclose notation="{}"><mi>x</mi></menclose><menclose notation="circle"><mi>y</mi></menclose></math>"#,
+        names.join(" ")
+    );
+    let parsed = mathema::from_mathml_with(&xml, &config).unwrap();
+    assert_eq!(parsed.to_latex().unwrap(), r"x\boxed{y}");
+    assert!(
+        parsed.diagnostics().iter().any(|d| d.message
+            == "1 more reader interpretation was not listed: menclose notation=\"…\" was approximated as a rectangular box"),
+        "{:?}",
+        parsed.diagnostics().last()
+    );
+    // A strike keeps its direction through LaTeX, or LaTeX's writer says it
+    // could not.
+    for (notation, warned) in [("horizontalstrike", false), ("verticalstrike", true)] {
+        let xml = format!(r#"<math><menclose notation="{notation}"><mi>x</mi></menclose></math>"#);
+        let (latex, diagnostics) = from_mathml(&xml)
+            .unwrap()
+            .to_latex_with_diagnostics()
+            .unwrap();
+        let back = convert(&latex, LaTeX, MathML).unwrap();
+        assert_eq!(back.contains(notation), !warned, "{back}");
+        assert_eq!(
+            diagnostics
+                .iter()
+                .any(|d| d.message.contains("vertical strike")),
+            warned,
+            "{diagnostics:?}"
+        );
     }
     // MathML 3's default notation is `longdiv`.
     let parsed =

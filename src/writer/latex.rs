@@ -2720,7 +2720,15 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                 StrokeKind::Forward => "cancel",
                 StrokeKind::Backward => "bcancel",
                 StrokeKind::Cross => "xcancel",
-                StrokeKind::Horizontal | StrokeKind::Vertical => "cancel",
+                // ulem's, which the reader takes back.
+                StrokeKind::Horizontal => "sout",
+                StrokeKind::Vertical => {
+                    buf.report.add(|| {
+                        r"a vertical strike has no LaTeX command; it was written as \cancel"
+                            .to_owned()
+                    });
+                    "cancel"
+                },
             };
             buf.command(cmd);
             buf.push('{');

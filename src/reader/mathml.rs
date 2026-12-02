@@ -73,7 +73,9 @@ impl MathmlReader {
                 return Err(e.into());
             },
         };
-        match parser.parse_root() {
+        let parsed = parser.parse_root();
+        parser.report_suppressed_warnings();
+        match parsed {
             Ok(ids) => {
                 let display = parser.display.unwrap_or(config.display);
                 parser.arena.check_limits()?;
@@ -230,6 +232,8 @@ struct MathmlCompactParser<'a> {
     size_runs: SmallVec<[NodeId; 2]>,
     /// Messages [`Self::style_warning`] reported.
     style_warnings: HashSet<String>,
+    /// Interpretations past [`Self::style_warning`]'s cap, counted by kind.
+    suppressed_warnings: Vec<(String, usize)>,
     /// The first element whose body reached EOF without its matching end tag.
     unclosed_element: Option<String>,
     /// Non-whitespace content encountered before a complete `<math>` root.
@@ -310,6 +314,7 @@ impl<'a> MathmlCompactParser<'a> {
             lenient: false,
             size_runs: SmallVec::new(),
             style_warnings: HashSet::new(),
+            suppressed_warnings: Vec::new(),
             unclosed_element: None,
             leading_document_issue: None,
             last_error_position: None,
@@ -1426,11 +1431,12 @@ impl<'a> MathmlCompactParser<'a> {
                 text_mode,
             });
         }
-        if rounded_box || circle {
-            let notation = if circle { "circle" } else { "roundedbox" };
-            self.style_warning(format!(
-                "menclose notation=\"{notation}\" was approximated as a rectangular box"
-            ));
+        for (approximated, notation) in [(rounded_box, "roundedbox"), (circle, "circle")] {
+            if approximated {
+                self.style_warning(format!(
+                    "menclose notation=\"{notation}\" was approximated as a rectangular box"
+                ));
+            }
         }
         if full_box {
             let (background, border) = menclose_colors(start);
@@ -1702,7 +1708,76 @@ impl<'a> MathmlCompactParser<'a> {
     /// one on every token, so at most 100 different ones are kept.
     #[cold]
     fn style_warning(&mut self, message: String) {
-        if self.style_warnings.len() < 100 && self.style_warnings.insert(message.clone()) {
+        if self.style_warnings.contains(&message) {
+            return;
+        }
+        if self.style_warnings.len() >= Self::STYLE_WARNINGS {
+            self.suppress_warning(&message);
+            return;
+        }
+        self.style_warnings.insert(message.clone());
+        self.push_diagnostic(
+            Diagnostic {
+                kind: DiagnosticKind::Warning,
+                message,
+                span: None,
+            },
+            DiagnosticCode::ReaderInterpretation,
+        );
+    }
+
+    /// How many distinct interpretations are reported one by one.
+    const STYLE_WARNINGS: usize = 100;
+    /// How many kinds of the rest are counted apart.
+    const SUPPRESSED_KINDS: usize = 16;
+
+    /// Count an interpretation past the cap under its kind: the message
+    /// with its quoted values elided, so the summary still says that boxes
+    /// went on being approximated.
+    #[cold]
+    fn suppress_warning(&mut self, message: &str) {
+        let mut kind = String::with_capacity(message.len());
+        let mut quoted = false;
+        for ch in message.chars() {
+            if ch == '"' {
+                kind.push_str(if quoted { "\"" } else { "\"…" });
+                quoted = !quoted;
+            } else if !quoted {
+                kind.push(ch);
+            }
+        }
+        if let Some(entry) = self
+            .suppressed_warnings
+            .iter_mut()
+            .find(|(k, _)| *k == kind)
+        {
+            entry.1 += 1;
+        } else if self.suppressed_warnings.len() < Self::SUPPRESSED_KINDS {
+            self.suppressed_warnings.push((kind, 1));
+        } else if let Some(entry) = self
+            .suppressed_warnings
+            .iter_mut()
+            .find(|(k, _)| k.is_empty())
+        {
+            entry.1 += 1;
+        } else {
+            self.suppressed_warnings.push((String::new(), 1));
+        }
+    }
+
+    /// One diagnostic per kind of interpretation past the cap.
+    fn report_suppressed_warnings(&mut self) {
+        for (kind, count) in std::mem::take(&mut self.suppressed_warnings) {
+            let (more, were) = if count == 1 {
+                ("interpretation", "was")
+            } else {
+                ("interpretations", "were")
+            };
+            let message = if kind.is_empty() {
+                format!("{count} more reader {more} of other kinds {were} not listed")
+            } else {
+                format!("{count} more reader {more} {were} not listed: {kind}")
+            };
             self.push_diagnostic(
                 Diagnostic {
                     kind: DiagnosticKind::Warning,
