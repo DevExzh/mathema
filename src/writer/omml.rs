@@ -462,8 +462,11 @@ impl<'a> Emitter<'a> {
         style: MathStyle,
         limits: OutputLimits,
     ) -> Self {
+        // Allow about one run per arena node. Bound the initial reservation
+        // since a caller's arena can also contain unreachable nodes.
+        let capacity = 32 * arena.node_count().clamp(16, 256);
         Self {
-            buf: OutputBuffer::new(512, limits),
+            buf: OutputBuffer::new(capacity, limits),
             arena,
             host,
             base_pt: f64::from(crate::ast::attrs::DEFAULT_BASE_SIZE_PT),
