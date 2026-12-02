@@ -13,6 +13,7 @@ mod extract;
 mod math;
 mod outline;
 mod pack;
+mod records;
 #[cfg(test)]
 mod tests;
 
@@ -112,24 +113,27 @@ fn expand(inputs: Punctuated<Input, Token![,]>, root: &Path) -> syn::Result<Toke
         extract::face(&mut family, id, &bytes).map_err(error)?;
         tracking.push(path);
     }
-    let data = family
+    let (data, layout) = family
         .finish()
         .map_err(|e| syn::Error::new(proc_macro2::Span::call_site(), e))?;
-    let chunks = data.chunks(65536).map(Literal::byte_string);
+    let bytes = Literal::byte_string(&data);
+    let readers = records::readers();
     Ok(quote! {
         // rustc expands these inputs for dep-info. Keeping the expressions in
         // an unused function body also keeps the OTFs out of rlib metadata.
         const _: fn() = || {
             #(let _ = ::core::include_bytes!(::core::concat!(::core::env!("CARGO_MANIFEST_DIR"), "/", #tracking));)*
         };
-        static MATHEMA_FONT_DATA: &[&[u8]] = &[#(#chunks),*];
+        static MATHEMA_FONT_DATA: &[u8] = #bytes;
+        #layout
+        #readers
     })
 }
 
 /// Include a Mathema font family. Each entry has the form
 /// `Math => math("path.otf")` or `RomanRegular => text("path.otf")`.
 /// Paths are relative to the invoking package's manifest. The expansion declares
-/// the private static `MATHEMA_FONT_DATA` in chunks of at most 64 KiB.
+/// the contiguous byte slice `MATHEMA_FONT_DATA`, its record readers and named layout.
 #[proc_macro]
 pub fn include_fonts(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
     let inputs =

@@ -1,4 +1,4 @@
-use crate::{Result, checked_gid, pack::words};
+use crate::{Result, checked_gid, records::CmapRun};
 use read_fonts::{
     FontRead,
     tables::cmap::{Cmap, CmapSubtable, PlatformId},
@@ -181,8 +181,12 @@ fn runs(map: Map) -> Vec<u8> {
             len += 1;
             entries.next();
         }
-        packed.extend(first.to_le_bytes());
-        words(&mut packed, &[len, gid]);
+        CmapRun {
+            first,
+            len_minus_one: len,
+            gid,
+        }
+        .write(&mut packed);
     }
     packed
 }

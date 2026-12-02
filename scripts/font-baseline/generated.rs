@@ -34,14 +34,31 @@ fn coverage() -> Vec<u8> {
 }
 
 fn math_dump() -> String {
+    use font_data::math_values as m;
     let constants = [
-        5, 38, 44, 47, 51, 37, 40, 27, 26, 11, 8, 49, 50, 6, 52, 53, 54, 55,
-    ]
-    .map(|i| font_data::math_word(i) as i16);
+        m::AXIS_HEIGHT,
+        m::FRACTION_RULE_THICKNESS,
+        m::OVERBAR_RULE_THICKNESS,
+        m::UNDERBAR_RULE_THICKNESS,
+        m::RADICAL_RULE_THICKNESS,
+        m::FRACTION_NUM_DISPLAY_STYLE_GAP_MIN,
+        m::FRACTION_DENOM_DISPLAY_STYLE_GAP_MIN,
+        m::STACK_DISPLAY_STYLE_GAP_MIN,
+        m::STACK_GAP_MIN,
+        m::SUPERSCRIPT_SHIFT_UP,
+        m::SUBSCRIPT_SHIFT_DOWN,
+        m::RADICAL_VERTICAL_GAP,
+        m::RADICAL_DISPLAY_STYLE_VERTICAL_GAP,
+        m::ACCENT_BASE_HEIGHT,
+        m::RADICAL_EXTRA_ASCENDER,
+        m::RADICAL_KERN_BEFORE_DEGREE,
+        m::RADICAL_KERN_AFTER_DEGREE,
+        m::RADICAL_DEGREE_BOTTOM_RAISE_PERCENT,
+    ].map(|v| v as i16);
     let mut out = format!(
         "constants {constants:?} {} {}\n",
-        font_data::math_word(3),
-        font_data::math_word(56)
+        m::DISPLAY_OPERATOR_MIN_HEIGHT,
+        m::MIN_CONNECTOR_OVERLAP
     );
     for n in 0..fonts::face(FontId::Math).number_of_glyphs() {
         let gid = GlyphId(n);

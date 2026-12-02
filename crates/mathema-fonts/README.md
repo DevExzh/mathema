@@ -4,7 +4,7 @@
 
 ## Mathema v2
 
-The expansion declares a private `MATHEMA_FONT_DATA: &[&[u8]]`. Read byte offset `n` at chunk `n / 65536`, index `n % 65536`. A fixed-width read may straddle two chunks. Concatenation in the differential test is for inspecting the full expansion.
+The expansion declares a contiguous private byte slice, `MATHEMA_FONT_DATA: &[u8]`. It emits named section ranges, little-endian record accessors and MATH constants from the same fields used to encode the payload.
 
 The seven ASCII bytes `Mathema` and the byte 2 precede 17 little-endian u32 offsets, including the end of the payload. Successive offsets delimit the sections below. All inner byte offsets are relative to the start of their own section. Fields are consecutive, without alignment padding.
 

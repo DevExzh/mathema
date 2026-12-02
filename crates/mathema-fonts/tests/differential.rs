@@ -444,12 +444,12 @@ fn lookups(maps: &[Map], aliases: &Aliases, coverage: &[u8]) {
 
 #[test]
 fn matches_frozen_renderer_for_every_gid_and_scalar() {
-    let data = MATHEMA_FONT_DATA.concat();
+    let data = MATHEMA_FONT_DATA;
     assert_eq!(&data[..8], b"Mathema\x02");
     let index = &data[8..8 + 17 * 4];
     assert_eq!(u32_at(index, 0), 8 + 17 * 4);
     assert_eq!(u32_at(index, 64), data.len());
-    let sections: Vec<_> = (0..16).map(|i| slice(index, &data, i)).collect();
+    let sections: Vec<_> = (0..16).map(|i| slice(index, data, i)).collect();
     let paths = Paths {
         paths: sections[3],
         refs: sections[4],
@@ -498,7 +498,7 @@ fn matches_frozen_renderer_for_every_gid_and_scalar() {
     lookups(&maps, &aliases, sections[15]);
     assert_eq!(glyph_count, 14514);
     assert_eq!(
-        format!("{:x}", Sha256::digest(&data)),
+        format!("{:x}", Sha256::digest(data)),
         include_str!("inputs/payload.sha256").trim()
     );
     eprintln!(
@@ -506,7 +506,7 @@ fn matches_frozen_renderer_for_every_gid_and_scalar() {
         paths.paths.len() / 4 - 1,
         paths.contours.len() / 4 - 1,
         data.len(),
-        Sha256::digest(&data)
+        Sha256::digest(data)
     );
     if let Some(dir) = std::env::var_os("MATHEMA_FONT_DUMP_DIR") {
         fs::write(Path::new(&dir).join("Mathema-v2.bin"), data).unwrap();
@@ -525,5 +525,5 @@ fn source_fonts_match_frozen_hashes() {
         total += bytes.len();
     }
     assert_eq!(total, 1882416);
-    assert!(MATHEMA_FONT_DATA.iter().map(|p| p.len()).sum::<usize>() < total);
+    assert!(MATHEMA_FONT_DATA.len() < total);
 }

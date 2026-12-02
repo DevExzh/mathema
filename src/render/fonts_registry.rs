@@ -124,6 +124,14 @@ impl FontId {
         }
     }
 
+    #[cfg(mathema_font_tables)]
+    pub(super) const fn physical(self) -> Self {
+        match self {
+            Self::MathScript | Self::MathScriptScript | Self::MathDisplay => Self::Math,
+            id => id,
+        }
+    }
+
     /// True for the primary math font (the only one with a MATH table).
     #[inline]
     pub const fn is_math(self) -> bool {

@@ -1,5 +1,5 @@
 //! Replay the contour order and all original control points in y-up font units.
-use super::{Bounds, Face, GlyphId, byte, offset, section};
+use super::{Bounds, Face, GlyphId, byte, offset, sections};
 use std::ops::Range;
 
 pub(crate) trait OutlineBuilder {
@@ -41,12 +41,16 @@ impl Stream {
 
 /// A nonzero path ID names a list of translated contours shared by all faces.
 pub(crate) fn replay(path: u16, sink: &mut impl OutlineBuilder) {
-    let mut refs = Stream::indexed(usize::from(path) - 1, section(3), section(4));
+    let mut refs = Stream::indexed(
+        usize::from(path) - 1,
+        sections::PATHS.start,
+        sections::REFS.start,
+    );
     while !refs.0.is_empty() {
         let id = refs.unsigned() as usize;
         let (mut x, mut y) = (refs.signed(), refs.signed());
         sink.move_to(x as f32, y as f32);
-        let mut body = Stream::indexed(id, section(5), section(6));
+        let mut body = Stream::indexed(id, sections::CONTOURS.start, sections::COMMANDS.start);
         while let Some(op) = body.0.next() {
             let mut point = || {
                 x += body.signed();

@@ -1,4 +1,4 @@
-use crate::{Result, cmap::Maps, math::Math, outline::Outline, pack::Family};
+use crate::{Result, cmap::Maps, math::Math, outline::Outline, pack::Family, records::Glyph};
 use read_fonts::{
     FontRef, TableProvider,
     ps::cff::CffFontRef,
@@ -76,7 +76,7 @@ pub fn face(family: &mut Family, id: usize, bytes: &[u8]) -> Result<()> {
     let sub = cff
         .subfont(0, &[])
         .map_err(|e| format!("CFF subfont: {e}"))?;
-    let mut rows = Vec::with_capacity(usize::from(count) * 12);
+    let mut rows = Vec::with_capacity(usize::from(count) * Glyph::SIZE);
     for gid in 0..count {
         let context = |e| format!("CFF glyph {gid}: {e}");
         let mut outline = Outline::default();
@@ -86,9 +86,16 @@ pub fn face(family: &mut Family, id: usize, bytes: &[u8]) -> Result<()> {
         let advance = metrics
             .advance(gid.into())
             .ok_or_else(|| format!("hmtx: missing advance for {gid}"))?;
-        rows.extend(advance.to_le_bytes());
-        rows.extend(bbox.into_iter().flat_map(i16::to_le_bytes));
-        rows.extend(path.to_le_bytes());
+        let [x_min, y_min, x_max, y_max] = bbox;
+        Glyph {
+            advance,
+            x_min,
+            y_min,
+            x_max,
+            y_max,
+            path,
+        }
+        .write(&mut rows);
     }
     let cmap = f.cmap().map_err(|e| format!("cmap: {e}"))?;
     let mut maps = Maps::read(cmap, count, id == 0).map_err(|e| format!("cmap: {e}"))?;

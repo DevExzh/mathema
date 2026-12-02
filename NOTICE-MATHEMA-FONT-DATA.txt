@@ -14,7 +14,7 @@ It preserves the per-face glyph numbering. It extracts advances, bounds,
 character maps, MATH constants, variants, assemblies and script alternates.
 It evaluates static CFF charstrings in design units, shares translated
 contours, and writes little-endian tables and delta-encoded paths. The
-digest covers all payload chunks concatenated in order.
+digest covers the complete v2 payload.
 
 To reproduce from a Mathema source checkout, set MATHEMA_FONT_DUMP_DIR to
 an output directory and run cargo test --locked -p mathema-fonts. The

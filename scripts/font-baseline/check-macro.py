@@ -22,13 +22,13 @@ macro_rules! env { ($($arg:tt)*) => { "wrong manifest directory" }; }
 """
 PROBE = """
 #[unsafe(no_mangle)]
-pub extern "C" fn mathema_data_len() -> usize { MATHEMA_FONT_DATA.iter().map(|s| s.len()).sum() }
+pub extern "C" fn mathema_data_len() -> usize { MATHEMA_FONT_DATA.len() }
 #[unsafe(no_mangle)]
-pub extern "C" fn mathema_chunk(i: usize) -> *const u8 { MATHEMA_FONT_DATA[i].as_ptr() }
+pub extern "C" fn mathema_data() -> *const u8 { MATHEMA_FONT_DATA.as_ptr() }
 pub fn write_data() {
     use std::io::Write;
     let mut out = std::io::stdout().lock();
-    for chunk in MATHEMA_FONT_DATA { out.write_all(chunk).unwrap(); }
+    out.write_all(MATHEMA_FONT_DATA).unwrap();
 }
 """
 
@@ -150,9 +150,7 @@ def main(scratch):
 const fs = require('node:fs');
 const {instance:{exports:e}} = await WebAssembly.instantiate(fs.readFileSync(process.argv[1]));
 const size=e.mathema_data_len();
-for (let i=0; i*65536<size; i++) {
-  process.stdout.write(Buffer.from(e.memory.buffer,e.mathema_chunk(i),Math.min(65536,size-i*65536)));
-}
+process.stdout.write(Buffer.from(e.memory.buffer,e.mathema_data(),size));
 """
     # An async function keeps the probe usable on CommonJS Node versions.
     wasm_data = subprocess.check_output(["node", "-e", "(async()=>{"+js+"})().catch(e=>{console.error(e);process.exit(1)})", wasm], timeout=60)

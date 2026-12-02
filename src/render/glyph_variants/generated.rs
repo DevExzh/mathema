@@ -57,8 +57,8 @@ pub(super) fn has_assembly(ch: char) -> bool {
 }
 
 pub(super) const fn min_overlap() -> f64 {
-    font_data::math_word(56) as f64 / UP_EM
+    font_data::math_values::MIN_CONNECTOR_OVERLAP as f64 / UP_EM
 }
 pub const fn display_operator_min_height() -> f64 {
-    font_data::math_word(3) as f64 / UP_EM
+    font_data::math_values::DISPLAY_OPERATOR_MIN_HEIGHT as f64 / UP_EM
 }
