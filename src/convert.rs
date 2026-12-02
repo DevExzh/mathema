@@ -1743,7 +1743,7 @@ impl crate::reader::mtef::OleEquation {
         config.check_input_len(self.data.len())?;
         let (compact, info) = MtefReader::decode_ole_equation(self, config)
             .map_err(crate::error::LocatedError::into_error)?;
-        finish_mtef(compact, info, config)
+        finish_mtef(compact, info, config, self.data.len())
     }
 }
 
