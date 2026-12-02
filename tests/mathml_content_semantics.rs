@@ -781,3 +781,23 @@ fn content_piecewise_and_matrix_strays_are_reported() {
             .any(|diagnostic| diagnostic.message.contains("<matrix> holds <ci>"))
     );
 }
+
+#[test]
+fn content_text_head_and_redefined_operators_are_kept_or_reported() {
+    let text_head = latex("<apply>f<ci>x</ci></apply>");
+    assert!(
+        text_head.contains('f') && text_head.contains('x'),
+        "{text_head}"
+    );
+
+    let redefined = lenient(
+        "<apply><plus definitionURL=\"http://example.org/tropical\"/><ci>a</ci><ci>b</ci></apply>",
+    );
+    assert!(
+        messages(&redefined)
+            .iter()
+            .any(|message| message.contains("definitionURL")),
+        "{:?}",
+        messages(&redefined)
+    );
+}

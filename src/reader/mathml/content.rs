@@ -1465,6 +1465,16 @@ impl<'a> MathmlCompactParser<'a> {
         }
     }
 
+    /// A `definitionURL` (MathML 2) or `cd` attribute on an operator element
+    /// redefines it; the lowering only knows the standard meaning.
+    fn report_definition_url(&mut self, name: &str, start: &quick_xml::events::BytesStart<'_>) {
+        if get_attr(start, "definitionURL").is_some() || get_attr(start, "cd").is_some() {
+            self.style_warning(format!(
+                "Content MathML <{name}> carries a definitionURL or cd that redefines it; it was lowered with its standard meaning"
+            ));
+        }
+    }
+
     /// Read the head operator of an apply (first element child).
     fn read_content_operator(&mut self) -> Result<Option<COp>> {
         loop {
@@ -1472,6 +1482,7 @@ impl<'a> MathmlCompactParser<'a> {
                 Event::Start(e) => {
                     let name = e.local_name().into_inner();
                     if is_op_token(name) {
+                        self.report_definition_url(name, &e);
                         let variant = get_attr(&e, "type");
                         let children = self.content_children(name)?;
                         if !children.is_empty() {
@@ -1503,6 +1514,7 @@ impl<'a> MathmlCompactParser<'a> {
                 Event::Empty(e) => {
                     let name = e.local_name().into_inner();
                     if is_op_token(name) {
+                        self.report_definition_url(name, &e);
                         return Ok(Some(COp::Token {
                             name: name.to_owned(),
                             variant: get_attr(&e, "type"),
@@ -1511,9 +1523,17 @@ impl<'a> MathmlCompactParser<'a> {
                     let id = self.content_child(name, &e, true)?;
                     return Ok(Some(COp::Func(id)));
                 },
-                Event::Text(_) => continue,
                 Event::End(_) | Event::Eof => return Ok(None),
-                _ => continue,
+                event => {
+                    // Character data before any element is the operator
+                    // itself (`<apply>f<ci>x</ci></apply>`), not padding.
+                    if let Some(text) = super::character_data(event)
+                        && !text.trim().is_empty()
+                    {
+                        let id = self.classify_text_compact(&text);
+                        return Ok(Some(COp::Func(id)));
+                    }
+                },
             }
         }
     }
@@ -2873,9 +2893,9 @@ impl<'a> MathmlCompactParser<'a> {
         } else {
             self.c_ident("d")
         };
-        let order = self.derivative_order(&a);
+        let order = self.derivative_order(a);
         let numerator = self.derivative_numerator(marker, order);
-        let denominator = self.derivative_denominator(if partial { "\u{2202}" } else { "d" }, &a);
+        let denominator = self.derivative_denominator(if partial { "\u{2202}" } else { "d" }, a);
         let frac = self.c_frac(numerator, denominator);
         let body = self.derivative_body(f);
         self.c_row(&[frac, body])
