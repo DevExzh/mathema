@@ -53,6 +53,8 @@ tokens |= set(
     ∑ ∏ ∫ ∬ ∮ ⋃ ⋂ ⨁ ⅆ ⅅ ∂ ∞ ̂ ̃ ̄ ⃗ ̇ ▭( ⟡( ⒨ ⒩ ⓒ ⓢ ⓜ ⬆ ⬇ ⬌ ⏞ ⏟ ⎴ ⎵ _( ^( )/( )^( )_(
     "x" 2^n a_i x^2 α β ≤ ≠ → ⋅ × ± ∈ ⊥ ⁡ ⁢ ²  ₁ ⁻¹ ⁽ⁿ⁾ ½ \u2009 \u00a0""".split()
 ) | {" ", "\u2009", "\u00a0", "\u200b", "\u2061", "\u2062", "\u2063"}
+# Literal operators (UTN #28 section 3.2).
+tokens |= {"\\" + c for c in "/_^\"#$%&@\\~'"}
 tokens = {t for t in tokens if t and "\0" not in t}
 
 
