@@ -319,8 +319,8 @@ fn editing_compact_padding_updates_public_tree_and_output() {
         );
         #[cfg(feature = "render")]
         assert_eq!(
-            mathema::render::render_to_svg(&heap, &Default::default()).unwrap(),
-            mathema::render::render_to_svg_compact(&compact, &Default::default()).unwrap()
+            mathema::render::render_to_svg_text(&heap, &Default::default()).unwrap(),
+            mathema::render::render_to_svg_text_compact(&compact, &Default::default()).unwrap()
         );
     }
 }

@@ -208,8 +208,8 @@ fn compact_layout_honors_authored_threefold_stretch() {
     let normal = ragged_table(Some(1.0));
     let stretched = ragged_table(Some(3.0));
     let options = mathema::render::RenderOptions::default();
-    let normal = mathema::render::render_to_svg(&normal, &options).unwrap();
-    let stretched = mathema::render::render_to_svg(&stretched, &options).unwrap();
+    let normal = mathema::render::render_to_svg_text(&normal, &options).unwrap();
+    let stretched = mathema::render::render_to_svg_text(&stretched, &options).unwrap();
     let height = |svg: &str| {
         svg.split_once("height=\"")
             .and_then(|(_, rest)| rest.split_once('"'))

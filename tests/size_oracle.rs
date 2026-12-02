@@ -3,7 +3,7 @@
 //! and every path must draw each leaf at that size.
 #![cfg(feature = "render")]
 
-use mathema::render::{RenderOptions, render_to_svg, render_to_svg_compact};
+use mathema::render::{RenderOptions, render_to_svg_text, render_to_svg_text_compact};
 use mathema::{CompactExpr, ConvertResult, Format, convert, from_latex, from_mathml};
 use proptest::prelude::*;
 use std::collections::BTreeMap;
@@ -207,13 +207,13 @@ fn check(leaves: &BTreeMap<char, f64>, svg: &str, path: &str, source: &str) {
 }
 
 fn compact_svg(expr: &CompactExpr) -> String {
-    render_to_svg_compact(expr, &RenderOptions::default()).unwrap()
+    render_to_svg_text_compact(expr, &RenderOptions::default()).unwrap()
 }
 
 /// Every path from one source must draw the same sizes.
 fn check_paths(leaves: &BTreeMap<char, f64>, parsed: &ConvertResult, source: &str, from: Format) {
     let svg = |result: ConvertResult| compact_svg(result.compact_expr());
-    let heap = render_to_svg(&parsed.expr(), &RenderOptions::default()).unwrap();
+    let heap = render_to_svg_text(&parsed.expr(), &RenderOptions::default()).unwrap();
     check(
         leaves,
         &compact_svg(parsed.compact_expr()),

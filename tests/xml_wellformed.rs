@@ -97,7 +97,7 @@ fn every_svg_is_well_formed() {
     for expr in trees(&chars) {
         parse(
             "SVG",
-            &mathema::render::render_to_svg(&expr, &options).unwrap(),
+            &mathema::render::render_to_svg_text(&expr, &options).unwrap(),
             &chars,
         );
         parse(
@@ -108,7 +108,7 @@ fn every_svg_is_well_formed() {
         let compact = mathema::ast::compact::CompactExpr::from_math_expr(&expr).unwrap();
         parse(
             "SVG",
-            &mathema::render::render_to_svg_compact(&compact, &options).unwrap(),
+            &mathema::render::render_to_svg_text_compact(&compact, &options).unwrap(),
             &chars,
         );
         parse(
@@ -221,11 +221,11 @@ fn svg_options_and_leaf_strings_repair_xml_controls_while_writing() {
     for (kind, svg) in [
         (
             "SVG",
-            mathema::render::render_to_svg(&heap, &options).unwrap(),
+            mathema::render::render_to_svg_text(&heap, &options).unwrap(),
         ),
         (
             "compact SVG",
-            mathema::render::render_to_svg_compact(compact, &options).unwrap(),
+            mathema::render::render_to_svg_text_compact(compact, &options).unwrap(),
         ),
         (
             "standalone SVG",

@@ -444,13 +444,13 @@ fn bench_render_svg(c: &mut Criterion) {
     // Text path (`<text>` elements, client-side fonts).
     let mut group = c.benchmark_group("render_svg");
     group.bench_function("simple", |b| {
-        b.iter(|| mathema::render::render_to_svg(std::hint::black_box(&simple_ast), &options))
+        b.iter(|| mathema::render::render_to_svg_text(std::hint::black_box(&simple_ast), &options))
     });
     group.bench_function("quadratic", |b| {
-        b.iter(|| mathema::render::render_to_svg(std::hint::black_box(&quad_ast), &options))
+        b.iter(|| mathema::render::render_to_svg_text(std::hint::black_box(&quad_ast), &options))
     });
     group.bench_function("sum", |b| {
-        b.iter(|| mathema::render::render_to_svg(std::hint::black_box(&sum_ast), &options))
+        b.iter(|| mathema::render::render_to_svg_text(std::hint::black_box(&sum_ast), &options))
     });
     group.finish();
 

@@ -4487,8 +4487,8 @@ mod tests {
         {
             let opts = crate::render::RenderOptions::default();
             assert_eq!(
-                crate::render::render_to_svg(&expr, &opts).unwrap(),
-                crate::render::render_to_svg_compact(&compact, &opts).unwrap()
+                crate::render::render_to_svg_text(&expr, &opts).unwrap(),
+                crate::render::render_to_svg_text_compact(&compact, &opts).unwrap()
             );
         }
     }
@@ -4554,7 +4554,7 @@ mod tests {
         ));
         #[cfg(feature = "render")]
         assert!(is_grid_error(
-            crate::render::render_to_svg(&expr, &crate::render::RenderOptions::default())
+            crate::render::render_to_svg_text(&expr, &crate::render::RenderOptions::default())
                 .unwrap_err()
         ));
     }
@@ -5002,7 +5002,7 @@ mod tests {
     fn builtin_accent_identity_survives_mathml_roundtrip_on_both_paths() {
         use crate::reader::Reader;
         use crate::reader::latex::LatexReader;
-        use crate::render::{RenderOptions, render_to_svg_compact};
+        use crate::render::{RenderOptions, render_to_svg_text_compact};
 
         let config = Config::default();
         for source in [
@@ -5036,7 +5036,7 @@ mod tests {
             );
             assert_eq!(
                 svg_dimensions(
-                    &render_to_svg_compact(&compact, &RenderOptions::default()).unwrap()
+                    &render_to_svg_text_compact(&compact, &RenderOptions::default()).unwrap()
                 ),
                 svg_dimensions(&imported.to_svg().unwrap()),
                 "compact geometry changed on reimport: {source}"

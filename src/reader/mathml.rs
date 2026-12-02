@@ -5374,7 +5374,7 @@ mod tests {
         let result = crate::from_mathml(input).unwrap();
         let options = crate::render::RenderOptions::default();
         let compact_svg = result.to_svg_text().unwrap();
-        let heap_svg = crate::render::render_to_svg(&result.expr(), &options).unwrap();
+        let heap_svg = crate::render::render_to_svg_text(&result.expr(), &options).unwrap();
         for svg in [compact_svg, heap_svg] {
             assert!(svg.contains(r#"fill="red""#), "{svg}");
             assert!(svg.contains(r#"fill="blue""#), "{svg}");

@@ -986,9 +986,24 @@ impl PreparedRender {
     }
 }
 
-/// Render a math expression to an SVG string.
-pub fn render_to_svg(expr: &MathExpr, options: &RenderOptions) -> Result<String> {
-    render_to_svg_with_limits(expr, options, &SvgLimits::default())
+/// Render a math expression to an SVG string with the client-font text backend.
+///
+/// Glyphs are `<text>` elements naming the Latin Modern Math font, so the
+/// result looks right only where that font is installed or loaded. For the
+/// self-contained SVG with embedded glyph outlines, which is the default of
+/// [`ConvertResult::to_svg`](crate::ConvertResult::to_svg) and the CLI, use
+/// [`render_to_svg_standalone`].
+///
+/// ```
+/// use mathema::{RenderOptions, from_latex, render_to_svg_text};
+///
+/// let parsed = from_latex("x^2").unwrap();
+/// let svg = render_to_svg_text(&parsed.expr(), &RenderOptions::default()).unwrap();
+/// assert!(svg.contains("<text"));
+/// assert!(!svg.contains("<path"));
+/// ```
+pub fn render_to_svg_text(expr: &MathExpr, options: &RenderOptions) -> Result<String> {
+    render_to_svg_text_with_limits(expr, options, &SvgLimits::default())
 }
 
 /// Render a standalone SVG with metadata and compositing options.
@@ -1089,7 +1104,7 @@ pub fn render_to_svg_text_compact_with_options(
 }
 
 /// Render a heap expression to text SVG with output and cancellation limits.
-pub fn render_to_svg_with_limits(
+pub fn render_to_svg_text_with_limits(
     expr: &MathExpr,
     options: &RenderOptions,
     limits: &SvgLimits,
@@ -1098,7 +1113,7 @@ pub fn render_to_svg_with_limits(
     reject_if_cancelled(limits)?;
     crate::ast::validate_ast_depth(expr)?;
     if crate::ast::has_attributes(expr) {
-        return render_to_svg_compact_with_limits(
+        return render_to_svg_text_compact_with_limits(
             &CompactExpr::from_math_expr(expr)?,
             options,
             limits,
@@ -1128,18 +1143,18 @@ pub fn render_to_svg_with_limits(
 
 /// Render a math expression to an SVG string and report glyph fallbacks.
 ///
-/// The SVG output is identical to [`render_to_svg`]. The diagnostics identify
+/// The SVG output is identical to [`render_to_svg_text`]. The diagnostics identify
 /// characters that have no embedded glyph, text-face glyph, or vector recipe.
 /// Such characters remain visible through a client-font `<text>` fallback in
 /// SVG. Raster output represents the same characters with a missing-glyph box.
-pub fn render_to_svg_with_diagnostics(
+pub fn render_to_svg_text_with_diagnostics(
     expr: &MathExpr,
     options: &RenderOptions,
 ) -> Result<(String, Vec<Diagnostic>)> {
     options.validate()?;
     crate::ast::validate_ast_depth(expr)?;
     if crate::ast::has_attributes(expr) {
-        return render_to_svg_compact_with_diagnostics(
+        return render_to_svg_text_compact_with_diagnostics(
             &CompactExpr::from_math_expr(expr)?,
             options,
         );
@@ -1168,13 +1183,13 @@ pub fn render_to_svg_with_diagnostics(
 /// call). Output is identical to the heap path, guarded by
 /// `render_to_svg_compact_arena_matches_heap`. Callers that want full control
 /// over arena lifetime (e.g. cross-thread batching) can manage their own arena
-/// via [`render_to_svg_compact_arena`].
-pub fn render_to_svg_compact(expr: &CompactExpr, options: &RenderOptions) -> Result<String> {
-    render_to_svg_compact_with_limits(expr, options, &SvgLimits::default())
+/// via [`render_to_svg_text_compact_arena`].
+pub fn render_to_svg_text_compact(expr: &CompactExpr, options: &RenderOptions) -> Result<String> {
+    render_to_svg_text_compact_with_limits(expr, options, &SvgLimits::default())
 }
 
 /// Render a compact expression to text SVG with output and cancellation limits.
-pub fn render_to_svg_compact_with_limits(
+pub fn render_to_svg_text_compact_with_limits(
     expr: &CompactExpr,
     options: &RenderOptions,
     limits: &SvgLimits,
@@ -1254,8 +1269,8 @@ fn render_to_svg_compact_with_limits_and_diagnostics(
 
 /// Render a compact math expression to SVG and report glyph fallbacks.
 ///
-/// The SVG output is identical to [`render_to_svg_compact`].
-pub fn render_to_svg_compact_with_diagnostics(
+/// The SVG output is identical to [`render_to_svg_text_compact`].
+pub fn render_to_svg_text_compact_with_diagnostics(
     expr: &CompactExpr,
     options: &RenderOptions,
 ) -> Result<(String, Vec<Diagnostic>)> {
@@ -1263,7 +1278,7 @@ pub fn render_to_svg_compact_with_diagnostics(
 }
 
 /// Render a compact expression to SVG using arena-based layout (zero heap alloc in layout pass).
-pub fn render_to_svg_compact_arena(
+pub fn render_to_svg_text_compact_arena(
     expr: &CompactExpr,
     options: &RenderOptions,
     layout_arena: &mut arena::LayoutArena,
@@ -1277,10 +1292,107 @@ pub fn render_to_svg_compact_arena(
     )
 }
 
+// Former names of the text-backend functions. `render_to_svg` read as the
+// default SVG renderer although it is the client-font backend; the outline
+// backend is `render_to_svg_standalone`.
+
+/// Former name of [`render_to_svg_text`], the client-font text backend.
+#[deprecated(
+    since = "0.2.0",
+    note = "this is the client-font text backend: use `render_to_svg_text` for the same output, or `render_to_svg_standalone` for embedded outlines"
+)]
+pub fn render_to_svg(expr: &MathExpr, options: &RenderOptions) -> Result<String> {
+    render_to_svg_text(expr, options)
+}
+
+/// Former name of [`render_to_svg_text_with_limits`].
+#[deprecated(
+    since = "0.2.0",
+    note = "renamed to `render_to_svg_text_with_limits`; `render_to_svg_standalone_with_limits` embeds outlines"
+)]
+pub fn render_to_svg_with_limits(
+    expr: &MathExpr,
+    options: &RenderOptions,
+    limits: &SvgLimits,
+) -> Result<String> {
+    render_to_svg_text_with_limits(expr, options, limits)
+}
+
+/// Former name of [`render_to_svg_text_with_diagnostics`].
+#[deprecated(
+    since = "0.2.0",
+    note = "renamed to `render_to_svg_text_with_diagnostics`; `render_to_svg_standalone_with_diagnostics` embeds outlines"
+)]
+pub fn render_to_svg_with_diagnostics(
+    expr: &MathExpr,
+    options: &RenderOptions,
+) -> Result<(String, Vec<Diagnostic>)> {
+    render_to_svg_text_with_diagnostics(expr, options)
+}
+
+/// Former name of [`render_to_svg_text_compact`].
+#[deprecated(
+    since = "0.2.0",
+    note = "renamed to `render_to_svg_text_compact`; `render_to_svg_standalone_compact` embeds outlines"
+)]
+pub fn render_to_svg_compact(expr: &CompactExpr, options: &RenderOptions) -> Result<String> {
+    render_to_svg_text_compact(expr, options)
+}
+
+/// Former name of [`render_to_svg_text_compact_with_limits`].
+#[deprecated(
+    since = "0.2.0",
+    note = "renamed to `render_to_svg_text_compact_with_limits`; `render_to_svg_standalone_compact_with_limits` embeds outlines"
+)]
+pub fn render_to_svg_compact_with_limits(
+    expr: &CompactExpr,
+    options: &RenderOptions,
+    limits: &SvgLimits,
+) -> Result<String> {
+    render_to_svg_text_compact_with_limits(expr, options, limits)
+}
+
+/// Former name of [`render_to_svg_text_compact_with_diagnostics`].
+#[deprecated(
+    since = "0.2.0",
+    note = "renamed to `render_to_svg_text_compact_with_diagnostics`; `render_to_svg_standalone_compact_with_diagnostics` embeds outlines"
+)]
+pub fn render_to_svg_compact_with_diagnostics(
+    expr: &CompactExpr,
+    options: &RenderOptions,
+) -> Result<(String, Vec<Diagnostic>)> {
+    render_to_svg_text_compact_with_diagnostics(expr, options)
+}
+
+/// Former name of [`render_to_svg_text_compact_arena`].
+#[deprecated(
+    since = "0.2.0",
+    note = "renamed to `render_to_svg_text_compact_arena`; `render_to_svg_standalone_compact_arena` embeds outlines"
+)]
+pub fn render_to_svg_compact_arena(
+    expr: &CompactExpr,
+    options: &RenderOptions,
+    layout_arena: &mut arena::LayoutArena,
+) -> Result<String> {
+    render_to_svg_text_compact_arena(expr, options, layout_arena)
+}
+
 /// Render a math expression to a standalone SVG with embedded font glyph paths.
 ///
-/// Unlike `render_to_svg`, the output does not require client-side fonts —
-/// glyph outlines from Latin Modern Math are embedded as `<path>` elements.
+/// This is the default SVG backend, the one
+/// [`ConvertResult::to_svg`](crate::ConvertResult::to_svg) and the CLI use.
+/// Unlike [`render_to_svg_text`], the output does not require client-side
+/// fonts: glyph outlines from Latin Modern Math are embedded as `<path>`
+/// elements.
+///
+/// ```
+/// use mathema::{RenderOptions, from_latex, render_to_svg_standalone};
+///
+/// let parsed = from_latex("x^2").unwrap();
+/// let svg = render_to_svg_standalone(&parsed.expr(), &RenderOptions::default()).unwrap();
+/// assert!(svg.contains("<path"));
+/// assert_eq!(svg, parsed.to_svg().unwrap());
+/// ```
 #[cfg(feature = "render")]
 pub fn render_to_svg_standalone(expr: &MathExpr, options: &RenderOptions) -> Result<String> {
     render_to_svg_standalone_with_limits(expr, options, &SvgLimits::default())
@@ -1839,11 +1951,11 @@ mod integration_tests {
         .unwrap();
         let options = RenderOptions::default();
 
-        let heap_svg = render_to_svg_compact(&result.expr, &options).unwrap();
+        let heap_svg = render_to_svg_text_compact(&result.expr, &options).unwrap();
 
         let mut layout_arena = arena::LayoutArena::new();
         let arena_svg =
-            render_to_svg_compact_arena(&result.expr, &options, &mut layout_arena).unwrap();
+            render_to_svg_text_compact_arena(&result.expr, &options, &mut layout_arena).unwrap();
 
         assert_eq!(heap_svg, arena_svg);
     }
@@ -1888,7 +2000,7 @@ mod integration_tests {
         let expr = crate::reader::latex::LatexReader::parse_compact("x^2 + y^2", &config)
             .unwrap()
             .expr;
-        let before = render_to_svg_compact(&expr, &RenderOptions::default()).unwrap();
+        let before = render_to_svg_text_compact(&expr, &RenderOptions::default()).unwrap();
         let default_capacity = with_pooled_arena(|arena| Ok(arena.capacity_bytes())).unwrap();
         with_pooled_arena(|arena| {
             for _ in 0..2048 {
@@ -1902,7 +2014,7 @@ mod integration_tests {
         assert!(release_thread_render_cache());
         let reset_capacity = with_pooled_arena(|arena| Ok(arena.capacity_bytes())).unwrap();
         assert!(reset_capacity < grown_capacity);
-        let after = render_to_svg_compact(&expr, &RenderOptions::default()).unwrap();
+        let after = render_to_svg_text_compact(&expr, &RenderOptions::default()).unwrap();
         assert_eq!(before, after);
     }
 
@@ -1927,7 +2039,7 @@ mod integration_tests {
 
         assert_eq!(
             prepared.to_svg_text(&options).unwrap(),
-            render_to_svg_compact(&result.expr, &options).unwrap()
+            render_to_svg_text_compact(&result.expr, &options).unwrap()
         );
         assert_eq!(
             prepared.to_svg(&options).unwrap(),
@@ -1986,7 +2098,7 @@ mod integration_tests {
             content: Box::new(crate::ast::MathNode::Identifier("x".into())),
         }]);
         let options = RenderOptions::default();
-        let (_, host_diagnostics) = render_to_svg_with_diagnostics(&expr, &options).unwrap();
+        let (_, host_diagnostics) = render_to_svg_text_with_diagnostics(&expr, &options).unwrap();
         assert!(
             host_diagnostics
                 .iter()
@@ -1997,7 +2109,8 @@ mod integration_tests {
             color: "not-a-css-paint".into(),
             content: Box::new(crate::ast::MathNode::Identifier("x".into())),
         }]);
-        let (_, invalid_diagnostics) = render_to_svg_with_diagnostics(&invalid, &options).unwrap();
+        let (_, invalid_diagnostics) =
+            render_to_svg_text_with_diagnostics(&invalid, &options).unwrap();
         assert!(
             invalid_diagnostics
                 .iter()
@@ -2105,7 +2218,7 @@ mod integration_tests {
             assert!(prepared.geometry(&options).is_err());
             assert!(prepared.to_svg_text(&options).is_err());
             assert!(prepared.to_svg(&options).is_err());
-            assert!(render_to_svg_compact(&result.expr, &options).is_err());
+            assert!(render_to_svg_text_compact(&result.expr, &options).is_err());
         }
     }
 
@@ -2174,9 +2287,9 @@ mod integration_tests {
         let result =
             crate::reader::latex::LatexReader::parse_compact(r"\angl{x}", &config).unwrap();
         let options = RenderOptions::default();
-        let heap = render_to_svg_compact(&result.expr, &options).unwrap();
+        let heap = render_to_svg_text_compact(&result.expr, &options).unwrap();
         let mut arena = arena::LayoutArena::new();
-        let compact = render_to_svg_compact_arena(&result.expr, &options, &mut arena).unwrap();
+        let compact = render_to_svg_text_compact_arena(&result.expr, &options, &mut arena).unwrap();
         assert_eq!(heap, compact);
         assert!(
             heap.matches("<rect").count() >= 2,
@@ -2197,9 +2310,10 @@ mod integration_tests {
         .unwrap();
         for expression in [&latex.expr, &mathml.expr] {
             let options = RenderOptions::default();
-            let heap = render_to_svg_compact(expression, &options).unwrap();
+            let heap = render_to_svg_text_compact(expression, &options).unwrap();
             let mut arena = arena::LayoutArena::new();
-            let compact = render_to_svg_compact_arena(expression, &options, &mut arena).unwrap();
+            let compact =
+                render_to_svg_text_compact_arena(expression, &options, &mut arena).unwrap();
             assert_eq!(heap, compact);
             assert!(heap.contains("<rect"), "actuarial rules missing: {heap}");
         }
@@ -2219,8 +2333,8 @@ mod integration_tests {
                 ..RenderOptions::default()
             };
             let outputs = [
-                render_to_svg(&expr, &options),
-                render_to_svg_compact(&compact.expr, &options),
+                render_to_svg_text(&expr, &options),
+                render_to_svg_text_compact(&compact.expr, &options),
                 render_to_svg_standalone(&expr, &options),
                 render_to_svg_standalone_compact(&compact.expr, &options),
             ];
@@ -2251,7 +2365,7 @@ mod integration_tests {
             ..Default::default()
         };
 
-        assert!(render_to_svg_compact_arena(&expr, &options, &mut arena).is_err());
+        assert!(render_to_svg_text_compact_arena(&expr, &options, &mut arena).is_err());
         assert!(render_to_svg_standalone_compact_arena(&expr, &options, &mut arena).is_err());
         assert_eq!(arena.get(previous).width, 7.0);
     }
@@ -2306,11 +2420,11 @@ mod integration_tests {
 
         let options = RenderOptions::default();
         for compact in [malformed(), malformed_array()] {
-            assert_rejected(|| render_to_svg_compact(&compact, &options));
+            assert_rejected(|| render_to_svg_text_compact(&compact, &options));
             assert_rejected(|| render_to_svg_standalone_compact(&compact, &options));
 
             let mut arena = arena::LayoutArena::new();
-            assert_rejected(|| render_to_svg_compact_arena(&compact, &options, &mut arena));
+            assert_rejected(|| render_to_svg_text_compact_arena(&compact, &options, &mut arena));
             let mut arena = arena::LayoutArena::new();
             assert_rejected(|| {
                 render_to_svg_standalone_compact_arena(&compact, &options, &mut arena)
@@ -2326,12 +2440,12 @@ mod integration_tests {
             &Default::default(),
         )
         .unwrap();
-        let svg = render_to_svg_compact(&parsed.expr, &RenderOptions::default()).unwrap();
+        let svg = render_to_svg_text_compact(&parsed.expr, &RenderOptions::default()).unwrap();
         assert!(svg.contains("scale(-1,1)"));
         assert!(svg.contains("translate("));
         let plain =
             crate::reader::latex::LatexReader::parse_compact("xy^2", &Default::default()).unwrap();
-        let plain_svg = render_to_svg_compact(&plain.expr, &RenderOptions::default()).unwrap();
+        let plain_svg = render_to_svg_text_compact(&plain.expr, &RenderOptions::default()).unwrap();
         let width = |s: &str| -> String {
             s.split("width=\"")
                 .nth(1)
@@ -2350,7 +2464,7 @@ mod integration_tests {
             &Default::default(),
         )
         .unwrap();
-        let svg = render_to_svg_compact(&parsed.expr, &RenderOptions::default()).unwrap();
+        let svg = render_to_svg_text_compact(&parsed.expr, &RenderOptions::default()).unwrap();
         assert_eq!(svg.matches("scale(-1,1)").count(), 2);
     }
 }
@@ -2463,8 +2577,8 @@ mod font_embed_integration {
                 font_size_px,
                 ..RenderOptions::default()
             };
-            assert!(render_to_svg(&expr, &options).is_err());
-            assert!(render_to_svg_with_diagnostics(&expr, &options).is_err());
+            assert!(render_to_svg_text(&expr, &options).is_err());
+            assert!(render_to_svg_text_with_diagnostics(&expr, &options).is_err());
             assert!(render_to_svg_standalone(&expr, &options).is_err());
             assert!(render_to_svg_standalone_with_diagnostics(&expr, &options).is_err());
         }

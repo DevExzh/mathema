@@ -249,8 +249,8 @@ fn svg_matches_png_on_corpus() {
 fn reflections_and_enclosures_are_valid_in_all_svg_outputs() {
     use mathema::reader::{Reader, latex::LatexReader};
     use mathema::render::{
-        render_to_svg, render_to_svg_compact, render_to_svg_standalone,
-        render_to_svg_standalone_compact,
+        render_to_svg_standalone, render_to_svg_standalone_compact, render_to_svg_text,
+        render_to_svg_text_compact,
     };
     let src = r"\mathreflectbox{b}+\angl n";
     let compact = LatexReader::parse_compact(src, &Default::default())
@@ -260,8 +260,8 @@ fn reflections_and_enclosures_are_valid_in_all_svg_outputs() {
     let opts = RenderOptions::default();
     for (svg, arena_svg) in [
         (
-            render_to_svg(&heap, &opts).unwrap(),
-            render_to_svg_compact(&compact, &opts).unwrap(),
+            render_to_svg_text(&heap, &opts).unwrap(),
+            render_to_svg_text_compact(&compact, &opts).unwrap(),
         ),
         (
             render_to_svg_standalone(&heap, &opts).unwrap(),

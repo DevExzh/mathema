@@ -1624,12 +1624,13 @@ mod tests {
         .unwrap();
         assert!(mathml.contains(r#"<mtd columnalign="right"><mi mathvariant="normal">LONG</mi>"#));
         assert_eq!(
-            crate::render::render_to_svg_compact(
+            crate::render::render_to_svg_text_compact(
                 &compact,
                 &crate::render::RenderOptions::default()
             )
             .unwrap(),
-            crate::render::render_to_svg(&expr, &crate::render::RenderOptions::default()).unwrap()
+            crate::render::render_to_svg_text(&expr, &crate::render::RenderOptions::default())
+                .unwrap()
         );
     }
 

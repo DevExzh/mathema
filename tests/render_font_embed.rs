@@ -250,7 +250,7 @@ fn standalone_vs_regular_same_dimensions() {
     let result = mathema::reader::latex::LatexReader::parse("x^2", &config).unwrap();
     let options = RenderOptions::default();
 
-    let regular = mathema::render_to_svg(&result.expr, &options).unwrap();
+    let regular = mathema::render_to_svg_text(&result.expr, &options).unwrap();
     let standalone = render_to_svg_standalone(&result.expr, &options).unwrap();
 
     fn extract_viewbox(svg: &str) -> &str {

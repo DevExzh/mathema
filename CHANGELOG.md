@@ -519,6 +519,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   size its glyph is chosen at), so exhaustive pattern matches on it must add
   `..` or the field.
 
+### Deprecated
+
+- `render_to_svg` and its `_with_limits`, `_with_diagnostics`, `_compact`,
+  `_compact_with_limits`, `_compact_with_diagnostics` and `_compact_arena`
+  variants are the client-font text backend, although the name read as the
+  default renderer. They are renamed `render_to_svg_text*`; the old names remain
+  as deprecated aliases with the same output. The embedded-outline default is
+  `render_to_svg_standalone*`, as used by `ConvertResult::to_svg()`.
+
 ### Fixed
 
 - MathML and SVG: a character XML 1.0 cannot carry (a C0 control other than tab, line

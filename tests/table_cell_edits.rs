@@ -47,7 +47,7 @@ fn shortening_the_final_physical_row_keeps_its_last_operand() {
     check_writer::<MtefWriter>(&compact, &heap);
     #[cfg(feature = "render")]
     assert_eq!(
-        mathema::render::render_to_svg(&heap, &Default::default()).unwrap(),
-        mathema::render::render_to_svg_compact(&compact, &Default::default()).unwrap()
+        mathema::render::render_to_svg_text(&heap, &Default::default()).unwrap(),
+        mathema::render::render_to_svg_text_compact(&compact, &Default::default()).unwrap()
     );
 }

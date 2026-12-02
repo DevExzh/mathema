@@ -119,10 +119,15 @@ pub use render::raster::{
 pub use render::{
     PreparedRender, RenderGeometry, RenderOptions, SvgLimits, SvgMode, SvgOptions,
     clear_font_caches, prepare_render, prepare_render_compact, release_thread_render_cache,
-    render_to_svg, render_to_svg_compact_with_options, render_to_svg_text_compact_with_options,
-    render_to_svg_text_with_options, render_to_svg_with_diagnostics, render_to_svg_with_options,
+    render_to_svg_compact_with_options, render_to_svg_text,
+    render_to_svg_text_compact_with_options, render_to_svg_text_with_diagnostics,
+    render_to_svg_text_with_options, render_to_svg_with_options,
     render_to_svg_with_options_and_limits,
 };
+// Deprecated former names of the text backend, kept for compatibility.
+#[cfg(feature = "render")]
+#[allow(deprecated)]
+pub use render::{render_to_svg, render_to_svg_with_diagnostics};
 #[cfg(feature = "render")]
 pub use render::{
     render_to_svg_standalone, render_to_svg_standalone_compact,

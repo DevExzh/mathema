@@ -624,7 +624,7 @@ fn input_without_sizes_has_no_attributes() {
 
 #[cfg(feature = "render")]
 mod drawn {
-    use mathema::render::{RenderOptions, render_to_svg, render_to_svg_compact};
+    use mathema::render::{RenderOptions, render_to_svg_text, render_to_svg_text_compact};
     use mathema::{ConvertResult, from_mathml, from_mtef_bytes};
 
     /// The sizes of the glyphs of an equation, as multiples of the base size.
@@ -643,8 +643,11 @@ mod drawn {
                 })
                 .collect()
         };
-        let compact = of(render_to_svg_compact(read.compact_expr(), &options).unwrap());
-        assert_eq!(compact, of(render_to_svg(&read.expr(), &options).unwrap()));
+        let compact = of(render_to_svg_text_compact(read.compact_expr(), &options).unwrap());
+        assert_eq!(
+            compact,
+            of(render_to_svg_text(&read.expr(), &options).unwrap())
+        );
         assert!(!compact.is_empty(), "{wanted} is not drawn");
         compact
     }
@@ -1435,7 +1438,7 @@ mod review {
     #[cfg(feature = "render")]
     #[test]
     fn a_sized_table_in_a_script() {
-        use mathema::render::{RenderOptions, render_to_svg_compact};
+        use mathema::render::{RenderOptions, render_to_svg_text_compact};
         let table = MathNode::Array {
             columns: vec![mathema::ast::ColumnAlign::Center],
             rows: vec![vec![vec![MathNode::Number("7".into())]]],
@@ -1447,7 +1450,7 @@ mod review {
             sup: Box::new(sized(points(12, 1), table)),
         };
         let expr = CompactExpr::from_math_expr(&mathema::MathExpr::block(vec![node])).unwrap();
-        let svg = render_to_svg_compact(&expr, &RenderOptions::default()).unwrap();
+        let svg = render_to_svg_text_compact(&expr, &RenderOptions::default()).unwrap();
         let size = |text: &str| -> f64 {
             let node = svg.split("<text ").find(|t| t.contains(text)).unwrap();
             let size = node.split("font-size=\"").nth(1).unwrap();
@@ -1721,7 +1724,7 @@ mod review {
     #[cfg(feature = "render")]
     #[test]
     fn a_sized_fraction_with_a_style_of_its_own() {
-        use mathema::render::{RenderOptions, render_to_svg_compact};
+        use mathema::render::{RenderOptions, render_to_svg_text_compact};
         // `\tfrac` in a script: its size is that of its text style, the parts
         // are 0.7 of it.
         let frac = from_latex(r"\tfrac{1}{2}").unwrap().expr().nodes.remove(0);
@@ -1730,7 +1733,7 @@ mod review {
             sup: Box::new(sized(points(18, 1), frac)),
         };
         let expr = CompactExpr::from_math_expr(&mathema::MathExpr::block(vec![node])).unwrap();
-        let svg = render_to_svg_compact(&expr, &RenderOptions::default()).unwrap();
+        let svg = render_to_svg_text_compact(&expr, &RenderOptions::default()).unwrap();
         let one = svg.split("<text ").find(|t| t.contains(">1<")).unwrap();
         let size: f64 = one
             .split("font-size=\"")

@@ -353,7 +353,7 @@ mod tests {
             let projected = compact.to_math_expr();
             assert_eq!(heap, projected, "heap projection changed {source}");
             let heap_svg =
-                crate::render::render_to_svg(&heap, &crate::render::RenderOptions::default())
+                crate::render::render_to_svg_text(&heap, &crate::render::RenderOptions::default())
                     .unwrap();
             assert!(
                 heap_svg.contains(&format!(r#"width="{expected_width}""#)),
@@ -365,7 +365,7 @@ mod tests {
             );
             assert_eq!(
                 heap_svg,
-                crate::render::render_to_svg_compact(
+                crate::render::render_to_svg_text_compact(
                     &compact,
                     &crate::render::RenderOptions::default(),
                 )
@@ -401,8 +401,9 @@ mod tests {
         assert!(heap_latex.contains(r"\hline"), "{heap_latex}");
         assert_eq!(heap_latex, compact_latex);
         assert_eq!(
-            crate::render::render_to_svg(&heap, &crate::render::RenderOptions::default()).unwrap(),
-            crate::render::render_to_svg_compact(
+            crate::render::render_to_svg_text(&heap, &crate::render::RenderOptions::default())
+                .unwrap(),
+            crate::render::render_to_svg_text_compact(
                 &compact,
                 &crate::render::RenderOptions::default(),
             )

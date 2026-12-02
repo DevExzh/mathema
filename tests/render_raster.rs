@@ -5,7 +5,7 @@
 
 use mathema::{
     Format, ImageFormat, OutputLimits, RasterLimits, RasterOptions, RasterRequestLimits,
-    RequestControl, from_latex, render_to_image_with_request_limits, render_to_svg,
+    RequestControl, from_latex, render_to_image_with_request_limits, render_to_svg_text,
 };
 
 #[test]
@@ -1410,7 +1410,7 @@ fn png_occupied_rows(data: &[u8]) -> Vec<usize> {
 
 fn svg_width(tex: &str) -> f64 {
     let result = from_latex(tex).unwrap();
-    let svg = render_to_svg(&result.expr(), &mathema::RenderOptions::default()).unwrap();
+    let svg = render_to_svg_text(&result.expr(), &mathema::RenderOptions::default()).unwrap();
     let start = svg.find("width=\"").expect("SVG should contain width") + 7;
     let rest = &svg[start..];
     let end = rest.find('"').expect("SVG width should be closed");

@@ -1,7 +1,7 @@
 use mathema::error::Config;
 use mathema::reader::Reader;
 use mathema::reader::latex::LatexReader;
-use mathema::render::{RenderOptions, render_to_svg};
+use mathema::render::{RenderOptions, render_to_svg_text};
 
 fn main() {
     let config = Config::default();
@@ -70,7 +70,7 @@ fn main() {
 
     for (latex, name) in &formulas {
         match LatexReader::parse(latex, &config) {
-            Ok(result) => match render_to_svg(&result.expr, &options) {
+            Ok(result) => match render_to_svg_text(&result.expr, &options) {
                 Ok(svg) => {
                     let path = format!("test_matrix/{}.svg", name);
                     std::fs::write(&path, &svg).unwrap();

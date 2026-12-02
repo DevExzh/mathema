@@ -8,9 +8,9 @@ use mathema::reader::Reader;
 use mathema::reader::latex::LatexReader;
 use mathema::render::arena::LayoutArena;
 use mathema::render::{
-    RenderOptions, SvgLimits, SvgMode, SvgOptions, render_to_svg, render_to_svg_compact,
-    render_to_svg_compact_arena, render_to_svg_standalone, render_to_svg_standalone_compact,
-    render_to_svg_standalone_with_limits, render_to_svg_with_limits,
+    RenderOptions, SvgLimits, SvgMode, SvgOptions, render_to_svg_standalone,
+    render_to_svg_standalone_compact, render_to_svg_standalone_with_limits, render_to_svg_text,
+    render_to_svg_text_compact, render_to_svg_text_compact_arena, render_to_svg_text_with_limits,
 };
 use std::sync::{Arc, atomic::AtomicBool};
 
@@ -24,7 +24,7 @@ fn render_latex(input: &str) -> String {
     let config = Config::default();
     let parsed = LatexReader::parse(input, &config).unwrap();
     let options = RenderOptions::default();
-    render_to_svg(&parsed.expr, &options).unwrap()
+    render_to_svg_text(&parsed.expr, &options).unwrap()
 }
 
 fn render_latex_standalone(input: &str) -> String {
@@ -36,7 +36,7 @@ fn render_latex_standalone(input: &str) -> String {
 fn compact_latex_to_svg(input: &str) -> String {
     let config = Config::default();
     let parsed = LatexReader::parse_compact(input, &config).unwrap();
-    render_to_svg_compact(&parsed.expr, &RenderOptions::default()).unwrap()
+    render_to_svg_text_compact(&parsed.expr, &RenderOptions::default()).unwrap()
 }
 
 #[test]
@@ -45,12 +45,12 @@ fn bounded_svg_stops_before_retaining_an_unbounded_output() {
     let parsed = LatexReader::parse(r"\frac{a}{b}+\sqrt{x}", &config).unwrap();
     let options = RenderOptions::default();
     let limits = SvgLimits::with_max_bytes(16);
-    assert!(render_to_svg_with_limits(&parsed.expr, &options, &limits).is_err());
+    assert!(render_to_svg_text_with_limits(&parsed.expr, &options, &limits).is_err());
     assert!(render_to_svg_standalone_with_limits(&parsed.expr, &options, &limits).is_err());
 
     let cancelled = Arc::new(AtomicBool::new(true));
     let limits = SvgLimits::default().with_cancellation(cancelled);
-    let error = render_to_svg_with_limits(&parsed.expr, &options, &limits).unwrap_err();
+    let error = render_to_svg_text_with_limits(&parsed.expr, &options, &limits).unwrap_err();
     assert!(error.to_string().contains("cancelled"), "{error}");
 }
 
@@ -66,7 +66,7 @@ fn bounded_text_svg_does_not_charge_unused_font_family() {
         ..RenderOptions::default()
     };
     let svg =
-        render_to_svg_with_limits(&rule, &options, &SvgLimits::with_max_bytes(1_000)).unwrap();
+        render_to_svg_text_with_limits(&rule, &options, &SvgLimits::with_max_bytes(1_000)).unwrap();
     assert!(svg.contains("<rect"), "{svg}");
 }
 
@@ -78,13 +78,17 @@ fn bounded_text_svg_uses_the_exact_escaped_attribute_budget() {
         fg_color: "B<&".into(),
         ..RenderOptions::default()
     };
-    let unbounded = render_to_svg(&expr, &options).unwrap();
+    let unbounded = render_to_svg_text(&expr, &options).unwrap();
     assert!(
-        render_to_svg_with_limits(&expr, &options, &SvgLimits::with_max_bytes(unbounded.len()),)
-            .is_ok()
+        render_to_svg_text_with_limits(
+            &expr,
+            &options,
+            &SvgLimits::with_max_bytes(unbounded.len()),
+        )
+        .is_ok()
     );
     assert!(
-        render_to_svg_with_limits(
+        render_to_svg_text_with_limits(
             &expr,
             &options,
             &SvgLimits::with_max_bytes(unbounded.len() - 1),
@@ -140,12 +144,12 @@ fn bounded_valid_svg_is_byte_identical_for_all_public_layout_paths() {
     };
     let limits = SvgLimits::with_max_bytes(1_000_000);
     assert_eq!(
-        render_to_svg(&parsed.expr, &options).unwrap(),
-        render_to_svg_with_limits(&parsed.expr, &options, &limits).unwrap()
+        render_to_svg_text(&parsed.expr, &options).unwrap(),
+        render_to_svg_text_with_limits(&parsed.expr, &options, &limits).unwrap()
     );
     assert_eq!(
-        render_to_svg_compact(&compact.expr, &options).unwrap(),
-        mathema::render::render_to_svg_compact_with_limits(&compact.expr, &options, &limits)
+        render_to_svg_text_compact(&compact.expr, &options).unwrap(),
+        mathema::render::render_to_svg_text_compact_with_limits(&compact.expr, &options, &limits)
             .unwrap()
     );
     assert_eq!(
@@ -253,21 +257,22 @@ fn structured_operator_inherits_roman_face_through_composite_boxes() {
         ("mixed", styled_accent),
         ("fraction", fraction),
     ] {
-        let heap = render_to_svg(&expr, &options).unwrap();
+        let heap = render_to_svg_text(&expr, &options).unwrap();
         let compact = mathema::ast::compact::CompactExpr::from_math_expr(&expr).unwrap();
         let mut layout_arena = LayoutArena::new();
-        let arena = render_to_svg_compact_arena(&compact, &options, &mut layout_arena).unwrap();
+        let arena =
+            render_to_svg_text_compact_arena(&compact, &options, &mut layout_arena).unwrap();
         assert_eq!(heap, arena, "heap/arena mismatch for {label}");
         assert!(svg_width(&heap) > 0.0, "empty {label} glyph output");
     }
 
-    let plain = render_to_svg(
+    let plain = render_to_svg_text(
         &MathExpr::inline(vec![MathNode::Identifier("x".into())]),
         &options,
     )
     .unwrap();
     let operator = structured(MathNode::Identifier("x".into()));
-    let roman = render_to_svg(&operator, &options).unwrap();
+    let roman = render_to_svg_text(&operator, &options).unwrap();
     assert_ne!(
         svg_width(&plain),
         svg_width(&roman),
@@ -338,7 +343,7 @@ fn public_heap_and_compact_smallmatrix_layouts_agree() {
 /// The legacy heap layout engine and the production arena engine must render
 /// every corpus formula to **byte-identical** SVG. This is the precondition for
 /// retiring the legacy engine: since the two now agree everywhere,
-/// `render_to_svg`/`render_to_svg_standalone` (over `&MathExpr`) can be
+/// `render_to_svg_text`/`render_to_svg_standalone` (over `&MathExpr`) can be
 /// re-implemented on top of the arena engine and the legacy `layout_node` engine
 /// deleted (tracked as performance-assessment M1).
 ///
@@ -388,13 +393,13 @@ fn legacy_vs_arena_render_divergence_baseline() {
                 continue;
             };
             let mathexpr = parsed.expr;
-            let Ok(legacy_svg) = render_to_svg(&mathexpr, &opts) else {
+            let Ok(legacy_svg) = render_to_svg_text(&mathexpr, &opts) else {
                 continue;
             };
             // The same MathExpr lowered to compact → arena engine (what a future
-            // arena-backed `render_to_svg` would produce).
+            // arena-backed `render_to_svg_text` would produce).
             let compact = CompactExpr::from_math_expr(&mathexpr).unwrap();
-            let Ok(arena_svg) = render_to_svg_compact(&compact, &opts) else {
+            let Ok(arena_svg) = render_to_svg_text_compact(&compact, &opts) else {
                 continue;
             };
             checked += 1;
@@ -754,7 +759,7 @@ fn text_in_math() {
 
 #[test]
 fn scoped_color_preserves_the_enclosing_math_font() {
-    use mathema::render::{RenderOptions, render_to_svg};
+    use mathema::render::{RenderOptions, render_to_svg_text};
 
     let options = RenderOptions::default();
     for font in [r"\mathbf", r"\mathsf", r"\mathbb"] {
@@ -764,7 +769,7 @@ fn scoped_color_preserves_the_enclosing_math_font() {
         assert!(svg.contains(r#"fill="red""#), "{font}");
         assert_eq!(inner.to_svg_text_with(&options).unwrap(), svg, "{font}");
         assert_eq!(
-            render_to_svg(&inner.expr(), &options).unwrap(),
+            render_to_svg_text(&inner.expr(), &options).unwrap(),
             svg,
             "{font}"
         );
@@ -808,7 +813,7 @@ fn custom_font_size() {
         font_size_px: 24.0,
         ..RenderOptions::default()
     };
-    let svg = render_to_svg(&parsed.expr, &options).unwrap();
+    let svg = render_to_svg_text(&parsed.expr, &options).unwrap();
     assert_valid_svg(&svg, "custom font size");
     // Font size should appear in the SVG
     assert!(
@@ -825,7 +830,7 @@ fn custom_color() {
         fg_color: "#ff0000".into(),
         ..RenderOptions::default()
     };
-    let svg = render_to_svg(&parsed.expr, &options).unwrap();
+    let svg = render_to_svg_text(&parsed.expr, &options).unwrap();
     assert_valid_svg(&svg, "custom color");
     assert!(
         svg.contains("#ff0000"),
@@ -1741,9 +1746,10 @@ fn svg_rule_lift_compact_arena_matches_heap() {
     let config = Config::default();
     let parsed = LatexReader::parse_compact(r"x\rule[1em]{1em}{1em}y", &config).unwrap();
     let options = RenderOptions::default();
-    let heap_svg = render_to_svg_compact(&parsed.expr, &options).unwrap();
+    let heap_svg = render_to_svg_text_compact(&parsed.expr, &options).unwrap();
     let mut layout_arena = LayoutArena::new();
-    let arena_svg = render_to_svg_compact_arena(&parsed.expr, &options, &mut layout_arena).unwrap();
+    let arena_svg =
+        render_to_svg_text_compact_arena(&parsed.expr, &options, &mut layout_arena).unwrap();
 
     assert_valid_svg(&heap_svg, "heap lifted rule");
     assert_valid_svg(&arena_svg, "arena lifted rule");
@@ -1801,9 +1807,10 @@ fn svg_raisebox_compact_arena_matches_heap() {
     let config = Config::default();
     let parsed = LatexReader::parse_compact(r"a\raisebox{1em}{b}", &config).unwrap();
     let options = RenderOptions::default();
-    let heap_svg = render_to_svg_compact(&parsed.expr, &options).unwrap();
+    let heap_svg = render_to_svg_text_compact(&parsed.expr, &options).unwrap();
     let mut layout_arena = LayoutArena::new();
-    let arena_svg = render_to_svg_compact_arena(&parsed.expr, &options, &mut layout_arena).unwrap();
+    let arena_svg =
+        render_to_svg_text_compact_arena(&parsed.expr, &options, &mut layout_arena).unwrap();
 
     assert_valid_svg(&heap_svg, "heap raisebox");
     assert_valid_svg(&arena_svg, "arena raisebox");
@@ -1942,14 +1949,14 @@ fn svg_display_vs_inline_size() {
             mathema::error::Config::default().with_display(mathema::ast::DisplayStyle::Block);
         let parsed = LatexReader::parse(r"\sum_{i=0}^{n} a_i", &config).unwrap();
         let options = RenderOptions::default();
-        mathema::render::render_to_svg(&parsed.expr, &options).unwrap()
+        mathema::render::render_to_svg_text(&parsed.expr, &options).unwrap()
     };
     let inline = {
         let config =
             mathema::error::Config::default().with_display(mathema::ast::DisplayStyle::Inline);
         let parsed = LatexReader::parse(r"\sum_{i=0}^{n} a_i", &config).unwrap();
         let options = RenderOptions::default();
-        mathema::render::render_to_svg(&parsed.expr, &options).unwrap()
+        mathema::render::render_to_svg_text(&parsed.expr, &options).unwrap()
     };
     let display_h = extract_svg_dimension(&display, "height");
     let inline_h = extract_svg_dimension(&inline, "height");
@@ -2222,7 +2229,7 @@ fn display_fractions_at_script_size_keep_that_size_in_their_operands() {
         let parsed = mathema::from_mathml(&source).unwrap();
         for svg in [
             parsed.to_svg_text().unwrap(),
-            render_to_svg(&parsed.expr(), &RenderOptions::default()).unwrap(),
+            render_to_svg_text(&parsed.expr(), &RenderOptions::default()).unwrap(),
         ] {
             assert_eq!(
                 svg.matches(r#"font-size="11.2"#).count(),
@@ -2553,7 +2560,7 @@ fn svg_nested_colors_font_family() {
         font_family: "TestFont, serif".into(),
         ..RenderOptions::default()
     };
-    let svg = render_to_svg(&parsed.expr, &options).unwrap();
+    let svg = render_to_svg_text(&parsed.expr, &options).unwrap();
     assert_valid_svg(&svg, "nested colors");
     // Every text element should reference the custom font family
     for text_start in svg.match_indices("<text").map(|(i, _)| i) {
@@ -2573,7 +2580,7 @@ fn svg_nested_colors_escape_inherited_font_family_once() {
         font_family: "Test<&Family".into(),
         ..RenderOptions::default()
     };
-    let svg = render_to_svg(&parsed.expr, &options).unwrap();
+    let svg = render_to_svg_text(&parsed.expr, &options).unwrap();
     assert!(
         svg.contains(r#"font-family="Test&lt;&amp;Family""#),
         "{svg}"
@@ -2789,8 +2796,8 @@ fn heap_and_compact_draw_sizes_and_line_breaks_alike() {
         let parsed = mathema::from_latex(latex).unwrap();
         let options = mathema::render::RenderOptions::default();
         assert_eq!(
-            mathema::render::render_to_svg(&parsed.expr(), &options).unwrap(),
-            mathema::render::render_to_svg_compact(parsed.compact_expr(), &options).unwrap(),
+            mathema::render::render_to_svg_text(&parsed.expr(), &options).unwrap(),
+            mathema::render::render_to_svg_text_compact(parsed.compact_expr(), &options).unwrap(),
             "{latex}"
         );
     }
@@ -2806,7 +2813,7 @@ fn sizes_reach_every_list() {
         r"\mathbf{\tiny x}",
     ] {
         let parsed = mathema::from_latex(latex).unwrap();
-        let svg = mathema::render::render_to_svg_compact(
+        let svg = mathema::render::render_to_svg_text_compact(
             parsed.compact_expr(),
             &mathema::render::RenderOptions::default(),
         )
@@ -2822,7 +2829,7 @@ fn sizes_reach_every_list() {
 fn sizes_are_scoped_as_in_tex() {
     let sizes = |latex: &str| -> Vec<String> {
         let parsed = mathema::from_latex(latex).unwrap();
-        mathema::render::render_to_svg_compact(
+        mathema::render::render_to_svg_text_compact(
             parsed.compact_expr(),
             &mathema::render::RenderOptions::default(),
         )
@@ -2839,4 +2846,30 @@ fn sizes_are_scoped_as_in_tex() {
         sizes(r"\mathbf{\tiny \begin{matrix}a\end{matrix}b}c"),
         ["8", "8", "16"]
     );
+}
+
+/// The former `render_to_svg*` names stay as deprecated aliases of the text
+/// backend, and the standalone default is the one with embedded outlines.
+#[test]
+#[allow(deprecated)]
+fn deprecated_svg_names_alias_the_text_backend() {
+    let parsed = mathema::from_latex(r"\frac{a}{b}").unwrap();
+    let options = RenderOptions::default();
+    let expr = parsed.expr();
+    let text = mathema::render_to_svg_text(&expr, &options).unwrap();
+    assert!(text.contains("<text") && !text.contains("<path"));
+    assert_eq!(mathema::render_to_svg(&expr, &options).unwrap(), text);
+    assert_eq!(
+        mathema::render_to_svg_with_diagnostics(&expr, &options)
+            .unwrap()
+            .0,
+        text
+    );
+    assert_eq!(
+        mathema::render::render_to_svg_compact(parsed.compact_expr(), &options).unwrap(),
+        mathema::render::render_to_svg_text_compact(parsed.compact_expr(), &options).unwrap()
+    );
+    let standalone = mathema::render_to_svg_standalone(&expr, &options).unwrap();
+    assert!(standalone.contains("<path"));
+    assert_eq!(standalone, parsed.to_svg().unwrap());
 }

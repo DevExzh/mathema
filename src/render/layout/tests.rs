@@ -333,7 +333,7 @@ fn boxes_have_the_padding_of_tex() {
         assert!((root.depth - depth).abs() < 1e-6, "{latex}");
         assert_arena_heap_equivalent(latex, MathStyle::Text);
         let options = default_options();
-        let svg = crate::render::render_to_svg(&expr, &options).unwrap();
+        let svg = crate::render::render_to_svg_text(&expr, &options).unwrap();
         assert_eq!(
             svg.contains("stroke="),
             !latex.starts_with("\\colorbox"),
@@ -561,8 +561,9 @@ fn invisible_operators_have_no_space() {
         let compact = crate::ast::compact::CompactExpr::from_math_expr(&expr).unwrap();
         let mut arena = LayoutArena::new();
         assert_eq!(
-            crate::render::render_to_svg(&expr, &options).unwrap(),
-            crate::render::render_to_svg_compact_arena(&compact, &options, &mut arena).unwrap()
+            crate::render::render_to_svg_text(&expr, &options).unwrap(),
+            crate::render::render_to_svg_text_compact_arena(&compact, &options, &mut arena)
+                .unwrap()
         );
         layout_expr(&expr, MathStyle::Text, &options).width
     };
@@ -919,9 +920,9 @@ fn atoms_and_faces_of_built_trees() {
         let expr = MathExpr::inline(nodes);
         let compact = crate::ast::compact::CompactExpr::from_math_expr(&expr).unwrap();
         let mut arena = LayoutArena::new();
-        let heap = crate::render::render_to_svg(&expr, &options).unwrap();
-        let other =
-            crate::render::render_to_svg_compact_arena(&compact, &options, &mut arena).unwrap();
+        let heap = crate::render::render_to_svg_text(&expr, &options).unwrap();
+        let other = crate::render::render_to_svg_text_compact_arena(&compact, &options, &mut arena)
+            .unwrap();
         assert_eq!(heap, other);
         layout_expr(&expr, MathStyle::Text, &options).width
     };

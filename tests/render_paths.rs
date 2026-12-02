@@ -43,8 +43,9 @@ fn heap_and_arena_are_drawn_alike() {
         );
         let mut arena = LayoutArena::new();
         assert_eq!(
-            mathema::render::render_to_svg(&expr, &options).unwrap(),
-            mathema::render::render_to_svg_compact_arena(&compact, &options, &mut arena).unwrap(),
+            mathema::render::render_to_svg_text(&expr, &options).unwrap(),
+            mathema::render::render_to_svg_text_compact_arena(&compact, &options, &mut arena)
+                .unwrap(),
             "{latex}"
         );
         png(&expr);

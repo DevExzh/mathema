@@ -18,7 +18,7 @@ use mathema::render::raster::{
 };
 use mathema::render::{
     RenderOptions, SvgLimits, SvgMode, SvgOptions, prepare_render_compact,
-    render_to_svg_compact_with_limits, render_to_svg_standalone_compact_with_limits,
+    render_to_svg_text_compact_with_limits, render_to_svg_standalone_compact_with_limits,
 };
 
 fn assert_diagnostics_equal(
@@ -77,7 +77,7 @@ fuzz_target!(|data: &[u8]| {
     // byte-for-byte comparison with their unprepared compact counterparts.
     let svg_limits = SvgLimits::with_max_bytes(2_000_000);
     let prepared_text = prepared.to_svg_text_with_limits(&options, &svg_limits);
-    let direct_text = render_to_svg_compact_with_limits(&parsed.expr, &options, &svg_limits);
+    let direct_text = render_to_svg_text_compact_with_limits(&parsed.expr, &options, &svg_limits);
     assert_eq!(
         prepared_text.is_ok(),
         direct_text.is_ok(),

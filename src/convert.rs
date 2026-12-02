@@ -1264,7 +1264,7 @@ impl ConvertResult {
     /// Render a text-based (client-font) SVG using custom [`RenderOptions`](crate::render::RenderOptions).
     #[cfg(feature = "render")]
     pub fn to_svg_text_with(&self, options: &crate::render::RenderOptions) -> Result<String> {
-        crate::render::render_to_svg_compact_with_limits(
+        crate::render::render_to_svg_text_compact_with_limits(
             self.output_expr()?,
             options,
             &self.config.svg_limits(),
@@ -1992,12 +1992,12 @@ mod tests {
                 OmmlWriter::write(heap, &config).unwrap()
             );
             assert_eq!(
-                crate::render::render_to_svg_compact(
+                crate::render::render_to_svg_text_compact(
                     compact,
                     &crate::render::RenderOptions::default()
                 )
                 .unwrap(),
-                crate::render::render_to_svg(heap, &crate::render::RenderOptions::default())
+                crate::render::render_to_svg_text(heap, &crate::render::RenderOptions::default())
                     .unwrap()
             );
             for version in [
