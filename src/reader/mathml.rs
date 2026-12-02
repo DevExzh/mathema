@@ -1323,12 +1323,12 @@ impl<'a> MathmlCompactParser<'a> {
         let Some((left, right)) = sides else {
             return id;
         };
-        let mut row = Vec::with_capacity(3);
+        let mut row: SmallVec<[NodeId; 4]> = SmallVec::new();
         if let Some(left) = left {
             row.push(self.padding_space(left));
         }
         row.push(id);
-        if let Some(right) = right {
+        for right in right {
             row.push(self.padding_space(right));
         }
         let span = self.arena.push_children_deferred(&row);
@@ -1389,12 +1389,16 @@ impl<'a> MathmlCompactParser<'a> {
     /// The kerns before and after `content` that `lspace` and `width` add:
     /// `lspace` moves the content right inside its width, a signed `width`
     /// grows or shrinks it, and an unsigned one sets it, which needs the
-    /// width of a rule. `None` when neither is set, or either has no kern.
+    /// width of a rule. Each kern keeps its own unit, so lengths in ems and
+    /// in points are never added: the kerns after the content take back the
+    /// `lspace` and then change the width. A width shrunk below zero is zero
+    /// (MathML 3 §3.3.6.2), which is known only for a rule shrunk in ems.
+    /// `None` when neither is set, or the padding has no such kerns.
     fn side_padding(
         &self,
         start: &quick_xml::events::BytesStart<'_>,
         content: NodeId,
-    ) -> Option<(Option<MathLength>, Option<MathLength>)> {
+    ) -> Option<(Option<MathLength>, SmallVec<[MathLength; 2]>)> {
         let lspace = get_attr(start, "lspace").filter(|value| !mpadded_attribute_is_noop(value));
         let width = get_attr(start, "width").filter(|value| !mpadded_attribute_is_noop(value));
         if lspace.is_none() && width.is_none() {
@@ -1404,71 +1408,67 @@ impl<'a> MathmlCompactParser<'a> {
             Some(length @ (MathLength::FontRelative(_) | MathLength::Absolute(_))) => Some(length),
             _ => None,
         };
+        let own = || match *self.arena.node(content) {
+            CompactNode::Rule { width, .. } => Some(width),
+            _ => None,
+        };
         // A signed lspace adds to its default, 0.
         let left = match lspace.as_deref() {
             Some(value) => Some(kern(value)?),
             None => None,
         };
-        let grow = match width.as_deref() {
+        let change = match width.as_deref() {
             None => None,
-            Some(value) if is_signed(value) => {
-                let delta = kern(value)?;
-                match delta {
-                    MathLength::FontRelative(d) | MathLength::Absolute(d) if d.as_f64() >= 0.0 => {
-                        Some(delta)
+            Some(value) if is_signed(value) => match kern(value)? {
+                MathLength::FontRelative(d) | MathLength::Absolute(d) if d.as_f64() >= 0.0 => {
+                    kern(value)
+                },
+                // Shrunk in ems: the rule's width bounds the change.
+                MathLength::FontRelative(d) => {
+                    let own = own()?;
+                    let floor = own.negated()?;
+                    Some(MathLength::FontRelative(if own.plus(d)?.as_f64() < 0.0 {
+                        floor
+                    } else {
+                        d
+                    }))
+                },
+                // Shrunk in points: whether it passes zero depends on the
+                // size the rule is set at.
+                _ => return None,
+            },
+            Some(value) => {
+                let own = own()?;
+                match kern(value)? {
+                    MathLength::FontRelative(set) => {
+                        Some(MathLength::FontRelative(set.plus(own.negated()?)?))
                     },
-                    // A width shrunk below zero is zero (MathML 3 §3.3.6.2),
-                    // which needs the content's own width: a rule's.
-                    MathLength::FontRelative(d) => {
-                        let CompactNode::Rule { width: own, .. } = *self.arena.node(content) else {
-                            return None;
-                        };
-                        let shrunk = own.plus(d)?;
-                        Some(MathLength::FontRelative(if shrunk.as_f64() < 0.0 {
-                            own.negated()?
-                        } else {
-                            d
-                        }))
+                    // A zero in any unit is zero.
+                    MathLength::Absolute(set) if set.as_f64() == 0.0 => {
+                        Some(MathLength::FontRelative(own.negated()?))
                     },
                     _ => return None,
                 }
             },
-            Some(value) => {
-                let CompactNode::Rule { width: own, .. } = *self.arena.node(content) else {
-                    return None;
-                };
-                let set = kern(value)?;
-                let same_unit = |r: Rational| match set {
-                    MathLength::FontRelative(_) => MathLength::FontRelative(r),
-                    _ => MathLength::Absolute(r),
-                };
-                let (MathLength::FontRelative(set) | MathLength::Absolute(set)) = set else {
-                    return None;
-                };
-                Some(same_unit(set.plus(own.negated()?)?))
-            },
         };
-        let ems = |length: MathLength| match length {
-            MathLength::FontRelative(r) | MathLength::Absolute(r) => Some(r),
-            _ => None,
-        };
-        // The right kern takes back the lspace, so the width stays as set.
-        let right = match (left, grow) {
-            (None, grow) => grow,
-            (Some(left), None) => Some(match left {
+        let mut right = SmallVec::new();
+        if let Some(left) = left {
+            right.push(match left {
                 MathLength::FontRelative(r) => MathLength::FontRelative(r.negated()?),
-                _ => MathLength::Absolute(ems(left)?.negated()?),
-            }),
-            (Some(left), Some(grow)) => {
-                let total = ems(grow)?.plus(ems(left)?.negated()?)?;
-                Some(match (left, grow) {
-                    (MathLength::FontRelative(_), MathLength::FontRelative(_)) => {
-                        MathLength::FontRelative(total)
-                    },
-                    _ => MathLength::Absolute(total),
-                })
+                MathLength::Absolute(r) => MathLength::Absolute(r.negated()?),
+                _ => return None,
+            });
+        }
+        match (right.first().copied(), change) {
+            // Two kerns in one unit are one.
+            (Some(MathLength::FontRelative(a)), Some(MathLength::FontRelative(b))) => {
+                right[0] = MathLength::FontRelative(a.plus(b)?);
             },
-        };
+            (Some(MathLength::Absolute(a)), Some(MathLength::Absolute(b))) => {
+                right[0] = MathLength::Absolute(a.plus(b)?);
+            },
+            _ => right.extend(change),
+        }
         Some((left, right))
     }
 

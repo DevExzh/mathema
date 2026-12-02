@@ -930,6 +930,57 @@ fn smashes_and_phantoms_survive_mathml() {
 /// `mpadded` follows MathML 3 §3.3.6: a signed value changes the content's
 /// own dimension, so only an unsigned zero (in a valid unit) smashes; side
 /// padding becomes kerns; whatever else it sets is reported.
+/// A clamped rule's advance at any size: kerns in points and in ems are
+/// kept apart, so it is zero, or the padding is reported.
+#[cfg(feature = "render")]
+#[test]
+fn mpadded_rules_in_points_and_ems_keep_their_advance_at_every_size() {
+    use mathema::render::{RenderOptions, layout::layout_expr, style::MathStyle};
+    let config = mathema::Config::default();
+    let width = |size: &str, padded: Option<&str>| {
+        let rule = r#"<mspace width="1em" height="1em" mathbackground="black"/>"#;
+        let middle = padded.map_or(String::new(), |padded| {
+            format!("<mpadded {padded}>{rule}</mpadded>")
+        });
+        let xml = format!(
+            r#"<math><mstyle mathsize="{size}"><mi>x</mi>{middle}<mi>y</mi></mstyle></math>"#
+        );
+        let parsed = mathema::from_mathml_with(&xml, &config).unwrap();
+        let reported = parsed
+            .diagnostics()
+            .iter()
+            .any(|d| d.message.contains("mpadded"));
+        let width = layout_expr(&parsed.expr(), MathStyle::Text, &RenderOptions::default()).width;
+        (width, reported)
+    };
+    for size in ["6pt", "10pt", "20pt"] {
+        let (bare, _) = width(size, None);
+        for padded in [
+            r#"width="-2em" lspace="1pt""#,
+            r#"width="-2em" lspace="0.1em""#,
+            r#"width="0pt""#,
+            r#"width="0em" lspace="3pt""#,
+        ] {
+            let (got, reported) = width(size, Some(padded));
+            assert!(!reported, "{size} {padded}");
+            assert!(
+                (got - bare).abs() < 1e-9,
+                "{size} {padded}: {got} vs {bare}"
+            );
+        }
+        // Grown in points, whatever the size.
+        let (got, reported) = width(size, Some(r#"width="+2pt" lspace="1em""#));
+        assert!(!reported, "{size}");
+        let (rule, _) = width(size, Some(r#"width="+0em""#));
+        assert!(got > rule, "{size}: {got} vs {rule}");
+        // Shrunk in points or set to a length in points: whether the box
+        // stays wider than zero depends on the size, so it is reported.
+        for padded in [r#"width="-20pt""#, r#"width="3pt""#] {
+            assert!(width(size, Some(padded)).1, "{size} {padded}");
+        }
+    }
+}
+
 #[test]
 fn mpadded_dimensions_are_kept_or_reported() {
     let config = mathema::Config::default().with_strictness(mathema::Strictness::Lenient);
