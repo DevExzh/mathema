@@ -1221,20 +1221,33 @@ fn png_smash_both() {
 }
 
 #[test]
-fn png_smash_in_fraction() {
-    // \smash[b] should reduce the depth of the denominator
-    let with_smash = from_latex(r"\frac{1}{\smash[b]{q}}").unwrap();
-    let without_smash = from_latex(r"\frac{1}{q}").unwrap();
+fn png_smash_under_a_radical() {
+    // \smash[b] hides the descender's depth from the radical, so the sign
+    // sits higher and the formula is less deep; the descender itself still
+    // paints, so the canvas keeps it.
+    let depth = |tex: &str| -> f64 {
+        let svg = from_latex(tex).unwrap().to_svg().unwrap();
+        let start =
+            svg.find("vertical-align: ").expect("vertical-align") + "vertical-align: ".len();
+        let end = start + svg[start..].find("px").unwrap();
+        -svg[start..end].parse::<f64>().unwrap()
+    };
+    let (with, without) = (depth(r"\sqrt{\smash[b]{q}}"), depth(r"\sqrt{q}"));
+    assert!(
+        with < without,
+        "smash[b] should raise the radical: {with} vs {without}"
+    );
     let opts = RasterOptions {
         scale: 4.0,
         ..Default::default()
     };
-    let png_with = with_smash.to_png_with(&opts).unwrap();
-    let png_without = without_smash.to_png_with(&opts).unwrap();
-    // The smash version should produce a smaller image (less total height)
+    let rows = |tex: &str| png_occupied_rows(&from_latex(tex).unwrap().to_png_with(&opts).unwrap());
+    let (with, without) = (rows(r"\sqrt{\smash[b]{q}}"), rows(r"\sqrt{q}"));
     assert!(
-        png_with.len() < png_without.len(),
-        "smash[b] should reduce overall image size"
+        with.len() >= without.len() * 9 / 10,
+        "{} vs {}",
+        with.len(),
+        without.len()
     );
 }
 

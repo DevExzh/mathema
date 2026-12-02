@@ -453,6 +453,63 @@ fn large_font_keeps_a_margin_on_each_canvas() {
     }
 }
 
+/// Total darkness of an image: smashed and plain content paint the same ink.
+fn ink(pixels: &[u8]) -> f64 {
+    pixels.chunks(4).map(|p| 255.0 - luma(p)).sum()
+}
+
+#[test]
+fn smashed_content_keeps_its_ink_on_the_canvas() {
+    let render = RenderOptions {
+        font_size_px: 40.0,
+        ..RenderOptions::default()
+    };
+    let raster = RasterOptions {
+        render: render.clone(),
+        background: Some([255; 4]),
+        ..RasterOptions::default()
+    };
+    let paint = |tex: &str| -> [f64; 2] {
+        let parsed = mathema::from_latex(tex).unwrap_or_else(|e| panic!("{tex}: {e}"));
+        let svg = parsed.to_svg_with(&render).unwrap();
+        let png = parsed.to_png_with(&raster).unwrap();
+        [
+            ink(&rasterize_svg(&svg, 1.0).unwrap().2),
+            ink(&decode_png(&png).unwrap().2),
+        ]
+    };
+    for style in [
+        r"\displaystyle",
+        r"\textstyle",
+        r"\scriptstyle",
+        r"\scriptscriptstyle",
+    ] {
+        for body in ["-", "x", r"\sum", "g"] {
+            let plain = paint(&format!("{style}{{{body}}}"));
+            for smash in [r"\smash", r"\smash[t]", r"\smash[b]"] {
+                let tex = format!("{style}{smash}{{{body}}}");
+                let smashed = paint(&tex);
+                // Reread from MathML too: the canvas comes from the same layout.
+                let mathml =
+                    mathema::convert(&tex, mathema::Format::LaTeX, mathema::Format::MathML)
+                        .unwrap();
+                let reread = mathema::from_mathml(&mathml).unwrap();
+                let reread_ink = ink(&decode_png(&reread.to_png_with(&raster).unwrap()).unwrap().2);
+                for (got, want) in smashed
+                    .into_iter()
+                    .chain([reread_ink])
+                    .zip(plain.into_iter().chain([plain[1]]))
+                {
+                    assert!(
+                        want > 0.0 && (got - want).abs() <= want * 0.1,
+                        "{tex}: ink {got} vs unsmashed {want}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn zero_advance_accents_and_wide_cancellations_keep_their_painted_margins() {
     for source in [
