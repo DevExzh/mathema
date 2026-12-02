@@ -161,7 +161,7 @@ fn source_scaled_budget_has_a_floor_a_ceiling_and_an_explicit_override() {
     assert_eq!(OutputLimits::for_input_bytes(0).max_bytes, Some(256 * 1024));
     assert_eq!(
         OutputLimits::for_input_bytes(16_384).max_bytes,
-        Some(524_288)
+        Some(4_194_304)
     );
     assert_eq!(
         OutputLimits::for_input_bytes(usize::MAX).max_bytes,
@@ -253,14 +253,27 @@ fn parsed_and_prepared_svg_apply_the_source_budget_and_honor_overrides() {
 fn raster_default_rejects_large_areas_before_encoding() {
     let options = mathema::RasterOptions {
         render: mathema::RenderOptions {
-            font_size_px: 500.0,
+            font_size_px: 1200.0,
             ..Default::default()
         },
         ..Default::default()
     };
     let parsed = from_latex(r"\begin{matrix}xxxx&xxxx\\xxxx&xxxx\\xxxx&xxxx\end{matrix}").unwrap();
-    let error = parsed.to_png_with(&options).unwrap_err();
-    assert!(error.to_string().contains("4194304"), "{error}");
+    let error = parsed
+        .to_png_with(&options)
+        .err()
+        .expect("area exceeds the default");
+    assert!(
+        matches!(
+            error,
+            mathema::Error::PixelLimit {
+                limit: 25_165_824,
+                ..
+            }
+        ),
+        "{error}"
+    );
+    assert!(error.to_string().contains("Config::with_max_pixels"));
     assert_eq!(
         mathema::RasterRequestLimits::new().pixels(),
         mathema::RasterLimits::default()

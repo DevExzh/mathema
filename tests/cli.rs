@@ -1009,7 +1009,8 @@ fn output_byte_flag_restricts_and_lifts_conversion() {
         ])
         .assert()
         .failure()
-        .stderr(predicate::str::contains("output byte limit of 8"));
+        .stderr(predicate::str::contains("output byte limit of 8"))
+        .stderr(predicate::str::contains("--max-output-bytes"));
     mathema()
         .args([
             "convert",
@@ -1037,7 +1038,8 @@ fn render_flags_limit_pixel_allocation_and_encoded_output() {
             .args(["render", "-f", "latex", "--format", "png", flag, "1", "x"])
             .assert()
             .failure()
-            .stderr(predicate::str::contains(expected));
+            .stderr(predicate::str::contains(expected))
+            .stderr(predicate::str::contains(flag));
     }
     mathema()
         .args([

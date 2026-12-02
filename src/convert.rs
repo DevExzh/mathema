@@ -1317,11 +1317,7 @@ impl ConvertResult {
         options: &crate::render::raster::RasterOptions,
         limits: &crate::render::raster::RasterLimits,
     ) -> Result<Vec<u8>> {
-        self.to_image_with_request_limits(
-            options,
-            &crate::RasterRequestLimits::from(*limits)
-                .with_output_limits(self.config.output_limits()),
-        )
+        self.to_image_with_request_limits(options, &crate::RasterRequestLimits::from(*limits))
     }
 
     /// Render a bounded raster image with pixel, output-byte, and cancellation
@@ -1348,8 +1344,7 @@ impl ConvertResult {
     ) -> Result<(Vec<u8>, Vec<Diagnostic>)> {
         self.to_image_with_diagnostics_and_request_limits(
             options,
-            &crate::RasterRequestLimits::from(*limits)
-                .with_output_limits(self.config.output_limits()),
+            &crate::RasterRequestLimits::from(*limits),
         )
     }
 

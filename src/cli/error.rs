@@ -51,6 +51,23 @@ pub enum CliError {
 }
 
 impl CliError {
+    fn limit_message(err: &mathema::Error) -> Option<String> {
+        match err {
+            mathema::Error::OutputLimit { limit } => Some(format!(
+                "output byte limit of {limit} exceeded (set --max-output-bytes to override)"
+            )),
+            mathema::Error::PixelLimit { pixels, limit } => Some(format!(
+                "image pixel count {pixels} exceeds configured maximum of {limit} (set --max-pixels to override)"
+            )),
+            _ => None,
+        }
+    }
+
+    #[cfg(feature = "render")]
+    pub fn from_render(err: mathema::Error) -> Self {
+        Self::Render(Self::limit_message(&err).unwrap_or_else(|| err.to_string()))
+    }
+
     /// Map each variant to a sysexits(3) exit code.
     pub fn exit_code(&self) -> i32 {
         match self {
@@ -65,6 +82,9 @@ impl CliError {
     /// Convert a library-level `mathema::Error` into a CLI error, attaching
     /// source context when span information is available.
     pub fn from_mathema(err: mathema::Error, source: &str, origin: &str) -> Self {
+        if let Some(message) = Self::limit_message(&err) {
+            return Self::Conversion(message);
+        }
         match err {
             mathema::Error::LatexParse {
                 message,

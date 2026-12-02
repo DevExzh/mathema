@@ -8,6 +8,12 @@ use std::sync::{
 /// Fixed ceiling for requests without a source byte count (8 MiB).
 pub const DEFAULT_MAX_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
 
+pub(crate) fn source_byte_ceiling(input_bytes: usize) -> usize {
+    input_bytes
+        .saturating_mul(256)
+        .clamp(256 * 1024, DEFAULT_MAX_OUTPUT_BYTES)
+}
+
 /// Output limits for writer requests. The default uses the 8 MiB ceiling.
 /// [`for_input_bytes`](Self::for_input_bytes) scales it to the source size.
 #[derive(Clone, Debug)]
@@ -31,14 +37,10 @@ impl Default for OutputLimits {
 }
 
 impl OutputLimits {
-    /// Allow 32 output bytes per input byte, clamped to 256 KiB through 8 MiB.
+    /// Allow 256 output bytes per input byte, clamped to 256 KiB through 8 MiB.
     #[must_use]
     pub fn for_input_bytes(input_bytes: usize) -> Self {
-        Self::with_max_bytes(
-            input_bytes
-                .saturating_mul(32)
-                .clamp(256 * 1024, DEFAULT_MAX_OUTPUT_BYTES),
-        )
+        Self::with_max_bytes(source_byte_ceiling(input_bytes))
     }
 
     /// Construct an unlimited request.

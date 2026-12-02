@@ -685,7 +685,7 @@ fn run_render(args: RenderArgs) -> Result<(), CliError> {
     if let Some(prefix) = args.id_prefix {
         svg_opts = svg_opts
             .with_id_prefix(prefix)
-            .map_err(|e| CliError::Render(e.to_string()))?;
+            .map_err(CliError::from_render)?;
     }
 
     if is_batch {
@@ -728,22 +728,22 @@ fn run_render(args: RenderArgs) -> Result<(), CliError> {
                 if args.diagnostics {
                     let (svg, diagnostics) = conv
                         .to_svg_text_with_svg_options_and_diagnostics(&svg_opts)
-                        .map_err(|e| CliError::Render(e.to_string()))?;
+                        .map_err(CliError::from_render)?;
                     print_diagnostics(&source_name, &diagnostics, true);
                     svg
                 } else {
                     conv.to_svg_text_with_svg_options(&svg_opts)
-                        .map_err(|e| CliError::Render(e.to_string()))?
+                        .map_err(CliError::from_render)?
                 }
             } else if args.diagnostics {
                 let (svg, diagnostics) = conv
                     .to_svg_with_svg_options_and_diagnostics(&svg_opts)
-                    .map_err(|e| CliError::Render(e.to_string()))?;
+                    .map_err(CliError::from_render)?;
                 print_diagnostics(&source_name, &diagnostics, true);
                 svg
             } else {
                 conv.to_svg_with_svg_options(&svg_opts)
-                    .map_err(|e| CliError::Render(e.to_string()))?
+                    .map_err(CliError::from_render)?
             };
             match &args.output {
                 Some(p) => std::fs::write(p, &svg)
@@ -761,12 +761,12 @@ fn run_render(args: RenderArgs) -> Result<(), CliError> {
             let bytes = if args.diagnostics {
                 let (bytes, diagnostics) = conv
                     .to_png_with_options_and_diagnostics(&raster_opts)
-                    .map_err(|e| CliError::Render(e.to_string()))?;
+                    .map_err(CliError::from_render)?;
                 print_diagnostics(&source_name, &diagnostics, true);
                 bytes
             } else {
                 conv.to_png_with(&raster_opts)
-                    .map_err(|e| CliError::Render(e.to_string()))?
+                    .map_err(CliError::from_render)?
             };
             write_binary(&bytes, args.output.as_deref())?;
         },
@@ -780,12 +780,12 @@ fn run_render(args: RenderArgs) -> Result<(), CliError> {
             let bytes = if args.diagnostics {
                 let (bytes, diagnostics) = conv
                     .to_jpeg_with_options_and_diagnostics(&raster_opts)
-                    .map_err(|e| CliError::Render(e.to_string()))?;
+                    .map_err(CliError::from_render)?;
                 print_diagnostics(&source_name, &diagnostics, true);
                 bytes
             } else {
                 conv.to_jpeg_with(&raster_opts)
-                    .map_err(|e| CliError::Render(e.to_string()))?
+                    .map_err(CliError::from_render)?
             };
             write_binary(&bytes, args.output.as_deref())?;
         },
@@ -1057,25 +1057,25 @@ fn run_render_batch(
                 let svg = if svg_mode == SvgMode::Text {
                     if input_options.include_info {
                         conv.to_svg_text_with_svg_options_and_diagnostics(svg_opts)
-                            .map_err(|e| CliError::Render(e.to_string()))
+                            .map_err(CliError::from_render)
                             .map(|(svg, diagnostics)| {
                                 print_diagnostics(&source_name, &diagnostics, true);
                                 svg
                             })
                     } else {
                         conv.to_svg_text_with_svg_options(svg_opts)
-                            .map_err(|e| CliError::Render(e.to_string()))
+                            .map_err(CliError::from_render)
                     }
                 } else if input_options.include_info {
                     conv.to_svg_with_svg_options_and_diagnostics(svg_opts)
-                        .map_err(|e| CliError::Render(e.to_string()))
+                        .map_err(CliError::from_render)
                         .map(|(svg, diagnostics)| {
                             print_diagnostics(&source_name, &diagnostics, true);
                             svg
                         })
                 } else {
                     conv.to_svg_with_svg_options(svg_opts)
-                        .map_err(|e| CliError::Render(e.to_string()))
+                        .map_err(CliError::from_render)
                 };
                 svg.map(String::into_bytes)
             },
@@ -1099,18 +1099,18 @@ fn run_render_batch(
                             conv.to_jpeg_with_options_and_diagnostics(&raster_opts)
                         },
                     };
-                    result.map_err(|e| CliError::Render(e.to_string())).map(
-                        |(bytes, diagnostics)| {
+                    result
+                        .map_err(CliError::from_render)
+                        .map(|(bytes, diagnostics)| {
                             print_diagnostics(&source_name, &diagnostics, true);
                             bytes
-                        },
-                    )
+                        })
                 } else {
                     let result = match raster_fmt {
                         mathema::ImageFormat::Png => conv.to_png_with(&raster_opts),
                         mathema::ImageFormat::Jpeg => conv.to_jpeg_with(&raster_opts),
                     };
-                    result.map_err(|e| CliError::Render(e.to_string()))
+                    result.map_err(CliError::from_render)
                 }
             },
             #[cfg(not(feature = "raster"))]

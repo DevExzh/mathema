@@ -137,9 +137,22 @@ pub enum Error {
     },
 
     /// Output was stopped because a caller-selected byte budget was reached.
-    #[error("output byte limit of {limit} exceeded")]
+    #[error(
+        "output byte limit of {limit} exceeded (set Config::with_max_output_bytes to override)"
+    )]
     OutputLimit {
         /// The configured maximum number of output bytes.
+        limit: usize,
+    },
+
+    /// The raster pixmap would exceed the configured pixel area.
+    #[error(
+        "image pixel count {pixels} exceeds configured maximum of {limit} (set Config::with_max_pixels to override)"
+    )]
+    PixelLimit {
+        /// Area required by the requested image.
+        pixels: usize,
+        /// Maximum permitted pixel area.
         limit: usize,
     },
 }
@@ -848,7 +861,7 @@ pub const DEFAULT_MAX_DEPTH: usize = crate::ast::MAX_AST_DEPTH;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum OutputBytes {
-    FromInput,
+    Automatic(usize),
     Fixed(Option<usize>),
 }
 
@@ -910,7 +923,7 @@ impl Default for Config {
             typesetting: TypesettingPolicy::Semantic,
             latex_profile: LatexProfile::KaTeX,
             source_ranges: false,
-            output_bytes: OutputBytes::FromInput,
+            output_bytes: OutputBytes::Automatic(crate::writer::limits::DEFAULT_MAX_OUTPUT_BYTES),
             #[cfg(feature = "raster")]
             raster_limits: crate::RasterLimits::default(),
         }
@@ -957,17 +970,17 @@ impl Config {
     }
 
     pub(crate) fn for_input(mut self, bytes: usize) -> Self {
-        if matches!(self.output_bytes, OutputBytes::FromInput) {
-            self.output_bytes =
-                OutputBytes::Fixed(crate::OutputLimits::for_input_bytes(bytes).max_bytes);
+        if let OutputBytes::Automatic(limit) = &mut self.output_bytes {
+            *limit = crate::writer::limits::source_byte_ceiling(bytes);
         }
         self
     }
 
     pub(crate) fn output_limits(&self) -> crate::OutputLimits {
         match self.output_bytes {
-            OutputBytes::FromInput => crate::OutputLimits::default(),
-            OutputBytes::Fixed(Some(bytes)) => crate::OutputLimits::with_max_bytes(bytes),
+            OutputBytes::Automatic(bytes) | OutputBytes::Fixed(Some(bytes)) => {
+                crate::OutputLimits::with_max_bytes(bytes)
+            },
             OutputBytes::Fixed(None) => crate::OutputLimits::unlimited(),
         }
     }
@@ -979,8 +992,11 @@ impl Config {
 
     #[cfg(feature = "raster")]
     pub(crate) fn raster_request_limits(&self) -> crate::RasterRequestLimits {
-        crate::RasterRequestLimits::from(self.raster_limits)
-            .with_output_limits(self.output_limits())
+        let limits = crate::RasterRequestLimits::from(self.raster_limits);
+        match self.output_bytes {
+            OutputBytes::Automatic(_) => limits,
+            OutputBytes::Fixed(_) => limits.with_output_limits(self.output_limits()),
+        }
     }
 
     /// Builder: set the maximum number of AST nodes a parse may create

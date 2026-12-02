@@ -68,6 +68,7 @@ A service can give one conversion a work ceiling and an output-byte limit.
 Clones of the request control share the counter and cancellation flag. A
 worker can call `cancel()` on its clone to stop the request at a checkpoint.
 Use `fork()` for an independent request with a fresh counter and the same ceiling.
+Cancelling the parent leaves existing forks running.
 
 ```rust
 use mathema::{Config, Format, OutputLimits, RequestControl, convert_with_control_and_limits};
@@ -80,27 +81,28 @@ let mathml = convert_with_control_and_limits(
 Ok::<(), mathema::Error>(())
 ```
 
-With the `serde` feature, decode a serialized AST through
-`Config::deserialize_ast_slice(bytes, serde_json::from_slice)` (or the slice
-decoder for your format). This checks the original encoded length before
-decoding and charges the node count and depth as the tree is built. Bare
-`Deserialize` calls for `MathExpr` and `MathNode` return an error because
-the format's deserializer owns the source byte count. Existing serialized
-documents use the same representation.
+With the `serde` feature, ordinary `Deserialize` calls use `Config::default()`
+to bound AST nodes, nesting depth and decoded payload. Each top-level AST gets
+its own budget, including sibling expressions in a user-defined struct or list.
+Use `Config::deserialize_ast_slice(bytes, serde_json::from_slice)` (or a slice
+decoder for your format) to apply one budget to the whole document, customize
+its limits, and check the original encoded length before decoding.
 
-Conversions allow 32 output bytes per input byte, with a 256 KiB minimum
-and an 8 MiB maximum. The budget counts UTF-8 for text (including hex MTEF)
-and encoded bytes for PNG, JPEG or binary MTEF. Writers given an AST without
-a source length use the 8 MiB ceiling. Set `Config::with_max_output_bytes(Some(n))`
-to choose a fixed budget or pass `None` for unlimited output. Explicit
-`OutputLimits` and `SvgLimits` take precedence, including `unlimited()`. The low-level layout emitters `emit_svg` and
-`emit_svg_arena` now return `Result<String>` so callers can handle the ceiling.
+Text, MTEF and SVG conversions allow 256 output bytes per input byte, with a
+256 KiB minimum and an 8 MiB maximum. Writers given an AST without a source
+length use the 8 MiB ceiling. Raster output defaults to 25,165,824 pixels
+(96 MiB of RGBA pixels), with an encoded budget of eight bytes per allowed
+pixel plus 64 KiB. Set `Config::with_max_output_bytes(Some(n))` for a fixed
+budget or pass `None` for unlimited bytes. Explicit per-call limits take
+precedence. The low-level layout emitters `emit_svg` and `emit_svg_arena`
+return `Result<String>`.
 
-Raster output defaults to 4,194,304 pixels (16 MiB of RGBA pixels). Raise the
-area budget with `Config::with_max_pixels(n)` or `RasterLimits::with_max_pixels(n)`.
-`RasterLimits::unlimited()` allows any area within the hard 8,192-pixel limit
-on each side. The CLI accepts `--max-output-bytes N` on `convert` and `render`,
-and `--max-pixels N` on raster-enabled `render`. Both also accept `unlimited`.
+Set the raster area with `Config::with_max_pixels(n)` or
+`RasterLimits::with_max_pixels(n)`. `RasterLimits::unlimited()` lifts the
+area and encoded-byte budgets. The hard 8,192-pixel per-side ceiling applies
+to every raster request. The CLI accepts `--max-output-bytes N` on `convert`
+and `render`, and `--max-pixels N` on raster-enabled `render`. Both accept
+`unlimited`.
 
 Long-lived workers can call `release_thread_render_cache()` to release their
 layout scratch and raster bitmaps (up to 4,096 cached bitmaps and 8 MiB per

@@ -763,11 +763,7 @@ impl PreparedRender {
         options: &raster::RasterOptions,
         limits: &raster::RasterLimits,
     ) -> Result<Vec<u8>> {
-        self.to_image_with_request_limits(
-            options,
-            &raster::RasterRequestLimits::from(*limits)
-                .with_output_limits(self.config.output_limits()),
-        )
+        self.to_image_with_request_limits(options, &raster::RasterRequestLimits::from(*limits))
     }
 
     /// Emit a raster image with pixel, output-byte, and cancellation limits.
@@ -826,8 +822,7 @@ impl PreparedRender {
     ) -> Result<(Vec<u8>, Vec<Diagnostic>)> {
         self.to_image_with_diagnostics_and_request_limits(
             options,
-            &raster::RasterRequestLimits::from(*limits)
-                .with_output_limits(self.config.output_limits()),
+            &raster::RasterRequestLimits::from(*limits),
         )
     }
 

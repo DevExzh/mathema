@@ -228,8 +228,8 @@ pub enum ImageFormat {
     Jpeg,
 }
 
-/// Default raster area budget (4 megapixels, at most 16 MiB of RGBA pixels).
-pub const DEFAULT_MAX_PIXELS: usize = 2048 * 2048;
+/// Default raster area budget (25,165,824 pixels, at most 96 MiB of RGBA pixels).
+pub const DEFAULT_MAX_PIXELS: usize = 24 * 1024 * 1024;
 
 /// Resource limits applied before allocating a raster pixmap.
 ///
@@ -250,7 +250,16 @@ impl Default for RasterLimits {
 }
 
 impl RasterLimits {
-    /// Permit any area within the renderer's hard per-side ceiling.
+    const fn encoded_limits(self) -> OutputLimits {
+        if self.max_pixels == usize::MAX {
+            return OutputLimits::unlimited();
+        }
+        // RGBA PNG needs four bytes per pixel, one filter byte per row,
+        // and framing. Leave headroom for DEFLATE blocks, chunks and JPEG.
+        OutputLimits::with_max_bytes(self.max_pixels.saturating_mul(8).saturating_add(64 * 1024))
+    }
+
+    /// Permit any encoded length and any area within the hard per-side ceiling.
     pub const fn unlimited() -> Self {
         Self {
             max_pixels: usize::MAX,
@@ -284,10 +293,7 @@ impl Default for RasterRequestLimits {
 
 impl From<RasterLimits> for RasterRequestLimits {
     fn from(pixels: RasterLimits) -> Self {
-        Self {
-            pixels,
-            output: OutputLimits::with_max_bytes(crate::writer::limits::DEFAULT_MAX_OUTPUT_BYTES),
-        }
+        Self::with_max_pixels(pixels.max_pixels)
     }
 }
 
@@ -295,20 +301,16 @@ impl RasterRequestLimits {
     /// Start a request with the default pixel ceiling.
     #[must_use]
     pub const fn new() -> Self {
-        Self {
-            pixels: RasterLimits {
-                max_pixels: DEFAULT_MAX_PIXELS,
-            },
-            output: OutputLimits::with_max_bytes(crate::writer::limits::DEFAULT_MAX_OUTPUT_BYTES),
-        }
+        Self::with_max_pixels(DEFAULT_MAX_PIXELS)
     }
 
     /// Start a request with a caller-selected pixel ceiling.
     #[must_use]
     pub const fn with_max_pixels(max_pixels: usize) -> Self {
+        let pixels = RasterLimits::with_max_pixels(max_pixels);
         Self {
-            pixels: RasterLimits { max_pixels },
-            output: OutputLimits::with_max_bytes(crate::writer::limits::DEFAULT_MAX_OUTPUT_BYTES),
+            pixels,
+            output: pixels.encoded_limits(),
         }
     }
 
@@ -401,7 +403,7 @@ pub fn render_to_image_with_limits(
     options: &RasterOptions,
     limits: &RasterLimits,
 ) -> Result<Vec<u8>> {
-    render_to_image_with_output_limits(expr, options, limits, &OutputLimits::default())
+    render_to_image_with_output_limits(expr, options, limits, &limits.encoded_limits())
 }
 
 /// Render a math expression with pixel, output-byte, and cancellation limits.
@@ -449,7 +451,7 @@ pub fn render_to_image_compact_with_limits(
     options: &RasterOptions,
     limits: &RasterLimits,
 ) -> Result<Vec<u8>> {
-    render_to_image_compact_with_output_limits(expr, options, limits, &OutputLimits::default())
+    render_to_image_compact_with_output_limits(expr, options, limits, &limits.encoded_limits())
 }
 
 /// Render a compact expression with pixel, output-byte, and cancellation limits.
@@ -514,7 +516,7 @@ pub fn render_to_image_with_diagnostics_and_limits(
         expr,
         options,
         limits,
-        &OutputLimits::default(),
+        &limits.encoded_limits(),
     )
 }
 
@@ -580,7 +582,7 @@ pub fn render_to_image_compact_with_diagnostics_and_limits(
         expr,
         options,
         limits,
-        &OutputLimits::default(),
+        &limits.encoded_limits(),
     )
 }
 
@@ -845,7 +847,7 @@ fn rasterize_layout(
     options: &RasterOptions,
     limits: &RasterLimits,
 ) -> Result<Vec<u8>> {
-    rasterize_layout_with_output(root, options, limits, &OutputLimits::default())
+    rasterize_layout_with_output(root, options, limits, &limits.encoded_limits())
 }
 
 fn rasterize_layout_with_output(
@@ -1022,11 +1024,9 @@ fn check_pixmap_limits(
             message: "image pixel count overflowed the platform size limit".into(),
         })?;
     if pixels > limits.max_pixels {
-        return Err(crate::error::Error::Render {
-            message: format!(
-                "image pixel count {pixels} exceeds configured maximum of {}",
-                limits.max_pixels
-            ),
+        return Err(crate::Error::PixelLimit {
+            pixels,
+            limit: limits.max_pixels,
         });
     }
     Ok(())
