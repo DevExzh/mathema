@@ -99,11 +99,47 @@ def capture(output, rev, render_only, generated):
             (output / "dependencies.txt").write_text(graph.replace(str(checkout), "."))
 
 
+def corpus_capture(output, rev, generated, corpora):
+    output.mkdir(parents=True)
+    with tempfile.TemporaryDirectory(prefix="font-corpus-", dir=output.parent) as tmp:
+        checkout = Path(tmp) / "source"
+        checkout_revision(checkout, rev, generated)
+        render = checkout / "src/render"
+        internal = render / "font_baseline_trace"
+        internal.mkdir()
+        adapters = checkout / "scripts/font-baseline/traces"
+        version = int((adapters / "VERSION").read_text())
+        shutil.copyfile(adapters / f"v{version}.rs", internal / "mod.rs")
+        for name in ["cases.rs", "formulas.tsv", "corpus.rs"]:
+            shutil.copyfile(HERE / name, internal / name)
+        shutil.copyfile(HERE / "vectors.rs", render / "raster/font_baseline_vectors.rs")
+        for path, decl in [(internal / "mod.rs", "mod corpus;"),
+                           (render / "mod.rs", "mod font_baseline_trace;"),
+                           (render / "raster.rs", "mod font_baseline_vectors;")]:
+            with path.open("a") as target:
+                target.write(f"\n#[cfg(test)]\n{decl}\n")
+        manifest = checkout / "Cargo.toml"
+        manifest.write_text(manifest.read_text().replace('[dev-dependencies]', '[dev-dependencies]\nsha2 = "0.10"'))
+        subprocess.run(["cargo", "metadata", "--offline", "--format-version=1"], cwd=checkout,
+                       stdout=subprocess.DEVNULL, check=True)
+        args = ["cargo", "test", "--locked", "--lib", "--features", "raster",
+                "--config", "profile.test.opt-level=2"]
+        env = {**os.environ, "MATHEMA_VECTOR_SNAPSHOT": str(output / "vectors.tsv")}
+        subprocess.run([*args, "vector_comparison"], cwd=checkout, env=env, check=True)
+        for corpus in corpora:
+            snapshot = output / (corpus.name + ".tsv")
+            subprocess.run([*args, "corpus_comparison"], cwd=checkout, check=True,
+                           env={**env, "MATHEMA_FONT_CORPUS": str(corpus.resolve()),
+                                "MATHEMA_FONT_SNAPSHOT": str(snapshot)})
+            print(f"{corpus.name}: {len(snapshot.read_bytes().splitlines())} input records", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--rev", default=BASE)
     parser.add_argument("--render-only", action="store_true", help="exercise a later renderer without its old font APIs")
+    parser.add_argument("--corpus", type=Path, action="append", help="snapshot all inputs in this read-only corpus (repeatable)")
     parser.add_argument("--generated", action="store_true", help="use the generated-table comparison renderer")
     parser.add_argument("--checkout-only", action="store_true", help="prepare a standalone checkout for Cargo gates and measurements")
     parser.add_argument("--print-manifest", action="store_true", help="hash an existing capture for review")
@@ -114,6 +150,9 @@ def main():
         return
     rev = subprocess.check_output(["git", "-C", ROOT, "rev-parse", "--verify",
                                    f"{args.rev}^{{commit}}"], text=True).strip()
+    if args.corpus:
+        corpus_capture(directory, rev, args.generated, args.corpus)
+        return
     if args.checkout_only:
         checkout_revision(directory, rev, args.generated)
         return
