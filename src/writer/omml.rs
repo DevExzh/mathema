@@ -711,18 +711,18 @@ impl<'a> Emitter<'a> {
     /// Start an equation. The size of ordinary text
     /// is written too, if it is known and the host has one.
     fn start(&mut self, expr: &CompactExpr) {
-        if expr.meta.is_none() && !expr.arena.has_attrs() {
+        if expr.meta.is_none() && !expr.arena.has_sizes() {
             self.sized = false;
             self.run_size = None;
             return;
         }
         self.base_pt = crate::ast::attrs::base_size_pt(expr.meta.as_deref());
-        self.sized = expr.arena.has_attrs()
+        self.sized = expr.arena.has_sizes()
             && matches!(
                 self.host,
                 OmmlRunProperties::WordprocessingMl | OmmlRunProperties::DrawingMl
             );
-        if expr.arena.has_attrs() && !self.sized {
+        if expr.arena.has_sizes() && !self.sized {
             self.drop_size();
         }
         self.entered = false;

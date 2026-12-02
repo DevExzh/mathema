@@ -261,7 +261,7 @@ impl UnicodeMathWriter {
             return Err(error);
         }
         let mut diagnostics = visitor.diagnostics;
-        if expr.arena.has_attrs() && config.typesetting == TypesettingPolicy::Preserve {
+        if expr.arena.has_sizes() && config.typesetting == TypesettingPolicy::Preserve {
             diagnostics.push(Diagnostic {
                 kind: DiagnosticKind::Info,
                 message: "UnicodeMath has no font sizes; they were dropped".into(),

@@ -97,7 +97,7 @@ impl LatexWriter {
     ) -> Result<(String, Vec<Diagnostic>)> {
         let mut report = LossReport::collecting();
         colors::report_dropped(expr, &mut report)?;
-        if expr.arena.has_attrs() {
+        if expr.arena.has_sizes() {
             let _ = lower(expr, &mut report, config.typesetting)?;
         }
         normalize(expr)?;
@@ -270,7 +270,7 @@ fn write_lowered_with_limits(
     normalize: Option<Normalize>,
     limits: &OutputLimits,
 ) -> Result<(String, LossReport)> {
-    if expr.arena.has_attrs() {
+    if expr.arena.has_sizes() {
         let mut lowered = lower(expr, &mut report, config.typesetting)?;
         if let Some(normalize) = normalize {
             normalize(&mut lowered)?;

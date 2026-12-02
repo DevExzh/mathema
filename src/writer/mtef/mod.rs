@@ -556,7 +556,7 @@ impl MtefWriter {
         limits: &OutputLimits,
         error: crate::error::Error,
     ) -> Result<(Vec<u8>, Vec<Diagnostic>)> {
-        if !matches!(error, crate::error::Error::LimitExceeded { .. }) || !expr.arena.has_attrs() {
+        if !matches!(error, crate::error::Error::LimitExceeded { .. }) || !expr.arena.has_sizes() {
             return Err(error);
         }
         let mut plain = expr.clone();

@@ -683,7 +683,7 @@ fn normalize_for(expr: &mut CompactExpr, from: Format, to: Format) -> Result<()>
     } else {
         normalize_compact_expr_trusted
     };
-    if from == Format::Mtef && to == Format::LaTeX && expr.arena.has_attrs() {
+    if from == Format::Mtef && to == Format::LaTeX && expr.arena.has_sizes() {
         // As it is normalized when it is read for a `ConvertResult`: sizes are
         // declared for the nodes of a list, not of groups in it.
         // (The colors of MTEF can all be written.)
@@ -700,7 +700,7 @@ pub(crate) fn drop_unwritten(expr: &mut CompactExpr, target: Format) -> Result<(
     match target {
         Format::LaTeX => {
             crate::writer::latex::colors::to_groups(expr);
-            if expr.arena.has_attrs() {
+            if expr.arena.has_sizes() {
                 *expr = crate::writer::latex::lower_sizes(expr)?;
             }
         },
@@ -720,7 +720,7 @@ pub(crate) fn drop_unwritten(expr: &mut CompactExpr, target: Format) -> Result<(
 fn has_loss_dropped_by_target_normalization(expr: &CompactExpr, target: Format) -> bool {
     match target {
         Format::LaTeX => {
-            expr.arena.has_attrs()
+            expr.arena.has_sizes()
                 || expr.arena.nodes().iter().any(|node| {
                     matches!(
                         node,
@@ -730,14 +730,14 @@ fn has_loss_dropped_by_target_normalization(expr: &CompactExpr, target: Format) 
                 })
         },
         Format::Omml => {
-            expr.arena.has_attrs()
+            expr.arena.has_sizes()
                 || expr
                     .arena
                     .nodes()
                     .iter()
                     .any(|node| matches!(node, crate::ast::compact::CompactNode::Color { .. }))
         },
-        Format::UnicodeMath => expr.arena.has_attrs(),
+        Format::UnicodeMath => expr.arena.has_sizes(),
         _ => false,
     }
 }
@@ -878,7 +878,7 @@ impl ConvertResult {
 
     /// The expression without its font sizes, for a format that writes none.
     fn without_sizes(&self) -> Result<Option<CompactExpr>> {
-        if !self.compact.expr.arena.has_attrs() {
+        if !self.compact.expr.arena.has_sizes() {
             return Ok(None);
         }
         let mut plain = self.compact.expr.clone();
@@ -897,7 +897,7 @@ impl ConvertResult {
         }
 
         let expr = &self.compact.expr;
-        if !expr.arena.has_attrs() && !crate::writer::omml::has_colors(expr) {
+        if !expr.arena.has_sizes() && !crate::writer::omml::has_colors(expr) {
             let cached = self.pure_omml.get_or_init(|| None);
             return Ok(cached.as_deref());
         }

@@ -17,29 +17,8 @@ use crate::unicode::fonts::{is_lone_greek_capital, italic_greek_capitals};
 use crate::unicode::operators::is_ordinary_symbol;
 use crate::writer::mathml::{KERN_ATTRIBUTE, LOGICAL_SIZES, SIZE_ATTRIBUTE, size_attributes};
 
-/// Nodes the parser marks while it reads. Node ids are dense numbers the
-/// parser hands out, so one multiplication spreads them well enough, and
-/// costs less than SipHash.
-type NodeHashSet = HashSet<NodeId, std::hash::BuildHasherDefault<NodeIdHasher>>;
-
-#[derive(Default)]
-struct NodeIdHasher(u64);
-
-impl std::hash::Hasher for NodeIdHasher {
-    fn finish(&self) -> u64 {
-        self.0
-    }
-
-    fn write(&mut self, bytes: &[u8]) {
-        for &byte in bytes {
-            self.0 = (self.0.rotate_left(8) ^ u64::from(byte)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-        }
-    }
-
-    fn write_u32(&mut self, value: u32) {
-        self.0 = (self.0 ^ u64::from(value)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    }
-}
+/// Nodes the parser marks while it reads.
+type NodeHashSet = HashSet<NodeId, crate::ast::compact::NodeIdBuildHasher>;
 
 mod content;
 
@@ -803,14 +782,16 @@ impl<'a> MathmlCompactParser<'a> {
     /// has its natural size, which is reported.
     #[cold]
     fn stretch(&mut self, id: NodeId) {
-        let glyph = match *self.arena.node(id) {
-            CompactNode::Symbol(_, sid) => self.arena.str_val(sid).to_owned(),
-            _ => return,
+        let CompactNode::Symbol(_, sid) = *self.arena.node(id) else {
+            return;
         };
+        let glyph = self.arena.str_val(sid);
+        let mut message = String::with_capacity(96);
+        message.push_str("mo stretchy=\"true\" on \"");
+        message.push_str(glyph);
+        message.push_str("\" is kept only in MathML; elsewhere it keeps its natural size");
         self.arena.add_attrs(id, &NodeAttrs::stretched());
-        self.style_warning(format!(
-            "mo stretchy=\"true\" on \"{glyph}\" is kept only in MathML; elsewhere it keeps its natural size"
-        ));
+        self.style_warning(message);
     }
 
     /// Brackets made stretchy that were not in a list, as the base of a
@@ -1185,7 +1166,8 @@ impl<'a> MathmlCompactParser<'a> {
 
     fn mspace(&mut self, start: &quick_xml::events::BytesStart<'_>) -> NodeId {
         let mut attrs = MspaceAttributes::default();
-        for attr in start.attributes().flatten() {
+        // The loop keeps the first of a repeated name itself.
+        for attr in start.attributes().with_checks(false).flatten() {
             let slot = match attr.key.as_ref() {
                 "width" => &mut attrs.width,
                 "style" => &mut attrs.style,
@@ -4805,8 +4787,11 @@ fn get_attr(start: &quick_xml::events::BytesStart<'_>, key: &str) -> Option<Stri
     if start.attributes_raw().is_empty() {
         return None;
     }
+    // The first of a repeated name is found before the repeat, so quick-xml's
+    // check for repeats, which keeps a list of the names it met, adds nothing.
     start
         .attributes()
+        .with_checks(false)
         .flatten()
         .find(|a| a.key.as_ref() == key)
         .map(|a| unescape_attr(&a.value).into_owned())
@@ -4829,7 +4814,8 @@ struct TableCellAttributes {
 /// the same first-wins behavior while avoiding eight independent scans.
 fn table_cell_attributes(start: &quick_xml::events::BytesStart<'_>) -> TableCellAttributes {
     let mut result = TableCellAttributes::default();
-    for attr in start.attributes().flatten() {
+    // Each field keeps the first of a repeated name itself.
+    for attr in start.attributes().with_checks(false).flatten() {
         let key = attr.key.as_ref();
         match key {
             "columnspan" if result.columnspan.is_none() => {
@@ -5170,7 +5156,8 @@ struct MstyleAttributes<'a> {
 impl<'a> MstyleAttributes<'a> {
     fn read(start: &'a quick_xml::events::BytesStart<'_>) -> Self {
         let mut attrs = Self::default();
-        for attr in start.attributes().flatten() {
+        // The loop keeps the first of a repeated name itself.
+        for attr in start.attributes().with_checks(false).flatten() {
             let slot = match attr.key.as_ref() {
                 "displaystyle" => &mut attrs.display,
                 "scriptlevel" => &mut attrs.level,

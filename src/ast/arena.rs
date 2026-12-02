@@ -108,7 +108,7 @@ impl ProvenanceStore {
 /// The attributes of the nodes that have some. Boxed in the arena, which is
 /// moved more often than it has any.
 #[derive(Debug, Clone, Default)]
-struct AttrStore(HashMap<NodeId, NodeAttrs>);
+struct AttrStore(HashMap<NodeId, NodeAttrs, super::compact::NodeIdBuildHasher>);
 
 /// Arena-based storage for compact AST nodes.
 ///
@@ -601,6 +601,18 @@ impl AstArena {
     #[must_use]
     pub fn has_attrs(&self) -> bool {
         self.attrs.is_some()
+    }
+
+    /// Whether any node has a font size: attributes other than an author's
+    /// stretch, which only MathML writes.
+    #[must_use]
+    pub(crate) fn has_sizes(&self) -> bool {
+        self.attrs.as_ref().is_some_and(|store| {
+            store
+                .0
+                .values()
+                .any(|attrs| attrs.size.is_some() || attrs.glyph_size.is_some())
+        })
     }
 
     /// The typesetting attributes of a node, if it has any of its own.

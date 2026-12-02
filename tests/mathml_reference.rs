@@ -1490,3 +1490,44 @@ fn an_undefined_command_group_is_spaced_by_what_it_writes() {
     assert!(once.contains(r"+ \}"), "{once}");
     assert_eq!(convert(&once, LaTeX, LaTeX).unwrap(), once);
 }
+
+#[test]
+fn the_first_of_a_repeated_attribute_counts() {
+    // XML forbids a repeat; read leniently, the first one is the element's.
+    let lenient = |math: &str| {
+        let config = mathema::Config::default().with_strictness(mathema::Strictness::Lenient);
+        let result = mathema::from_mathml_with(&format!("<math>{math}</math>"), &config);
+        result.and_then(|parsed| parsed.to_latex()).unwrap()
+    };
+    for (repeated, single) in [
+        // get_attr
+        (
+            r#"<mpadded width="+1em" width="0"><mi>x</mi></mpadded>"#,
+            r#"<mpadded width="+1em"><mi>x</mi></mpadded>"#,
+        ),
+        // mspace
+        (
+            r#"<mspace width="1em" width="2em"/>"#,
+            r#"<mspace width="1em"/>"#,
+        ),
+        // mstyle
+        (
+            r#"<mstyle mathcolor="red" mathcolor="blue"><mi>x</mi></mstyle>"#,
+            r#"<mstyle mathcolor="red"><mi>x</mi></mstyle>"#,
+        ),
+        // mtd
+        (
+            r#"<mtable><mtr><mtd columnalign="left" columnalign="right"><mi>x</mi></mtd></mtr></mtable>"#,
+            r#"<mtable><mtr><mtd columnalign="left"><mi>x</mi></mtd></mtr></mtable>"#,
+        ),
+    ] {
+        assert_eq!(lenient(repeated), lenient(single), "{repeated}");
+        // The second alone reads otherwise: the test tells them apart.
+        let second = single
+            .replace("+1em", "0")
+            .replace("1em", "2em")
+            .replace("red", "blue")
+            .replace("left", "right");
+        assert_ne!(lenient(single), lenient(&second), "{single}");
+    }
+}

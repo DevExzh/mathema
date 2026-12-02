@@ -13,6 +13,30 @@ use super::{
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct NodeId(u32);
 
+/// Hashes node ids for the maps and sets keyed by them. Ids are dense numbers
+/// the arena hands out, never chosen by the input, so one multiplication
+/// spreads them well enough, and costs less than SipHash.
+pub(crate) type NodeIdBuildHasher = std::hash::BuildHasherDefault<NodeIdHasher>;
+
+#[derive(Default)]
+pub(crate) struct NodeIdHasher(u64);
+
+impl std::hash::Hasher for NodeIdHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 = (self.0.rotate_left(8) ^ u64::from(byte)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        }
+    }
+
+    fn write_u32(&mut self, value: u32) {
+        self.0 = (self.0 ^ u64::from(value)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
+}
+
 impl NodeId {
     /// Sentinel value representing "no node" (replaces `Option<Box<MathNode>>`).
     pub const NONE: Self = Self(u32::MAX);
@@ -540,7 +564,8 @@ impl CompactExpr {
     /// a reader or normalization dropped has no sizes to write or report.
     #[inline]
     pub(crate) fn drop_unreachable_attrs(&mut self) {
-        if self.arena.has_attrs() {
+        // An author's stretch out of reach is never written: only sizes are.
+        if self.arena.has_sizes() {
             self.drop_attrs_out_of_reach();
         }
     }

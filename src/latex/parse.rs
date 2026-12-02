@@ -2978,13 +2978,24 @@ impl LatexCompactParser {
             ));
             return;
         }
+        if self.spliced_row.is_some() && self.splice_row(ids, id) {
+            return;
+        }
+        ids.push(id);
+    }
+
+    /// Join the items of the row standing for a macro's expansion to `ids`,
+    /// if `id` is that row.
+    #[cold]
+    #[inline(never)]
+    fn splice_row(&mut self, ids: &mut SmallVec<[NodeId; 8]>, id: NodeId) -> bool {
         if self.spliced_row.take() == Some(id)
             && let CompactNode::Row(span) = *self.arena.node(id)
         {
             ids.extend_from_slice(self.arena.children(span));
-            return;
+            return true;
         }
-        ids.push(id);
+        false
     }
 
     #[inline]

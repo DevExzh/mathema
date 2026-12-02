@@ -396,7 +396,7 @@ impl<'a> Encoder<'a> {
             out: OutputSink::new(output_limit),
             size: None,
             own_size: None,
-            sized: arena.has_attrs(),
+            sized: arena.has_sizes(),
             absolute: false,
             in_index: false,
             says_full: false,
