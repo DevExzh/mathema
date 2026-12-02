@@ -5,8 +5,11 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use mathema::reader::mtef::MtefReader;
-use mathema::{Config, Error, Strictness, from_mtef_bytes, from_mtef_bytes_with};
+use mathema::reader::mtef::{MtefReader, OleEquationKind};
+use mathema::{
+    Config, DiagnosticKind, Error, RequestControl, Strictness, from_mtef_bytes,
+    from_mtef_bytes_with,
+};
 
 fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(
@@ -52,12 +55,19 @@ fn real_containers_read_like_their_streams() {
         let found = MtefReader::ole_equations(&bytes).unwrap();
         assert_eq!(found.len(), 1, "{name}");
         assert_eq!(found[0].path, stream, "{name}");
-        // The container reads as the stream it holds; only an OLE 1 buffer
-        // has slack that a bare read cannot tell from damage.
-        if stream == "Equation Native" {
-            let alone = from_mtef_bytes(&found[0].data).unwrap();
-            assert_eq!(alone.to_mathml().unwrap(), result.to_mathml().unwrap());
-        }
+        // Read on its own, the equation reads as the container does.
+        let alone = found[0].read(&Config::default()).unwrap();
+        assert_eq!(alone.to_mathml().unwrap(), result.to_mathml().unwrap());
+        assert_eq!(
+            alone.mtef_info().unwrap().ole_stream.as_deref(),
+            Some(stream)
+        );
+        let kind = if stream == "Equation Native" {
+            OleEquationKind::EquationNative
+        } else {
+            OleEquationKind::Ole1
+        };
+        assert_eq!(found[0].kind, kind);
     }
 }
 
@@ -69,7 +79,9 @@ fn an_ole1_buffer_reports_its_slack() {
         result
             .diagnostics()
             .iter()
-            .any(|d| d.message.contains("bytes of buffer slack")),
+            .any(|d| d.kind == DiagnosticKind::Warning
+                && d.message
+                    .contains("ignored 51 bytes of OLE 1 buffer leftovers")),
         "{:?}",
         result.diagnostics()
     );
@@ -438,6 +450,21 @@ fn several_equations_are_listed_and_not_guessed_between() {
     let error = strict_error(&built.bytes);
     assert!(error.contains("holds 2 equations"), "{error}");
     assert!(error.contains("ole_equations"), "{error}");
+    // Lenient mode reads the first and says so.
+    let result = from_mtef_bytes_with(&built.bytes, &lenient()).unwrap();
+    assert_eq!(result.to_latex().unwrap(), FRACTION);
+    assert_eq!(
+        result.mtef_info().unwrap().ole_stream.as_deref(),
+        Some("ObjectPool/_1/Equation Native")
+    );
+    assert!(
+        result
+            .diagnostics()
+            .iter()
+            .any(|d| d.kind == DiagnosticKind::Warning && d.message.contains("only the first")),
+        "{:?}",
+        result.diagnostics()
+    );
     let found = MtefReader::ole_equations(&built.bytes).unwrap();
     let paths: Vec<_> = found.iter().map(|e| e.path.as_str()).collect();
     assert_eq!(
@@ -534,16 +561,34 @@ fn ole1_equation_objects_need_their_class_and_mtef_data() {
 #[test]
 fn an_ole1_length_past_its_stream_is_a_cut_equation() {
     let mtef = fixture("mtef/v3-pile.bin");
-    let mut native = ole10(&mtef);
-    native[..4].copy_from_slice(&(mtef.len() as u32 + 50).to_le_bytes());
-    let built = build(
-        vec![
-            Node::Stream("\u{1}CompObj", comp_obj("Equation", "Equation.3")),
-            Node::Stream("\u{1}Ole10Native", native),
-        ],
-        false,
-    );
-    assert_eq!(latex(&built.bytes), latex(&mtef));
+    let object = |declared: u32, data: &[u8]| {
+        let mut native = declared.to_le_bytes().to_vec();
+        native.extend_from_slice(data);
+        build(
+            vec![
+                Node::Stream("\u{1}CompObj", comp_obj("Equation", "Equation.3")),
+                Node::Stream("\u{1}Ole10Native", native),
+            ],
+            false,
+        )
+    };
+    // Longer than the stream, or the largest length, or none: an error in
+    // Strict mode, a warning in Lenient mode.
+    for declared in [mtef.len() as u32 + 50, u32::MAX] {
+        let built = object(declared, &mtef);
+        let error = strict_error(&built.bytes);
+        assert!(error.contains("but holds"), "{error}");
+        let result = from_mtef_bytes_with(&built.bytes, &lenient()).unwrap();
+        assert_eq!(result.to_latex().unwrap(), latex(&mtef));
+        assert!(
+            result
+                .diagnostics()
+                .iter()
+                .any(|d| d.message.contains("but holds"))
+        );
+    }
+    let built = object(0, &mtef);
+    assert!(strict_error(&built.bytes).contains("declares no equation data"));
     let mut native = ole10(&mtef);
     native.truncate(mtef.len() - 10);
     let built = build(
@@ -672,8 +717,14 @@ fn a_difat_chain_that_loops_is_refused() {
         built.set_u32(sector + 4 * i, FREE);
     }
     built.set_u32(sector + sector_len - 4, last);
-    let error = message(MtefReader::ole_equations(&built.bytes).unwrap_err());
+    let unlimited = Config::default().with_max_input_bytes(None);
+    let error = message(MtefReader::ole_equations_with(&built.bytes, &unlimited).unwrap_err());
     assert!(error.contains("DIFAT chain loops"), "{error}");
+    // The default limit refuses the input before reading it.
+    assert!(matches!(
+        MtefReader::ole_equations(&built.bytes),
+        Err(Error::InputTooLarge { .. })
+    ));
 }
 
 #[test]
@@ -864,8 +915,8 @@ fn storages_are_searched_32_levels_deep() {
             false,
         )
     };
-    assert_eq!(latex(&at(31).bytes), FRACTION);
-    assert!(strict_error(&at(32).bytes).contains("holds no equation"));
+    assert_eq!(latex(&at(32).bytes), FRACTION);
+    assert!(strict_error(&at(33).bytes).contains("holds no equation"));
 }
 
 #[test]
@@ -949,7 +1000,7 @@ fn the_class_can_be_named_by_the_program_id_alone() {
 
 #[test]
 fn reading_a_container_charges_the_work_budget() {
-    use mathema::{RequestControl, from_mtef_bytes_with_control};
+    use mathema::from_mtef_bytes_with_control;
     fn least_budget(bytes: &[u8]) -> usize {
         let fits = |budget| {
             from_mtef_bytes_with_control(
@@ -990,4 +1041,157 @@ fn left_siblings_are_searched() {
     built.set_u32(a + 72, FREE);
     built.set_u32(a + 68, 2);
     assert_eq!(latex(&built.bytes), FRACTION);
+}
+
+// ── OLE 1 buffers ──────────────────────────────────────────────────────
+
+fn ole1_object(buffer: &[u8]) -> Built {
+    build(
+        vec![
+            Node::Stream("\u{1}CompObj", comp_obj("Equation", "Equation")),
+            Node::Stream("\u{1}Ole10Native", ole10(buffer)),
+        ],
+        false,
+    )
+}
+
+/// A buffer of a multiple of 4 bytes holding `mtef` and then `tail`.
+fn buffer(mtef: &[u8], tail: &[u8]) -> Vec<u8> {
+    let mut out = mtef.to_vec();
+    out.extend_from_slice(tail);
+    out.resize(out.len().div_ceil(4) * 4, 0);
+    out
+}
+
+#[test]
+fn ole1_leftovers_are_accepted_only_when_they_cannot_be_content() {
+    let mtef = fixture("mtef/v3-pile.bin");
+    let golden = latex(&mtef);
+    // Leftovers as real buffers hold them: a string and zeros.
+    let built = ole1_object(&buffer(&mtef, b"Equation Editor\0\xff\0\0\0\0\0\0\0"));
+    assert_eq!(latex(&built.bytes), golden);
+    // A second, complete equation after the first (`2` in MTEF 3).
+    let two = [
+        3, 1, 1, 3, 0, 0x0A, 0x01, 0x02, 0x88, 0x32, 0x00, 0x00, 0x00,
+    ];
+    let built = ole1_object(&buffer(&mtef, &two));
+    let error = strict_error(&built.bytes);
+    assert!(error.contains("decode as equation content"), "{error}");
+    // More than a buffer leaves.
+    let built = ole1_object(&buffer(&mtef, &[0x55; 100]));
+    assert!(strict_error(&built.bytes).contains("more than an OLE 1 buffer leaves"));
+    // Nothing drawn before the leftovers.
+    let built = ole1_object(&buffer(&[3, 1, 1, 3, 0, 0], b"Equation Editor\0"));
+    assert!(strict_error(&built.bytes).contains("draws nothing"));
+}
+
+#[test]
+fn the_class_must_be_an_equation_class() {
+    let mtef = fixture("mtef/v3-pile.bin");
+    for (user_type, prog_id) in [
+        ("Microsoft Equation 2.0", ""),
+        ("Microsoft Equation Editor 2.0", ""),
+        ("MathType 4.0 Equation", ""),
+        ("Claris Equation", "Equation.CWEE1"),
+        ("Equation.3", ""),
+    ] {
+        let built = build(
+            vec![
+                Node::Stream("\u{1}CompObj", comp_obj(user_type, prog_id)),
+                Node::Stream("\u{1}Ole10Native", ole10(&mtef)),
+            ],
+            false,
+        );
+        assert_eq!(latex(&built.bytes), latex(&mtef), "{user_type}");
+    }
+    for (user_type, prog_id) in [
+        ("Equation Plotter", "Plotter.Equation"),
+        ("Chart with Equations", "Equations.Chart"),
+        ("Not MathType", "NotEquation.3"),
+    ] {
+        let built = build(
+            vec![
+                Node::Stream("\u{1}CompObj", comp_obj(user_type, prog_id)),
+                Node::Stream("\u{1}Ole10Native", ole10(&mtef)),
+            ],
+            false,
+        );
+        assert!(
+            strict_error(&built.bytes).contains("holds no equation"),
+            "{user_type}"
+        );
+    }
+}
+
+#[test]
+fn listing_honours_the_request_control() {
+    let built = simple();
+    let control = RequestControl::new();
+    control.cancel();
+    assert!(matches!(
+        MtefReader::ole_equations_with_control(&built.bytes, &Config::default(), &control),
+        Err(Error::RequestCancelled)
+    ));
+    let control = RequestControl::new();
+    assert_eq!(
+        MtefReader::ole_equations_with_control(&built.bytes, &Config::default(), &control)
+            .unwrap()
+            .len(),
+        1
+    );
+    let small = Config::default().with_max_input_bytes(Some(100));
+    assert!(matches!(
+        MtefReader::ole_equations_with(&built.bytes, &small),
+        Err(Error::InputTooLarge { .. })
+    ));
+}
+
+#[test]
+fn every_listed_equation_reads_as_the_container_would() {
+    let bytes = fixture("mtef-ole/govdocs-ppt-ole1-equation.bin");
+    let equation = &MtefReader::ole_equations(&bytes).unwrap()[0];
+    let parsed = MtefReader::parse_ole_equation(equation, &Config::default()).unwrap();
+    assert!(!parsed.expr.nodes.is_empty());
+    assert_eq!(
+        equation
+            .read(&Config::default())
+            .unwrap()
+            .to_latex()
+            .unwrap(),
+        latex(&bytes)
+    );
+}
+
+/// Where the leftovers a read accepted start, if it accepted any.
+fn leftovers_at(result: &mathema::ConvertResult) -> Option<usize> {
+    result.diagnostics().iter().find_map(|d| {
+        d.message.contains("OLE 1 buffer leftovers").then(|| {
+            let at = d.message.rsplit("at byte ").next().unwrap();
+            at.trim_end_matches(')').parse().unwrap()
+        })
+    })
+}
+
+#[test]
+fn a_damaged_ole1_equation_never_loses_content_silently() {
+    // Zero each byte of a real OLE 1 equation in turn: an END too early
+    // leaves the rest of the equation after it, which Strict mode must not
+    // take for leftovers.
+    let bytes = fixture("mtef-ole/govdocs-ppt-ole1-equation.bin");
+    let data = MtefReader::ole_equations(&bytes).unwrap()[0].data.clone();
+    let original = leftovers_at(&from_mtef_bytes(&ole1_object(&data).bytes).unwrap()).unwrap();
+    for at in 5..original {
+        let mut damaged = data.clone();
+        damaged[at] = 0;
+        if let Ok(result) = from_mtef_bytes(&ole1_object(&damaged).bytes)
+            && let Some(cut) = leftovers_at(&result)
+        {
+            // A record that draws anything is longer than 2 bytes; a damaged
+            // tag can merge the closing ENDs.
+            assert!(
+                cut + 2 >= original,
+                "byte {at}: leftovers from {cut}, not {original}"
+            );
+        }
+    }
 }

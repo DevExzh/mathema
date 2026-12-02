@@ -67,9 +67,46 @@ pub struct OleEquation {
     /// 28-byte header), or the MTEF data an OLE 1 native stream holds after
     /// its 4-byte length.
     pub data: Vec<u8>,
-    /// Whether `data` is the buffer of an OLE 1 object, which can hold
-    /// leftovers after the equation.
-    pub(super) ole1: bool,
+    /// Which kind of stream holds the equation.
+    pub kind: OleEquationKind,
+    /// For an OLE 1 object, the data length its 4-byte prefix declares.
+    pub(super) declared: Option<u32>,
+}
+
+/// The stream an [`OleEquation`] comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum OleEquationKind {
+    /// An `Equation Native` stream: an optional 28-byte `EQNOLEFILEHDR`,
+    /// then MTEF data.
+    EquationNative,
+    /// The `\u{1}Ole10Native` stream of an OLE 1 equation object: bare MTEF
+    /// in a buffer that can hold leftovers after the equation, which only
+    /// [`OleEquation::read`](crate::reader::mtef::OleEquation::read) knows
+    /// to expect.
+    Ole1,
+}
+
+impl OleEquation {
+    /// A problem with an OLE 1 object's declared length: none (an empty
+    /// equation), or more than the stream holds.
+    pub(super) fn length_problem(&self) -> Option<String> {
+        let declared = self.declared?;
+        if declared == 0 {
+            Some(format!(
+                "the {} stream declares no equation data",
+                self.path.escape_debug()
+            ))
+        } else if declared as usize > self.data.len() {
+            Some(format!(
+                "the {} stream declares {declared} bytes of equation data but holds {}",
+                self.path.escape_debug(),
+                self.data.len()
+            ))
+        } else {
+            None
+        }
+    }
 }
 
 /// Every equation in an OLE compound file, in directory order.
@@ -91,28 +128,41 @@ pub(super) fn equations(bytes: &[u8]) -> Result<Vec<OleEquation>> {
 
 /// The one equation an OLE compound file holds: the root storage's own
 /// equation when it has one (an equation object), else the only equation in
-/// the file. Several equations, or none, are an error naming the container.
-pub(super) fn single_equation(bytes: &[u8]) -> Result<OleEquation> {
+/// the file. No equation is an error naming the container; so are several,
+/// unless `first_of_several`, when the first is taken and the second value
+/// says so.
+pub(super) fn single_equation(
+    bytes: &[u8],
+    first_of_several: bool,
+) -> Result<(OleEquation, Option<String>)> {
     let mut file = Container::open(bytes)?;
     let found = file.find()?;
+    let mut note = None;
     let chosen = match found.iter().find(|c| c.storage == 0) {
         Some(root) => root,
         None => match found.as_slice() {
             [only] => only,
             [] => return Err(file.no_equation()),
             [first, second, ..] => {
-                return Err(error(format!(
-                    "the OLE compound file holds {} equations ({}, {}{}); read them one at a time with MtefReader::ole_equations",
+                let message = format!(
+                    "the OLE compound file holds {} equations ({}, {}{})",
                     found.len(),
                     file.path(first.entry).escape_debug(),
                     file.path(second.entry).escape_debug(),
                     if found.len() > 2 { ", ..." } else { "" },
-                )));
+                );
+                if !first_of_several {
+                    return Err(error(format!(
+                        "{message}; read them one at a time with MtefReader::ole_equations"
+                    )));
+                }
+                note = Some(format!("{message}; only the first was read"));
+                first
             },
         },
     };
     let mut budget = bytes.len();
-    file.read_candidate(chosen, &mut budget)
+    Ok((file.read_candidate(chosen, &mut budget)?, note))
 }
 
 fn error(message: impl Into<String>) -> Error {
@@ -446,7 +496,7 @@ impl<'a> Container<'a> {
             stack.push((entry.left, storage, depth));
             stack.push((entry.right, storage, depth));
             match entry.kind {
-                TYPE_STORAGE if depth < MAX_STORAGE_DEPTH => {
+                TYPE_STORAGE if depth <= MAX_STORAGE_DEPTH => {
                     stack.push((entry.child, index, depth + 1));
                 },
                 TYPE_STREAM => {
@@ -510,19 +560,26 @@ impl Container<'_> {
     fn read_candidate(&mut self, candidate: &Candidate, budget: &mut usize) -> Result<OleEquation> {
         let path = self.path(candidate.entry);
         let mut data = self.read_stream(candidate.entry, usize::MAX, budget, &path)?;
-        let ole1 = candidate.kind == Kind::Ole10;
-        if ole1 {
-            // The length of the data that follows. A length past the end of
-            // the stream is left to the MTEF decoder, which reports where
-            // the equation is cut off.
-            let declared = data
-                .get(..4)
-                .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
-                .unwrap_or(0);
-            data.truncate(4usize.saturating_add(declared));
-            data.drain(..data.len().min(4));
-        }
-        Ok(OleEquation { path, data, ole1 })
+        let mut declared = None;
+        let kind = match candidate.kind {
+            Kind::Native => OleEquationKind::EquationNative,
+            Kind::Ole10 => {
+                // The length of the data that follows; a mismatch is
+                // reported when the equation is read. (A candidate has at
+                // least 5 bytes.)
+                let length = u32_at(&data, 0);
+                data.truncate(4usize.saturating_add(length as usize));
+                data.drain(..data.len().min(4));
+                declared = Some(length);
+                OleEquationKind::Ole1
+            },
+        };
+        Ok(OleEquation {
+            path,
+            data,
+            kind,
+            declared,
+        })
     }
 
     /// Whether a `\u{1}CompObj` stream names an equation object in its user
@@ -538,16 +595,15 @@ impl Container<'_> {
             let start = at.checked_add(4)?;
             Some((data.get(start..start.checked_add(len)?)?, start + len))
         };
-        let names_equation = |s: &[u8]| {
-            let s = s.to_ascii_uppercase();
-            [b"EQUATION".as_slice(), b"MATHTYPE"]
-                .iter()
-                .any(|word| s.windows(word.len()).any(|w| w == *word))
+        // Up to the NUL the length counts.
+        let text = |s: &[u8]| -> Vec<u8> {
+            let end = s.iter().position(|&b| b == 0).unwrap_or(s.len());
+            s[..end].to_ascii_uppercase()
         };
         let Some((user_type, at)) = string(28) else {
             return false;
         };
-        if names_equation(user_type) {
+        if is_equation_user_type(&text(user_type)) {
             return true;
         }
         // The clipboard format: none, a standard format number, or a name.
@@ -559,7 +615,7 @@ impl Container<'_> {
                 None => return false,
             },
         };
-        string(at).is_some_and(|(prog_id, _)| names_equation(prog_id))
+        string(at).is_some_and(|(prog_id, _)| is_equation_prog_id(&text(prog_id)))
     }
 
     /// Whether an OLE 1 native stream's data starts with an MTEF version
@@ -671,6 +727,23 @@ impl Container<'_> {
         }
         Ok(out)
     }
+}
+
+/// The programmatic identifiers of equation objects (upper case):
+/// `Equation` (OLE 1), `Equation.2`, `Equation.3`, `Equation.DSMT4` and the
+/// other `Equation.` classes of MathType and its relatives.
+fn is_equation_prog_id(prog_id: &[u8]) -> bool {
+    prog_id == b"EQUATION" || prog_id.starts_with(b"EQUATION.")
+}
+
+/// The user types of equation objects (upper case), as their CompObj
+/// streams spell them: `Equation`, `Equation.3`, `Microsoft Equation 3.0`,
+/// `Microsoft Equation Editor 2.0`, `MathType 4.0 Equation`, `MathType
+/// Equation`.
+fn is_equation_user_type(user_type: &[u8]) -> bool {
+    is_equation_prog_id(user_type)
+        || user_type.starts_with(b"MICROSOFT EQUATION")
+        || user_type.starts_with(b"MATHTYPE")
 }
 
 /// Fold an ASCII letter to upper case.

@@ -1630,9 +1630,11 @@ impl<'a> Encoder<'a> {
                 )));
             },
             None => {
-                self.lose(
-                    "MTEF has no style for some mathematical alphanumeric symbols; they were written as plain letters and digits",
-                );
+                self.lose(&format!(
+                    "MTEF has no {} style for U+{:04X}; it was written as the plain {base:?}",
+                    style_name(style),
+                    u32::from(ch),
+                ));
                 None
             },
         };
@@ -3621,8 +3623,6 @@ fn is_bracket_accent(glyph: char, position: AccentPosition) -> bool {
     )
 }
 
-/// Whether a number is of several digits, with a point only between digits:
-/// one the reader joins.
 /// How a math alphabet is named in messages.
 fn style_name(style: TextStyle) -> &'static str {
     match style {
@@ -3643,6 +3643,8 @@ fn style_name(style: TextStyle) -> &'static str {
     }
 }
 
+/// Whether a number is of several digits, with a point only between digits:
+/// one the reader joins.
 fn is_bold_number(text: &str) -> bool {
     text.len() > 1
         && text.bytes().all(|b| b.is_ascii_digit() || b == b'.')

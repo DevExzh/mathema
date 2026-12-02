@@ -10,7 +10,8 @@
 //! - a container that reads in Strict mode names the stream it read, and
 //!   that stream is among the listed equations, unless the listing is
 //!   refused for another stream's damage;
-//! - each listed equation decodes without panicking.
+//! - each listed equation decodes without panicking, and reads in Strict
+//!   mode as the container does when it is the one the container reads.
 use libfuzzer_sys::fuzz_target;
 use mathema::reader::mtef::MtefReader;
 use mathema::{Config, Strictness, from_mtef_bytes_with};
@@ -19,7 +20,11 @@ fuzz_target!(|data: &[u8]| {
     // The signature, so that every input reaches the container reader.
     let mut input = vec![0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
     input.extend_from_slice(data.get(8..).unwrap_or_default());
-    let input = if data.starts_with(&input[..4]) { data } else { &input[..] };
+    let input = if data.starts_with(&input[..4]) {
+        data
+    } else {
+        &input[..]
+    };
 
     let strict = Config::default().with_strictness(Strictness::Strict);
     let lenient = Config::default().with_strictness(Strictness::Lenient);
@@ -29,14 +34,21 @@ fuzz_target!(|data: &[u8]| {
         assert!(total <= input.len(), "{total} bytes out of {}", input.len());
         for equation in equations {
             let _ = from_mtef_bytes_with(&equation.data, &lenient);
+            let _ = equation.read(&lenient);
         }
     }
     if let Ok(result) = from_mtef_bytes_with(input, &strict) {
-        let _ = result.to_latex();
+        let latex = result.to_latex();
         if let Some(info) = result.mtef_info() {
-            let path = info.ole_stream.as_deref().expect("a container names its stream");
+            let path = info
+                .ole_stream
+                .as_deref()
+                .expect("a container names its stream");
             if let Ok(equations) = &listed {
-                assert!(equations.iter().any(|e| e.path == path), "{path} is not listed");
+                let equation = equations.iter().find(|e| e.path == path);
+                let equation = equation.unwrap_or_else(|| panic!("{path} is not listed"));
+                let alone = equation.read(&strict).expect("the listed equation reads");
+                assert_eq!(alone.to_latex().ok(), latex.ok(), "{path}");
             }
         }
     }

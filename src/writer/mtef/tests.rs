@@ -1904,7 +1904,7 @@ fn astral_alphanumerics_without_an_mtef_style_are_plain_in_lenient_mode() {
         assert!(
             diagnostics
                 .iter()
-                .any(|d| d.message.contains("mathematical alphanumeric symbols")),
+                .any(|d| d.message.contains(&format!("U+{:04X}", u32::from(ch)))),
             "{diagnostics:?}"
         );
         let back = crate::from_mtef_bytes(&bytes).unwrap().to_latex().unwrap();

@@ -29,7 +29,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the file, or the MTEF data of an OLE 1 `\u{1}Ole10Native` equation object.
   `MtefReader::ole_equations` lists every equation of a container holding
   several (a `.doc`), `MtefInfo::ole_stream` names the stream read, and a
-  container without an equation is an error that names it. The bounded
+  container without an equation is an error that names it.
+  `OleEquation::read` reads a listed equation as the container would
+  (`MtefReader::ole_equations_with`/`_with_control` honour the input limit
+  and the request control). An OLE 1 buffer's leftovers after the equation
+  are ignored with a warning only when they cannot be equation content;
+  otherwise Strict mode refuses them. The bounded
   in-crate reader adds no dependency and refuses looping chains, sizes past
   the input and out-of-range sectors.
 - The MTEF writer writes a mathematical alphanumeric symbol beyond 16 bits

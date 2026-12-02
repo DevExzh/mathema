@@ -21,14 +21,19 @@
 //!   `Equation.3`, `Equation.DSMT4`, ...) and whose data starts with an MTEF
 //!   version: an OLE 1 equation object as older Office and PowerPoint
 //!   versions converted them. Its data is bare MTEF in a buffer the 4-byte
-//!   length counts, so bytes after the final END that decode as nothing are
-//!   buffer slack, reported as a note.
+//!   length counts, so a few bytes after the final END can be leftovers.
+//!   They are ignored with a warning when they cannot be equation content
+//!   (no more than 72 bytes, after an equation that draws something, and
+//!   neither records that draw nor records that close open lists); any
+//!   other bytes after the END, and a declared length of zero or past the
+//!   stream, are an error in Strict mode.
 //!
 //! The root storage's equation is read when there is one, else the only
 //! equation in the file. A container with several equations (a `.doc`) is an
-//! error; [`MtefReader::ole_equations`] lists them. A container without one,
-//! or a damaged container, is an error naming the container (a warning and
-//! an empty equation in Lenient mode). Equations PowerPoint compresses into
+//! error in Strict mode and gives the first with a warning in Lenient mode;
+//! [`MtefReader::ole_equations`] lists them and [`OleEquation::read`] reads
+//! each. A container without one, or a damaged container, is an error
+//! naming the container (a warning and an empty equation in Lenient mode). Equations PowerPoint compresses into
 //! its `PowerPoint Document` stream are not searched. Byte offsets in
 //! diagnostics and errors count from the start of the stream read, which
 //! [`MtefInfo::ole_stream`] names.
@@ -126,14 +131,14 @@ mod templates;
 mod tests;
 
 pub use info::{MtefInfo, MtefPlatform, MtefProduct, MtefVersion, OleHeader};
-pub use ole::OleEquation;
+pub use ole::{OleEquation, OleEquationKind};
 
 use crate::ast::DisplayStyle;
 use crate::ast::arena::AstArena;
 use crate::ast::compact::{CompactExpr, NodeSpan};
 use crate::error::{
     CompactParseResult, Config, Diagnostic, DiagnosticKind, Error, Format, LocatedError,
-    ParseResult, Result, Strictness,
+    ParseResult, RequestControl, Result, Strictness,
 };
 use crate::reader::Reader;
 use decode::Decoder;
@@ -224,18 +229,21 @@ impl MtefReader {
     }
 
     /// Every equation in an OLE compound file (CFB), such as the
-    /// `oleObject1.bin` of a `.docx` or a whole `.doc`, in directory order.
+    /// `oleObject1.bin` of a `.docx` or a whole `.doc`, in directory order,
+    /// with the default [`Config`]'s input limit.
     ///
     /// [`parse_bytes`](Self::parse_bytes) and [`crate::from_mtef_bytes`]
     /// read a container holding one equation by themselves; use this for a
-    /// container that holds several, and pass each
-    /// [`data`](OleEquation::data) to them.
+    /// container that holds several, and read each with
+    /// [`OleEquation::read`] (or [`parse_ole_equation`](Self::parse_ole_equation)),
+    /// which knows how its kind of stream ends.
     ///
     /// # Errors
     ///
-    /// [`Error::MtefParse`] when `bytes` are not an OLE compound file or the
-    /// container is damaged. The container is read with bounded time and
-    /// memory (linear in its length) whatever it holds.
+    /// [`Error::InputTooLarge`] past the input limit; [`Error::MtefParse`]
+    /// when `bytes` are not an OLE compound file or the container is
+    /// damaged. The container is read with bounded time and memory (linear
+    /// in its length) whatever it holds.
     ///
     /// ```
     /// use mathema::reader::mtef::MtefReader;
@@ -244,6 +252,17 @@ impl MtefReader {
     /// assert!(MtefReader::ole_equations(&[3, 1, 1, 3, 0]).is_err());
     /// ```
     pub fn ole_equations(bytes: &[u8]) -> Result<Vec<OleEquation>> {
+        Self::ole_equations_with(bytes, &Config::default())
+    }
+
+    /// [`ole_equations`](Self::ole_equations) with the input limit of
+    /// `config` ([`Config::max_input_bytes`]).
+    ///
+    /// # Errors
+    ///
+    /// As [`ole_equations`](Self::ole_equations).
+    pub fn ole_equations_with(bytes: &[u8], config: &Config) -> Result<Vec<OleEquation>> {
+        config.check_input_len(bytes.len())?;
         if !ole::is_container(bytes) {
             return Err(Error::MtefParse {
                 message: "not an OLE compound file (CFB): the signature D0 CF 11 E0 is missing"
@@ -253,14 +272,44 @@ impl MtefReader {
         ole::equations(bytes)
     }
 
+    /// [`ole_equations_with`](Self::ole_equations_with) under a cooperative
+    /// request control: its work budget and cancellation.
+    ///
+    /// # Errors
+    ///
+    /// As [`ole_equations`](Self::ole_equations), and the control's
+    /// [`Error::LimitExceeded`] or [`Error::RequestCancelled`].
+    pub fn ole_equations_with_control(
+        bytes: &[u8],
+        config: &Config,
+        control: &RequestControl,
+    ) -> Result<Vec<OleEquation>> {
+        control.run(|| Self::ole_equations_with(bytes, config))
+    }
+
+    /// Parse one equation [`ole_equations`](Self::ole_equations) found.
+    /// This is the reader-level entry point; prefer [`OleEquation::read`].
+    ///
+    /// # Errors
+    ///
+    /// As [`parse_bytes`](Self::parse_bytes); an OLE 1 object whose
+    /// declared length is zero or longer than its stream is an error in
+    /// Strict mode.
+    pub fn parse_ole_equation(equation: &OleEquation, config: &Config) -> Result<ParseResult> {
+        Self::decode_ole_equation(equation, config)
+            .map(|(result, _)| result.to_parse_result())
+            .map_err(LocatedError::into_error)
+    }
+
     /// Read the one equation an OLE compound file holds.
     fn parse_container(
         bytes: &[u8],
         config: &Config,
     ) -> std::result::Result<(CompactParseResult, Option<MtefInfo>), LocatedError> {
-        let equation = match ole::single_equation(bytes) {
-            Ok(equation) => equation,
-            Err(e @ Error::MtefParse { .. }) if config.strictness == Strictness::Lenient => {
+        let lenient = config.strictness == Strictness::Lenient;
+        let (equation, note) = match ole::single_equation(bytes, lenient) {
+            Ok(found) => found,
+            Err(e @ Error::MtefParse { .. }) if lenient => {
                 return Ok((
                     empty_result(config.display, vec![warning(format!("{e} (recovered)"))]),
                     None,
@@ -268,24 +317,49 @@ impl MtefReader {
             },
             Err(e) => return Err(LocatedError::with_span(e, Some(Format::Mtef), None)),
         };
-        let path = equation.path;
-        match Self::decode(&equation.data, config, equation.ole1) {
-            Ok((result, mut info)) => {
-                if let Some(info) = info.as_mut() {
-                    info.ole_stream = Some(path);
-                }
-                Ok((result, info))
-            },
-            Err(mut located) => {
-                if let Error::MtefParse { message } = &mut located.error {
-                    message.push_str(&format!(
-                        " in the {} stream of the OLE compound file",
-                        path.escape_debug()
-                    ));
-                }
-                Err(located)
-            },
+        let (mut result, info) = Self::decode_ole_equation(&equation, config)?;
+        if let Some(note) = note {
+            result.diagnostics.push(warning(note));
         }
+        Ok((result, info))
+    }
+
+    /// Decode an equation found in an OLE compound file, naming its stream
+    /// in errors and in the header information.
+    pub(crate) fn decode_ole_equation(
+        equation: &OleEquation,
+        config: &Config,
+    ) -> std::result::Result<(CompactParseResult, Option<MtefInfo>), LocatedError> {
+        let path = &equation.path;
+        let in_stream = |mut located: LocatedError| {
+            if let Error::MtefParse { message } = &mut located.error {
+                message.push_str(&format!(
+                    " in the {} stream of the OLE compound file",
+                    path.escape_debug()
+                ));
+            }
+            located
+        };
+        let mut length_warning = None;
+        if let Some(problem) = equation.length_problem() {
+            let error = Error::MtefParse {
+                message: format!("damaged OLE 1 equation object: {problem}"),
+            };
+            if config.strictness == Strictness::Strict {
+                return Err(LocatedError::with_span(error, Some(Format::Mtef), None));
+            }
+            length_warning = Some(warning(format!("{error} (recovered)")));
+        }
+        let ole1 = equation.kind == OleEquationKind::Ole1;
+        let (mut result, mut info) =
+            Self::decode(&equation.data, config, ole1).map_err(in_stream)?;
+        if let Some(info) = info.as_mut() {
+            info.ole_stream = Some(path.clone());
+        }
+        if let Some(length_warning) = length_warning {
+            result.diagnostics.push(length_warning);
+        }
+        Ok((result, info))
     }
 
     /// Decode bare MTEF data or an `Equation Native` stream; `ole1_buffer`

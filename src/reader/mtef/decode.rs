@@ -78,6 +78,14 @@ const V5_CHAR_ENC_NO_MTCODE: u8 = 0x20;
 const COLOR_CMYK: u8 = 0x01;
 const COLOR_NAME: u8 = 0x04;
 
+/// The most bytes after the final END of an OLE 1 equation buffer that can
+/// be leftovers: real buffers leave 8 to 65.
+const MAX_OLE1_SLACK: usize = 72;
+/// How far into the bytes after an OLE 1 equation content is looked for: an
+/// early END (a damaged tag) leaves at most the rest of the record it cut,
+/// a few bytes, before the next record; a second equation's header is 5
+/// bytes.
+const OLE1_RESYNC: usize = 8;
 /// Length of the `EQNOLEFILEHDR` that starts an OLE `Equation Native` stream.
 pub(super) const OLE_HEADER_LEN: usize = 28;
 /// The only `EQNOLEFILEHDR` version known to writers (hiword 2, loword 0).
@@ -770,7 +778,7 @@ impl<'a> Decoder<'a> {
         let ole_header = self.ole_header()?;
         self.mtef_header(ole_header)?;
         let items = self.parse_object_list(true)?;
-        self.check_trailing()?;
+        self.check_trailing(&items)?;
         let line = self.assemble_line(items)?;
         if let Some(rare) = self.rare_sizes.take() {
             self.settle_rare_sizes(*rare);
@@ -927,22 +935,24 @@ impl<'a> Decoder<'a> {
     /// the buffer's end). Any other tail is unexplained, for instance a
     /// damaged equation that ends too early, and is not accepted; nor is a
     /// tail that decodes as equation content.
-    fn check_trailing(&mut self) -> Result<()> {
+    fn check_trailing(&mut self, items: &[Item]) -> Result<()> {
         let rest = &self.data[self.pos..self.end];
         if rest.iter().all(|&b| b == 0) {
             return Ok(());
         }
         let (pos, len) = (self.pos, rest.len());
-        let is_slack = !self.tail_holds_equation_data()
-            && (self.ole1_buffer && self.data.len().is_multiple_of(4)
-                || self
-                    .info
-                    .as_ref()
-                    .and_then(|info| info.ole_header)
-                    .is_some_and(|header| {
-                        header.object_size.is_multiple_of(4)
-                            && (len < 8 || header.object_size == 400 || self.legacy_slack(len))
-                    }));
+        if self.ole1_buffer {
+            return self.check_ole1_slack(items);
+        }
+        let is_slack = !self.tail_holds_equation_data(self.pos)
+            && self
+                .info
+                .as_ref()
+                .and_then(|info| info.ole_header)
+                .is_some_and(|header| {
+                    header.object_size.is_multiple_of(4)
+                        && (len < 8 || header.object_size == 400 || self.legacy_slack(len))
+                });
         if is_slack {
             self.note(format!(
                 "ignored {len} bytes of buffer slack after the end of the equation (at byte {pos})"
@@ -953,6 +963,56 @@ impl<'a> Decoder<'a> {
                 pos,
                 format!("{len} bytes of data follow the end of the equation"),
             )
+        }
+    }
+
+    /// Bytes after the final END of an OLE 1 equation buffer, whose length
+    /// counts the buffer rather than the equation. In the real objects
+    /// (55 of 829 OLE 1 equations in govdocs1) the leftovers are 8 to 65
+    /// bytes of string fragments, fill patterns and zeros. They are accepted,
+    /// with a warning, only when nothing suggests that they are equation
+    /// content an early END cut off: at most [`MAX_OLE1_SLACK`] bytes, after
+    /// an equation that draws something, and no offset among their first
+    /// [`OLE1_RESYNC`] from which records decode as content, nor records
+    /// that close lists up to the end of the buffer. Anything else is an
+    /// error in Strict mode, 6 of the 55 real objects among them (their
+    /// leftovers start like records), since content cannot be told from
+    /// leftovers there.
+    fn check_ole1_slack(&mut self, items: &[Item]) -> Result<()> {
+        let (pos, len) = (self.pos, self.end - self.pos);
+        let draws = items.iter().any(|item| match *item {
+            Item::Glyph(_) | Item::Script(_) | Item::PreScript(_) => true,
+            Item::Node(id) | Item::Line(Some(id)) => !self.draws_nothing(id),
+            Item::Line(None) | Item::Embell(..) => false,
+        });
+        let problem = if !self.data.len().is_multiple_of(4) {
+            Some("the OLE 1 buffer length is not a multiple of 4")
+        } else if len > MAX_OLE1_SLACK {
+            Some("more than an OLE 1 buffer leaves")
+        } else if !draws {
+            Some("the equation before them draws nothing")
+        } else if (pos..self.end)
+            .take(OLE1_RESYNC)
+            .any(|at| self.tail_holds_equation_data(at))
+        {
+            Some("they decode as equation content")
+        } else if self.tail_closes_lists(pos) {
+            Some("they close lists the equation left open")
+        } else {
+            None
+        };
+        match problem {
+            None => {
+                self.interpret(
+                    pos,
+                    format!("ignored {len} bytes of OLE 1 buffer leftovers after the end of the equation"),
+                );
+                Ok(())
+            },
+            Some(why) => self.recover(
+                pos,
+                format!("{len} bytes of data follow the end of the equation ({why})"),
+            ),
         }
     }
 
@@ -969,27 +1029,13 @@ impl<'a> Decoder<'a> {
     /// Bytes after the final END are not part of the equation by definition,
     /// and slack can hold anything, so no such rule is airtight: this one
     /// refuses tails that a damaged or second equation would leave.
-    fn tail_holds_equation_data(&self) -> bool {
-        let rest = &self.data[self.pos..self.end];
+    fn tail_holds_equation_data(&self, from: usize) -> bool {
+        let rest = &self.data[from..self.end];
         let Some(skip) = rest.iter().position(|&b| b != 0) else {
             return false;
         };
         let config = Config::default().with_strictness(Strictness::Strict);
-        let trial = || {
-            let mut trial = Decoder::new(self.data, &config);
-            trial.pos = self.pos + skip;
-            trial.end = self.end;
-            trial.v5 = self.v5;
-            trial.legacy = self.legacy;
-            trial.mac = self.mac;
-            trial.v3_fonts = self.v3_fonts.clone();
-            trial.encodings = self.encodings.clone();
-            trial.font_defs = self.font_defs.clone();
-            trial.font_alphabets = self.font_alphabets.clone();
-            trial.font_styles = self.font_styles.clone();
-            trial.style_fonts = self.style_fonts.clone();
-            trial
-        };
+        let trial = || self.trial_at(from + skip, &config);
         let mut list = trial();
         // Past lists that draw nothing.
         while list.skip_zeros()
@@ -1031,6 +1077,41 @@ impl<'a> Decoder<'a> {
                 _ => return false,
             }
         }
+    }
+
+    /// A Strict decoder that reads from `at` with this one's fonts.
+    fn trial_at(&self, at: usize, config: &Config) -> Decoder<'a> {
+        let mut trial = Decoder::new(self.data, config);
+        trial.pos = at;
+        trial.end = self.end;
+        trial.v5 = self.v5;
+        trial.legacy = self.legacy;
+        trial.mac = self.mac;
+        trial.v3_fonts = self.v3_fonts.clone();
+        trial.encodings = self.encodings.clone();
+        trial.font_defs = self.font_defs.clone();
+        trial.font_alphabets = self.font_alphabets.clone();
+        trial.font_styles = self.font_styles.clone();
+        trial.style_fonts = self.style_fonts.clone();
+        trial
+    }
+
+    /// Whether the bytes from `at` are records closing nested lists: object
+    /// lists and ENDs filling the data up to the end, but for the padding
+    /// to a multiple of 4 bytes, at least one of them not zero. A damaged
+    /// tag that ends an equation early inside a nested structure leaves such
+    /// a tail; the leftovers of real buffers hold longer runs of zeros.
+    fn tail_closes_lists(&self, at: usize) -> bool {
+        let config = Config::default().with_strictness(Strictness::Strict);
+        let mut trial = self.trial_at(at, &config);
+        let mut closed = None;
+        while trial.skip_zeros() {
+            if trial.parse_object_list(false).is_err() {
+                return false;
+            }
+            closed = Some(trial.pos);
+        }
+        closed.is_some_and(|closed| self.end - closed < 4)
     }
 
     /// Whether only complete object lists and zero padding follow.

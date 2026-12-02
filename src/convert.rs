@@ -1728,6 +1728,25 @@ pub fn from_mtef_bytes_with(bytes: &[u8], config: &Config) -> Result<ConvertResu
     finish_mtef(compact, info, config, bytes.len())
 }
 
+impl crate::reader::mtef::OleEquation {
+    /// Read this equation, found by
+    /// [`MtefReader::ole_equations`](crate::reader::mtef::MtefReader::ole_equations),
+    /// as [`from_mtef_bytes_with`] reads a container holding only it: an
+    /// OLE 1 object's buffer may end in leftovers, and
+    /// [`MtefInfo::ole_stream`](crate::MtefInfo::ole_stream) names the
+    /// stream.
+    ///
+    /// # Errors
+    ///
+    /// As [`from_mtef_bytes_with`].
+    pub fn read(&self, config: &Config) -> Result<ConvertResult> {
+        config.check_input_len(self.data.len())?;
+        let (compact, info) = MtefReader::decode_ole_equation(self, config)
+            .map_err(crate::error::LocatedError::into_error)?;
+        finish_mtef(compact, info, config)
+    }
+}
+
 /// Parse binary MTEF under a cooperative request control.
 pub fn from_mtef_bytes_with_control(
     bytes: &[u8],
