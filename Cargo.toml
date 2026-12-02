@@ -82,6 +82,7 @@ ttf-parser = { version = "0.25", optional = true }
 # CLI: remove staged outputs when the run is interrupted.
 [target.'cfg(unix)'.dependencies]
 signal-hook = { version = "0.3", optional = true, default-features = false, features = ["iterator"] }
+libc = { version = "0.2", optional = true }
 
 [dev-dependencies]
 proptest = "1"
@@ -98,7 +99,7 @@ roxmltree = "0.21"
 # The default is the library alone. The `mathema` binary needs `cli`:
 # `cargo install mathema --features cli` (add `raster` for PNG/JPEG).
 default = []
-cli = ["dep:clap", "dep:miette", "dep:indicatif", "dep:same-file", "dep:unicode-normalization", "dep:caseless", "dep:signal-hook"]
+cli = ["dep:clap", "dep:miette", "dep:indicatif", "dep:same-file", "dep:unicode-normalization", "dep:caseless", "dep:signal-hook", "dep:libc"]
 serde = ["dep:serde"]
 wasm = ["dep:wasm-bindgen", "dep:serde-wasm-bindgen", "dep:console_error_panic_hook", "dep:wasm-bindgen-futures", "dep:js-sys", "serde"]
 render = ["dep:ttf-parser"]

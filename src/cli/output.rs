@@ -198,25 +198,62 @@ impl Cleanup {
     }
 }
 
-/// On SIGINT, SIGTERM or SIGHUP, remove what the run staged or created and
-/// exit with 128 plus the signal number. The cleanup lock is held through
-/// the exit, so the main thread can stage or publish nothing further.
+/// On SIGINT, SIGTERM or SIGHUP, remove what the run staged or created, then
+/// die by that signal as the default action would (exit status 128 plus the
+/// signal number in a shell). A signal the CLI was started with ignored, as
+/// under `nohup` or for a background job of a non-interactive shell, stays
+/// ignored. The cleanup lock is held to the end, so the main thread can stage
+/// or publish nothing further.
 #[cfg(unix)]
 fn clean_up_on_signals() {
     static INSTALLED: std::sync::Once = std::sync::Once::new();
     INSTALLED.call_once(|| {
         use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
-        let Ok(mut signals) = signal_hook::iterator::Signals::new([SIGINT, SIGTERM, SIGHUP]) else {
+        let caught: Vec<i32> = [SIGINT, SIGTERM, SIGHUP]
+            .into_iter()
+            .filter(|&signal| !is_ignored(signal))
+            .collect();
+        let Ok(mut signals) = signal_hook::iterator::Signals::new(&caught) else {
             return;
         };
         std::thread::spawn(move || {
             if let Some(signal) = signals.forever().next() {
                 let mut cleanup = cleanup();
                 cleanup.run();
+                let _ = signal_hook::low_level::emulate_default_handler(signal);
                 std::process::exit(128 + signal);
             }
         });
     });
+}
+
+/// Whether `signal` is currently ignored (`SIG_IGN`).
+#[cfg(unix)]
+fn is_ignored(signal: i32) -> bool {
+    let mut current = std::mem::MaybeUninit::<libc::sigaction>::zeroed();
+    // SAFETY: with a null new action, sigaction only writes the current
+    // action into `current`, which is valid for writes; on success it is
+    // initialized, and a zeroed sigaction is a valid value either way.
+    let read = unsafe { libc::sigaction(signal, std::ptr::null(), current.as_mut_ptr()) };
+    // SAFETY: zero-initialized, and filled in by sigaction on success.
+    read == 0 && unsafe { current.assume_init() }.sa_sigaction == libc::SIG_IGN
+}
+
+/// Whether the current user may create files in `dir`, the nearest existing
+/// ancestor of a destination. Asking does not change the directory.
+#[cfg(unix)]
+fn may_create_in(dir: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt as _;
+    let Ok(path) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else {
+        return true;
+    };
+    // SAFETY: `path` is a valid NUL-terminated string for the call.
+    unsafe { libc::access(path.as_ptr(), libc::W_OK | libc::X_OK) == 0 }
+}
+
+#[cfg(not(unix))]
+fn may_create_in(_dir: &Path) -> bool {
+    true
 }
 
 #[cfg(not(unix))]
@@ -277,6 +314,19 @@ impl Plan {
                 return conflict(format!(
                     "a name in the output path {} is longer than {NAME_MAX} bytes",
                     target.display()
+                ));
+            }
+            if !special
+                && let Some(dir) = place
+                    .resolved
+                    .parent()
+                    .and_then(|parent| parent.ancestors().find(|d| d.is_dir()))
+                && !may_create_in(dir)
+            {
+                return conflict(format!(
+                    "cannot write {}: the directory {} is not writable",
+                    target.display(),
+                    dir.display()
                 ));
             }
             if let Some(blocker) = file_in_the_way(&place.resolved) {
@@ -389,9 +439,10 @@ impl Plan {
         let dir = output.resolved.parent().unwrap_or(Path::new("."));
         let temp = dir.join(format!(".mathema-{}-{index}.tmp", std::process::id()));
         let temp_error = |e: io::Error| CliError::Io(format!("{}: {e}", temp.display()));
-        let existing = fs::metadata(&output.resolved).ok();
         let mut options = File::options();
         options.write(true).create_new(true);
+        #[cfg(unix)]
+        let existing = fs::metadata(&output.resolved).ok();
         #[cfg(unix)]
         let mode = {
             use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};

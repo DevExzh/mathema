@@ -32,7 +32,7 @@ cp "$root/Cargo.lock" "$scratch/Cargo.lock"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target}/consumer"
 cargo run --quiet --manifest-path "$scratch/Cargo.toml"
 tree=$(cargo tree --manifest-path "$scratch/Cargo.toml" --edges normal --prefix none)
-if grep -E '^(clap|miette|indicatif) ' <<<"$tree"; then
+if grep -E '^(clap|miette|indicatif|same-file|unicode-normalization|caseless|signal-hook|libc) ' <<<"$tree"; then
     echo "a default-features dependency on mathema pulls in CLI crates" >&2
     exit 1
 fi

@@ -1646,26 +1646,41 @@ fn names_that_differ_only_in_case_are_refused_without_writing() {
     assert!(names_in(&dir.path().join("out")).is_empty());
 }
 
-/// SIGTERM while the second input is pending removes the first staged
-/// output and the directory the run created.
+/// A child process killed when the test ends, even when an assertion fails.
 #[cfg(unix)]
-#[test]
-fn an_interrupted_batch_leaves_no_staged_files() {
-    let dir = batch_dir();
+struct KillOnDrop(std::process::Child);
+
+#[cfg(unix)]
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Start a batch of `a.tex` and the FIFO `b.tex` into `new/` under `sh`
+/// (with `prelude` run first), and wait until the first output is staged
+/// while the second input blocks. `None` when there is no `mkfifo`.
+#[cfg(unix)]
+fn start_blocked_batch(dir: &tempfile::TempDir, prelude: &str) -> Option<KillOnDrop> {
     let fifo = dir.path().join("b.tex");
     std::fs::remove_file(&fifo).unwrap();
     let made = std::process::Command::new("mkfifo").arg(&fifo).status();
     if !made.is_ok_and(|s| s.success()) {
-        return; // no mkfifo on this system
+        return None;
     }
-    let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin("mathema"))
-        .current_dir(dir.path())
-        .args(["convert", "-f", "latex", "-t", "mathml", "-o", "new/"])
-        .args(["a.tex", "b.tex"])
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
-    // Wait until the first output is staged (the second input blocks).
+    let script = format!(
+        "{prelude} exec '{}' convert -f latex -t mathml -o new/ a.tex b.tex",
+        assert_cmd::cargo::cargo_bin("mathema").display()
+    );
+    let child = KillOnDrop(
+        std::process::Command::new("sh")
+            .current_dir(dir.path())
+            .args(["-c", &script])
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
     let new = dir.path().join("new");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     while !(new.is_dir() && !names_in(&new).is_empty()) {
@@ -1675,16 +1690,74 @@ fn an_interrupted_batch_leaves_no_staged_files() {
         );
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
+    Some(child)
+}
+
+#[cfg(unix)]
+fn send(child: &KillOnDrop, signal: &str) {
     std::process::Command::new("kill")
-        .args(["-TERM", &child.id().to_string()])
+        .args([signal, &child.0.id().to_string()])
         .status()
         .unwrap();
-    let status = child.wait().unwrap();
-    assert_eq!(status.code(), Some(143));
+}
+
+/// SIGTERM while the second input is pending removes the first staged
+/// output and the directory the run created, then ends the run by SIGTERM.
+#[cfg(unix)]
+#[test]
+fn an_interrupted_batch_leaves_no_staged_files() {
+    use std::os::unix::process::ExitStatusExt as _;
+    let dir = batch_dir();
+    let Some(mut child) = start_blocked_batch(&dir, "") else {
+        return; // no mkfifo on this system
+    };
+    send(&child, "-TERM");
+    let status = child.0.wait().unwrap();
+    assert_eq!(status.signal(), Some(15), "{status:?}");
     assert!(
-        !new.exists(),
+        !dir.path().join("new").exists(),
         "the staged file and new directory are removed"
     );
+}
+
+/// A signal the CLI was started with ignored (`nohup`) stays ignored.
+#[cfg(unix)]
+#[test]
+fn an_ignored_hangup_does_not_stop_the_run() {
+    let dir = batch_dir();
+    let Some(mut child) = start_blocked_batch(&dir, "trap '' HUP;") else {
+        return; // no mkfifo on this system
+    };
+    send(&child, "-HUP");
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(
+        child.0.try_wait().unwrap().is_none(),
+        "SIGHUP stopped the run"
+    );
+    std::fs::write(dir.path().join("b.tex"), "y").unwrap();
+    let status = child.0.wait().unwrap();
+    assert!(status.success(), "{status:?}");
+    assert_eq!(names_in(&dir.path().join("new")), ["a.mml", "b.mml"]);
+}
+
+/// A destination directory the user cannot write to is refused before any
+/// conversion, not after.
+#[cfg(unix)]
+#[test]
+fn a_read_only_output_directory_is_refused_before_converting() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = batch_dir();
+    let out = dir.path().join("out");
+    std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o555)).unwrap();
+    // Without write permission checks (as root) there is nothing to test.
+    let writable = std::fs::write(out.join("probe"), "").is_ok();
+    if !writable {
+        batch_into_out(&dir)
+            .failure()
+            .code(73)
+            .stderr(predicate::str::contains("not writable"));
+    }
+    std::fs::set_permissions(&out, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 /// A single image written to a FIFO reaches the reader already waiting on

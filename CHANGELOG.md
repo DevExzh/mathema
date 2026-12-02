@@ -107,8 +107,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The CLI refuses an output that would overwrite an input (through a symbolic
   or hard link, or the file stdin is redirected from), an output that is a
   directory, and batch outputs that are the same file (`a/x.tex` and `b/x.tex`
-  with `-o out/`, linked names, case-only differences on a case-insensitive
-  file system), before writing anything (exit code 73). A single argument that
+  with `-o out/`, linked names, or names that differ only in case or Unicode
+  normalization, which are refused on every file system), before writing
+  anything (exit code 73). A single argument that
   looks like a path but names no file is an error instead of being converted
   as text; `--inline` converts any argument as an expression. `-o <dir>` with
   one input writes `<dir>/<stem>.<ext>`. `render` refuses to write PNG or JPEG
@@ -118,8 +119,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   created with the destination's permissions, and renamed into place only
   after every input has converted, so a failed conversion or write leaves
   existing files untouched; directories the run created are removed again.
-  SIGINT, SIGTERM and SIGHUP remove the temporary files and exit with 128
-  plus the signal number. Outputs are replaced rather than rewritten in place
+  SIGINT, SIGTERM and SIGHUP remove the temporary files and then end the
+  run by that signal; a signal ignored at startup (`nohup`) stays ignored.
+  Publication is atomic per file, not per batch. A destination directory the
+  user cannot write to is refused before converting. Outputs are replaced rather than rewritten in place
   (a hard link to an old output keeps the old contents). A batch refuses,
   before writing anything, an output that is a FIFO, socket, device or
   read-only file, a path name over 255 bytes, an output that another needs

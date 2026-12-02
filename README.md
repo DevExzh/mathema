@@ -197,9 +197,10 @@ an expression or stdin). Before anything is written, every output is checked:
 
 - none may be an input (the same path, a symbolic or hard link to it, or the
   file stdin is redirected from);
-- each must be a writable regular file or not exist yet; a FIFO, socket or
-  device is accepted only as the one output of a single-input run (such as
-  `-o /dev/stdout`), never in a batch;
+- each must be a writable regular file or not exist yet, in a directory the
+  user may create files in; a FIFO, socket or device is accepted only as the
+  one output of a single-input run (such as `-o /dev/stdout`), never in a
+  batch;
 - its file name must fit in 255 bytes, and no file may stand where a parent
   directory is needed;
 - no two outputs of a batch may be the same file (`a/x.tex` and `b/x.tex` with
@@ -213,13 +214,16 @@ an expression or stdin). Before anything is written, every output is checked:
 Each output is then written to a temporary file in its destination directory,
 created with the destination's permissions (or the default ones for a new
 file) before any data is written, and renamed over the destination only after
-every input has converted. A failed conversion or write (exit code 65 or 74,
-a full disk, a file-size limit) therefore leaves existing files as they were
-and writes no output, and output directories the run created are removed
-again. On SIGINT, SIGTERM or SIGHUP the CLI removes its temporary files and the
-empty directories it created and exits with 130, 143 or 129. Each rename is
-atomic, but a batch is not: outputs already renamed when a later rename fails
-or a signal arrives stay in place. SIGKILL, or a SIGXFSZ whose default action
+every input has converted. A failed conversion or write before that point
+(exit code 65 or 74, a full disk, a file-size limit) therefore leaves existing
+files as they were and writes no output, and output directories the run
+created are removed again. On SIGINT, SIGTERM or SIGHUP the CLI removes its
+temporary files and the empty directories it created, then ends by that
+signal (a shell reports 130, 143 or 129, and a shell loop stops as it would
+for any program). A signal the CLI was started with ignored, as under `nohup`,
+stays ignored. Each rename is atomic, but a batch is not: outputs already
+renamed when a later rename fails (exit code 74) or a signal arrives stay in
+place. SIGKILL, or a SIGXFSZ whose default action
 is not ignored, can leave a `.mathema-<pid>-<n>.tmp` file behind. On Windows
 an interrupted run may leave its temporary files.
 
@@ -248,7 +252,7 @@ Exit codes follow sysexits(3):
 | 66 | an input file does not exist |
 | 70 | rendering failed |
 | 73 | an output would overwrite an input or another output, or cannot be a regular file; nothing was written |
-| 74 | reading or writing a file failed; no output was changed |
+| 74 | reading or writing a file failed; no output was changed, unless the failure came while renaming outputs into place, when those already renamed stay |
 MTEF file arguments are treated as UTF-8 hex text by default. Pass
 `--mtef-binary` (or its `--binary` alias) to read raw MTEF bytes, including an
 OLE `Equation Native` header or a whole OLE object such as a `.docx`'s

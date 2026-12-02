@@ -1056,6 +1056,7 @@ dependencies = [
  "indicatif",
  "jpeg-encoder",
  "js-sys",
+ "libc",
  "miette",
  "nom",
  "phf",
