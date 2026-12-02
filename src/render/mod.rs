@@ -402,11 +402,19 @@ impl<'a> SvgLayout<'a> {
         }
     }
 
-    fn emit(self, options: &SvgOptions, metadata: &SvgMetadata, limits: &SvgLimits) -> Result<String> {
+    fn emit(
+        self,
+        options: &SvgOptions,
+        metadata: &SvgMetadata,
+        limits: &SvgLimits,
+    ) -> Result<String> {
         match options.mode {
             SvgMode::Text => emit::emit_text_svg(self, limits, Some(metadata)),
             SvgMode::Standalone => emit_standalone_compact_with_limits(
-                self, limits, options.id_prefix(), Some(metadata),
+                self,
+                limits,
+                options.id_prefix(),
+                Some(metadata),
             ),
         }
     }
@@ -1049,7 +1057,9 @@ pub(crate) fn render_validated_svg(
     options.render.validate()?;
     reject_if_cancelled(limits)?;
     let metadata = options.metadata_for_validated(expr, limits)?;
-    layout_compact_svg(expr, &options.render, None, |layout| layout.emit(options, &metadata, limits))
+    layout_compact_svg(expr, &options.render, None, |layout| {
+        layout.emit(options, &metadata, limits)
+    })
 }
 
 fn render_svg_in_arena(
@@ -1059,7 +1069,9 @@ fn render_svg_in_arena(
     arena: Option<&mut arena::LayoutArena>,
 ) -> Result<String> {
     let metadata = options.metadata_for(expr, limits)?;
-    layout_compact_svg(expr, &options.render, arena, |layout| layout.emit(options, &metadata, limits))
+    layout_compact_svg(expr, &options.render, arena, |layout| {
+        layout.emit(options, &metadata, limits)
+    })
 }
 
 /// Render SVG with metadata, a byte/cancellation budget, and fallback
@@ -1072,7 +1084,8 @@ pub(crate) fn render_to_svg_compact_with_options_and_limits_and_diagnostics(
     let metadata = options.metadata_for(expr, limits)?;
     layout_compact_svg(expr, &options.render, None, |layout| {
         let output = layout.emit(options, &metadata, limits)?;
-        let diagnostics = svg_diagnostics_arena(layout.arena, layout.root, &options.render.fg_color);
+        let diagnostics =
+            svg_diagnostics_arena(layout.arena, layout.root, &options.render.fg_color);
         Ok((output, diagnostics))
     })
 }
@@ -1118,7 +1131,12 @@ pub fn render_to_svg_text_with_diagnostics(
     expr: &MathExpr,
     options: &RenderOptions,
 ) -> Result<(String, Vec<Diagnostic>)> {
-    render_heap_svg(expr, &SvgOptions::new(options.clone()).with_mode(SvgMode::Text), &SvgLimits::default(), true)
+    render_heap_svg(
+        expr,
+        &SvgOptions::new(options.clone()).with_mode(SvgMode::Text),
+        &SvgLimits::default(),
+        true,
+    )
 }
 
 /// Render a compact math expression to an SVG string.
@@ -1140,7 +1158,11 @@ pub fn render_to_svg_text_compact_with_limits(
     options: &RenderOptions,
     limits: &SvgLimits,
 ) -> Result<String> {
-    render_to_svg_compact_with_options_and_limits(expr, &SvgOptions::new(options.clone()).with_mode(SvgMode::Text), limits)
+    render_to_svg_compact_with_options_and_limits(
+        expr,
+        &SvgOptions::new(options.clone()).with_mode(SvgMode::Text),
+        limits,
+    )
 }
 
 fn layout_compact_svg<T>(
@@ -1176,7 +1198,11 @@ pub fn render_to_svg_text_compact_with_diagnostics(
     expr: &CompactExpr,
     options: &RenderOptions,
 ) -> Result<(String, Vec<Diagnostic>)> {
-    render_to_svg_compact_with_options_and_limits_and_diagnostics(expr, &SvgOptions::new(options.clone()).with_mode(SvgMode::Text), &SvgLimits::default())
+    render_to_svg_compact_with_options_and_limits_and_diagnostics(
+        expr,
+        &SvgOptions::new(options.clone()).with_mode(SvgMode::Text),
+        &SvgLimits::default(),
+    )
 }
 
 /// Render a compact expression to SVG using arena-based layout (zero heap alloc in layout pass).
@@ -1185,7 +1211,12 @@ pub fn render_to_svg_text_compact_arena(
     options: &RenderOptions,
     layout_arena: &mut arena::LayoutArena,
 ) -> Result<String> {
-    render_svg_in_arena(expr, &SvgOptions::new(options.clone()).with_mode(SvgMode::Text), &SvgLimits::default(), Some(layout_arena))
+    render_svg_in_arena(
+        expr,
+        &SvgOptions::new(options.clone()).with_mode(SvgMode::Text),
+        &SvgLimits::default(),
+        Some(layout_arena),
+    )
 }
 
 // Former names of the text-backend functions. `render_to_svg` read as the
@@ -1318,7 +1349,12 @@ pub fn render_to_svg_standalone_with_diagnostics(
     expr: &MathExpr,
     options: &RenderOptions,
 ) -> Result<(String, Vec<Diagnostic>)> {
-    render_heap_svg(expr, &SvgOptions::new(options.clone()), &SvgLimits::default(), true)
+    render_heap_svg(
+        expr,
+        &SvgOptions::new(options.clone()),
+        &SvgLimits::default(),
+        true,
+    )
 }
 
 /// Render a compact expression to a standalone SVG with embedded font glyph paths.
@@ -1371,7 +1407,11 @@ pub fn render_to_svg_standalone_compact_with_diagnostics(
     expr: &CompactExpr,
     options: &RenderOptions,
 ) -> Result<(String, Vec<Diagnostic>)> {
-    render_to_svg_compact_with_options_and_limits_and_diagnostics(expr, &SvgOptions::new(options.clone()), &SvgLimits::default())
+    render_to_svg_compact_with_options_and_limits_and_diagnostics(
+        expr,
+        &SvgOptions::new(options.clone()),
+        &SvgLimits::default(),
+    )
 }
 
 /// Render a compact expression to standalone SVG using arena-based layout.
@@ -1381,7 +1421,12 @@ pub fn render_to_svg_standalone_compact_arena(
     options: &RenderOptions,
     layout_arena: &mut arena::LayoutArena,
 ) -> Result<String> {
-    render_svg_in_arena(expr, &SvgOptions::new(options.clone()), &SvgLimits::default(), Some(layout_arena))
+    render_svg_in_arena(
+        expr,
+        &SvgOptions::new(options.clone()),
+        &SvgLimits::default(),
+        Some(layout_arena),
+    )
 }
 
 fn validate_svg_layout(root: &layout::LayoutBox, options: &RenderOptions) -> Result<()> {

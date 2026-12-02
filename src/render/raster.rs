@@ -305,7 +305,10 @@ impl Default for RasterRequestLimits {
 
 impl From<RasterLimits> for RasterRequestLimits {
     fn from(pixels: RasterLimits) -> Self {
-        Self { pixels, output: pixels.encoded_limits() }
+        Self {
+            pixels,
+            output: pixels.encoded_limits(),
+        }
     }
 }
 
@@ -970,7 +973,8 @@ fn rasterize_layout(
     options: &RasterOptions,
     limits: &RasterLimits,
 ) -> Result<Vec<u8>> {
-    rasterize_layout_with_output(root, options, limits, &limits.encoded_limits()).map(|(image, _)| image)
+    rasterize_layout_with_output(root, options, limits, &limits.encoded_limits())
+        .map(|(image, _)| image)
 }
 
 fn rasterize_layout_with_output(

@@ -239,18 +239,10 @@ impl SvgOptions {
 /// AST-only render calls use the TeX writer, which also enforces its byte
 /// budget while constructing the annotation.
 fn canonical_tex_validated(expr: &CompactExpr, limits: &SvgLimits) -> Result<String> {
-    let mut output = limits
-        .output_limits
-        .clone()
-        .unwrap_or_default()
-        .with_byte_ceiling(limits.max_bytes);
-    if let Some(flag) = &limits.cancellation {
-        output = output.with_cancellation(flag.clone());
-    }
     crate::writer::latex::LatexWriter::write_validated_with_limits(
         expr,
         &crate::Config::default(),
-        &output,
+        &limits.emission_limits(),
     )
 }
 
@@ -260,7 +252,8 @@ fn escape<'a>(value: &'a str, limits: &SvgLimits) -> Result<Cow<'a, str>> {
         return Ok(Cow::Borrowed(value));
     }
     if limits.max_bytes.is_some() {
-        let mut output = crate::writer::buffer::OutputBuffer::new(value.len(), limits.emission_limits());
+        let mut output =
+            crate::writer::buffer::OutputBuffer::new(value.len(), limits.emission_limits());
         emit::push_xml_escaped_repaired(&mut output, value);
         Ok(Cow::Owned(output.finish()?))
     } else {

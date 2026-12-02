@@ -9,7 +9,7 @@ use super::SvgLimits;
 use super::SvgMetadata;
 use super::arena::{ArenaBoxKind, LayoutArena, LayoutBoxId};
 use super::emit::SvgSink;
-use super::emit::{push_f3, push_u64, push_xml_escaped, canvas_bounds_px, write_escaped_char};
+use super::emit::{canvas_bounds_px, push_f3, push_u64, push_xml_escaped, write_escaped_char};
 use super::fonts_registry::{self, FontId};
 use super::layout::{BoxKind, LayoutBox};
 use super::subset::GlyphSet;

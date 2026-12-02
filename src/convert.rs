@@ -1248,7 +1248,7 @@ impl ConvertResult {
         // LaTeX retains its source at parse time. Other formats can render
         // their generic metadata directly from the expression.
         options.source = self.svg_source.get().cloned();
-        crate::render::render_validated_svg(expr, &options)
+        crate::render::render_validated_svg(expr, &options, &self.config.svg_limits())
     }
 
     /// Render to a standalone SVG and report missing embedded glyphs.
@@ -1266,7 +1266,11 @@ impl ConvertResult {
     /// Render a standalone SVG with metadata and compositing options.
     #[cfg(feature = "render")]
     pub fn to_svg_with_svg_options(&self, options: &crate::render::SvgOptions) -> Result<String> {
-        crate::render::render_validated_svg(self.output_expr()?, &self.svg_options(options), &self.config.svg_limits())
+        crate::render::render_validated_svg(
+            self.output_expr()?,
+            &self.svg_options(options),
+            &self.config.svg_limits(),
+        )
     }
 
     /// Render a profiled SVG with an output-byte budget and cancellation flag.
@@ -1329,7 +1333,8 @@ impl ConvertResult {
             self.output_expr()?,
             options,
             Some(self.svg_source()),
-        ).map(|render| render.with_config(self.config))
+        )
+        .map(|render| render.with_config(self.config))
     }
 
     /// Render to a text-based SVG that relies on client-side fonts (`<text>`
