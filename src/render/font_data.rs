@@ -189,7 +189,10 @@ pub(super) fn accent(id: FontId, gid: GlyphId) -> Option<i16> {
 }
 
 pub(super) fn script_pair(ch: char) -> Option<[GlyphId; 2]> {
-    let gid = face(FontId::Math).glyph_index(ch)?;
+    script_gids(face(FontId::Math).glyph_index(ch)?)
+}
+
+pub(super) fn script_gids(gid: GlyphId) -> Option<[GlyphId; 2]> {
     let at = Records::section(10, 6).gid(gid)?;
     Some([GlyphId(word(at + 2)), GlyphId(word(at + 4))])
 }
@@ -206,7 +209,10 @@ pub(super) struct Construction(usize);
 
 impl Construction {
     pub(super) fn get(ch: char, axis: Axis) -> Option<Self> {
-        let gid = face(FontId::Math).glyph_index(ch)?;
+        Self::by_gid(face(FontId::Math).glyph_index(ch)?, axis)
+    }
+
+    pub(super) fn by_gid(gid: GlyphId, axis: Axis) -> Option<Self> {
         let section = match axis {
             Axis::Vertical => 11,
             Axis::Horizontal => 12,

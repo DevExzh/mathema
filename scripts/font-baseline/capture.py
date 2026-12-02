@@ -71,8 +71,10 @@ def capture(output, rev, render_only, generated):
         with (render / "mod.rs").open("a") as mod:
             mod.write('\n#[cfg(all(test, feature = "raster"))]\nmod font_baseline_trace;\n')
             if not render_only:
-                shutil.copyfile(HERE / "legacy.rs", render / "font_baseline_legacy.rs")
-                mod.write('\n#[cfg(all(test, feature = "raster"))]\nmod font_baseline_legacy;\n')
+                source = "generated.rs" if generated else "legacy.rs"
+                shutil.copyfile(HERE / source, render / "font_baseline_records.rs")
+                shutil.copyfile(HERE / "font-records.rs", render / "font-records.rs")
+                mod.write('\n#[cfg(all(test, feature = "raster"))]\nmod font_baseline_records;\n')
         trace_dir = tmp / "internal-traces"
         trace_dir.mkdir()
         env = {**os.environ, "MATHEMA_BASELINE_DIR": str(output),
