@@ -51,6 +51,7 @@ use crate::ast::compact::CompactExpr;
 use crate::ast::{DisplayStyle, MathExpr};
 use crate::error::{Diagnostic, DiagnosticCode, DiagnosticKind, DiagnosticRecord, Result};
 mod metadata;
+use emit::CanvasBounds;
 use metadata::SvgMetadata;
 pub(crate) use metadata::SvgSource;
 use std::collections::HashSet;
@@ -368,7 +369,7 @@ pub(super) struct SvgLayout<'a> {
     arena: &'a arena::LayoutArena,
     root: arena::LayoutBoxId,
     options: &'a RenderOptions,
-    bounds: (f64, f64, f64),
+    bounds: CanvasBounds,
 }
 
 impl<'a> SvgLayout<'a> {
@@ -386,14 +387,13 @@ impl<'a> SvgLayout<'a> {
     }
 
     fn geometry(self) -> RenderGeometry {
-        let root = self.arena.get(self.root);
         let em = self.options.font_size_px;
         let pad = CANVAS_PADDING_EM * em;
         RenderGeometry {
             width_px: self.bounds.1 + 2.0 * pad,
-            height_px: root.height * em + self.bounds.2 + 2.0 * pad,
-            baseline_px: root.height * em + pad,
-            depth_px: self.bounds.2 + pad,
+            height_px: self.bounds.2 + self.bounds.3 + 2.0 * pad,
+            baseline_px: self.bounds.2 + pad,
+            depth_px: self.bounds.3 + pad,
             view_box_x_px: self.bounds.0 - pad,
         }
     }
@@ -518,8 +518,12 @@ impl RenderOptions {
 /// Prepare a heap expression for repeated rendering.
 pub fn prepare_render(expr: &MathExpr, options: &RenderOptions) -> Result<PreparedRender> {
     options.validate()?;
-    let compact = CompactExpr::from_math_expr(expr)?;
-    prepare_render_compact(&compact, options)
+    let compact = Arc::new(CompactExpr::from_math_expr(expr)?);
+    prepare_render_with_source(
+        &compact,
+        options,
+        Some(SvgSource::compact(Arc::clone(&compact))),
+    )
 }
 
 /// Prepare a compact expression for repeated rendering.
@@ -1458,14 +1462,14 @@ pub fn render_to_svg_standalone_compact_arena(
 
 fn validate_svg_layout(root: &layout::LayoutBox, options: &RenderOptions) -> Result<()> {
     let em = options.font_size_px;
-    let (view_x_px, width_px, depth_px) = emit::canvas_bounds_px(root, em);
-    let height_px = root.height * em + depth_px;
+    let (view_x_px, width_px, ascent_px, depth_px) = emit::canvas_bounds_px(root, em);
+    let height_px = ascent_px + depth_px;
     let pad = CANVAS_PADDING_EM * em;
     emit::validate_svg_geometry(
         view_x_px - pad,
         width_px + 2.0 * pad,
         height_px + 2.0 * pad,
-        root.height * em + pad,
+        ascent_px + pad,
         depth_px + pad,
     )
 }

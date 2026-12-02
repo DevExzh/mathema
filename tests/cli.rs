@@ -1809,7 +1809,7 @@ fn render_scale_and_automatic_width_fit() {
         .stderr(predicate::str::contains("scale must be finite"));
     mathema()
         .args(["render", "--format", "png", "--from", "latex"])
-        .write_stdin(vec!["x"; 5000].join("+"))
+        .write_stdin(vec!["x"; 400].join("+"))
         .assert()
         .success()
         .stderr(predicate::str::contains("downscaled raster"));
@@ -1841,4 +1841,49 @@ fn default_render_names_and_annotates_the_formula() {
             .text(),
         Some("x^2")
     );
+}
+
+#[cfg(feature = "render")]
+#[test]
+fn cli_can_omit_svg_source_metadata() {
+    for args in [
+        vec!["render", "--format", "svg"],
+        vec!["convert", "--to", "svg"],
+    ] {
+        for mode in ["text", "standalone"] {
+            let out = Command::cargo_bin("mathema")
+                .unwrap()
+                .args(&args)
+                .args([
+                    "--from",
+                    "latex",
+                    "--svg-mode",
+                    mode,
+                    "--no-source-metadata",
+                    "x^2",
+                ])
+                .assert()
+                .success();
+            let svg = std::str::from_utf8(&out.get_output().stdout).unwrap();
+            assert!(!svg.contains("<annotation") && !svg.contains("<title>"));
+        }
+    }
+}
+
+#[cfg(feature = "raster")]
+#[test]
+fn png_warns_once_for_each_missing_character() {
+    for flag in [None, Some("--diagnostics")] {
+        let out = Command::cargo_bin("mathema")
+            .unwrap()
+            .args(["render", "--format", "png", "--from", "latex"])
+            .args(flag)
+            .arg(r"\text{中中😀中😀}")
+            .assert()
+            .success();
+        let err = std::str::from_utf8(&out.get_output().stderr).unwrap();
+        for code in ["U+4E2D", "U+1F600"] {
+            assert_eq!(err.matches(code).count(), 1, "{err}");
+        }
+    }
 }

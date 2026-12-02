@@ -1669,7 +1669,7 @@ fn png_prescripts_only_sub() {
 
 #[test]
 fn wide_formulas_fit_the_requested_width() {
-    let parsed = from_latex(&vec!["x"; 5000].join("+")).unwrap();
+    let parsed = from_latex(&vec!["x"; 400].join("+")).unwrap();
     let options = RasterOptions::default();
     let (png, warnings) = parsed
         .to_png_with_options_and_diagnostics(&options)
@@ -1686,9 +1686,9 @@ fn wide_formulas_fit_the_requested_width() {
             .iter()
             .any(|r| r.code == mathema::DiagnosticCode::RenderDownscaled)
     );
-    let limits = mathema::RasterLimits::default().with_max_width(2048);
+    let limits = mathema::RasterLimits::default().with_max_width(4096);
     let smaller = prepared.to_png_with_limits(&options, &limits).unwrap();
-    assert_eq!(png_data_dimensions(&smaller), (2048, height.div_ceil(4)));
+    assert_eq!(png_data_dimensions(&smaller), (4096, height.div_ceil(2)));
     assert_eq!(
         smaller,
         mathema::render_to_image_with_limits(&parsed.expr(), &options, &limits).unwrap()
@@ -1698,4 +1698,82 @@ fn wide_formulas_fit_the_requested_width() {
             .to_png_with_limits(&options, &limits.with_max_width(0))
             .is_err()
     );
+}
+
+#[test]
+fn extreme_width_fails_before_allocation_and_tall_diagnostics_remain_available() {
+    let options = RasterOptions::default();
+    let parsed = from_latex(&vec!["x"; 5000].join("+")).unwrap();
+    let prepared = parsed.prepare_render(&options.render).unwrap();
+    for err in [
+        parsed.to_png().unwrap_err(),
+        prepared.to_jpeg(&options).unwrap_err(),
+    ] {
+        let msg = err.to_string();
+        assert!(
+            msg.contains("25%") && msg.contains("split") && msg.contains("SVG"),
+            "{msg}"
+        );
+    }
+    let tall = from_latex(r"\rule{1em}{1000em}\text{中}")
+        .unwrap()
+        .prepare_render(&options.render)
+        .unwrap();
+    assert!(tall.to_png(&options).is_err());
+    let records = tall.raster_diagnostic_records(&options).unwrap();
+    assert_eq!(
+        records
+            .iter()
+            .filter(|r| r.code == mathema::DiagnosticCode::RenderMissingGlyph)
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn width_fit_warns_only_for_an_actual_reduction() {
+    let parsed = from_latex(r"\rule{0.84em}{1em}").unwrap();
+    let mut options = RasterOptions::default();
+    options.render.font_size_px = 100.0;
+    let limits = RasterLimits::default();
+    for (max_width, downscaled) in [(100, false), (99, true), (25, true)] {
+        let (png, diagnostics) = parsed
+            .to_image_with_diagnostics_and_limits(&options, &limits.with_max_width(max_width))
+            .unwrap();
+        assert_eq!(png_data_dimensions(&png).0, max_width);
+        assert_eq!(
+            diagnostics.iter().any(|d| d.message.contains("downscaled")),
+            downscaled
+        );
+    }
+    assert!(
+        parsed
+            .to_image_with_limits(&options, &limits.with_max_width(24))
+            .is_err()
+    );
+}
+
+#[test]
+fn raster_canvas_matches_serialized_svg_at_fractional_pixel_boundaries() {
+    for font_size_px in [15.0, 72.0, 100.0001, 100.0006] {
+        let parsed = from_latex(r"\rule{0.84em}{0.84em}").unwrap();
+        let mut options = RasterOptions::default();
+        options.render.font_size_px = font_size_px;
+        let dims = png_data_dimensions(&parsed.to_png_with(&options).unwrap());
+        for svg in [
+            parsed.to_svg_with(&options.render).unwrap(),
+            parsed.to_svg_text_with(&options.render).unwrap(),
+        ] {
+            let doc = roxmltree::Document::parse(&svg).unwrap();
+            let side = |attr| {
+                doc.root_element()
+                    .attribute(attr)
+                    .unwrap()
+                    .parse::<f64>()
+                    .unwrap()
+                    .ceil() as u32
+            };
+            assert_eq!(dims, (side("width"), side("height")));
+        }
+    }
 }

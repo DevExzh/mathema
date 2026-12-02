@@ -134,4 +134,4 @@ toSvg() returns standalone embedded-outline SVG. toSvgText() explicitly
 selects the client-font text backend. toSvgWithOptions() accepts optional
 font size, display mode, title, ARIA label, and an XML-safe ID prefix.
 
-The optional final boolean of `convertSvg` and `toSvgWithOptions` controls source metadata. Pass `false` to omit the generated title, description and TeX annotation. Explicit accessibility labels are retained.
+The optional final boolean of `convertSvg`, `toSvg`, `toSvgText` and `toSvgWithOptions` controls source metadata. Pass `false` to omit the generated title, description and TeX annotation. Explicit accessibility labels are retained.

@@ -452,3 +452,44 @@ fn large_font_keeps_a_margin_on_each_canvas() {
         }
     }
 }
+
+#[test]
+fn zero_advance_accents_and_wide_cancellations_keep_their_painted_margins() {
+    for source in [
+        r"\widehat{{}}",
+        r"\widetilde{{}}",
+        r"\xcancel{x^2+y^2}",
+        r"\bcancel{\boxed{x^2+y^2}}",
+    ] {
+        let parsed = mathema::from_latex(source).unwrap();
+        let render = mathema::RenderOptions {
+            font_size_px: 64.0,
+            ..Default::default()
+        };
+        let png = parsed
+            .to_png_with(&mathema::RasterOptions {
+                render,
+                background: None,
+                ..Default::default()
+            })
+            .unwrap();
+        let mut reader = png::Decoder::new(std::io::Cursor::new(png))
+            .read_info()
+            .unwrap();
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut pixels).unwrap();
+        let mut ink = 0;
+        for (i, px) in pixels.as_chunks::<4>().0.iter().enumerate() {
+            if px[3] == 0 {
+                continue;
+            }
+            ink += 1;
+            let (x, y) = (i as u32 % info.width, i as u32 / info.width);
+            assert!(
+                x > 0 && y > 0 && x + 1 < info.width && y + 1 < info.height,
+                "{source} at {x},{y}"
+            );
+        }
+        assert!(ink > 0, "{source}");
+    }
+}

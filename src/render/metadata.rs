@@ -48,7 +48,7 @@ impl SvgSource {
             return Ok(tex);
         }
         let written = match &self.input {
-            Input::Latex(input) => match without_comments(input) {
+            Input::Latex(input) => match crate::latex::preprocess::source_without_comments(input) {
                 Cow::Borrowed(text) => return Ok(text),
                 Cow::Owned(text) => text,
             },
@@ -57,37 +57,6 @@ impl SvgSource {
         };
         // Failed or cancelled writes leave the cache available for a retry.
         Ok(self.tex.get_or_init(|| written.into_boxed_str()))
-    }
-}
-
-/// Backslash quotes the next TeX control symbol. Preserve line breaks so a
-/// stripped comment cannot join a control word to the following letters.
-fn without_comments(input: &str) -> Cow<'_, str> {
-    let mut kept = 0;
-    let mut clean = String::new();
-    let mut pos = 0;
-    while let Some(offset) = input[pos..].find('%') {
-        let percent = pos + offset;
-        pos = percent + 1;
-        if input.as_bytes()[..percent]
-            .iter()
-            .rev()
-            .take_while(|&&b| b == b'\\')
-            .count()
-            % 2
-            == 1
-        {
-            continue;
-        }
-        clean.push_str(&input[kept..percent]);
-        pos += input[pos..].find(['\n', '\r']).unwrap_or(input.len() - pos);
-        kept = pos;
-    }
-    if kept == 0 {
-        Cow::Borrowed(input)
-    } else {
-        clean.push_str(&input[kept..]);
-        Cow::Owned(clean)
     }
 }
 
@@ -159,61 +128,51 @@ impl SvgOptions {
         const DESCRIPTION: &str = "<desc>Mathematical expression in TeX notation.</desc>";
         const ANNOTATION: &str = r#"<metadata><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow/><annotation encoding="application/x-tex">"#;
         const END: &str = "</annotation></semantics></math></metadata>";
-        let title = self.title.as_deref().or_else(|| {
-            tex.map(|s| {
-                if s.trim_start().is_empty() {
-                    "Empty mathematical expression"
-                } else {
-                    s
-                }
-            })
-        });
         let label = self.aria_label.as_deref();
         let role = if label.is_some() {
             r#" role="img" aria-label=""#
-        } else if title.is_some() {
+        } else if self.title.is_some() || tex.is_some() {
             r#" role="img""#
         } else {
             ""
         };
-        if limits.max_bytes.is_some() {
-            let len = role.len()
-                + label.map_or(0, |s| xml_escaped_len(s) + 1)
-                + title.map_or(0, |s| xml_escaped_len(s) + "<title></title>".len())
-                + tex.map_or(0, |s| {
-                    xml_escaped_len(s) + DESCRIPTION.len() + ANNOTATION.len() + END.len()
-                });
-            check_len(len, limits)?;
-        }
-        let mut attrs = role.to_owned();
+        let tex = tex.map(|s| escape(s, limits)).transpose()?;
+        let label = label.map(|s| escape(s, limits)).transpose()?;
+        let title = if let Some(title) = self.title.as_deref() {
+            Some(escape(title, limits)?)
+        } else {
+            tex.as_deref().map(|source| {
+                Cow::Borrowed(if source.trim_start().is_empty() {
+                    "Empty mathematical expression"
+                } else {
+                    source
+                })
+            })
+        };
+        let attrs_len = role.len() + label.as_deref().map_or(0, |s| s.len() + 1);
+        let body_len = title
+            .as_deref()
+            .map_or(0, |s| s.len() + "<title></title>".len())
+            + tex.as_deref().map_or(0, |s| {
+                s.len() + DESCRIPTION.len() + ANNOTATION.len() + END.len()
+            });
+        check_len(attrs_len + body_len, limits)?;
+        let mut attrs = String::with_capacity(attrs_len);
+        attrs.push_str(role);
         if let Some(label) = label {
-            emit::push_xml_escaped(&mut attrs, label);
+            attrs.push_str(&label);
             attrs.push('"');
         }
-        let mut body = String::with_capacity(
-            title.map_or(0, str::len)
-                + tex.map_or(0, str::len)
-                + DESCRIPTION.len()
-                + ANNOTATION.len()
-                + END.len()
-                + 15,
-        );
-        let mut escaped_title = 0..0;
+        let mut body = String::with_capacity(body_len);
         if let Some(title) = title {
             body.push_str("<title>");
-            let start = body.len();
-            emit::push_xml_escaped(&mut body, title);
-            escaped_title = start..body.len();
+            body.push_str(&title);
             body.push_str("</title>");
         }
         if let Some(tex) = tex {
             body.push_str(DESCRIPTION);
             body.push_str(ANNOTATION);
-            if title.is_some_and(|title| std::ptr::eq(title, tex)) {
-                body.extend_from_within(escaped_title);
-            } else {
-                emit::push_xml_escaped(&mut body, tex);
-            }
+            body.push_str(&tex);
             body.push_str(END);
         }
         Ok(SvgMetadata { attrs, body })
@@ -238,20 +197,20 @@ fn canonical_tex(expr: &CompactExpr, limits: &SvgLimits) -> Result<String> {
     )
 }
 
-fn xml_escaped_len(value: &str) -> usize {
-    value.chars().fold(0usize, |length, ch| {
-        let add = if !xml_chars::is_xml_char(ch) {
-            3
-        } else {
-            match ch {
-                '<' | '>' => 4,
-                '&' => 5,
-                '"' | '\'' => 6,
-                _ => ch.len_utf8(),
-            }
-        };
-        length.saturating_add(add)
-    })
+fn escape<'a>(value: &'a str, limits: &SvgLimits) -> Result<Cow<'a, str>> {
+    check_len(value.len(), limits)?;
+    if !xml_chars::needs_xml_sanitization(value) {
+        return Ok(Cow::Borrowed(value));
+    }
+    if limits.max_bytes.is_some() {
+        let mut output = crate::writer::buffer::OutputBuffer::new(value.len(), limits.emission_limits());
+        emit::push_xml_escaped_repaired(&mut output, value);
+        Ok(Cow::Owned(output.finish()?))
+    } else {
+        let mut output = String::with_capacity(value.len());
+        emit::push_xml_escaped_repaired(&mut output, value);
+        Ok(Cow::Owned(output))
+    }
 }
 
 fn check_len(len: usize, limits: &SvgLimits) -> Result<()> {
@@ -301,7 +260,8 @@ mod tests {
         prepared.to_svg_text(&render).unwrap();
         let markup = prepared.source.default.get().unwrap();
         parsed.to_svg_text().unwrap();
-        assert!(Arc::ptr_eq(markup, prepared.source.default.get().unwrap()));
+        let again = parsed.prepare_render(&render).unwrap();
+        assert!(Arc::ptr_eq(markup, again.source.default.get().unwrap()));
         assert_eq!(prepared.source.tex.get().unwrap().as_ref(), "x");
     }
 }

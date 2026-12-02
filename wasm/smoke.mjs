@@ -53,6 +53,8 @@ for (const [write, bounded] of [['toSvg', 'toSvgWithLimits'], ['toSvgText', 'toS
 }
 const ast = parsed.toAst();
 assert.ok(!wasm.convertSvg('x', 'latex', true, false).includes('<annotation'));
+assert.ok(!parsed.toSvg(16, false, false).includes('<title>'));
+assert.ok(!parsed.toSvgText(16, false, false).includes('<desc>'));
 assert.ok(!parsed.toSvgWithOptions(16, false, 'Equation', undefined, undefined, false).includes('<annotation'));
 const labelledSvg = parsed.toSvgWithOptions(16, false, 'Equation', 'x squared', 'eq_1_');
 if (

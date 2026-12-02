@@ -272,7 +272,8 @@ are outside the renderer’s text model.
 PNG and JPEG fit wide expressions proportionally to 8,192 pixels, including
 the shared 0.08 em canvas padding. Set a smaller width with
 `RasterLimits::with_max_width`. The fitted height must also fit 8,192 pixels
-and the fitted area must fit `max_pixels`. The CLI prints a warning when it
+and the fitted area must fit `max_pixels`. A fit below 25% of the requested
+scale returns an error. Split the expression or render to SVG for that width. The CLI prints a warning when it
 fits an image. Library callers can retrieve the warning through the diagnostic
 render methods. Use `mathema render --scale 0.5` to request half-size output
 or `--scale 2` for double resolution. SVG keeps the requested dimensions.
@@ -280,13 +281,15 @@ or `--scale 2` for double resolution. SVG keeps the requested dimensions.
 Format names: `latex` (`tex`), `mathml` (`mml`), `omml`, `mtef`, `unicodemath` (`um`), `svg`, `png`, `jpeg` (`jpg`).
 
 Conversion and render commands use embedded-outline SVG by default. The builder
-method to_svg_text and the WASM method toSvgText explicitly select the
-client-font text backend. Both include an accessible title, description and
-MathML `application/x-tex` annotation by default. LaTeX conversions use the
-XML-escaped input. AST and other input formats use the expression’s generated
-TeX. MathML reader diagnostics identify discarded source annotations.
-`SvgOptions::with_source_metadata(false)` omits source-derived metadata.
-Callers can supply their own title, ARIA label and glyph ID prefix.
+method `to_svg_text` and the WASM method `toSvgText` select the client-font
+text backend. Both include a title, description and MathML `application/x-tex`
+annotation. LaTeX input retains its spelling after TeX comments are stripped
+and XML characters are escaped. Other formats and AST inputs use generated
+TeX. The MathML reader reports discarded source annotations.
+
+Use `--no-source-metadata` with `mathema render` or `mathema convert`, or use
+`SvgOptions::with_source_metadata(false)`. Explicit titles, ARIA labels and
+glyph ID prefixes still apply.
 
 ### LaTeX output profile
 

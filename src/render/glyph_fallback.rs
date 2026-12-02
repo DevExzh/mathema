@@ -961,6 +961,7 @@ mod tests {
         assert_eq!(resolve('\u{2A74}', false), Resolution::Recipe);
         assert_eq!(resolve('\u{4E2D}', false), Resolution::Notdef);
         assert!(text_run_needs_rewrite('★', FontId::RomanRegular));
+        assert!(text_run_needs_rewrite('ƒ', FontId::Math));
         assert!(text_run_needs_rewrite('\u{FE37}', FontId::RomanRegular));
         assert!(!text_run_needs_rewrite('a', FontId::RomanRegular));
         assert!(!text_run_needs_rewrite('\u{4E2D}', FontId::RomanRegular));

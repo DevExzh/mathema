@@ -182,8 +182,8 @@ pub(super) fn emit_svg_with_fonts_to(
     metadata: Option<&SvgMetadata>,
 ) {
     let em = options.font_size_px;
-    let (view_x_px, width_px, depth_px) = canvas_bounds_px(root, em);
-    let height_px = root.height * em + depth_px;
+    let (view_x_px, width_px, ascent_px, depth_px) = canvas_bounds_px(root, em);
+    let height_px = ascent_px + depth_px;
 
     // Small padding so paths are not clipped at the exact bounding box edge
     // (matches the padding in emit.rs).
@@ -193,7 +193,7 @@ pub(super) fn emit_svg_with_fonts_to(
 
     emit_defs(svg, glyphs);
 
-    let baseline_y = root.height * em;
+    let baseline_y = ascent_px;
     emit_box_embedded(
         svg,
         root,
@@ -769,11 +769,10 @@ fn emit_svg_with_fonts_arena_to(
         arena,
         root,
         options,
-        bounds: (view_x_px, width_px, depth_px),
+        bounds: (view_x_px, width_px, ascent_px, depth_px),
     } = layout;
-    let root_box = arena.get(root);
     let em = options.font_size_px;
-    let height_px = root_box.height * em + depth_px;
+    let height_px = ascent_px + depth_px;
 
     // Small padding so paths are not clipped at the exact bounding box edge
     // (matches the padding in emit.rs).
@@ -783,7 +782,7 @@ fn emit_svg_with_fonts_arena_to(
 
     emit_defs(svg, glyphs);
 
-    let baseline_y = root_box.height * em;
+    let baseline_y = ascent_px;
     emit_box_arena_embedded(
         svg,
         arena,

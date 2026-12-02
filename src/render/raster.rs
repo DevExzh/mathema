@@ -232,10 +232,12 @@ pub enum ImageFormat {
 pub const DEFAULT_MAX_PIXELS: usize = 24 * 1024 * 1024;
 
 const MAX_DIMENSION: u32 = 8192;
+const MIN_FIT_RATIO: f64 = 0.25;
 
 /// Limits applied before allocating a raster canvas. Widths above
 /// `max_width` are scaled to fit, preserving the aspect ratio. The height
-/// and pixel count of the fitted image must fit the allocation budget.
+/// and pixel count of the fitted image must fit the allocation budget. A fit
+/// below 25% of the requested scale returns a render error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct RasterLimits {
@@ -734,9 +736,11 @@ pub(crate) fn raster_records_for_output(
     root: LayoutBoxId,
     options: &RasterOptions,
 ) -> Result<Vec<DiagnosticRecord>> {
-    let canvas = RasterCanvas::for_arena(arena, root, options, &RasterLimits::default())?;
     let mut records = raster_diagnostic_records_arena(arena, root, &options.render.fg_color);
-    if let Some(warning) = canvas.warning() {
+    // Diagnostics also describe formulas too tall or wide to allocate.
+    if let Ok(canvas) = RasterCanvas::for_arena(arena, root, options, &RasterLimits::default())
+        && let Some(warning) = canvas.warning()
+    {
         records.push(DiagnosticRecord::from_owned_write(
             warning,
             DiagnosticCode::RenderDownscaled,
@@ -871,6 +875,10 @@ fn compute_x_bounds(layout: &LayoutBox, x: f64) -> (f64, f64) {
     }
 }
 
+fn svg_dimension(pixels: f64) -> f64 {
+    (pixels * 1000.0).round() / 1000.0
+}
+
 struct RasterCanvas {
     width: u32,
     height: u32,
@@ -895,12 +903,25 @@ impl RasterCanvas {
         }
         let width_em = width + 2.0 * super::CANVAS_PADDING_EM;
         let requested_em = options.render.font_size_px * options.scale;
-        let requested_width = width_em * requested_em;
+        // Match the SVG viewport, including its three decimal places, before
+        // rounding up to whole raster pixels.
+        let requested_width =
+            svg_dimension(width * requested_em + 2.0 * (super::CANVAS_PADDING_EM * requested_em));
         let em = requested_em.min(f64::from(limits.max_width) / width_em);
-        let height_px = (height + depth + 2.0 * super::CANVAS_PADDING_EM) * em;
+        let height_px =
+            svg_dimension(height * em + depth * em + 2.0 * (super::CANVAS_PADDING_EM * em));
         if !requested_width.is_finite() || !height_px.is_finite() {
             return Err(crate::Error::Render {
                 message: "non-finite raster canvas dimensions".into(),
+            });
+        }
+        if em < requested_em * MIN_FIT_RATIO {
+            return Err(crate::Error::Render {
+                message: format!(
+                    "fitting {:.0} px into {} px would shrink the formula below 25% of its requested scale; split the expression or use SVG",
+                    requested_width.ceil(),
+                    limits.max_width
+                ),
             });
         }
         let width = requested_width
@@ -926,9 +947,8 @@ impl RasterCanvas {
         options: &RasterOptions,
         limits: &RasterLimits,
     ) -> Result<Self> {
-        let (left, width, depth) = super::emit::canvas_bounds_px_arena(arena, root, 1.0);
-        let root = arena.get(root);
-        Self::fit((left, width), root.height, depth, options, limits)
+        let (left, width, height, depth) = super::emit::canvas_bounds_px_arena(arena, root, 1.0);
+        Self::fit((left, width), height, depth, options, limits)
     }
 
     fn warning(&self) -> Option<Diagnostic> {
@@ -960,8 +980,8 @@ fn rasterize_layout_with_output(
     output: &OutputLimits,
 ) -> Result<(Vec<u8>, Option<Diagnostic>)> {
     output.check_bytes(0)?;
-    let (left, width, depth) = super::emit::canvas_bounds_px(root, 1.0);
-    let canvas = RasterCanvas::fit((left, width), root.height, depth, options, limits)?;
+    let (left, width, height, depth) = super::emit::canvas_bounds_px(root, 1.0);
+    let canvas = RasterCanvas::fit((left, width), height, depth, options, limits)?;
     paint_canvas(canvas, options, output, |pixmap, ctx, x, y| {
         emit_raster_box(pixmap, ctx, root, x, y, HorizontalTransform::identity());
     })

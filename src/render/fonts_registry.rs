@@ -467,6 +467,16 @@ mod tests {
     }
 
     #[test]
+    fn notdef_cmap_entry_has_no_embedded_glyph() {
+        let ch = '\u{ffff}';
+        assert_eq!(
+            face(FontId::RomanRegular).glyph_index(ch),
+            Some(ttf_parser::GlyphId(0))
+        );
+        assert_eq!(glyph_index(FontId::RomanRegular, ch), None);
+    }
+
+    #[test]
     fn missing_glyph_falls_back() {
         // A codepoint absent from lmroman falls back to a positive-width metric.
         let m = text_metrics('\u{1D538}', false, FontId::RomanRegular);

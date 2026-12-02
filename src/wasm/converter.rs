@@ -253,9 +253,14 @@ impl ParsedMath {
         &self,
         font_size_px: Option<f64>,
         display: Option<bool>,
+        source_metadata: Option<bool>,
     ) -> Result<String, JsValue> {
         let opts = render_options(font_size_px, display);
-        self.result.to_svg_with(&opts).map_err(to_js_err)
+        let options = crate::render::SvgOptions::new(opts)
+            .with_source_metadata(source_metadata.unwrap_or(true));
+        self.result
+            .to_svg_with_svg_options(&options)
+            .map_err(to_js_err)
     }
 
     /// Render standalone SVG with accessibility metadata and an ID prefix.
@@ -294,9 +299,15 @@ impl ParsedMath {
         &self,
         font_size_px: Option<f64>,
         display: Option<bool>,
+        source_metadata: Option<bool>,
     ) -> Result<String, JsValue> {
         let opts = render_options(font_size_px, display);
-        self.result.to_svg_text_with(&opts).map_err(to_js_err)
+        let options = crate::render::SvgOptions::new(opts)
+            .with_mode(crate::render::SvgMode::Text)
+            .with_source_metadata(source_metadata.unwrap_or(true));
+        self.result
+            .to_svg_with_svg_options(&options)
+            .map_err(to_js_err)
     }
 
     /// Render standalone SVG with a per-call output byte limit.

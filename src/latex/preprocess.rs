@@ -240,6 +240,17 @@ pub(crate) fn is_expansion_primitive(name: &str) -> bool {
     )
 }
 
+/// Preserve TeX spelling for SVG metadata, including literal percent signs
+/// in verbatim material. Use the same token boundaries as the parser.
+#[cfg(feature = "render")]
+pub(crate) fn source_without_comments(input: &str) -> Cow<'_, str> {
+    if input.contains('%') {
+        prepare_source(input, false).0
+    } else {
+        Cow::Borrowed(input)
+    }
+}
+
 /// Locate expandable words and strip comments in one traversal. Only allocate
 /// a replacement string if a real comment, outside a verbatim block, is found.
 fn prepare_source(input: &str, direct_leading_plim: bool) -> (Cow<'_, str>, bool, bool) {

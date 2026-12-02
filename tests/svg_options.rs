@@ -256,6 +256,15 @@ fn source_metadata_respects_comments_opt_out_and_input_format() {
             assert!(!svg.contains("<desc>"));
         }
     }
+    let literal = r"\verb|100%| + x";
+    let svg = from_latex(&format!("{literal}% draft"))
+        .unwrap()
+        .to_svg()
+        .unwrap();
+    assert_eq!(
+        source_text(&svg),
+        (Some(literal.into()), Some(literal.into()))
+    );
     let svg = mathema::convert("<math><mi>x</mi></math>", Format::MathML, Format::Svg).unwrap();
     assert_eq!(source_text(&svg), (Some("x".into()), Some("x".into())));
 }
