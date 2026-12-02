@@ -19,8 +19,11 @@ pub(super) fn rasterize(font: FontId, ch: char, px: f32) -> (Placement, Vec<u8>)
 
 // Larger glyphs keep only their placement in the cache. Their source window
 // depends on the current canvas, so materialize it immediately before blitting.
-const MAX_FULL_MASK_PIXELS: usize = 1024 * 1024;
-const TILE: usize = 512;
+// Both a cached glyph and one clipped tile use at most 1 MiB of transient
+// supersampled coverage and 64 KiB of downsampled coverage.
+const SUPERSAMPLE: usize = 4;
+const TILE: usize = 256;
+const MAX_FULL_MASK_PIXELS: usize = TILE * TILE;
 
 pub(in crate::render) fn rasterize_indexed(
     face: Face,
@@ -64,18 +67,38 @@ fn glyph_path(face: Face, gid: GlyphId) -> Option<tiny_skia::Path> {
 }
 
 fn coverage(path: &tiny_skia::Path, scale: f32, left: i32, top: i32, w: u32, h: u32) -> Vec<u8> {
-    // Mask and the subsequent premultiplied blit must both fit on wasm32.
-    if (w as usize)
-        .checked_mul(h as usize)
-        .and_then(|n| n.checked_mul(4))
-        .is_none()
-    {
-        return Vec::new();
-    }
-    let mut mask = Mask::new(w, h).expect("nonempty bounded glyph window");
-    let transform = Transform::from_row(scale, 0.0, 0.0, -scale, -(left as f32), top as f32);
+    // Both callers bound the destination area before multiplying dimensions.
+    // This also bounds a long, one-pixel-wide glyph on 32-bit targets.
+    debug_assert!(w > 0 && h > 0 && u64::from(w) * u64::from(h) <= MAX_FULL_MASK_PIXELS as u64);
+    let (sw, sh) = (w * SUPERSAMPLE as u32, h * SUPERSAMPLE as u32);
+    let mut mask = Mask::new(sw, sh).expect("nonempty bounded glyph window");
+    let k = SUPERSAMPLE as f32;
+    let transform = Transform::from_row(
+        scale * k,
+        0.0,
+        0.0,
+        -scale * k,
+        -(left as f32) * k,
+        top as f32 * k,
+    );
     mask.fill_path(path, FillRule::Winding, true, transform);
-    mask.take()
+
+    // Box-filter straight coverage before paint, mirroring or fractional blit.
+    let mut result = Vec::with_capacity(w as usize * h as usize);
+    let stride = sw as usize;
+    for band in mask.data().chunks_exact(stride * SUPERSAMPLE) {
+        for x in (0..stride).step_by(SUPERSAMPLE) {
+            let mut sum = 0u16;
+            for row in band.chunks_exact(stride) {
+                for &sample in &row[x..x + SUPERSAMPLE] {
+                    sum += u16::from(sample);
+                }
+            }
+            const AREA: u16 = (SUPERSAMPLE * SUPERSAMPLE) as u16;
+            result.push(((sum + AREA / 2) / AREA) as u8);
+        }
+    }
+    result
 }
 
 pub(super) fn draw_clipped(
@@ -156,6 +179,16 @@ mod tests {
         assert_eq!(glyph_id(FontId::MathScript, '+'), GlyphId(0));
         assert_eq!(glyph_id(FontId::Math, '漢'), GlyphId(0));
         assert_eq!(glyph_id(FontId::RomanRegular, '\u{ffff}'), GlyphId(0));
+    }
+
+    #[test]
+    fn subpixel_rule_preserves_fractional_coverage() {
+        let path = tiny_skia::PathBuilder::from_rect(Rect::from_xywh(0.0, 0.0, 4.0, 0.64).unwrap());
+        let alpha = coverage(&path, 1.0, 0, 1, 4, 1);
+        assert_eq!(alpha.len(), 4);
+        for value in alpha {
+            assert!(value.abs_diff(163) <= 8, "coverage {value}");
+        }
     }
 
     #[test]
