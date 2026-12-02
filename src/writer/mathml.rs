@@ -2483,7 +2483,11 @@ fn symbol_attributes(
     }
     if let Some(ch) = text.chars().next() {
         let fixed = match kind {
-            SymbolKind::Relation | SymbolKind::BinaryOp => bar || is_stretchy_vertical_arrow(ch),
+            SymbolKind::Relation | SymbolKind::BinaryOp => {
+                bar || is_stretchy_vertical_arrow(ch) || is_listed_bracket(text)
+            },
+            // A large operator's size is its own, as `\mathop` gives it.
+            SymbolKind::LargeOp => false,
             _ => is_stretchy_bracket(ch) || is_stretchy_vertical_arrow(ch),
         };
         if fixed && text.len() == ch.len_utf8() {
@@ -2532,6 +2536,11 @@ fn is_stretchy_accent(text: &str) -> bool {
 }
 
 /// Whether the dictionary lists a glyph as a large operator.
+/// A large operator the reader takes as one without `largeop="true"`.
+fn is_listed_large_operator(ch: char) -> bool {
+    crate::unicode::symbols::nary_op_to_latex(ch).is_some()
+}
+
 fn is_large_operator(text: &str) -> bool {
     single_operator_char(text)
         .is_some_and(|ch| crate::unicode::symbols::nary_op_to_latex(ch).is_some())
@@ -2774,6 +2783,9 @@ fn fenced_content_needs_stretch(content: &[FencedItem]) -> bool {
 
 fn write_mo_char(w: &mut XmlWriter, ch: char, movable: Option<bool>) -> Result<()> {
     let mut elem = BytesStart::new("mo");
+    if !is_listed_large_operator(ch) {
+        elem.push_attribute(("largeop", "true"));
+    }
     if let Some(movable) = movable {
         elem.push_attribute(("movablelimits", if movable { "true" } else { "false" }));
     }
@@ -3108,13 +3120,23 @@ enum Beside {
     Other,
 }
 
-fn beside_symbol(kind: SymbolKind) -> Beside {
+fn beside_symbol(kind: SymbolKind, text: &str) -> Beside {
     match kind {
         SymbolKind::Ordinary | SymbolKind::Alphabetic | SymbolKind::Fence => Beside::Operand,
         SymbolKind::Close => Beside::Close,
+        // A bracket in a relation's class reads back as the bracket, which
+        // MathML does not space: its spaces are not the writer's to change.
+        SymbolKind::Relation if is_listed_bracket(text) => Beside::Other,
         SymbolKind::Relation => Beside::Relation,
         _ => Beside::Other,
     }
+}
+
+/// A glyph whose `<mo>` the reader always takes as an opening or closing
+/// bracket, whatever class it is marked with.
+fn is_listed_bracket(text: &str) -> bool {
+    let class = crate::unicode::operators::mo_class(text);
+    matches!(class.listed, Some(SymbolKind::Open | SymbolKind::Close))
 }
 
 fn beside_atom(atom: MathAtomType, symbol: bool) -> Beside {
@@ -3172,7 +3194,7 @@ fn beside(node: &MathNode) -> Beside {
         | MathNode::UnderOver { base, .. }
         | MathNode::PreScripts { base, .. } => beside_scripted(beside(base)),
         MathNode::Symbol(_, text) if text == "\u{2061}" => Beside::Space,
-        MathNode::Symbol(kind, _) => beside_symbol(*kind),
+        MathNode::Symbol(kind, text) => beside_symbol(*kind, text),
         MathNode::MathAtom { atom_type, content } => match &**content {
             MathNode::Space(_) | MathNode::ExplicitSpace { .. } => Beside::Space,
             // Written as an empty row, which reads back as nothing.
@@ -3214,7 +3236,7 @@ fn beside_fast(arena: &AstArena, id: NodeId) -> Beside {
         | CompactNode::UnderOver { base, .. }
         | CompactNode::PreScripts { base, .. } => beside_scripted(beside_fast(arena, base)),
         CompactNode::Symbol(_, sid) if arena.str_val(sid) == "\u{2061}" => Beside::Space,
-        CompactNode::Symbol(kind, _) => beside_symbol(kind),
+        CompactNode::Symbol(kind, sid) => beside_symbol(kind, arena.str_val(sid)),
         CompactNode::MathAtom { atom_type, content } => match arena.node(content) {
             CompactNode::Space(_) => Beside::Space,
             _ if is_blank_fast(arena, content) => Beside::Other,
@@ -4739,10 +4761,15 @@ fn write_mi_fast(buf: &mut XmlBuffer, s: &str) {
 
 #[inline]
 fn write_mo_char_fast(buf: &mut XmlBuffer, ch: char, movable: Option<bool>) {
+    if !is_listed_large_operator(ch) {
+        buf.push_str("<mo largeop=\"true\"");
+    } else {
+        buf.push_str("<mo");
+    }
     buf.push_str(match movable {
-        Some(true) => "<mo movablelimits=\"true\">",
-        Some(false) => "<mo movablelimits=\"false\">",
-        None => "<mo>",
+        Some(true) => " movablelimits=\"true\">",
+        Some(false) => " movablelimits=\"false\">",
+        None => ">",
     });
     write_inline_glyph(buf, ch);
     buf.push_str("</mo>");
@@ -5800,7 +5827,7 @@ mod tests {
         let config = Config::default();
         let output = MathmlWriter::write_compact(&compact, &config).unwrap();
         assert!(
-            output.contains("<mo movablelimits=\"false\">&lt;</mo>"),
+            output.contains("<mo largeop=\"true\" movablelimits=\"false\">&lt;</mo>"),
             "compact output: {output}"
         );
         assert!(!output.contains("><<"), "compact output: {output}");

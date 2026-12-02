@@ -702,8 +702,9 @@ fn write_escaped_undefined_command(
             write_brace_prescripts(buf, arena, script);
             continue;
         }
+        // Empty rows write nothing: the `\}` follows the node before them.
         if !empty_nary_body
-            && let Some(&last) = children.last()
+            && let Some(&last) = children.iter().rev().find(|&&id| !is_blank_row(arena, id))
             && !ends_with_idotsint
             && (is_bare_large_op(arena, last)
                 || !last_is_body && needs_space(arena, Some(last), group))
@@ -1780,10 +1781,11 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                 buf.push('{');
                 write_nodes(buf, arena, span);
                 buf.push('}');
-            } else if children.len() == 1 {
+            } else if let Some(only) = sole_written_child(arena, children) {
                 // Single-child Row: emit without braces to keep output canonical.
-                // This avoids `{11}` vs `11` round-trip divergence.
-                write_node(buf, arena, children[0]);
+                // This avoids `{11}` vs `11` round-trip divergence. Empty
+                // rows beside the child write nothing, so it is still alone.
+                write_node(buf, arena, only);
             } else if row_produces_only_digits(arena, span) {
                 // Row produces only digit characters — braces would cause
                 // re-parse divergence since digits merge into one Number token.
@@ -4738,6 +4740,30 @@ fn would_merge_with_buffer(buf: &str, arena: &AstArena, id: NodeId) -> bool {
         },
         _ => false,
     }
+}
+
+/// The one child of a row that writes anything, beside empty rows only.
+fn sole_written_child(arena: &AstArena, children: &[NodeId]) -> Option<NodeId> {
+    if let [only] = children {
+        return Some(*only);
+    }
+    let mut written = children.iter().filter(|&&id| !is_blank_row(arena, id));
+    match (written.next(), written.next()) {
+        (Some(&only), None) => Some(only),
+        _ => None,
+    }
+}
+
+/// A row of nothing but such rows, which writes nothing.
+fn is_blank_row(arena: &AstArena, id: NodeId) -> bool {
+    let mut pending = vec![id];
+    while let Some(id) = pending.pop() {
+        let CompactNode::Row(span) = *arena.node(id) else {
+            return false;
+        };
+        pending.extend_from_slice(arena.children(span));
+    }
+    true
 }
 
 /// Check if a node is an empty Row.

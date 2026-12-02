@@ -1143,6 +1143,7 @@ fn write_structured_nodes_with_style(
         }
         if wrote_node
             && !matches!(node, MathNode::Text(_, _))
+            && !after_opening(out)
             && needs_space_before_with_style(node, current_style)
         {
             out.push(' ');
@@ -2654,7 +2655,7 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
         let selected = select_mathchoice(node, current_style);
         let identifier = is_word(selected);
         let mut before = out.len();
-        if wrote_node && needs_space_before_with_style(node, current_style) {
+        if wrote_node && !after_opening(out) && needs_space_before_with_style(node, current_style) {
             out.push(' ');
         }
         let mut start = out.len();
@@ -2870,7 +2871,7 @@ fn separate_following_operand(
         && !first.is_whitespace();
     let joins = prefix
         || (previous_operator && (alphanumeric || point))
-        || (takes_prime && is_prime_char(first))
+        || (takes_prime && is_prime_char(first) && !after_opening(&out[..start]))
         || digits
         || fraction
         || nary_control
@@ -3490,15 +3491,29 @@ fn needs_operator_terminator(node: &MathNode, style: MathStyle) -> bool {
     }
 }
 
+/// Whether `out` ends in an opening bracket, after which a name or text
+/// needs no space: the reader drops one there.
+fn after_opening(out: &str) -> bool {
+    out.ends_with(['(', '[', '{', '⟨', '〖'])
+}
+
 fn needs_space_before_with_style(node: &MathNode, style: MathStyle) -> bool {
     match select_mathchoice(node, style) {
-        MathNode::Operator(_) | MathNode::Text(_, _) => true,
+        // A name the reader takes as letters needs no space: it reads back
+        // as the letters either way.
+        MathNode::Operator(attr) => is_unicode_function(&attr.name),
+        MathNode::Text(_, _) => true,
         MathNode::Row(children) => {
             let mut current_style = style;
             for child in children {
-                if let MathNode::StyleSwitch(value) = child {
-                    current_style = MathStyle::branch_from_switch(*value);
-                    continue;
+                match child {
+                    MathNode::StyleSwitch(value) => {
+                        current_style = MathStyle::branch_from_switch(*value);
+                        continue;
+                    },
+                    // An empty row writes nothing: what follows is first.
+                    MathNode::Row(row) if row.is_empty() => continue,
+                    _ => {},
                 }
                 return needs_space_before_with_style(child, current_style);
             }
@@ -4102,6 +4117,7 @@ fn write_structured_nodes_c_with_style(
         }
         if wrote_node
             && !matches!(*arena.node(id), CompactNode::Text(_, _))
+            && !after_opening(out)
             && needs_space_before_c_with_style(arena, id, current_style)
         {
             out.push(' ');
@@ -4810,7 +4826,11 @@ fn write_nodes_c_tracking(
             is_word_c(arena, selected)
         };
         let mut before = out.len();
-        if wrote_node && !atom && needs_space_before_c_with_style(arena, selected, current_style) {
+        if wrote_node
+            && !atom
+            && !after_opening(out)
+            && needs_space_before_c_with_style(arena, selected, current_style)
+        {
             out.push(' ');
         }
         let mut start = out.len();
@@ -4943,7 +4963,8 @@ fn needs_operator_terminator_c(arena: &AstArena, id: NodeId, style: MathStyle) -
 fn needs_space_before_c_with_style(arena: &AstArena, id: NodeId, style: MathStyle) -> bool {
     // Follows the node written first, so one path.
     match *arena.node(select_mathchoice_c(arena, id, style)) {
-        CompactNode::Operator { .. } | CompactNode::Text(_, _) => true,
+        CompactNode::Operator { name, .. } => is_unicode_function(arena.str_val(name)),
+        CompactNode::Text(_, _) => true,
         CompactNode::MathAtom {
             atom_type: MathAtomType::Inner,
             ..
@@ -4954,9 +4975,14 @@ fn needs_space_before_c_with_style(arena: &AstArena, id: NodeId, style: MathStyl
         CompactNode::Row(span) | CompactNode::Styled(_, span) => {
             let mut current_style = style;
             for &child in arena.children(span) {
-                if let CompactNode::StyleSwitch(value) = *arena.node(child) {
-                    current_style = MathStyle::branch_from_switch(value);
-                    continue;
+                match *arena.node(child) {
+                    CompactNode::StyleSwitch(value) => {
+                        current_style = MathStyle::branch_from_switch(value);
+                        continue;
+                    },
+                    // An empty row writes nothing: what follows is first.
+                    CompactNode::Row(span) if span.is_empty() => continue,
+                    _ => {},
                 }
                 return needs_space_before_c_with_style(arena, child, current_style);
             }
@@ -5422,14 +5448,14 @@ mod tests {
             MathNode::Identifier("x".into()),
             MathNode::MathChoice {
                 display: Box::new(operator("D")),
-                text: Box::new(operator("+")),
+                text: Box::new(operator("sin")),
                 script: Box::new(operator("S")),
                 script_script: Box::new(operator("Q")),
             },
         ]);
         assert_eq!(
             UnicodeMathWriter::write(&expr, &Config::default()).unwrap(),
-            "x +"
+            "x sin"
         );
     }
 

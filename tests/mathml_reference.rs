@@ -1188,3 +1188,37 @@ fn mod_arguments_are_not_groups() {
     // A single token is the argument as it is.
     assert!(mathml(r"a\mod n^2").contains("<msup><mi>n</mi>"));
 }
+
+/// What each writer writes reads back as itself: the second serialization
+/// is the first.
+#[test]
+fn first_serializations_are_fixed_points() {
+    use mathema::Format::UnicodeMath;
+    for (input, from, to) in [
+        (r"\pod'+1", LaTeX, UnicodeMath),
+        (r"\foo{+\ce{}}x", LaTeX, LaTeX),
+        (r"\bbsum", LaTeX, MathML),
+        (r"\mathop{\char59687}", LaTeX, MathML),
+        (r"\char65535", LaTeX, MathML),
+        (
+            "<math><mtext>a</mtext><mrow><mtext>b</mtext><mrow/></mrow></math>",
+            MathML,
+            UnicodeMath,
+        ),
+        (
+            "<math><mtext>a</mtext><mrow><mtext>b</mtext><mrow><mrow/></mrow></mrow></math>",
+            MathML,
+            LaTeX,
+        ),
+        (
+            "<math><mi>\u{3bb}</mi><mo>.</mo><mi>true</mi></math>",
+            MathML,
+            UnicodeMath,
+        ),
+        (r#"<math><mo largeop="true">⟦</mo></math>"#, MathML, MathML),
+    ] {
+        let once = convert(input, from, to).unwrap();
+        let twice = convert(&once, to, to).unwrap();
+        assert_eq!(twice, once, "{input} as {to:?}");
+    }
+}

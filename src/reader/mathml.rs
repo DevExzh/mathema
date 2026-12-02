@@ -2281,6 +2281,10 @@ impl<'a> MathmlCompactParser<'a> {
         let mark_fences = self.fence_depth == Some(self.depth);
         let vertical_line = matches!(name, "|" | "‖");
         let attrs = operator_attributes(start, mark_fences || vertical_line);
+        // The writer marks a large operator the table does not list.
+        if attrs.largeop && class.listed.is_none() && name.chars().count() == 1 {
+            kind = SymbolKind::LargeOp;
+        }
         self.sized_operator |= attrs.has_size;
         if attrs.separator {
             let sid = self.arena.push_str(name);
@@ -4303,6 +4307,8 @@ fn menclose_colors(start: &quick_xml::events::BytesStart<'_>) -> (Option<String>
 #[derive(Default)]
 struct OperatorAttributes {
     movable_limits: Option<bool>,
+    /// `largeop="true"`, which makes an unlisted glyph a large operator.
+    largeop: bool,
     has_size: bool,
     symbol_kind: Option<SymbolKind>,
     named_operator: bool,
@@ -4501,6 +4507,11 @@ fn operator_attributes(
                 if inspect_fences =>
             {
                 result.constrained = true;
+            },
+            "largeop" => {
+                result.largeop = fence_attr_value(&attr.value)
+                    .trim()
+                    .eq_ignore_ascii_case("true");
             },
             "movablelimits" => {
                 if result.movable_limits.is_none() {
@@ -7377,19 +7388,21 @@ mod tests {
     fn mathjax_class_rows_set_the_operator_class() {
         // MathJax 4 output for `\xrightarrow{f}`, `\xleftarrow[g]{f}`,
         // `\xlongequal{f}`: the outer REL row carries the class, the inner
-        // ORD only stops the arrow stretching as an operator.
+        // ORD only stops the arrow stretching as an operator. The empty NONE
+        // row writes nothing, so amsmath's `\overset` (a relation over a
+        // relation) is not braced into an ordinary atom.
         for (source, latex) in [
             (
                 r#"<math><mi>a</mi><mrow data-mjx-texclass="REL"><mrow data-mjx-texclass="NONE"></mrow><mover><mo data-mjx-texclass="ORD">&#x2192;</mo><mpadded width="+0.833em" lspace="0.278em" voffset="-.2em" height="-.2em"><mi>f</mi><mspace depth=".2em"></mspace></mpadded></mover></mrow><mi>b</mi></math>"#,
-                r"a{\overset{f}{\rightarrow}}b",
+                r"a\overset{f}{\rightarrow}b",
             ),
             (
                 r#"<math><mi>a</mi><mrow data-mjx-texclass="REL"><mrow data-mjx-texclass="NONE"></mrow><munderover><mo data-mjx-texclass="ORD">&#x2190;</mo><mpadded width="+0.833em" lspace="0.278em" voffset=".15em" depth="-.15em"><mi>g</mi></mpadded><mpadded width="+0.833em" lspace="0.278em" voffset="-.2em" height="-.2em"><mi>f</mi><mspace depth=".2em"></mspace></mpadded></munderover></mrow><mi>b</mi></math>"#,
-                r"a{\underset{g}{\overset{f}{\leftarrow}}}b",
+                r"a\underset{g}{\overset{f}{\leftarrow}}b",
             ),
             (
                 r#"<math><mi>a</mi><mrow data-mjx-texclass="REL"><mrow data-mjx-texclass="NONE"></mrow><mover><mo data-mjx-texclass="ORD">=</mo><mpadded width="+0.833em" lspace="0.278em" voffset="-.2em" height="-.2em"><mi>f</mi><mspace depth=".2em"></mspace></mpadded></mover></mrow><mi>b</mi></math>"#,
-                r"a{\overset{f}{=}}b",
+                r"a\overset{f}{=}b",
             ),
         ] {
             let latex_out = crate::from_mathml(source).unwrap().to_latex().unwrap();
