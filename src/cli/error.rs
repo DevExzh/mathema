@@ -38,6 +38,14 @@ pub enum CliError {
     #[diagnostic(code(mathema::io))]
     FileNotFound(String),
 
+    /// A single argument that names a file which does not exist.
+    #[error("no such file: {0}")]
+    #[diagnostic(
+        code(mathema::io),
+        help("to convert the argument itself as an expression, pass --inline")
+    )]
+    NoSuchInput(String),
+
     #[error("I/O error: {0}")]
     #[diagnostic(code(mathema::io))]
     Io(String),
@@ -83,7 +91,7 @@ impl CliError {
         match self {
             CliError::ParseWithSource { .. } | CliError::Conversion(_) => exit::DATAERR,
             CliError::DetectionFailed { .. } | CliError::Unsupported(_) => exit::USAGE,
-            CliError::FileNotFound(_) => exit::NOINPUT,
+            CliError::FileNotFound(_) | CliError::NoSuchInput(_) => exit::NOINPUT,
             CliError::Io(_) => exit::IOERR,
             CliError::OutputConflict(_) => exit::CANTCREAT,
             CliError::Render(_) => exit::SOFTWARE,

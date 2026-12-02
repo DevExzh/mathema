@@ -156,6 +156,16 @@ mathema render --format png -o out/ *.tex
 ```
 
 The `--from` / `-f` flag is optional; the format is auto-detected from file extension or content when omitted.
+A single argument is read as a file when one of that name exists, and as an
+expression otherwise. An argument that looks like a path (it has a file
+extension such as `.tex` or `.mml`, starts with `./`, `../` or `~/`, or sits in
+an existing directory) but names no file is an error rather than an
+expression; pass `--inline` to convert any argument as an expression.
+`-o <dir>` with a single input writes `<dir>/<stem>.<ext>` (`formula.<ext>` for
+an expression or stdin). An output that would overwrite an input, or two batch
+inputs with the same output name (`a/x.tex` and `b/x.tex` with `-o out/`), is
+refused before anything is written. `render --format png|jpeg` refuses to
+write image bytes to a terminal; give `-o`, redirect stdout, or pass `--force`.
 MTEF file arguments are treated as UTF-8 hex text by default. Pass
 `--mtef-binary` (or its `--binary` alias) to read raw MTEF bytes, including an
 OLE `Equation Native` header or a whole OLE object such as a `.docx`'s

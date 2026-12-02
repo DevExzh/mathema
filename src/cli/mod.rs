@@ -139,6 +139,11 @@ pub struct ConvertArgs {
     #[arg(long = "mtef-binary", visible_alias = "binary")]
     pub mtef_binary: bool,
 
+    /// Treat the single positional argument as an expression, even if a file
+    /// of that name exists or it looks like a path.
+    #[arg(long, conflicts_with = "mtef_binary")]
+    pub inline: bool,
+
     /// Input: file paths or an inline expression (reads stdin if omitted)
     pub input: Vec<String>,
 }
@@ -160,6 +165,11 @@ pub struct ValidateArgs {
     /// Read input as raw binary MTEF from a file or stdin. Implies `--from mtef`.
     #[arg(long = "mtef-binary", visible_alias = "binary")]
     pub mtef_binary: bool,
+
+    /// Treat the single positional argument as an expression, even if a file
+    /// of that name exists or it looks like a path.
+    #[arg(long, conflicts_with = "mtef_binary")]
+    pub inline: bool,
 
     /// Input: file paths or an inline expression (reads stdin if omitted)
     pub input: Vec<String>,
@@ -209,6 +219,10 @@ pub struct RenderArgs {
     #[arg(long)]
     pub id_prefix: Option<String>,
 
+    /// Write PNG or JPEG bytes to stdout even when it is a terminal.
+    #[arg(long)]
+    pub force: bool,
+
     /// Output file or directory (stdout if omitted)
     #[arg(short, long)]
     pub output: Option<PathBuf>,
@@ -224,6 +238,11 @@ pub struct RenderArgs {
     /// Read input as raw binary MTEF from a file or stdin. Implies `--from mtef`.
     #[arg(long = "mtef-binary", visible_alias = "binary")]
     pub mtef_binary: bool,
+
+    /// Treat the single positional argument as an expression, even if a file
+    /// of that name exists or it looks like a path.
+    #[arg(long, conflicts_with = "mtef_binary")]
+    pub inline: bool,
 
     /// Input: file paths or an inline expression (reads stdin if omitted)
     pub input: Vec<String>,
@@ -318,7 +337,7 @@ fn run_convert(args: ConvertArgs) -> Result<(), CliError> {
         }
         config = profile.config(config);
     }
-    let inputs = resolve_inputs(args.input)?;
+    let inputs = resolve_inputs(args.input, args.inline)?;
     validate_mtef_binary(args.mtef_binary, args.from, &inputs)?;
     validate_omml_dialect(args.omml_dialect, args.to)?;
     validate_mathml_profile(args.mathml_profile, args.to)?;
@@ -344,8 +363,9 @@ fn run_convert(args: ConvertArgs) -> Result<(), CliError> {
         );
     }
 
-    // Single input
+    // Single input. Check the output path before doing any work.
     let input = &inputs[0];
+    let out_path = single_output_path(input, args.output.as_deref(), format_extension(args.to))?;
     let source_name = input_source_name(input);
     let (result, diagnostics) = if args.mtef_binary {
         let bytes = read_binary_input(input, &config)?;
@@ -380,9 +400,9 @@ fn run_convert(args: ConvertArgs) -> Result<(), CliError> {
     };
     print_diagnostics(&source_name, &diagnostics, args.diagnostics);
 
-    match &args.output {
+    match out_path {
         Some(out_path) => {
-            std::fs::write(out_path, &result)
+            std::fs::write(&out_path, &result)
                 .map_err(|e| CliError::Io(format!("{}: {e}", out_path.display())))?;
         },
         None => {
@@ -491,7 +511,7 @@ fn run_convert_batch(
 
 fn run_validate(args: ValidateArgs) -> Result<(), CliError> {
     let config = make_config(args.lenient);
-    let inputs = resolve_inputs(args.input)?;
+    let inputs = resolve_inputs(args.input, args.inline)?;
     validate_mtef_binary(args.mtef_binary, args.from, &inputs)?;
     let is_batch = inputs.len() > 1;
 
@@ -653,7 +673,7 @@ fn run_render(args: RenderArgs) -> Result<(), CliError> {
     if let Some(Budget(limit)) = args.max_pixels {
         config = config.with_max_pixels(limit.unwrap_or(usize::MAX));
     }
-    let inputs = resolve_inputs(args.input)?;
+    let inputs = resolve_inputs(args.input, args.inline)?;
     validate_mtef_binary(args.mtef_binary, args.from, &inputs)?;
     let is_batch = inputs.len() > 1;
 
@@ -691,8 +711,16 @@ fn run_render(args: RenderArgs) -> Result<(), CliError> {
         );
     }
 
-    // Single input
+    // Single input. Check where the output goes before doing any work.
     let input = &inputs[0];
+    let output = single_output_path(input, args.output.as_deref(), format_extension(args.format))?;
+    if output.is_none() && args.format != Format::Svg {
+        check_binary_stdout(
+            args.format,
+            io::IsTerminal::is_terminal(&io::stdout()),
+            args.force,
+        )?;
+    }
     let source_name = input_source_name(input);
     let conv = if args.mtef_binary {
         let bytes = read_binary_input(input, &config)?;
@@ -732,7 +760,7 @@ fn run_render(args: RenderArgs) -> Result<(), CliError> {
                 conv.to_svg_with_svg_options(&svg_opts)
                     .map_err(CliError::from_render)?
             };
-            match &args.output {
+            match &output {
                 Some(p) => std::fs::write(p, &svg)
                     .map_err(|e| CliError::Io(format!("{}: {e}", p.display())))?,
                 None => print!("{svg}"),
@@ -755,7 +783,7 @@ fn run_render(args: RenderArgs) -> Result<(), CliError> {
                 conv.to_png_with(&raster_opts)
                     .map_err(CliError::from_render)?
             };
-            write_binary(&bytes, args.output.as_deref())?;
+            write_binary(&bytes, output.as_deref())?;
         },
         #[cfg(feature = "raster")]
         Format::Jpeg => {
@@ -774,7 +802,7 @@ fn run_render(args: RenderArgs) -> Result<(), CliError> {
                 conv.to_jpeg_with(&raster_opts)
                     .map_err(CliError::from_render)?
             };
-            write_binary(&bytes, args.output.as_deref())?;
+            write_binary(&bytes, output.as_deref())?;
         },
         _ => {
             return Err(CliError::Unsupported(format!(
@@ -1318,6 +1346,64 @@ fn validate_svg_mode(mode: SvgMode, target: Format) -> Result<(), CliError> {
     Ok(())
 }
 
+/// The file a single input's output is written to, or `None` for stdout.
+///
+/// `-o <dir>` (an existing directory, or a path ending in a separator) writes
+/// `<dir>/<stem>.<ext>`, named after the input file, or `formula.<ext>` for an
+/// expression or stdin. An output that is the input itself is refused.
+fn single_output_path(
+    input: &Input,
+    output: Option<&Path>,
+    ext: &str,
+) -> Result<Option<PathBuf>, CliError> {
+    let Some(output) = output else {
+        return Ok(None);
+    };
+    let source = match input {
+        Input::File(path) => Some(path.as_path()),
+        Input::Stdin | Input::Inline(_) => None,
+    };
+    let target = if output.is_dir() || ends_with_separator(output) {
+        output.join(output_file_name(source, ext))
+    } else {
+        output.to_owned()
+    };
+    if let Some(source) = source
+        && path_key(source) == path_key(&target)
+    {
+        return Err(CliError::OutputConflict(format!(
+            "refusing to overwrite the input {}",
+            source.display()
+        )));
+    }
+    if ends_with_separator(output) {
+        create_output_dir(Some(output))?;
+    }
+    Ok(Some(target))
+}
+
+fn ends_with_separator(path: &Path) -> bool {
+    path.as_os_str()
+        .to_string_lossy()
+        .ends_with(std::path::is_separator)
+}
+
+/// Refuse to write image bytes to a terminal unless `--force` is given.
+#[cfg(feature = "render")]
+fn check_binary_stdout(
+    format: Format,
+    stdout_is_terminal: bool,
+    force: bool,
+) -> Result<(), CliError> {
+    if stdout_is_terminal && !force {
+        return Err(CliError::Unsupported(format!(
+            "refusing to write {} data to a terminal: pass -o <file>, redirect stdout, or pass --force",
+            format_extension(format).to_ascii_uppercase()
+        )));
+    }
+    Ok(())
+}
+
 /// Plan the output file of every batch input before anything is written.
 ///
 /// With `-o <dir>` each output is `<dir>/<stem>.<ext>`; without it the output
@@ -1481,7 +1567,24 @@ impl ConvertOptions {
 }
 
 /// Resolve the `input` positional args into a list of `Input` items.
-fn resolve_inputs(input: Vec<String>) -> Result<Vec<Input>, CliError> {
+///
+/// A single argument is a file when one of that name exists. Otherwise it is
+/// an expression, unless it looks like a path (see [`looks_like_path`]): a
+/// mistyped file name is reported rather than converted as text. `--inline`
+/// always reads the argument as an expression.
+fn resolve_inputs(input: Vec<String>, inline: bool) -> Result<Vec<Input>, CliError> {
+    if inline {
+        let mut input = input.into_iter();
+        return match (input.next(), input.next()) {
+            (Some(expression), None) => Ok(vec![Input::Inline(expression)]),
+            (None, _) => Err(CliError::Unsupported(
+                "--inline needs an expression argument".into(),
+            )),
+            (Some(_), Some(_)) => Err(CliError::Unsupported(
+                "--inline takes a single expression; quote it if it contains spaces".into(),
+            )),
+        };
+    }
     if input.is_empty() {
         return Ok(vec![Input::Stdin]);
     }
@@ -1490,6 +1593,9 @@ fn resolve_inputs(input: Vec<String>) -> Result<Vec<Input>, CliError> {
         let path = Path::new(s);
         if path.exists() {
             return Ok(vec![Input::File(path.to_owned())]);
+        }
+        if looks_like_path(s) {
+            return Err(CliError::NoSuchInput(s.clone()));
         }
         // Not a file — treat as inline expression
         return Ok(vec![Input::Inline(s.clone())]);
@@ -1506,10 +1612,80 @@ fn resolve_inputs(input: Vec<String>) -> Result<Vec<Input>, CliError> {
     Ok(items)
 }
 
+/// Whether an argument that names no existing file was meant as a path: it
+/// has an input or output file extension, starts with `./`, `../` or `~/`, or
+/// sits in a directory that exists. Expressions such as `x^2`, `1/2` and
+/// `\frac{a}{b}` do not.
+fn looks_like_path(arg: &str) -> bool {
+    if arg.is_empty() || arg.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let path = Path::new(arg);
+    let relative_prefix = ["./", "../", "~/"]
+        .iter()
+        .any(|prefix| arg.starts_with(prefix))
+        || (cfg!(windows) && [".\\", "..\\"].iter().any(|prefix| arg.starts_with(prefix)));
+    let file_extension = detect::detect_from_extension(path).is_some()
+        || path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| {
+                ["xml", "bin", "txt", "ltx", "svg", "png", "jpg", "jpeg"]
+                    .iter()
+                    .any(|known| ext.eq_ignore_ascii_case(known))
+            });
+    let in_existing_dir = path.parent().is_some_and(|parent| {
+        !parent.as_os_str().is_empty() && parent.parent().is_some() && parent.is_dir()
+    });
+    relative_prefix || file_extension || in_existing_dir
+}
+
 #[cfg(test)]
 mod tests {
-    use super::input_for_format;
+    use super::{input_for_format, looks_like_path};
     use mathema::Format;
+
+    #[test]
+    fn expressions_do_not_look_like_paths() {
+        for expression in [
+            "x^2",
+            "1/2",
+            r"\frac{a}{b}",
+            "a/b",
+            "x + y",
+            "/x",
+            "sin.x",
+            "",
+        ] {
+            assert!(!looks_like_path(expression), "{expression}");
+        }
+    }
+
+    #[test]
+    fn file_names_look_like_paths() {
+        for path in [
+            "missing.tex",
+            "eq.MML",
+            "dir/missing.omml",
+            "./x",
+            "../x",
+            "~/x",
+            "/missing.bin",
+        ] {
+            assert!(looks_like_path(path), "{path}");
+        }
+        let dir = std::env::temp_dir().join("x");
+        assert!(looks_like_path(dir.to_str().unwrap()));
+    }
+
+    #[cfg(feature = "render")]
+    #[test]
+    fn image_bytes_are_refused_on_a_terminal_unless_forced() {
+        let format = Format::Svg;
+        assert!(super::check_binary_stdout(format, true, false).is_err());
+        assert!(super::check_binary_stdout(format, true, true).is_ok());
+        assert!(super::check_binary_stdout(format, false, false).is_ok());
+    }
 
     #[test]
     fn only_latex_keeps_reader_input_whitespace() {

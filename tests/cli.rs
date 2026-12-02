@@ -1146,3 +1146,115 @@ fn batch_render_detects_stem_collisions_before_writing() {
         .stderr(predicate::str::contains("would both be written to"));
     assert!(!out.exists());
 }
+
+#[test]
+fn a_missing_file_is_not_converted_as_an_expression() {
+    let dir = tempfile::tempdir().unwrap();
+    mathema()
+        .current_dir(dir.path())
+        .args([
+            "convert",
+            "--from",
+            "latex",
+            "--to",
+            "mathml",
+            "missing.tex",
+        ])
+        .assert()
+        .failure()
+        .code(66)
+        .stderr(predicate::str::contains("no such file: missing.tex"))
+        .stderr(predicate::str::contains("--inline"));
+}
+
+#[test]
+fn inline_reads_a_path_like_argument_as_an_expression() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("x.tex"), "y").unwrap();
+    mathema()
+        .current_dir(dir.path())
+        .args([
+            "convert", "--inline", "--from", "latex", "--to", "mathml", "x.tex",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("<mi>x</mi>"))
+        .stdout(predicate::str::contains("<mi>y</mi>").not());
+    mathema()
+        .args(["validate", "--inline", "--from", "latex", "a", "b"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("single expression"));
+}
+
+#[test]
+fn single_input_with_an_output_directory_writes_inside_it() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("eq.tex"), "x^2").unwrap();
+    std::fs::create_dir(dir.path().join("out")).unwrap();
+    mathema()
+        .current_dir(dir.path())
+        .args(["convert", "-t", "mathml", "-o", "out", "eq.tex"])
+        .assert()
+        .success();
+    let written = std::fs::read_to_string(dir.path().join("out/eq.mml")).unwrap();
+    assert!(written.contains("<msup>"), "{written}");
+
+    mathema()
+        .current_dir(dir.path())
+        .args(["convert", "-f", "latex", "-t", "mathml", "-o", "new/", "x"])
+        .assert()
+        .success();
+    assert!(dir.path().join("new/formula.mml").is_file());
+}
+
+#[test]
+fn single_input_refuses_to_overwrite_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("eq.tex"), "x^2").unwrap();
+    mathema()
+        .current_dir(dir.path())
+        .args(["convert", "-t", "latex", "-o", "eq.tex", "eq.tex"])
+        .assert()
+        .failure()
+        .code(73)
+        .stderr(predicate::str::contains("refusing to overwrite the input"));
+    mathema()
+        .current_dir(dir.path())
+        .args(["convert", "-t", "latex", "-o", ".", "eq.tex"])
+        .assert()
+        .failure()
+        .code(73);
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("eq.tex")).unwrap(),
+        "x^2"
+    );
+}
+
+#[cfg(feature = "raster")]
+#[test]
+fn render_png_to_a_pipe_still_writes_bytes() {
+    // The terminal refusal is unit-tested in src/cli; a pipe is not a terminal.
+    let output = mathema()
+        .args(["render", "-f", "latex", "--format", "png", "x"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    assert!(output.starts_with(b"\x89PNG"));
+}
+
+#[cfg(feature = "render")]
+#[test]
+fn render_with_an_output_directory_names_the_file_after_the_input() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("eq.tex"), "x").unwrap();
+    std::fs::create_dir(dir.path().join("out")).unwrap();
+    mathema()
+        .current_dir(dir.path())
+        .args(["render", "-o", "out", "eq.tex"])
+        .assert()
+        .success();
+    assert!(dir.path().join("out/eq.svg").is_file());
+}
