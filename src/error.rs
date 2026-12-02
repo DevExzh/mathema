@@ -1008,15 +1008,24 @@ impl Config {
 
     #[cfg(feature = "render")]
     pub(crate) fn svg_limits(&self) -> crate::SvgLimits {
-        crate::SvgLimits::unlimited().with_output_limits(&self.output_limits())
+        match self.output_limits().max_bytes {
+            Some(bytes) => crate::SvgLimits::with_max_bytes(bytes),
+            None => crate::SvgLimits::unlimited(),
+        }
     }
 
     #[cfg(feature = "raster")]
-    pub(crate) fn raster_request_limits(&self) -> crate::RasterRequestLimits {
-        let limits = crate::RasterRequestLimits::from(self.raster_limits);
-        match self.output_bytes {
-            OutputBytes::Automatic(_) => limits,
-            OutputBytes::Fixed(_) => limits.with_output_limits(self.output_limits()),
+    pub(crate) fn raster_request_limits(
+        &self,
+        pixel_override: Option<crate::RasterLimits>,
+    ) -> crate::RasterRequestLimits {
+        let limits = crate::RasterRequestLimits::from(pixel_override.unwrap_or(self.raster_limits));
+        if matches!(self.output_bytes, OutputBytes::Fixed(_))
+            && pixel_override != Some(crate::RasterLimits::unlimited())
+        {
+            limits.with_output_limits(self.output_limits())
+        } else {
+            limits
         }
     }
 

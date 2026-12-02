@@ -310,3 +310,28 @@ fn ordinary_large_renders_fit_the_defaults() {
     let prepared = parsed.prepare_render(&options.render).unwrap();
     assert_eq!(prepared.to_image(&options).unwrap(), png);
 }
+
+#[cfg(feature = "raster")]
+#[test]
+fn pixel_only_overrides_preserve_explicit_encoded_byte_limits() {
+    use mathema::{RasterLimits, RasterOptions};
+    let config = Config::default().with_max_output_bytes(Some(1));
+    let parsed = mathema::from_latex_with("x", &config).unwrap();
+    let options = RasterOptions::default();
+    let prepared = parsed.prepare_render(&options.render).unwrap();
+    let pixels = RasterLimits::with_max_pixels(1024);
+    for result in [
+        parsed.to_image_with_limits(&options, &pixels),
+        prepared.to_image_with_limits(&options, &pixels),
+    ] {
+        assert!(matches!(
+            result,
+            Err(mathema::Error::OutputLimit { limit: 1 })
+        ));
+    }
+    let unlimited = RasterLimits::unlimited();
+    assert_eq!(
+        parsed.to_image_with_limits(&options, &unlimited).unwrap(),
+        prepared.to_image_with_limits(&options, &unlimited).unwrap()
+    );
+}

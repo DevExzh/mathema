@@ -101,7 +101,8 @@ return `Result<String>`.
 
 Set the raster area with `Config::with_max_pixels(n)` or
 `RasterLimits::with_max_pixels(n)`. `RasterLimits::unlimited()` lifts the
-area and encoded-byte budgets. The hard 8,192-pixel per-side ceiling applies
+area and encoded-byte budgets. A finite per-call pixel limit preserves any
+explicit byte ceiling set on the configuration. The hard 8,192-pixel per-side ceiling applies
 to every raster request. The CLI accepts `--max-output-bytes N` on `convert`
 and `render`, and `--max-pixels N` on raster-enabled `render`. Both accept
 `unlimited`.

@@ -782,7 +782,7 @@ impl PreparedRender {
     /// Emit a raster image using the format and raster settings in `options`.
     #[cfg(feature = "raster")]
     pub fn to_image(&self, options: &raster::RasterOptions) -> Result<Vec<u8>> {
-        self.to_image_with_request_limits(options, &self.config.raster_request_limits())
+        self.to_image_with_request_limits(options, &self.config.raster_request_limits(None))
     }
 
     /// Emit a raster image while enforcing a caller-selected pixel budget.
@@ -792,7 +792,10 @@ impl PreparedRender {
         options: &raster::RasterOptions,
         limits: &raster::RasterLimits,
     ) -> Result<Vec<u8>> {
-        self.to_image_with_request_limits(options, &raster::RasterRequestLimits::from(*limits))
+        self.to_image_with_request_limits(
+            options,
+            &self.config.raster_request_limits(Some(*limits)),
+        )
     }
 
     /// Emit a raster image with pixel, output-byte, and cancellation limits.
@@ -822,7 +825,7 @@ impl PreparedRender {
     ) -> Result<(Vec<u8>, Vec<Diagnostic>)> {
         self.to_image_with_diagnostics_and_request_limits(
             options,
-            &self.config.raster_request_limits(),
+            &self.config.raster_request_limits(None),
         )
     }
 
@@ -851,7 +854,7 @@ impl PreparedRender {
     ) -> Result<(Vec<u8>, Vec<Diagnostic>)> {
         self.to_image_with_diagnostics_and_request_limits(
             options,
-            &raster::RasterRequestLimits::from(*limits),
+            &self.config.raster_request_limits(Some(*limits)),
         )
     }
 
