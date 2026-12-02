@@ -27,7 +27,8 @@ fn snapshot(path: &Path) -> String {
     let Ok(text) = std::str::from_utf8(&data) else {
         return format!("{name}\t{input:x}\tinvalid-utf8\n");
     };
-    let parsed = match crate::from_latex(text) {
+    use crate::reader::{Reader, latex::LatexReader};
+    let parsed = match LatexReader::parse_compact(text, &crate::error::Config::default()) {
         Ok(v) => v,
         Err(e) => {
             return format!(
@@ -37,8 +38,8 @@ fn snapshot(path: &Path) -> String {
         },
     };
     let mut row = format!("{name}\t{input:x}\tparsed");
-    let heap = parsed.expr();
-    let compact = parsed.compact_expr();
+    let compact = &parsed.expr;
+    let heap = compact.to_math_expr();
     for display in [false, true] {
         let options = RenderOptions {
             display_mode: Some(display),
@@ -86,20 +87,22 @@ fn snapshot(path: &Path) -> String {
                 SvgMode::Standalone => render_to_svg_standalone_with_diagnostics(&heap, &options),
                 SvgMode::Text => render_to_svg_text_with_diagnostics(&heap, &options),
             };
-            svg(
-                &mut hash,
-                result.map(|(svg, diagnostics)| {
-                    field_diagnostics(&mut row, diagnostics);
-                    svg
-                }),
-            );
+            match result {
+                Ok((output, diagnostics)) => {
+                    field(&mut hash, format!("{diagnostics:?}").as_bytes());
+                    svg(&mut hash, Ok(output));
+                },
+                Err(e) => svg(&mut hash, Err(e)),
+            }
             let opts = SvgOptions::new(options.clone()).with_mode(mode);
             svg(
                 &mut hash,
                 render_to_svg_compact_with_options(compact, &opts),
             );
             if let Ok(p) = &prepared {
-                svg(&mut hash, p.to_svg_with_svg_options(&opts));
+                let control = crate::RequestControl::with_max_work(usize::MAX);
+                svg(&mut hash, control.run(|| p.to_svg_with_svg_options(&opts)));
+                field(&mut hash, &(control.work() as u64).to_le_bytes());
                 let limit = SvgLimits::with_max_bytes(2048);
                 svg(
                     &mut hash,
@@ -111,10 +114,6 @@ fn snapshot(path: &Path) -> String {
     }
     row.push('\n');
     row
-}
-
-fn field_diagnostics(row: &mut String, diagnostics: Vec<crate::error::Diagnostic>) {
-    write!(row, "\t{:x}", Sha256::digest(format!("{diagnostics:?}"))).unwrap();
 }
 
 #[test]

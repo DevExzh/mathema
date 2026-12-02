@@ -1,5 +1,4 @@
-//! Font registry: maps logical font identities to embedded OpenType data,
-//! parsed `ttf_parser::Face`s, and font-derived glyph metrics.
+//! Logical font identities, style selection and per-glyph metrics.
 //!
 //! The renderer uses the Latin Modern *Math* font for all mathematical
 //! content (it carries the OpenType MATH table that drives stretchy

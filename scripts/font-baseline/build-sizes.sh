@@ -5,7 +5,7 @@ out=$(realpath -m "${1:?usage: build-sizes.sh OUTPUT}")
 mkdir -p "$out"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$out/target}"
 for features in cli render raster font-embed; do
-    cargo build --release --locked --bin mathema --features "$features"
+    cargo build --release --locked --bin mathema --features "cli,$features"
     cp "$CARGO_TARGET_DIR/release/mathema" "$out/native-$features"
     strip -o "$out/native-$features.stripped" "$out/native-$features"
 done

@@ -37,8 +37,10 @@ def checkout_revision(checkout, rev, generated):
         text = text.replace('"dep:ttf-parser"', '"dep:mathema-fonts"').replace('"dep:fontdue", ', '')
         text = re.sub(r'^(?:ttf-parser|fontdue) = .*\n', '', text, flags=re.MULTILINE)
         manifest.write_text(text)
-        (checkout / "build.rs").write_text('fn main() { println!("cargo::rustc-cfg=mathema_font_tables"); }\n')
-        subprocess.run(["cargo", "metadata", "--offline", "--format-version=1"],
+        (checkout / "build.rs").write_text(
+            'fn main() {\n    println!("cargo::rerun-if-changed=build.rs");\n'
+            '    println!("cargo::rustc-cfg=mathema_font_tables");\n}\n')
+        subprocess.run(["cargo", "metadata", "--format-version=1"],
                        cwd=checkout, stdout=subprocess.DEVNULL, check=True)
 
 
@@ -120,7 +122,7 @@ def corpus_capture(output, rev, generated, corpora):
                 target.write(f"\n#[cfg(test)]\n{decl}\n")
         manifest = checkout / "Cargo.toml"
         manifest.write_text(manifest.read_text().replace('[dev-dependencies]', '[dev-dependencies]\nsha2 = "0.10"'))
-        subprocess.run(["cargo", "metadata", "--offline", "--format-version=1"], cwd=checkout,
+        subprocess.run(["cargo", "metadata", "--format-version=1"], cwd=checkout,
                        stdout=subprocess.DEVNULL, check=True)
         args = ["cargo", "test", "--locked", "--lib", "--features", "raster",
                 "--config", "profile.test.opt-level=2"]

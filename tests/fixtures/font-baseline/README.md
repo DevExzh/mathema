@@ -33,3 +33,21 @@ The default comparison is exact. For a later raster cutover, `--aa` enables the 
 The capture also re-encodes the white PNG to check each JPEG's exact color input, quality and encoder output. The AA comparison measures the decoded mixed-content JPEGs separately. `traces/font-layout.txt` fixes upright and italic metrics, script accent attachments, fallback resolution, and transformed recipe paths. `faces/math-coverage.bin` records the nonzero Unicode coverage bitmap independently of the primary cmap.
 
 `sizes.tsv` measures the pinned Linux x86-64 release binaries and both web modules with Rust 1.98.1 and wasm-bindgen 0.2.130. Regenerate with `bash scripts/font-baseline/build-sizes.sh "$scratch/artifacts"` in the measured checkout and `python3 scripts/font-baseline/sizes.py "$scratch/artifacts"` (Python Brotli). Compression is per file. Native sizes may depend on checkout path and strip tool. Run `node scripts/font-baseline/compare-wasm.mjs "$scratch/artifacts"` to compare standalone and text SVG from both web modules against the native public-API hashes.
+
+## Generated-renderer comparison
+
+The comparison uses a disposable source export. Its manifest selects the host macro for rendering, and its build script selects the generated consumers. To run arbitrary Cargo checks there, pass `--generated --checkout-only --rev HEAD` to `capture.py` with a new directory.
+
+```sh
+python3 scripts/font-baseline/capture.py "$scratch/old"
+python3 scripts/font-baseline/capture.py "$scratch/generated" --rev HEAD --generated
+python3 scripts/font-baseline/compare.py "$scratch/old" "$scratch/generated" --generated --aa
+```
+
+For a corpus comparison, pass the same read-only input directories to both captures. Each per-input record includes the input digest and parse outcome. Successful inputs contribute both style sizes, heap and arena layout traces, geometry, ordered diagnostics, standalone and text SVG, prepared work counts and bounded output. The vector file records direct RGBA fills of vertical variants and assembly parts at two sizes and in both orientations.
+
+```sh
+python3 scripts/font-baseline/capture.py "$scratch/corpus-old" --rev 3013ffb4 --corpus "$corpus/fuzz_layout" --corpus "$corpus/fuzz_svg_embed" --corpus "$corpus/review-controlled-7000-render"
+python3 scripts/font-baseline/capture.py "$scratch/corpus-generated" --rev HEAD --generated --corpus "$corpus/fuzz_layout" --corpus "$corpus/fuzz_svg_embed" --corpus "$corpus/review-controlled-7000-render"
+diff -rq "$scratch/corpus-old" "$scratch/corpus-generated"
+```

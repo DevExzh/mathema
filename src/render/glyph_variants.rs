@@ -8,8 +8,6 @@
 //! 1. **Pre-designed variants**: Complete glyphs at specific larger sizes
 //! 2. **Glyph assembly**: Recipes for constructing arbitrarily tall glyphs from parts
 //!
-//! This module currently implements (1) — pre-designed variant selection.
-
 #[cfg(not(mathema_font_tables))]
 mod parsed;
 #[cfg(not(mathema_font_tables))]
