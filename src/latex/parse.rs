@@ -6438,18 +6438,18 @@ impl LatexCompactParser {
     /// `\mod`, amsmath's space, the name and `\,\,`.
     #[cold]
     #[inline(never)]
+    /// amsmath's `\mod`: the space, `{\operator@font mod}`, which is an
+    /// ordinary atom (no operator space, in a group or not), and `\,\,`.
     fn parse_mod(&mut self) -> NodeId {
-        // Less the thin space of an operator on either side.
         let space = self.mod_space(12);
-        if let CompactNode::Space(width) = *self.arena.node(space)
-            && let Some(width) = width.plus(Rational::new(-3, 18))
-        {
-            *self.arena.node_mut_in_place(space) = CompactNode::Space(width);
-        }
-        let name = self.mod_operator();
+        let content = self.mod_operator();
+        let name = self.arena.push_node(CompactNode::MathAtom {
+            atom_type: MathAtomType::Ord,
+            content,
+        });
         let after = self
             .arena
-            .push_node(CompactNode::Space(Rational::new(3, 18)));
+            .push_node(CompactNode::Space(Rational::new(6, 18)));
         let span = self.arena.push_children_deferred(&[space, name, after]);
         self.arena.push_node(CompactNode::Row(span))
     }

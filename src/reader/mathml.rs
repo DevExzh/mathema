@@ -2781,6 +2781,13 @@ impl<'a> MathmlCompactParser<'a> {
             _ => return None,
         };
         match *self.arena.node(only) {
+            // A name that is an ordinary atom (amsmath's `\mod`).
+            CompactNode::Operator { .. } if class == SymbolKind::Ordinary => {
+                Some(self.arena.push_node(CompactNode::MathAtom {
+                    atom_type,
+                    content: only,
+                }))
+            },
             // `|`/`‖` already write as ordinary TeX glyphs.
             CompactNode::Symbol(kind, _) if kind != class && kind != SymbolKind::Fence => {
                 Some(self.arena.push_node(CompactNode::MathAtom {

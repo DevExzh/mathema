@@ -90,7 +90,8 @@ fn mathml_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
         },
         CompactNode::MathAtom { atom_type, content }
             if matches!(*arena.node(content), CompactNode::Operator { name, limits }
-                if is_bmod(atom_type, arena.str_val(name), limits)) =>
+                if is_bmod(atom_type, arena.str_val(name), limits)
+                    || atom_type == MathAtomType::Ord) =>
         {
             None
         },
@@ -2318,6 +2319,9 @@ fn write_node_in(
                 && is_bmod(*atom_type, &attr.name, attr.limit_style)
             {
                 write_raw(w, BMOD)
+            } else if *atom_type == MathAtomType::Ord && matches!(**content, MathNode::Operator(_))
+            {
+                write_atom_group(w, content, "ORD", false, display_style)
             } else if let Some(kind) = atom_symbol_kind(*atom_type)
                 && let MathNode::Symbol(_, s) = content.as_ref()
                 && let Some(marker) = atom_marker(kind, s)
@@ -4108,6 +4112,11 @@ fn write_bare_node_fast(
                 && is_bmod(atom_type, arena.str_val(name), limits)
             {
                 buf.push_str(BMOD);
+            } else if atom_type == MathAtomType::Ord
+                && matches!(arena.node(content), CompactNode::Operator { .. })
+            {
+                // amsmath's `\mod` and `\mathord{\operatorname{…}}`.
+                write_atom_group_fast(buf, arena, content, "ORD", false, display_style);
             } else if let Some(kind) = atom_symbol_kind(atom_type)
                 && let CompactNode::Symbol(_, sid) = *arena.node(content)
                 && let Some(marker) = atom_marker(kind, arena.str_val(sid))

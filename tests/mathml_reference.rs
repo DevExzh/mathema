@@ -472,9 +472,10 @@ fn colons_mod_commas_and_implications_are_spaced_as_in_tex() {
         (r"a\bmod n", r"a\bmod n"),
         (r"a\pod{n}", r"a\quad (n)"),
         (r"a\pmod{n}", r"a\quad (\operatorname{mod}\,n)"),
+        // amsmath's `{\operator@font mod}` is an ordinary atom.
         (
             r"a\mod n",
-            r"a\hspace{0.8333333333333334em}\operatorname{mod}\,n",
+            r"a\quad \mathord{\operatorname{mod}}\mkern6mu n",
         ),
     ] {
         let written = convert(latex, LaTeX, LaTeX).unwrap();
@@ -956,4 +957,24 @@ fn menclose_notations_are_drawn_or_reported() {
             .iter()
             .any(|d| d.message.contains("longdiv"))
     );
+}
+
+/// amsmath's `\mod` is spaced the same whether or not it is in a group, and
+/// by the builder as by `convert`: its name is an ordinary atom.
+#[test]
+fn mod_is_spaced_alike_in_and_out_of_a_group() {
+    let flat = from_latex(r"a\mod n").unwrap();
+    let grouped = from_latex(r"a{\mod n}").unwrap();
+    assert_eq!(flat.to_mathml().unwrap(), grouped.to_mathml().unwrap());
+    assert_eq!(
+        flat.to_mathml().unwrap(),
+        convert(r"a\mod n", LaTeX, MathML).unwrap()
+    );
+    assert!(
+        flat.to_mathml()
+            .unwrap()
+            .contains(r#"<mrow data-mjx-texclass="ORD"><mi>mod</mi></mrow>"#)
+    );
+    #[cfg(feature = "render")]
+    assert_eq!(flat.to_svg().unwrap(), grouped.to_svg().unwrap());
 }
