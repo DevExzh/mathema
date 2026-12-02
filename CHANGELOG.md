@@ -235,6 +235,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`\begin{matrix} a \\ [b] \end{matrix}`), as in TeX; it was dropped. In
   `array`, where LaTeX skips the space, only a length is the row spacing, and
   `\cr` takes no bracket.
+- SVG, PNG, JPEG and the render geometry size the canvas by the ink, so a
+  smashed `\smash{-}` or `\smash[b]{g}` at the edge is no longer clipped away;
+  the box metrics used for layout are unchanged.
+- MathML `<mpadded>` follows MathML 3: an unsigned value sets a dimension and
+  a signed one (even `+0em`) changes it. A smashed or raised rule, ours or
+  KaTeX's and MathJax's, reads back as the rule; `width` and `lspace` padding
+  becomes space; any other attribute that cannot be kept is named in a
+  diagnostic.
+- `menclose` strikes are kept: horizontal as ulem's `\sout`, vertical as
+  `\cancel` with a writer diagnostic; `roundedbox circle` reports each
+  notation. Past the reader's 100 interpretations, a summary counts the ones
+  not listed, by kind.
+- Authored MathML operator properties are kept: `stretchy="true"` brackets
+  are paired as growing fences (an unpaired one is reported), a zero-spaced
+  `:` stays ordinary, and `<mi>∣</mi>` and `<mi>∥</mi>` keep their code points.
+- `\mod` takes its argument as amsmath does, unbraced: `\mod{a+b}^2` puts the
+  exponent on `b`, and `\pmod{n}^2` on the closing parenthesis.
+- UnicodeMath's horizontal smash `⬌` (U+2B0C) reads as its operand with a
+  diagnostic; it was an unknown character.
+- A replaced character (U+FFFD from `\char65535`) is the same element on every
+  read, and writers produce output that reads back as itself in more cases:
+  unlisted large operators carry `largeop`, empty rows add no braces or
+  spaces, and UnicodeMath puts no separator after an opening bracket.
 - The scripts of `\underbrace`, `\overbrace`, `\underbracket` and
   `\overbracket` are their labels in every format (`munder`, `m:limLow`, LaTeX
   `\underbrace{x}_n`, MTEF brace templates); they were subscripts of a group,
