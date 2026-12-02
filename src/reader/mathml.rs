@@ -1,3 +1,4 @@
+use nom::FindSubstring;
 use quick_xml::Reader;
 use quick_xml::events::Event;
 use quick_xml::name::NamespaceResolver;
@@ -347,7 +348,7 @@ impl<'a> MathmlCompactParser<'a> {
         // Only pay for tracking XML scopes when the rest of the fragment
         // can actually contain another declaration.
         self.nested_namespace_declarations =
-            self.source[self.reader.buffer_position() as usize..].contains("xmlns");
+            self.reader.get_ref().find_substring("xmlns").is_some();
         self.enter_xml_element(&element, empty)?;
         let name = element.local_name().into_inner();
         if name == "math" {
@@ -6885,6 +6886,27 @@ mod tests {
                 MathNode::Symbol(SymbolKind::BinaryOp, "+".into()),
                 MathNode::Number("1".into()),
             ])
+        );
+    }
+
+    #[test]
+    fn namespace_lookahead_uses_unread_xml_and_skips_plain_tokens() {
+        for root_attrs in ["", " xmlns='http://www.w3.org/1998/Math/MathML'"] {
+            let xml = format!("\u{feff}<math{root_attrs} alttext='数'><mi>数</mi></math>");
+            let mut parser = MathmlCompactParser::new(&xml, DisplayStyle::Block).unwrap();
+            parser.parse_root().unwrap();
+            assert!(!parser.nested_namespace_declarations);
+            assert_eq!(parser.namespaces.is_some(), !root_attrs.is_empty());
+        }
+        let xml = "\u{feff}<math alttext='数'><apply><p:plus xmlns:p='urn:local'/><ci>数</ci><cn>1</cn></apply></math>";
+        let mut parser = MathmlCompactParser::new(xml, DisplayStyle::Block).unwrap();
+        parser.parse_root().unwrap();
+        assert!(parser.nested_namespace_declarations);
+        assert!(
+            parser
+                .diagnostics
+                .iter()
+                .any(|d| d.message.contains("urn:local"))
         );
     }
 
