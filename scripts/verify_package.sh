@@ -32,6 +32,7 @@ notices = (
     "LICENSE", "LICENSE-UNICODE", "LICENSE-LATIN-MODERN.txt",
     "LICENSE-LATIN-MODERN-MATH.txt", "LICENSE-LPPL-1.3c.txt",
     "MANIFEST-Latin-Modern.txt", "MANIFEST-Latin-Modern-Math.txt", "NOTICE-FONTS.txt",
+    "NOTICE-MATHEMA-FONT-DATA.txt",
 )
 with tarfile.open(archive) as crate:
     def contents(name):

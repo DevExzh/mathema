@@ -41,6 +41,7 @@ jobs:
             exit 1
           fi
           node wasm/smoke.mjs web/src/lib/wasm web/src/lib/wasm-simd
+          node scripts/font-baseline/compare-wasm.mjs web/src/lib
       - name: Install JS dependencies
         working-directory: ./web
         run: bun install --frozen-lockfile --registry https://registry.npmjs.org
@@ -72,7 +73,7 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - run: cargo clippy --all-features --all-targets -- -D warnings
+      - run: cargo clippy --workspace --locked --all-features --all-targets -- -D warnings
 
   test:
     name: test
@@ -84,7 +85,7 @@ jobs:
       - name: Test (default features)
         run: cargo test
       - name: Test (all features)
-        run: cargo test --all-features
+        run: cargo test --workspace --all-features --locked
 
   no-default-features:
     name: build (library-only, no default features)
@@ -150,6 +151,9 @@ jobs:
         run: |
           cargo test --locked --target "$TARGET" --no-default-features --features render --lib writer::mtef::tests::hex
           cargo test --locked --target "$TARGET" --no-default-features --features render --lib writer::xml_chars::tests
+      - name: Check generated font bytes on the native ARM64 host
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        run: cargo test --locked -p mathema-fonts
 
   audit:
     name: cargo audit
@@ -170,7 +174,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@5445741acf05630efa19e221cc588ebe0842b13d # 1.88.0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - run: cargo check --all-features
+      - run: cargo check --workspace --all-features --locked
 
   miri:
     name: miri (unsafe checks)

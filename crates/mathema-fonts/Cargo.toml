@@ -1,0 +1,20 @@
+[package]
+name = "mathema-fonts"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Compile Mathema's Latin Modern source fonts into immutable renderer tables"
+license = "Apache-2.0"
+repository = "https://github.com/DevExzh/mathema"
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2 = "1"
+quote = "1"
+read-fonts = "=0.46.0"
+syn = "2"
+
+[dev-dependencies]
+sha2 = "0.10"

@@ -1,0 +1,15 @@
+mathema_fonts::include_fonts! {
+    Math => math("../../src/render/fonts/LatinModernMath-Regular.otf"),
+    RomanRegular => text("../../src/render/fonts/lmroman10-regular.otf"),
+    RomanBold => text("../../src/render/fonts/lmroman10-bold.otf"),
+    RomanItalic => text("../../src/render/fonts/lmroman10-italic.otf"),
+    RomanBoldItalic => text("../../src/render/fonts/lmroman10-bolditalic.otf"),
+    SansRegular => text("../../src/render/fonts/lmsans10-regular.otf"),
+    SansBold => text("../../src/render/fonts/lmsans10-bold.otf"),
+    SansItalic => text("../../src/render/fonts/lmsans10-oblique.otf"),
+    SansBoldItalic => text("../../src/render/fonts/lmsans10-boldoblique.otf"),
+    MonoRegular => text("../../src/render/fonts/lmmono10-regular.otf"),
+    MonoItalic => text("../../src/render/fonts/lmmono10-italic.otf"),
+    MonoBold => text("../../src/render/fonts/lmmonolt10-bold.otf"),
+    MonoBoldItalic => text("../../src/render/fonts/lmmonolt10-boldoblique.otf"),
+}

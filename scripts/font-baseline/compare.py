@@ -63,8 +63,9 @@ def compare_formula(path, a, b, rows):
     # Same full coverage must preserve the original paint. Also bound the
     # visible color error over black and over white for fractional coverage.
     solid = (old_alpha[:, :, 0] == 255) & (new_alpha[:, :, 0] == 255)
-    if np.any(a[solid] != b[solid]):
-        raise ValueError(f"{path.name}: solid paint changed")
+    clear = (old_alpha[:, :, 0] == 0) & (new_alpha[:, :, 0] == 0)
+    if np.any(a[solid | clear] != b[solid | clear]):
+        raise ValueError(f"{path.name}: solid or clear pixels changed")
     for bg in (0, 255):
         def composite(img, alpha):
             return (img[:, :, :3]*alpha + bg*(255-alpha) + 127)//255

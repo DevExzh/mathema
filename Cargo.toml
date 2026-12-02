@@ -1,3 +1,9 @@
+[workspace]
+members = ["crates/mathema-fonts"]
+default-members = ["."]
+exclude = ["fuzz"]
+resolver = "3"
+
 [package]
 name = "mathema"
 version = "0.1.0"

@@ -1,0 +1,12 @@
+Mathema compiled font data
+==========================
+
+Mathema contributors compile the original Latin Modern and Latin Modern
+Math OpenType files into Mathema-specific integer metrics, character maps,
+MATH and script-design tables, and shared delta-encoded contours. The
+generated data is identified by the Mathema v1 format and MATHEMA_FONT_DATA.
+The original font files retain their upstream names and contents.
+
+See NOTICE-FONTS.txt for the individual source files, hashes and upstream
+credits. Distribute these originals with the compiled data, this notice,
+the two GUST Font Licenses, the LPPL text and the two upstream manifests.
