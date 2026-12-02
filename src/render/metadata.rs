@@ -52,8 +52,8 @@ impl SvgSource {
                 Cow::Borrowed(text) => return Ok(text),
                 Cow::Owned(text) => text,
             },
-            Input::Parsed(parsed) => canonical_tex(&parsed.expr, limits)?,
-            Input::Compact(expr) => canonical_tex(expr, limits)?,
+            Input::Parsed(parsed) => canonical_tex_validated(&parsed.expr, limits)?,
+            Input::Compact(expr) => canonical_tex_validated(expr, limits)?,
         };
         // Failed or cancelled writes leave the cache available for a retry.
         Ok(self.tex.get_or_init(|| written.into_boxed_str()))
@@ -94,11 +94,20 @@ impl SvgOptions {
     ) -> Result<Arc<SvgMetadata>> {
         self.render.validate()?;
         reject_if_cancelled(limits)?;
+        crate::ast::validate_compact_for_write(&expr.arena, expr.roots, crate::ast::MAX_AST_DEPTH)?;
+        self.metadata_for_validated(expr, limits)
+    }
+
+    pub(super) fn metadata_for_validated(
+        &self,
+        expr: &CompactExpr,
+        limits: &SvgLimits,
+    ) -> Result<Arc<SvgMetadata>> {
         if let Some(source) = self.source.as_ref() {
             return self.metadata_from(source, limits);
         }
         let tex = (!self.omit_source)
-            .then(|| canonical_tex(expr, limits))
+            .then(|| canonical_tex_validated(expr, limits))
             .transpose()?;
         self.metadata_markup(tex.as_deref(), limits).map(Arc::new)
     }
@@ -181,7 +190,7 @@ impl SvgOptions {
 
 /// AST-only render calls use the TeX writer, which also enforces its byte
 /// budget while constructing the annotation.
-fn canonical_tex(expr: &CompactExpr, limits: &SvgLimits) -> Result<String> {
+fn canonical_tex_validated(expr: &CompactExpr, limits: &SvgLimits) -> Result<String> {
     let mut output = limits
         .output_limits
         .clone()
@@ -190,7 +199,7 @@ fn canonical_tex(expr: &CompactExpr, limits: &SvgLimits) -> Result<String> {
     if let Some(flag) = &limits.cancellation {
         output = output.with_cancellation(flag.clone());
     }
-    crate::writer::latex::LatexWriter::write_compact_with_limits(
+    crate::writer::latex::LatexWriter::write_validated_with_limits(
         expr,
         &crate::Config::default(),
         &output,

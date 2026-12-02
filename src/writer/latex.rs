@@ -41,6 +41,15 @@ impl LatexWriter {
         limits: &OutputLimits,
     ) -> Result<String> {
         super::validate_compact_for_write(expr, config)?;
+        Self::write_validated_with_limits(expr, config, limits)
+    }
+
+    /// Shared emission for a parser-owned or explicitly validated compact tree.
+    pub(crate) fn write_validated_with_limits(
+        expr: &CompactExpr,
+        config: &Config,
+        limits: &OutputLimits,
+    ) -> Result<String> {
         write_expr_validated_with_limits(expr, config, LossReport::default(), limits)
             .map(|(latex, _)| latex)
     }

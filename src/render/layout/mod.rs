@@ -521,6 +521,7 @@ struct LayoutCtx<'a> {
     base_pt: f32,
     /// MathML can request the display branch while retaining script optical size.
     display_choice: bool,
+    /// Use the OpenType glyph extents and script parameters of a TeX math box.
     font_math_box: bool,
     /// Inherited typography for a structured operator body. Explicit
     /// `Styled` descendants replace this face while composite descendants
@@ -1459,6 +1460,7 @@ struct ArenaLayoutCtx<'a> {
     /// The size of the node's own sign, as a multiple of its text.
     glyph_scale: f64,
     display_choice: bool,
+    /// Use the OpenType glyph extents and script parameters of a TeX math box.
     font_math_box: bool,
     styled_face: Option<TextStyle>,
 }

@@ -1246,7 +1246,7 @@ impl ConvertResult {
         let expr = self.output_expr()?;
         let mut options = SvgOptions::default().with_mode(mode);
         options.source = Some(self.svg_source());
-        crate::render::render_to_svg_compact_with_options(expr, &options)
+        crate::render::render_validated_svg(expr, &options)
     }
 
     /// Render to a standalone SVG and report missing embedded glyphs.
@@ -1264,7 +1264,7 @@ impl ConvertResult {
     /// Render a standalone SVG with metadata and compositing options.
     #[cfg(feature = "render")]
     pub fn to_svg_with_svg_options(&self, options: &crate::render::SvgOptions) -> Result<String> {
-        self.to_svg_with_svg_options_and_limits(options, &self.config.svg_limits())
+        crate::render::render_validated_svg(self.output_expr()?, &self.svg_options(options), &self.config.svg_limits())
     }
 
     /// Render a profiled SVG with an output-byte budget and cancellation flag.

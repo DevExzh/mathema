@@ -918,7 +918,7 @@ impl RasterCanvas {
         if em < requested_em * MIN_FIT_RATIO {
             return Err(crate::Error::Render {
                 message: format!(
-                    "fitting {:.0} px into {} px would shrink the formula below 25% of its requested scale; split the expression or use SVG",
+                    "fitting {:.0} px into {} px would shrink the formula below 25% of its requested scale. For readable output, split the expression or use SVG.",
                     requested_width.ceil(),
                     limits.max_width
                 ),
