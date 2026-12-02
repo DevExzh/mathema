@@ -702,7 +702,7 @@ fn write_escaped_undefined_command(
             write_brace_prescripts(buf, arena, script);
             continue;
         }
-        // Empty rows write nothing: the `\}` follows the node before them.
+        // Rows of nothing write nothing: the `\}` follows the node before them.
         if !empty_nary_body
             && let Some(&last) = children.iter().rev().find(|&&id| !is_blank_row(arena, id))
             && !ends_with_idotsint

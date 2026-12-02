@@ -3199,7 +3199,13 @@ fn beside(node: &MathNode) -> Beside {
             MathNode::Space(_) | MathNode::ExplicitSpace { .. } => Beside::Space,
             // Written as an empty row, which reads back as nothing.
             content if is_blank(content) => Beside::Other,
-            content => beside_atom(*atom_type, matches!(content, MathNode::Symbol(..))),
+            // The inner atom is the one written.
+            inner @ MathNode::MathAtom { .. } => beside(inner),
+            // A bracket is written as one, which reads back without the class.
+            content => beside_atom(
+                *atom_type,
+                matches!(content, MathNode::Symbol(_, text) if !is_listed_bracket(text)),
+            ),
         },
         // A size ends no list, and U+2061 has no width.
         MathNode::Space(_) | MathNode::ExplicitSpace { .. } | MathNode::SizeSwitch(_) => {
@@ -3240,7 +3246,13 @@ fn beside_fast(arena: &AstArena, id: NodeId) -> Beside {
         CompactNode::MathAtom { atom_type, content } => match arena.node(content) {
             CompactNode::Space(_) => Beside::Space,
             _ if is_blank_fast(arena, content) => Beside::Other,
-            content => beside_atom(atom_type, matches!(content, CompactNode::Symbol(..))),
+            // The inner atom is the one written.
+            CompactNode::MathAtom { .. } => beside_fast(arena, content),
+            // A bracket is written as one, which reads back without the class.
+            content => beside_atom(
+                atom_type,
+                matches!(*content, CompactNode::Symbol(_, sid) if !is_listed_bracket(arena.str_val(sid))),
+            ),
         },
         CompactNode::Space(_) | CompactNode::SizeScale(_) => Beside::Space,
         CompactNode::Nary { body, .. } if body.is_some() => beside_body(beside_fast(arena, body)),
@@ -5812,6 +5824,22 @@ mod tests {
             "compact output: {output}"
         );
         assert!(!output.contains("<mo><</mo>"), "compact output: {output}");
+    }
+
+    #[test]
+    fn a_bracket_of_relation_class_is_not_spaced_as_a_relation() {
+        // The bracket reads back as a bracket, which takes no relation space
+        // from its neighbours.
+        let expr = MathExpr::inline(vec![
+            MathNode::Identifier("a".into()),
+            MathNode::Symbol(SymbolKind::Relation, "]".into()),
+            MathNode::Symbol(SymbolKind::Relation, "=".into()),
+            MathNode::Identifier("b".into()),
+        ]);
+        let output = MathmlWriter::write(&expr, &Config::default()).unwrap();
+        assert!(!output.contains("space=\"0em\""), "{output}");
+        let again = crate::from_mathml(&output).unwrap().to_mathml().unwrap();
+        assert_eq!(again, output);
     }
 
     #[test]

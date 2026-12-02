@@ -930,6 +930,8 @@ fn mpadded_dimensions_are_kept_or_reported() {
         (r#"lspace="0.5em""#, r"{\enspace g\hspace{-0.5em}}", None),
         (r#"width="+1em""#, r"{g\quad }", None),
         (r#"width="1em""#, "g", Some("width")),
+        // Unsigned zero sets the width; only a signed zero changes nothing.
+        (r#"width="0em""#, "g", Some("width")),
         (
             r#"mathcolor="red" height="0em""#,
             r"\smash[t]{g}",
@@ -1033,17 +1035,21 @@ fn menclose_notations_are_drawn_or_reported() {
     // approximations by kind.
     let names: Vec<String> = (0..100).map(|i| format!("vendor{i}")).collect();
     let xml = format!(
-        r#"<math><menclose notation="{}"><mi>x</mi></menclose><menclose notation="circle"><mi>y</mi></menclose></math>"#,
+        r#"<math><menclose notation="{}"><mi>x</mi></menclose><menclose notation="circle"><mi>y</mi></menclose><mpadded voffset="0.2em"><mi>z</mi></mpadded></math>"#,
         names.join(" ")
     );
     let parsed = mathema::from_mathml_with(&xml, &config).unwrap();
-    assert_eq!(parsed.to_latex().unwrap(), r"x\boxed{y}");
-    assert!(
-        parsed.diagnostics().iter().any(|d| d.message
-            == "1 more reader interpretation was not listed: menclose notation=\"…\" was approximated as a rectangular box"),
-        "{:?}",
-        parsed.diagnostics().last()
-    );
+    assert_eq!(parsed.to_latex().unwrap(), r"x\boxed{y}z");
+    for summary in [
+        "1 more reader interpretation was not listed: menclose notation=\"…\" was approximated as a rectangular box",
+        "1 more reader interpretation was not listed: mpadded voffset is not represented; its content was kept without it",
+    ] {
+        assert!(
+            parsed.diagnostics().iter().any(|d| d.message == summary),
+            "{summary}: {:?}",
+            parsed.diagnostics()
+        );
+    }
     // A strike keeps its direction through LaTeX, or LaTeX's writer says it
     // could not.
     for (notation, warned) in [("horizontalstrike", false), ("verticalstrike", true)] {
@@ -1196,6 +1202,8 @@ fn first_serializations_are_fixed_points() {
     use mathema::Format::UnicodeMath;
     for (input, from, to) in [
         (r"\pod'+1", LaTeX, UnicodeMath),
+        (r"a\mathrel{]}=b", LaTeX, MathML),
+        (r"\foo\mathord{\mathrel{>}}>>B", LaTeX, MathML),
         (r"\foo{+\ce{}}x", LaTeX, LaTeX),
         (r"\bbsum", LaTeX, MathML),
         (r"\mathop{\char59687}", LaTeX, MathML),
@@ -1221,4 +1229,42 @@ fn first_serializations_are_fixed_points() {
         let twice = convert(&once, to, to).unwrap();
         assert_eq!(twice, once, "{input} as {to:?}");
     }
+}
+
+#[test]
+fn an_unpaired_stretchy_bracket_is_reported() {
+    for (xml, latex) in [
+        (r#"<math><mo stretchy="true">(</mo><mi>x</mi></math>"#, "(x"),
+        (r#"<math><mi>x</mi><mo stretchy="true">)</mo></math>"#, "x)"),
+    ] {
+        let parsed = from_mathml(xml).unwrap();
+        assert_eq!(parsed.to_latex().unwrap(), latex);
+        assert!(
+            parsed
+                .diagnostics()
+                .iter()
+                .any(|d| d.message.contains("has no partner")),
+            "{xml}: {:?}",
+            parsed.diagnostics()
+        );
+    }
+}
+
+#[test]
+fn an_undefined_command_group_is_spaced_by_what_it_writes() {
+    // The empty group after `+` writes nothing: `+` is last before `\}`,
+    // as it is when the escaped braces are read back.
+    for input in [r"\foo{+{}}x", r"\foo{a+\ce{}}x", r"\foo{+\ce{$}}x"] {
+        let once = convert(input, LaTeX, LaTeX).unwrap();
+        assert!(once.contains(r"+ \}"), "{input}: {once}");
+        assert_eq!(convert(&once, LaTeX, LaTeX).unwrap(), once, "{input}");
+    }
+    // A stray `}` leaves the group's empty row inside one more row.
+    let config = mathema::Config::default().with_strictness(mathema::Strictness::Lenient);
+    let once = mathema::from_latex_with(r"\foo{+\ce{$}}\ce{$}}x", &config)
+        .unwrap()
+        .to_latex()
+        .unwrap();
+    assert!(once.contains(r"+ \}"), "{once}");
+    assert_eq!(convert(&once, LaTeX, LaTeX).unwrap(), once);
 }

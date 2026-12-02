@@ -2930,3 +2930,38 @@ fn deprecated_svg_names_alias_the_text_backend() {
         svg_compare::drawing(annotated)
     );
 }
+
+#[test]
+fn a_box_around_smashed_content_keeps_the_content_on_the_canvas() {
+    let geometry = |input: &str| {
+        let parsed = LatexReader::parse(input, &Config::default()).unwrap();
+        let options = RenderOptions::default();
+        mathema::render::prepare_render(&parsed.expr, &options)
+            .unwrap()
+            .geometry(&options)
+            .unwrap()
+    };
+    let (boxed, plain) = (
+        geometry(r"\boxed{\smash{\displaystyle\sum}}"),
+        geometry(r"\displaystyle\sum"),
+    );
+    assert!(
+        boxed.height_px >= plain.height_px,
+        "{} >= {}",
+        boxed.height_px,
+        plain.height_px
+    );
+    // The tree layout behind `render_to_svg_text` sizes its canvas the same way.
+    let height = |input: &str| -> f64 {
+        let parsed = LatexReader::parse(input, &Config::default()).unwrap();
+        let svg = render_to_svg_text(&parsed.expr, &RenderOptions::default()).unwrap();
+        let start = svg.find(" height=\"").expect("height") + " height=\"".len();
+        let end = start + svg[start..].find('"').unwrap();
+        svg[start..end].trim_end_matches("px").parse().unwrap()
+    };
+    let (boxed, plain) = (
+        height(r"\boxed{\smash{\displaystyle\sum}}"),
+        height(r"\displaystyle\sum"),
+    );
+    assert!(boxed >= plain, "{boxed} >= {plain}");
+}
