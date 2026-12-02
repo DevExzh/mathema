@@ -1,42 +1,9 @@
-use super::{FontInfo, SvgPathBuilder};
+use super::{FontInfo, GlyphOutline, SvgPathBuilder};
 use crate::render::{
     font_cache::FontCache,
     fonts_registry::{self, FontId},
 };
 use std::sync::{Arc, LazyLock};
-
-pub(crate) type OutlineHandle = Arc<GlyphOutline>;
-#[derive(Default)]
-pub(crate) struct DefBuffer {}
-
-/// Extracted glyph outline ready for SVG embedding.
-#[derive(Debug, Clone)]
-pub struct GlyphOutline {
-    /// SVG path `d` attribute string in font units (y-negated).
-    path_data: String,
-    /// Horizontal advance width in font units.
-    pub advance_width: f64,
-}
-
-impl GlyphOutline {
-    pub(crate) fn size_hint(&self) -> usize {
-        self.path_data.len()
-    }
-    pub(crate) fn format_path(&self, _: &mut DefBuffer) -> &str {
-        &self.path_data
-    }
-
-    /// Return generated path data for direct SVG embedding.
-    ///
-    /// The only constructor is the OpenType outline converter below. It emits
-    /// command letters, digits, signs, decimal points, and whitespace through
-    /// [`crate::render::path_writer::PathWriter`], so the result is safe XML attribute content and does not
-    /// need another escaping scan when it is embedded in `<defs>`.
-    #[inline]
-    pub(crate) fn svg_path_data(&self) -> &str {
-        &self.path_data
-    }
-}
 
 /// Cache of extracted outlines keyed by `(font, char)`.
 ///

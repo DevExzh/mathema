@@ -10,7 +10,6 @@ pub mod arena;
 pub(crate) mod delimiter_paths;
 #[doc(hidden)]
 pub mod emit;
-#[cfg(not(mathema_font_tables))]
 mod font_cache;
 #[cfg(mathema_font_tables)]
 mod font_data;
@@ -123,7 +122,6 @@ pub fn release_thread_render_cache() -> bool {
 /// initialized once per process. In-flight renders can retain their own
 /// references and later renders can refill the caches.
 pub fn clear_font_caches() {
-    #[cfg(not(mathema_font_tables))]
     font_embed::clear_caches();
     #[cfg(not(mathema_font_tables))]
     fonts_registry::clear_cache();

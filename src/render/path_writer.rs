@@ -34,17 +34,16 @@ impl PathWriter {
         }
     }
 
+    /// Append an integer design coordinate from a compiled outline.
     #[cfg(mathema_font_tables)]
-    pub(super) fn reset(&mut self) {
-        self.buf.clear();
-        self.last_cmd = 0;
-        self.prev_was_number = false;
+    pub(super) fn push_i32(&mut self, value: i32) {
+        self.maybe_sep(if value < 0 { b'-' } else { b'0' });
+        if value < 0 {
+            self.buf.push('-');
+        }
+        push_u64(&mut self.buf, u64::from(value.unsigned_abs()));
+        self.prev_was_number = true;
         self.prev_had_dot = false;
-    }
-
-    #[cfg(mathema_font_tables)]
-    pub(super) fn as_str(&self) -> &str {
-        &self.buf
     }
 
     /// Start with a verbatim prefix (e.g. `"F:"`) that is not path data.

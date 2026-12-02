@@ -1,47 +1,36 @@
-use super::{FontId, SvgPathBuilder, fonts_registry};
-use crate::render::font_data::{GlyphId, face, replay};
+use super::{FontId, GlyphOutline, OutlineHandle, SvgPathBuilder, fonts_registry};
+use crate::render::{
+    font_cache::FontCache,
+    font_data::{GlyphId, face, replay},
+};
+use std::sync::{Arc, LazyLock};
 
-/// Document-local handle to a shared, nonempty path.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct GlyphOutline {
-    path: u16,
-    pub advance_width: f64,
-}
+// Unicode aliases, script designs and explicit variants of the same physical
+// glyph share one path. FontCache caps both entries and retained string capacity.
+static OUTLINES: LazyLock<FontCache<OutlineHandle>> = LazyLock::new(FontCache::new);
 
-pub(crate) type OutlineHandle = GlyphOutline;
-pub(crate) type DefBuffer = SvgPathBuilder;
-
-impl Default for DefBuffer {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl GlyphOutline {
-    pub(crate) fn size_hint(&self) -> usize {
-        256
-    }
-
-    pub(crate) fn format_path<'a>(&self, buffer: &'a mut DefBuffer) -> &'a str {
-        buffer.pw.reset();
-        replay(self.path, buffer);
-        buffer.pw.as_str()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn svg_path_data(&self) -> String {
-        self.format_path(&mut DefBuffer::default()).to_owned()
-    }
-}
-
-pub(crate) fn extract_glyph(font: FontId, ch: char) -> Option<GlyphOutline> {
+pub(crate) fn extract_glyph(font: FontId, ch: char) -> Option<OutlineHandle> {
     extract_glyph_by_id(font, fonts_registry::glyph_index(font, ch)?.0)
 }
 
-pub(crate) fn extract_glyph_by_id(font: FontId, id: u16) -> Option<GlyphOutline> {
-    let row = face(font).row(GlyphId(id)).filter(|row| row.path != 0)?;
-    Some(GlyphOutline {
-        path: row.path,
-        advance_width: f64::from(row.advance),
-    })
+pub(crate) fn extract_glyph_by_id(font: FontId, id: u16) -> Option<OutlineHandle> {
+    let font = font.physical();
+    OUTLINES.lookup(
+        font,
+        u32::from(id),
+        || {
+            let row = face(font).row(GlyphId(id)).filter(|row| row.path != 0)?;
+            let mut builder = SvgPathBuilder::new();
+            replay(row.path, &mut builder);
+            Some(Arc::new(GlyphOutline {
+                path_data: builder.finish(),
+                advance_width: f64::from(row.advance),
+            }))
+        },
+        |outline| outline.path_data.capacity(),
+    )
+}
+
+pub(crate) fn clear_caches() {
+    OUTLINES.clear();
 }

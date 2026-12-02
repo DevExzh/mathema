@@ -157,11 +157,11 @@ fn estimate_capacity(glyphs: &GlyphSet) -> usize {
     for fg in glyphs.fonts.values() {
         for outline in fg.glyphs.values() {
             // `<path id="…" d="…"/>` plus a reference (`<use …/>`) per glyph.
-            cap = cap.saturating_add(outline.size_hint() + 96);
+            cap = cap.saturating_add(outline.svg_path_data().len() + 96);
         }
     }
     for outline in glyphs.variants.values() {
-        cap = cap.saturating_add(outline.size_hint() + 96);
+        cap = cap.saturating_add(outline.svg_path_data().len() + 96);
     }
     cap.max(4096)
 }
@@ -218,7 +218,6 @@ fn emit_defs(svg: &mut impl SvgSink, glyphs: &GlyphSet) {
         return;
     }
 
-    let mut path_buffer = super::font_embed::DefBuffer::default();
     svg.push_str("<defs>");
 
     // Per-font glyph outlines, ordered by font index then codepoint.
@@ -231,7 +230,7 @@ fn emit_defs(svg: &mut impl SvgSink, glyphs: &GlyphSet) {
             svg.push_str(r#"<path id=""#);
             push_glyph_id(svg, *font, *ch as u32);
             svg.push_str(r#"" d=""#);
-            svg.push_str(outline.format_path(&mut path_buffer));
+            svg.push_str(outline.svg_path_data());
             svg.push_str(r#""/>"#);
         }
     }
@@ -245,7 +244,7 @@ fn emit_defs(svg: &mut impl SvgSink, glyphs: &GlyphSet) {
         svg.push_str("vg");
         push_u64(svg, u64::from(*id));
         svg.push_str(r#"" d=""#);
-        svg.push_str(outline.format_path(&mut path_buffer));
+        svg.push_str(outline.svg_path_data());
         svg.push_str(r#""/>"#);
     }
 

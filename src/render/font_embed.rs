@@ -13,6 +13,25 @@ mod generated;
 #[cfg(mathema_font_tables)]
 pub(crate) use generated::*;
 
+/// Embedded glyph paths are shared between documents while a bounded outline
+/// cache holds them. In-flight renders keep their own reference when it clears.
+pub(crate) type OutlineHandle = std::sync::Arc<GlyphOutline>;
+
+#[derive(Debug, Clone)]
+pub struct GlyphOutline {
+    path_data: String,
+    /// Horizontal advance width in font units.
+    pub advance_width: f64,
+}
+
+impl GlyphOutline {
+    /// The outline writer emits only ASCII path commands, numbers and separators.
+    #[inline]
+    pub(crate) fn svg_path_data(&self) -> &str {
+        &self.path_data
+    }
+}
+
 /// Font-level metrics needed for coordinate transforms.
 #[derive(Debug, Clone, Copy)]
 pub struct FontInfo {
@@ -55,10 +74,9 @@ impl SvgPathBuilder {
     // The v2 generator checks every control point is an exact signed integer.
     #[cfg(mathema_font_tables)]
     fn coord(&mut self, v: f32) {
-        self.pw.push_f64(f64::from(v));
+        self.pw.push_i32(v as i32);
     }
 
-    #[cfg(not(mathema_font_tables))]
     fn finish(self) -> String {
         self.pw.finish()
     }
@@ -255,8 +273,7 @@ mod tests {
             let Some(outline) = extract_glyph(FontId::Math, ch) else {
                 continue;
             };
-            let mut buffer = DefBuffer::default();
-            let path = outline.format_path(&mut buffer);
+            let path = outline.svg_path_data();
             assert!(
                 !crate::writer::xml_chars::needs_xml_sanitization(path),
                 "generated path for {ch:?} contains XML-sensitive bytes: {}",
