@@ -2519,7 +2519,7 @@ fn reduced_generated_equations_are_grouped_by_colour() {
                 "05534d54360000100000000000010101010100021c010001010100010002",
                 "008227000f010300000001000200863d0002003d000000000200000000",
             ),
-            r##"<mo>=</mo><mi>"##,
+            r##"<mo>=</mo><mo>"##,
         ),
         // A function name takes no scripts on nothing in another colour.
         (

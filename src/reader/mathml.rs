@@ -1901,19 +1901,18 @@ impl<'a> MathmlCompactParser<'a> {
 
     /// Read the name an U+2061 follows, or that of its scripts, as a function.
     fn mark_applied_function(&mut self, id: NodeId, alone: bool) {
+        // One letter is a function name where it is upright.
+        if let CompactNode::Styled(TextStyle::Normal, span) = *self.arena.node(id)
+            && let &[letter] = self.arena.children(span)
+            && let CompactNode::Identifier(name) = *self.arena.node(letter)
+            && single_accent_char(self.arena.str_val(name)).is_some_and(char::is_alphabetic)
+        {
+            if let Some(attrs) = self.arena.attrs(letter).cloned() {
+                self.arena.add_attrs(id, &attrs);
+            }
+            return self.name_function(id, name, alone);
+        }
         match *self.arena.node(id) {
-            // One letter is a function name where it is upright.
-            CompactNode::Styled(TextStyle::Normal, span)
-                if let &[letter] = self.arena.children(span)
-                    && let CompactNode::Identifier(name) = *self.arena.node(letter)
-                    && single_accent_char(self.arena.str_val(name))
-                        .is_some_and(char::is_alphabetic) =>
-            {
-                if let Some(attrs) = self.arena.attrs(letter).cloned() {
-                    self.arena.add_attrs(id, &attrs);
-                }
-                self.name_function(id, name, alone);
-            },
             CompactNode::Identifier(name) if self.arena.str_val(name).chars().nth(1).is_some() => {
                 self.name_function(id, name, alone);
             },
