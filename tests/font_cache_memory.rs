@@ -64,10 +64,28 @@ fn missing_scalars_do_not_accumulate_and_clear_releases_live_font_memory() {
     let populated = LIVE_BYTES.load(Ordering::Relaxed);
     clear_font_caches();
     let cleared = LIVE_BYTES.load(Ordering::Relaxed);
+    #[cfg(not(mathema_font_tables))]
     assert!(
         populated >= cleared + 16 * 1024,
         "font cache clear: {populated} -> {cleared}"
     );
+    #[cfg(mathema_font_tables)]
+    {
+        assert_eq!(
+            populated, baseline,
+            "ASCII and missing glyphs use static tables"
+        );
+        assert_eq!(cleared, populated);
+        let recipe = render_text("★");
+        release_thread_render_cache();
+        let assembled = LIVE_BYTES.load(Ordering::Relaxed);
+        clear_font_caches();
+        assert!(
+            LIVE_BYTES.load(Ordering::Relaxed) < assembled,
+            "assembled recipe released"
+        );
+        assert_eq!(render_text("★"), recipe);
+    }
     assert_eq!(render_text(&sample), expected);
     eprintln!(
         "missing glyph growth {} bytes, font cache clear released {} bytes",
