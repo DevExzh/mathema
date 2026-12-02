@@ -36,7 +36,11 @@ enum COp {
         variant: Option<String>,
     },
     /// A mapped OpenMath symbol, whose dictionary fixes its signature.
-    Strict(&'static str),
+    Strict {
+        token: &'static str,
+        name: String,
+        arity: Option<usize>,
+    },
     /// An operator that is itself an expression (user function `<ci>f</ci>`,
     /// `<csymbol>`, `<fn>`, or a nested `<apply>` such as an inverse).
     Func(NodeId),
@@ -74,7 +78,7 @@ struct Applied {
 
 impl Applied {
     fn claim_intervals(&mut self, ranged_operator: bool) {
-        if ranged_operator || self.has_range_qualifiers() {
+        if self.leading_intervals != 0 && (ranged_operator || self.has_range_qualifiers()) {
             let count = self
                 .leading_intervals
                 .min(self.args.len().saturating_sub(1));
@@ -407,6 +411,31 @@ fn strict_content_symbol(cd: &str, name: &str) -> Option<&'static str> {
         ("setname1", "P") => "primes",
         _ => return None,
     })
+}
+
+/// Fixed application signatures of the mapped OpenMath symbols. Some have
+/// different arity from their MathML counterparts (e.g. relation1.eq).
+fn strict_arity(cd: &str, name: &str) -> Option<usize> {
+    match (cd, name) {
+        ("transc1" | "complex1" | "rounding1" | "veccalc1" | "minmax1", _)
+        | ("arith1", "unary_minus" | "abs")
+        | ("set1", "size")
+        | ("logic1", "not")
+        | ("integer1", "factorial")
+        | ("linalg1", "determinant" | "transpose")
+        | ("fns1", "domain" | "range" | "image" | "inverse" | "identity") => Some(1),
+        ("relation1", _)
+        | ("arith1", "minus" | "divide" | "power")
+        | (
+            "set1",
+            "in" | "notin" | "subset" | "prsubset" | "notsubset" | "notprsubset" | "setdiff",
+        )
+        | ("logic1", "implies" | "equivalent")
+        | ("integer1", "factorof" | "quotient" | "remainder")
+        | ("linalg1", "vectorproduct" | "scalarproduct" | "outerproduct")
+        | ("fns1", "left_compose") => Some(2),
+        _ => None,
+    }
 }
 
 /// Operators whose application to bound variables and qualifiers is a "big"
@@ -1371,13 +1400,27 @@ impl<'a> MathmlCompactParser<'a> {
                 "Content MathML <csymbol> definitionURL {url:?} is not resolved; its displayed symbol was kept"
             ));
         }
+        let foreign_base =
+            get_attr(start, "cdbase").filter(|base| base.trim() != "http://www.openmath.org/cd");
+        if let Some(base) = &foreign_base {
+            self.style_warning(format!(
+                "Content MathML <csymbol> cdbase {base:?} is not resolved; its displayed name or markup was kept"
+            ));
+        }
         match self.identifier_content("csymbol")? {
             IdentifierContent::Text(text) => {
                 let name = super::collapse_mathml_token_text(text.into());
-                if let Some(token) = get_attr(start, "cd")
-                    .and_then(|cd| strict_content_symbol(cd.trim(), name.trim()))
+                if foreign_base.is_some() {
+                    return Ok(COp::Func(self.c_ident(name.trim())));
+                }
+                if let Some(cd) = get_attr(start, "cd")
+                    && let Some(token) = strict_content_symbol(cd.trim(), name.trim())
                 {
-                    return Ok(COp::Strict(token));
+                    return Ok(COp::Strict {
+                        token,
+                        arity: strict_arity(cd.trim(), name.trim()),
+                        name: name.into_owned(),
+                    });
                 }
                 self.style_warning(
                     "Content MathML <csymbol> operator identity was lowered to an ordinary identifier".into(),
@@ -2032,7 +2075,7 @@ impl<'a> MathmlCompactParser<'a> {
     fn build_bind(&mut self, op: COp, a: Applied) -> NodeId {
         let name = match &op {
             COp::Token { name, .. } => name.as_str(),
-            COp::Strict(name) => name,
+            COp::Strict { token, .. } => token,
             COp::Func(_) => "",
         };
         match name {
@@ -2052,7 +2095,7 @@ impl<'a> MathmlCompactParser<'a> {
         match op {
             COp::Func(id) => id,
             COp::Token { name, .. } => self.op_label(&name),
-            COp::Strict(name) => self.strict_symbol_node(name),
+            COp::Strict { token, .. } => self.strict_symbol_node(token),
         }
     }
 
@@ -2080,31 +2123,25 @@ impl<'a> MathmlCompactParser<'a> {
 
     /// Build a presentation node from an apply's operator + operands.
     fn build_apply(&mut self, op: COp, mut a: Applied) -> NodeId {
+        a.claim_intervals(matches!(&op, COp::Token { name, .. } if matches!(name.as_str(), "int" | "sum" | "product")));
         let (name, variant) = match &op {
             COp::Func(head) => {
-                a.claim_intervals(false);
                 return self.generic_apply(*head, a, None);
             },
             COp::Token { name, variant } => (name.as_str(), variant.as_deref()),
-            COp::Strict(name) => {
-                let arity = match *name {
-                    "unary_minus" | "max" | "min" => Some(1),
-                    "minus" | "eq" | "neq" | "lt" | "leq" | "gt" | "geq" | "approx" => Some(2),
-                    _ => None,
-                };
+            COp::Strict { token, arity, name } => {
                 if let Some(arity) = arity
-                    && a.args.len() != arity
+                    && a.args.len() != *arity
                 {
                     self.style_warning(format!(
                         "Content MathML <csymbol> {name} expects {arity} operand{}, got {}; its name and arguments were kept",
-                        if arity == 1 { "" } else { "s" }, a.args.len()
+                        if *arity == 1 { "" } else { "s" }, a.args.len()
                     ));
                     return self.generic_named(name, &mut a);
                 }
-                (*name, None)
+                (*token, None)
             },
         };
-        a.claim_intervals(matches!(name, "int" | "sum" | "product"));
         let id = self.build_token_apply(name, variant, &mut a);
         self.report_unused_qualifiers(name, &a);
         id

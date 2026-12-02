@@ -1250,3 +1250,95 @@ fn operator_namespace_follows_declaration_scope() {
         );
     }
 }
+
+#[test]
+fn strict_binary_and_unary_applications_enforce_dictionary_arity() {
+    let operands = ["<ci>a</ci>", "<ci>b</ci>", "<ci>c</ci>"];
+    for (cd, names, arity) in [
+        (
+            "set1",
+            "in notin subset prsubset notsubset notprsubset setdiff",
+            2,
+        ),
+        ("logic1", "implies equivalent", 2),
+        ("integer1", "factorof quotient remainder", 2),
+        ("linalg1", "vectorproduct scalarproduct outerproduct", 2),
+        ("fns1", "left_compose", 2),
+        ("arith1", "abs unary_minus", 1),
+        ("transc1", "sin arcsinh exp ln", 1),
+        ("complex1", "real imaginary conjugate argument", 1),
+        ("rounding1", "ceiling floor", 1),
+        ("veccalc1", "grad divergence curl Laplacian", 1),
+        ("minmax1", "max min", 1),
+        ("linalg1", "determinant transpose", 1),
+        ("integer1", "factorial", 1),
+        ("logic1", "not", 1),
+        ("set1", "size", 1),
+        ("fns1", "domain range image inverse identity", 1),
+    ] {
+        for name in names.split_whitespace() {
+            for count in 0..=3 {
+                let args = operands[..count].concat();
+                let parsed = lenient(&format!(
+                    "<apply><csymbol cd='{cd}'>{name}</csymbol>{args}</apply>"
+                ));
+                let warnings = messages(&parsed);
+                if count == arity {
+                    assert!(
+                        !warnings.iter().any(|s| s.contains("expects")),
+                        "{cd}.{name}: {warnings:?}"
+                    );
+                } else {
+                    let message = format!(
+                        "{name} expects {arity} operand{}, got {count}",
+                        if arity == 1 { "" } else { "s" }
+                    );
+                    assert!(
+                        warnings.iter().any(|s| s.contains(&message)),
+                        "{cd}.{name}: {warnings:?}"
+                    );
+                    let mml = parsed.to_mathml().unwrap();
+                    assert!(xml_text(&mml, "math").starts_with(name), "{mml}");
+                    for arg in ["a", "b", "c"].iter().take(count) {
+                        assert!(mml.contains(&format!("<mi>{arg}</mi>")), "{mml}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn dictionary_names_select_the_correct_operator_and_base() {
+    for (cd, name, args, expected) in [
+        ("set1", "notsubset", "<ci>a</ci><ci>b</ci>", "a⊈b"),
+        ("logic1", "implies", "<ci>a</ci><ci>b</ci>", "a⇒b"),
+        ("fns1", "range", "<ci>f</ci>", "codomain⁡f"),
+    ] {
+        let result = lenient(&format!(
+            "<apply><csymbol cd='{cd}'>{name}</csymbol>{args}</apply>"
+        ));
+        assert_eq!(xml_text(&result.to_mathml().unwrap(), "math"), expected);
+    }
+    let args = "<ci>a</ci><ci>b</ci>";
+    for (base, standard) in [
+        ("http://www.openmath.org/cd", true),
+        ("https://example.org/cd", false),
+    ] {
+        let parsed = lenient(&format!(
+            "<apply><fn><csymbol cd='arith1' cdbase='{base}'>plus</csymbol></fn>{args}</apply>"
+        ));
+        let mml = parsed.to_mathml().unwrap();
+        if standard {
+            assert_eq!(xml_text(&mml, "math"), "a+b");
+            assert!(parsed.diagnostics().is_empty());
+        } else {
+            assert_eq!(xml_text(&mml, "math"), "plus⁡(a,b)");
+            assert!(
+                messages(&parsed)
+                    .iter()
+                    .any(|s| s.contains("cdbase") && s.contains(base))
+            );
+        }
+    }
+}
