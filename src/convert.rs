@@ -947,12 +947,33 @@ impl ConvertResult {
         crate::writer::mathml::write_compact_limited_validated(expr, &config.output_limits())
     }
 
-    /// Serialize the parsed expression to OMML (Office MathML).
+    /// Serialize the parsed expression to OMML (Office MathML) in the **pure**
+    /// dialect ([`OmmlRunProperties::None`](crate::OmmlRunProperties::None)).
+    ///
+    /// Pure OMML carries no host run properties, so colour, font size and
+    /// bold or italic normal text are dropped (with a writer diagnostic, see
+    /// [`to_omml_with_diagnostics`](Self::to_omml_with_diagnostics)). To keep
+    /// them for Word or PowerPoint, write the `word` or `drawing` dialect with
+    /// [`to_omml_with_options`](Self::to_omml_with_options) and
+    /// [`OmmlRunProperties::WordprocessingMl`](crate::OmmlRunProperties::WordprocessingMl)
+    /// or [`DrawingMl`](crate::OmmlRunProperties::DrawingMl).
+    ///
+    /// ```
+    /// use mathema::{OmmlOptions, OmmlRunProperties};
+    ///
+    /// let result = mathema::from_latex(r"\textcolor{red}{x}").unwrap();
+    /// assert!(!result.to_omml().unwrap().contains("FF0000")); // pure: colour dropped
+    ///
+    /// let word = OmmlOptions::default().with_run_properties(OmmlRunProperties::WordprocessingMl);
+    /// let (omml, _) = result.to_omml_with_options(&word).unwrap();
+    /// assert!(omml.contains(r#"<w:color w:val="FF0000"/>"#));
+    /// ```
     pub fn to_omml(&self) -> Result<String> {
         self.to_omml_with(&self.config)
     }
 
-    /// Serialize to OMML using the given configuration.
+    /// Serialize to pure OMML (see [`to_omml`](Self::to_omml)) using the given
+    /// configuration.
     pub fn to_omml_with(&self, config: &Config) -> Result<String> {
         let config = &config.for_input(self.input_bytes);
         match self.in_pure_omml()? {
@@ -1112,7 +1133,8 @@ impl ConvertResult {
         crate::writer::mathml::write_limited_with_diagnostics(expr, &self.config.output_limits())
     }
 
-    /// Serialize to OMML, also returning writer-side loss diagnostics.
+    /// Serialize to pure OMML (see [`to_omml`](Self::to_omml)), also returning
+    /// writer-side loss diagnostics, such as dropped colour or font size.
     /// See [`to_mathml_with_diagnostics`](Self::to_mathml_with_diagnostics).
     pub fn to_omml_with_diagnostics(&self) -> Result<(String, Vec<crate::error::Diagnostic>)> {
         self.write_omml(&self.config, &Default::default())

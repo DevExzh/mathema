@@ -22,9 +22,20 @@ assert!(!diagnostics.is_empty());
 // Builder API — parse once, write to multiple formats
 let result = mathema::from_latex(r"\frac{1}{2}").unwrap();
 let mathml = result.to_mathml().unwrap();
-let omml   = result.to_omml().unwrap();
+let omml   = result.to_omml().unwrap(); // pure OMML: no host colour or font size
 let umath  = result.to_unicode_math().unwrap();
+
+// OMML for Word keeps colour, size and bold/italic text in `w:rPr`
+// (`OmmlRunProperties::DrawingMl` does the same for PowerPoint)
+let word = mathema::OmmlOptions::default()
+    .with_run_properties(mathema::OmmlRunProperties::WordprocessingMl);
+let (word_omml, _diagnostics) = result.to_omml_with_options(&word).unwrap();
 ```
+
+`to_omml()` writes the **pure** OMML dialect, which drops colour, font size and
+bold or italic normal text with a writer diagnostic. Use the `word` or
+`drawing` dialect (`--omml-dialect` in the CLI) when the formula goes into a
+Word or PowerPoint document.
 
 ## Supported formats
 
