@@ -11,6 +11,8 @@ pub(crate) mod delimiter_paths;
 #[doc(hidden)]
 pub mod emit;
 mod font_cache;
+#[cfg(mathema_font_tables)]
+mod font_data;
 #[cfg(feature = "render")]
 #[allow(dead_code)]
 pub(crate) mod font_embed;

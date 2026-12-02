@@ -21,18 +21,34 @@ def manifest(directory):
                    for p in sorted(directory.rglob("*")) if p.is_file())
 
 
-def capture(output, rev, render_only):
+def checkout_revision(checkout, rev, generated):
+    checkout.mkdir(parents=True)
+    with tempfile.TemporaryFile(dir=checkout.parent) as archive:
+        subprocess.run(["git", "-C", ROOT, "archive", rev], stdout=archive, check=True)
+        archive.seek(0)
+        with tarfile.open(fileobj=archive) as source:
+            source.extractall(checkout, filter="data")
+    if generated:
+        # Only the disposable consumer has a generator dependency and sets the
+        # cfg. Even --all-features on the source package uses the shipping path.
+        manifest = checkout / "Cargo.toml"
+        text = manifest.read_text()
+        text = text.replace('[dependencies]\n', '[dependencies]\nmathema-fonts = { path = "crates/mathema-fonts", optional = true }\n', 1)
+        text = text.replace('render = ["dep:ttf-parser"', 'render = ["dep:mathema-fonts", "dep:ttf-parser"')
+        manifest.write_text(text)
+        (checkout / "build.rs").write_text('fn main() { println!("cargo::rustc-cfg=mathema_font_tables"); }\n')
+        subprocess.run(["cargo", "metadata", "--offline", "--format-version=1"],
+                       cwd=checkout, stdout=subprocess.DEVNULL, check=True)
+
+
+def capture(output, rev, render_only, generated):
     if output.exists() and any(output.iterdir()):
         raise SystemExit(f"Capture directory must be empty: {output}")
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="font-reference-", dir=output.parent) as tmp:
         tmp = Path(tmp)
         checkout = tmp / "reference"
-        checkout.mkdir()
-        archive = tmp / "reference.tar"
-        subprocess.run(["git", "-C", ROOT, "archive", "-o", archive, rev], check=True)
-        with tarfile.open(archive) as source:
-            source.extractall(checkout, filter="data")
+        checkout_revision(checkout, rev, generated)
         render = checkout / "src/render"
         public = checkout / "tests/font_baseline_public"
         internal = render / "font_baseline_trace"
@@ -85,6 +101,8 @@ def main():
     parser.add_argument("directory", type=Path)
     parser.add_argument("--rev", default=BASE)
     parser.add_argument("--render-only", action="store_true", help="exercise a later renderer without its old font APIs")
+    parser.add_argument("--generated", action="store_true", help="use the generated-table comparison renderer")
+    parser.add_argument("--checkout-only", action="store_true", help="prepare a standalone checkout for Cargo gates and measurements")
     parser.add_argument("--print-manifest", action="store_true", help="hash an existing capture for review")
     args = parser.parse_args()
     directory = args.directory.resolve()
@@ -93,7 +111,10 @@ def main():
         return
     rev = subprocess.check_output(["git", "-C", ROOT, "rev-parse", "--verify",
                                    f"{args.rev}^{{commit}}"], text=True).strip()
-    capture(directory, rev, args.render_only)
+    if args.checkout_only:
+        checkout_revision(directory, rev, args.generated)
+        return
+    capture(directory, rev, args.render_only, args.generated)
     pinned = {BASE: "SHA256SUMS", ORIGINAL: "4838687.sha256"}.get(rev)
     if pinned:
         expected = (FROZEN / pinned).read_text().splitlines()

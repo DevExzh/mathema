@@ -250,6 +250,8 @@ wasm-opt = false
 # development and older toolchains are not blocked by a single new lint.
 [lints.rust]
 unsafe_op_in_unsafe_fn = "warn"
+# Selected only by the font-baseline comparison checkout.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(mathema_font_tables)'] }
 
 [lints.clippy]
 manual_checked_ops = "warn"
