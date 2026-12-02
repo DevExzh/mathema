@@ -17,9 +17,11 @@ readme = "README.md"
 keywords = ["latex", "mathml", "omml", "math", "tex"]
 categories = ["mathematics", "parsing", "text-processing"]
 # Keep the published tarball lean: drop multi-megabyte format specs, internal
-# planning docs, the demo web/WASM apps, and workspace-only captures. The small examples
-# and benches remain available in the archive so Cargo can package every
-# manifest-declared target without ignoring it.
+# planning docs, the demo web/WASM apps and workspace-only captures
+# (`tests/fixtures/font-baseline/`). The small examples, benches, tests and the
+# test fixtures they read (`tests/fixtures/`, under 0.5 MB, each directory with
+# a README naming its source and licence) stay in the archive so every packaged
+# target compiles; `scripts/verify_package.sh` checks that.
 exclude = [
     "docs/specs/",
     "docs/superpowers/",
