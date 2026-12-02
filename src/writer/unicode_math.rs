@@ -1126,10 +1126,16 @@ fn style_is_dropped_on(arena: &AstArena, style: TextStyle, id: NodeId) -> bool {
         CompactNode::Identifier(sid) | CompactNode::Symbol(_, sid) => {
             arena.str_val(sid).chars().any(formless)
         },
-        CompactNode::Number(sid) => arena
-            .str_val(sid)
-            .chars()
-            .any(|c| c.is_alphanumeric() && formless(c)),
+        // The renderer draws a decimal mark in an upright text face too
+        // (`\\mathbf{0.5}`).
+        CompactNode::Number(sid) => {
+            let marked =
+                style != TextStyle::Italic && crate::reader::unicode_math::is_text_face(style);
+            arena
+                .str_val(sid)
+                .chars()
+                .any(|c| (marked || c.is_alphanumeric()) && formless(c))
+        },
         CompactNode::Space(_) | CompactNode::StyleSwitch(_) => false,
         CompactNode::Row(span) => arena
             .children(span)
@@ -2593,6 +2599,7 @@ fn prime_superscript<'a>(
 fn write_script_arg(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
     let start = out.len();
     write_script_arg_unguarded(out, node, style);
+    group_stacked_script(out, start);
     let fenced = matches!(select_mathchoice(node, style), MathNode::Fenced { .. });
     group_null_operand(out, start, !fenced);
 }
@@ -2704,6 +2711,44 @@ fn write_script_arg_unguarded(out: &mut dyn UnicodeSink, node: &MathNode, style:
             group_spaced_script(out, start);
         },
     }
+}
+
+/// Put a script argument written from `start` in parentheses when it stacks
+/// with `┴` or `┬` outside any group (`a_(q┴→)`): the script ends before
+/// the bar, which then stacks on the scripted base.
+fn group_stacked_script(out: &mut dyn UnicodeSink, start: usize) {
+    if has_open_stack(&out[start..]) {
+        out.insert(start, '(');
+        out.push(')');
+    }
+}
+
+/// Whether `written` holds `┴` or `┬` outside parentheses, `〖〗` and text.
+fn has_open_stack(written: &str) -> bool {
+    if !written.contains(['┴', '┬']) {
+        return false;
+    }
+    let mut depth = 0_usize;
+    let mut chars = written.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next();
+            },
+            '"' => {
+                for t in chars.by_ref() {
+                    if t == '"' {
+                        break;
+                    }
+                }
+            },
+            '(' | '〖' => depth += 1,
+            ')' | '〗' => depth = depth.saturating_sub(1),
+            '┴' | '┬' if depth == 0 => return true,
+            _ => {},
+        }
+    }
+    false
 }
 
 /// A sign the reader takes as the start of a script operand (`e^-x`).
@@ -5514,6 +5559,7 @@ fn write_script_arg_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, s
     }
     let start = out.len();
     write_script_arg_unguarded_c(out, arena, id, style);
+    group_stacked_script(out, start);
     let fenced = matches!(
         *arena.node(select_mathchoice_c(arena, id, style)),
         CompactNode::Fenced { .. }

@@ -54,7 +54,7 @@ pub(crate) fn is_math_digit(c: char) -> bool {
 pub(crate) fn is_literal_operator(c: char) -> bool {
     matches!(
         c,
-        '/' | '_' | '^' | '"' | '#' | '$' | '%' | '&' | '@' | '\\' | '~' | '\'' | '\u{2044}'
+        '/' | '_' | '^' | '"' | '#' | '$' | '%' | '&' | '@' | '\\' | '~' | '\'' | '`' | '\u{2044}'
     )
 }
 

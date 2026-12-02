@@ -24,6 +24,7 @@ const LOSSES: &[(&str, &str)] = &[
     (r"\bigl(x", "spacing class"),
     (r"\left(a\middle. b\right)", r"\middle"),
     (r"{x=}a", "ordinary group"),
+    (r"\mathbf{0.5}", r"\mathbf"),
     (r"a\\b", r"line break"),
     (r"a⟌b", "large operator"),
     (r"\overbar{x}", r"\overbar"),
@@ -200,11 +201,15 @@ fn expressible_constructs_read_back() {
     // A bold partial is a symbol, not text.
     let partial = from_unicode_math("𝛛x").unwrap().to_mathml().unwrap();
     assert!(!partial.contains("<mtext>"), "{partial}");
-    // A decimal point between bold digits stays in the number.
+    // A decimal point between bold digits stays in the number; it has no
+    // bold form, so the bold of the point is reported.
     let decimal = from_latex(r"\mathbf{17.2}x").unwrap();
     let (unicode, diagnostics) = decimal.to_unicode_math_with_diagnostics().unwrap();
     assert_eq!(unicode, "𝟏𝟕.𝟐x");
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert!(
+        names(diagnostics.into_iter().map(|d| d.message), r"\mathbf"),
+        "decimal point"
+    );
     let back = from_unicode_math(&unicode).unwrap().to_mathml().unwrap();
     assert!(back.contains("<mn>𝟏𝟕.𝟐</mn><mi>x</mi>"), "{back}");
     let back = from_unicode_math("𝟏𝟕.x").unwrap().to_mathml().unwrap();
@@ -252,6 +257,7 @@ fn edge_losses_are_reported_and_near_misses_are_not() {
         (r"a(x)b", "a├0(x┤0)b"),
         (r"(x-a)^2", "├0(x−a┤0)^2"),
         (r"\sin\bigl(x\bigr)", "sin├1(x┤1)"),
+        (r"a_{\overrightarrow{q}}", "a_(q┴→)"),
         (r"\big(x\big)", "├1(┤ x├ ┤1)"),
         (r"\textcolor{red}{🙂}", "✎(red&🙂)"),
         ("\u{F700}", "\u{F700}"),
@@ -362,4 +368,17 @@ fn skewed_fractions_colors_and_cancels_read_back() {
             "{latex}"
         );
     }
+}
+
+/// A grave accent symbol (MathType writes one after a letter) is a literal,
+/// as UnicodeMath reads no bare `` ` ``.
+#[test]
+fn grave_symbol_reads_back() {
+    let mathml = "<math><msup><mo>`</mo><mn>2</mn></msup></math>";
+    let (unicode, diagnostics) =
+        convert_with_diagnostics(mathml, Format::MathML, Format::UnicodeMath).unwrap();
+    assert_eq!(unicode, "\\`^2");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let back = from_unicode_math(&unicode).unwrap();
+    assert_eq!(back.to_unicode_math().unwrap(), unicode);
 }
