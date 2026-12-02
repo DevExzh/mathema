@@ -271,3 +271,35 @@ fn equation_size_is_reported() {
         assert_eq!(sizes, 1, "{input}: {records:?}");
     }
 }
+
+/// Skewed fractions, text color and cancellation have UnicodeMath spellings
+/// (UTN #28 sections 2.1, 3.25 and 3.7) and read back as they were.
+#[test]
+fn skewed_fractions_colors_and_cancels_read_back() {
+    let bevelled = r#"<math><mfrac bevelled="true"><mi>a</mi><mi>b</mi></mfrac></math>"#;
+    let (unicode, records) =
+        convert_with_diagnostic_records(bevelled, Format::MathML, Format::UnicodeMath).unwrap();
+    assert_eq!(unicode, "a\u{2044}b");
+    assert!(records.is_empty(), "{records:?}");
+    let back = convert(&unicode, Format::UnicodeMath, Format::MathML).unwrap();
+    assert!(back.contains("bevelled=\"true\""), "{back}");
+    for (latex, written) in [
+        (r"\textcolor{red}{x}", "\u{270E}(red&x)"),
+        (r"x^{\textcolor{blue}{a+b}}", "x^\u{270E}(blue&a+b)"),
+        (r"\cancel{x}", "\u{25AD}(143&x)"),
+        (r"\bcancel{a+b}", "\u{25AD}(79&a+b)"),
+        (r"\xcancel{x}^2", "\u{25AD}(207&x)^2"),
+    ] {
+        let read = from_latex(latex).unwrap();
+        let (unicode, diagnostics) = read.to_unicode_math_with_diagnostics().unwrap();
+        assert_eq!(unicode, written, "{latex}");
+        assert!(diagnostics.is_empty(), "{latex}: {diagnostics:?}");
+        let back = from_unicode_math(&unicode).unwrap();
+        let inline = |mathml: String| mathml.replace(" display=\"block\"", " display=\"inline\"");
+        assert_eq!(
+            inline(back.to_mathml().unwrap()),
+            inline(read.to_mathml().unwrap()),
+            "{latex}"
+        );
+    }
+}

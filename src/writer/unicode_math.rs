@@ -81,7 +81,18 @@ fn unicode_math_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
         CompactNode::Text(style, sid) => text_style_loss(*style, arena.str_val(*sid)),
         // UTN #28 has one fraction of each bar (`/`, `¦`), in the style
         // around it (section 2.1).
-        CompactNode::Fraction { kind, .. } => fraction_loss(*kind),
+        // Nor any rule thickness.
+        CompactNode::Fraction {
+            kind, thickness, ..
+        } => {
+            let thickness = crate::ast::length::without_thickness(*kind, *thickness)
+                .1
+                .map(|loss| format!("UnicodeMath {loss}"));
+            match (fraction_loss(*kind), thickness) {
+                (Some(style), Some(thickness)) => Some(format!("{style}; {thickness}")),
+                (style, thickness) => style.or(thickness),
+            }
+        },
         // The style and size of what follows have no notation.
         CompactNode::StyleSwitch(value) => Some(format!(
             "UnicodeMath has no math style switch ({}); what follows it is read back in the surrounding style",
@@ -182,20 +193,9 @@ fn unicode_math_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
         CompactNode::Reflect { .. } => {
             Some("UnicodeMath writes the content of a reflected box without mirroring it".into())
         },
-        CompactNode::Fraction {
-            kind,
-            thickness: thickness @ Some(_),
-            ..
-        } => crate::ast::length::without_thickness(*kind, *thickness)
-            .1
-            .map(|loss| format!("UnicodeMath {loss}")),
         CompactNode::Rule { .. } => {
             Some("UnicodeMath cannot represent a rule (\\rule/\\hline); it was dropped".into())
         },
-        CompactNode::Cancel { .. } => Some(
-            "UnicodeMath cannot represent a cancellation stroke; only the content is written"
-                .into(),
-        ),
         CompactNode::Boxed { bg_color, border_color, shape, .. }
             if crate::css_colors::paint::omit_transparent_box(arena.str_val(*bg_color), arena.str_val(*border_color), *shape) =>
             Some("UnicodeMath cannot paint this box without adding a visible frame; only the content was written".into()),
@@ -224,9 +224,10 @@ fn unicode_math_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
         CompactNode::Actuarial { .. } => Some(
             "UnicodeMath writes an actuarial enclosure as a masked box; the actuarial node kind is not preserved".into(),
         ),
-        CompactNode::Color { .. } => {
-            Some("UnicodeMath cannot represent color; only the content is written".into())
-        },
+        CompactNode::Color { color, .. } if !is_unicode_math_color(arena.str_val(*color)) => Some(format!(
+            "UnicodeMath writes a color as a name or #RGB value (✎(red&x)); the color {} was dropped",
+            arena.str_val(*color)
+        )),
         CompactNode::Scaled { factor, .. } if *factor != Rational::one() => Some(format!(
             "UnicodeMath cannot preserve explicit scale factor {factor}; delimiter or content size was written at the standard size"
         )),
@@ -873,7 +874,6 @@ fn fraction_loss(kind: FractionKind) -> Option<String> {
         FractionKind::Display => "display-style fraction (\\dfrac)",
         FractionKind::Continued => "continued fraction (\\cfrac)",
         FractionKind::Inline => "text-style fraction (\\tfrac)",
-        FractionKind::Skewed => "skewed fraction (\\sfrac)",
         _ => return None,
     };
     Some(format!(
@@ -978,6 +978,54 @@ fn text_style_loss(style: TextStyle, text: &str) -> Option<String> {
             text_style_name(style)
         )
     })
+}
+
+/// The mask of a box (UTN #28 section 3.7) that hides its four sides and
+/// strikes its content as `stroke` does.
+pub(crate) fn cancel_mask(stroke: StrokeKind) -> u8 {
+    const HIDE_SIDES: u8 = 1 | 2 | 4 | 8;
+    HIDE_SIDES
+        | match stroke {
+            StrokeKind::Horizontal => 16,
+            StrokeKind::Vertical => 32,
+            StrokeKind::Backward => 64,
+            StrokeKind::Forward => 128,
+            StrokeKind::Cross => 64 | 128,
+        }
+}
+
+/// `▭(mask&`: the opening of a masked box.
+fn write_masked_open(out: &mut dyn UnicodeSink, mask: u8) {
+    out.push_str("\u{25AD}(");
+    let mut digits = [0_u8; 3];
+    let mut len = 0;
+    let mut value = mask;
+    loop {
+        digits[len] = b'0' + value % 10;
+        len += 1;
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    for &digit in digits[..len].iter().rev() {
+        out.push(char::from(digit));
+    }
+    out.push('&');
+}
+
+/// Whether the reader takes `color` back from `✎(color&…)`: a name or a
+/// `#` value of ASCII letters and digits (UTN #28 section 3.25).
+pub(crate) fn is_unicode_math_color(color: &str) -> bool {
+    let name = color.strip_prefix('#').unwrap_or(color);
+    !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+/// `✎(color&`: the opening of colored content.
+fn write_color_open(out: &mut dyn UnicodeSink, color: &str) {
+    out.push_str("\u{270E}(");
+    out.push_str(color);
+    out.push('&');
 }
 
 /// The LaTeX command of a math alphabet.
@@ -1408,8 +1456,10 @@ fn write_node(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
             out.push(')');
         },
 
-        MathNode::Cancel { content, .. } => {
+        MathNode::Cancel { stroke, content } => {
+            write_masked_open(out, cancel_mask(*stroke));
             write_node(out, content, style);
+            out.push(')');
         },
 
         MathNode::Scaled { content, .. } | MathNode::RaiseBox { content, .. } => {
@@ -1419,6 +1469,11 @@ fn write_node(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
         MathNode::Styled(text_style, children) => {
             // Apply Unicode math alphabet mapping
             write_styled_children(out, children, *text_style, style);
+        },
+        MathNode::Color { color, content } if is_unicode_math_color(color) => {
+            write_color_open(out, color);
+            write_node(out, content, style);
+            out.push(')');
         },
         MathNode::Color { content, .. } => write_node(out, content, style),
         MathNode::MathChoice {
@@ -2834,12 +2889,13 @@ fn ends_with_script_sign(written: &str) -> bool {
 }
 
 /// The UnicodeMath operator between a fraction's numerator and denominator:
-/// `¦` stacks them without a bar (`\atop`).
+/// `¦` stacks them without a bar (`\atop`), and the fraction slash `⁄` builds
+/// a skewed fraction (UTN #28 section 2.1).
 fn fraction_operator(kind: FractionKind) -> char {
-    if kind == FractionKind::NoBar {
-        '\u{A6}'
-    } else {
-        '/'
+    match kind {
+        FractionKind::NoBar => '\u{A6}',
+        FractionKind::Skewed => '\u{2044}',
+        _ => '/',
     }
 }
 
@@ -3013,9 +3069,12 @@ fn select_mathchoice(node: &MathNode, style: MathStyle) -> &MathNode {
             {
                 node = content;
             },
-            MathNode::Color { content, .. }
-            | MathNode::Cancel { content, .. }
-            | MathNode::Scaled { content, .. }
+            // A color UnicodeMath spells and a cancellation write as `✎(…)`
+            // and `▭(…)`.
+            MathNode::Color { color, content } if !is_unicode_math_color(color) => {
+                node = content;
+            },
+            MathNode::Scaled { content, .. }
             | MathNode::RaiseBox { content, .. }
             | MathNode::Reflect { content, .. } => node = content,
             _ => return node,
@@ -4459,8 +4518,10 @@ fn write_node_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
             out.push(')');
         },
 
-        CompactNode::Cancel { content, .. } => {
+        CompactNode::Cancel { stroke, content } => {
+            write_masked_open(out, cancel_mask(stroke));
             write_node_c(out, arena, content, style);
+            out.push(')');
         },
 
         CompactNode::Scaled { content, .. } => {
@@ -4474,10 +4535,14 @@ fn write_node_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
             write_styled_children_c(out, arena, arena.children(span), text_style, style);
         },
 
+        // UTN #28 section 3.25: `✎(color&content)`. A color the syntax
+        // cannot hold is dropped (see `unicode_math_loss`).
+        CompactNode::Color { color, content } if is_unicode_math_color(arena.str_val(color)) => {
+            write_color_open(out, arena.str_val(color));
+            write_node_c(out, arena, content, style);
+            out.push(')');
+        },
         CompactNode::Color { content, .. } => {
-            // Plain-text UnicodeMath has no portable color syntax, so the color
-            // is dropped (see `unicode_math_loss`); the inner content is always
-            // emitted so nothing is lost from the rendered expression.
             write_node_c(out, arena, content, style);
         },
 
@@ -5245,9 +5310,14 @@ fn select_operand_c(arena: &AstArena, id: NodeId, style: MathStyle) -> NodeId {
             {
                 content
             },
-            CompactNode::Color { content, .. }
-            | CompactNode::Cancel { content, .. }
-            | CompactNode::Scaled { content, .. }
+            // A color UnicodeMath spells and a cancellation write as `✎(…)`
+            // and `▭(…)`.
+            CompactNode::Color { color, content }
+                if !is_unicode_math_color(arena.str_val(color)) =>
+            {
+                content
+            },
+            CompactNode::Scaled { content, .. }
             | CompactNode::RaiseBox { content, .. }
             | CompactNode::Reflect { content, .. } => content,
             _ => return id,
@@ -6100,17 +6170,32 @@ mod tests {
     }
 
     #[test]
-    fn textcolor_drops_color_but_keeps_content() {
+    fn textcolor_is_written_as_a_color_operator() {
         use crate::reader::Reader;
         let config = Config::default();
-        // UnicodeMath has no portable color syntax, so `\textcolor{red}{x}`
-        // must still emit the inner content `x` (color is dropped, with a
-        // loss diagnostic).
+        // UTN #28 section 3.25: `✎(color&content)`.
         let result =
             crate::reader::latex::LatexReader::parse_compact("\\textcolor{red}{x}", &config)
                 .unwrap();
         let (output, diags) =
             UnicodeMathWriter::write_compact_with_diagnostics(&result.expr, &config).unwrap();
+        assert_eq!(output, "\u{270E}(red&x)", "{output}");
+        assert!(diags.is_empty(), "{diags:?}");
+        // A color the syntax cannot hold is dropped, with a loss diagnostic.
+        let mut expr = result.expr;
+        let CompactNode::Color { content, .. } =
+            *expr.arena.node(expr.arena.children(expr.roots)[0])
+        else {
+            panic!("a color node");
+        };
+        let odd = expr.arena.push_str("red green");
+        let id = expr.arena.push_node(CompactNode::Color {
+            color: odd,
+            content,
+        });
+        expr.roots = expr.arena.push_children(&[id]).unwrap();
+        let (output, diags) =
+            UnicodeMathWriter::write_compact_with_diagnostics(&expr, &config).unwrap();
         assert_eq!(output, "x", "{output}");
         assert!(
             diags.iter().any(|d| d.message.contains("color")),

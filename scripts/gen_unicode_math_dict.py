@@ -51,10 +51,11 @@ for m in re.finditer(r'COMPOUND_LIMIT_NAMES[^=]*=\s*&\[(.*?)\];', symbols, re.S)
 tokens |= set(
     """_ ^ / ( ) [ ] { } | ‖ & @ " ! ′ ″ ' ¦ ⊘ ∕ 〖 〗 ▒ ┬ ┴ ■( √( ∛ ∜ ⟨ ⟩ ⌊ ⌋ ⌈ ⌉
     ∑ ∏ ∫ ∬ ∮ ⋃ ⋂ ⨁ ⅆ ⅅ ∂ ∞ ̂ ̃ ̄ ⃗ ̇ ▭( ⟡( ⒨ ⒩ ⓒ ⓢ ⓜ ⬆ ⬇ ⬌ ⏞ ⏟ ⎴ ⎵ _( ^( )/( )^( )_(
-    "x" 2^n a_i x^2 α β ≤ ≠ → ⋅ × ± ∈ ⊥ ⁡ ⁢ ²  ₁ ⁻¹ ⁽ⁿ⁾ ½ \u2009 \u00a0""".split()
+    "x" 2^n a_i x^2 α β ≤ ≠ → ⋅ × ± ∈ ⊥ ⁡ ⁢ ²  ₁ ⁻¹ ⁽ⁿ⁾ ½ \u2009 \u00a0
+    ⁄ ✎( &x) red& #ff0000& ▭(143& ▭(79& ▭(207& ▭(31& ▭(47& ▭(6& 𝛛 𝟏𝟐.𝟑""".split()
 ) | {" ", "\u2009", "\u00a0", "\u200b", "\u2061", "\u2062", "\u2063"}
 # Literal operators (UTN #28 section 3.2).
-tokens |= {"\\" + c for c in "/_^\"#$%&@\\~'"}
+tokens |= {"\\" + c for c in "/_^\"#$%&@\\~'⁄"}
 tokens = {t for t in tokens if t and "\0" not in t}
 
 

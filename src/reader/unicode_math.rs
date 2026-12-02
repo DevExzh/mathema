@@ -48,12 +48,13 @@ pub(crate) fn is_math_digit(c: char) -> bool {
     matches!(c, '\u{1D7CE}'..='\u{1D7FF}')
 }
 
-/// The ASCII operators a backslash makes literal (UTN #28 section 3.2) that
-/// the writer escapes: those the reader gives a meaning or does not read.
+/// The operators a backslash makes literal (UTN #28 section 3.2) that the
+/// writer escapes: those the reader gives a meaning or does not read, and
+/// the fraction slash `⁄`.
 pub(crate) fn is_literal_operator(c: char) -> bool {
     matches!(
         c,
-        '/' | '_' | '^' | '"' | '#' | '$' | '%' | '&' | '@' | '\\' | '~' | '\''
+        '/' | '_' | '^' | '"' | '#' | '$' | '%' | '&' | '@' | '\\' | '~' | '\'' | '\u{2044}'
     )
 }
 
@@ -801,8 +802,11 @@ impl CompactParser {
     fn fraction_after<'a>(&mut self, input: &'a str, num: NodeId) -> IResult<&'a str, NodeId> {
         // A fraction: numerator / denominator, or the barless stack
         // numerator ¦ denominator.
+        // The fraction slash builds a skewed fraction (UTN #28 section 2.1).
         let fraction = if let Some(rest) = input.strip_prefix('/') {
             Some((rest, FractionKind::Normal))
+        } else if let Some(rest) = input.strip_prefix('\u{2044}') {
+            Some((rest, FractionKind::Skewed))
         } else {
             input
                 .strip_prefix('\u{A6}')
@@ -995,7 +999,7 @@ impl CompactParser {
         }
         let id = self.ungroup_after_leading_script(ids, id);
         ids.push(id);
-        let fraction = rest.starts_with(['/', '\u{A6}']);
+        let fraction = rest.starts_with(['/', '\u{A6}', '\u{2044}']);
         // A dagger right before a fraction bar is the adjoint's (`a†/b`), as
         // no operand follows it.
         let adjoint = fraction
@@ -1017,7 +1021,7 @@ impl CompactParser {
                 return Ok(rest);
             }
         }
-        while rest.starts_with(['/', '\u{A6}']) && negated_operator(rest).is_none() {
+        while rest.starts_with(['/', '\u{A6}', '\u{2044}']) && negated_operator(rest).is_none() {
             let (&last, before) = ids.split_last().expect("an element was pushed");
             let mut start = run.start.min(before.len());
             if !fence
@@ -1634,6 +1638,11 @@ impl CompactParser {
         if input.starts_with(takes_box_operand) {
             return self.parse_box_phantom(input);
         }
+        if input.starts_with('\u{270E}')
+            && let Ok(colored) = self.parse_color(input)
+        {
+            return Ok(colored);
+        }
         // A run of primes is one argument (`x^′′`), as after a base.
         if input.starts_with(is_prime) {
             let (rest, primes) = self.parse_primes(input);
@@ -1865,6 +1874,7 @@ impl CompactParser {
             input,
             parse_wide_accent,
             parse_box_phantom,
+            parse_color,
             parse_sqrt,
             parse_cbrt,
             parse_cases,
@@ -2038,7 +2048,21 @@ impl CompactParser {
             if n != 0
                 && let Some(body) = params[n..].strip_prefix('&')
             {
-                if params[..n].parse::<u8>() != Ok(6) {
+                // Section 3.7: mask 6 is the actuarial angle; the four sides
+                // hidden with strikes are a cancellation.
+                let mask = params[..n].parse::<u8>().ok();
+                let stroke = mask.and_then(|mask| {
+                    [
+                        StrokeKind::Forward,
+                        StrokeKind::Backward,
+                        StrokeKind::Cross,
+                        StrokeKind::Horizontal,
+                        StrokeKind::Vertical,
+                    ]
+                    .into_iter()
+                    .find(|&stroke| crate::writer::unicode_math::cancel_mask(stroke) == mask)
+                });
+                if mask != Some(6) && stroke.is_none() {
                     return Err(parse_error(rest, nom::error::ErrorKind::Tag));
                 }
                 self.enter(body)?;
@@ -2046,13 +2070,14 @@ impl CompactParser {
                 self.depth -= 1;
                 let (after, ids) = parsed?;
                 let content = self.flatten_single(&ids);
-                return Ok((
-                    after,
-                    self.push_node(CompactNode::Actuarial {
+                let node = match stroke {
+                    Some(stroke) => CompactNode::Cancel { stroke, content },
+                    None => CompactNode::Actuarial {
                         content,
                         text_mode: false,
-                    }),
-                ));
+                    },
+                };
+                return Ok((after, self.push_node(node)));
             }
         }
         // The content is a child of the box, one level deeper.
@@ -2076,6 +2101,26 @@ impl CompactParser {
             }
         };
         Ok((rest, self.push_node(node)))
+    }
+
+    /// Colored content, `✎(color&content)` (UTN #28 section 3.25), with a
+    /// color of a name or a `#` value.
+    fn parse_color<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
+        let params = input
+            .strip_prefix("\u{270E}(")
+            .ok_or_else(|| parse_error(input, nom::error::ErrorKind::Tag))?;
+        let end = params
+            .find('&')
+            .filter(|&end| crate::writer::unicode_math::is_unicode_math_color(&params[..end]))
+            .ok_or_else(|| parse_error(input, nom::error::ErrorKind::Tag))?;
+        let color = self.arena.push_str(&params[..end]);
+        let body = &params[end + 1..];
+        self.enter(body)?;
+        let parsed = self.parse_until_close(body, ')');
+        self.depth -= 1;
+        let (after, ids) = parsed?;
+        let content = self.flatten_single(&ids);
+        Ok((after, self.push_node(CompactNode::Color { color, content })))
     }
 
     /// A bracket group as an atom, which may be the base of a script.
@@ -3082,7 +3127,7 @@ impl CompactParser {
     fn parse_zero_width_atom<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
         let (rest, null) = self.parse_zero_width_space(input)?;
         if starts_script(rest.strip_prefix('\u{2061}').unwrap_or(rest))
-            || rest.starts_with(['/', '\u{A6}', '┬', '┴'])
+            || rest.starts_with(['/', '\u{A6}', '\u{2044}', '┬', '┴'])
             || unicode_accent_suffix(rest).is_some()
         {
             return Ok((rest, null));
@@ -3467,7 +3512,7 @@ fn is_other_symbol(c: char) -> bool {
         && !is_prime(c)
         && !matches!(
             c,
-            '\u{A6}' | '\u{200B}' | '\u{2061}'..='\u{2064}' | '\u{0300}'..='\u{036F}'
+            '\u{A6}' | '\u{2044}' | '\u{200B}' | '\u{2061}'..='\u{2064}' | '\u{0300}'..='\u{036F}'
             | '\u{20D0}'..='\u{20FF}' | '▒' | '■' | '▭' | '┬' | '┴' | '〖' | '〗'
         )
         && crate::unicode::symbols::is_symbol_glyph(c)
@@ -4393,7 +4438,7 @@ mod tests {
             if is_nary_char(c)
                 || is_prime(c)
                 || unicode_accent_suffix(&c.to_string()).is_some()
-                || "\u{A6}\u{2016}\u{221A}\u{221B}\u{221C}▒■┬┴〖〗".contains(c)
+                || "\u{A6}\u{2044}\u{2016}\u{221A}\u{221B}\u{221C}▒■┬┴〖〗".contains(c)
                 || takes_box_operand(c)
             {
                 continue;

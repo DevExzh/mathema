@@ -78,10 +78,15 @@ fn omml_reports_later_delimiter_separators() {
 }
 
 #[test]
-fn unicode_math_reports_color_loss() {
-    // UnicodeMath has no portable color syntax, so color is dropped (with a
-    // loss diagnostic) while the content is preserved.
+fn unicode_math_writes_color_and_reports_background_loss() {
+    // UTN #28 section 3.25: text color is `✎(color&content)`; a background
+    // color is dropped (with a loss diagnostic) while the content is kept.
     let expr = compact(r"\color{red}{x}");
+    let (out, diags) =
+        UnicodeMathWriter::write_compact_with_diagnostics(&expr, &Config::default()).unwrap();
+    assert_eq!(out, "\u{270E}(red&x)");
+    assert!(diags.is_empty(), "{diags:?}");
+    let expr = compact(r"\colorbox{red}{x}");
     let (out, diags) =
         UnicodeMathWriter::write_compact_with_diagnostics(&expr, &Config::default()).unwrap();
     assert!(has_warning(&diags, "color"), "{diags:?}");
@@ -102,12 +107,14 @@ fn unicode_math_reports_box_and_cancel_loss() {
     )
     .unwrap();
     assert!(has_warning(&actuarial, "actuarial"), "{actuarial:?}");
-    let (_, d2) = UnicodeMathWriter::write_compact_with_diagnostics(
+    // UTN #28 section 3.7: a box with its sides hidden and a strike.
+    let (out, d2) = UnicodeMathWriter::write_compact_with_diagnostics(
         &compact(r"\cancel{y}"),
         &Config::default(),
     )
     .unwrap();
-    assert!(has_warning(&d2, "cancel"), "{d2:?}");
+    assert_eq!(out, "\u{25AD}(143&y)");
+    assert!(d2.is_empty(), "{d2:?}");
 }
 
 #[test]
@@ -207,7 +214,7 @@ fn lossless_input_has_no_writer_diagnostics() {
 fn convert_result_surfaces_writer_diagnostics() {
     // A lossy conversion (UnicodeMath cannot express color) must surface its
     // diagnostic through the mainstream builder API.
-    let r = mathema::from_latex(r"\color{red}{x}").unwrap();
+    let r = mathema::from_latex(r"\colorbox{red}{x}").unwrap();
     let (_, diags) = r.to_unicode_math_with_diagnostics().unwrap();
     assert!(has_warning(&diags, "color"), "unicode color: {diags:?}");
 

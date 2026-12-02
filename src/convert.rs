@@ -1967,14 +1967,14 @@ mod tests {
     fn one_shot_diagnostics_combine_reader_and_writer_phases() {
         let config = Config::default().with_strictness(crate::error::Strictness::Lenient);
         let plain = convert_with(
-            r"\unknowncommand\color{red}{x}",
+            r"\unknowncommand\colorbox{red}{x}",
             Format::LaTeX,
             Format::UnicodeMath,
             &config,
         )
         .unwrap();
         let (diagnostic, diagnostics) = convert_with_config_and_diagnostics(
-            r"\unknowncommand\color{red}{x}",
+            r"\unknowncommand\colorbox{red}{x}",
             Format::LaTeX,
             Format::UnicodeMath,
             &config,

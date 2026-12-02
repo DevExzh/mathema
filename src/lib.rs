@@ -26,7 +26,7 @@
 //!
 //! // Ask a one-shot conversion to report both reader and writer diagnostics.
 //! let (_unicode_math, diagnostics) = mathema::convert_with_diagnostics(
-//!     r"\color{red}{x}",
+//!     r"\colorbox{red}{x}",
 //!     Format::LaTeX,
 //!     Format::UnicodeMath,
 //! ).unwrap();

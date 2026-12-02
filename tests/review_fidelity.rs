@@ -341,7 +341,8 @@ fn one_shot_diagnostics_include_reader_and_writer_phases() {
     );
 
     let (unicode_math, writer_diagnostics) =
-        convert_with_diagnostics(r#"\color{red}{x}"#, Format::LaTeX, Format::UnicodeMath).unwrap();
+        convert_with_diagnostics(r#"\colorbox{red}{x}"#, Format::LaTeX, Format::UnicodeMath)
+            .unwrap();
     assert!(unicode_math.contains('x'));
     assert!(
         has_warning(&writer_diagnostics, &["color"]),
@@ -365,7 +366,7 @@ fn one_shot_and_builder_diagnostics_agree_on_recovery_and_loss() {
         "MathML should not add incidental writer loss: {builder_writer_diagnostics:?}"
     );
 
-    let colored = from_latex(r#"\color{red}{x}"#).unwrap();
+    let colored = from_latex(r#"\colorbox{red}{x}"#).unwrap();
     let (_, builder_writer_diagnostics) = colored.to_unicode_math_with_diagnostics().unwrap();
     assert!(has_warning(&builder_writer_diagnostics, &["color"]));
 }

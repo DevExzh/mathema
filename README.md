@@ -166,11 +166,11 @@ mathema convert -f mtef --mtef-binary -t latex equation.bin
 cat equation.bin | mathema convert -f mtef --mtef-binary -t mathml
 
 # Keep conversion output on stdout; conversion warnings are shown on stderr
-mathema convert -f latex -t unicodemath "\\color{red}{x}"
+mathema convert -f latex -t unicodemath "\\colorbox{red}{x}"
 # Select the host dialect when writing OMML (`pure`, `word`, or `drawing`)
 mathema convert -f latex -t omml --omml-dialect word "\\color{red}{x}"
 # Add informational diagnostics too (and recover where possible)
-mathema convert --lenient --diagnostics -f latex -t unicodemath "\\color{red}{x}"
+mathema convert --lenient --diagnostics -f latex -t unicodemath "\\colorbox{red}{x}"
 # Discard every color of the input
 mathema convert --ignore-color -f latex -t mathml "\\color{red}{x}"
 

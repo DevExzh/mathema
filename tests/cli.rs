@@ -170,7 +170,7 @@ fn convert_reports_warnings_by_default_on_stderr() {
             "latex",
             "--to",
             "unicodemath",
-            r"\color{red}{x}",
+            r"\colorbox{red}{x}",
         ])
         .assert()
         .success()
@@ -207,7 +207,7 @@ fn convert_diagnostics_stay_on_stderr() {
             "latex",
             "--to",
             "unicodemath",
-            r"\color{red}{x}",
+            r"\colorbox{red}{x}",
         ])
         .assert()
         .success()

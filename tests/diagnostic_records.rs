@@ -8,7 +8,7 @@ use mathema::{
 fn one_shot_records_preserve_read_then_write_phases() {
     let config = Config::default().with_strictness(Strictness::Lenient);
     let (_, records) = mathema::convert_with_config_and_diagnostic_records(
-        r"\color{red}{x^}",
+        r"\colorbox{red}{x^}",
         Format::LaTeX,
         Format::UnicodeMath,
         &config,
@@ -45,7 +45,7 @@ fn one_shot_records_preserve_read_then_write_phases() {
 #[test]
 fn builder_records_combine_reader_and_requested_target() {
     let config = Config::default().with_strictness(Strictness::Lenient);
-    let parsed = from_latex_with(r"\color{red}{x^}", &config).unwrap();
+    let parsed = from_latex_with(r"\colorbox{red}{x^}", &config).unwrap();
     let records = parsed.diagnostics_for(Format::UnicodeMath).unwrap();
 
     assert!(records.iter().any(|record| {
