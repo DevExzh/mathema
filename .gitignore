@@ -9,7 +9,6 @@ pkg/
 fuzz/artifacts/
 fuzz/corpus/
 fuzz/target/
-fuzz/Cargo.lock
 
 # Node/npm (visual regression tooling)
 node_modules/

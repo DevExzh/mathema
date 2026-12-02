@@ -93,7 +93,7 @@ def compare_formula(path, a, b, rows):
             raise ValueError(f"{path.name}: visible color error over {bg} exceeds {FORMULA[3]}")
 
 
-def compare(ref, candidate, aa, render_only, generated=False):
+def compare(ref, candidate, aa, render_only):
     groups = defaultdict(list)
     def files(root):
         return {p.relative_to(root) for p in root.rglob("*") if p.is_file()
@@ -103,9 +103,9 @@ def compare(ref, candidate, aa, render_only, generated=False):
         raise ValueError(f"File inventory differs: {sorted(paths ^ files(candidate))[:5]}")
     for path in sorted(paths):
         a, b = ref/path, candidate/path
-        if generated and path == Path("dependencies.txt"):
+        if aa and path == Path("dependencies.txt"):
             graph = b.read_text()
-            if "mathema-fonts v" not in graph or "ttf-parser v" in graph or "fontdue v" in graph:
+            if "mathema-fonts v" not in graph or "read-fonts v" not in graph or "ttf-parser v" in graph or "fontdue v" in graph:
                 raise ValueError("Expected the generated renderer dependency graph")
         elif aa and path.suffix == ".alpha":
             compare_glyph(a, b, groups)
@@ -149,6 +149,5 @@ if __name__ == "__main__":
     parser.add_argument("candidate", type=Path)
     parser.add_argument("--aa", action="store_true", help="apply accepted fontdue coverage tolerances")
     parser.add_argument("--render-only", action="store_true")
-    parser.add_argument("--generated", action="store_true", help="check the candidate's generated dependency graph")
     args = parser.parse_args()
-    compare(args.reference, args.candidate, args.aa, args.render_only, args.generated)
+    compare(args.reference, args.candidate, args.aa, args.render_only)

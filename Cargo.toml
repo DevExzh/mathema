@@ -73,11 +73,10 @@ wasm-bindgen-futures = { version = "0.4", optional = true }
 js-sys = { version = "0.3", optional = true }
 
 # Rendering
-fontdue = { version = "0.9", optional = true }
+mathema-fonts = { version = "=0.1.0", path = "crates/mathema-fonts", optional = true }
 tiny-skia = { version = "0.12", optional = true }
 jpeg-encoder = { version = "0.7", optional = true }
 png = { version = "0.18", optional = true }
-ttf-parser = { version = "0.25", optional = true }
 unicode-width = { version = "0.2", default-features = false, optional = true }
 
 # CLI: remove staged outputs when the run is interrupted.
@@ -103,8 +102,8 @@ default = []
 cli = ["dep:clap", "dep:miette", "dep:indicatif", "dep:same-file", "dep:unicode-normalization", "dep:caseless", "dep:signal-hook", "dep:libc"]
 serde = ["dep:serde"]
 wasm = ["dep:wasm-bindgen", "dep:serde-wasm-bindgen", "dep:console_error_panic_hook", "dep:wasm-bindgen-futures", "dep:js-sys", "serde"]
-render = ["dep:ttf-parser", "dep:unicode-width"]
-raster = ["render", "dep:fontdue", "dep:tiny-skia", "dep:jpeg-encoder", "dep:png"]
+render = ["dep:mathema-fonts", "dep:unicode-width"]
+raster = ["render", "dep:tiny-skia", "dep:jpeg-encoder", "dep:png"]
 font-embed = ["render"]
 
 # Release profile tuning: cross-crate inlining + single codegen unit trade a
@@ -250,8 +249,6 @@ wasm-opt = false
 # development and older toolchains are not blocked by a single new lint.
 [lints.rust]
 unsafe_op_in_unsafe_fn = "warn"
-# Selected only by the font-baseline comparison checkout.
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(mathema_font_tables)', 'cfg(feature, values("mathema-fonts"))'] }
 
 [lints.clippy]
 manual_checked_ops = "warn"

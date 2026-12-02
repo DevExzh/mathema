@@ -8,12 +8,6 @@ all-features = true
 
 [advisories]
 version = 2
-ignore = [
-    # ttf-parser is unmaintained. render uses it directly and fontdue (raster)
-    # depends on it too, so no single swap removes it; a migration to
-    # skrifa/read-fonts, including a fontdue replacement, is planned.
-    { id = "RUSTSEC-2026-0192", reason = "no maintained drop-in; migration planned" },
-]
 
 [licenses]
 version = 2

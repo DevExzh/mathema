@@ -11,7 +11,6 @@ pub(crate) mod delimiter_paths;
 #[doc(hidden)]
 pub mod emit;
 mod font_cache;
-#[cfg(all(mathema_font_tables, feature = "mathema-fonts"))]
 mod font_data;
 #[cfg(feature = "render")]
 #[allow(dead_code)]
@@ -39,10 +38,6 @@ pub use crate::ast::style;
 pub(crate) mod subset;
 #[cfg(feature = "render")]
 pub(crate) mod svg_writer;
-
-/// Embedded Latin Modern Math font data, shared between font-embed and raster features.
-#[cfg(not(all(mathema_font_tables, feature = "mathema-fonts")))]
-pub(crate) static FONT_DATA: &[u8] = include_bytes!("fonts/LatinModernMath-Regular.otf");
 
 use std::cell::RefCell;
 use std::sync::{
@@ -114,17 +109,12 @@ pub fn release_thread_render_cache() -> bool {
     arena_released && raster_released
 }
 
-/// Release the process-wide outline, text metric and assembled fallback caches.
-/// Each of the two outline maps holds at most 4,096 entries and 4 MiB of path
-/// string capacity. Text metrics and script designs also have 4,096 slots
-/// per cache. Each cache reserves 128 of its slots for misses. Fallback
-/// outlines are limited to the embedded recipe table. Fixed font tables are
-/// initialized once per process. In-flight renders can retain their own
-/// references and later renders can refill the caches.
+/// Release formatted SVG outlines and assembled fallback paths. The outline
+/// cache holds up to 3,968 paths, 128 misses and 4 MiB of path strings, shared
+/// by all logical aliases of a physical glyph. In-flight renders may retain
+/// their references. Metrics and outline commands live in immutable tables.
 pub fn clear_font_caches() {
     font_embed::clear_caches();
-    #[cfg(not(all(mathema_font_tables, feature = "mathema-fonts")))]
-    fonts_registry::clear_cache();
     glyph_fallback::clear_cache();
 }
 

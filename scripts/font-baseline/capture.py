@@ -12,6 +12,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 BASE = "c589b329237af691e81c8f725911311635c31953"
+PRE_SWITCH = BASE
 ORIGINAL = "4838687f6bd44c307b215da332a27ebc64dc706b"
 FROZEN = ROOT / "tests/fixtures/font-baseline"
 
@@ -21,38 +22,23 @@ def manifest(directory):
                    for p in sorted(directory.rglob("*")) if p.is_file())
 
 
-def checkout_revision(checkout, rev, generated):
+def checkout_revision(checkout, rev):
     checkout.mkdir(parents=True)
     with tempfile.TemporaryFile(dir=checkout.parent) as archive:
         subprocess.run(["git", "-C", ROOT, "archive", rev], stdout=archive, check=True)
         archive.seek(0)
         with tarfile.open(fileobj=archive) as source:
             source.extractall(checkout, filter="data")
-    if generated:
-        # Only the disposable consumer has a generator dependency and sets the
-        # cfg. Even --all-features on the source package uses the shipping path.
-        manifest = checkout / "Cargo.toml"
-        text = manifest.read_text()
-        text = text.replace('[dependencies]\n', '[dependencies]\nmathema-fonts = { path = "crates/mathema-fonts", optional = true }\n', 1)
-        text = text.replace('"dep:ttf-parser"', '"mathema-fonts"').replace('"dep:fontdue", ', '')
-        text = re.sub(r'^(?:ttf-parser|fontdue) = .*\n', '', text, flags=re.MULTILINE)
-        manifest.write_text(text)
-        (checkout / "build.rs").write_text(
-            'fn main() {\n    println!("cargo::rerun-if-changed=build.rs");\n'
-            '    if std::env::var_os("CARGO_FEATURE_MATHEMA_FONTS").is_some() {\n'
-            '        println!("cargo::rustc-cfg=mathema_font_tables");\n    }\n}\n')
-        subprocess.run(["cargo", "metadata", "--format-version=1"],
-                       cwd=checkout, stdout=subprocess.DEVNULL, check=True)
 
 
-def capture(output, rev, render_only, generated):
+def capture(output, rev, render_only):
     if output.exists() and any(output.iterdir()):
         raise SystemExit(f"Capture directory must be empty: {output}")
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="font-reference-", dir=output.parent) as tmp:
         tmp = Path(tmp)
         checkout = tmp / "reference"
-        checkout_revision(checkout, rev, generated)
+        checkout_revision(checkout, rev)
         render = checkout / "src/render"
         public = checkout / "tests/font_baseline_public"
         internal = render / "font_baseline_trace"
@@ -74,8 +60,11 @@ def capture(output, rev, render_only, generated):
         with (render / "mod.rs").open("a") as mod:
             mod.write('\n#[cfg(all(test, feature = "raster"))]\nmod font_baseline_trace;\n')
             if not render_only:
-                source = "generated.rs" if generated else "legacy.rs"
-                shutil.copyfile(HERE / source, render / "font_baseline_records.rs")
+                # Pre-switch revisions expose the parser-backed capture adapter.
+                source = checkout / "scripts/font-baseline/records.rs"
+                if not source.exists():
+                    source = HERE / "legacy.rs"
+                shutil.copyfile(source, render / "font_baseline_records.rs")
                 shutil.copyfile(HERE / "font-records.rs", render / "font-records.rs")
                 mod.write('\n#[cfg(all(test, feature = "raster"))]\nmod font_baseline_records;\n')
         trace_dir = tmp / "internal-traces"
@@ -84,8 +73,10 @@ def capture(output, rev, render_only, generated):
                "MATHEMA_INTERNAL_TRACE_DIR": str(trace_dir),
                "CARGO_TARGET_DIR": os.getenv("CARGO_TARGET_DIR", str(output.parent / "target")),
                "CARGO_BUILD_JOBS": os.getenv("CARGO_BUILD_JOBS", "8")}
+        profile = [] if (checkout / "scripts/font-baseline/records.rs").exists() else [
+            "--config", "profile.test.package.ttf-parser.opt-level=2"]
         subprocess.run(["cargo", "test", "--locked", "--lib", "--test", "font_baseline_public", "--features", "raster",
-                        "--config", "profile.test.package.ttf-parser.opt-level=2",
+                        *profile,
                         "font_baseline_", "--", "--test-threads=1"], cwd=checkout, env=env, check=True)
         # The frozen per-formula files start with private layout nodes and end
         # with geometry, diagnostics and errors obtained through the public API.
@@ -102,11 +93,11 @@ def capture(output, rev, render_only, generated):
             (output / "dependencies.txt").write_text(graph.replace(str(checkout), "."))
 
 
-def corpus_capture(output, rev, generated, corpora):
+def corpus_capture(output, rev, corpora):
     output.mkdir(parents=True)
     with tempfile.TemporaryDirectory(prefix="font-corpus-", dir=output.parent) as tmp:
         checkout = Path(tmp) / "source"
-        checkout_revision(checkout, rev, generated)
+        checkout_revision(checkout, rev)
         render = checkout / "src/render"
         internal = render / "font_baseline_trace"
         internal.mkdir()
@@ -140,11 +131,14 @@ def corpus_capture(output, rev, generated, corpora):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    parser.add_argument("--rev", default=BASE)
-    parser.add_argument("--render-only", action="store_true", help="exercise a later renderer without its old font APIs")
+    revision = parser.add_mutually_exclusive_group()
+    revision.add_argument("--rev", default=BASE)
+    revision.add_argument("--pre-switch", dest="rev", action="store_const", const=PRE_SWITCH,
+                          help="reproduce the frozen parser-backed capture")
+    parser.add_argument("--check-goldens", action="store_true",
+                        help="check this revision against the active output hashes")
+    parser.add_argument("--render-only", action="store_true", help="capture only formula images, SVG and layout traces")
     parser.add_argument("--corpus", type=Path, action="append", help="snapshot all inputs in this read-only corpus (repeatable)")
-    parser.add_argument("--generated", action="store_true", help="use the generated-table comparison renderer")
-    parser.add_argument("--checkout-only", action="store_true", help="prepare a standalone checkout for Cargo gates and measurements")
     parser.add_argument("--print-manifest", action="store_true", help="hash an existing capture for review")
     args = parser.parse_args()
     directory = args.directory.resolve()
@@ -154,18 +148,21 @@ def main():
     rev = subprocess.check_output(["git", "-C", ROOT, "rev-parse", "--verify",
                                    f"{args.rev}^{{commit}}"], text=True).strip()
     if args.corpus:
-        corpus_capture(directory, rev, args.generated, args.corpus)
+        corpus_capture(directory, rev, args.corpus)
         return
-    if args.checkout_only:
-        checkout_revision(directory, rev, args.generated)
-        return
-    capture(directory, rev, args.render_only, args.generated)
-    pinned = {BASE: "SHA256SUMS", ORIGINAL: "4838687.sha256"}.get(rev)
+    capture(directory, rev, args.render_only)
+    pinned = {BASE: "SHA256SUMS", PRE_SWITCH: "c589b329.sha256", ORIGINAL: "4838687.sha256"}.get(rev)
+    if args.check_goldens:
+        pinned = "SHA256SUMS"
     if pinned:
         expected = (FROZEN / pinned).read_text().splitlines()
         if args.render_only:
             expected = [line for line in expected if re.search(r"  (images|svg|traces)/", line)]
         got = manifest(directory).splitlines()
+        if args.check_goldens and rev != BASE:
+            # Dependency updates are checked by the runtime graph gate.
+            expected = [line for line in expected if not line.endswith("  dependencies.txt")]
+            got = [line for line in got if not line.endswith("  dependencies.txt")]
         if expected != got:
             raise SystemExit("Frozen manifest differs: " + str(sorted(set(expected) ^ set(got))[:4]))
         print(f"Verified {len(got)} frozen files")

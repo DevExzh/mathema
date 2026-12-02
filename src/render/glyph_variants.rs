@@ -1,22 +1,14 @@
 //! OpenType MATH table glyph variant lookup.
 //!
-//! Extracts vertical and horizontal glyph variants from the embedded Latin Modern Math
-//! font's MATH table. This allows the renderer to select properly designed larger glyph
-//! variants for delimiters and large operators instead of simply scaling the base glyph.
+//! Looks up vertical and horizontal glyph variants compiled from Latin Modern Math.
+//! Delimiters and large operators select a design by its measured advance.
 //!
 //! The MATH table provides two kinds of size variants:
 //! 1. **Pre-designed variants**: Complete glyphs at specific larger sizes
 //! 2. **Glyph assembly**: Recipes for constructing arbitrarily tall glyphs from parts
 //!
-#[cfg(not(all(mathema_font_tables, feature = "mathema-fonts")))]
-mod parsed;
-#[cfg(not(all(mathema_font_tables, feature = "mathema-fonts")))]
-use parsed as source;
-#[cfg(all(mathema_font_tables, feature = "mathema-fonts"))]
 mod generated;
-#[cfg(all(mathema_font_tables, feature = "mathema-fonts"))]
-use generated as source;
-pub use source::display_operator_min_height;
+pub use generated::display_operator_min_height;
 
 #[derive(Clone, Copy)]
 pub(super) enum Axis {
@@ -81,7 +73,7 @@ pub struct StretchyAssembly {
 #[derive(Debug, Clone, Copy)]
 #[allow(dead_code)] // fields used only when `raster` feature is enabled
 pub struct VariantGlyph {
-    /// The glyph ID in the font (for use with fontdue's `rasterize_indexed`).
+    /// The original Latin Modern Math glyph ID.
     pub glyph_id: u16,
     /// The advance measurement in em units (height for vertical, width for horizontal).
     pub advance_em: f64,
@@ -106,7 +98,7 @@ pub fn select_vertical_variant(ch: char, target_height_em: f64) -> Option<Varian
 }
 
 fn select_variant(ch: char, target: f64, axis: Axis) -> Option<VariantGlyph> {
-    let mut variants = source::variants(ch, axis)?;
+    let mut variants = generated::variants(ch, axis)?;
     let mut all = variants.clone();
     variants
         .find(|v| v.advance_em >= target)
@@ -188,7 +180,7 @@ pub enum BigDelimiterGlyph {
 ///
 /// Returns `None` when the font has no vertical variants for `ch`.
 pub fn big_delimiter_glyph(ch: char, target_height_em: f64) -> Option<BigDelimiterGlyph> {
-    let variants = source::variants(ch, Axis::Vertical)?;
+    let variants = generated::variants(ch, Axis::Vertical)?;
     let min_height = target_height_em * BIG_DELIM_MIN_FRACTION;
     let distance = |v: &VariantGlyph| (v.advance_em / target_height_em).ln().abs();
     if let Some(v) = variants
@@ -198,7 +190,7 @@ pub fn big_delimiter_glyph(ch: char, target_height_em: f64) -> Option<BigDelimit
     {
         return Some(BigDelimiterGlyph::Variant(v));
     }
-    if source::has_assembly(ch) {
+    if generated::has_assembly(ch) {
         Some(BigDelimiterGlyph::Assembly)
     } else {
         variants.clone().next_back().map(BigDelimiterGlyph::Variant)
@@ -216,13 +208,13 @@ pub fn big_delimiter_glyph(ch: char, target_height_em: f64) -> Option<BigDelimit
 /// uniformly scaled or approximated by a synthetic path.
 #[allow(dead_code)]
 pub fn vertical_assembly(ch: char, target_height_em: f64) -> Option<StretchyAssembly> {
-    let recipe = source::recipe(ch)?;
+    let recipe = generated::recipe(ch)?;
     let parts = &recipe.parts;
     if parts.is_empty() {
         return None;
     }
 
-    let min_overlap = source::min_overlap();
+    let min_overlap = generated::min_overlap();
     // Maximum overlap any connection allows = min over adjacent connector pairs.
     let mut max_overlap = f64::INFINITY;
     for w in parts.windows(2) {
@@ -338,13 +330,13 @@ pub fn is_large_op_char(ch: char) -> bool {
 /// Get all vertical variants for a character (for debugging/testing).
 #[cfg(test)]
 pub fn vertical_variants(ch: char) -> Option<Vec<VariantGlyph>> {
-    Some(source::variants(ch, Axis::Vertical)?.collect())
+    Some(generated::variants(ch, Axis::Vertical)?.collect())
 }
 
 /// Get all horizontal variants for a character (for debugging/testing).
 #[cfg(test)]
 pub fn horizontal_variants(ch: char) -> Option<Vec<VariantGlyph>> {
-    Some(source::variants(ch, Axis::Horizontal)?.collect())
+    Some(generated::variants(ch, Axis::Horizontal)?.collect())
 }
 
 #[cfg(test)]

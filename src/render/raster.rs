@@ -1,7 +1,7 @@
 //! Direct raster rendering: converts a LayoutBox tree into PNG or JPEG image bytes.
 //!
 //! Pipeline: MathExpr → LayoutBox tree → tiny_skia::Pixmap → PNG/JPEG bytes.
-//! Raster glyph placement and compositing are shared by both font sources.
+//! Ordinary glyphs use bounded supersampled masks. Variants use direct vector fills.
 mod color;
 
 use color::{parse_color, parse_color_checked, resolve_color};
@@ -22,13 +22,7 @@ use crate::ast::compact::CompactExpr;
 use crate::error::{Diagnostic, DiagnosticCode, DiagnosticKind, DiagnosticRecord, Result};
 use crate::writer::limits::OutputLimits;
 
-#[cfg(not(all(mathema_font_tables, feature = "mathema-fonts")))]
-mod parsed;
-#[cfg(not(all(mathema_font_tables, feature = "mathema-fonts")))]
-use parsed::rasterize;
-#[cfg(all(mathema_font_tables, feature = "mathema-fonts"))]
 pub(super) mod grid;
-#[cfg(all(mathema_font_tables, feature = "mathema-fonts"))]
 use grid::rasterize;
 
 /// Integer-grid mask in y-up font coordinates, before destination placement.
@@ -1843,7 +1837,6 @@ fn draw_glyph(
         mirrored,
         transform,
     };
-    #[cfg(all(mathema_font_tables, feature = "mathema-fonts"))]
     if glyph.bitmap.is_empty() {
         grid::draw_clipped(&mut blit, used_font, render_ch, font_size_px, glyph.metrics);
         return;
@@ -2041,7 +2034,7 @@ fn draw_vertical_assembly(
     true
 }
 
-/// OutlineBuilder that converts ttf-parser glyph outlines to tiny-skia Paths.
+/// Replays compiled glyph outlines into tiny-skia paths.
 struct GlyphPathBuilder {
     pb: PathBuilder,
 }

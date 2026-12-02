@@ -1,4 +1,4 @@
-//! Shared storage for lazily computed metrics, script designs and outlines.
+//! Bounded storage for formatted SVG outlines.
 
 use std::collections::HashMap;
 use std::sync::{PoisonError, RwLock};

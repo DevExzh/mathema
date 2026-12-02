@@ -35,38 +35,12 @@ use super::path_writer::PathWriter;
 /// to a cmap lookup.
 const BITSET_LIMIT: u32 = 0x2_0000;
 
-/// One bit per code point in `0..BITSET_LIMIT`: set when Latin Modern Math maps
-/// it to a real (non-notdef) glyph. 16 KiB, built once from the cmap.
-#[cfg(not(all(mathema_font_tables, feature = "mathema-fonts")))]
-static MATH_COVERAGE: LazyLock<Box<[u64]>> = LazyLock::new(|| {
-    let mut bits = vec![0_u64; (BITSET_LIMIT / 64) as usize].into_boxed_slice();
-    let face = fonts_registry::face(FontId::Math);
-    if let Some(cmap) = face.tables().cmap {
-        for sub in cmap.subtables {
-            if !sub.is_unicode() {
-                continue;
-            }
-            sub.codepoints(|cp| {
-                if cp < BITSET_LIMIT && sub.glyph_index(cp).is_some_and(|g| g.0 != 0) {
-                    bits[(cp / 64) as usize] |= 1 << (cp % 64);
-                }
-            });
-        }
-    }
-    bits
-});
-
 /// Does Latin Modern Math have a glyph for `ch`?
 #[inline]
 fn math_has_glyph(ch: char) -> bool {
     let cp = ch as u32;
     if cp < BITSET_LIMIT {
-        #[cfg(all(mathema_font_tables, feature = "mathema-fonts"))]
-        return super::font_data::covered(cp);
-        #[cfg(not(all(mathema_font_tables, feature = "mathema-fonts")))]
-        {
-            MATH_COVERAGE[(cp / 64) as usize] & (1 << (cp % 64)) != 0
-        }
+        super::font_data::covered(cp)
     } else {
         fonts_registry::face(FontId::Math)
             .glyph_index(ch)
