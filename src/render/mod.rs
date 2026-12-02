@@ -451,7 +451,7 @@ pub(super) struct SvgLayout<'a> {
     arena: &'a arena::LayoutArena,
     root: arena::LayoutBoxId,
     options: &'a RenderOptions,
-    x_bounds: (f64, f64),
+    bounds: (f64, f64, f64),
 }
 
 impl<'a> SvgLayout<'a> {
@@ -464,7 +464,7 @@ impl<'a> SvgLayout<'a> {
             arena,
             root,
             options,
-            x_bounds: emit::svg_x_bounds_px_arena(arena, root, options.font_size_px),
+            bounds: emit::canvas_bounds_px_arena(arena, root, options.font_size_px),
         }
     }
 
@@ -473,11 +473,11 @@ impl<'a> SvgLayout<'a> {
         let em = self.options.font_size_px;
         let pad = CANVAS_PADDING_EM * em;
         RenderGeometry {
-            width_px: self.x_bounds.1 + 2.0 * pad,
-            height_px: (root.height + root.depth) * em + 2.0 * pad,
+            width_px: self.bounds.1 + 2.0 * pad,
+            height_px: root.height * em + self.bounds.2 + 2.0 * pad,
             baseline_px: root.height * em + pad,
-            depth_px: root.depth * em + pad,
-            view_box_x_px: self.x_bounds.0 - pad,
+            depth_px: self.bounds.2 + pad,
+            view_box_x_px: self.bounds.0 - pad,
         }
     }
 
@@ -1128,9 +1128,8 @@ pub fn render_to_svg_text_with_limits(
     };
     let root = layout::layout_expr(expr, style, options);
     let em = options.font_size_px;
-    let (view_x_px, width_px) = emit::svg_x_bounds_px(&root, em);
-    let height_px = (root.height + root.depth) * em;
-    let depth_px = root.depth * em;
+    let (view_x_px, width_px, depth_px) = emit::canvas_bounds_px(&root, em);
+    let height_px = root.height * em + depth_px;
     let pad = CANVAS_PADDING_EM * em;
     emit::validate_svg_geometry(
         view_x_px - pad,
@@ -1437,9 +1436,8 @@ fn render_to_svg_standalone_with_prefix_and_limits(
     };
     let root = layout::layout_expr(expr, style, options);
     let em = options.font_size_px;
-    let (view_x_px, width_px) = emit::svg_x_bounds_px(&root, em);
-    let height_px = (root.height + root.depth) * em;
-    let depth_px = root.depth * em;
+    let (view_x_px, width_px, depth_px) = emit::canvas_bounds_px(&root, em);
+    let height_px = root.height * em + depth_px;
     let pad = CANVAS_PADDING_EM * em;
     emit::validate_svg_geometry(
         view_x_px - pad,
@@ -1617,9 +1615,8 @@ pub fn render_to_svg_standalone_compact_arena(
 
 fn validate_svg_layout(root: &layout::LayoutBox, options: &RenderOptions) -> Result<()> {
     let em = options.font_size_px;
-    let (view_x_px, width_px) = emit::svg_x_bounds_px(root, em);
-    let height_px = (root.height + root.depth) * em;
-    let depth_px = root.depth * em;
+    let (view_x_px, width_px, depth_px) = emit::canvas_bounds_px(root, em);
+    let height_px = root.height * em + depth_px;
     let pad = CANVAS_PADDING_EM * em;
     emit::validate_svg_geometry(
         view_x_px - pad,

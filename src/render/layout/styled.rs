@@ -219,33 +219,77 @@ fn cancel_stroke_path(stroke: StrokeKind, w: f64, h: f64) -> String {
     pw.finish()
 }
 
+struct CancelStroke {
+    width: f64,
+    height: f64,
+    depth: f64,
+    box_depth: f64,
+}
+
+/// cancel.sty selects a LaTeX picture line slope and extends its long side
+/// by 2pt. Its centered overlay can paint below the depth of the TeX box.
+fn cancel_stroke(stroke: StrokeKind, w: f64, h: f64, d: f64, text_size: f64) -> CancelStroke {
+    if matches!(stroke, StrokeKind::Horizontal | StrokeKind::Vertical) {
+        return CancelStroke {
+            width: w,
+            height: h,
+            depth: d,
+            box_depth: d,
+        };
+    }
+    let pt = 0.1 * text_size;
+    let w = w.max(2.0 * pt);
+    let total = (h + d).max(6.0 * pt);
+    let slopes = [1.0 / 6.0, 0.25, 0.5, 0.75, 1.0];
+    let (width, height) = if total < w {
+        let side = w.max(8.0 * pt);
+        let slope = slopes[((5.0 * total / side) as usize).min(4)];
+        let width = side + 2.0 * pt;
+        (width, width * slope)
+    } else {
+        let height = total.max(8.0 * pt) + 2.0 * pt;
+        let slope = slopes[((5.0 * w / height) as usize).min(4)];
+        (height * slope, height)
+    };
+    let center = (h - d) / 2.0;
+    CancelStroke {
+        width,
+        height: center + height / 2.0,
+        depth: height / 2.0 - center,
+        box_depth: d.max(0.25 * text_size - center),
+    }
+}
+
 pub(super) fn layout_cancel(stroke: StrokeKind, content: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
     let inner = layout_node(content, ctx);
-    let w = inner.width;
-    let h = inner.height + inner.depth;
-
-    let path = cancel_stroke_path(stroke, w, h);
-
-    // Capture dimensions before moving inner into children vec
-    let inner_width = inner.width;
-    let inner_height = inner.height;
-    let inner_depth = inner.depth;
-
-    let children = vec![
-        PositionedBox::at_origin(inner),
-        PositionedBox::at_origin(LayoutBox {
-            width: w,
-            height: inner_height,
-            depth: inner_depth,
-            kind: BoxKind::SvgPath(path),
-        }),
-    ];
-
+    let line = cancel_stroke(
+        stroke,
+        inner.width,
+        inner.height,
+        inner.depth,
+        ctx.text_size(),
+    );
+    let dx = (inner.width - line.width) / 2.0;
+    let path = cancel_stroke_path(stroke, line.width, line.height + line.depth);
     LayoutBox {
-        width: inner_width,
-        height: inner_height,
-        depth: inner_depth,
-        kind: BoxKind::HBox { children },
+        width: inner.width,
+        height: inner.height.max(line.height),
+        depth: line.box_depth,
+        kind: BoxKind::HBox {
+            children: vec![
+                PositionedBox::at_origin(inner),
+                PositionedBox::new(
+                    dx,
+                    0.0,
+                    LayoutBox {
+                        width: line.width,
+                        height: line.height,
+                        depth: line.depth,
+                        kind: BoxKind::SvgPath(path),
+                    },
+                ),
+            ],
+        },
     }
 }
 
@@ -699,15 +743,12 @@ pub(super) fn layout_cancel_arena(
     let inner_h = arena.get(inner_id).height;
     let inner_d = arena.get(inner_id).depth;
 
-    let w = inner_w;
-    let h = inner_h + inner_d;
-
-    let path = cancel_stroke_path(stroke, w, h);
-
+    let line = cancel_stroke(stroke, inner_w, inner_h, inner_d, ctx.text_size());
+    let path = cancel_stroke_path(stroke, line.width, line.height + line.depth);
     let path_id = arena.alloc(ArenaLayoutBox {
-        width: w,
-        height: inner_h,
-        depth: inner_d,
+        width: line.width,
+        height: line.height,
+        depth: line.depth,
         kind: ArenaBoxKind::SvgPath(path),
     });
 
@@ -718,7 +759,7 @@ pub(super) fn layout_cancel_arena(
         id: inner_id,
     });
     arena.push_child(ArenaPositionedBox {
-        dx: 0.0,
+        dx: (inner_w - line.width) / 2.0,
         dy: 0.0,
         id: path_id,
     });
@@ -726,8 +767,8 @@ pub(super) fn layout_cancel_arena(
 
     arena.alloc(ArenaLayoutBox {
         width: inner_w,
-        height: inner_h,
-        depth: inner_d,
+        height: inner_h.max(line.height),
+        depth: line.box_depth,
         kind: ArenaBoxKind::HBox { children },
     })
 }

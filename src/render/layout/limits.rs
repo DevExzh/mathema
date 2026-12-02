@@ -338,7 +338,7 @@ pub(super) fn layout_nary(
 
     // TeX: center the large operator on the math axis.
     // delta = axis_height - (height - depth) / 2
-    let axis_delta = if ctx.branch_style().is_display() {
+    let axis_delta = if ctx.branch_style().is_display() || metrics::is_integral(op) {
         p.axis_height * size - (op_box.height - op_box.depth) / 2.0
     } else {
         0.0
@@ -1076,7 +1076,7 @@ pub(super) fn layout_nary_arena(
     // TeX: center the large operator on the math axis.
     let op_h_raw = arena.get(op_id).height;
     let op_d_raw = arena.get(op_id).depth;
-    let axis_delta = if ctx.branch_style().is_display() {
+    let axis_delta = if ctx.branch_style().is_display() || metrics::is_integral(op) {
         p.axis_height * size - (op_h_raw - op_d_raw) / 2.0
     } else {
         0.0

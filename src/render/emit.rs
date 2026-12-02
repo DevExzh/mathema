@@ -328,17 +328,24 @@ fn push_svg_text_run(svg: &mut impl SvgSink, text: &str, italic: bool) {
     }
 }
 
-/// Return `(view_box_left_px, content_width_px)` for visible horizontal SVG content.
-pub(crate) fn svg_x_bounds_px(root: &LayoutBox, em: f64) -> (f64, f64) {
-    let (min_x, max_x) = compute_x_bounds(root, 0.0);
-    x_bounds_to_px(root.width, min_x, max_x, em)
+/// Left edge, span and depth of the canvas, including path overhang.
+pub(crate) fn canvas_bounds_px(root: &LayoutBox, em: f64) -> (f64, f64, f64) {
+    let mut depth = root.depth;
+    let (min_x, max_x) = compute_x_bounds(root, 0.0, 0.0, &mut depth);
+    let (left, width) = x_bounds_to_px(root.width, min_x, max_x, em);
+    (left, width, depth * em)
 }
 
-/// Return `(view_box_left_px, content_width_px)` for visible arena SVG content.
-pub(crate) fn svg_x_bounds_px_arena(arena: &LayoutArena, root: LayoutBoxId, em: f64) -> (f64, f64) {
-    let root_box = arena.get(root);
-    let (min_x, max_x) = compute_x_bounds_arena(arena, root, 0.0);
-    x_bounds_to_px(root_box.width, min_x, max_x, em)
+pub(crate) fn canvas_bounds_px_arena(
+    arena: &LayoutArena,
+    root: LayoutBoxId,
+    em: f64,
+) -> (f64, f64, f64) {
+    let layout = arena.get(root);
+    let mut depth = layout.depth;
+    let (min_x, max_x) = compute_x_bounds_arena(arena, root, 0.0, 0.0, &mut depth);
+    let (left, width) = x_bounds_to_px(layout.width, min_x, max_x, em);
+    (left, width, depth * em)
 }
 
 fn x_bounds_to_px(declared_width: f64, min_x: f64, max_x: f64, em: f64) -> (f64, f64) {
@@ -356,19 +363,23 @@ fn x_bounds_to_px(declared_width: f64, min_x: f64, max_x: f64, em: f64) -> (f64,
     (left * em, width * em)
 }
 
-fn compute_x_bounds(layout: &LayoutBox, x: f64) -> (f64, f64) {
+fn compute_x_bounds(layout: &LayoutBox, x: f64, y: f64, depth: &mut f64) -> (f64, f64) {
     match &layout.kind {
         BoxKind::Glyph { .. }
         | BoxKind::TextRun { .. }
         | BoxKind::Rule { .. }
-        | BoxKind::Delimiter { .. }
-        | BoxKind::SvgPath(_) => (x, x + layout.width),
+        | BoxKind::Delimiter { .. } => (x, x + layout.width),
+        BoxKind::SvgPath(_) => {
+            *depth = depth.max(layout.depth - y);
+            (x, x + layout.width)
+        },
 
         BoxKind::HBox { children } | BoxKind::VBox { children } => {
             let mut lo = f64::INFINITY;
             let mut hi = f64::NEG_INFINITY;
             for child in children {
-                let (cmin, cmax) = compute_x_bounds(&child.layout, x + child.dx);
+                let (cmin, cmax) =
+                    compute_x_bounds(&child.layout, x + child.dx, y + child.dy, depth);
                 lo = lo.min(cmin);
                 hi = hi.max(cmax);
             }
@@ -379,14 +390,16 @@ fn compute_x_bounds(layout: &LayoutBox, x: f64) -> (f64, f64) {
             }
         },
 
-        BoxKind::Color { child, .. } => compute_x_bounds(&child.layout, x + child.dx),
+        BoxKind::Color { child, .. } => {
+            compute_x_bounds(&child.layout, x + child.dx, y + child.dy, depth)
+        },
 
         BoxKind::Boxed { child, .. } => {
-            let (cmin, cmax) = compute_x_bounds(&child.layout, x + child.dx);
+            let (cmin, cmax) = compute_x_bounds(&child.layout, x + child.dx, y + child.dy, depth);
             (cmin.min(x), cmax.max(x + layout.width))
         },
         BoxKind::Reflected { child } => {
-            let (cmin, cmax) = compute_x_bounds(&child.layout, x + child.dx);
+            let (cmin, cmax) = compute_x_bounds(&child.layout, x + child.dx, y + child.dy, depth);
             let left = x + layout.width - (cmax - x);
             let right = x + layout.width - (cmin - x);
             (left, right)
@@ -396,20 +409,30 @@ fn compute_x_bounds(layout: &LayoutBox, x: f64) -> (f64, f64) {
     }
 }
 
-fn compute_x_bounds_arena(arena: &LayoutArena, id: LayoutBoxId, x: f64) -> (f64, f64) {
+fn compute_x_bounds_arena(
+    arena: &LayoutArena,
+    id: LayoutBoxId,
+    x: f64,
+    y: f64,
+    depth: &mut f64,
+) -> (f64, f64) {
     let layout = arena.get(id);
     match &layout.kind {
         ArenaBoxKind::Glyph { .. }
         | ArenaBoxKind::TextRun { .. }
         | ArenaBoxKind::Rule { .. }
-        | ArenaBoxKind::Delimiter { .. }
-        | ArenaBoxKind::SvgPath(_) => (x, x + layout.width),
+        | ArenaBoxKind::Delimiter { .. } => (x, x + layout.width),
+        ArenaBoxKind::SvgPath(_) => {
+            *depth = depth.max(layout.depth - y);
+            (x, x + layout.width)
+        },
 
         ArenaBoxKind::HBox { children } | ArenaBoxKind::VBox { children } => {
             let mut lo = f64::INFINITY;
             let mut hi = f64::NEG_INFINITY;
             for child in arena.children(*children) {
-                let (cmin, cmax) = compute_x_bounds_arena(arena, child.id, x + child.dx);
+                let (cmin, cmax) =
+                    compute_x_bounds_arena(arena, child.id, x + child.dx, y + child.dy, depth);
                 lo = lo.min(cmin);
                 hi = hi.max(cmax);
             }
@@ -420,14 +443,14 @@ fn compute_x_bounds_arena(arena: &LayoutArena, id: LayoutBoxId, x: f64) -> (f64,
             }
         },
 
-        ArenaBoxKind::Color { child, .. } => compute_x_bounds_arena(arena, *child, x),
+        ArenaBoxKind::Color { child, .. } => compute_x_bounds_arena(arena, *child, x, y, depth),
 
         ArenaBoxKind::Boxed { child, padding, .. } => {
-            let (cmin, cmax) = compute_x_bounds_arena(arena, *child, x + padding);
+            let (cmin, cmax) = compute_x_bounds_arena(arena, *child, x + padding, y, depth);
             (cmin.min(x), cmax.max(x + layout.width))
         },
         ArenaBoxKind::Reflected { child } => {
-            let (cmin, cmax) = compute_x_bounds_arena(arena, *child, x);
+            let (cmin, cmax) = compute_x_bounds_arena(arena, *child, x, y, depth);
             let left = x + layout.width - (cmax - x);
             let right = x + layout.width - (cmin - x);
             (left, right)
@@ -449,9 +472,8 @@ fn emit_svg_to(
     metadata: Option<&SvgMetadata>,
 ) {
     let em = options.font_size_px;
-    let (view_x_px, width_px) = svg_x_bounds_px(root, em);
-    let height_px = (root.height + root.depth) * em;
-    let depth_px = root.depth * em;
+    let (view_x_px, width_px, depth_px) = canvas_bounds_px(root, em);
+    let height_px = root.height * em + depth_px;
 
     // Small padding around the viewBox so that paths (radical signs, accent
     // strokes, delimiter curves) are not clipped at the exact bounding box edge.
@@ -861,12 +883,11 @@ fn emit_svg_arena_to(
         arena,
         root,
         options,
-        x_bounds: (view_x_px, width_px),
+        bounds: (view_x_px, width_px, depth_px),
     } = layout;
     let root_box = arena.get(root);
     let em = options.font_size_px;
-    let height_px = (root_box.height + root_box.depth) * em;
-    let depth_px = root_box.depth * em;
+    let height_px = root_box.height * em + depth_px;
 
     let attrs = EscapedAttrs::new(&options.font_family, &options.fg_color);
 

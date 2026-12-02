@@ -375,10 +375,6 @@ static GLYPH_TABLE: &[(char, GlyphMetrics)] = &[
     ('\u{2228}', GlyphMetrics::new(0.598, 0.0, 0.667, 0.0)), // ∨ vee
     ('\u{2229}', GlyphMetrics::new(0.598, 0.0, 0.667, 0.0)), // ∩ cap
     ('\u{222A}', GlyphMetrics::new(0.598, 0.0, 0.667, 0.0)), // ∪ cup
-    ('\u{222B}', GlyphMetrics::new(0.750, 0.250, 0.333, 0.332)), // ∫ integral
-    ('\u{222C}', GlyphMetrics::new(0.750, 0.250, 0.703, 0.332)), // ∬ double integral
-    ('\u{222D}', GlyphMetrics::new(0.750, 0.250, 1.073, 0.332)), // ∭ triple integral
-    ('\u{222E}', GlyphMetrics::new(0.750, 0.250, 0.333, 0.332)), // ∮ contour integral
     // Relations (U+2260–U+2297)
     ('\u{2260}', GlyphMetrics::new(0.694, 0.194, 0.778, 0.0)), // ≠ neq
     ('\u{2264}', GlyphMetrics::new(0.636, 0.136, 0.778, 0.0)), // ≤ leq

@@ -912,7 +912,9 @@ impl RasterCanvas {
             width,
             height: height_px,
             em,
-            origin_x: (super::CANVAS_PADDING_EM - left) * em,
+            // Split the final fractional pixel equally between the side margins.
+            origin_x: (super::CANVAS_PADDING_EM - left) * em
+                + (f64::from(width) - width_em * em) / 2.0,
             baseline: (height + super::CANVAS_PADDING_EM) * em,
             requested_width,
         })
@@ -924,9 +926,9 @@ impl RasterCanvas {
         options: &RasterOptions,
         limits: &RasterLimits,
     ) -> Result<Self> {
-        let bounds = super::emit::svg_x_bounds_px_arena(arena, root, 1.0);
+        let (left, width, depth) = super::emit::canvas_bounds_px_arena(arena, root, 1.0);
         let root = arena.get(root);
-        Self::fit(bounds, root.height, root.depth, options, limits)
+        Self::fit((left, width), root.height, depth, options, limits)
     }
 
     fn warning(&self) -> Option<Diagnostic> {
@@ -958,8 +960,8 @@ fn rasterize_layout_with_output(
     output: &OutputLimits,
 ) -> Result<(Vec<u8>, Option<Diagnostic>)> {
     output.check_bytes(0)?;
-    let bounds = super::emit::svg_x_bounds_px(root, 1.0);
-    let canvas = RasterCanvas::fit(bounds, root.height, root.depth, options, limits)?;
+    let (left, width, depth) = super::emit::canvas_bounds_px(root, 1.0);
+    let canvas = RasterCanvas::fit((left, width), root.height, depth, options, limits)?;
     paint_canvas(canvas, options, output, |pixmap, ctx, x, y| {
         emit_raster_box(pixmap, ctx, root, x, y, HorizontalTransform::identity());
     })

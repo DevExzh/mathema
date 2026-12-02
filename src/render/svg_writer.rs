@@ -9,7 +9,7 @@ use super::SvgLimits;
 use super::SvgMetadata;
 use super::arena::{ArenaBoxKind, LayoutArena, LayoutBoxId};
 use super::emit::SvgSink;
-use super::emit::{push_f3, push_u64, push_xml_escaped, svg_x_bounds_px, write_escaped_char};
+use super::emit::{push_f3, push_u64, push_xml_escaped, canvas_bounds_px, write_escaped_char};
 use super::fonts_registry::{self, FontId};
 use super::layout::{BoxKind, LayoutBox};
 use super::subset::GlyphSet;
@@ -182,9 +182,8 @@ fn emit_svg_with_fonts_to(
     metadata: Option<&SvgMetadata>,
 ) {
     let em = options.font_size_px;
-    let (view_x_px, width_px) = svg_x_bounds_px(root, em);
-    let height_px = (root.height + root.depth) * em;
-    let depth_px = root.depth * em;
+    let (view_x_px, width_px, depth_px) = canvas_bounds_px(root, em);
+    let height_px = root.height * em + depth_px;
 
     // Small padding so paths are not clipped at the exact bounding box edge
     // (matches the padding in emit.rs).
@@ -797,12 +796,11 @@ fn emit_svg_with_fonts_arena_to(
         arena,
         root,
         options,
-        x_bounds: (view_x_px, width_px),
+        bounds: (view_x_px, width_px, depth_px),
     } = layout;
     let root_box = arena.get(root);
     let em = options.font_size_px;
-    let height_px = (root_box.height + root_box.depth) * em;
-    let depth_px = root_box.depth * em;
+    let height_px = root_box.height * em + depth_px;
 
     // Small padding so paths are not clipped at the exact bounding box edge
     // (matches the padding in emit.rs).

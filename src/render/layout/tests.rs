@@ -3787,3 +3787,36 @@ fn fallback_advances_use_text_face_metrics_and_full_width_cells() {
         .collect();
     assert_eq!(positions, [0.0, 16.0, 32.0]);
 }
+
+#[test]
+fn cancellation_and_inline_integrals_match_xetex_boxes() {
+    for (tex, width, height, depth) in [
+        (r"\cancel{x}", 0.572, 0.7155, 0.0345),
+        (r"\bcancel{x}", 0.572, 0.7155, 0.0345),
+        (r"\xcancel{x}", 0.572, 0.7155, 0.0345),
+        (r"\int", 0.665, 0.8055, 0.3055),
+    ] {
+        assert_arena_heap_equivalent(tex, MathStyle::Text);
+        let parsed = crate::from_latex(tex).unwrap();
+        let options = default_options();
+        let root = layout_expr(&parsed.expr(), MathStyle::Text, &options);
+        assert!((root.width - width).abs() < 0.001, "{tex}: {}", root.width);
+        assert!(
+            (root.height - height).abs() < 0.001,
+            "{tex}: {}",
+            root.height
+        );
+        assert!((root.depth - depth).abs() < 0.001, "{tex}: {}", root.depth);
+        if tex.contains("cancel") {
+            let geometry = parsed
+                .prepare_render(&options)
+                .unwrap()
+                .geometry(&options)
+                .unwrap();
+            assert!(
+                geometry.depth_px / options.font_size_px >= 0.284,
+                "{tex}: the lower tip must fit in the output"
+            );
+        }
+    }
+}
