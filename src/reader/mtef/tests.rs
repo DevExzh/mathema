@@ -1261,6 +1261,23 @@ fn hex_input_still_works() {
 }
 
 #[test]
+fn contiguous_hex_preserves_chunk_boundaries_and_error_order() {
+    let prefix = "aF".repeat(HEX_WORK_CHUNK / 2);
+    let mut expected = vec![0xaf; HEX_WORK_CHUNK / 2];
+    expected.push(0x1c);
+    assert_eq!(hex_decode(&format!("{prefix}1C")).unwrap(), expected);
+    assert_eq!(hex_decode(&format!("{prefix}1 C")).unwrap(), expected);
+    for (tail, expected) in [
+        ("z", "MTEF hex string has odd length"),
+        ("zy", "invalid hex character 'z' in MTEF input"),
+        ("0y", "invalid hex character 'y' in MTEF input"),
+    ] {
+        assert!(matches!(hex_decode(&format!("{prefix}{tail}")),
+            Err(Error::MtefParse { message }) if message == expected));
+    }
+}
+
+#[test]
 fn controlled_hex_scanning_charges_whitespace_and_keeps_limits_in_lenient_mode() {
     let input = format!("{}00", " ".repeat(HEX_WORK_CHUNK));
     let control = crate::RequestControl::with_max_work(1);

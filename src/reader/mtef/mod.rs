@@ -483,6 +483,20 @@ fn hex_decode(s: &str) -> Result<Vec<u8>> {
     // Decode directly into the result instead of retaining a second full-size
     // digit buffer. Capacity grows only as checked input is consumed.
     let mut out = Vec::new();
+    if digits_len == s.len() {
+        // The writer emits contiguous pairs. Each work chunk ends on a pair
+        // boundary, so no pending high nibble needs to cross between chunks.
+        let (pairs, _) = s.as_bytes().as_chunks::<2>();
+        for chunk in pairs.chunks(HEX_WORK_CHUNK / 2) {
+            crate::error::request_checkpoint(1)?;
+            out.reserve(chunk.len());
+            for &[high, low] in chunk {
+                out.push((hex_value(high)? << 4) | hex_value(low)?);
+            }
+        }
+        return Ok(out);
+    }
+
     let mut high = None;
     for chunk in s.as_bytes().chunks(HEX_WORK_CHUNK) {
         crate::error::request_checkpoint(1)?;
