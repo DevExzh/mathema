@@ -146,6 +146,7 @@ jobs:
           sudo apt-get install --no-install-recommends -y python3-numpy python3-pil
       - name: Compare native SVG, PNG, JPEG and layout traces
         run: |
+          /usr/bin/python3 scripts/font-baseline/test_compare.py
           scratch="$RUNNER_TEMP/font-baseline"
           /usr/bin/python3 scripts/font-baseline/capture.py "$scratch/reference" --render-only
           /usr/bin/python3 scripts/font-baseline/capture.py "$scratch/candidate" --rev HEAD --render-only

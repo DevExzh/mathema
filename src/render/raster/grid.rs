@@ -190,6 +190,21 @@ mod tests {
     }
 
     #[test]
+    fn caret_mask_uses_the_flattened_ink_bounds() {
+        // Fontdue 0.9.5, LM Mono Regular '^' at 16 ppem. The CFF control
+        // bounds add a column and change the destination blit's edge samples.
+        let (p, bitmap) = rasterize(FontId::MonoRegular, '^', 16.0);
+        assert_eq!((p.xmin, p.ymin, p.width, p.height), (1, 7, 7, 3));
+        let expected = [
+            0, 55, 179, 220, 105, 7, 0, 159, 219, 111, 72, 178, 227, 32, 27, 1, 0, 0, 0, 27, 3,
+        ];
+        assert_eq!(bitmap.len(), expected.len());
+        for (sample, reference) in bitmap.into_iter().zip(expected) {
+            assert!(sample.abs_diff(reference) <= 16, "{sample} vs {reference}");
+        }
+    }
+
+    #[test]
     fn oversized_mask_uses_the_visible_integer_grid() {
         let font = FontId::RomanItalic;
         let ch = 'A';
