@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `Config::with_max_output_bytes` and `Config::with_max_pixels` select service
+  budgets. The CLI accepts `--max-output-bytes` on `convert` and `render`
+  and `--max-pixels` on raster `render`. Both flags accept `unlimited`.
+- `Config::deserialize_ast_slice(bytes, decoder)` checks the encoded length
+  before invoking serde and shares custom AST limits across the whole document.
+- WebAssembly exposes `MathemaConverter.configure` for reader limits and
+  `toSvgWithLimits` and `toSvgTextWithLimits` for per-call SVG byte limits.
+  Unknown reader keys and out-of-range values throw an error. Omitted keys
+  keep their values. Null restores the default for a key or for all reader limits.
+- `RequestControl::fork()` creates an independent counter and cancellation flag
+  with the parent's work ceiling. Clones share both across calls and threads.
+  Cancelling a parent leaves its forks running. `clear_font_caches()` releases
+  process-wide outline, metrics, script-glyph and assembled fallback caches.
+
 - Rendering now defaults to embedded-outline SVG. The text backend remains an
   explicit choice through `to_svg_text`, `SvgMode::Text`, `--svg-mode text`, or
   `toSvgText`. `SvgOptions` can add a title, an ARIA label, and an XML-safe ID
@@ -33,6 +47,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   writers. Irreducible target losses remain explicit writer diagnostics.
 
 ### Changed
+
+- **Breaking behavior.** Text, SVG and binary MTEF output now have finite
+  defaults across library, CLI and WebAssembly entry points, including
+  parse-once, prepared and diagnostic output. The byte ceiling is 256 times
+  the source length, with a 256 KiB floor and an 8 MiB ceiling. AST and layout
+  writers without a source length use 8 MiB. `OutputLimits::default()` and
+  `SvgLimits::default()` now mean 8 MiB. Pass an explicit `unlimited()` limit
+  or use `Config::with_max_output_bytes(None)` to lift the byte ceiling.
+- **Breaking behavior.** The default raster area is now 25,165,824 pixels,
+  down from 67,108,864. The default encoded PNG/JPEG budget is eight bytes per
+  permitted pixel plus 64 KiB. This also applies to `RasterRequestLimits`
+  constructed from a pixel limit. `RasterLimits::unlimited()` lifts both limits.
+  The 8,192-pixel per-side maximum still applies. Pixel failures now return
+  `Error::PixelLimit { pixels, limit }`. Code that handled them by matching
+  `Error::Render` should handle the new variant. Output and pixel errors identify
+  the library override or CLI flag.
+- **Breaking API.** `render::emit::emit_svg` and `emit_svg_arena` now return
+  `Result<String>`. Use `?` to propagate a limit failure. Their
+  `*_with_limits` counterparts accept explicit limits.
+- **Breaking behavior.** Serde decoding of the heap AST enforces node, depth
+  and decoded-payload budgets during construction. Ordinary `Deserialize`
+  uses one default budget per top-level AST, including each sibling AST in a
+  surrounding collection. Formats can impose their own recursion limit.
+  The AST wire representation and unknown-field compatibility are preserved.
+- Controlled output charges work during emission, including parse-once MathML
+  calls. Text and SVG sinks poll at entry and exit and at least every 4 KiB
+  written. An existing work ceiling can therefore stop a different request
+  or stop emission at a different point. Outline, metric and script-glyph caches have
+  finite entry counts. Each outline cache also caps retained path data at
+  4 MiB. Missing glyphs occupy a fixed number of slots.
 
 - MathML round trips preserve the outer fence around a literal opening or
   closing delimiter, including sized delimiters. Explicit spacing classes on

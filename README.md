@@ -68,7 +68,9 @@ A service can give one conversion a work ceiling and an output-byte limit.
 Clones of the request control share the counter and cancellation flag. A
 worker can call `cancel()` on its clone to stop the request at a checkpoint.
 Use `fork()` for an independent request with a fresh counter and the same ceiling.
-Cancelling the parent leaves existing forks running.
+Cancelling the parent leaves existing forks running. Text and SVG sinks check
+cancellation at entry, exit and at least once per 4 KiB emitted. MTEF polls
+at node and glyph boundaries.
 
 ```rust
 use mathema::{Config, Format, OutputLimits, RequestControl, convert_with_control_and_limits};
@@ -106,10 +108,12 @@ and `render`, and `--max-pixels N` on raster-enabled `render`. Both accept
 
 Long-lived workers can call `release_thread_render_cache()` to release their
 layout scratch and raster bitmaps (up to 4,096 cached bitmaps and 8 MiB per
-thread). `clear_font_caches()` releases the process-wide outline, text metric
-and assembled fallback caches. Each of the two outline maps retains up to
-4,096 entries and 4 MiB of path data. The metrics map retains up to 4,096
-entries and assembled fallbacks are bounded by the embedded recipe table.
+thread). `clear_font_caches()` releases the process-wide outline, text metric,
+script-glyph and assembled fallback caches. Each glyph cache allows 3,968
+positive entries and 128 slots for missing glyphs. Each of the two outline
+caches also caps path data at 4 MiB. The font's fixed ASCII and mathematical
+alphanumeric script tables stay initialized. Assembled fallbacks are bounded
+by the embedded recipe table.
 
 ## CLI
 

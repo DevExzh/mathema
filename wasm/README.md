@@ -51,6 +51,7 @@ const textSvg = convertSvg('x^2', 'latex', true);
 
 // Builder pattern (parse once, write many)
 const conv = new MathemaConverter('latex');
+// Supply integer limits. Null resets an individual field or the whole patch.
 conv.configure({ maxInputBytes: 65536, maxNodes: 10000, maxDepth: 48 });
 const result = conv.parse('\\frac{1}{2}');
 console.log(result.toMathml());
