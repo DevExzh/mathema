@@ -21,6 +21,7 @@
 
 use quick_xml::events::Event;
 use smallvec::SmallVec;
+use std::borrow::Cow;
 
 use super::{MathmlCompactParser, get_attr};
 use crate::ast::compact::{CompactNode, NodeId};
@@ -46,9 +47,9 @@ enum COp {
     Func(NodeId),
 }
 
-/// Only a plain-text csymbol can name a symbol in a content dictionary.
-enum IdentifierContent {
-    Text(String),
+/// A token or separated part of a number can supply its own presentation.
+enum TokenContent<'a> {
+    Text(Cow<'a, str>),
     Markup(NodeId),
 }
 
@@ -928,6 +929,7 @@ impl<'a> MathmlCompactParser<'a> {
         is_empty: bool,
     ) -> Result<NodeId> {
         match name {
+            "share" => return self.parse_share(start, is_empty),
             "list" => {
                 if let Some(order) = get_attr(start, "order") {
                     self.style_warning(format!(
@@ -965,13 +967,6 @@ impl<'a> MathmlCompactParser<'a> {
             "matrix" => self.parse_matrix(),
             "piecewise" => self.parse_piecewise(),
             "lambda" => self.parse_lambda(),
-            "share" => {
-                self.style_warning(
-                    "Content MathML <share> references are not represented; the referenced expression was lowered inline"
-                        .into(),
-                );
-                self.parse_child_id("share")
-            },
             "declare" => {
                 self.style_warning(
                     "Content MathML <declare> metadata is not represented and was dropped".into(),
@@ -1040,10 +1035,6 @@ impl<'a> MathmlCompactParser<'a> {
                 );
                 Ok(self.empty_row())
             },
-            "share" => {
-                self.style_warning("Content MathML empty <share> reference was dropped".into());
-                Ok(self.empty_row())
-            },
             "ci" => Ok(self.c_ident("")),
             "cn" => Ok(self.c_num("")),
             "csymbol" => {
@@ -1068,6 +1059,30 @@ impl<'a> MathmlCompactParser<'a> {
         }
     }
 
+    fn parse_share(
+        &mut self,
+        start: &quick_xml::events::BytesStart<'_>,
+        empty: bool,
+    ) -> Result<NodeId> {
+        let href = get_attr(start, "href").or_else(|| get_attr(start, "xlink:href"));
+        match &href {
+            Some(target) => self.style_warning(format!(
+                "Content MathML <share> reference {target:?} was not resolved; the target expression was not substituted"
+            )),
+            None => self.style_warning("Content MathML <share> has no href to resolve".into()),
+        }
+        if !empty {
+            let children = self.content_children("share")?;
+            if !children.is_empty() {
+                return Ok(self.flatten_ids(&children));
+            }
+        }
+        Ok(match href {
+            Some(target) => self.c_text(&target),
+            None => self.empty_row(),
+        })
+    }
+
     fn parse_ci(&mut self, start: &quick_xml::events::BytesStart<'_>) -> Result<NodeId> {
         let ty = get_attr(start, "type");
         if let Some(ty) = ty.as_deref()
@@ -1077,9 +1092,9 @@ impl<'a> MathmlCompactParser<'a> {
                 "Content MathML <ci> type {ty:?} is not represented by its identifier"
             ));
         }
-        let id = match self.identifier_content("ci")? {
-            IdentifierContent::Text(text) => self.c_ident(text.trim()),
-            IdentifierContent::Markup(id) => id,
+        let id = match self.read_token_part("ci")?.0 {
+            TokenContent::Text(text) => self.c_ident(text.trim()),
+            TokenContent::Markup(id) => id,
         };
         // type="vector"/"matrix" → bold
         let ty = ty.or_else(|| get_attr(start, "mathvariant"));
@@ -1092,93 +1107,112 @@ impl<'a> MathmlCompactParser<'a> {
         Ok(id)
     }
 
-    /// Flush each text run before its following element, preserving mixed
-    /// character data and embedded Presentation MathML in document order.
-    fn identifier_content(&mut self, tag: &str) -> Result<IdentifierContent> {
-        let mut text = String::new();
-        let mut kids: SmallVec<[NodeId; 4]> = SmallVec::new();
-        loop {
+    /// Read up to the token end or a number separator. Borrow a single text
+    /// run directly from the input, and retain embedded markup in source order.
+    fn read_token_part(&mut self, tag: &str) -> Result<(TokenContent<'a>, bool)> {
+        let mut text = Cow::Borrowed("");
+        let mut kids = SmallVec::<[NodeId; 4]>::new();
+        let more = loop {
             let (element, empty) = match self.reader_read_event()? {
                 Event::Start(e) => (e, false),
                 Event::Empty(e) => (e, true),
-                Event::End(e) if e.local_name().into_inner() == tag => break,
+                Event::End(e) if e.local_name().into_inner() == tag => break false,
                 Event::Eof => {
                     if tag == "csymbol" {
                         self.note_unclosed(tag);
                     }
-                    break;
+                    break false;
                 },
                 event => {
                     if let Some(part) = super::character_data(event) {
-                        text.push_str(&part);
+                        if text.is_empty() {
+                            text = part;
+                        } else {
+                            text.to_mut().push_str(&part);
+                        }
                     }
                     continue;
                 },
             };
             let name = element.local_name().into_inner();
+            if tag == "cn" && name == "sep" {
+                if !empty && !self.content_children("sep")?.is_empty() {
+                    self.style_warning(
+                        "Content MathML <sep> must be empty; its children were dropped".into(),
+                    );
+                }
+                break true;
+            }
             if name == "mglyph"
                 && let Some(alt) = get_attr(&element, "alt")
             {
-                text.push_str(&alt);
+                text.to_mut().push_str(&alt);
                 if !empty {
                     self.skip_element(name)?;
                 }
                 continue;
             }
             if !text.trim().is_empty() {
-                kids.push(self.c_ident(text.trim()));
+                kids.push(self.token_text_node(tag, text.trim()));
             }
-            text.clear();
+            text = Cow::Borrowed("");
             self.bump_depth(tag)?;
             kids.push(self.content_child(name, &element, empty)?);
             self.unbump_depth();
-        }
+        };
         if kids.is_empty() {
-            return Ok(IdentifierContent::Text(text));
+            return Ok((TokenContent::Text(text), more));
         }
         if !text.trim().is_empty() {
-            kids.push(self.c_ident(text.trim()));
+            kids.push(self.token_text_node(tag, text.trim()));
         }
-        Ok(IdentifierContent::Markup(self.c_row(&kids)))
+        Ok((TokenContent::Markup(self.c_row(&kids)), more))
+    }
+
+    fn token_text_node(&mut self, tag: &str, text: &str) -> NodeId {
+        if tag == "cn" {
+            self.c_num(text)
+        } else {
+            self.c_ident(text)
+        }
     }
 
     fn parse_cn(&mut self, start: &quick_xml::events::BytesStart<'_>) -> Result<NodeId> {
         let ty = get_attr(start, "type").unwrap_or_default();
         let base = get_attr(start, "base");
-        // Collect text parts separated by <sep/>.
-        let mut parts: Vec<String> = vec![String::new()];
-        loop {
-            match self.reader_read_event()? {
-                Event::Text(e) => {
-                    let t = e.as_ref();
-                    parts.last_mut().unwrap().push_str(t);
-                },
-                Event::CData(e) => {
-                    parts
-                        .last_mut()
-                        .unwrap()
-                        .push_str(e.xml10_content().as_ref());
-                },
-                Event::GeneralRef(e) => {
-                    parts
-                        .last_mut()
-                        .unwrap()
-                        .push_str(&super::resolve_general_ref(&e));
-                },
-                Event::Empty(e) | Event::Start(e) if e.local_name().into_inner() == "sep" => {
-                    parts.push(String::new());
-                },
-                Event::End(e) => {
-                    let n = e.local_name().into_inner();
-                    if n == "cn" {
-                        break;
-                    }
-                },
-                Event::Eof => break,
-                _ => {},
-            }
+        let (first, mut more) = self.read_token_part("cn")?;
+        if !more && ty.is_empty() && base.is_none() {
+            return Ok(match first {
+                TokenContent::Text(text) => self.c_num(text.trim()),
+                TokenContent::Markup(id) => id,
+            });
         }
-        let parts: Vec<String> = parts.iter().map(|s| s.trim().to_owned()).collect();
+        let mut values: SmallVec<[TokenContent; 2]> = smallvec::smallvec![first];
+        while more {
+            let (part, separated) = self.read_token_part("cn")?;
+            values.push(part);
+            more = separated;
+        }
+        let parts: SmallVec<[&str; 2]> = values
+            .iter()
+            .filter_map(|part| match part {
+                TokenContent::Text(text) => Some(text.trim()),
+                TokenContent::Markup(_) => None,
+            })
+            .collect();
+        if parts.len() != values.len() {
+            self.style_warning(format!(
+                "Content MathML <cn> with embedded markup was kept as presentation; numeric type {ty:?}, base {base:?} and separators were not interpreted"
+            ));
+            let nodes: SmallVec<[NodeId; 2]> = values
+                .iter()
+                .map(|part| match part {
+                    TokenContent::Text(text) => self.c_num(text.trim()),
+                    TokenContent::Markup(id) => *id,
+                })
+                .collect();
+            return Ok(self.func_arg_raw(&nodes));
+        }
         let expected_parts = match ty.as_str() {
             "rational" | "complex-cartesian" | "complex-polar" | "e-notation" | "enotation" => {
                 Some(2)
@@ -1236,21 +1270,21 @@ impl<'a> MathmlCompactParser<'a> {
         }
         match ty.as_str() {
             "rational" if parts.len() == 2 => {
-                let n = self.c_num(&parts[0]);
-                let d = self.c_num(&parts[1]);
+                let n = self.c_num(parts[0]);
+                let d = self.c_num(parts[1]);
                 Ok(self.c_frac(n, d))
             },
             "complex-cartesian" if parts.len() == 2 => {
-                let re = self.c_num(&parts[0]);
+                let re = self.c_num(parts[0]);
                 let plus = self.c_sym("+", SymbolKind::BinaryOp);
-                let im = self.c_num(&parts[1]);
+                let im = self.c_num(parts[1]);
                 let i = self.c_ident("\u{2148}");
                 let row = [re, plus, im, i];
                 Ok(self.c_row(&row))
             },
             "complex-polar" if parts.len() == 2 => {
-                let r = self.c_num(&parts[0]);
-                let theta = self.c_num(&parts[1]);
+                let r = self.c_num(parts[0]);
+                let theta = self.c_num(parts[1]);
                 // Keep the modulus/argument boundary visible. Adjacent
                 // numbers are ambiguous and were previously read back as
                 // two unrelated operands.
@@ -1259,10 +1293,10 @@ impl<'a> MathmlCompactParser<'a> {
                 Ok(self.c_row(&row))
             },
             "e-notation" | "enotation" if parts.len() == 2 => {
-                let m = self.c_num(&parts[0]);
+                let m = self.c_num(parts[0]);
                 let times = self.c_sym("\u{00D7}", SymbolKind::BinaryOp);
                 let ten = self.c_num("10");
-                let exp = self.c_num(&parts[1]);
+                let exp = self.c_num(parts[1]);
                 let pw = self.c_sup(ten, exp);
                 let row = [m, times, pw];
                 Ok(self.c_row(&row))
@@ -1434,9 +1468,9 @@ impl<'a> MathmlCompactParser<'a> {
                 "Content MathML <csymbol> cdbase {base:?} is not resolved; its displayed name or markup was kept"
             ));
         }
-        match self.identifier_content("csymbol")? {
-            IdentifierContent::Text(text) => {
-                let name = super::collapse_mathml_token_text(text.into());
+        match self.read_token_part("csymbol")?.0 {
+            TokenContent::Text(text) => {
+                let name = super::collapse_mathml_token_text(text);
                 if foreign_base.is_some() {
                     return Ok(COp::Func(self.c_ident(name.trim())));
                 }
@@ -1454,7 +1488,7 @@ impl<'a> MathmlCompactParser<'a> {
                 );
                 Ok(COp::Func(self.c_ident(name.trim())))
             },
-            IdentifierContent::Markup(id) => {
+            TokenContent::Markup(id) => {
                 self.style_warning(
                     "Content MathML <csymbol> dictionary identity is not represented; its presentation was kept".into(),
                 );

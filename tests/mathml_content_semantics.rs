@@ -1597,3 +1597,53 @@ fn domain_alone_selects_indexed_notation_and_joint_domains_bind_a_tuple() {
         assert!(p.to_omml().unwrap().contains("<m:sub><m:d>"));
     }
 }
+
+#[test]
+fn numbers_with_markup_preserve_presentation_and_token_order() {
+    let frac = "<mfrac><mn>1</mn><mn>2</mn></mfrac>";
+    let parsed = lenient(&format!("<cn>{frac}</cn>"));
+    assert!(parsed.diagnostics().is_empty());
+    assert!(parsed.to_latex().unwrap().contains(r"\frac{1}{2}"));
+    assert!(parsed.to_mathml().unwrap().contains(frac));
+    let omml = parsed.to_omml().unwrap();
+    assert_eq!(xml_text(&omml, "num"), "1");
+    assert_eq!(xml_text(&omml, "den"), "2");
+
+    let mixed = lenient(&format!("<cn>3{frac}4</cn>"));
+    assert_eq!(xml_text(&mixed.to_mathml().unwrap(), "math"), "3124");
+    let typed = lenient(&format!("<cn type='rational'>{frac}<sep/>7</cn>"));
+    let mml = typed.to_mathml().unwrap();
+    assert!(mml.contains(frac));
+    assert_eq!(xml_text(&mml, "math"), "12,7");
+    assert!(
+        messages(&typed)
+            .iter()
+            .any(|s| s.contains("<cn>") && s.contains("rational"))
+    );
+}
+
+#[test]
+fn shares_identify_the_reference_without_claiming_expansion() {
+    for target in ["earlier", "later", "self", "missing"] {
+        for share in [
+            format!("<share href='#{target}'/>"),
+            format!("<share href='#{target}'></share>"),
+        ] {
+            let p = lenient(&format!(
+                "<apply id='self'><plus/><ci id='earlier'>x</ci>{share}<ci id='later'>y</ci></apply>"
+            ));
+            assert_eq!(
+                xml_text(&p.to_mathml().unwrap(), "math"),
+                format!("x+#{target}+y")
+            );
+            assert!(
+                messages(&p)
+                    .iter()
+                    .any(|s| s.contains(&format!("#{target}")) && s.contains("was not resolved"))
+            );
+        }
+    }
+    let p = lenient("<share href='#ref'><ci>fallback</ci></share>");
+    assert_eq!(xml_text(&p.to_mathml().unwrap(), "math"), "fallback");
+    assert!(messages(&p).iter().any(|s| s.contains("#ref")));
+}
