@@ -26,6 +26,9 @@ const LOSSES: &[(&str, &str)] = &[
     (r"a\\b", r"line break"),
     (r"a⟌b", "large operator"),
     (r"\overbar{x}", r"\overbar"),
+    (r"\mathrm{x^2}", "upright"),
+    (r"\mathinner{\mathrm{z_i}}", "upright"),
+    (r"\frac{𝟑}{ab}", "math digit"),
     (r"\operatorname{Re} x", r"\operatorname"),
     (r"\mathbf{x^2}", r"\mathbf"),
     (r"a\mathbf{=}b", r"\mathbf"),
@@ -161,6 +164,19 @@ fn expressible_constructs_read_back() {
     assert_eq!(unicode, "𝐏_𝟐");
     let back = from_unicode_math(&unicode).unwrap().to_mathml().unwrap();
     assert!(back.contains("<msub><mi>𝐏</mi><mn>𝟐</mn></msub>"), "{back}");
+    // A styled run is one script base.
+    let run = from_latex(r"\mathbf{AB}^2").unwrap();
+    let (unicode, diagnostics) = run.to_unicode_math_with_diagnostics().unwrap();
+    assert_eq!(unicode, "〖𝐀𝐁〗^2");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let back = from_unicode_math(&unicode).unwrap().to_mathml().unwrap();
+    assert!(
+        back.contains("<msup><mrow><mi>𝐀</mi><mi>𝐁</mi></mrow><mn>2</mn></msup>"),
+        "{back}"
+    );
+    // A bold partial is a symbol, not text.
+    let partial = from_unicode_math("𝛛x").unwrap().to_mathml().unwrap();
+    assert!(!partial.contains("<mtext>"), "{partial}");
     // A decimal point between bold digits stays in the number.
     let decimal = from_latex(r"\mathbf{17.2}x").unwrap();
     let (unicode, diagnostics) = decimal.to_unicode_math_with_diagnostics().unwrap();

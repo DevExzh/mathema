@@ -273,26 +273,28 @@ fn unicode_space_is_approximate(width: Rational) -> bool {
 /// Greek identifier. Symbols and numbers do not need this warning because
 /// their UnicodeMath spelling already carries the relevant glyph semantics.
 fn styled_content_has_identifier(arena: &AstArena, span: crate::ast::compact::NodeSpan) -> bool {
-    arena
-        .children(span)
-        .iter()
-        .copied()
-        .any(|id| styled_node_has_identifier(arena, id))
+    let mut finder = UprightIdentifier(false);
+    for &id in arena.children(span) {
+        finder.visit_node(arena, id);
+    }
+    finder.0
 }
 
-fn styled_node_has_identifier(arena: &AstArena, id: NodeId) -> bool {
-    match *arena.node(id) {
-        CompactNode::Identifier(_) => true,
-        CompactNode::Row(inner) => styled_content_has_identifier(arena, inner),
-        CompactNode::Styled(TextStyle::Normal, inner) => {
-            styled_content_has_identifier(arena, inner)
-        },
-        CompactNode::Color { content, .. }
-        | CompactNode::MathAtom { content, .. }
-        | CompactNode::StructuredOperator { content, .. } => {
-            styled_node_has_identifier(arena, content)
-        },
-        _ => false,
+/// Finds an identifier anywhere in upright content (`\mathrm{x^2}`), but
+/// not inside another alphabet or text.
+struct UprightIdentifier(bool);
+
+impl CompactVisitor for UprightIdentifier {
+    fn visit_node(&mut self, arena: &AstArena, id: NodeId) {
+        if self.0 {
+            return;
+        }
+        match *arena.node(id) {
+            CompactNode::Identifier(_) => self.0 = true,
+            CompactNode::Styled(style, _) if style != TextStyle::Normal => {},
+            CompactNode::Text(..) => {},
+            _ => walk_compact_node(self, arena, id),
+        }
     }
 }
 
@@ -310,6 +312,11 @@ fn symbol_loss(kind: SymbolKind, text: &str) -> Option<String> {
         '?' | '!' => SymbolKind::Ordinary,
         _ if crate::reader::unicode_math::is_literal_operator(ch) => SymbolKind::Ordinary,
         '.' => SymbolKind::Punctuation,
+        _ if crate::reader::unicode_math::is_math_digit(ch) => {
+            return Some(format!(
+                "UnicodeMath reads the math digit {ch} as a number; this symbol is read back with the spacing of one"
+            ));
+        },
         // Paired bracket endpoints are handled by the enclosing sequence.
         '(' | ')' | '[' | ']' | '{' | '}' => {
             return Some(
@@ -1893,6 +1900,13 @@ fn write_base(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
         // visible parentheses (`〖a+b〗^2` is LaTeX `{a+b}^2`, `x〖〗_1` is
         // `x{}_1`).
         MathNode::Row(_) | MathNode::Fraction { .. } => {
+            out.push('〖');
+            write_node(out, node, style);
+            out.push('〗');
+        },
+        // A styled run of more than one character (`𝐀𝐁`) would give the
+        // script its last character only.
+        MathNode::Styled(_, children) if !is_one_character(children) => {
             out.push('〖');
             write_node(out, node, style);
             out.push('〗');
@@ -4849,6 +4863,13 @@ fn write_base_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
             write_node_c(out, arena, id, style);
             out.push('〗');
         },
+        // A styled run of more than one character (`𝐀𝐁`) would give the
+        // script its last character only.
+        CompactNode::Styled(_, span) if !is_one_character_c(arena, arena.children(span)) => {
+            out.push('〖');
+            write_node_c(out, arena, id, style);
+            out.push('〗');
+        },
         // The script would join the n-aryand.
         CompactNode::Nary { body, .. } if !matches!(*arena.node(body), CompactNode::Row(span) if span.is_empty()) =>
         {
@@ -4858,6 +4879,19 @@ fn write_base_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
         },
         _ => write_node_c(out, arena, id, style),
     }
+}
+
+/// Whether `nodes` is one letter, digit or symbol of one character.
+fn is_one_character(nodes: &[MathNode]) -> bool {
+    matches!(nodes, [MathNode::Identifier(text) | MathNode::Number(text) | MathNode::Symbol(_, text)]
+        if text.chars().nth(1).is_none())
+}
+
+/// Compact counterpart of [`is_one_character`].
+fn is_one_character_c(arena: &AstArena, nodes: &[NodeId]) -> bool {
+    matches!(nodes, [only] if matches!(*arena.node(*only),
+        CompactNode::Identifier(text) | CompactNode::Number(text) | CompactNode::Symbol(_, text)
+            if arena.str_val(text).chars().nth(1).is_none()))
 }
 
 /// Compact counterpart of [`write_script_base`].

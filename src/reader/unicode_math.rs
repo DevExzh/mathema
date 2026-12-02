@@ -44,7 +44,7 @@ fn scan_quoted_text(body: &str, mut push: impl FnMut(char)) -> Option<usize> {
 
 /// A digit of the Mathematical Alphanumeric Symbols block (bold,
 /// double-struck, sans-serif and monospace digits).
-fn is_math_digit(c: char) -> bool {
+pub(crate) fn is_math_digit(c: char) -> bool {
     matches!(c, '\u{1D7CE}'..='\u{1D7FF}')
 }
 
@@ -3444,8 +3444,18 @@ fn is_math_symbol(c: char) -> bool {
         '\u{2A00}'..='\u{2AFF}' | // Supplemental Math Operators
         '\u{2900}'..='\u{297F}' | // Supplemental Arrows-B
         '\u{2B00}'..='\u{2B4F}'   // Miscellaneous Symbols and Arrows
-    ) || is_other_symbol(c))
+    ) || is_other_symbol(c)
+        || is_styled_symbol(c))
         && !is_nary_char(c)
+}
+
+/// A math alphanumeric form of `∂` or `∇` (`𝛛`, as the writer writes
+/// `\mathbf{\partial}`): an ordinary symbol like the plain one.
+fn is_styled_symbol(c: char) -> bool {
+    // The Greek part of the block, where these forms are.
+    matches!(c, '\u{1D6C1}'..='\u{1D7C9}')
+        && crate::unicode::fonts::unstyled_char(c)
+            .is_some_and(|(base, style)| style != TextStyle::Normal && matches!(base, '∂' | '∇'))
 }
 
 /// A symbol outside the operator blocks that a command spells (`†`, `…`,
