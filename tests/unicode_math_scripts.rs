@@ -13,10 +13,12 @@ fn unicode_math(input: &str) -> String {
 fn nary_fraction_boundaries_keep_empty_and_scripted_operators_scoped() {
     let scripted_nary = r#"\frac{{\sum _{1}^{xxxx}}_{x}}{x}xx"#;
     let scripted_unicode = convert(scripted_nary, Format::LaTeX, Format::UnicodeMath).unwrap();
-    assert_eq!(scripted_unicode, "〖∑_1^xxxx _x〗/x xx");
+    // Movable limits in a numerator are drawn as scripts, which `∑2` keeps
+    // (UTN #28 section 3.4).
+    assert_eq!(scripted_unicode, "〖∑2_1^xxxx _x〗/x xx");
     let scripted_back = convert(&scripted_unicode, Format::UnicodeMath, Format::MathML).unwrap();
     assert!(
-        scripted_back.contains("<mfrac><msub><munderover>"),
+        scripted_back.contains("<mfrac><msub><msubsup>"),
         "{scripted_back}"
     );
 

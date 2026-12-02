@@ -187,10 +187,10 @@ fn latex_gets_the_nearest_size_command_without_diagnostics() {
 }
 
 #[test]
-fn unicode_math_reports_dropped_sizes_only_when_preserving() {
+fn unicode_math_reports_dropped_sizes() {
     let source = r#"<math><mi mathsize="18pt">x</mi></math>"#;
     for (policy, reports) in [
-        (TypesettingPolicy::Semantic, 0),
+        (TypesettingPolicy::Semantic, 1),
         (TypesettingPolicy::Preserve, 1),
     ] {
         let config = Config::default().with_typesetting(policy);

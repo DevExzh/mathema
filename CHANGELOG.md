@@ -474,6 +474,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   formats and caller-built ASTs get an image role, title and description.
   To generate a TeX annotation for them, use `SvgOptions::with_source_metadata(true)`,
   the CLI's `--source-metadata tex`, or the WASM SVG methods' final `true` argument.
+- UnicodeMath reports the style and layout it cannot express, on every route
+  that returns diagnostics: `\dfrac`, `\cfrac`, `\tfrac` and `\sfrac`, math
+  style switches, `\substack` and other tables with stretched rows or styled
+  cells, wide accents, stretchy arrows and braces above or below, `\middle`,
+  fences other than bracket pairs, unknown operator names, a math alphabet on
+  more than letters and digits, `\sideset`, line breaks, size switches, and
+  (as `Info`) brackets of fixed size, which UnicodeMath brackets grow from.
+  Dropped font sizes are now reported as `Info` under
+  `TypesettingPolicy::Semantic` too.
+- UnicodeMath writes what it can express instead: a text style as math
+  alphanumerics in quoted text (`\textbf{bold}` as `"𝐛𝐨𝐥𝐝"`, read back as
+  bold text), movable limits outside display style as scripts (`∑2_i`), and
+  `_ ^ " # $ % & @ \ ~ '` as literal operators (`\#`, UTN #28 section 3.2).
+  The reader reads those, math alphanumeric digits, combining overlines and
+  underlines as `\overline`/`\underline`, and a scripted base in `〖…〗`
+  before a script as that base (`〖V_b〗^2` is `{V_b}^2`, not an inner atom).
+- A script on nothing no longer leads a closing delimiter, in every format;
+  writers lead a plain group's first node, as normalization does.
 
 - MathML round trips preserve the outer fence around a literal opening or
   closing delimiter, including sized delimiters. Explicit spacing classes on

@@ -1,0 +1,176 @@
+//! UnicodeMath reports the style and layout it cannot express, on every
+//! public route that returns diagnostics, and writes what it can express:
+//! a text style as math alphanumerics (UTN #28 sections 3.15 and 4.1), and
+//! movable limits outside display style as scripts (section 3.4).
+
+use mathema::ast::compact::CompactExpr;
+use mathema::writer::limits::OutputLimits;
+use mathema::writer::unicode_math::UnicodeMathWriter;
+use mathema::{
+    Config, DiagnosticCode, Format, convert, convert_with_diagnostic_records,
+    convert_with_diagnostics, from_latex, from_unicode_math, write_compact_expr_with_diagnostics,
+    write_expr_with_diagnostics,
+};
+
+/// LaTeX and a word the loss record must name.
+const LOSSES: &[(&str, &str)] = &[
+    (r"\cfrac{1}{2}", r"\cfrac"),
+    (r"\dfrac{1}{2}", r"\dfrac"),
+    (r"\substack{a\\b}", r"\substack"),
+    (r"\overrightarrow{AB}", r"\overrightarrow"),
+    (r"\widehat{AB}", r"\widehat"),
+    (r"\overbrace{a+b}", r"\overbrace"),
+    (r"{\displaystyle x}^2", r"\displaystyle"),
+    (r"\left( a\middle| b\right)", r"\middle"),
+    (r"\left\langle x\right|", r"\left"),
+    (r"a\\b", r"line break"),
+    (r"\operatorname{Re} x", r"\operatorname"),
+    (r"\mathbf{x^2}", r"\mathbf"),
+    (r"\sideset{_1}{^2}\sum x", r"\sideset"),
+    (r"{\large x}y", "size"),
+    (r"\textit{2}", r"\textit"),
+];
+
+fn names(messages: impl IntoIterator<Item = String>, word: &str) -> bool {
+    messages.into_iter().any(|message| message.contains(word))
+}
+
+#[test]
+fn losses_are_reported_on_every_route() {
+    let config = Config::default();
+    for &(latex, word) in LOSSES {
+        let read = from_latex(latex).unwrap();
+        let (_, diagnostics) = read.to_unicode_math_with_diagnostics().unwrap();
+        assert!(
+            names(diagnostics.into_iter().map(|d| d.message), word),
+            "builder: {latex}"
+        );
+        let records = read.diagnostics_for(Format::UnicodeMath).unwrap();
+        assert!(
+            records
+                .iter()
+                .any(|record| record.code == DiagnosticCode::TargetLoss
+                    && record.message.contains(word)),
+            "records: {latex}: {records:?}"
+        );
+        let (_, diagnostics) =
+            convert_with_diagnostics(latex, Format::LaTeX, Format::UnicodeMath).unwrap();
+        assert!(
+            names(diagnostics.into_iter().map(|d| d.message), word),
+            "one-shot: {latex}"
+        );
+        let (_, records) =
+            convert_with_diagnostic_records(latex, Format::LaTeX, Format::UnicodeMath).unwrap();
+        assert!(
+            records
+                .iter()
+                .any(|record| record.code == DiagnosticCode::TargetLoss
+                    && record.message.contains(word)),
+            "one-shot records: {latex}: {records:?}"
+        );
+        let expr = read.expr();
+        let (_, diagnostics) =
+            write_expr_with_diagnostics(&expr, Format::UnicodeMath, &config).unwrap();
+        assert!(
+            names(diagnostics.into_iter().map(|d| d.message), word),
+            "heap writer: {latex}"
+        );
+        let compact = CompactExpr::from_math_expr(&expr).unwrap();
+        let (_, diagnostics) =
+            write_compact_expr_with_diagnostics(&compact, Format::UnicodeMath, &config).unwrap();
+        assert!(
+            names(diagnostics.into_iter().map(|d| d.message), word),
+            "compact writer: {latex}"
+        );
+        let (_, diagnostics) = UnicodeMathWriter::write_compact_with_diagnostics_and_limits(
+            &compact,
+            &config,
+            &OutputLimits::unlimited(),
+        )
+        .unwrap();
+        assert!(
+            names(diagnostics.into_iter().map(|d| d.message), word),
+            "limited writer: {latex}"
+        );
+    }
+}
+
+/// Text in a text face is written in math alphanumerics, quoted, and read
+/// back as text of that face; nothing is reported.
+#[test]
+fn text_styles_are_written_and_read_back() {
+    for (latex, written) in [
+        (r"\textbf{bold}", "\"𝐛𝐨𝐥𝐝\""),
+        (r"\textit{it 2}", "\"𝑖𝑡 2\""),
+        (r"\texttt{ab1}", "\"𝚊𝚋𝟷\""),
+        (r"\textsf{a b}", "\"𝖺 𝖻\""),
+    ] {
+        let read = from_latex(latex).unwrap();
+        let (unicode, diagnostics) = read.to_unicode_math_with_diagnostics().unwrap();
+        assert_eq!(unicode, written, "{latex}");
+        assert!(diagnostics.is_empty(), "{latex}: {diagnostics:?}");
+        let back = from_unicode_math(&unicode).unwrap();
+        assert_eq!(back.to_latex().unwrap(), latex, "{latex}");
+        assert_eq!(
+            convert(&unicode, Format::UnicodeMath, Format::UnicodeMath).unwrap(),
+            unicode
+        );
+    }
+    // Plain text and letters of other alphabets are not a text style.
+    for unicode in ["\"ℝ\"", "\"x𝐛\"", "\"𝐛𝑥\""] {
+        let read = from_unicode_math(unicode).unwrap();
+        assert!(
+            read.to_latex().unwrap().starts_with(r"\text{"),
+            "{unicode}: {}",
+            read.to_latex().unwrap()
+        );
+    }
+}
+
+/// What UnicodeMath can spell reads back as it was: movable limits beside a
+/// sum in text style, `\overline`, a scripted group, literal operators,
+/// math alphanumeric digits and an empty text.
+#[test]
+fn expressible_constructs_read_back() {
+    let config = Config::default().with_display(mathema::ast::DisplayStyle::Inline);
+    // Movable limits beside a sum in text style stay beside it.
+    let sum = mathema::from_latex_with(r"\sum_{i=1}^n a_i", &config).unwrap();
+    let unicode = sum.to_unicode_math().unwrap();
+    assert_eq!(unicode, "∑2_(i=1)^n a_i");
+    let back = from_unicode_math(&unicode).unwrap().to_mathml().unwrap();
+    assert!(
+        back.contains("<msubsup><mo movablelimits=\"false\">∑</mo>"),
+        "{back}"
+    );
+    // An empty text is nothing: `""` would be two quotes.
+    let empty = from_latex(r"a\text{}b").unwrap();
+    assert_eq!(empty.to_unicode_math().unwrap(), "a \u{200B}b");
+    // A bold digit is a number.
+    let bold = from_latex(r"\mathbf{P}_{\mathbf{2}}").unwrap();
+    let unicode = bold.to_unicode_math().unwrap();
+    assert_eq!(unicode, "𝐏_𝟐");
+    let back = from_unicode_math(&unicode).unwrap().to_mathml().unwrap();
+    assert!(back.contains("<msub><mi>𝐏</mi><mn>𝟐</mn></msub>"), "{back}");
+    for (latex, written) in [
+        (r"\overline{x}+\underline{y}", "x̅+y̲"),
+        (r"m{V_b}^2", "m〖V_b〗^2"),
+        (r"\#\$\%\&\_", "\\#\\$\\%\\&\\_"),
+        (r"x^\#", "x^\\#"),
+    ] {
+        let read = mathema::from_latex_with(latex, &config).unwrap();
+        let (unicode, diagnostics) = read.to_unicode_math_with_diagnostics().unwrap();
+        assert_eq!(unicode, written, "{latex}");
+        assert!(
+            diagnostics
+                .iter()
+                .all(|d| d.message.contains("brackets grow")),
+            "{latex}: {diagnostics:?}"
+        );
+        let back = from_unicode_math(&unicode).unwrap();
+        assert_eq!(
+            back.to_mathml().unwrap().replace(" display=\"inline\"", ""),
+            read.to_mathml().unwrap().replace(" display=\"inline\"", ""),
+            "{latex}"
+        );
+    }
+}

@@ -181,6 +181,23 @@ fn convert_reports_warnings_by_default_on_stderr() {
 }
 
 #[test]
+fn convert_reports_unicode_math_style_losses_on_stderr() {
+    mathema()
+        .args([
+            "convert",
+            "--from",
+            "latex",
+            "--to",
+            "unicodemath",
+            r"\cfrac{1}{2}",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("1/2"))
+        .stderr(predicate::str::contains(r"\cfrac"));
+}
+
+#[test]
 fn convert_diagnostics_stay_on_stderr() {
     mathema()
         .args([

@@ -5,7 +5,7 @@ use crate::ast::compact::{CompactExpr, CompactNode, NodeId};
 use crate::ast::style::MathStyle;
 use crate::ast::visit::{CompactVisitor, walk_compact_node};
 use crate::ast::*;
-use crate::error::{Config, Diagnostic, DiagnosticKind, Result, TypesettingPolicy};
+use crate::error::{Config, Diagnostic, DiagnosticKind, Result};
 use crate::writer::Writer as MathWriter;
 use crate::writer::limits::OutputLimits;
 
@@ -78,6 +78,89 @@ impl UnicodeSink for OutputBuffer {
 /// round-trippably represent. UnicodeMath is a lossy linear notation.
 fn unicode_math_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
     match node {
+        CompactNode::Text(style, sid) => text_style_loss(*style, arena.str_val(*sid)),
+        // UTN #28 has one fraction of each bar (`/`, `¦`), in the style
+        // around it (section 2.1).
+        CompactNode::Fraction { kind, .. } => fraction_loss(*kind),
+        // The style and size of what follows have no notation.
+        CompactNode::StyleSwitch(value) => Some(format!(
+            "UnicodeMath has no math style switch ({}); what follows it is read back in the surrounding style",
+            match MathStyle::from_switch(*value) {
+                MathStyle::Display | MathStyle::DisplayCramped => "\\displaystyle",
+                MathStyle::Text | MathStyle::TextCramped => "\\textstyle",
+                MathStyle::Script | MathStyle::ScriptCramped => "\\scriptstyle",
+                _ => "\\scriptscriptstyle",
+            }
+        )),
+        // The reader makes a fence of a bracket pair and of the cases form
+        // (`Ⓒ`) only; other delimiters are read as symbols (UTN #28 section
+        // 3.1 bars pair by count, which keeps them symbols here).
+        CompactNode::Fenced {
+            open,
+            close,
+            content,
+        } if !is_bracket_pair(arena.str_val(*open), arena.str_val(*close))
+            && !(arena.str_val(*open) == "{"
+                && arena.str_val(*close).is_empty()
+                && cases_array_c(arena, *content).is_some()) =>
+        {
+            let side = |sid: crate::ast::compact::StrId| match arena.str_val(sid) {
+                "" => ".".to_owned(),
+                text => text.to_owned(),
+            };
+            Some(format!(
+                "UnicodeMath reads the delimiters {}…{} (\\left…\\right) back as symbols that do not grow",
+                side(*open),
+                side(*close)
+            ))
+        },
+        // A name the reader does not know is read as letters (UTN #28
+        // section 3.5).
+        CompactNode::Operator { name, .. } if !is_unicode_function(arena.str_val(*name)) => Some(format!(
+            "UnicodeMath has no spelling of the operator name {} (\\operatorname); it is read back as letters",
+            arena.str_val(*name)
+        )),
+        CompactNode::Middle(sid) => Some(format!(
+            "UnicodeMath has no \\middle delimiter that grows; {} was written as a symbol of fixed size",
+            arena.str_val(*sid)
+        )),
+        // UTN #28 section 3.8: a stretchy bracket above or below is written
+        // `┴⏞`, which is read back as a wide accent, its label as a script.
+        CompactNode::Overscript { over: mark, .. } | CompactNode::Underscript { under: mark, .. }
+            if is_stretchy_bracket(arena, *mark) =>
+        {
+            Some(
+                "UnicodeMath writes \\overbrace and \\underbrace as a stretchy bracket above or below (┴⏞, ┬⏟), which is read back as a wide accent with the spacing of one".into(),
+            )
+        },
+        // Math alphanumerics carry a style on letters and digits only
+        // (UTN #28 section 4.1).
+        CompactNode::Styled(style, span)
+            if *style != TextStyle::Normal
+                && arena.children(*span).iter().any(|&child| style_is_dropped_on(arena, child)) =>
+        {
+            Some(format!(
+                "UnicodeMath writes a math alphabet ({}) on letters and digits only; it was dropped on a script, fraction or accent inside it, and text inside it was written as math letters",
+                math_alphabet_name(*style)
+            ))
+        },
+        CompactNode::PreScripts { base, .. }
+            if matches!(*arena.node(*base), CompactNode::Symbol(SymbolKind::LargeOp, _) | CompactNode::Nary { .. }) =>
+        {
+            Some("UnicodeMath has no \\sideset; scripts beside an n-ary operator are read back as scripts of the operator and of a group".into())
+        },
+        CompactNode::Newline => Some(
+            "UnicodeMath has no line break outside an equation array; the line break (\\\\, \\newline) was dropped".into(),
+        ),
+        // UTN #28 section 3.10: a combining mark is an accent of the width of
+        // its character; section 3.8: a stretchy character above or below
+        // is an above or below script.
+        CompactNode::Accent { accent, wide: true, .. } if is_unicode_combining_accent(*accent) => Some(
+            "UnicodeMath has no wide accent (\\widehat, \\widetilde); it was written as a combining accent and is read back with the width of one character".into(),
+        ),
+        CompactNode::Accent { accent, .. } if !is_unicode_combining_accent(*accent) => Some(format!(
+            "UnicodeMath writes the stretchy accent {accent} (\\overrightarrow and the like) as an above or below script (┴, ┬); it is read back as a script, with a script's spacing"
+        )),
         CompactNode::UndefinedCommand { .. } => Some(
             "UnicodeMath writes an undefined LaTeX command as text and loses its command identity".into(),
         ),
@@ -216,10 +299,11 @@ fn symbol_loss(kind: SymbolKind, text: &str) -> Option<String> {
         );
     }
     let read = match ch {
-        '/' | '?' | '!' => SymbolKind::Ordinary,
+        '?' | '!' => SymbolKind::Ordinary,
+        _ if crate::reader::unicode_math::is_literal_operator(ch) => SymbolKind::Ordinary,
         '.' => SymbolKind::Punctuation,
         // Paired bracket endpoints are handled by the enclosing sequence.
-        '@' | '(' | ')' | '[' | ']' | '{' | '}' => {
+        '(' | ')' | '[' | ']' | '{' | '}' => {
             return Some(
                 "UnicodeMath reads this symbol as text and loses its math atom spacing class"
                     .into(),
@@ -260,10 +344,7 @@ impl UnicodeMathWriter {
     ) -> Result<(String, Vec<Diagnostic>)> {
         let prepared = super::prepare_leading_scripts(expr, config)?;
         let output = write_compact_limited_validated(&prepared, limits)?;
-        Ok((
-            output,
-            Self::compact_diagnostics_checked(&prepared, config)?,
-        ))
+        Ok((output, Self::compact_diagnostics_checked(&prepared)?))
     }
 
     pub(crate) fn write_compact_with_limits_trusted(
@@ -282,24 +363,28 @@ impl UnicodeMathWriter {
     ) -> Result<(String, Vec<Diagnostic>)> {
         let prepared = super::prepare_leading_scripts_trusted(expr, config)?;
         let output = write_compact_limited_validated(&prepared, limits)?;
-        Ok((
-            output,
-            Self::compact_diagnostics_checked(&prepared, config)?,
-        ))
+        Ok((output, Self::compact_diagnostics_checked(&prepared)?))
     }
 
-    pub(crate) fn compact_diagnostics(expr: &CompactExpr, config: &Config) -> Vec<Diagnostic> {
-        Self::compact_diagnostics_checked(expr, config).unwrap_or_default()
+    pub(crate) fn compact_diagnostics(expr: &CompactExpr, _config: &Config) -> Vec<Diagnostic> {
+        Self::compact_diagnostics_checked(expr).unwrap_or_default()
     }
 
-    fn compact_diagnostics_checked(expr: &CompactExpr, config: &Config) -> Result<Vec<Diagnostic>> {
+    fn compact_diagnostics_checked(expr: &CompactExpr) -> Result<Vec<Diagnostic>> {
         let mut visitor = UnicodeMathLossVisitor::default();
         visitor.visit_expr(expr);
         if let Some(error) = visitor.error {
             return Err(error);
         }
         let mut diagnostics = visitor.diagnostics;
-        if expr.arena.has_sizes() && config.typesetting == TypesettingPolicy::Preserve {
+        if visitor.fixed_brackets {
+            diagnostics.push(Diagnostic {
+                kind: DiagnosticKind::Info,
+                message: "UnicodeMath brackets grow to fit what they enclose (UTN #28 section 3.1); a pair of brackets of fixed size is read back as a \\left…\\right pair, with its spacing".into(),
+                span: None,
+            });
+        }
+        if expr.arena.has_sizes() || visitor.size_switches {
             diagnostics.push(Diagnostic {
                 kind: DiagnosticKind::Info,
                 message: "UnicodeMath has no font sizes; they were dropped".into(),
@@ -317,7 +402,7 @@ impl UnicodeMathWriter {
     ) -> Result<Vec<Diagnostic>> {
         limits.check_cancelled()?;
         let prepared = super::prepare_leading_scripts(expr, config)?;
-        let diagnostics = Self::compact_diagnostics_checked(&prepared, config)?;
+        let diagnostics = Self::compact_diagnostics_checked(&prepared)?;
         limits.check_cancelled()?;
         Ok(diagnostics)
     }
@@ -346,6 +431,11 @@ impl UnicodeMathWriter {
 struct UnicodeMathLossVisitor {
     diagnostics: Vec<Diagnostic>,
     error: Option<crate::Error>,
+    /// Whether a pair of brackets that do not grow was written: UnicodeMath
+    /// brackets do.
+    fixed_brackets: bool,
+    /// Whether a size switch (`\\large`) was dropped.
+    size_switches: bool,
 }
 
 impl UnicodeMathLossVisitor {
@@ -367,6 +457,7 @@ impl UnicodeMathLossVisitor {
                         .is_some_and(|&(open, _)| is_bracket_pair(open, arena.str_val(sid))) =>
                 {
                     opens.pop();
+                    self.fixed_brackets = true;
                 },
                 _ => self.visit_node(arena, id),
             }
@@ -404,11 +495,29 @@ impl CompactVisitor for UnicodeMathLossVisitor {
                 span: arena.source_range(id),
             });
         }
+        if matches!(node, CompactNode::SizeScale(_)) {
+            self.size_switches = true;
+        }
         match *node {
             CompactNode::Row(span)
             | CompactNode::Styled(_, span)
             | CompactNode::Fenced { content: span, .. } => {
                 self.visit_sequence(arena, arena.children(span));
+            },
+            // The style a cell starts with is the table's, reported with it.
+            CompactNode::Array { cells, .. } => {
+                for cell in arena.children(cells) {
+                    let (_, nodes) = arena.table_cell_parts(cell);
+                    let nodes = match nodes.split_first() {
+                        Some((&first, rest))
+                            if matches!(*arena.node(first), CompactNode::StyleSwitch(_)) =>
+                        {
+                            rest
+                        },
+                        _ => nodes,
+                    };
+                    self.visit_sequence(arena, nodes);
+                }
             },
             _ => walk_compact_node(self, arena, id),
         }
@@ -577,10 +686,11 @@ fn table_loss(arena: &AstArena, table: &CompactNode) -> Option<String> {
         cells,
         num_cols,
         col_aligns,
+        arraystretch_pct,
+        add_jot,
         array_style,
         col_seps,
         row_seps,
-        ..
     } = *table
     else {
         return None;
@@ -629,6 +739,14 @@ fn table_loss(arena: &AstArena, table: &CompactNode) -> Option<String> {
             "UnicodeMath omits table rules.",
         ),
         (array_style, "UnicodeMath omits TeX outer padding."),
+        (
+            arraystretch_pct != 100 || add_jot,
+            "UnicodeMath has no row spacing (\\arraystretch, \\jot); rows are read back at the default spacing.",
+        ),
+        (
+            cell_style_lost(arena, cells),
+            "UnicodeMath has no style for the cells (\\substack, smallmatrix: script style; dcases: display style); they are read back in text style.",
+        ),
     ]
     .into_iter()
     .filter_map(|(lost, message)| lost.then_some(message));
@@ -638,6 +756,67 @@ fn table_loss(arena: &AstArena, table: &CompactNode) -> Option<String> {
         message.push_str(rest);
     }
     Some(message)
+}
+
+/// Whether a cell of the table starts with a style switch other than text
+/// style (the environment's, as `\\substack` gives each cell).
+fn cell_style_lost(arena: &AstArena, cells: crate::ast::compact::NodeSpan) -> bool {
+    arena.children(cells).iter().any(|cell| {
+        let (_, nodes) = arena.table_cell_parts(cell);
+        matches!(nodes.first().map(|&id| *arena.node(id)), Some(CompactNode::StyleSwitch(value)) if value != 1)
+    })
+}
+
+/// Whether a symbol is an operator character written as a literal (UTN #28
+/// section 3.2): `\/`, `\_`, `\#`, ….
+fn is_literal_symbol(text: &str) -> bool {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .is_some_and(crate::reader::unicode_math::is_literal_operator)
+        && chars.next().is_none()
+}
+
+fn write_literal(out: &mut dyn UnicodeSink, text: &str) {
+    out.push('\\');
+    out.push_str(text);
+}
+
+/// Whether the math alphabet of a [`CompactNode::Styled`] around `id` is
+/// lost on it: anything but letters, digits, symbols and groups of them.
+fn style_is_dropped_on(arena: &AstArena, id: NodeId) -> bool {
+    match *arena.node(id) {
+        CompactNode::Identifier(_)
+        | CompactNode::Number(_)
+        | CompactNode::Symbol(..)
+        | CompactNode::Space(_)
+        | CompactNode::StyleSwitch(_) => false,
+        CompactNode::Row(span) | CompactNode::Styled(_, span) => arena
+            .children(span)
+            .iter()
+            .any(|&child| style_is_dropped_on(arena, child)),
+        _ => true,
+    }
+}
+
+/// A horizontal stretchy bracket (`\\overbrace`, `\\underbracket`, …).
+fn is_stretchy_bracket(arena: &AstArena, id: NodeId) -> bool {
+    matches!(*arena.node(id), CompactNode::Symbol(_, sid)
+        if matches!(arena.str_val(sid), "\u{23DC}" | "\u{23DD}" | "\u{23DE}" | "\u{23DF}" | "\u{23E0}" | "\u{23E1}" | "\u{23B4}" | "\u{23B5}"))
+}
+
+/// What writing a fraction of `kind` as `/` or `¦` loses.
+fn fraction_loss(kind: FractionKind) -> Option<String> {
+    let what = match kind {
+        FractionKind::Display => "display-style fraction (\\dfrac)",
+        FractionKind::Continued => "continued fraction (\\cfrac)",
+        FractionKind::Inline => "text-style fraction (\\tfrac)",
+        FractionKind::Skewed => "skewed fraction (\\sfrac)",
+        _ => return None,
+    };
+    Some(format!(
+        "UnicodeMath has no {what}; it was written as a stacked fraction in the style around it"
+    ))
 }
 
 /// Forced bounds keep their position in inline math. Movable bounds use
@@ -676,15 +855,97 @@ fn write_undefined_command_name(out: &mut dyn UnicodeSink, name: &str) {
 
 /// Quoted text, with `\"` for a quote and `\\` for a backslash in it (UTN
 /// #28 sections 3.2 and 3.15).
-fn write_quoted_text(out: &mut dyn UnicodeSink, text: &str) {
+/// Ordinary text (UTN #28 section 3.15), quoted. A style other than upright
+/// is carried by the characters, as for math variables (section 4.1): each
+/// letter and digit with a math alphanumeric form of the style is written in
+/// it (`\textbf{bold}` as `"𝐛𝐨𝐥𝐝"`), which the reader reads back as text of
+/// that style. [`text_style_loss`] reports a text with letters or digits that
+/// have none.
+fn write_quoted_text(out: &mut dyn UnicodeSink, style: TextStyle, text: &str) {
+    // `""` is no text (it is read as two quotes); an empty text is nothing,
+    // which the zero-width space writes.
+    if text.is_empty() {
+        out.push(ZERO_WIDTH_SPACE);
+        return;
+    }
     out.push('"');
     for c in text.chars() {
         if matches!(c, '"' | '\\') {
             out.push('\\');
         }
-        out.push(c);
+        out.push(crate::unicode::fonts::styled_char(c, style).unwrap_or(c));
     }
     out.push('"');
+}
+
+/// The loss of writing text of `style` as [`write_quoted_text`] does. The
+/// reader takes the style of a text face (bold, italic, monospace,
+/// sans-serif) from any character of the text written in it, so only a text
+/// with none loses it; in the other styles each letter or digit without a
+/// form of the style loses it.
+fn text_style_loss(style: TextStyle, text: &str) -> Option<String> {
+    use crate::unicode::fonts::styled_char;
+    let has_form = |c: char| styled_char(c, style).is_some_and(|form| form != c);
+    let lost = match style {
+        TextStyle::Normal => false,
+        TextStyle::Bold
+        | TextStyle::Italic
+        | TextStyle::BoldItalic
+        | TextStyle::Monospace
+        | TextStyle::SansSerif
+        | TextStyle::SansSerifBold
+        | TextStyle::SansSerifItalic
+        | TextStyle::SansSerifBoldItalic => {
+            !text.chars().any(has_form) && text.chars().any(|c| !c.is_whitespace())
+        },
+        _ => text.chars().any(|c| c.is_alphanumeric() && !has_form(c)),
+    };
+    lost.then(|| {
+        format!(
+            "UnicodeMath has no {} form of some characters of the text; they were written upright",
+            text_style_name(style)
+        )
+    })
+}
+
+/// The LaTeX command of a math alphabet.
+fn math_alphabet_name(style: TextStyle) -> &'static str {
+    match style {
+        TextStyle::Normal => "\\mathrm",
+        TextStyle::Bold => "\\mathbf",
+        TextStyle::Italic => "\\mathit",
+        TextStyle::BoldItalic => "\\boldsymbol",
+        TextStyle::Monospace => "\\mathtt",
+        TextStyle::SansSerif => "\\mathsf",
+        TextStyle::SansSerifBold => "\\mathbfsf",
+        TextStyle::SansSerifItalic => "\\mathsfit",
+        TextStyle::SansSerifBoldItalic => "\\mathbfsfit",
+        TextStyle::DoubleStruck => "\\mathbb",
+        TextStyle::Script => "\\mathcal",
+        TextStyle::BoldScript => "\\mathbfcal",
+        TextStyle::Fraktur => "\\mathfrak",
+        TextStyle::BoldFraktur => "\\mathbffrak",
+    }
+}
+
+/// The name of a text style, as LaTeX spells its text command.
+fn text_style_name(style: TextStyle) -> &'static str {
+    match style {
+        TextStyle::Normal => "upright (\\textrm)",
+        TextStyle::Bold => "bold (\\textbf)",
+        TextStyle::Italic => "italic (\\textit)",
+        TextStyle::BoldItalic => "bold italic",
+        TextStyle::Monospace => "monospace (\\texttt)",
+        TextStyle::SansSerif => "sans-serif (\\textsf)",
+        TextStyle::SansSerifBold => "bold sans-serif",
+        TextStyle::SansSerifItalic => "italic sans-serif",
+        TextStyle::SansSerifBoldItalic => "bold italic sans-serif",
+        TextStyle::DoubleStruck => "double-struck",
+        TextStyle::Script => "script",
+        TextStyle::BoldScript => "bold script",
+        TextStyle::Fraktur => "fraktur",
+        TextStyle::BoldFraktur => "bold fraktur",
+    }
 }
 
 /// Write the children of a font-style scope. Readers may leave an explicit
@@ -734,9 +995,9 @@ fn write_node(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
         MathNode::Operator(attr) => out.push_str(&attr.name),
         // A literal solidus is quoted: `/` alone is the fraction operator
         // (UTN #28 sections 2.1 and 3.2).
-        MathNode::Symbol(_, s) if s == "/" => out.push_str("\\/"),
+        MathNode::Symbol(_, s) if is_literal_symbol(s) => write_literal(out, s),
         MathNode::Symbol(_, s) => out.push_str(s),
-        MathNode::Text(_, s) => write_quoted_text(out, s),
+        MathNode::Text(text_style, s) => write_quoted_text(out, *text_style, s),
         MathNode::StyleSwitch(_) | MathNode::SizeSwitch(_) | MathNode::LineBreak => {},
         MathNode::Attributed { content, .. } => write_node(out, content, style),
         MathNode::Space(r) => {
@@ -1847,6 +2108,26 @@ fn write_script_arg_unguarded(out: &mut dyn UnicodeSink, node: &MathNode, style:
                 out.insert(start, '(');
                 out.push(')');
             }
+        },
+        // A line on an atom is a combining mark (`x_max̅`), as an accent.
+        MathNode::Overscript {
+            base, over: line, ..
+        }
+        | MathNode::Underscript {
+            base, under: line, ..
+        } if is_overunder_line_node(line)
+            && matches!(
+                select_mathchoice(base, style),
+                MathNode::Identifier(_)
+                    | MathNode::Number(_)
+                    | MathNode::Operator(_)
+                    | MathNode::MathAtom { .. }
+                    | MathNode::Accent { .. }
+            ) =>
+        {
+            let start = out.len();
+            write_node(out, node, style);
+            group_spaced_script(out, start);
         },
         // A symbol of several characters, or a quoted solidus.
         MathNode::Symbol(_, glyph) if needs_script_group(glyph) => {
@@ -3026,7 +3307,7 @@ fn write_nary(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle, grou
     } = node
     {
         out.push(*op);
-        if let Some(control) = nary_control(*op, *limits) {
+        if let Some(control) = nary_control(*op, *limits, style, sub.is_some() || sup.is_some()) {
             out.push(control);
         }
         if let Some(s) = sub {
@@ -3086,7 +3367,7 @@ fn write_nary_c(
     } = *arena.node(id)
     {
         out.push(op);
-        if let Some(control) = nary_control(op, limits) {
+        if let Some(control) = nary_control(op, limits, style, sub.is_some() || sup.is_some()) {
             out.push(control);
         }
         if sub.is_some() {
@@ -3106,10 +3387,14 @@ fn write_nary_c(
 /// operator's native default. This keeps ordinary sums and integrals in the
 /// familiar spelling while making `\nolimits` and integral `\limits`
 /// unambiguous. Unsupported higher control flags are diagnosed by the reader.
-fn nary_control(op: char, limits: LimitStyle) -> Option<char> {
+/// Movable limits (LaTeX `\sum_i`) are drawn as scripts outside display
+/// style, where the reader's above/below default for a sum would move them:
+/// they are written as scripts (`∑2_i`).
+fn nary_control(op: char, limits: LimitStyle, style: MathStyle, has_limits: bool) -> Option<char> {
     match (is_integral_op(op), limits) {
         (true, LimitStyle::AboveBelow) => Some('1'),
         (false, LimitStyle::SubSup) => Some('2'),
+        (false, LimitStyle::Default) if has_limits && !style.is_display() => Some('2'),
         _ => None,
     }
 }
@@ -3542,6 +3827,12 @@ fn needs_operator_terminator(node: &MathNode, style: MathStyle) -> bool {
             select_mathchoice(radicand, style),
             MathNode::Identifier(_) | MathNode::Number(_)
         ),
+        // A line is a combining mark (`x̅`), as an accent: it takes nothing.
+        MathNode::Overscript { over: line, .. } | MathNode::Underscript { under: line, .. }
+            if is_overunder_line_node(line) =>
+        {
+            false
+        },
         MathNode::Subscript { .. }
         | MathNode::Superscript { .. }
         | MathNode::SubSup { .. }
@@ -3751,9 +4042,13 @@ fn write_node_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
         CompactNode::Operator { name, .. } => out.push_str(arena.str_val(name)),
         // A literal solidus is quoted: `/` alone is the fraction operator
         // (UTN #28 sections 2.1 and 3.2).
-        CompactNode::Symbol(_, sid) if arena.str_val(sid) == "/" => out.push_str("\\/"),
+        CompactNode::Symbol(_, sid) if is_literal_symbol(arena.str_val(sid)) => {
+            write_literal(out, arena.str_val(sid))
+        },
         CompactNode::Symbol(_, sid) => out.push_str(arena.str_val(sid)),
-        CompactNode::Text(_, sid) => write_quoted_text(out, arena.str_val(sid)),
+        CompactNode::Text(text_style, sid) => {
+            write_quoted_text(out, text_style, arena.str_val(sid))
+        },
         CompactNode::Space(r) => {
             let basis = arena.space_basis(id);
             write_unicode_space(out, crate::ast::style::local_space_width(r, basis, style));
@@ -4650,6 +4945,26 @@ fn write_script_arg_unguarded_c(
                 out.push(')');
             }
         },
+        // A line on an atom is a combining mark (`x_max̅`), as an accent.
+        CompactNode::Overscript {
+            base, over: line, ..
+        }
+        | CompactNode::Underscript {
+            base, under: line, ..
+        } if is_overunder_line(arena, line)
+            && matches!(
+                *arena.node(select_mathchoice_c(arena, base, style)),
+                CompactNode::Identifier(_)
+                    | CompactNode::Number(_)
+                    | CompactNode::Operator { .. }
+                    | CompactNode::MathAtom { .. }
+                    | CompactNode::Accent { .. }
+            ) =>
+        {
+            let start = out.len();
+            write_node_c(out, arena, id, style);
+            group_spaced_script(out, start);
+        },
         // A symbol of several characters, or a quoted solidus.
         CompactNode::Symbol(_, sid) if needs_script_group(arena.str_val(sid)) => {
             out.push('(');
@@ -4963,7 +5278,7 @@ fn write_nodes_c_tracking(
         if let CompactNode::Identifier(sid) | CompactNode::Number(sid) = node {
             out.push_str(arena.str_val(sid));
         } else if let CompactNode::Symbol(_, sid) = node
-            && arena.str_val(sid) != "/"
+            && !is_literal_symbol(arena.str_val(sid))
         {
             out.push_str(arena.str_val(sid));
         } else if identifier {
@@ -5081,6 +5396,13 @@ fn needs_operator_terminator_c(arena: &AstArena, id: NodeId, style: MathStyle) -
             *arena.node(select_mathchoice_c(arena, radicand, style)),
             CompactNode::Identifier(_) | CompactNode::Number(_)
         ),
+        // A line is a combining mark (`x̅`), as an accent: it takes nothing.
+        CompactNode::Overscript { over: line, .. }
+        | CompactNode::Underscript { under: line, .. }
+            if is_overunder_line(arena, line) =>
+        {
+            false
+        },
         CompactNode::Subscript { .. }
         | CompactNode::Superscript { .. }
         | CompactNode::SubSup { .. }

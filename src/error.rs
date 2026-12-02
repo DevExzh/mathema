@@ -976,8 +976,8 @@ pub enum TypesettingPolicy {
     /// Keep what the format has a plain command for: a font size becomes the
     /// nearest LaTeX size command where TeX and KaTeX draw it, and is
     /// otherwise dropped, which the LaTeX writer reports as
-    /// [`DiagnosticKind::Info`]. UnicodeMath drops sizes silently. The
-    /// default.
+    /// [`DiagnosticKind::Info`]. UnicodeMath, which has no sizes, drops them
+    /// and reports that as [`DiagnosticKind::Info`] too. The default.
     #[default]
     Semantic,
     /// Keep what can be expressed, and report as [`DiagnosticKind::Info`]

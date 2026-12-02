@@ -70,7 +70,14 @@ fn classes_without_markup_are_reported() {
     for input in [r"a:b", r"x!", r"|x|", r"\{x\}"] {
         let read = from_latex(input).unwrap();
         let (_, losses) = read.to_unicode_math_with_diagnostics().unwrap();
-        assert!(losses.is_empty(), "{input}: {losses:?}");
+        // Brackets of fixed size grow in UnicodeMath, which is reported
+        // apart (UTN #28 section 3.1).
+        assert!(
+            losses
+                .iter()
+                .all(|loss| !loss.message.contains("spacing class")),
+            "{input}: {losses:?}"
+        );
         rereads(input, Format::LaTeX);
     }
 }

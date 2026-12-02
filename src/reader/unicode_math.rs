@@ -42,6 +42,21 @@ fn scan_quoted_text(body: &str, mut push: impl FnMut(char)) -> Option<usize> {
     None
 }
 
+/// A digit of the Mathematical Alphanumeric Symbols block (bold,
+/// double-struck, sans-serif and monospace digits).
+fn is_math_digit(c: char) -> bool {
+    matches!(c, '\u{1D7CE}'..='\u{1D7FF}')
+}
+
+/// The ASCII operators a backslash makes literal (UTN #28 section 3.2) that
+/// the writer escapes: those the reader gives a meaning or does not read.
+pub(crate) fn is_literal_operator(c: char) -> bool {
+    matches!(
+        c,
+        '/' | '_' | '^' | '"' | '#' | '$' | '%' | '&' | '@' | '\\' | '~' | '\''
+    )
+}
+
 /// Characters outside quoted text, with byte offsets in the original input.
 fn unquoted_chars(source: &str) -> impl Iterator<Item = (usize, char)> + '_ {
     let mut rest = source;
@@ -56,9 +71,52 @@ fn unquoted_chars(source: &str) -> impl Iterator<Item = (usize, char)> + '_ {
                 rest = &rest[end + 1..];
                 continue;
             }
+            // A literal operator is no delimiter and starts no text.
+            if ch == '\\'
+                && let Some(next) = rest.chars().next().filter(|&c| is_literal_operator(c))
+            {
+                rest = &rest[next.len_utf8()..];
+                return Some((index, ch));
+            }
             return Some((index, ch));
         }
     })
+}
+
+/// The style and plain characters of quoted text written in one style of
+/// math alphanumerics (`"𝐛𝐨𝐥𝐝"`, as the writer writes `\textbf{bold}`), or
+/// `None`. Every letter and digit that has a form of that style must be in
+/// it; others (punctuation, spaces, digits of an italic style) stand as they
+/// are. Only the faces of text (bold, italic, monospace, sans-serif) are
+/// styles of text: `"ℝ"` is the letter ℝ.
+fn styled_text(text: &str) -> Option<(TextStyle, String)> {
+    use crate::unicode::fonts::{styled_char, unstyled_char};
+    let styled = |c: char| unstyled_char(c).filter(|&(_, style)| style != TextStyle::Normal);
+    let style = text.chars().find_map(styled)?.1;
+    if !matches!(
+        style,
+        TextStyle::Bold
+            | TextStyle::Italic
+            | TextStyle::BoldItalic
+            | TextStyle::Monospace
+            | TextStyle::SansSerif
+            | TextStyle::SansSerifBold
+            | TextStyle::SansSerifItalic
+            | TextStyle::SansSerifBoldItalic
+    ) {
+        return None;
+    }
+    let mut plain = String::with_capacity(text.len());
+    for c in text.chars() {
+        match styled(c) {
+            Some((base, found)) if found == style => plain.push(base),
+            Some(_) => return None,
+            // The writer would have written it in the style.
+            None if styled_char(c, style).is_some_and(|form| form != c) => return None,
+            None => plain.push(c),
+        }
+    }
+    Some((style, plain))
 }
 
 /// Opening offsets and exclusive ends of matched delimiters, ordered by opening.
@@ -1390,12 +1448,7 @@ impl CompactParser {
         if input.as_bytes().first().is_some_and(|byte| *byte >= 0x80)
             && let Some((rest, accent, position, wide)) = unicode_accent_suffix(input)
         {
-            let id = self.push_node(CompactNode::Accent {
-                base,
-                accent,
-                position,
-                wide,
-            });
+            let id = self.push_combining_accent(base, accent, position, wide);
             return self.parse_attached_scripts(rest, id);
         }
 
@@ -1593,16 +1646,51 @@ impl CompactParser {
     fn with_accents<'a>(&mut self, mut rest: &'a str, mut id: NodeId) -> (&'a str, NodeId) {
         if rest.as_bytes().first().is_some_and(|byte| *byte >= 0x80) {
             while let Some((after, accent, position, wide)) = unicode_accent_suffix(rest) {
-                id = self.push_node(CompactNode::Accent {
-                    base: id,
-                    accent,
-                    position,
-                    wide,
-                });
+                id = self.push_combining_accent(id, accent, position, wide);
                 rest = after;
             }
         }
         (rest, id)
+    }
+
+    /// The accent a combining mark after `base` makes. UTN #28 section 3.10:
+    /// overscoring (U+0305) and underscoring (U+0332) are LaTeX `\overline`
+    /// and `\underline`, which have a node of their own.
+    fn push_combining_accent(
+        &mut self,
+        base: NodeId,
+        accent: char,
+        position: AccentPosition,
+        wide: bool,
+    ) -> NodeId {
+        let line = |this: &mut Self| {
+            let sid = this.arena.push_str("\u{203E}");
+            this.push_node(CompactNode::Symbol(SymbolKind::Ordinary, sid))
+        };
+        match (accent, position) {
+            ('\u{0305}', AccentPosition::Above) => {
+                let over = line(self);
+                self.push_node(CompactNode::Overscript {
+                    base,
+                    over,
+                    movable_limits: false,
+                })
+            },
+            ('\u{0332}', AccentPosition::Below) => {
+                let under = line(self);
+                self.push_node(CompactNode::Underscript {
+                    base,
+                    under,
+                    movable_limits: false,
+                })
+            },
+            _ => self.push_node(CompactNode::Accent {
+                base,
+                accent,
+                position,
+                wide,
+            }),
+        }
     }
 
     /// An operand of a fraction or an n-ary operator: parentheses around the
@@ -1771,13 +1859,14 @@ impl CompactParser {
             parse_nary_op,
             parse_group,
             parse_number,
+            parse_math_digits,
             parse_operator_word,
             parse_negated_operator,
             parse_symbol,
             parse_identifier,
             parse_prime,
             parse_zero_width_atom,
-            parse_literal_solidus,
+            parse_literal_operator,
             parse_point,
         );
         Err(nom::Err::Error(nom::error::Error::new(
@@ -1874,15 +1963,17 @@ impl CompactParser {
         Ok((rest, self.push_node(point)))
     }
 
-    /// UTN #28 sections 2.1 and 3.2: `\/` is a literal solidus (an
-    /// ordinary symbol, as LaTeX `/`), not the fraction operator.
-    fn parse_literal_solidus<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
-        let rest = input
-            .strip_prefix("\\/")
+    /// UTN #28 sections 2.1 and 3.2: a backslash before an operator makes it
+    /// a literal, ordinary symbol: `\/` is a solidus (as LaTeX `/`), not the
+    /// fraction operator, and `\_`, `\^`, `\#`, `\&`, … are the characters.
+    fn parse_literal_operator<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
+        let literal = input
+            .strip_prefix('\\')
+            .and_then(|rest| rest.chars().next().filter(|&c| is_literal_operator(c)))
             .ok_or_else(|| parse_error(input, nom::error::ErrorKind::Tag))?;
-        let sid = self.arena.push_str("/");
+        let sid = self.arena.push_str(literal.encode_utf8(&mut [0; 4]));
         Ok((
-            rest,
+            &input[1 + literal.len_utf8()..],
             self.push_node(CompactNode::Symbol(SymbolKind::Ordinary, sid)),
         ))
     }
@@ -2027,7 +2118,17 @@ impl CompactParser {
             // A fraction or a plain row is the base of the script itself
             // (`〖a+b〗^2` is LaTeX `{a+b}^2`): the writer groups such a base
             // because it has no other spelling.
-            if is_base && self.is_plain_compound(base) {
+            // So is a scripted base (`〖V_b〗^2` is LaTeX `{V_b}^2`), which
+            // the brackets keep from taking the script as its own.
+            if is_base
+                && (self.is_plain_compound(base)
+                    || matches!(
+                        *self.arena.node(base),
+                        CompactNode::Subscript { .. }
+                            | CompactNode::Superscript { .. }
+                            | CompactNode::SubSup { .. }
+                    ))
+            {
                 return Ok((rest, base));
             }
             // Retain explicit UnicodeMath invisible grouping as an inner
@@ -2555,8 +2656,12 @@ impl CompactParser {
             .ok_or_else(|| parse_error(body, nom::error::ErrorKind::Char))?;
         self.tick(end);
         let rest = &body[end + 1..];
+        let (style, text) = match styled_text(&text) {
+            Some(styled) => styled,
+            None => (TextStyle::Normal, text),
+        };
         let sid = self.arena.push_str(&text);
-        let id = self.push_node(CompactNode::Text(TextStyle::Normal, sid));
+        let id = self.push_node(CompactNode::Text(style, sid));
         Ok((rest, id))
     }
 
@@ -2900,6 +3005,19 @@ impl CompactParser {
         Ok((rest, id))
     }
 
+    /// A run of math alphanumeric digits (`𝟏𝟐`, as the writer writes
+    /// `\mathbf{12}`; UTN #28 section 4.1): a number.
+    fn parse_math_digits<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
+        let end = input
+            .find(|c: char| !is_math_digit(c))
+            .unwrap_or(input.len());
+        if end == 0 {
+            return Err(parse_error(input, nom::error::ErrorKind::Digit));
+        }
+        let sid = self.arena.push_str(&input[..end]);
+        Ok((&input[end..], self.push_node(CompactNode::Number(sid))))
+    }
+
     /// A prime with no base before it: an ordinary symbol, as LaTeX `'`
     /// reads.
     fn parse_prime<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
@@ -2957,11 +3075,13 @@ impl CompactParser {
             self,
             input,
             parse_number,
+            parse_math_digits,
             parse_symbol_char,
             parse_identifier,
             parse_prime,
             parse_zero_width_space,
             parse_point,
+            parse_literal_operator,
         );
         Err(nom::Err::Error(nom::error::Error::new(
             input,
@@ -3566,9 +3686,21 @@ mod tests {
     /// reads it.
     fn scanned_ends(source: &str) -> Vec<(usize, usize)> {
         // The parentheses outside text.
+        // A literal operator (`\\"`, `\\\\`) is one character, of no text.
+        let literal = |index: usize| {
+            source[index..].starts_with('\\')
+                && source[index + 1..]
+                    .chars()
+                    .next()
+                    .is_some_and(is_literal_operator)
+        };
         let mut opens = Vec::new();
         let mut index = 0;
         while let Some(character) = source[index..].chars().next() {
+            if literal(index) {
+                index += 2;
+                continue;
+            }
             if character == '"'
                 && let Some(end) = text_end(source, index)
             {
@@ -3585,6 +3717,10 @@ mod tests {
             let mut depth = 0_u32;
             let mut index = open;
             while let Some(character) = source[index..].chars().next() {
+                if literal(index) {
+                    index += 2;
+                    continue;
+                }
                 if character == '"'
                     && let Some(end) = text_end(source, index)
                 {

@@ -278,7 +278,7 @@ fn unicode_math_reports_symbols_that_split_or_become_text() {
     for (source, expected, warning) in [
         (
             r#"<mo data-mjx-texclass="REL">@</mo>"#,
-            "@",
+            "\\@",
             "spacing class",
         ),
         (
@@ -310,7 +310,14 @@ fn unicode_math_reports_symbols_that_split_or_become_text() {
 fn unicode_math_keeps_paired_delimiter_tokens_representable() {
     let read = mathema::from_mathml("<math><mo>(</mo><mi>x</mi><mo>)</mo></math>").unwrap();
     let (written, diagnostics) = read.to_unicode_math_with_diagnostics().unwrap();
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    // Only that UnicodeMath brackets grow (UTN #28 section 3.1).
+    assert!(
+        diagnostics.iter().all(
+            |diagnostic| diagnostic.kind == mathema::DiagnosticKind::Info
+                && diagnostic.message.contains("brackets grow")
+        ),
+        "{diagnostics:?}"
+    );
     assert_eq!(written, "(x)");
 
     let nested = mathema::from_latex(r"\left[(x)\right]").unwrap();
