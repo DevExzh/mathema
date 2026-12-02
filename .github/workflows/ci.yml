@@ -87,13 +87,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - name: Test (default features)
+      - name: Test (default features, library only)
         run: cargo test
+      - name: Test (command-line tool)
+        run: cargo test --features cli
       - name: Test (all features)
         run: cargo test --workspace --all-features --locked
 
   no-default-features:
-    name: build (library-only, no default features)
+    name: build (library-only consumer)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -103,6 +105,8 @@ jobs:
         run: cargo build --no-default-features
       - name: Test (no default features)
         run: cargo test --no-default-features
+      - name: Build a crate that depends on mathema with default features
+        run: scripts/check_library_consumer.sh
 
   native-font-baseline:
     name: native renderer goldens

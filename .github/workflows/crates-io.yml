@@ -38,8 +38,17 @@ jobs:
       - name: Clippy (library-only, no default features)
         run: cargo clippy --no-default-features --all-targets --locked -- -D warnings
 
+      - name: Clippy (command-line tool)
+        run: cargo clippy --features cli --all-targets --locked -- -D warnings
+
       - name: Test
         run: cargo test --locked
+
+      - name: Test (command-line tool)
+        run: cargo test --features cli --locked
+
+      - name: Library-only consumer
+        run: scripts/check_library_consumer.sh
 
       - name: Build docs
         env:

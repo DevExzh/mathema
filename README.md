@@ -121,8 +121,12 @@ by the embedded recipe table.
 
 ## CLI
 
+The command-line tool is behind the `cli` feature, so library users do not
+build its dependencies:
+
 ```sh
-cargo build --release --features raster   # or just --features render for SVG only
+cargo install mathema --features cli,raster   # or --features cli,render for SVG only
+cargo build --release --features cli,raster   # from a checkout
 
 # Convert between text formats
 mathema convert -f latex -t mathml "x^2"
@@ -216,8 +220,12 @@ are emitted with xcolor's `HTML` model, so they remain valid in this profile.
 
 ## Features
 
+No feature is enabled by default: a plain dependency is the conversion library
+alone.
+
 | Feature | Description |
 |---|---|
+| `cli` | The `mathema` command-line binary (`clap`, `miette`, `indicatif`) |
 | `render` | SVG output via a built-in TeX-style layout engine, including standalone SVG with embedded Latin Modern glyph outlines |
 | `raster` | PNG/JPEG output (implies `render`) |
 | `font-embed` | Alias of `render` (kept for forward compatibility); standalone embedded-outline SVG is already available under `render` |

@@ -39,7 +39,7 @@ exclude = [
     "CLAUDE.md",
 ]
 
-# docs.rs builds with the default features only (`cli`), which would hide the
+# docs.rs builds with the default features only (none), which would hide the
 # optional render/raster/serde public API. Build the docs with those features
 # enabled so the full library surface is visible online.
 [package.metadata.docs.rs]
@@ -87,7 +87,9 @@ resvg = "0.50"
 roxmltree = "0.21"
 
 [features]
-default = ["cli"]
+# The default is the library alone. The `mathema` binary needs `cli`:
+# `cargo install mathema --features cli` (add `raster` for PNG/JPEG).
+default = []
 cli = ["dep:clap", "dep:miette", "dep:indicatif"]
 serde = ["dep:serde"]
 wasm = ["dep:wasm-bindgen", "dep:serde-wasm-bindgen", "dep:console_error_panic_hook", "dep:wasm-bindgen-futures", "dep:js-sys", "serde"]
