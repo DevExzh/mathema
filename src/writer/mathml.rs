@@ -281,15 +281,8 @@ pub(crate) fn write_with_options_validated(
     expr: &CompactExpr,
     options: &MathmlOptions,
 ) -> Result<(String, Vec<Diagnostic>)> {
-    let (output, replaced) = write_compact_text(expr);
-    let mut diagnostics = super::collect_loss_diagnostics(expr, mathml_loss)?;
-    if replaced {
-        diagnostics.push(Diagnostic {
-            kind: DiagnosticKind::Warning,
-            message: xml_chars::REPLACED.into(),
-            span: None,
-        });
-    }
+    let (output, mut diagnostics) =
+        write_limited_with_diagnostics(expr, &OutputLimits::unlimited())?;
     if options.profile == MathmlProfile::Standard {
         let standardized = standardize_mathml(&output)?;
         diagnostics.extend(standardized.diagnostics);
@@ -300,22 +293,7 @@ pub(crate) fn write_with_options_validated(
 
 /// Write an immutable expression whose arena and depth have already been checked.
 pub(crate) fn write_compact_validated(expr: &CompactExpr) -> Result<String> {
-    Ok(write_compact_text(expr).0)
-}
-
-/// Return the XML and whether any character in that output needed replacement.
-fn write_compact_text(expr: &CompactExpr) -> (String, bool) {
-    let mut buf = write_math_fast(expr, expr.arena.has_size_scale());
-    if buf.missed_size {
-        buf = write_math_fast(expr, true);
-    }
-    // Strings can outlive their referring nodes. Check the actual output only
-    // when an interned string or an inline operator glyph could require repair.
-    let suspect = buf.invalid_glyph || xml_chars::has_non_xml_char(expr.arena.string_storage());
-    if suspect && xml_chars::has_non_xml_char(&buf.target) {
-        return (xml_chars::replace_non_xml_chars(buf.target), true);
-    }
-    (buf.target, false)
+    write_compact_limited_validated(expr, &OutputLimits::unlimited())
 }
 
 fn write_limited_with_diagnostics(
@@ -342,9 +320,9 @@ fn write_compact_limited_validated_with_replacement(
     expr: &CompactExpr,
     limits: &OutputLimits,
 ) -> Result<(String, bool)> {
-    let mut buf = write_math_fast_with_limits(expr, expr.arena.has_size_scale(), Some(limits));
+    let mut buf = write_math_fast(expr, expr.arena.has_size_scale(), limits);
     if buf.missed_size {
-        buf = write_math_fast_with_limits(expr, true, Some(limits));
+        buf = write_math_fast(expr, true, limits);
     }
     let suspect = buf.invalid_glyph || xml_chars::has_non_xml_char(expr.arena.string_storage());
     let raw = buf.finish_limited()?;
@@ -758,17 +736,9 @@ fn token_tag_len(element: &str) -> Option<usize> {
     one.then_some(name.len() + 1)
 }
 
-fn write_math_fast(expr: &CompactExpr, has_sizes: bool) -> XmlBuffer {
-    write_math_fast_with_limits(expr, has_sizes, None)
-}
-
-fn write_math_fast_with_limits(
-    expr: &CompactExpr,
-    has_sizes: bool,
-    limits: Option<&OutputLimits>,
-) -> XmlBuffer {
+fn write_math_fast(expr: &CompactExpr, has_sizes: bool, limits: &OutputLimits) -> XmlBuffer {
     let arena = &expr.arena;
-    let mut buf = MathOutput::new_with_limits(String::with_capacity(512), limits.cloned());
+    let mut buf = MathOutput::new_with_limits(String::with_capacity(512), Some(limits.clone()));
     buf.has_sizes = has_sizes;
 
     if expr.display == DisplayStyle::Block {

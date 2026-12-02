@@ -90,6 +90,44 @@ fn every_reader_has_a_work_checkpoint() {
 }
 
 #[test]
+fn parsed_text_writers_charge_emission_and_observe_cancellation() {
+    use mathema::ConvertResult;
+    type Writer = fn(&ConvertResult) -> mathema::Result<String>;
+    let writers: [Writer; 5] = [
+        ConvertResult::to_mathml,
+        ConvertResult::to_latex,
+        ConvertResult::to_omml,
+        ConvertResult::to_unicode_math,
+        ConvertResult::to_mtef,
+    ];
+    let parsed = from_latex(&"x+".repeat(100)).unwrap();
+    for write in writers {
+        // Warm normalization caches so their first-use work cannot mask a
+        // missing checkpoint in the writer.
+        let expected = write(&parsed).unwrap();
+        let control = RequestControl::new();
+        assert_eq!(control.scope(|| write(&parsed)).unwrap(), expected);
+        assert!(control.work() > 1);
+
+        let short = RequestControl::with_max_work(1);
+        assert!(matches!(
+            short.scope(|| write(&parsed)),
+            Err(Error::LimitExceeded {
+                kind: mathema::LimitKind::Work,
+                limit: 1,
+            })
+        ));
+        let cancelled = control.scope(|| {
+            control.cancel();
+            // Observe cancellation inside the writer, before scope's final check.
+            assert!(matches!(write(&parsed), Err(Error::RequestCancelled)));
+            Ok(())
+        });
+        assert!(matches!(cancelled, Err(Error::RequestCancelled)));
+    }
+}
+
+#[test]
 fn controlled_text_writers_charge_work_during_emission() {
     let input = "x+".repeat(1_000);
     for target in [
