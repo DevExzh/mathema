@@ -429,7 +429,16 @@ impl UnicodeMathWriter {
                 span: None,
             });
         }
-        if expr.arena.has_sizes() || visitor.size_switches {
+        // A size of the whole equation (MathML `mathsize` on `<math>`, OMML
+        // `w:sz` on its only run) is lost too.
+        let base_size = expr
+            .meta
+            .as_deref()
+            .and_then(crate::ast::attrs::ExprMeta::base)
+            .is_some_and(|points| {
+                points.as_f64() != f64::from(crate::ast::attrs::DEFAULT_BASE_SIZE_PT)
+            });
+        if expr.arena.has_sizes() || visitor.size_switches || base_size {
             diagnostics.push(Diagnostic {
                 kind: DiagnosticKind::Info,
                 message: "UnicodeMath has no font sizes; they were dropped".into(),

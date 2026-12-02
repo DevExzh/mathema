@@ -246,3 +246,28 @@ fn edge_losses_are_reported_and_near_misses_are_not() {
         assert_eq!(read.to_latex().unwrap(), latex, "{unicode}");
     }
 }
+
+/// A size of the whole equation is dropped and reported once, as Info.
+#[test]
+fn equation_size_is_reported() {
+    let omml = concat!(
+        r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" "#,
+        r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+        r#"<m:r><w:rPr><w:sz w:val="40"/></w:rPr><m:t>x</m:t></m:r></m:oMath>"#
+    );
+    for (input, from) in [
+        (r#"<math mathsize="20pt"><mi>x</mi></math>"#, Format::MathML),
+        (omml, Format::Omml),
+    ] {
+        let (output, records) =
+            convert_with_diagnostic_records(input, from, Format::UnicodeMath).unwrap();
+        assert_eq!(output, "x", "{input}");
+        let sizes = records
+            .iter()
+            .filter(|record| {
+                record.code == DiagnosticCode::TargetLoss && record.message.contains("font sizes")
+            })
+            .count();
+        assert_eq!(sizes, 1, "{input}: {records:?}");
+    }
+}
