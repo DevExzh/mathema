@@ -1077,6 +1077,7 @@ dependencies = [
  "tiny-skia",
  "ttf-parser",
  "unicode-normalization",
+ "unicode-width 0.2.3",
  "wasm-bindgen",
  "wasm-bindgen-futures",
 ]

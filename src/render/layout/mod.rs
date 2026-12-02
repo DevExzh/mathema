@@ -1130,21 +1130,12 @@ fn layout_text_run_fallback(
                 seg.push(sub);
                 continue;
             }
-            if glyph_fallback::has_recipe(c) {
+            if let Some(glyph) = LayoutBox::fallback_glyph(c, size, italic) {
                 if !seg.is_empty() {
                     push(&mut out, layout_text_run(&seg, ctx, italic, text_style));
                     seg.clear();
                 }
-                let s = glyph_fallback::glyph_shape(c, size);
-                push(
-                    &mut out,
-                    LayoutBox {
-                        width: s.width,
-                        height: s.height,
-                        depth: s.depth,
-                        kind: BoxKind::SvgPath(s.path),
-                    },
-                );
+                push(&mut out, glyph);
                 continue;
             }
         }
@@ -1694,18 +1685,12 @@ fn layout_text_run_fallback_arena(
                 seg.push(sub);
                 continue;
             }
-            if glyph_fallback::has_recipe(c) {
+            if let Some(glyph) = alloc_fallback_glyph(arena, c, size, italic) {
                 if !seg.is_empty() {
                     parts.push(layout_text_run_arena(&seg, arena, ctx, italic, text_style));
                     seg.clear();
                 }
-                let s = glyph_fallback::glyph_shape(c, size);
-                parts.push(arena.alloc(ArenaLayoutBox {
-                    width: s.width,
-                    height: s.height,
-                    depth: s.depth,
-                    kind: ArenaBoxKind::SvgPath(s.path),
-                }));
+                parts.push(glyph);
                 continue;
             }
         }

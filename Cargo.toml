@@ -78,6 +78,7 @@ tiny-skia = { version = "0.12", optional = true }
 jpeg-encoder = { version = "0.7", optional = true }
 png = { version = "0.18", optional = true }
 ttf-parser = { version = "0.25", optional = true }
+unicode-width = { version = "0.2", default-features = false, optional = true }
 
 # CLI: remove staged outputs when the run is interrupted.
 [target.'cfg(unix)'.dependencies]
@@ -102,7 +103,7 @@ default = []
 cli = ["dep:clap", "dep:miette", "dep:indicatif", "dep:same-file", "dep:unicode-normalization", "dep:caseless", "dep:signal-hook", "dep:libc"]
 serde = ["dep:serde"]
 wasm = ["dep:wasm-bindgen", "dep:serde-wasm-bindgen", "dep:console_error_panic_hook", "dep:wasm-bindgen-futures", "dep:js-sys", "serde"]
-render = ["dep:ttf-parser"]
+render = ["dep:ttf-parser", "dep:unicode-width"]
 raster = ["render", "dep:fontdue", "dep:tiny-skia", "dep:jpeg-encoder", "dep:png"]
 font-embed = ["render"]
 

@@ -275,7 +275,7 @@ pub fn glyph_index(id: FontId, ch: char) -> Option<ttf_parser::GlyphId> {
             .map(|v| ttf_parser::GlyphId(v.glyph_id));
     }
     let Some(level) = script_level(id) else {
-        return face(id).glyph_index(ch);
+        return face(id).glyph_index(ch).filter(|gid| gid.0 != 0);
     };
     with_script_glyph(ch, |glyph| ttf_parser::GlyphId(glyph.glyphs[level]))
 }
@@ -380,7 +380,7 @@ pub fn text_metrics(ch: char, italic: bool, font: FontId) -> GlyphMetrics {
 }
 
 /// Read advance/bbox metrics for `ch` from `font`'s face, or `None` if absent.
-fn face_glyph_metrics(font: FontId, ch: char) -> Option<GlyphMetrics> {
+pub(super) fn face_glyph_metrics(font: FontId, ch: char) -> Option<GlyphMetrics> {
     let f = face(font);
     let upem = f64::from(f.units_per_em());
     let gid = glyph_index(font, ch)?;

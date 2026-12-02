@@ -263,6 +263,12 @@ by the library's configured input-size limit before parsing starts.
 
 SVG output is **self-contained** for characters covered by the embedded Latin Modern Math faces: those glyph outlines are emitted as `<path>`/`<use>` elements. Characters without embedded coverage remain visible as `<text>` fallbacks and may depend on a client font. The diagnostic render routes report these fallbacks. SVG preserves CSS paint values for browser interpretation. PNG and JPEG accept named sRGB colors, 3/4/6/8-digit hex, and RGB or HSL functions with optional alpha. Raster diagnostics flag other paint values when the renderer substitutes black. SVG and PNG/JPEG share layout and covered glyph outlines, while rasterizer and fallback differences can affect pixel comparisons, so exact parity depends on the formula, scale, and renderer.
 
+Text layout runs left to right. It uses the bundled face’s horizontal advances
+when available. An uncovered wide CJK or emoji character receives a 1 em
+advance. SVG can use a viewer font for it, and raster draws a hollow box.
+Bidirectional reordering and shaping of complex scripts or emoji sequences
+are outside the renderer’s text model.
+
 PNG and JPEG fit wide expressions proportionally to 8,192 pixels, including
 the shared 0.08 em canvas padding. Set a smaller width with
 `RasterLimits::with_max_width`. The fitted height must also fit 8,192 pixels

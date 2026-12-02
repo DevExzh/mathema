@@ -71,7 +71,7 @@ pub fn glyph_metrics(ch: char) -> GlyphMetrics {
     if let Some(m) = super::math_table::font_glyph_metrics(drawn) {
         return m;
     }
-    heuristic_metrics(ch)
+    fallback_metrics(ch, true)
 }
 
 /// Look up glyph metrics for an upright (non-italic) character.
@@ -99,7 +99,7 @@ pub fn glyph_metrics_upright(ch: char) -> GlyphMetrics {
     if let Some(m) = super::math_table::font_glyph_metrics_upright(ch) {
         return m;
     }
-    heuristic_metrics(ch)
+    fallback_metrics(ch, false)
 }
 
 fn lookup_metrics(ch: char) -> Option<GlyphMetrics> {
@@ -176,6 +176,20 @@ pub fn display_script_frame(ch: char) -> Option<(f64, f64)> {
 /// generic punctuation heuristic is x-height tall, which clipped e.g. `^`).
 fn ascii_font_metrics(ch: char) -> GlyphMetrics {
     super::math_table::font_glyph_metrics_upright(ch).unwrap_or_else(|| heuristic_metrics(ch))
+}
+
+/// Measure text-only glyphs in the face that supplies their outlines. For a
+/// missing wide scalar, reserve a full ideographic cell for a client font.
+fn fallback_metrics(ch: char, italic: bool) -> GlyphMetrics {
+    if let Some(font) = super::glyph_fallback::text_face_for(ch, italic)
+        && let Some(metrics) = super::fonts_registry::face_glyph_metrics(font, ch)
+    {
+        return metrics;
+    }
+    if unicode_width::UnicodeWidthChar::width(ch) == Some(2) {
+        return GlyphMetrics::new(0.88, 0.12, 1.0, 0.0);
+    }
+    heuristic_metrics(ch)
 }
 
 fn heuristic_metrics(ch: char) -> GlyphMetrics {

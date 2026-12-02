@@ -105,7 +105,7 @@ fn needs_fallback_cold(ch: char, font: FontId) -> bool {
     if is_inkless(ch) {
         return false;
     }
-    font.is_math() || fonts_registry::face(font).glyph_index(ch).is_none()
+    font.is_math() || fonts_registry::glyph_index(font, ch).is_none()
 }
 
 /// Compatibility / presentation-form characters whose canonical equivalent is
@@ -180,12 +180,10 @@ pub(crate) fn is_notdef(ch: char, font: FontId, italic: bool) -> bool {
     needs_fallback(ch, font) && matches!(resolve(ch, italic), Resolution::Notdef)
 }
 
-/// Must a text run be rewritten because `ch` (uncovered in the run's `font`)
-/// has a substitute or a recipe? Notdef and text-face characters need no
-/// rewrite: the run's per-character emitters already handle them.
+/// Split out glyphs supplied by a substitute, another face or a recipe.
 #[inline]
 pub(crate) fn text_run_needs_rewrite(ch: char, font: FontId) -> bool {
-    needs_fallback(ch, font) && (substitute(ch).is_some() || has_recipe(ch))
+    needs_fallback(ch, font) && !matches!(resolve(ch, false), Resolution::Notdef)
 }
 
 /// Geometry of the hollow notdef box the raster backend draws for a glyph no

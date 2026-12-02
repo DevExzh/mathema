@@ -56,7 +56,7 @@ static PARSED_METRICS: LazyLock<FontMetrics> = LazyLock::new(|| {
                 if metrics.contains_key(&ch) {
                     return;
                 }
-                let Some(gid) = face.glyph_index(ch) else {
+                let Some(gid) = subtable.glyph_index(cp).filter(|gid| gid.0 != 0) else {
                     return;
                 };
 

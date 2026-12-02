@@ -3752,3 +3752,38 @@ fn leading_scripts_ignore_trailing_ones() {
     };
     offsets(&braced, false, true);
 }
+
+#[test]
+fn fallback_advances_use_text_face_metrics_and_full_width_cells() {
+    let options = default_options();
+    let roman = fonts_registry::face(FontId::RomanRegular);
+    let gid = roman.glyph_index('ƒ').unwrap();
+    let advance =
+        f64::from(roman.glyph_hor_advance(gid).unwrap()) / f64::from(roman.units_per_em());
+    assert!((metrics::glyph_metrics_upright('ƒ').width - advance).abs() < 1e-9);
+    for (tex, expected) in [
+        (r"\text{中文千}", 3.0),
+        (r"\text{あ한𠀀😀}", 4.0),
+        (r"\text{ƒ中}", advance + 1.0),
+    ] {
+        assert_arena_heap_equivalent(tex, MathStyle::Text);
+        let formula = crate::from_latex(tex).unwrap();
+        let root = layout_expr(&formula.expr(), MathStyle::Text, &options);
+        assert!(
+            (root.width - expected).abs() < 1e-9,
+            "{tex}: {}",
+            root.width
+        );
+    }
+    let svg = crate::from_latex(r"\text{中文千}")
+        .unwrap()
+        .to_svg()
+        .unwrap();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let positions: Vec<f64> = doc
+        .descendants()
+        .filter(|n| n.has_tag_name("text"))
+        .map(|n| n.attribute("x").unwrap().parse().unwrap())
+        .collect();
+    assert_eq!(positions, [0.0, 16.0, 32.0]);
+}
