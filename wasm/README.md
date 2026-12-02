@@ -18,14 +18,14 @@ wasm-pack build --target nodejs --no-default-features --features wasm
 wasm-pack build --target bundler --no-default-features --features wasm
 ```
 
-Output goes to `pkg/`. The module embeds the Latin Modern fonts, so a package
-you distribute must carry their notices; wasm-pack does not add them. Copy them
-in and list them in `package.json` before `npm pack` or `npm publish`, and check
-the result:
+Output goes to `pkg/`. Every npm package ships the 13 original Latin Modern
+OTFs in `fonts/`, alongside the licence files and both font notices. Stage the
+files before packing. The check opens an actual npm tarball, verifies the
+originals, and scans its linked WebAssembly modules for all 13 byte strings.
 
 ```sh
 node wasm/package-notices.mjs add pkg
-node wasm/package-notices.mjs check pkg   # runs npm pack --dry-run
+node wasm/package-notices.mjs check pkg
 ```
 
 The web demo's `bun run wasm` does this for both of its packages. To build a SIMD128 variant with the same public API,

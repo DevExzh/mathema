@@ -43,12 +43,12 @@ bun run preview
 
 `bun run wasm` builds two web packages. The portable module is generated in
 `src/lib/wasm/` and the SIMD128 module in `src/lib/wasm-simd/`. The loader
-checks SIMD support before fetching the matching package. Each package also
-receives the licence and Latin Modern font notices (`../wasm/package-notices.mjs`),
-which must accompany the embedded fonts. `bun run dev`, `check` and `build` copy
-the same notices into `static/notices/` (Git-ignored), so the static site serves
-them at `notices/` and its footer links to them; CI checks `build/notices/`. Run this build after
-cloning or changing the Rust library. Both output directories are Git-ignored.
+checks SIMD support before fetching the matching package. Each package carries the original 13 OTFs in `fonts/` and the licences and
+compiled-data notice at its root. The renderer reads compiled tables.
+`bun run dev`, `check` and `build` also stage the files under `static/notices/`.
+The production site serves the originals at `notices/fonts/`. CI checks the
+packed npm archives and verifies that the site contains the same two modules.
+Both output directories are Git-ignored.
 
 ## How it works
 

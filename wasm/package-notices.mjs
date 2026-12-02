@@ -1,21 +1,13 @@
 #!/usr/bin/env node
-// Keep the licence and font notices with every npm package wasm-pack builds.
-//
-//   node wasm/package-notices.mjs add <pkg-dir>    copy the notices, list them in package.json
-//   node wasm/package-notices.mjs check <pkg-dir>  fail unless `npm pack --dry-run` ships them
-//   node wasm/package-notices.mjs copy <dir>       copy the notices into a directory (web site)
-//   node wasm/package-notices.mjs check-dir <dir>  fail unless the directory holds all of them
-//
-// The module embeds the Latin Modern fonts, so every distribution of it, the
-// npm packages and the static web site alike, must carry the same notices as
-// the crate (see NOTICE-FONTS.txt and scripts/verify_package.sh). wasm-pack's
-// generated `files` list names only the wasm, JS and typings.
-
+// Stage the same original fonts and licences in npm, native, and site releases.
 import { execFileSync } from 'node:child_process';
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { createHash } from 'node:crypto';
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, join, resolve } from 'node:path';
 
-export const NOTICES = [
+const root = new URL('..', import.meta.url);
+const notices = [
   'LICENSE',
   'LICENSE-UNICODE',
   'LICENSE-LATIN-MODERN.txt',
@@ -24,65 +16,100 @@ export const NOTICES = [
   'MANIFEST-Latin-Modern.txt',
   'MANIFEST-Latin-Modern-Math.txt',
   'NOTICE-FONTS.txt',
+  'NOTICE-MATHEMA-FONT-DATA.txt',
 ];
-
-const [command, dir] = process.argv.slice(2);
-if (!['add', 'check', 'copy', 'check-dir'].includes(command) || !dir) {
-  console.error('usage: node wasm/package-notices.mjs add|check|copy|check-dir <dir>');
-  process.exit(2);
+const files = new Map(notices.map(name => [name, new URL(name, root)]));
+const fonts = new Map();
+const notice = await readFile(new URL('NOTICE-FONTS.txt', root), 'utf8');
+for (const [, digest, path] of notice.matchAll(/^\s*([0-9a-f]{64})\s+(src\/render\/fonts\/\S+\.otf)$/gm)) {
+  const name = basename(path);
+  const source = new URL(path, root);
+  const bytes = await readFile(source);
+  if (createHash('sha256').update(bytes).digest('hex') !== digest) {
+    throw Error(`Original font differs from NOTICE-FONTS.txt: ${name}`);
+  }
+  files.set(`fonts/${name}`, source);
+  fonts.set(name, bytes);
 }
-const pkgDir = resolve(dir);
-const root = new URL('..', import.meta.url);
+if (fonts.size !== 13) throw Error('Expected 13 distinct Latin Modern inputs');
 
-async function copyNotices() {
-  await mkdir(pkgDir, { recursive: true });
-  for (const name of NOTICES) {
-    await copyFile(new URL(name, root), join(pkgDir, name));
+async function copyFiles(dir) {
+  await mkdir(join(dir, 'fonts'), { recursive: true });
+  for (const [name, source] of files) await copyFile(source, join(dir, name));
+}
+
+async function checkFiles(dir) {
+  for (const [name, source] of files) {
+    if (!(await readFile(join(dir, name))).equals(await readFile(source))) {
+      throw Error(`Distributed ${name} differs from its source`);
+    }
+  }
+  console.log(`${dir}: ${notices.length} notices and ${fonts.size} original fonts verified`);
+}
+
+async function checkBinary(path) {
+  const artifact = await readFile(path);
+  for (const [name, bytes] of fonts) {
+    if (artifact.includes(bytes)) throw Error(`${path} contains the original ${name}`);
+  }
+  console.log(`${path}: 0 of ${fonts.size} original fonts linked`);
+}
+
+async function checkPackage(dir) {
+  const scratch = await mkdtemp(join(tmpdir(), 'mathema-npm-'));
+  try {
+    execFileSync('npm', ['pack', '--silent', '--ignore-scripts', '--pack-destination', scratch], {
+      cwd: dir, stdio: 'inherit',
+    });
+    const archives = (await readdir(scratch)).filter(name => name.endsWith('.tgz'));
+    if (archives.length !== 1) throw Error('Expected one npm archive');
+    const [filename] = archives;
+    execFileSync('tar', ['-xzf', join(scratch, filename), '-C', scratch], { stdio: 'inherit' });
+    const extracted = join(scratch, 'package');
+    await checkFiles(extracted);
+    const modules = (await readdir(extracted, { recursive: true })).filter(path => path.endsWith('.wasm'));
+    if (!modules.length) throw Error(`Missing WebAssembly module in ${filename}`);
+    for (const path of modules) await checkBinary(join(extracted, path));
+    console.log(`Verified npm archive ${filename}`);
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
   }
 }
 
-async function compareNotices() {
-  for (const name of NOTICES) {
-    let shipped;
-    try {
-      shipped = await readFile(join(pkgDir, name));
-    } catch {
-      console.error(`${pkgDir} is missing ${name}`);
-      process.exit(1);
-    }
-    const source = await readFile(new URL(name, root));
-    if (!shipped.equals(source)) {
-      console.error(`${join(pkgDir, name)} differs from ${name} in the repository`);
-      process.exit(1);
-    }
+async function checkSite(dir) {
+  await checkFiles(join(dir, 'notices'));
+  const modules = (await readdir(dir, { recursive: true })).filter(path => path.endsWith('.wasm'));
+  const buffers = [];
+  for (const path of modules) {
+    await checkBinary(join(dir, path));
+    buffers.push(await readFile(join(dir, path)));
+  }
+  for (const variant of ['wasm', 'wasm-simd']) {
+    const built = await readFile(new URL(`web/src/lib/${variant}/mathema_bg.wasm`, root));
+    if (!buffers.some(bytes => bytes.equals(built))) throw Error(`Static site omits ${variant}`);
   }
 }
 
-if (command === 'add') {
-  await copyNotices();
-  const manifestPath = join(pkgDir, 'package.json');
-  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
-  manifest.files = [...new Set([...(manifest.files ?? []), ...NOTICES])];
-  await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
-  console.log(`added ${NOTICES.length} notices to ${pkgDir}`);
-} else if (command === 'copy') {
-  await copyNotices();
-  console.log(`copied ${NOTICES.length} notices to ${pkgDir}`);
-} else if (command === 'check-dir') {
-  await compareNotices();
-  console.log(`${pkgDir} holds all ${NOTICES.length} notices`);
+const [command, ...paths] = process.argv.slice(2);
+if (command === 'check-binaries' && paths.length) {
+  for (const path of paths) await checkBinary(path);
+} else if (paths.length === 1) {
+  const dir = resolve(paths[0]);
+  switch (command) {
+    case 'copy': await copyFiles(dir); break;
+    case 'check-dir': await checkFiles(dir); break;
+    case 'check-site': await checkSite(dir); break;
+    case 'check': await checkPackage(dir); break;
+    case 'add': {
+      await copyFiles(dir);
+      const path = join(dir, 'package.json');
+      const manifest = JSON.parse(await readFile(path, 'utf8'));
+      manifest.files = [...new Set([...(manifest.files ?? []), ...files.keys()])];
+      await writeFile(path, JSON.stringify(manifest, null, 2) + '\n');
+      break;
+    }
+    default: throw Error(`Unknown command ${command}`);
+  }
 } else {
-  const output = execFileSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], {
-    cwd: pkgDir,
-    encoding: 'utf8',
-    env: { ...process.env, npm_config_loglevel: 'error' },
-  });
-  const packed = new Set(JSON.parse(output)[0].files.map((file) => file.path));
-  const missing = NOTICES.filter((name) => !packed.has(name));
-  if (missing.length > 0) {
-    console.error(`npm pack in ${pkgDir} omits: ${missing.join(', ')}`);
-    process.exit(1);
-  }
-  await compareNotices();
-  console.log(`npm pack in ${pkgDir} lists all ${NOTICES.length} notices`);
+  throw Error('Usage: package-notices.mjs add|check|copy|check-dir|check-site DIR, or check-binaries FILE...');
 }

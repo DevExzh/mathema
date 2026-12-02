@@ -55,11 +55,13 @@ jobs:
           RUSTDOCFLAGS: "-D warnings"
         run: cargo doc --no-deps --all-features --locked
 
-      - name: Verify package contents
-        run: scripts/verify_package.sh
+      - name: Verify packaged crates and their MSRV
+        run: |
+          rustup toolchain install 1.88 --profile minimal
+          scripts/verify_package.sh --msrv
 
       - name: Package (dry-run)
-        run: cargo publish --dry-run --locked
+        run: cargo publish --workspace --dry-run --locked
 
   publish:
     needs: verify
@@ -70,12 +72,16 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - name: Build and verify the native release archive
+        run: scripts/package_release.sh "$RUNNER_TEMP/release"
       - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
         id: auth
-      - run: cargo publish --locked
+      - name: Publish the macro before its renderer using Cargo workspace ordering
+        run: cargo publish --workspace --locked
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${{ github.ref_name }}" --generate-notes
+        run: gh release create "${{ github.ref_name }}" "$RUNNER_TEMP"/release/*.tar.gz --generate-notes

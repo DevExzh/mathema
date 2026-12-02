@@ -1,7 +1,8 @@
-Embedded Latin Modern fonts
-===========================
+Latin Modern source fonts
+=========================
 
-Mathema's optional `render` feature embeds 13 OpenType font files. These
+Mathema compiles renderer tables from 13 OpenType font files. The originals
+ship as separate files alongside NOTICE-MATHEMA-FONT-DATA.txt. These
 are third-party works from the Latin Modern and Latin Modern Math projects.
 Their exact upstream license texts are included as
 `LICENSE-LATIN-MODERN.txt` and `LICENSE-LATIN-MODERN-MATH.txt`.

@@ -39,6 +39,8 @@ deny = [
     { name = "openssl" },
     { name = "openssl-sys" },
     { name = "native-tls" },
+    { name = "ttf-parser" },
+    { name = "fontdue" },
 ]
 
 [sources]

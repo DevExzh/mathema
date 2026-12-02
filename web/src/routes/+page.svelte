@@ -202,8 +202,9 @@
         Latin Modern Math glyph outlines for the characters those fonts cover.
       </p>
       <p>
-        The module embeds the Latin Modern fonts:
-        <a href={asset('notices/NOTICE-FONTS.txt')}>font notices</a> and
+        Latin Modern
+        <a href={asset('notices/NOTICE-FONTS.txt')}>font notices</a>,
+        <a href={asset('notices/NOTICE-MATHEMA-FONT-DATA.txt')}>compiled font data</a> and
         <a href={asset('notices/LICENSE')}>licence</a>.
       </p>
     </footer>

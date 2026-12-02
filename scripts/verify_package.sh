@@ -2,8 +2,10 @@
 set -euo pipefail
 
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/mathema-package.XXXXXX")
-trap 'rm -rf -- "$scratch"' EXIT
-if ! cargo package --locked -p mathema -p mathema-fonts >"$scratch/package.log" 2>&1; then
+trap 'rm -rf -- "${scratch:?}"' EXIT
+# Multi-package Cargo stages the macro in a temporary registry before verifying
+# the normalized renderer manifest, including the optional renderer dependency.
+if ! cargo package --locked --all-features -p mathema-fonts -p mathema >"$scratch/package.log" 2>&1; then
     cat "$scratch/package.log" >&2
     exit 1
 fi
@@ -11,7 +13,7 @@ if grep -E 'warning: ignoring (example|benchmark)' "$scratch/package.log" >&2; t
     exit 1
 fi
 cargo metadata --locked --no-deps --format-version 1 >"$scratch/metadata.json"
-python3 - "$scratch" <<'PY'
+python3 - "$scratch" "$@" <<'PY'
 import hashlib
 import json
 import os
@@ -20,8 +22,11 @@ import re
 import subprocess
 import sys
 import tarfile
+import tomllib
 
 scratch = Path(sys.argv[1]).resolve()
+if sys.argv[2:] not in ([], ["--msrv"]):
+    sys.exit("usage: scripts/verify_package.sh [--msrv]")
 meta = json.loads((scratch / "metadata.json").read_text())
 manifest = Path("Cargo.toml").resolve()
 package = next(p for p in meta["packages"] if Path(p["manifest_path"]) == manifest)
@@ -49,8 +54,8 @@ with tarfile.open(archive) as crate:
         contents("NOTICE-FONTS.txt").decode(), re.MULTILINE))
     source_fonts = {p.as_posix() for p in Path("src/render/fonts").glob("*.otf")}
     archive_fonts = {p.removeprefix(prefix + "/") for p in crate.getnames() if p.endswith(".otf")}
-    if not source_fonts or set(sums) != source_fonts or archive_fonts != source_fonts:
-        sys.exit("Embedded fonts, archived fonts and NOTICE-FONTS.txt disagree")
+    if len(source_fonts) != 13 or set(sums) != source_fonts or archive_fonts != source_fonts:
+        sys.exit("Source fonts, archived fonts and NOTICE-FONTS.txt disagree")
     for path, expected in sums.items():
         if hashlib.sha256(contents(path)).hexdigest() != expected:
             sys.exit(f"Packaged font hash differs from NOTICE-FONTS.txt: {path}")
@@ -69,10 +74,6 @@ subprocess.run(["tar", "-xzf", archive, "-C", scratch], check=True)
 # Tests use env!("CARGO_MANIFEST_DIR") for fixtures. A binary reused from a
 # previous temporary extraction would still point at that deleted directory.
 env = {**os.environ, "CARGO_TARGET_DIR": str(scratch / "target")}
-subprocess.run(["cargo", "check", "--locked", "--all-features", "--examples", "--benches"],
-               cwd=scratch / prefix, env=env, check=True)
-print(f"Verified {archive} with its notices, {len(sums)} fonts, examples and benchmarks")
-
 generator = next(p for p in meta["packages"] if p["name"] == "mathema-fonts")
 generator_prefix = f"{generator['name']}-{generator['version']}"
 generator_archive = target / "package" / (generator_prefix + ".crate")
@@ -80,6 +81,30 @@ subprocess.run(["tar", "-xzf", generator_archive, "-C", scratch], check=True)
 for license_file in ("LICENSE", "LICENSE-UNICODE"):
     if (scratch / generator_prefix / license_file).read_bytes() != Path(license_file).read_bytes():
         sys.exit(f"Packaged generator license differs from the root: {license_file}")
+# Resolve the packaged registry dependency against the exact archive Cargo
+# staged. This also exercises examples and tests omitted by Cargo's verifier.
+renderer = scratch / prefix
+macro = scratch / generator_prefix
+lock = renderer / "Cargo.lock"
+before = tomllib.loads(lock.read_text())["package"]
+entry = next(p for p in before if p["name"] == generator["name"])
+assert entry["version"] == generator["version"]
+assert entry.pop("checksum") == hashlib.sha256(generator_archive.read_bytes()).hexdigest()
+assert entry.pop("source").startswith("registry+")
+config = scratch / ".cargo"
+config.mkdir()
+(config / "config.toml").write_text(
+    "[patch.crates-io]\nmathema-fonts = { path = " + json.dumps(str(macro)) + " }\n")
+subprocess.run(["cargo", "metadata", "--format-version=1"], cwd=renderer, env=env,
+               stdout=subprocess.DEVNULL, check=True)
+assert tomllib.loads(lock.read_text())["package"] == before, "other packaged dependencies changed"
+subprocess.run(["cargo", "check", "--locked", "--all-features", "--examples", "--benches"],
+               cwd=renderer, env=env, check=True)
+if sys.argv[2:]:
+    subprocess.run(["cargo", "+" + package["rust_version"], "check", "--locked", "--all-features",
+                    "--lib"], cwd=renderer, env=env, check=True)
+    print(f"Verified the packaged renderer and macro with Rust {package['rust_version']}")
+print(f"Verified {archive} with its notices, {len(sums)} fonts, examples and benchmarks")
 for name in (prefix, generator_prefix):
     subprocess.run(["cargo", "test", "--locked", "--all-features"], cwd=scratch / name,
                    env=env, check=True)

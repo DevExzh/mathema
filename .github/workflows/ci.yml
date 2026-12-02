@@ -30,7 +30,7 @@ jobs:
         run: bun run wasm
       - name: Check generated WASM declarations
         run: node wasm/check-generated-types.mjs web/src/lib/wasm/mathema.d.ts
-      - name: Check npm packages ship the licence and font notices
+      - name: Verify the packed npm archives and linked font data
         run: |
           node wasm/package-notices.mjs check web/src/lib/wasm
           node wasm/package-notices.mjs check web/src/lib/wasm-simd
@@ -57,8 +57,8 @@ jobs:
         env:
           BASE_PATH: /${{ github.event.repository.name }}
         run: bun run build
-      - name: Check the site ships the licence and font notices
-        run: node wasm/package-notices.mjs check-dir web/build/notices
+      - name: Verify the fonts, notices and both modules in the built site
+        run: node wasm/package-notices.mjs check-site web/build
 
   fmt:
     name: rustfmt
@@ -125,6 +125,10 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install --no-install-recommends -y python3-numpy python3-pil
+      - name: Verify the packaged native renderer and source fonts
+        run: scripts/package_release.sh "$RUNNER_TEMP/release"
+      - name: Check runtime and host font dependencies
+        run: python3 scripts/font-baseline/check-dependencies.py
       - name: Compare native SVG, PNG, JPEG and layout traces
         run: |
           /usr/bin/python3 scripts/font-baseline/test_compare.py

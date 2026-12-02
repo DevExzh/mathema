@@ -6,6 +6,9 @@ rust-version = "1.88"
 description = "Compile Mathema's Latin Modern source fonts into immutable renderer tables"
 license = "Apache-2.0"
 repository = "https://github.com/DevExzh/mathema"
+readme = "README.md"
+keywords = ["fonts", "opentype", "math", "mathema"]
+categories = ["compilers", "mathematics"]
 # The differential target consumes the repository's source OTFs and renderer oracle.
 exclude = ["/tests/"]
 

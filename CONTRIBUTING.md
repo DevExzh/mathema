@@ -45,6 +45,14 @@ cargo deny check                   # licences, bans, sources and advisories (den
 a dependency. The licence list in `deny.toml` matches the current dependency
 tree, so a dependency with a new licence needs a deliberate addition there.
 
+The tagged release workflow uses Cargo workspace publishing (Cargo 1.90 or
+newer). Configure crates.io trusted publishing for both `mathema-fonts` and
+`mathema` with the release workflow and its `publish` environment. Cargo stages
+both crates for verification and publishes the generator before resolving its
+version for the renderer. To exercise the packaged consumer on Rust 1.88, run
+`scripts/verify_package.sh --msrv`. The native archive, both npm packages and
+the static site carry the source fonts and both notices.
+
 Fuzz targets live in `fuzz/`, one per reader (`cargo +nightly fuzz run
 fuzz_latex`). A crash or slow input found by fuzzing becomes a fixture under
 `tests/fixtures/` with a regression test.
