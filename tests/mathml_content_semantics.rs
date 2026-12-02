@@ -835,6 +835,12 @@ fn content_qualifier_details_survive() {
     );
     assert!(forall.contains("x> 0"), "{forall}");
 
+    let interval = latex("<vector>a<ci>b</ci></vector>");
+    assert!(
+        interval.contains('a') && interval.contains('b'),
+        "{interval}"
+    );
+
     let text = latex("<set>a<ci>b</ci></set>");
     assert!(text.contains('a') && text.contains('b'), "{text}");
 
