@@ -1,4 +1,4 @@
-//! Mathema format v1. The directory contains absolute LE u32 offsets, including
+//! Mathema format v2. The directory contains absolute LE u32 offsets, including
 //! the end sentinel. All offsets inside a section are relative to that section.
 use crate::{Result, math::Math, offset, outline::Pool};
 use std::collections::BTreeMap;
@@ -62,7 +62,7 @@ impl Family {
             commands,
         ];
         sections.extend(self.math.sections());
-        let mut data = b"Mathema\x01".to_vec();
+        let mut data = b"Mathema\x02".to_vec();
         let mut end = offset(data.len() + (sections.len() + 1) * 4)?;
         data.extend(end.to_le_bytes());
         for section in &sections {

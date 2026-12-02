@@ -56,6 +56,13 @@ fn coverage(table: CoverageTable<'_>, expected: usize, count: u16) -> Result<Vec
     Ok(out)
 }
 
+fn design_value(record: &MathValueRecord) -> Result<i16> {
+    if !record.device_offset().is_null() {
+        return Err("device-adjusted MathValue outside static design-unit profile".into());
+    }
+    Ok(record.value().to_i16())
+}
+
 fn values(
     table: CoverageTable<'_>,
     records: &[MathValueRecord],
@@ -68,7 +75,7 @@ fn values(
     let gids = coverage(table, records.len(), count)?;
     let mut out = Vec::new();
     for (gid, value) in gids.into_iter().zip(records) {
-        words(&mut out, &[gid, value.value().to_i16() as u16]);
+        words(&mut out, &[gid, design_value(value)? as u16]);
     }
     Ok(out)
 }
@@ -161,32 +168,26 @@ impl Math {
             .math_variants()
             .map_err(|e| format!("variants: {e}"))?;
         let mut constants = Vec::new();
-        for record in [
-            c.axis_height(),
-            c.fraction_rule_thickness(),
-            c.overbar_rule_thickness(),
-            c.underbar_rule_thickness(),
-            c.radical_rule_thickness(),
-            c.fraction_num_display_style_gap_min(),
-            c.fraction_denom_display_style_gap_min(),
-            c.stack_display_style_gap_min(),
-            c.stack_gap_min(),
-            c.superscript_shift_up(),
-            c.subscript_shift_down(),
-            c.radical_vertical_gap(),
-            c.radical_display_style_vertical_gap(),
-            c.accent_base_height(),
-            c.radical_extra_ascender(),
-            c.radical_kern_before_degree(),
-            c.radical_kern_after_degree(),
-        ] {
-            constants.extend(record.value().to_i16().to_le_bytes());
+        words(
+            &mut constants,
+            &[
+                c.script_percent_scale_down() as u16,
+                c.script_script_percent_scale_down() as u16,
+                c.delimited_sub_formula_min_height().to_u16(),
+                c.display_operator_min_height().to_u16(),
+            ],
+        );
+        // The OpenType MathConstants table has 51 consecutive MathValueRecords
+        // between the four scalar header fields and the final percentage.
+        let range = c.math_leading_byte_range().start
+            ..c.radical_degree_bottom_raise_percent_byte_range().start;
+        for record in c.offset_data().read_array::<MathValueRecord>(range)? {
+            constants.extend(design_value(record)?.to_le_bytes());
         }
         words(
             &mut constants,
             &[
                 c.radical_degree_bottom_raise_percent() as u16,
-                c.display_operator_min_height().to_u16(),
                 variants.min_connector_overlap().to_u16(),
             ],
         );
@@ -257,37 +258,46 @@ impl Math {
                     words(&mut out.variants, v);
                 }
                 let pstart = short(out.parts.len() / 10, "part span")?;
-                let mut part_count = 0;
-                if let Some(a) = c.glyph_assembly().transpose()? {
+                let assembly = c.glyph_assembly().transpose()?;
+                let (part_count, correction) = if let Some(a) = &assembly {
                     if usize::from(a.part_count()) != a.part_records().len() {
                         return Err(format!("truncated assembly for GID {base}").into());
                     }
                     for p in a.part_records() {
                         let gid = checked_gid(p.glyph_id().to_u32(), count)
                             .map_err(|e| format!("assembly of GID {base}: {e}"))?;
-                        if vertical {
-                            words(
-                                &mut out.parts,
-                                &[
-                                    gid,
-                                    p.start_connector_length().to_u16(),
-                                    p.end_connector_length().to_u16(),
-                                    p.full_advance().to_u16(),
-                                    p.part_flags().bits(),
-                                ],
-                            );
-                        }
+                        words(
+                            &mut out.parts,
+                            &[
+                                gid,
+                                p.start_connector_length().to_u16(),
+                                p.end_connector_length().to_u16(),
+                                p.full_advance().to_u16(),
+                                p.part_flags().bits(),
+                            ],
+                        );
                     }
-                    if vertical {
-                        part_count = a.part_count();
-                    }
-                }
+                    (a.part_count(), design_value(a.italics_correction())?)
+                } else {
+                    (0, 0)
+                };
                 let dir = if vertical {
                     &mut out.vertical
                 } else {
                     &mut out.horizontal
                 };
-                words(dir, &[base, start, c.variant_count(), pstart, part_count]);
+                words(
+                    dir,
+                    &[
+                        base,
+                        start,
+                        c.variant_count(),
+                        pstart,
+                        part_count,
+                        u16::from(assembly.is_some()),
+                        correction as u16,
+                    ],
+                );
             }
         }
         short(out.variants.len() / 4, "variant span end")?;

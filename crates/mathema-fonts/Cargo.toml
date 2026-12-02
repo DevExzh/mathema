@@ -20,3 +20,4 @@ syn = "2"
 
 [dev-dependencies]
 sha2 = "0.10"
+ttf-parser = "0.25"

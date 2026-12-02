@@ -1,12 +1,12 @@
 # mathema-fonts
 
-`include_fonts!` evaluates the thirteen static Latin Modern CFF1 faces on the compiler host. The workspace's renderer can continue to build independently. The complete invocation is in `tests/inputs/family.rs`. Each physical face ID occurs once. The literal path is relative to the calling package's manifest and participates in rustc dependency tracking.
+`include_fonts!` evaluates the thirteen static Latin Modern CFF1 faces on the compiler host. Each physical face ID occurs once. Each literal path is relative to the calling package's manifest. The macro expands fully qualified `include_bytes!` calls in an unused closure. rustc records the paths in the consumer's dep-info and omits the original OTF bytes from its rlib. See the [complete invocation in the repository](https://github.com/DevExzh/mathema/blob/main/crates/mathema-fonts/tests/inputs/family.rs).
 
-## Mathema v1
+## Mathema v2
 
 The expansion declares a private `MATHEMA_FONT_DATA: &[&[u8]]`. Read byte offset `n` at chunk `n / 65536`, index `n % 65536`. A fixed-width read may straddle two chunks. Concatenation in the differential test is for inspecting the full expansion.
 
-The seven ASCII bytes `Mathema` and the byte 1 precede 17 little-endian u32 offsets, including the end of the payload. Successive offsets delimit the sections below. All inner byte offsets are relative to the start of their own section. Fields are consecutive, without alignment padding.
+The seven ASCII bytes `Mathema` and the byte 2 precede 17 little-endian u32 offsets, including the end of the payload. Successive offsets delimit the sections below. All inner byte offsets are relative to the start of their own section. Fields are consecutive, without alignment padding.
 
 | Section | Contents |
 | --- | --- |
@@ -15,17 +15,17 @@ The seven ASCII bytes `Mathema` and the byte 1 precede 17 little-endian u32 offs
 | 2 | Interned cmap runs of u32 first scalar, u16 length minus one and u16 first GID. Both scalar and GID increase by one. Unicode lookup preserves explicit mappings to GID zero. Raster applies the overrides to Unicode lookup and defaults to zero. |
 | 3–4 | Path offsets (u32, including sentinel), then contour references. Nonempty path `p` occupies offsets `p-1..p`. Each reference is a contour ID (unsigned LEB128), then absolute x and y (ZigZag LEB128). |
 | 5–6 | Contour offsets (u32, including sentinel), then bodies. Zero-based contour `c` occupies offsets `c..c+1`. Move to the reference anchor, consume ASCII L or C with one or three signed delta point pairs, then close. Each delta starts at the immediately preceding control point or endpoint in y-up units. |
-| 7 | Eighteen i16 Math constants in the order in `math.rs`, then u16 display minimum height and minimum connector overlap. The degree raise is a percentage. |
+| 7 | All 56 OpenType MathConstants in specification order. The first two words are i16 script scale percentages, the next two are u16 minimum heights, then 51 i16 design-unit values and the i16 radical degree raise percentage. A final u16 holds MathVariants.MinConnectorOverlap. The source profile has no device adjustments. |
 | 8–10 | Sparse sorted records for italic correction (u16 GID, i16 value), top accent (same), and script designs (u16 base, script, scriptscript). Absence and stored zero are distinct. |
-| 11–12 | Vertical and horizontal constructions sorted by base GID. Five u16s per record give the base, variant start and count, part start and count. Starts are record indices. |
-| 13–14 | Size variants (u16 GID, advance), then vertical assembly parts (u16 GID, start connector, end connector, full advance, flags). Variants use stable advance order, parts use font order. |
+| 11–12 | Vertical and horizontal constructions sorted by base GID. Six u16s give the base, variant start and count, part start and count, and assembly presence (0 or 1). The final i16 holds the assembly's italics correction, zero when absent. Starts are record indices. |
+| 13–14 | Size variants (u16 GID, advance), then assembly parts on both axes (u16 GID, start connector, end connector, full advance, flags). Variants use stable advance order, parts use font order. There are 43 vertical assemblies with 129 parts and 71 horizontal assemblies with 229 parts. |
 | 15 | Math coverage below U+20000, one bit per scalar with the low bit first. A set bit means a Unicode subtable enumerated a nonzero GID. |
 
-Across 14,514 glyphs, the 12,729 paths reference 9,463 distinct translated contour bodies. The complete payload, including the directory and coverage, is 1,382,623 bytes. The thirteen OTFs total 1,882,416 bytes. Gzip-9 gives 796,058 and 1,108,851 bytes respectively. Brotli-11 gives 635,984 and 801,904 bytes. The OTF comparison concatenates inputs in filename order.
+Across 14,514 glyphs, the 12,729 paths reference 9,463 distinct translated contour bodies. The complete payload, including the directory and coverage, is 1,385,707 bytes. The thirteen OTFs total 1,882,416 bytes. Gzip-9 gives 797,240 and 1,108,851 bytes respectively. Brotli-11 gives 638,726 and 801,904 bytes. The OTF comparison concatenates inputs in filename order.
 
 ## Verification
 
-`cargo test --locked -p mathema-fonts` decodes the expansion and compares each physical face, the MATH tables, all 16 logical lookups and each source file against the frozen renderer hashes. Set `MATHEMA_FONT_BASELINE_DIR` to a complete reference capture for first-difference diagnostics and `MATHEMA_FONT_DUMP_DIR` to write the decoded records and canonical payload.
+In the repository, `cargo test --locked -p mathema-fonts` compares each physical face, the legacy MATH records, all 16 logical lookups and each source file against the frozen renderer hashes. For the full constants and both axes of constructions it checks each field against the independent ttf-parser reader. Set `MATHEMA_FONT_BASELINE_DIR` to a reference capture for first-difference diagnostics and `MATHEMA_FONT_DUMP_DIR` to write the decoded records and canonical payload.
 
 `python3 scripts/font-baseline/check-macro.py "$scratch/probe"` builds two independent Rust 1.88 consumers with reversed invocation order. It checks fresh and edited-source builds, verifies a one-advance change in the generated bytes, locates compiler errors at the path literals and runs the cross-built expansion in Node. Install the 1.88 and stable toolchains and the stable wasm32-unknown-unknown target for this probe.
 

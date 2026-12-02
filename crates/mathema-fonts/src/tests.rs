@@ -71,6 +71,15 @@ fn malformed_tables_have_specific_errors() {
     check(
         |b| {
             let m = tag_offset(b, b"MATH");
+            let constants = m + be16(b, m + 4);
+            // MathLeading is the first MathValueRecord. Its device offset is null.
+            b[constants + 10..constants + 12].copy_from_slice(&1u16.to_be_bytes());
+        },
+        "device-adjusted MathValue",
+    );
+    check(
+        |b| {
+            let m = tag_offset(b, b"MATH");
             let variants = m + be16(b, m + 8);
             let cons = variants + be16(b, variants + 10);
             b[cons + 4..cons + 6].copy_from_slice(&u16::MAX.to_be_bytes());
