@@ -19,6 +19,8 @@
 //!   or reported as dropped;
 //! - operands beyond an operator's arity are kept visibly and reported.
 
+use crate::unicode::fonts::{is_lone_greek_capital, italic_greek_capitals};
+use crate::unicode::operators::is_ordinary_symbol;
 use quick_xml::events::Event;
 use smallvec::SmallVec;
 use std::borrow::Cow;
@@ -624,8 +626,22 @@ fn valid_based_integer_literal(value: &str, base: u32) -> bool {
 impl<'a> MathmlCompactParser<'a> {
     // ── tiny constructors ──────────────────────────────────────────────
     fn c_ident(&mut self, s: &str) -> NodeId {
-        let sid = self.arena.push_str(s);
+        if is_ordinary_symbol(s) {
+            return self.c_sym(s, SymbolKind::Ordinary);
+        }
+        // As for `<mi>`, a lone letter is italic.
+        let sid = match is_lone_greek_capital(s) {
+            true => self.arena.push_str(&italic_greek_capitals(s)),
+            false => self.arena.push_str(s),
+        };
         self.arena.push_node(CompactNode::Identifier(sid))
+    }
+    /// A constant; a word (`true`) is upright.
+    fn c_constant(&mut self, text: &str, kind: SymbolKind) -> NodeId {
+        if text.len() > 1 && text.is_ascii() {
+            return self.c_op_named(text);
+        }
+        self.c_sym(text, kind)
     }
     fn c_num(&mut self, s: &str) -> NodeId {
         let sid = self.arena.push_str(s);
@@ -1014,7 +1030,7 @@ impl<'a> MathmlCompactParser<'a> {
         start: &quick_xml::events::BytesStart<'_>,
     ) -> Result<NodeId> {
         if let Some((text, kind)) = content_constant(name) {
-            return Ok(self.c_sym(text, kind));
+            return Ok(self.c_constant(text, kind));
         }
         match name {
             "apply"
@@ -1506,7 +1522,7 @@ impl<'a> MathmlCompactParser<'a> {
     /// keeps its glyph, an operator its name.
     fn strict_symbol_node(&mut self, token: &str) -> NodeId {
         match content_constant(token) {
-            Some((text, kind)) => self.c_sym(text, kind),
+            Some((text, kind)) => self.c_constant(text, kind),
             None => self.op_label(token),
         }
     }

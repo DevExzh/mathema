@@ -37,6 +37,20 @@ impl Rational {
         bounded_ratio(n, d, negative)
     }
 
+    /// The sum, or the nearest fraction to it within both field bounds.
+    pub(crate) fn plus(self, other: Self) -> Option<Self> {
+        let scaled = |a: Self, b: Self| i128::from(a.num) * i128::from(b.den);
+        let num = scaled(self, other) + scaled(other, self);
+        let den = u128::from(self.den) * u128::from(other.den);
+        (den != 0)
+            .then(|| bounded_ratio(num.unsigned_abs(), den, num < 0))
+            .flatten()
+    }
+
+    pub(crate) fn negated(self) -> Option<Self> {
+        Some(Self::new(self.num.checked_neg()?, self.den))
+    }
+
     pub(crate) fn scaled_by(self, num: u32, den: u32) -> Self {
         if self.den == 0 || den == 0 {
             return self;

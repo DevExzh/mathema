@@ -1215,37 +1215,43 @@ fn is_cr_row_separator(input: &str) -> bool {
             .is_some_and(|b| b.is_ascii_alphabetic())
 }
 
-fn parse_row_separator(input: &str) -> IResult<&str, (Option<&str>, RowRules)> {
+/// `spaced` is whether spaces may come before the `[dimension]` of `\\`, as
+/// in LaTeX's own `array`. The environments of amsmath take only a bracket
+/// that follows directly, so that `\\ [a, b]` starts the next row.
+fn parse_row_separator(input: &str, spaced: bool) -> IResult<&str, (Option<&str>, RowRules)> {
     let (input, _) = ws(input)?;
     // Accept \\ or \cr as row separator
-    let input = if let Ok((rest, _)) = tag::<&str, &str, nom::error::Error<&str>>("\\cr")(input) {
-        // \cr must not be followed by alphabetic (to avoid matching \cross etc.)
-        if rest
-            .as_bytes()
-            .first()
-            .is_some_and(|b| b.is_ascii_alphabetic())
-        {
-            return Err(nom::Err::Error(nom::error::Error::new(
-                input,
-                nom::error::ErrorKind::Tag,
-            )));
-        }
-        rest
-    } else {
-        let (rest, _) = tag("\\\\")(input)?;
-        rest
-    };
-    let (input, _) = ws(input)?;
+    let (input, after) =
+        if let Ok((rest, _)) = tag::<&str, &str, nom::error::Error<&str>>("\\cr")(input) {
+            // \cr must not be followed by alphabetic (to avoid matching \cross etc.)
+            if rest
+                .as_bytes()
+                .first()
+                .is_some_and(|b| b.is_ascii_alphabetic())
+            {
+                return Err(nom::Err::Error(nom::error::Error::new(
+                    input,
+                    nom::error::ErrorKind::Tag,
+                )));
+            }
+            // The primitive has no argument.
+            (rest, None)
+        } else {
+            let (rest, _) = tag("\\\\")(input)?;
+            let (after, _) = ws(rest)?;
+            (rest, (spaced || after.len() == rest.len()).then_some(after))
+        };
     // Optionally consume [dimension] like [1ex], [3pt]; capture it so the caller
     // can apply the extra inter-row space.
-    let (input, extra) = if input.starts_with('[') {
-        if let Some(end) = input.find(']') {
-            (&input[end + 1..], Some(&input[1..end]))
-        } else {
-            (input, None)
-        }
-    } else {
-        (input, None)
+    let argument = after
+        .and_then(|after| after.strip_prefix('[')?.split_once(']'))
+        // TeX rejects `\\ [a]`; its bracket is more likely content.
+        .filter(|(extra, _)| {
+            input.starts_with('[') || extra.contains('\\') || dimension::is_length(extra)
+        });
+    let (input, extra) = match argument {
+        Some((extra, rest)) => (rest, Some(extra)),
+        None => (input, None),
     };
     let (input, _) = ws(input)?;
     // Consume any rule directives that follow so the caller can record a
@@ -1984,6 +1990,7 @@ pub fn parse_compact(input: &str, config: &Config) -> Result<CompactParseResult>
     parser.source = (input.as_ptr() as usize, input.len());
     parser.open_text(&processed);
     parser.lenient = config.strictness == Strictness::Lenient;
+    parser.display = config.display;
     if let Some(error) = warning {
         parser.warn(format!(
             "{error}; parsed the original source without macro expansion"
@@ -2278,6 +2285,8 @@ pub(crate) struct LatexCompactParser {
     /// lenient mode; recovering by treating the input as text would defeat
     /// the configured bound.
     abort: Option<Error>,
+    /// How the whole formula is set.
+    display: DisplayStyle,
     /// Maximum number of nodes created while parsing, if configured.
     max_nodes: Option<usize>,
     /// Work already spent retrying malformed input during lenient recovery.
@@ -2392,6 +2401,7 @@ impl LatexCompactParser {
             arena: AstArena::with_capacity(est_nodes, est_children, est_strings),
             depth: 0,
             abort: None,
+            display: DisplayStyle::Block,
             max_nodes,
             recovery_work: 0,
             recovery_work_limit: recovery_work_limit(input_len),
@@ -4293,7 +4303,8 @@ impl LatexCompactParser {
             },
 
             // --- Mod operators ---
-            "pmod" | "pod" => self.parse_pmod(input, name == "pod"),
+            "pmod" | "pod" => self.parse_pmod(input, name),
+            "mod" => Ok((input, self.parse_mod())),
 
             // --- Kern/space dimension commands ---
             "kern" | "mkern" | "hskip" | "mskip" => self.parse_kern(input, name),
@@ -5002,10 +5013,10 @@ impl LatexCompactParser {
             "tiny" => Some(self.arena.push_node(CompactNode::SizeScale(0))),
             // Mod operator
             "bmod" => {
-                let sid = self.arena.push_str("mod");
-                Some(self.arena.push_node(CompactNode::Operator {
-                    name: sid,
-                    limits: LimitStyle::Default,
+                let content = self.mod_operator();
+                Some(self.arena.push_node(CompactNode::MathAtom {
+                    atom_type: MathAtomType::Bin,
+                    content,
                 }))
             },
             _ => None,
@@ -6424,31 +6435,68 @@ impl LatexCompactParser {
         ))
     }
 
-    fn parse_pmod<'a>(&mut self, input: &'a str, bare: bool) -> IResult<&'a str, NodeId> {
-        let (input, content_id) = self.parse_required_group(input)?;
-        if bare {
-            return Ok((input, self.parenthesized(&[content_id])));
+    /// `\mod`, amsmath's space, the name and `\,\,`.
+    #[cold]
+    #[inline(never)]
+    fn parse_mod(&mut self) -> NodeId {
+        // Less the thin space of an operator on either side.
+        let space = self.mod_space(12);
+        if let CompactNode::Space(width) = *self.arena.node(space)
+            && let Some(width) = width.plus(Rational::new(-3, 18))
+        {
+            *self.arena.node_mut_in_place(space) = CompactNode::Space(width);
         }
-        let mod_name = self.arena.push_str("mod");
-        let mod_id = self.arena.push_node(CompactNode::Operator {
-            name: mod_name,
-            limits: LimitStyle::Default,
-        });
-        let space_id = self
+        let name = self.mod_operator();
+        let after = self
             .arena
-            .push_node(CompactNode::Space(Rational::new(5, 18)));
-        Ok((input, self.parenthesized(&[mod_id, space_id, content_id])))
+            .push_node(CompactNode::Space(Rational::new(3, 18)));
+        let span = self.arena.push_children_deferred(&[space, name, after]);
+        self.arena.push_node(CompactNode::Row(span))
     }
 
-    fn parenthesized(&mut self, content: &[NodeId]) -> NodeId {
-        let open = self.arena.push_str("(");
-        let close = self.arena.push_str(")");
-        let content = self.arena.push_children_deferred(content);
-        self.arena.push_node(CompactNode::Fenced {
-            open,
-            close,
-            content,
+    fn mod_operator(&mut self) -> NodeId {
+        let name = self.arena.push_str("mod");
+        self.arena.push_node(CompactNode::Operator {
+            name,
+            limits: LimitStyle::SubSup,
         })
+    }
+
+    /// amsmath's space before `\pod`, `\pmod` and `\mod`: an em in a display,
+    /// `inline` mu elsewhere.
+    fn mod_space(&mut self, inline: i32) -> NodeId {
+        let width = match self.display {
+            DisplayStyle::Block => 18,
+            DisplayStyle::Inline => inline,
+        };
+        self.arena
+            .push_node(CompactNode::Space(Rational::new(width, 18)))
+    }
+
+    /// `\pmod{n}` and `\pod{n}`, which lacks the name, as amsmath sets them.
+    #[cold]
+    #[inline(never)]
+    fn parse_pmod<'a>(&mut self, input: &'a str, name: &str) -> IResult<&'a str, NodeId> {
+        let (input, content) = self.parse_required_group(input)?;
+        let space = self.mod_space(8);
+        let mut delimiter = |kind, text| {
+            let sid = self.arena.push_str(text);
+            self.arena.push_node(CompactNode::Symbol(kind, sid))
+        };
+        let open = delimiter(SymbolKind::Open, "(");
+        let close = delimiter(SymbolKind::Close, ")");
+        let mut nodes: SmallVec<[NodeId; 6]> = SmallVec::from_slice(&[space, open]);
+        if name == "pmod" {
+            nodes.push(self.mod_operator());
+            // The operator's thin space makes it 6mu.
+            nodes.push(
+                self.arena
+                    .push_node(CompactNode::Space(Rational::new(3, 18))),
+            );
+        }
+        nodes.extend([content, close]);
+        let span = self.arena.push_children_deferred(&nodes);
+        Ok((input, self.arena.push_node(CompactNode::Row(span))))
     }
 
     /// A kern takes a fixed dimension. Glue additionally accepts stretch and
@@ -6652,7 +6700,7 @@ impl LatexCompactParser {
         rest = r;
         loop {
             let saved = rest;
-            match parse_row_separator(rest) {
+            match parse_row_separator(rest, false) {
                 Ok((after_sep, _)) => {
                     let (r, cell) = self.parse_table_cell(after_sep)?;
                     cells.push(cell);
@@ -7982,7 +8030,7 @@ impl LatexCompactParser {
         };
 
         let (input, (mut rows, row_seps, dashed_rows)) =
-            self.parse_table_body_with_seps(input, columns.0.len())?;
+            self.parse_table_body_with_seps(input, columns.0.len(), true)?;
         let (input, _) = ws(input)?;
         let (input, _) = tag("\\end")(input)?;
         let (input, _) = ws(input)?;
@@ -8018,7 +8066,8 @@ impl LatexCompactParser {
         input: &'a str,
         env_name: &str,
     ) -> IResult<&'a str, NodeId> {
-        let (input, (rows, row_seps, dashed_rows)) = self.parse_table_body_with_seps(input, 0)?;
+        let (input, (rows, row_seps, dashed_rows)) =
+            self.parse_table_body_with_seps(input, 0, false)?;
         let (input, _) = ws(input)?;
         let (input, _) = tag("\\end")(input)?;
         let (input, _) = ws(input)?;
@@ -9402,18 +9451,21 @@ impl LatexCompactParser {
         &mut self,
         input: &'a str,
     ) -> IResult<&'a str, Vec<Vec<SmallVec<[NodeId; 8]>>>> {
-        let (rest, (rows, _row_seps, _dashed)) = self.parse_table_body_with_seps(input, 0)?;
+        let (rest, (rows, _row_seps, _dashed)) =
+            self.parse_table_body_with_seps(input, 0, false)?;
         Ok((rest, rows))
     }
 
     /// Like [`parse_table_body`], but also returns the horizontal-rule bitmask
     /// and its dashed (`\hdashline`) subset: bit `i` set means a rule
     /// precedes row `i` (bit `num_rows` means a rule at the bottom edge).
+    /// `spaced` is as for [`parse_row_separator`].
     #[allow(clippy::type_complexity)]
     fn parse_table_body_with_seps<'a>(
         &mut self,
         input: &'a str,
         declared: usize,
+        spaced: bool,
     ) -> IResult<&'a str, (Vec<Vec<SmallVec<[NodeId; 8]>>>, u32, u32)> {
         let mut rows = Vec::with_capacity(4);
         let mut row_seps: u32 = 0;
@@ -9442,7 +9494,7 @@ impl LatexCompactParser {
         loop {
             self.ensure_node_budget(rest)?;
             let saved = rest;
-            match parse_row_separator(rest) {
+            match parse_row_separator(rest, spaced) {
                 Ok((after_sep, (extra, rules))) => {
                     // Apply \\[dim] extra inter-row space by adding an invisible
                     // depth strut to the row just completed.

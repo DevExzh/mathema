@@ -12,7 +12,11 @@ use crate::ast::arena::{AstArena, RuleDashes};
 use crate::ast::compact::{CompactExpr, CompactNode, NodeId, NodeSpan, StrId};
 use crate::ast::*;
 use crate::error::{Config, Diagnostic, DiagnosticKind, Result};
-use crate::unicode::operators::{OperatorForm, lookup_operator_any, symbol_kind_to_form};
+use crate::reader::mathml::has_math_italic;
+use crate::unicode::fonts::is_lone_greek_capital;
+use crate::unicode::operators::{
+    is_identifier_symbol, is_stretchy_bracket, is_stretchy_vertical_arrow,
+};
 use crate::writer::Writer as MathWriter;
 
 fn boundary_attr(boundaries: &[SpanBoundary]) -> Option<String> {
@@ -83,6 +87,12 @@ fn mathml_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
         },
         CompactNode::MathAtom { atom_type: MathAtomType::Open | MathAtomType::Close, .. } => {
             Some("MathML annotates the TeX fence spacing class. Native operator spacing can differ.".into())
+        },
+        CompactNode::MathAtom { atom_type, content }
+            if matches!(*arena.node(content), CompactNode::Operator { name, limits }
+                if is_bmod(atom_type, arena.str_val(name), limits)) =>
+        {
+            None
         },
         CompactNode::MathAtom { .. } => {
             Some("MathML output does not preserve the math atom spacing class".into())
@@ -751,6 +761,8 @@ fn write_math_fast(expr: &CompactExpr, has_sizes: bool, limits: &OutputLimits) -
 struct MathOutput<T> {
     target: T,
     operator_font: Option<TextStyle>,
+    /// Where the last function name, or its scripts, starts.
+    function_at: usize,
     /// The style of the `mstyle` around, which a letter spells itself where
     /// that of the `mstyle` is not enough.
     letter_style: Option<TextStyle>,
@@ -778,6 +790,7 @@ impl<T> MathOutput<T> {
         Self {
             target,
             operator_font: None,
+            function_at: 0,
             letter_style: None,
             base_pt: f64::from(crate::ast::attrs::DEFAULT_BASE_SIZE_PT),
             size_per_mille: 1000,
@@ -801,6 +814,11 @@ impl<T> MathOutput<T> {
         } else {
             width
         }
+    }
+
+    /// Whether no font is in force.
+    fn plain_font(&self) -> bool {
+        self.letter_style.is_none() && self.operator_font.is_none()
     }
 
     fn with_operator_font<R>(
@@ -1004,9 +1022,61 @@ trait RowOutput {
     fn open_mrow(&mut self) -> Result<()>;
     fn close(&mut self, tag: &str) -> Result<()>;
     fn written(&self) -> usize;
+    /// Where the last function name, or its scripts, starts.
+    fn function_at(&self) -> usize;
+    fn bytes(&self) -> &[u8];
+    fn replace(&mut self, range: std::ops::Range<usize>, text: &str) -> Result<()>;
+    fn insert(&mut self, at: usize, text: &str) -> Result<()> {
+        self.replace(at..at, text)
+    }
     /// Give the `<mo>` starting at byte `at` the infix form, which an
     /// operator at the edge of an `mstyle` otherwise does not have.
-    fn force_infix(&mut self, at: usize) -> Result<()>;
+    fn force_infix(&mut self, at: usize) -> Result<()> {
+        if let Some(offset) = infix_insertion(&self.bytes()[at..]) {
+            self.insert(at + offset, INFIX_FORM)?;
+        }
+        Ok(())
+    }
+    /// Remove a space of the `<mo>` written from byte `at`.
+    fn remove_space(&mut self, at: usize, name: &str) -> Result<()> {
+        let written = &self.bytes()[at..];
+        let Some(tag) = written
+            .starts_with(b"<mo")
+            .then(|| written.iter().position(|&byte| byte == b'>'))
+            .flatten()
+        else {
+            return Ok(());
+        };
+        let spaced = format!(" {name}=\"{THICK_SPACE}\"");
+        let found = written[..tag]
+            .windows(spaced.len())
+            .position(|window| window == spaced.as_bytes());
+        if let Some(found) = found {
+            let value = at + found + spaced.len() - THICK_SPACE.len() - 1;
+            self.replace(value..value + THICK_SPACE.len(), "0em")
+        } else {
+            self.insert(at + "<mo".len(), &format!(" {name}=\"0em\""))
+        }
+    }
+    /// Put thin spaces beside the element written from byte `at`.
+    fn space_around(&mut self, at: usize, before: bool, after: bool) -> Result<()> {
+        let property = match (before, after) {
+            (true, true) => "margin-inline",
+            (true, false) => "margin-inline-start",
+            (false, true) => "margin-inline-end",
+            (false, false) => return Ok(()),
+        };
+        // Nothing is written once the output stops at its limit.
+        let Some(tag) = self.bytes().get(at + 1..) else {
+            return Ok(());
+        };
+        let name = tag
+            .iter()
+            .take_while(|byte| byte.is_ascii_alphabetic())
+            .count();
+        let style = format!(" style=\"{property}:{THIN_SPACE}\"");
+        self.insert(at + 1 + name, &style)
+    }
 }
 
 /// Where to insert ` form="infix"` in output starting with an `<mo>` that
@@ -1052,10 +1122,14 @@ impl RowOutput for XmlBuffer {
     fn written(&self) -> usize {
         self.len()
     }
-    fn force_infix(&mut self, at: usize) -> Result<()> {
-        if let Some(offset) = infix_insertion(&self.as_bytes()[at..]) {
-            self.insert_str(at + offset, INFIX_FORM);
-        }
+    fn function_at(&self) -> usize {
+        self.function_at
+    }
+    fn bytes(&self) -> &[u8] {
+        self.as_bytes()
+    }
+    fn replace(&mut self, range: std::ops::Range<usize>, text: &str) -> Result<()> {
+        self.target.replace_range(range, text);
         Ok(())
     }
 }
@@ -1084,12 +1158,14 @@ impl RowOutput for XmlWriter {
     fn written(&self) -> usize {
         self.get_ref().bytes.len()
     }
-    fn force_infix(&mut self, at: usize) -> Result<()> {
-        let output = self.get_mut();
-        if let Some(offset) = infix_insertion(&output.bytes[at..]) {
-            output.insert(at + offset, INFIX_FORM.as_bytes())?;
-        }
-        Ok(())
+    fn function_at(&self) -> usize {
+        self.function_at
+    }
+    fn bytes(&self) -> &[u8] {
+        &self.get_ref().bytes
+    }
+    fn replace(&mut self, range: std::ops::Range<usize>, text: &str) -> Result<()> {
+        self.get_mut().replace_bytes(range, text.as_bytes())
     }
 }
 
@@ -1103,6 +1179,8 @@ fn item_size(item: RowItem) -> Option<u8> {
 /// A part of a sized row: nodes under the same declarations, or a line break
 /// between them.
 struct SizedRun<'a, T> {
+    /// Where in the row it starts.
+    start: usize,
     /// The style switch in force, and which switch of the row it is.
     style: Option<(usize, u8)>,
     size: Option<u8>,
@@ -1120,6 +1198,7 @@ struct SizedRun<'a, T> {
 /// around it, so that operators beside it keep their spacing; a row of its
 /// own has an `mrow` unless it is all under one style.
 #[cold]
+#[allow(clippy::too_many_arguments)]
 fn write_sized_sequence<T, W>(
     w: &mut MathOutput<W>,
     nodes: &[T],
@@ -1127,6 +1206,7 @@ fn write_sized_sequence<T, W>(
     explicit_row: bool,
     carried: &mut Option<u8>,
     classify: impl Fn(&T) -> RowItem,
+    beside: impl Fn(&T) -> Beside,
     emit: impl Fn(&mut MathOutput<W>, &T, MathStyle) -> Result<()>,
 ) -> Result<()>
 where
@@ -1147,6 +1227,7 @@ where
         }
         if start < index {
             runs.push(SizedRun {
+                start,
                 style,
                 size,
                 nodes: &nodes[start..index],
@@ -1157,6 +1238,7 @@ where
             RowItem::Style(value) => style = Some((index, value)),
             RowItem::Size(value) => size = Some(value),
             _ => runs.push(SizedRun {
+                start: index,
                 style,
                 size,
                 nodes: &nodes[index..=index],
@@ -1167,6 +1249,7 @@ where
     }
     if start < nodes.len() {
         runs.push(SizedRun {
+            start,
             style,
             size,
             nodes: &nodes[start..],
@@ -1221,6 +1304,7 @@ where
         for (position, node) in run.nodes.iter().enumerate() {
             let at = w.written();
             emit(w, node, active)?;
+            space_function(w, at, nodes, run.start + position, &beside)?;
             let edge = position == 0 && leads || position + 1 == run.nodes.len() && trails;
             if edge && matches!(classify(node), RowItem::Infix) {
                 w.force_infix(at)?;
@@ -1278,6 +1362,7 @@ fn needs_mrow<T>(nodes: &[T], switch: impl Fn(&T) -> Option<u8>) -> bool {
     iter.any(|node| switch(node).is_some())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn write_sequence<T>(
     w: &mut XmlWriter,
     nodes: &[T],
@@ -1285,6 +1370,7 @@ fn write_sequence<T>(
     explicit_row: bool,
     carried: &mut Option<u8>,
     classify: impl Fn(&T) -> RowItem,
+    beside: impl Fn(&T) -> Beside,
     emit: impl Fn(&mut XmlWriter, &T, MathStyle) -> Result<()>,
 ) -> Result<()> {
     if carried.is_some()
@@ -1299,6 +1385,7 @@ fn write_sequence<T>(
             explicit_row,
             carried,
             classify,
+            beside,
             |w, node, style| emit(w, node, style),
         )?;
         return Ok(());
@@ -1318,8 +1405,10 @@ fn write_sequence<T>(
         } else {
             inherited
         };
-        for node in run {
+        for (index, node) in run.iter().enumerate() {
+            let at = w.written();
             emit(w, node, active_style)?;
+            space_function(w, at, run, index, &beside)?;
         }
         if style.is_some() {
             w.write_event(Event::End(BytesEnd::new("mstyle")))
@@ -1346,6 +1435,7 @@ fn write_nodes(
         explicit_row,
         &mut None,
         row_item,
+        beside,
         write_node,
     )
 }
@@ -1404,6 +1494,7 @@ fn write_sized_fast(
         explicit_row,
         carried,
         |&id| row_item_fast(arena, id),
+        |&id| beside_fast(arena, id),
         |buf, &id, style| {
             emit(buf, arena, id, style);
             Ok(())
@@ -1438,11 +1529,16 @@ fn write_style_sequence_fast(
         } else {
             inherited
         };
-        for &id in run {
+        for (index, &id) in run.iter().enumerate() {
             if buf.stopped() {
                 return;
             }
+            let at = buf.len();
             emit(buf, arena, id, active_style);
+            if is_spaced_by_neighbors(arena, run, index) {
+                // The buffer records its own failure.
+                let _ = space_function(buf, at, run, index, |&id| beside_fast(arena, id));
+            }
         }
         if style.is_some() {
             close_tag(buf, "mstyle");
@@ -1532,7 +1628,7 @@ fn write_node_in(
     match node {
         MathNode::Number(s) => write_simple_element(w, "mn", s),
         MathNode::Identifier(s) => write_mi(w, s),
-        MathNode::Operator(attr) => write_named_operator(w, &attr.name, attr.limit_style, false),
+        MathNode::Operator(attr) => write_function(w, &attr.name, attr.limit_style),
         MathNode::Symbol(kind, s) => write_symbol_node(w, *kind, s),
         MathNode::Text(style, s) => write_text(w, *style, s),
         MathNode::Space(r) => write_mspace(w, *r, None),
@@ -1546,15 +1642,10 @@ fn write_node_in(
             height,
             lift,
         } => {
-            let mut elem = BytesStart::new("mspace");
-            let width_attr = format!("{}em", width.as_f64());
-            let height_attr = format!("{}em", (lift.as_f64() + height.as_f64()).max(0.0));
-            let depth_attr = format!("{}em", (-lift.as_f64()).max(0.0));
-            elem.push_attribute(("width", width_attr.as_str()));
-            elem.push_attribute(("height", height_attr.as_str()));
-            elem.push_attribute(("depth", depth_attr.as_str()));
-            w.write_event(Event::Empty(elem)).map_err(to_err)?;
-            Ok(())
+            let rule = rule_element(*width, *height, *lift);
+            // A raw copy: the attribute values hold numbers only.
+            w.write_event(Event::Text(BytesText::from_escaped(rule)))
+                .map_err(to_err)
         },
 
         MathNode::Row(children) => write_nodes(w, children, display_style, true),
@@ -1592,6 +1683,10 @@ fn write_node_in(
                     FencedItem::Element(node) => row_item(node),
                     FencedItem::Middle(_) => RowItem::Other,
                 };
+                let item_beside = |item: &FencedItem| match item {
+                    FencedItem::Element(node) => beside(node),
+                    FencedItem::Middle(_) => Beside::Other,
+                };
                 let emit = |w: &mut XmlWriter, item: &FencedItem, style| match item {
                     FencedItem::Element(MathNode::Symbol(SymbolKind::Fence, text))
                         if is_literal_fence_glyph(text) =>
@@ -1615,6 +1710,7 @@ fn write_node_in(
                     false,
                     &mut carried,
                     classify,
+                    item_beside,
                     emit,
                 )?;
                 if let Some(delim) = middle {
@@ -2041,12 +2137,23 @@ fn write_node_in(
         MathNode::AlignedCell { content, .. } | MathNode::SpannedCell { content, .. } => {
             write_node_in(w, content, single_argument, display_style)
         },
-        MathNode::Phantom(inner, _) => {
-            w.write_event(Event::Start(BytesStart::new("mphantom")))
+        MathNode::Phantom(inner, kind) => {
+            let (padding, hidden) = phantom_elements(*kind);
+            w.write_event(Event::Text(BytesText::from_escaped(padding)))
                 .map_err(to_err)?;
+            if hidden {
+                w.write_event(Event::Start(BytesStart::new("mphantom")))
+                    .map_err(to_err)?;
+            }
             write_node(w, inner, display_style)?;
-            w.write_event(Event::End(BytesEnd::new("mphantom")))
-                .map_err(to_err)?;
+            if hidden {
+                w.write_event(Event::End(BytesEnd::new("mphantom")))
+                    .map_err(to_err)?;
+            }
+            if !padding.is_empty() {
+                w.write_event(Event::End(BytesEnd::new("mpadded")))
+                    .map_err(to_err)?;
+            }
             Ok(())
         },
 
@@ -2132,6 +2239,18 @@ fn write_node_in(
             write_node_in(w, content, single_argument, display_style)
         },
 
+        MathNode::Styled(style, children)
+            if w.plain_font()
+                && matches!(&children[..], [MathNode::Identifier(s)] if is_upright_letter(*style, s)) =>
+        {
+            let [MathNode::Identifier(letter)] = &children[..] else {
+                return Ok(());
+            };
+            write_raw(w, UPRIGHT)?;
+            w.write_event(Event::Text(BytesText::new(letter)))
+                .map_err(to_err)?;
+            w.close("mi")
+        },
         MathNode::Styled(style, children) => {
             let variant = style_to_mathvariant(*style);
             let mut elem = BytesStart::new("mstyle");
@@ -2195,6 +2314,10 @@ fn write_node_in(
                 write_big_delim(w, class, delim)
             } else if let Some(class) = annotated_atom_class(*atom_type) {
                 write_atom_group(w, content, class, false, display_style)
+            } else if let MathNode::Operator(attr) = &**content
+                && is_bmod(*atom_type, &attr.name, attr.limit_style)
+            {
+                write_raw(w, BMOD)
             } else if let Some(kind) = atom_symbol_kind(*atom_type)
                 && let MathNode::Symbol(_, s) = content.as_ref()
                 && let Some(marker) = atom_marker(kind, s)
@@ -2235,6 +2358,58 @@ fn write_node_in(
 
 fn is_directional_bar(kind: SymbolKind, text: &str) -> bool {
     matches!(kind, SymbolKind::Open | SymbolKind::Close) && matches!(text, "|" | "‖")
+}
+
+/// The `<mpadded>` that zeroes the dimensions a phantom or smash does not
+/// have, as MathJax and KaTeX write them, and whether the content is hidden.
+fn phantom_elements(kind: PhantomKind) -> (&'static str, bool) {
+    match kind {
+        PhantomKind::Full => ("", true),
+        PhantomKind::Vertical => (r#"<mpadded width="0em">"#, true),
+        PhantomKind::Horizontal => (r#"<mpadded height="0em" depth="0em">"#, true),
+        PhantomKind::SmashBoth => (r#"<mpadded height="0em" depth="0em">"#, false),
+        PhantomKind::SmashTop => (r#"<mpadded height="0em">"#, false),
+        PhantomKind::SmashBottom => (r#"<mpadded depth="0em">"#, false),
+    }
+}
+
+/// A rule: an `<mspace>` filled with the text colour. One that does not touch
+/// the baseline is a rule on it, moved by `<mpadded>`.
+fn rule_element(width: Rational, height: Rational, lift: Rational) -> String {
+    let zero = Rational::zero();
+    let top = lift.plus(height).unwrap_or(height);
+    let depth = lift.negated().unwrap_or(zero);
+    let positive = |length: Rational| if length.num > 0 { length } else { zero };
+    let has_ink = width.num > 0 && height.num > 0;
+    let moved = has_ink && (lift.num > 0 || top.num < 0);
+    let mut out = String::new();
+    let mut attribute = |name: &str, length: Rational| {
+        out.push_str(name);
+        out.push_str("=\"");
+        length.write_scaled_decimal(&mut out, 1);
+        out.push_str("em\"");
+    };
+    let (above, below) = (positive(top), positive(depth));
+    if moved {
+        attribute("<mpadded height", above);
+        attribute(" depth", below);
+        attribute(" voffset", lift);
+        attribute("><mspace width", width);
+        attribute(" height", height);
+        attribute(" depth", zero);
+    } else {
+        attribute("<mspace width", width);
+        attribute(" height", above);
+        attribute(" depth", below);
+    }
+    if has_ink {
+        out.push_str(r#" mathbackground="currentcolor""#);
+    }
+    out.push_str("/>");
+    if moved {
+        out.push_str("</mpadded>");
+    }
+    out
 }
 
 /// The `data-mjx-texclass` a symbol's `<mo>` needs so the reader does not
@@ -2281,45 +2456,109 @@ fn write_symbol_node(w: &mut XmlWriter, kind: SymbolKind, text: &str) -> Result<
     write_symbol_marked(w, kind, text, symbol_marker(kind, text), false)
 }
 
+/// The attributes of a symbol's `<mo>`: where MathML's operator dictionary
+/// says otherwise than TeX.
+#[inline]
+fn symbol_attributes(
+    kind: SymbolKind,
+    text: &str,
+    marker: Option<&'static str>,
+    non_fence: bool,
+    mut attribute: impl FnMut(&'static str, &'static str),
+) {
+    let bar = matches!(text, "|" | "‖");
+    if non_fence || is_directional_bar(kind, text) {
+        attribute("fence", "false");
+    } else {
+        match kind {
+            SymbolKind::LargeOp if !is_large_operator(text) => attribute("largeop", "true"),
+            SymbolKind::Fence => attribute("fence", "true"),
+            SymbolKind::Ordinary if bar => attribute("fence", "false"),
+            _ => {},
+        }
+    }
+    if let Some(ch) = text.chars().next() {
+        let fixed = match kind {
+            SymbolKind::Relation | SymbolKind::BinaryOp => bar || is_stretchy_vertical_arrow(ch),
+            _ => is_stretchy_bracket(ch) || is_stretchy_vertical_arrow(ch),
+        };
+        if fixed && text.len() == ch.len_utf8() {
+            attribute("stretchy", "false");
+        }
+    }
+    match kind {
+        // A delimiter inside a fence is content, which says its side.
+        SymbolKind::Open if bar || non_fence => attribute("form", "prefix"),
+        SymbolKind::Close if bar || non_fence => attribute("form", "postfix"),
+        // Infix bars have space.
+        SymbolKind::Ordinary if bar => {
+            attribute("lspace", "0em");
+            attribute("rspace", "0em");
+        },
+        _ => {},
+    }
+    if let Some(marker) = marker {
+        attribute("data-mjx-texclass", marker);
+        if marker == "ORD" {
+            attribute("lspace", "0em");
+            attribute("rspace", "0em");
+        }
+    }
+    // MathML spaces a colon as punctuation.
+    match (kind, text) {
+        (SymbolKind::Relation, ":") => {
+            attribute("lspace", THICK_SPACE);
+            attribute("rspace", THICK_SPACE);
+        },
+        // amsmath's `\colon`: 2mu and 6mu.
+        (SymbolKind::Punctuation, ":") => {
+            attribute("lspace", "0.1111em");
+            attribute("rspace", "0.3333em");
+        },
+        _ => {},
+    }
+}
+
+/// An arrow that stretches over its base as an accent.
+fn is_stretchy_accent(text: &str) -> bool {
+    matches!(
+        text,
+        "←" | "→" | "↔" | "↦" | "⇐" | "⇒" | "⇔" | "⟵" | "⟶" | "⟸" | "⟹"
+    )
+}
+
+/// Whether the dictionary lists a glyph as a large operator.
+fn is_large_operator(text: &str) -> bool {
+    single_operator_char(text)
+        .is_some_and(|ch| crate::unicode::symbols::nary_op_to_latex(ch).is_some())
+}
+
+/// A bar written alone is an ordinary symbol in TeX, without sides.
+fn is_ordinary_bar(kind: SymbolKind, text: &str) -> bool {
+    kind == SymbolKind::Fence && matches!(text, "|" | "‖")
+}
+
+/// TeX's space around a relation, and its `\,`.
+const THICK_SPACE: &str = "0.2778em";
+const THIN_SPACE: &str = "0.1667em";
+
 fn write_symbol_marked(
     w: &mut XmlWriter,
     kind: SymbolKind,
     text: &str,
-    marker: Option<&str>,
+    marker: Option<&'static str>,
     non_fence: bool,
 ) -> Result<()> {
+    if !non_fence
+        && (kind == SymbolKind::Ordinary && marker.is_none() && is_identifier_symbol(text)
+            || is_ordinary_bar(kind, text))
+    {
+        return write_simple_element(w, "mi", text);
+    }
     let mut elem = BytesStart::new("mo");
-    let ordinary_literal_bar = kind == SymbolKind::Ordinary && matches!(text, "|" | "‖");
-    if non_fence || is_directional_bar(kind, text) {
-        elem.push_attribute(("fence", "false"));
-    } else {
-        match kind {
-            SymbolKind::LargeOp => elem.push_attribute(("largeop", "true")),
-            SymbolKind::Fence => elem.push_attribute(("fence", "true")),
-            _ => {},
-        }
-    }
-    if ordinary_literal_bar {
-        elem.push_attribute(("fence", "false"));
-        elem.push_attribute(("stretchy", "false"));
-    } else if let Some(ch) = text.chars().next() {
-        let form = symbol_kind_to_form(kind);
-        if let Some(entry) = lookup_operator_any(ch, form) {
-            if entry.stretchy {
-                elem.push_attribute(("stretchy", "true"));
-            }
-            if entry.form != OperatorForm::Infix {
-                elem.push_attribute(("form", crate::unicode::operators::form_str(entry.form)));
-            }
-        }
-    }
-    if let Some(marker) = marker {
-        elem.push_attribute(("data-mjx-texclass", marker));
-        if marker == "ORD" {
-            elem.push_attribute(("lspace", "0em"));
-            elem.push_attribute(("rspace", "0em"));
-        }
-    }
+    symbol_attributes(kind, text, marker, non_fence, |key, value| {
+        elem.push_attribute((key, value));
+    });
     w.write_event(Event::Start(elem)).map_err(to_err)?;
     w.write_event(Event::Text(BytesText::new(text)))
         .map_err(to_err)?;
@@ -2423,7 +2662,22 @@ fn identifier_variant(
     if s.len() > 1 && s.bytes().all(|b| b.is_ascii_alphabetic()) {
         return Some(style_to_mathvariant(around.unwrap_or(TextStyle::Normal)));
     }
-    (around == Some(TextStyle::Normal)).then_some("normal")
+    // MathML makes a lone Greek capital italic, TeX does not.
+    (around == Some(TextStyle::Normal) && is_lone_letter(s)
+        || around.is_none() && is_lone_greek_capital(s))
+    .then_some("normal")
+}
+
+/// Whether `<mi>` makes the text italic: one letter that has an italic.
+fn is_lone_letter(text: &str) -> bool {
+    let mut chars = text.chars();
+    chars.next().is_some_and(has_math_italic) && chars.next().is_none()
+}
+
+/// Whether `\mathrm` of one letter is an upright `<mi>`. A Greek capital is
+/// upright without.
+fn is_upright_letter(style: TextStyle, text: &str) -> bool {
+    style == TextStyle::Normal && is_lone_letter(text) && !is_lone_greek_capital(text)
 }
 
 fn write_mi(w: &mut XmlWriter, s: &str) -> Result<()> {
@@ -2744,17 +2998,336 @@ fn write_named_operator(
     scripted: bool,
 ) -> Result<()> {
     let mut token = BytesStart::new("mo");
-    if let Some(value) = named_movable_attr(limits) {
-        token.push_attribute(("movablelimits", value));
-    }
-    if needs_operator_marker(name, limits, scripted) {
-        token.push_attribute(("data-mathema-operator", "name"));
-    }
+    operator_attributes(name, limits, scripted, |key, value| {
+        token.push_attribute((key, value));
+    });
     w.write_event(Event::Start(token)).map_err(to_err)?;
     w.write_event(Event::Text(BytesText::new(name)))
         .map_err(to_err)?;
     w.write_event(Event::End(BytesEnd::new("mo")))
         .map_err(to_err)
+}
+
+/// The attributes of a function name's `<mo>`, which MathML's dictionary
+/// would space as a relation.
+fn operator_attributes(
+    name: &str,
+    limits: LimitStyle,
+    scripted: bool,
+    mut attribute: impl FnMut(&'static str, &'static str),
+) {
+    if let Some(value) = named_movable_attr(limits) {
+        attribute("movablelimits", value);
+    }
+    if needs_operator_marker(name, limits, scripted) {
+        attribute("data-mathema-operator", "name");
+    }
+    attribute("lspace", THIN_SPACE);
+    attribute("rspace", THIN_SPACE);
+}
+
+/// Whether a function is `<mi>name</mi>`, with U+2061 after it and its
+/// scripts, and reads back as it is. `<mi>` has no limits.
+fn is_identifier_function(name: &str, limits: LimitStyle, scripted: bool, plain: bool) -> bool {
+    let movable = crate::unicode::symbols::operator_has_limits(name);
+    let limits = match limits {
+        LimitStyle::SubSup => !movable,
+        LimitStyle::Default => movable && !scripted,
+        LimitStyle::AboveBelow => false,
+    };
+    let mut chars = name.chars();
+    let readable = match (chars.next(), chars.next()) {
+        (Some(first), None) => plain && has_math_italic(first) && !is_lone_greek_capital(name),
+        (Some(_), Some(_)) => name.trim() == name,
+        (None, _) => false,
+    };
+    limits && readable
+}
+
+const UPRIGHT: &str = r#"<mi mathvariant="normal">"#;
+
+/// The opening tag of a function's `<mi>`: one letter needs a variant to be
+/// upright, and a name that LaTeX has no command for is marked.
+fn function_tag(name: &str, plain: bool) -> &'static str {
+    if name.chars().nth(1).is_none() {
+        r#"<mi mathvariant="normal" data-mathema-operator="name">"#
+    } else if plain && crate::unicode::symbols::is_operator_command(name) {
+        "<mi>"
+    } else {
+        r#"<mi data-mathema-operator="name">"#
+    }
+}
+
+/// Write an unscripted function name.
+fn write_function(w: &mut XmlWriter, name: &str, limits: LimitStyle) -> Result<()> {
+    if !is_identifier_function(name, limits, false, w.plain_font()) {
+        return write_named_operator(w, name, limits, false);
+    }
+    w.function_at = w.written();
+    write_function_identifier(w, name)
+}
+
+fn write_function_identifier(w: &mut XmlWriter, name: &str) -> Result<()> {
+    write_raw(w, function_tag(name, w.plain_font()))?;
+    w.write_event(Event::Text(BytesText::new(name)))
+        .map_err(to_err)?;
+    w.close("mi")
+}
+
+/// Write text that is XML already.
+fn write_raw(w: &mut XmlWriter, xml: &str) -> Result<()> {
+    w.write_event(Event::Text(BytesText::from_escaped(xml)))
+        .map_err(to_err)
+}
+
+/// `\bmod`, as MathJax writes it.
+const BMOD: &str = r#"<mo lspace="0.2778em" rspace="0.2778em">mod</mo>"#;
+
+fn is_bmod(atom: MathAtomType, name: &str, limits: LimitStyle) -> bool {
+    atom == MathAtomType::Bin && name == "mod" && limits == LimitStyle::SubSup
+}
+
+/// What a node means to the space of a function beside it.
+#[derive(Clone, Copy, PartialEq)]
+enum Beside {
+    /// A space, which TeX looks through.
+    Space,
+    /// Written as `<mi>` and U+2061.
+    Function,
+    /// An operator whose body ends in one, or in an operand.
+    TailFunction,
+    TailOperand,
+    Operand,
+    Close,
+    Relation,
+    /// Spaced by its own element, or not at all.
+    Other,
+}
+
+fn beside_symbol(kind: SymbolKind) -> Beside {
+    match kind {
+        SymbolKind::Ordinary | SymbolKind::Alphabetic | SymbolKind::Fence => Beside::Operand,
+        SymbolKind::Close => Beside::Close,
+        SymbolKind::Relation => Beside::Relation,
+        _ => Beside::Other,
+    }
+}
+
+fn beside_atom(atom: MathAtomType, symbol: bool) -> Beside {
+    match atom {
+        MathAtomType::Rel if symbol => Beside::Relation,
+        MathAtomType::Ord | MathAtomType::Inner => Beside::Operand,
+        MathAtomType::Close => Beside::Close,
+        _ => Beside::Other,
+    }
+}
+
+/// A base with scripts, whose own element the scripts are around.
+fn beside_scripted(base: Beside) -> Beside {
+    match base {
+        Beside::Function | Beside::Relation => Beside::Other,
+        // Scripts make an atom of a space.
+        Beside::Space => Beside::Operand,
+        // Written as a row.
+        Beside::TailFunction | Beside::TailOperand => Beside::Operand,
+        base => base,
+    }
+}
+
+/// An operator with this body, which is its end.
+fn beside_body(body: Beside) -> Beside {
+    match body {
+        Beside::Function | Beside::TailFunction => Beside::TailFunction,
+        Beside::Operand | Beside::Close | Beside::TailOperand => Beside::TailOperand,
+        _ => Beside::Other,
+    }
+}
+
+fn beside_operator(name: &str, limits: LimitStyle, scripted: bool) -> Beside {
+    if is_identifier_function(name, limits, scripted, true) {
+        Beside::Function
+    } else {
+        Beside::Other
+    }
+}
+
+fn beside(node: &MathNode) -> Beside {
+    match node {
+        MathNode::Operator(attr) => beside_operator(&attr.name, attr.limit_style, false),
+        MathNode::Subscript { base, .. }
+        | MathNode::Superscript { base, .. }
+        | MathNode::SubSup { base, .. } => match &**base {
+            MathNode::Operator(attr) => beside_operator(&attr.name, attr.limit_style, true),
+            base => match beside(base) {
+                Beside::Function => Beside::Function,
+                base => beside_scripted(base),
+            },
+        },
+        MathNode::Overscript { base, .. }
+        | MathNode::Underscript { base, .. }
+        | MathNode::UnderOver { base, .. }
+        | MathNode::PreScripts { base, .. } => beside_scripted(beside(base)),
+        MathNode::Symbol(_, text) if text == "\u{2061}" => Beside::Space,
+        MathNode::Symbol(kind, _) => beside_symbol(*kind),
+        MathNode::MathAtom { atom_type, content } => match &**content {
+            MathNode::Space(_) | MathNode::ExplicitSpace { .. } => Beside::Space,
+            // Written as an empty row, which reads back as nothing.
+            content if is_blank(content) => Beside::Other,
+            content => beside_atom(*atom_type, matches!(content, MathNode::Symbol(..))),
+        },
+        // A size ends no list, and U+2061 has no width.
+        MathNode::Space(_) | MathNode::ExplicitSpace { .. } | MathNode::SizeSwitch(_) => {
+            Beside::Space
+        },
+        MathNode::Nary { body, .. } => beside_body(beside(body)),
+        MathNode::StructuredOperator { .. } | MathNode::StyleSwitch(_) | MathNode::LineBreak => {
+            Beside::Other
+        },
+        MathNode::Row(_) if is_blank(node) => Beside::Other,
+        _ => Beside::Operand,
+    }
+}
+
+/// Compact counterpart of [`beside`].
+fn beside_fast(arena: &AstArena, id: NodeId) -> Beside {
+    match *arena.node(id) {
+        CompactNode::Operator { name, limits } => {
+            beside_operator(arena.str_val(name), limits, false)
+        },
+        CompactNode::Subscript { base, .. }
+        | CompactNode::Superscript { base, .. }
+        | CompactNode::SubSup { base, .. } => match *arena.node(base) {
+            CompactNode::Operator { name, limits } => {
+                beside_operator(arena.str_val(name), limits, true)
+            },
+            _ => match beside_fast(arena, base) {
+                Beside::Function => Beside::Function,
+                base => beside_scripted(base),
+            },
+        },
+        CompactNode::Overscript { base, .. }
+        | CompactNode::Underscript { base, .. }
+        | CompactNode::UnderOver { base, .. }
+        | CompactNode::PreScripts { base, .. } => beside_scripted(beside_fast(arena, base)),
+        CompactNode::Symbol(_, sid) if arena.str_val(sid) == "\u{2061}" => Beside::Space,
+        CompactNode::Symbol(kind, _) => beside_symbol(kind),
+        CompactNode::MathAtom { atom_type, content } => match arena.node(content) {
+            CompactNode::Space(_) => Beside::Space,
+            _ if is_blank_fast(arena, content) => Beside::Other,
+            content => beside_atom(atom_type, matches!(content, CompactNode::Symbol(..))),
+        },
+        CompactNode::Space(_) | CompactNode::SizeScale(_) => Beside::Space,
+        CompactNode::Nary { body, .. } if body.is_some() => beside_body(beside_fast(arena, body)),
+        CompactNode::Nary { .. } => Beside::Other,
+        CompactNode::StructuredOperator { .. }
+        | CompactNode::StyleSwitch(_)
+        | CompactNode::Newline => Beside::Other,
+        CompactNode::Row(_) if is_blank_fast(arena, id) => Beside::Other,
+        _ => Beside::Operand,
+    }
+}
+
+/// Whether [`space_function`] may space the node at `index`: most nodes are no
+/// function, and most relations have none beside them.
+#[inline]
+fn is_spaced_by_neighbors(arena: &AstArena, row: &[NodeId], index: usize) -> bool {
+    let scripted = |id: NodeId| {
+        matches!(
+            arena.node(id),
+            CompactNode::Operator { .. }
+                | CompactNode::Subscript { .. }
+                | CompactNode::Superscript { .. }
+                | CompactNode::SubSup { .. }
+        )
+    };
+    let relation = |id: &NodeId| {
+        matches!(
+            arena.node(*id),
+            CompactNode::Symbol(SymbolKind::Relation, _)
+                | CompactNode::MathAtom { .. }
+                | CompactNode::Space(_)
+                | CompactNode::SizeScale(_)
+        )
+    };
+    match *arena.node(row[index]) {
+        CompactNode::Operator { .. } | CompactNode::Nary { .. } => true,
+        CompactNode::Subscript { base, .. }
+        | CompactNode::Superscript { base, .. }
+        | CompactNode::SubSup { base, .. } => scripted(base),
+        CompactNode::Symbol(SymbolKind::Relation, _) | CompactNode::MathAtom { .. } => {
+            row.get(index + 1).is_some_and(relation) || index > 0 && relation(&row[index - 1])
+        },
+        _ => false,
+    }
+}
+
+/// Whether a node is a row of nothing.
+fn is_blank(node: &MathNode) -> bool {
+    matches!(node, MathNode::Row(children) if children.iter().all(is_blank))
+}
+
+fn is_blank_fast(arena: &AstArena, id: NodeId) -> bool {
+    match *arena.node(id) {
+        CompactNode::Row(span) => arena
+            .children(span)
+            .iter()
+            .all(|&child| is_blank_fast(arena, child)),
+        _ => false,
+    }
+}
+
+/// What is beside a node, looking through the first few spaces.
+fn nearest<'a, T: 'a>(
+    nodes: impl Iterator<Item = &'a T>,
+    beside: impl Fn(&T) -> Beside,
+) -> Option<Beside> {
+    nodes
+        .take(8)
+        .map(beside)
+        .find(|&other| other != Beside::Space)
+}
+
+/// Give the function at `index` of a row, written from byte `at`, TeX's thin
+/// space beside operands: margins, as `<mi>` has no space attributes. Between
+/// two relations (`:=`) there is no space.
+#[inline]
+fn space_function<T, W>(
+    w: &mut MathOutput<W>,
+    at: usize,
+    row: &[T],
+    index: usize,
+    beside: impl Fn(&T) -> Beside,
+) -> Result<()>
+where
+    MathOutput<W>: RowOutput,
+{
+    let this = beside(&row[index]);
+    match this {
+        Beside::Function | Beside::TailFunction => {},
+        Beside::Relation => {
+            let follows = nearest(row[..index].iter().rev(), &beside) == Some(Beside::Relation);
+            if follows {
+                w.remove_space(at, "lspace")?;
+            // One space of each operator stays, or the reader takes it for
+            // an ordinary symbol.
+            } else if nearest(row[index + 1..].iter(), &beside) == Some(Beside::Relation) {
+                w.remove_space(at, "rspace")?;
+            }
+            return Ok(());
+        },
+        _ => return Ok(()),
+    }
+    let next = nearest(row[index + 1..].iter(), &beside);
+    let after = matches!(next, Some(Beside::Operand | Beside::Function));
+    if this == Beside::TailFunction {
+        return w.space_around(w.function_at(), false, after);
+    }
+    let before = nearest(row[..index].iter().rev(), &beside);
+    let before = matches!(
+        before,
+        Some(Beside::Operand | Beside::Close | Beside::TailOperand)
+    );
+    w.space_around(at, before, after)
 }
 
 fn single_operator_char(text: &str) -> Option<char> {
@@ -2931,7 +3504,7 @@ fn write_bare_node_fast(
         CompactNode::Number(sid) => simple_element(buf, "mn", arena.str_val(sid)),
         CompactNode::Identifier(sid) => write_mi_fast(buf, arena.str_val(sid)),
         CompactNode::Operator { name, limits } => {
-            write_named_operator_fast(buf, arena.str_val(name), limits, false)
+            write_function_fast(buf, arena.str_val(name), limits)
         },
         CompactNode::Symbol(kind, sid) => {
             let s = arena.str_val(sid);
@@ -3373,10 +3946,19 @@ fn write_bare_node_fast(
             }
         },
 
-        CompactNode::Phantom(inner, _) => {
-            buf.push_str("<mphantom>");
+        CompactNode::Phantom(inner, kind) => {
+            let (padding, hidden) = phantom_elements(kind);
+            buf.push_str(padding);
+            if hidden {
+                buf.push_str("<mphantom>");
+            }
             write_node_fast(buf, arena, inner, display_style);
-            buf.push_str("</mphantom>");
+            if hidden {
+                buf.push_str("</mphantom>");
+            }
+            if !padding.is_empty() {
+                close_tag(buf, "mpadded");
+            }
         },
 
         CompactNode::Boxed {
@@ -3448,6 +4030,16 @@ fn write_bare_node_fast(
         },
 
         CompactNode::Styled(style, span) => {
+            if buf.plain_font()
+                && let &[only] = arena.children(span)
+                && let CompactNode::Identifier(sid) = *arena.node(only)
+                && is_upright_letter(style, arena.str_val(sid))
+                && arena.attrs(only).is_none()
+            {
+                buf.push_str(UPRIGHT);
+                xml_escape_into(buf, arena.str_val(sid));
+                return close_tag(buf, "mi");
+            }
             let variant = style_to_mathvariant(style);
             buf.push_str("<mstyle mathvariant=\"");
             buf.push_str(variant);
@@ -3482,18 +4074,7 @@ fn write_bare_node_fast(
             width,
             height,
             lift,
-        } => {
-            use std::fmt::Write as _;
-            buf.push_str("<mspace");
-            let _ = write!(buf, " width=\"{}em\"", width.as_f64());
-            let _ = write!(
-                buf,
-                " height=\"{}em\"",
-                (lift.as_f64() + height.as_f64()).max(0.0)
-            );
-            let _ = write!(buf, " depth=\"{}em\"", (-lift.as_f64()).max(0.0));
-            buf.push_str("/>");
-        },
+        } => buf.push_str(&rule_element(width, height, lift)),
         CompactNode::StyleSwitch(_) | CompactNode::SizeScale(_) => {
             if !buf.has_sizes && matches!(*arena.node(id), CompactNode::SizeScale(_)) {
                 buf.missed_size = true;
@@ -3523,6 +4104,10 @@ fn write_bare_node_fast(
                 write_big_delim_fast(buf, class, delim);
             } else if let Some(class) = annotated_atom_class(atom_type) {
                 write_atom_group_fast(buf, arena, content, class, false, display_style);
+            } else if let CompactNode::Operator { name, limits } = *arena.node(content)
+                && is_bmod(atom_type, arena.str_val(name), limits)
+            {
+                buf.push_str(BMOD);
             } else if let Some(kind) = atom_symbol_kind(atom_type)
                 && let CompactNode::Symbol(_, sid) = *arena.node(content)
                 && let Some(marker) = atom_marker(kind, arena.str_val(sid))
@@ -3914,6 +4499,15 @@ fn write_scripts(
     let Some(tag) = script_tag(place.stacked, lower.is_some(), upper.is_some()) else {
         return write_argument(w, base, display);
     };
+    let function = match base {
+        MathNode::Operator(attr) if place.base_movable.is_none() => Some(&*attr.name)
+            .filter(|name| is_identifier_function(name, attr.limit_style, true, w.plain_font())),
+        _ => None,
+    };
+    let start = w.written();
+    if function.is_some() {
+        w.function_at = start;
+    }
     let mut elem = BytesStart::new(tag);
     if under_over == Some(false) && accent_value == "true" && tag != "munderover" {
         if let Some(name) =
@@ -3937,19 +4531,35 @@ fn write_scripts(
     w.write_event(Event::Start(elem)).map_err(to_err)?;
     if let Some(movable) = place.base_movable {
         write_limit_base(w, base, movable, display)?;
+    } else if let Some(name) = function {
+        write_function_identifier(w, name)?;
     } else if let MathNode::Operator(attr) = base {
         write_named_operator(w, &attr.name, attr.limit_style, true)?;
     } else {
         write_argument(w, base, display)?;
     }
-    if let Some(sub) = lower {
-        write_argument(w, sub, display.sub())?;
-    }
-    if let Some(sup) = upper {
-        write_argument(w, sup, display.sup())?;
+    let stretches = place.stacked && accent_value == "true";
+    for (script, style) in [(lower, display.sub()), (upper, display.sup())] {
+        match script {
+            Some(node @ MathNode::Symbol(_, text))
+                if stretches && is_stretchy_accent(text) && is_mathml_accent_glyph(node) =>
+            {
+                write_raw(w, r#"<mo stretchy="true">"#)?;
+                w.write_event(Event::Text(BytesText::new(text)))
+                    .map_err(to_err)?;
+                w.close("mo")?;
+            },
+            Some(script) => write_argument(w, script, style)?,
+            None => {},
+        }
     }
     w.write_event(Event::End(BytesEnd::new(tag)))
-        .map_err(to_err)
+        .map_err(to_err)?;
+    // Not a function in its scripts.
+    if function.is_some() {
+        w.function_at = start;
+    }
+    Ok(())
 }
 
 fn write_scripts_fast(
@@ -3982,6 +4592,17 @@ fn write_scripts_fast(
     let Some(tag) = script_tag(place.stacked, lower.is_some(), upper.is_some()) else {
         return write_argument_fast(buf, arena, base, display);
     };
+    let function = match *arena.node(base) {
+        CompactNode::Operator { name, limits } if place.base_movable.is_none() => {
+            let name = arena.str_val(name);
+            is_identifier_function(name, limits, true, buf.plain_font()).then_some(name)
+        },
+        _ => None,
+    };
+    let start = buf.len();
+    if function.is_some() {
+        buf.function_at = start;
+    }
     buf.push('<');
     buf.push_str(tag);
     if under_over == Some(false) && accent_value == "true" && tag != "munderover" {
@@ -4009,6 +4630,10 @@ fn write_scripts_fast(
     buf.push('>');
     if let Some(movable) = place.base_movable {
         write_limit_base_fast(buf, arena, base, movable, display);
+    } else if let Some(name) = function {
+        write_sized(buf, arena, base, display, |buf| {
+            write_function_name(buf, name)
+        });
     } else if let CompactNode::Operator { name, limits } = *arena.node(base) {
         write_sized(buf, arena, base, display, |buf| {
             write_named_operator_fast(buf, arena.str_val(name), limits, true);
@@ -4016,13 +4641,31 @@ fn write_scripts_fast(
     } else {
         write_argument_fast(buf, arena, base, display);
     }
-    if lower.is_some() {
-        write_argument_fast(buf, arena, lower, display.sub());
-    }
-    if upper.is_some() {
-        write_argument_fast(buf, arena, upper, display.sup());
+    let stretches = place.stacked && accent_value == "true";
+    for (script, style) in [(lower, display.sub()), (upper, display.sup())] {
+        if !script.is_some() {
+            continue;
+        }
+        match *arena.node(script) {
+            CompactNode::Symbol(_, sid)
+                if stretches
+                    && is_stretchy_accent(arena.str_val(sid))
+                    && is_mathml_accent_glyph_fast(arena, script) =>
+            {
+                write_sized(buf, arena, script, style, |buf| {
+                    buf.push_str(r#"<mo stretchy="true">"#);
+                    xml_escape_into(buf, arena.str_val(sid));
+                    close_tag(buf, "mo");
+                });
+            },
+            _ => write_argument_fast(buf, arena, script, style),
+        }
     }
     close_tag(buf, tag);
+    // Not a function in its scripts.
+    if function.is_some() {
+        buf.function_at = start;
+    }
 }
 
 /// Select the MathML script element and whether its limits move to the side
@@ -4064,6 +4707,16 @@ fn is_empty_compact_node(arena: &AstArena, id: NodeId) -> bool {
 
 #[inline]
 fn write_mi_fast(buf: &mut XmlBuffer, s: &str) {
+    // A plain variable.
+    if let [byte] = s.as_bytes()
+        && byte.is_ascii_alphabetic()
+        && buf.plain_font()
+    {
+        buf.push_str("<mi>");
+        buf.push(char::from(*byte));
+        buf.push_str("</mi>");
+        return;
+    }
     if let Some(variant) = identifier_variant(s, buf.operator_font, buf.letter_style) {
         buf.push_str(r#"<mi mathvariant=""#);
         buf.push_str(variant);
@@ -4216,17 +4869,32 @@ fn write_structured_operator_group_fast(
 
 fn write_named_operator_fast(buf: &mut XmlBuffer, name: &str, limits: LimitStyle, scripted: bool) {
     buf.push_str("<mo");
-    if let Some(value) = named_movable_attr(limits) {
-        buf.push_str(" movablelimits=\"");
+    operator_attributes(name, limits, scripted, |key, value| {
+        buf.push(' ');
+        buf.push_str(key);
+        buf.push_str("=\"");
         buf.push_str(value);
         buf.push('"');
-    }
-    if needs_operator_marker(name, limits, scripted) {
-        buf.push_str(r#" data-mathema-operator="name""#);
-    }
+    });
     buf.push('>');
     xml_escape_into(buf, name);
     close_tag(buf, "mo");
+}
+
+/// Write an unscripted function name.
+fn write_function_fast(buf: &mut XmlBuffer, name: &str, limits: LimitStyle) {
+    if !is_identifier_function(name, limits, false, buf.plain_font()) {
+        return write_named_operator_fast(buf, name, limits, false);
+    }
+    buf.function_at = buf.len();
+    write_function_name(buf, name);
+}
+
+fn write_function_name(buf: &mut XmlBuffer, name: &str) {
+    let tag = function_tag(name, buf.plain_font());
+    buf.push_str(tag);
+    xml_escape_into(buf, name);
+    close_tag(buf, "mi");
 }
 
 #[inline]
@@ -4301,8 +4969,9 @@ fn write_literal_delimiter_fast(
     }
 }
 
+/// A fence glyph that a fence would take for its own.
 fn is_literal_fence_glyph(text: &str) -> bool {
-    matches!(text, "|" | "‖" | "∣" | "∥")
+    matches!(text, "∣" | "∥")
 }
 
 fn write_nodes_fenced_fast(
@@ -4375,43 +5044,38 @@ fn write_mo_symbol_marked_fast(
     buf: &mut XmlBuffer,
     kind: SymbolKind,
     s: &str,
-    marker: Option<&str>,
+    marker: Option<&'static str>,
     non_fence: bool,
 ) {
+    if !non_fence
+        && (kind == SymbolKind::Ordinary && marker.is_none() && is_identifier_symbol(s)
+            || is_ordinary_bar(kind, s))
+    {
+        return simple_element(buf, "mi", s);
+    }
+    // The bulk of the operators.
+    if marker.is_none()
+        && !non_fence
+        && matches!(
+            (kind, s),
+            (SymbolKind::BinaryOp, "+" | "−")
+                | (SymbolKind::Relation, "=")
+                | (SymbolKind::Punctuation, ",")
+        )
+    {
+        buf.push_str("<mo>");
+        buf.push_str(s);
+        buf.push_str("</mo>");
+        return;
+    }
     buf.push_str("<mo");
-    let ordinary_literal_bar = kind == SymbolKind::Ordinary && matches!(s, "|" | "‖");
-    if non_fence || is_directional_bar(kind, s) {
-        buf.push_str(" fence=\"false\"");
-    } else {
-        match kind {
-            SymbolKind::LargeOp => buf.push_str(" largeop=\"true\""),
-            SymbolKind::Fence => buf.push_str(" fence=\"true\""),
-            _ => {},
-        }
-    }
-    if ordinary_literal_bar {
-        buf.push_str(" fence=\"false\" stretchy=\"false\"");
-    } else if let Some(ch) = s.chars().next() {
-        let form = symbol_kind_to_form(kind);
-        if let Some(entry) = lookup_operator_any(ch, form) {
-            if entry.stretchy {
-                buf.push_str(" stretchy=\"true\"");
-            }
-            if entry.form != OperatorForm::Infix {
-                buf.push_str(" form=\"");
-                buf.push_str(crate::unicode::operators::form_str(entry.form));
-                buf.push('"');
-            }
-        }
-    }
-    if let Some(marker) = marker {
-        buf.push_str(r#" data-mjx-texclass=""#);
-        buf.push_str(marker);
+    symbol_attributes(kind, s, marker, non_fence, |key, value| {
+        buf.push(' ');
+        buf.push_str(key);
+        buf.push_str("=\"");
+        buf.push_str(value);
         buf.push('"');
-        if marker == "ORD" {
-            buf.push_str(r#" lspace="0em" rspace="0em""#);
-        }
-    }
+    });
     buf.push('>');
     xml_escape_into(buf, s);
     buf.push_str("</mo>");
@@ -4835,10 +5499,10 @@ mod tests {
         let authored = r#"<math><mover accent="true"><mo>lim</mo><mo>¯</mo></mover></math>"#;
         let output =
             crate::convert(authored, crate::Format::MathML, crate::Format::MathML).unwrap();
-        assert!(output.contains(r#"<mover accent="true"><mo movablelimits="false">lim</mo>"#));
+        assert!(output.contains(r#"<mover accent="true"><mo movablelimits="false" lspace="0.1667em" rspace="0.1667em">lim</mo>"#));
         let movable = authored.replace("<mo>lim", r#"<mo movablelimits="true">lim"#);
         let output = crate::from_mathml(&movable).unwrap().to_mathml().unwrap();
-        assert!(output.contains(r#"<mover accent="true"><mo movablelimits="true">lim</mo>"#));
+        assert!(output.contains("<mover accent=\"true\"><mi>lim</mi>"));
         for source in [r"\lim\limits^¯", r"\mathop{x}\limits_¯"] {
             let xml = crate::from_latex(source).unwrap().to_mathml().unwrap();
             assert!(
@@ -5082,7 +5746,7 @@ mod tests {
             Rational::new(2, 1),
             Rational::new(3, 1),
             Rational::new(1, 1),
-            "<mspace width=\"2em\" height=\"4em\" depth=\"0em\"/>",
+            r#"<mpadded height="4em" depth="0em" voffset="1em"><mspace width="2em" height="3em" depth="0em" mathbackground="currentcolor"/></mpadded>"#,
         );
     }
 
@@ -5092,7 +5756,7 @@ mod tests {
             Rational::new(2, 1),
             Rational::new(3, 1),
             Rational::new(-1, 1),
-            "<mspace width=\"2em\" height=\"2em\" depth=\"1em\"/>",
+            r#"<mspace width="2em" height="2em" depth="1em" mathbackground="currentcolor"/>"#,
         );
     }
 
@@ -5379,13 +6043,16 @@ mod tests {
         for (style, start) in [
             (
                 LimitStyle::Default,
-                r#"<munder><mo movablelimits="true">lim</mo>"#,
+                r#"<munder><mo movablelimits="true" lspace="0.1667em" rspace="0.1667em">lim</mo>"#,
             ),
             (
                 LimitStyle::AboveBelow,
-                r#"<munder><mo movablelimits="false">lim</mo>"#,
+                r#"<munder><mo movablelimits="false" lspace="0.1667em" rspace="0.1667em">lim</mo>"#,
             ),
-            (LimitStyle::SubSup, "<msub><mo>lim</mo>"),
+            (
+                LimitStyle::SubSup,
+                r#"<msub><mo lspace="0.1667em" rspace="0.1667em">lim</mo>"#,
+            ),
         ] {
             let expr = MathExpr::block(vec![MathNode::Subscript {
                 base: Box::new(MathNode::Operator(OperatorAttr {

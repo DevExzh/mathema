@@ -151,6 +151,38 @@ pub fn unstyled_char(ch: char) -> Option<(char, TextStyle)> {
     None
 }
 
+/// A Greek capital, which TeX sets upright where MathML and OMML make a lone
+/// letter italic. The AST holds an upright one as itself and an italic one as
+/// its mathematical alphanumeric symbol.
+pub(crate) fn is_greek_capital(ch: char) -> bool {
+    matches!(ch, '\u{0391}'..='\u{03A1}' | '\u{03A3}'..='\u{03A9}')
+}
+
+/// [`is_greek_capital`] of a lone letter.
+pub(crate) fn is_lone_greek_capital(text: &str) -> bool {
+    matches!(text.as_bytes(), [0xCE, _]) && text.chars().all(is_greek_capital)
+}
+
+/// `text` with its Greek capitals in math italic.
+pub(crate) fn italic_greek_capitals(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains(is_greek_capital) {
+        return text.into();
+    }
+    text.chars()
+        .map(|ch| match ch {
+            ch if is_greek_capital(ch) => styled_char(ch, TextStyle::Italic).unwrap_or(ch),
+            ch => ch,
+        })
+        .collect::<String>()
+        .into()
+}
+
+/// The Greek capital whose math italic `ch` is.
+pub(crate) fn upright_greek_capital(ch: char) -> Option<char> {
+    let offset = u32::from(ch).checked_sub(0x1D6E2)?;
+    char::from_u32(0x0391 + offset).filter(|&capital| offset < 25 && is_greek_capital(capital))
+}
+
 // --- Offset helpers ---
 // Each returns a u32 codepoint for the styled character, or None if not mappable.
 
@@ -190,6 +222,9 @@ fn italic_offset(ch: char) -> Option<u32> {
         'A'..='Z' => Some(0x1D434 + (ch as u32 - b'A' as u32)),
         'h' => Some(0x210E),
         'a'..='z' => Some(0x1D44E + (ch as u32 - b'a' as u32)),
+        // Greek uppercase Α-Ρ → U+1D6E2-U+1D6F2, Σ-Ω → U+1D6F4-U+1D6FA
+        '\u{0391}'..='\u{03A1}' => Some(0x1D6E2 + (ch as u32 - 0x0391)),
+        '\u{03A3}'..='\u{03A9}' => Some(0x1D6F4 + (ch as u32 - 0x03A3)),
         // Greek lowercase α-ρ → U+1D6FC-U+1D70C
         '\u{03B1}'..='\u{03C1}' => Some(0x1D6FC + (ch as u32 - 0x03B1)),
         // Greek ς (final sigma) → U+1D70D
@@ -392,6 +427,51 @@ pub fn style_to_latex_font(style: TextStyle) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Unicode's Greek capitals and their math italics, from the names in
+    /// UnicodeData.txt (`MATHEMATICAL ITALIC CAPITAL ALPHA`, …).
+    const GREEK_CAPITALS: &str = "Α𝛢 Β𝛣 Γ𝛤 Δ𝛥 Ε𝛦 Ζ𝛧 Η𝛨 Θ𝛩 Ι𝛪 Κ𝛫 Λ𝛬 Μ𝛭 Ν𝛮 Ξ𝛯 Ο𝛰 Π𝛱 Ρ𝛲 \
+                                  Σ𝛴 Τ𝛵 Υ𝛶 Φ𝛷 Χ𝛸 Ψ𝛹 Ω𝛺";
+
+    #[test]
+    fn greek_capitals_map_to_their_italics_and_back() {
+        let pairs: Vec<(char, char)> = GREEK_CAPITALS
+            .split_whitespace()
+            .map(|pair| {
+                let mut chars = pair.chars();
+                (chars.next().unwrap(), chars.next().unwrap())
+            })
+            .collect();
+        assert_eq!(pairs.len(), 24);
+        let mut all = String::new();
+        let mut italics = String::new();
+        for &(capital, italic) in &pairs {
+            assert!(is_greek_capital(capital), "{capital}");
+            assert!(is_lone_greek_capital(capital.encode_utf8(&mut [0; 4])));
+            assert_eq!(
+                styled_char(capital, TextStyle::Italic),
+                Some(italic),
+                "{capital}"
+            );
+            assert_eq!(upright_greek_capital(italic), Some(capital), "{italic}");
+            assert!(!is_greek_capital(italic));
+            all.push(capital);
+            italics.push(italic);
+        }
+        assert_eq!(italic_greek_capitals(&all), italics);
+        assert_eq!(italic_greek_capitals("xΔy"), "x𝛥y");
+        assert!(!is_lone_greek_capital(&all));
+        // The gap at U+03A2, capital theta symbol U+03F4, a lowercase letter,
+        // and around the italics: U+1D6F3 is the italic of U+03F4, U+1D6FB the
+        // italic nabla, U+1D6E1 a bold symbol.
+        for other in ['\u{03A2}', '\u{03F4}', '\u{0390}', '\u{03AA}', 'α', 'A'] {
+            assert!(!is_greek_capital(other), "{other:?}");
+        }
+        for other in ['\u{1D6F3}', '\u{1D6FB}', '\u{1D6E1}', '\u{1D6FC}'] {
+            assert_eq!(upright_greek_capital(other), None, "{other:?}");
+        }
+        assert_eq!(italic_greek_capitals("ϴα"), "ϴα");
+    }
 
     #[test]
     fn bold_mapping() {

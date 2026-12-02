@@ -101,6 +101,15 @@ pub(super) fn width(input: &str) -> IResult<&str, Rational> {
     parse(input).map(|(rest, dim)| (rest, dim.width))
 }
 
+/// Whether `input` is a length with a unit, with any stretch after it.
+pub(super) fn is_length(input: &str) -> bool {
+    parse(input).is_ok_and(|(rest, dimension)| {
+        let rest = trim_space(rest);
+        dimension.unit.is_some()
+            && (rest.is_empty() || rest.starts_with("plus") || rest.starts_with("minus"))
+    })
+}
+
 /// Stretch/shrink is discarded only after a complete, explicitly unit-bearing
 /// coefficient. A trailing identifier still belongs to the enclosing formula.
 pub(super) fn glue_component(input: &str) -> Option<(&str, &'static str)> {

@@ -581,12 +581,7 @@ fn write_sequence(
             // (a minus read back as a binary operator gets one anyway).
             let space = needs_space(arena, prev, id)
                 || prev.is_some_and(|prev| adjacent_number_nodes_need_separator(arena, prev, id))
-                // A prescript whose base is an authored nonzero space writes
-                // that space after its script markers. The leading `{}` is
-                // already a complete atom, so an extra ASCII separator here
-                // disappears when the output is parsed back as an empty-base
-                // script followed by a space.
-                || (has_visible_prescripts(arena, id)
+                || (is_leading_script_group(arena, prev, id)
                     && !buf.ends_with(' ')
                     && !prescript_has_non_attachable_base(arena, id))
                 || (ends_with_command && node_starts_with_ascii_letter(arena, id));
@@ -594,6 +589,7 @@ fn write_sequence(
                 buf.push(' ');
             }
         }
+        let written = buf.len();
 
         // A bare large operator (from a single-token argument such as
         // `\braket\int`, or MathML `<mo>∫</mo>`) is read back as an n-ary
@@ -619,7 +615,15 @@ fn write_sequence(
                 buf.push_str("{}");
             }
         }
-        ends_with_command = appended_ends_with_letter_command(buf, output_start, ends_with_command);
+        if buf.len() == written {
+            // Nothing was written (a space of no width): what follows is
+            // beside the node before.
+            buf.truncate_text(output_start);
+            spacing_prev = prev;
+        } else {
+            ends_with_command =
+                appended_ends_with_letter_command(buf, output_start, ends_with_command);
+        }
         i += 1;
     }
     // Insert from the back so earlier offsets stay valid.
@@ -1364,6 +1368,22 @@ fn write_empty_base_script_markers(buf: &mut LatexBuffer, arena: &AstArena, scri
     }
 }
 
+/// Leading scripts, or the group they are read back as where their base can
+/// take none (`{{}_{s}/}`).
+fn is_leading_script_group(arena: &AstArena, prev: Option<NodeId>, id: NodeId) -> bool {
+    match *arena.node(id) {
+        CompactNode::Row(span) => {
+            let scripts = |id| is_script_with_empty_base(arena, id);
+            arena
+                .children(span)
+                .first()
+                .is_some_and(|&first| scripts(first) && script_has_any_arg(arena, first))
+                && !prev.is_some_and(scripts)
+        },
+        _ => has_visible_prescripts(arena, id),
+    }
+}
+
 fn needs_space(arena: &AstArena, prev: Option<NodeId>, curr: NodeId) -> bool {
     let Some(prev_id) = prev else { return false };
     // A spacing or newline node already provides/demands separation; adding an
@@ -1677,7 +1697,13 @@ fn write_math_leaf_segment(buf: &mut LatexBuffer, s: &str, kind: MathLeafKind) {
 /// characters that are not themselves in a math list.
 fn write_number_chars(buf: &mut LatexBuffer, s: &str) {
     for ch in s.chars() {
-        write_char(buf, ch, Place::Number);
+        match ch {
+            // A colon of its own is a relation.
+            ':' => buf.push_str("{:}"),
+            _ => {
+                write_char(buf, ch, Place::Number);
+            },
+        }
     }
 }
 
@@ -2844,6 +2870,16 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
             }
             if atom_type == MathAtomType::Op {
                 write_math_atom_op(buf, arena, content);
+                return;
+            }
+            if atom_type == MathAtomType::Bin
+                && let CompactNode::Operator {
+                    name,
+                    limits: LimitStyle::SubSup,
+                } = *arena.node(content)
+                && arena.str_val(name) == "mod"
+            {
+                buf.push_str("\\bmod");
                 return;
             }
             // `\bigl`, `\bigr` and `\bigm` are TeX's `\mathopen`, `\mathclose`
@@ -6684,7 +6720,7 @@ mod tests {
         // Each `<mo>` used to be spelled from its first character alone, so
         // `:=` became `:` and `≈:` became `\approx`.
         for (mo, glyphs, expected) in [
-            (":=", ":=", r"a\mathord{:=}b"),
+            (":=", ":=", r"a\mathrel{:=} b"),
             ("=:", "=:", r"a\mathrel{=:} b"),
             ("\u{2248}:", "\u{2248}:", "a\\mathrel{\u{2248}:} b"),
             ("\u{2212}:", "\u{2212}:", "a\\mathbin{\u{2212}:} b"),

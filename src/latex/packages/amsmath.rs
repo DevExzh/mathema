@@ -3,6 +3,7 @@
 //! The four variable-limit commands expand to starred operator names with
 //! a line or an arrow decorating the word `lim`. Their outer bounds move
 //! above and below in display style and to the side in inline style.
+//! The implication arrows are spaced by `\;` on each side.
 
 use super::SymbolClass;
 
@@ -12,6 +13,9 @@ pub const MACROS: &[(&str, u8, &str)] = &[
     ("varliminf", 0, r"\operatorname*{\underline{lim}}"),
     ("varinjlim", 0, r"\operatorname*{\underrightarrow{lim}}"),
     ("varprojlim", 0, r"\operatorname*{\underleftarrow{lim}}"),
+    ("iff", 0, r"\;\Longleftrightarrow\;"),
+    ("implies", 0, r"\;\Longrightarrow\;"),
+    ("impliedby", 0, r"\;\Longleftarrow\;"),
     ("plim", 0, r"\mathop{\operatorname{plim}}\limits"),
 ];
 

@@ -30,6 +30,7 @@ use crate::error::{
     ParseResult, Result, Strictness,
 };
 use crate::reader::Reader as MathReader;
+use crate::unicode::fonts::{is_lone_greek_capital, italic_greek_capitals};
 
 /// Transitional and Strict (ISO/IEC 29500) namespace URIs of the math markup.
 const MATH_NAMESPACES: [&str; 2] = [
@@ -2081,6 +2082,14 @@ impl<'i> Parser<'i> {
     /// another style (upright, bold, bold italic or a script) are one in it.
     fn letters(&mut self, text: &str, style: Option<TextStyle>, out: &mut Ids) -> Result<()> {
         self.arena.ensure_node_budget(1)?;
+        // Word draws Greek capitals upright unless the run says italic, as
+        // TeX does (`\Gamma`, not `\varGamma`).
+        let (text, style) = match style {
+            Some(TextStyle::Italic) => (italic_greek_capitals(text), style),
+            Some(TextStyle::Normal) if is_lone_greek_capital(text) => (text.into(), None),
+            _ => (text.into(), style),
+        };
+        let text = &*text;
         let sid = self.arena.push_str(text);
         let is_operator =
             text.chars().count() > 1 && crate::unicode::symbols::is_operator_command(text);

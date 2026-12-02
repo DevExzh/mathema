@@ -1534,7 +1534,7 @@ fn styles_of_whole_equations_are_defined() {
         (r"\textit{ab}", r"\text{ab}"),
         (r"\mathbf{\sin}", r"\sin"),
         (r"\mathit{\sin}", r"\sin"),
-        (r"\mathit{\Gamma}", r"\Gamma"),
+        (r"\varGamma", r"\Gamma"),
     ] {
         assert_eq!(write(latex, MtefVersion::V5), (latex.to_owned(), 0));
         assert_eq!(
@@ -1620,7 +1620,7 @@ fn bold_numbers_and_symbols_read_back() {
         let back = crate::from_mtef_bytes(&bytes).unwrap();
         assert_eq!(back.to_latex().unwrap().trim(), read);
     }
-    let greek = r"\mathit{\Gamma}\mathit{\Delta}";
+    let greek = r"\varGamma\varDelta";
     let bytes = crate::from_latex(greek)
         .unwrap()
         .to_mtef_bytes(&options)

@@ -24,6 +24,7 @@ use crate::error::{Config, Diagnostic, DiagnosticKind, Result};
 use crate::reader::omml::{
     FUNCTION_APPLICATION, MATH_SPACES, OmmlJustification, OmmlParagraph, argument_style, cell_style,
 };
+use crate::unicode::fonts::is_lone_greek_capital;
 use crate::writer::Writer as MathWriter;
 use crate::writer::buffer::OutputBuffer;
 use crate::writer::limits::OutputLimits;
@@ -876,6 +877,10 @@ impl<'a> Emitter<'a> {
             other => other,
         };
         let (sty, scr) = match (kind, style) {
+            // TeX's Greek capitals are upright.
+            (Leaf::Identifier, None) if fmt.style.is_none() && is_lone_greek_capital(text) => {
+                (Some("p"), None)
+            },
             (Leaf::Identifier, None) => {
                 let mut chars = text.chars();
                 match (chars.next(), chars.next()) {

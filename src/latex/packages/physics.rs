@@ -297,9 +297,9 @@ mod tests {
 
     #[test]
     fn inverse_trig_is_operator_not_identifier() {
-        // \acos must be an operator <mo>, not an italic identifier <mi>.
+        // \acos must be a function, not the product of its letters.
         let m = to_mathml(r"\acos");
-        assert!(m.contains("<mo>acos</mo>"), "expected operator acos in {m}");
+        assert!(m.contains(">acos</mi>"), "expected operator acos in {m}");
     }
 
     #[test]

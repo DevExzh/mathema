@@ -403,18 +403,6 @@ fn write_unicode_space(out: &mut dyn UnicodeSink, width: Rational) {
     }
 }
 
-#[inline]
-fn phantom_shortcut(kind: PhantomKind) -> char {
-    match kind {
-        PhantomKind::Full => '\u{27E1}',        // ⟡
-        PhantomKind::Vertical => '\u{21F3}',    // ⇳
-        PhantomKind::Horizontal => '\u{2B0C}',  // ⬌
-        PhantomKind::SmashBoth => '\u{2B0D}',   // ⬍
-        PhantomKind::SmashBottom => '\u{2B07}', // ⬇
-        PhantomKind::SmashTop => '\u{2B06}',    // ⬆
-    }
-}
-
 /// Write a non-negative width in thirty-sixths of an em. The available
 /// UnicodeMath widths are 1/18, 1/6, 2/9, 5/18, 1/3, 1/4, 1/2 and 1 em.
 /// The bounded decomposition keeps the common one-character spellings
@@ -1013,7 +1001,7 @@ fn write_node(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
         },
 
         MathNode::Phantom(inner, kind) => {
-            out.push(phantom_shortcut(*kind));
+            out.push(phantom_sign(*kind));
             write_paren_if_complex(out, inner, style);
         },
 
@@ -1695,8 +1683,8 @@ fn write_script_base(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyl
 
 use crate::reader::unicode_math::{
     breaks_naryand, breaks_operand_at, is_alphanumeric, is_nary_char, is_prime as is_prime_char,
-    is_run_char, opening_fence, pair_bars_at, pairs_bars, reads_as_naryand, reads_as_script_run,
-    starts_signed_script_operand, symbol_takes_prime,
+    is_run_char, opening_fence, pair_bars_at, pairs_bars, phantom_sign, reads_as_naryand,
+    reads_as_script_run, starts_signed_script_operand, symbol_takes_prime, takes_box_operand,
 };
 
 /// A symbol node that starts with a prime, which the reader never gives
@@ -2222,10 +2210,9 @@ fn needs_script_group(glyph: &str) -> bool {
     let mut chars = glyph.chars();
     match (chars.next(), chars.next()) {
         (Some(c), None) => {
-            matches!(
-                c,
-                '/' | '√' | '∛' | '∜' | '▭' | '⟡' | '\u{2308}' | '\u{230A}'
-            ) || pairs_bars(c)
+            matches!(c, '/' | '√' | '∛' | '∜' | '\u{2308}' | '\u{230A}')
+                || takes_box_operand(c)
+                || pairs_bars(c)
                 || is_nary_char(c)
         },
         (first, _) => first.is_some(),
@@ -2879,7 +2866,7 @@ fn separate_following_operand(
     // radicand) would take the operand after it (`√ y` is not `√y`).
     let before = &out[..start];
     let prefix = before.as_bytes().last().is_some_and(|byte| *byte >= 0x80)
-        && before.ends_with(['√', '∛', '∜', '▭', '⟡'])
+        && before.ends_with(|c| matches!(c, '√' | '∛' | '∜') || takes_box_operand(c))
         && !first.is_whitespace();
     let joins = prefix
         || (previous_operator && (alphanumeric || point))
@@ -3955,7 +3942,7 @@ fn write_node_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
         },
 
         CompactNode::Phantom(inner, kind) => {
-            out.push(phantom_shortcut(kind));
+            out.push(phantom_sign(kind));
             write_paren_if_complex_c(out, arena, inner, style);
         },
 
@@ -5053,6 +5040,14 @@ mod tests {
             if leaf {
                 joined = vec![text.to_owned()];
             }
+            // Both elements write ordinary symbols.
+            let symbol = |text: &str| {
+                matches!(text, "|" | "‖") || crate::unicode::operators::is_identifier_symbol(text)
+            };
+            let name = match name {
+                "mi" if symbol(text) => "mo",
+                name => name,
+            };
             (name.to_owned(), joined)
         }
         let (tag, text) = tokens.next().unwrap();

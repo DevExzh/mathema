@@ -1240,7 +1240,7 @@ mod tests {
         // The minus must be the charge *inside* the superscript (closing
         // `</msup>` before the `(` of the state), not a sibling inline bond.
         let sup_end = ml.find("</msup>").expect("msup present");
-        let paren = ml.find("form=\"prefix\"").expect("opening paren present");
+        let paren = ml.find(">(</mo>").expect("opening paren present");
         assert!(
             sup_end < paren,
             "charge superscript should close before the state in {ml}"

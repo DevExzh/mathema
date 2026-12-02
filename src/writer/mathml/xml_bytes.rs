@@ -40,6 +40,22 @@ impl XmlBytes {
         Ok(())
     }
 
+    /// Replace `range` of what was written, as written again.
+    pub(super) fn replace_bytes(
+        &mut self,
+        range: std::ops::Range<usize>,
+        value: &[u8],
+    ) -> Result<()> {
+        let removed = range.len();
+        let at = range.start;
+        self.bytes.drain(range);
+        // Rewriting written bytes still costs work.
+        if self.poll_at != usize::MAX {
+            self.poll_at -= removed;
+        }
+        self.insert(at, value)
+    }
+
     fn writable(&mut self, additional: usize) -> Result<usize> {
         let len = self.bytes.len();
         if additional > self.max_bytes - len {

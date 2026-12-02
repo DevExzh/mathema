@@ -1958,11 +1958,11 @@ fn a_point_written_after_a_number_stays_its_own_node() {
         let back = crate::from_mtef_bytes(&result.to_mtef_bytes(&options).unwrap()).unwrap();
         let mathml = back.to_mathml().unwrap();
         assert!(
-            mathml.contains("<mn>6</mn><mo>.</mo><mn>6</mn>"),
+            mathml.contains("<mn>6</mn><mi>.</mi><mn>6</mn>"),
             "{mathml}"
         );
         assert!(
-            mathml.contains("<mn>1.2</mn><mo>.</mo><mn>3</mn>"),
+            mathml.contains("<mn>1.2</mn><mi>.</mi><mn>3</mn>"),
             "{mathml}"
         );
     }
@@ -2519,7 +2519,7 @@ fn reduced_generated_equations_are_grouped_by_colour() {
                 "05534d54360000100000000000010101010100021c010001010100010002",
                 "008227000f010300000001000200863d0002003d000000000200000000",
             ),
-            r##"<mo>=</mo><mo>"##,
+            r##"<mo>=</mo><mi>"##,
         ),
         // A function name takes no scripts on nothing in another colour.
         (
@@ -2744,7 +2744,10 @@ fn defined_styles_are_bold_and_italic_as_defined() {
         (4, 3, "α", r"\boldsymbol{\alpha}"),
         (5, 0, "Γ", r"\Gamma"),
         (5, 1, "Γ", r"\mathbf{\Gamma}"),
-        (5, 2, "Γ", r"\mathit{\Gamma}"),
+        // An italic capital is the italic letter.
+        (5, 2, "Γ", r"\varGamma"),
+        // Bold italic keeps the capital, which `\boldsymbol` makes so.
+        (5, 3, "Γ", r"\boldsymbol{\Gamma}"),
         (6, 0, "+", "+"),
         (6, 1, "+", r"\boldsymbol{+}"),
         (6, 1, "\u{2264}", r"\leq"),

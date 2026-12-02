@@ -1555,7 +1555,7 @@ impl CompactParser {
                 Err(_) => return self.parse_single_char_node(input),
             }
         }
-        if input.starts_with(['▭', '⟡']) {
+        if input.starts_with(takes_box_operand) {
             return self.parse_box_phantom(input);
         }
         // A run of primes is one argument (`x^′′`), as after a base.
@@ -1879,15 +1879,16 @@ impl CompactParser {
         ))
     }
 
-    /// Parse a UnicodeMath box (`▭` U+25AD) or phantom (`⟡` U+27E1) operator
-    /// Parse UnicodeMath box and phantom shortcut operators. A masked box uses
+    /// Parse a UnicodeMath box (`▭` U+25AD), phantom (`⟡` U+27E1, `⬄` U+2B04,
+    /// `⇳` U+21F3) or smash (`⬍` U+2B0D, `⬆` U+2B06, `⬇` U+2B07) operator. A masked box uses
     /// ▭(mask&content), where mask 6 hides the bottom and left sides, leaving
     /// the actuarial top/right enclosure. Splitting occurs only at the mask
     /// separator, so ampersands inside the nested operand remain untouched.
     fn parse_box_phantom<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
         let mut chars = input.chars();
-        let marker = match chars.next() {
-            Some(marker) => marker,
+        let phantom = match chars.next() {
+            Some('\u{25AD}') => None, // ▭ box
+            Some(c) if phantom_kind(c).is_some() => phantom_kind(c),
             _ => {
                 return Err(nom::Err::Error(nom::error::Error::new(
                     input,
@@ -1895,21 +1896,7 @@ impl CompactParser {
                 )));
             },
         };
-        let (is_box, phantom_kind) = match marker {
-            '\u{25AD}' => (true, None),                            // ▭ box
-            '\u{27E1}' => (false, Some(PhantomKind::Full)),        // ⟡ phantom
-            '\u{21F3}' => (false, Some(PhantomKind::Vertical)),    // ⇳ vphantom
-            '\u{2B0C}' => (false, Some(PhantomKind::Horizontal)),  // ⬌ hphantom
-            '\u{2B0D}' => (false, Some(PhantomKind::SmashBoth)),   // ⬍ smash
-            '\u{2B07}' => (false, Some(PhantomKind::SmashBottom)), // ⬇ dsmash
-            '\u{2B06}' => (false, Some(PhantomKind::SmashTop)),    // ⬆ asmash
-            _ => {
-                return Err(nom::Err::Error(nom::error::Error::new(
-                    input,
-                    nom::error::ErrorKind::Char,
-                )));
-            },
-        };
+        let is_box = phantom.is_none();
         let rest = chars.as_str();
         // An ordinary parenthesized operand is not a mask. Only claim this
         // syntax once a decimal mask and its separator have both been read.
@@ -1944,15 +1931,15 @@ impl CompactParser {
         };
         self.depth -= 1;
         let (rest, content) = content?;
-        let node = if is_box {
+        let node = if let Some(kind) = phantom {
+            CompactNode::Phantom(content, kind)
+        } else {
             let empty = self.arena.push_str("");
             CompactNode::Boxed {
                 content,
                 bg_color: empty,
                 border_color: empty,
             }
-        } else {
-            CompactNode::Phantom(content, phantom_kind.unwrap_or(PhantomKind::Full))
         };
         Ok((rest, self.push_node(node)))
     }
@@ -3006,6 +2993,37 @@ pub(crate) fn opening_fence(c: char) -> Option<char> {
     })
 }
 
+/// The phantom and smash operators of UTN #28 section 3.17.
+const PHANTOMS: [(char, PhantomKind); 6] = [
+    ('⟡', PhantomKind::Full),
+    ('⬄', PhantomKind::Horizontal),
+    ('⇳', PhantomKind::Vertical),
+    ('⬍', PhantomKind::SmashBoth),
+    ('⬆', PhantomKind::SmashTop),
+    ('⬇', PhantomKind::SmashBottom),
+];
+
+fn phantom_kind(c: char) -> Option<PhantomKind> {
+    PHANTOMS
+        .iter()
+        .find(|(sign, _)| *sign == c)
+        .map(|(_, kind)| *kind)
+}
+
+/// The operator that hides or smashes its operand as `kind` does.
+pub(crate) fn phantom_sign(kind: PhantomKind) -> char {
+    PHANTOMS
+        .iter()
+        .find(|(_, of)| *of == kind)
+        .map_or('⟡', |(sign, _)| *sign)
+}
+
+/// Whether `c` is a box, phantom or smash operator, which takes the operand
+/// after it.
+pub(crate) fn takes_box_operand(c: char) -> bool {
+    c == '▭' || phantom_kind(c).is_some()
+}
+
 /// Whether a symbol atom spelled `glyph` takes the primes after it as its
 /// superscript: not a prime, an operator, an opening delimiter or
 /// punctuation (`a+′` is `a+` and a prime). The writer spells a prime
@@ -3018,7 +3036,8 @@ pub(crate) fn symbol_takes_prime(glyph: &str) -> bool {
     !is_prime(c)
         && !breaks_operand_at(c)
         // Their operand would be the prime (`√′`).
-        && !matches!(c, '√' | '∛' | '∜' | '▭' | '⟡')
+        && !matches!(c, '√' | '∛' | '∜')
+        && !takes_box_operand(c)
         && !matches!(c, '(' | '[' | '{' | '\u{27E8}' | '\u{2308}' | '\u{230A}')
 }
 
@@ -4071,7 +4090,8 @@ mod tests {
             if is_nary_char(c)
                 || is_prime(c)
                 || unicode_accent_suffix(&c.to_string()).is_some()
-                || "\u{A6}\u{2016}\u{221A}\u{221B}\u{221C}▒■▭┬┴〖〗⟡⇳⬆⬇⬌⬍".contains(c)
+                || "\u{A6}\u{2016}\u{221A}\u{221B}\u{221C}▒■┬┴〖〗".contains(c)
+                || takes_box_operand(c)
             {
                 continue;
             }
@@ -4101,7 +4121,7 @@ mod tests {
     }
 
     /// Characters whose LaTeX command has another class than Unicode gives.
-    const LATEX_CLASS: &str = "–—†‡⋮⋯⋰⋱⎱▲△▼◊◯★⧫";
+    const LATEX_CLASS: &str = "–—†‡⋮⋯⋰⋱⎱▲△▼◊◯★⦵⧫";
 
     #[test]
     fn nary_characters_are_the_table() {

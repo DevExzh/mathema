@@ -292,7 +292,9 @@ fn native_fixed_limits_stay_fixed_across_all_host_dialects() {
         ));
         let mathml = parsed.to_mathml().unwrap();
         assert!(
-            mathml.contains(r#"<munder><mo movablelimits="false">lim</mo>"#),
+            mathml.contains(
+                r#"<munder><mo movablelimits="false" lspace="0.1667em" rspace="0.1667em">lim</mo>"#
+            ),
             "{mathml}"
         );
         let (written, diagnostics) = parsed.to_omml_with_options(&options).unwrap();
@@ -319,7 +321,9 @@ fn native_max_limit_stays_fixed_across_all_host_dialects() {
         let parsed = from_omml(source).unwrap();
         let mathml = parsed.to_mathml().unwrap();
         assert!(
-            mathml.contains(r#"<munder><mo movablelimits="false">max</mo>"#),
+            mathml.contains(
+                r#"<munder><mo movablelimits="false" lspace="0.1667em" rspace="0.1667em">max</mo>"#
+            ),
             "{mathml}"
         );
         let (written, diagnostics) = parsed.to_omml_with_options(&options).unwrap();
@@ -340,7 +344,12 @@ fn native_side_limit_stays_side_limit() {
     let source = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:sSub><m:e><m:r><m:t>lim</m:t></m:r></m:e><m:sub><m:r><m:t>x</m:t></m:r></m:sub></m:sSub></m:oMath>"#;
     for options in dialects() {
         let parsed = from_omml(source).unwrap();
-        assert!(parsed.to_mathml().unwrap().contains("<msub><mo>lim</mo>"));
+        assert!(
+            parsed
+                .to_mathml()
+                .unwrap()
+                .contains(r#"<msub><mo lspace="0.1667em" rspace="0.1667em">lim</mo>"#)
+        );
         let (written, diagnostics) = parsed.to_omml_with_options(&options).unwrap();
         assert!(written.contains("<m:sSub>"), "{written}");
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
@@ -349,7 +358,7 @@ fn native_side_limit_stays_side_limit() {
                 .unwrap()
                 .to_mathml()
                 .unwrap()
-                .contains("<msub><mo>lim</mo>")
+                .contains(r#"<msub><mo lspace="0.1667em" rspace="0.1667em">lim</mo>"#)
         );
     }
 }
@@ -363,7 +372,9 @@ fn empty_side_limit_attaches_to_a_preceding_named_operator() {
         let parsed = from_omml(&source).unwrap();
         let mathml = parsed.to_mathml().unwrap();
         assert!(
-            mathml.contains(&format!("<msub><mo>{operator}</mo>")),
+            mathml.contains(&format!(
+                r#"<msub><mo lspace="0.1667em" rspace="0.1667em">{operator}</mo>"#
+            )),
             "{mathml}"
         );
         for options in dialects() {
@@ -375,7 +386,9 @@ fn empty_side_limit_attaches_to_a_preceding_named_operator() {
                     .unwrap()
                     .to_mathml()
                     .unwrap()
-                    .contains(&format!("<msub><mo>{operator}</mo>"))
+                    .contains(&format!(
+                        r#"<msub><mo lspace="0.1667em" rspace="0.1667em">{operator}</mo>"#
+                    ))
             );
         }
     }

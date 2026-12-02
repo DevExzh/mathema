@@ -28,6 +28,7 @@ use crate::ast::{
 };
 use crate::error::{Config, Diagnostic, DiagnosticKind, Error, LimitKind, Result, Strictness};
 use crate::reader::mtef::chars::{is_bold_symbol, negated};
+use crate::unicode::fonts::upright_greek_capital;
 use crate::writer::limits::OutputFailure;
 
 // Record types (MTEFv3.md "Tag byte structure", MTEFv5.md "Record types").
@@ -1651,7 +1652,15 @@ impl<'a> Encoder<'a> {
 
     /// A letter of a variable in the current style.
     fn styled_letter(&mut self, ch: char) -> Result<(Glyph, Option<Run>)> {
-        let style_bits = match self.style {
+        // An italic Greek capital is the capital in an italic style.
+        let (ch, style) = match upright_greek_capital(ch) {
+            Some(capital) if matches!(self.style, None | Some(TextStyle::Italic)) => {
+                (capital, Some(TextStyle::Italic))
+            },
+            Some(capital) => (capital, self.style),
+            None => (ch, self.style),
+        };
+        let style_bits = match style {
             None => return Ok((chars::identifier_glyph(ch), None)),
             Some(TextStyle::Italic) => {
                 let glyph = chars::identifier_glyph(ch);

@@ -103,7 +103,7 @@ fn equation_cross_references_are_reported_as_metadata_loss() {
             .iter()
             .all(|message| !message.contains("undefined control sequence"))
     );
-    assert_eq!(parsed.to_latex().unwrap(), "+ ");
+    assert_eq!(parsed.to_latex().unwrap(), "+");
 }
 
 #[test]

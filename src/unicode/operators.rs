@@ -144,7 +144,7 @@ static INFIX_OPS: phf::Map<char, OperatorEntry> = phf_map! {
     ',' => OperatorEntry::new(',', OperatorForm::Infix, false, 0, 3),
     '-' => OperatorEntry::new('-', OperatorForm::Infix, false, 4, 4),
     '.' => OperatorEntry::new('.', OperatorForm::Infix, false, 3, 3),
-    '/' => OperatorEntry::new('/', OperatorForm::Infix, true, 1, 1),
+    '/' => OperatorEntry::new('/', OperatorForm::Infix, false, 1, 1),
     ':' => OperatorEntry::new(':', OperatorForm::Infix, false, 4, 4),
     ';' => OperatorEntry::new(';', OperatorForm::Infix, false, 0, 3),
     '<' => OperatorEntry::new('<', OperatorForm::Infix, false, 5, 5),
@@ -400,14 +400,17 @@ pub(crate) fn mo_class(text: &str) -> MoClass {
 }
 
 /// Whether an explicit `data-mjx-texclass` on `<mo>` replaces its default
-/// class: any lone glyph except listed fences, delimiters, punctuation and
+/// class: any lone glyph except listed fences, delimiters and
 /// large operators, which keep their reader-specific handling.
 pub(crate) fn mo_texclass_overrides(text: &str, class: MoClass) -> bool {
     use crate::ast::SymbolKind;
     single_char(text.trim()).is_some()
-        && class
-            .listed
-            .is_none_or(|kind| matches!(kind, SymbolKind::Relation | SymbolKind::BinaryOp))
+        && class.listed.is_none_or(|kind| {
+            matches!(
+                kind,
+                SymbolKind::Relation | SymbolKind::BinaryOp | SymbolKind::Punctuation
+            )
+        })
 }
 
 /// The class an `<mo>` marked `data-mjx-texclass="…"` with this `kind` reads
@@ -450,6 +453,96 @@ pub(crate) fn mo_texclass_marker(text: &str, kind: crate::ast::SymbolKind) -> Op
     texclass_name(kind)
 }
 
+/// Whether `<mi>` and `<mo>` of a lone character are the same ordinary symbol
+/// (`∞`, `%`): it is no letter, and as an operator it has no class.
+pub(crate) fn is_ordinary_symbol(text: &str) -> bool {
+    let Some(ch) = single_char(text) else {
+        return false;
+    };
+    // Greek letters, the bulk of what is not ASCII, are no symbols.
+    if matches!(ch, '\u{391}'..='\u{3A1}' | '\u{3A3}'..='\u{3A9}' | '\u{3B1}'..='\u{3C9}') {
+        return false;
+    }
+    let letter = ch.is_alphanumeric();
+    // `\Finv`.
+    let symbol = || {
+        !matches!(ch, '\0'..='\u{3FF}')
+            && crate::latex::packages::package_command_for_symbol(
+                text,
+                crate::ast::SymbolKind::Ordinary,
+            )
+            .is_some()
+    };
+    (!letter || symbol())
+        && !ch.is_whitespace()
+        && !ch.is_control()
+        && !matches!(ch, '\'' | '\u{200B}'..='\u{200F}' | '\u{2060}'..='\u{206F}')
+        && mo_class(text).kind == crate::ast::SymbolKind::Ordinary
+        && crate::unicode::symbols::mapped_symbol_kind(ch)
+            != Some(crate::ast::SymbolKind::Alphabetic)
+}
+
+/// Whether MathML Core's dictionary stretches a bracket (categories F and G),
+/// which TeX does only after `\left` and `\right`.
+pub(crate) fn is_stretchy_bracket(ch: char) -> bool {
+    matches!(
+        ch,
+        '(' | ')' | '[' | ']' | '{' | '|' | '}' | '\u{2016}' | '\u{2308}'..='\u{230B}'
+        | '\u{2329}' | '\u{232A}' | '\u{2772}' | '\u{2773}' | '\u{27E6}'..='\u{27EF}'
+        | '\u{2980}' | '\u{2983}'..='\u{2999}' | '\u{29D8}'..='\u{29DB}'
+        | '\u{29FC}' | '\u{29FD}'
+    )
+}
+
+/// Whether MathML Core stretches an arrow with its row (category A, with the
+/// block stretch axis), which TeX does only as a delimiter.
+#[inline]
+pub(crate) fn is_stretchy_vertical_arrow(ch: char) -> bool {
+    // Arrows stay outside the operators, the bulk of what is asked about.
+    !matches!(ch, '\0'..='\u{2190}' | '\u{2200}'..='\u{27EF}') && is_block_arrow(ch)
+}
+
+fn is_block_arrow(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{2191}' | '\u{2193}' | '\u{2195}' | '\u{219F}' | '\u{21A1}' | '\u{21A5}' | '\u{21A7}'
+        | '\u{21A8}' | '\u{21B0}'..='\u{21B3}' | '\u{21B5}' | '\u{21BE}' | '\u{21BF}' | '\u{21C2}'
+        | '\u{21C3}' | '\u{21C5}' | '\u{21C8}' | '\u{21CA}' | '\u{21D1}' | '\u{21D3}' | '\u{21D5}'
+        | '\u{21DE}' | '\u{21DF}' | '\u{21E1}' | '\u{21E3}' | '\u{21E7}' | '\u{21E9}'..='\u{21EF}'
+        | '\u{21F3}' | '\u{21F5}' | '\u{27F0}' | '\u{27F1}' | '\u{2908}'..='\u{290B}' | '\u{2912}'
+        | '\u{2913}' | '\u{2934}'..='\u{2937}' | '\u{2949}' | '\u{294C}' | '\u{294D}' | '\u{294F}'
+        | '\u{2951}' | '\u{2954}' | '\u{2955}' | '\u{2958}' | '\u{2959}' | '\u{295C}' | '\u{295D}'
+        | '\u{2960}' | '\u{2961}' | '\u{2963}' | '\u{2965}' | '\u{296E}' | '\u{296F}' | '\u{297E}'
+        | '\u{297F}' | '\u{2B06}' | '\u{2B07}' | '\u{2B0D}'..='\u{2B11}'
+    )
+}
+
+/// Whether an ordinary symbol is written as `<mi>`: as `<mo>`, MathML Core's
+/// operator dictionary spaces it (`∞` as an operator it does not list, `%` as
+/// an infix one) or stretches it. Dots, as in MathJax and KaTeX, and accents
+/// are operators.
+pub(crate) fn is_identifier_symbol(text: &str) -> bool {
+    let Some(ch) = single_char(text) else {
+        return false;
+    };
+    let operator = matches!(
+        ch,
+        // Not spaced in any form.
+        '!' | '"' | '&' | '/' | '\\' | '_' | '`' | '~' | '\u{AC}' | '\u{B0}' | '\u{B2}'..='\u{B4}'
+        | '\u{B8}' | '\u{B9}' | '\u{2018}'..='\u{201F}' | '\u{2032}'..='\u{2037}' | '\u{2057}'
+        | '\u{2200}' | '\u{2201}' | '\u{2203}' | '\u{2204}' | '\u{2206}' | '\u{2207}'
+        | '\u{221F}'..='\u{2222}' | '\u{22BE}' | '\u{22BF}' | '\u{2310}' | '\u{2319}'
+        | '\u{27C0}' | '\u{299B}'..='\u{29AF}'
+        // Dots.
+        | '\u{2026}' | '\u{22EE}'..='\u{22F1}'
+        // Combining marks, accents, arrows and horizontal braces.
+        | '\u{300}'..='\u{36F}' | '\u{20D0}'..='\u{20FF}' | '\u{2190}'..='\u{21FF}'
+        | '\u{23B4}'..='\u{23B6}' | '\u{23DC}'..='\u{23E1}' | '\u{27F0}'..='\u{27FF}'
+        | '\u{2900}'..='\u{297F}' | '\u{2B00}'..='\u{2BFF}'
+    );
+    !operator && !crate::unicode::symbols::is_accent_glyph(ch) && is_ordinary_symbol(text)
+}
+
 fn single_char(s: &str) -> Option<char> {
     let mut chars = s.chars();
     let ch = chars.next()?;
@@ -465,7 +558,7 @@ fn listed_mo_kind(text: &str) -> Option<crate::ast::SymbolKind> {
     Some(match ch {
         '+' | '-' | '\u{2212}' | '\u{00B1}' | '\u{2213}' | '\u{00D7}' | '\u{00F7}' | '\u{22C5}'
         | '\u{2217}' | '\u{2218}' | '*' => SymbolKind::BinaryOp,
-        '=' | '<' | '>' | '\u{2264}' | '\u{2265}' | '\u{2260}' | '\u{2248}' | '\u{2261}'
+        '=' | '<' | '>' | ':' | '\u{2264}' | '\u{2265}' | '\u{2260}' | '\u{2248}' | '\u{2261}'
         | '\u{2282}' | '\u{2283}' | '\u{2286}' | '\u{2287}' | '\u{2208}' | '\u{2223}'
         | '\u{2225}' | '\u{2192}' | '\u{2190}' | '\u{21A4}' | '\u{21A6}' | '\u{21D2}'
         | '\u{21D0}' => SymbolKind::Relation,

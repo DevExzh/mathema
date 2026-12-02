@@ -31,6 +31,7 @@ use crate::error::{
     Config, Diagnostic, DiagnosticCode, DiagnosticKind, DiagnosticMetadata, Error, LimitKind,
     Result, Strictness,
 };
+use crate::unicode::fonts::{is_greek_capital, styled_char};
 
 // Record types (MTEFv3.md "Tag byte structure", MTEFv5.md "Record types").
 pub(super) const END: u8 = 0;
@@ -4018,7 +4019,18 @@ impl<'a> Decoder<'a> {
                 }
                 Ok(id)
             },
-            Class::Ident => self.char_node(ch, CompactNode::Identifier),
+            Class::Ident => {
+                // The Greek capitals of MTEF's own styles are upright; one of
+                // an italic style is the italic letter (`classify` makes one
+                // of a bold italic style styled).
+                let italic =
+                    glyph.font_style.is_some_and(|style| style.italic) && is_greek_capital(ch);
+                let ch = italic
+                    .then(|| styled_char(ch, TextStyle::Italic))
+                    .flatten()
+                    .unwrap_or(ch);
+                self.char_node(ch, CompactNode::Identifier)
+            },
             Class::Styled(style) => {
                 let inner = self.plain_char_node(ch)?;
                 let span = self.children(&[inner])?;
@@ -4236,6 +4248,9 @@ fn classify(glyph: &Glyph) -> Class {
             if ch.is_alphabetic() =>
         {
             match glyph.font_style {
+                Some(style) if letter_style(style) == TextStyle::Italic && is_greek_capital(ch) => {
+                    Class::Ident
+                },
                 Some(style) => Class::Styled(letter_style(style)),
                 None => Class::Ident,
             }

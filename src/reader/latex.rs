@@ -658,13 +658,23 @@ mod tests {
     #[test]
     fn pmod() {
         let node = parse_one("\\pmod{n}");
-        assert!(matches!(node, MathNode::Fenced { .. }));
+        let MathNode::Row(nodes) = node else {
+            panic!("{node:?}");
+        };
+        assert!(matches!(&nodes[1], MathNode::Symbol(SymbolKind::Open, _)));
+        assert!(matches!(&nodes[2], MathNode::Operator(_)));
     }
 
     #[test]
     fn bmod() {
         let node = parse_one("\\bmod");
-        assert!(matches!(node, MathNode::Operator(_)));
+        assert!(matches!(
+            node,
+            MathNode::MathAtom {
+                atom_type: MathAtomType::Bin,
+                ..
+            }
+        ));
     }
 
     #[test]

@@ -204,7 +204,7 @@ fn phantom_and_smash_shortcuts_preserve_the_modeled_kind() {
     for (source, written, kind) in [
         ("⟡(x)", "⟡x", PhantomKind::Full),
         ("⇳x", "⇳x", PhantomKind::Vertical),
-        ("⬌x", "⬌x", PhantomKind::Horizontal),
+        ("⬄x", "⬄x", PhantomKind::Horizontal),
         ("⬍x", "⬍x", PhantomKind::SmashBoth),
         ("⬇x", "⬇x", PhantomKind::SmashBottom),
         ("⬆x", "⬆x", PhantomKind::SmashTop),

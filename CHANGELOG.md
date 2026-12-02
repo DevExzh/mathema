@@ -184,6 +184,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The heap normalizer normalizes trees with typesetting attributes as their
   compact form. MTEF SIZE records with nothing added are read as the typesize
   records they spell out.
+- KaTeX's `\Bbb`, `\frak`, `\bold`, `\AA`, `\space`, `\lparen`, `\Doteq`,
+  `\backsimeq`, `\backepsilon` and some more names are known commands.
+- Bare delimiters (`f(\frac ab)`, `\{x\}`, `\uparrow`) keep their size in
+  MathML (`stretchy="false"`), as in TeX; the bars of `|x|` are ordinary
+  symbols (`<mi>|</mi>`, as KaTeX writes them) instead of two opening fences
+  (readers without TeX's classes, Word and MathJax among them, take them for
+  identifiers),
+  and `/`, arrows and large operators lose attributes that are the operator
+  dictionary's defaults. `/` is an ordinary symbol, as in TeX, so `a/b` has no
+  space around it in SVG and PNG.
+- MathML output spells TeX's classes: ordinary symbols that MathML spaces as
+  operators are `<mi>` (`\infty`, `\partial`, `\%`, `.`), function names are
+  `<mi>sin</mi>` with TeX's thin space as margins, and names with movable limits
+  have it as operator space. The MathML reader reads the `<mi>` and `<mo>`
+  spellings, KaTeX's and MathJax's, alike: `<mi>sin</mi>` is a function (it was
+  the letters s, i, n), `<mi>∞</mi>` the symbol. U+2061 is an application, which
+  TeX's `\sin 2x` does not say: it is kept from MathML and OMML and not written
+  for LaTeX's functions. A name without a LaTeX command is
+  `<mi data-mathema-operator="name">`.
+- A colon is a relation in LaTeX, MathML and OMML input, as in TeX, and
+  `\colon` stays punctuation, with amsmath's 2mu and 6mu, in MathML and LaTeX
+  output (it was written `:`). `\minuso` is a binary operator. Adjacent
+  relations (`:=`) have no space between them in MathML.
+- `\mathrm{d}` is `<mi mathvariant="normal">d</mi>` in MathML, and letters in a
+  longer `\mathrm` carry the variant, which MathML Core ignores on `<mstyle>`.
+- `\iff`, `\implies` and `\impliedby` have their `\;` on each side (`\iff` is
+  read as `\;\Longleftrightarrow\;`); `\bmod` is a binary operator and is
+  written back as such; `\pmod`, `\pod` and `\mod` are spaced as in amsmath and
+  `\pod{n}` no longer gains a "mod"; the comma of `1{,}000` is ordinary.
+- Greek capitals from TeX (`\Gamma`) are upright in MathML
+  (`mathvariant="normal"`) and OMML (`m:sty p`), as in TeX, KaTeX and MathJax;
+  a lone `<mi>Γ</mi>`, which MathML draws italic, an OMML run of `m:sty i`
+  and MTEF's italic style of capitals are read as `\varGamma`. An OMML run
+  without `m:sty` keeps its capitals upright, as Word draws them.
+  `\mathit{\Gamma}` is italic in SVG, PNG and UnicodeMath.
+- `\smash` is visible in MathML and UnicodeMath (it was written as a phantom),
+  `\hphantom` and `\vphantom` lose the other dimension in MathML
+  (`<mpadded>`, as MathJax and KaTeX write it), and `\rule` has its ink
+  (`mathbackground`) and reads back as a rule. UnicodeMath's horizontal
+  phantom is `⬄` (U+2B04), as in UTN #28; `⬌`, which was written for it, is
+  the note's horizontal smash.
+- A bracket after `\\` and a space is content in amsmath's environments
+  (`\begin{matrix} a \\ [b] \end{matrix}`), as in TeX; it was dropped. In
+  `array`, where LaTeX skips the space, only a length is the row spacing, and
+  `\cr` takes no bracket.
 - The scripts of `\underbrace`, `\overbrace`, `\underbracket` and
   `\overbracket` are their labels in every format (`munder`, `m:limLow`, LaTeX
   `\underbrace{x}_n`, MTEF brace templates); they were subscripts of a group,

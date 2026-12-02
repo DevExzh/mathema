@@ -1349,42 +1349,42 @@ fn named_operator_limit_styles_reach_mathml() {
         (
             DisplayStyle::Inline,
             [
-                (r"\lim_{x\to0}f(x)", r#"<munder><mo movablelimits="true">"#),
-                (r"\sin_{x\to0}f(x)", "<msub>"),
-                (r"\operatorname{lim}_{x\to0}f(x)", "<msub>"),
-                (r"\operatorname{lim}\limits_{x\to0}f(x)", "<msub>"),
+                (r"\lim_{x\to0}f(x)", r#"<munder><mo movablelimits="true" "#),
+                (r"\sin_{x\to0}f(x)", "<msub"),
+                (r"\operatorname{lim}_{x\to0}f(x)", "<msub"),
+                (r"\operatorname{lim}\limits_{x\to0}f(x)", "<msub"),
                 (
                     r"\operatorname*{lim}_{x\to0}f(x)",
-                    r#"<munder><mo movablelimits="true">"#,
+                    r#"<munder><mo movablelimits="true" "#,
                 ),
                 (r"\operatorname*{lim}\limits_{x\to0}f(x)", "<munder>"),
                 (r"\lim\limits_{x\to0}f(x)", "<munder>"),
-                (r"\lim\nolimits_{x\to0}f(x)", "<msub>"),
-                (r"\operatorname{score}\limits_{x\to0}f(x)", "<msub>"),
+                (r"\lim\nolimits_{x\to0}f(x)", "<msub"),
+                (r"\operatorname{score}\limits_{x\to0}f(x)", "<msub"),
                 (r"\operatorname*{score}\limits_{x\to0}f(x)", "<munder>"),
                 (r"\operatorname*{sin}\limits_{x\to0}f(x)", "<munder>"),
-                (r"\mathop{\rm lim}_{x\to0}f(x)", "<msub>"),
+                (r"\mathop{\rm lim}_{x\to0}f(x)", "<msub"),
                 (r"\mathop{\rm lim}\limits_{x\to0}f(x)", "<munder>"),
-                (r"\mathop{\rm lim}\nolimits_{x\to0}f(x)", "<msub>"),
+                (r"\mathop{\rm lim}\nolimits_{x\to0}f(x)", "<msub"),
             ],
         ),
         (
             DisplayStyle::Block,
             [
                 (r"\lim_{x\to0}f(x)", "<munder>"),
-                (r"\sin_{x\to0}f(x)", "<msub>"),
-                (r"\operatorname{lim}_{x\to0}f(x)", "<msub>"),
-                (r"\operatorname{lim}\limits_{x\to0}f(x)", "<msub>"),
+                (r"\sin_{x\to0}f(x)", "<msub"),
+                (r"\operatorname{lim}_{x\to0}f(x)", "<msub"),
+                (r"\operatorname{lim}\limits_{x\to0}f(x)", "<msub"),
                 (r"\operatorname*{lim}_{x\to0}f(x)", "<munder>"),
                 (r"\operatorname*{lim}\limits_{x\to0}f(x)", "<munder>"),
                 (r"\lim\limits_{x\to0}f(x)", "<munder>"),
-                (r"\lim\nolimits_{x\to0}f(x)", "<msub>"),
-                (r"\operatorname{score}\limits_{x\to0}f(x)", "<msub>"),
+                (r"\lim\nolimits_{x\to0}f(x)", "<msub"),
+                (r"\operatorname{score}\limits_{x\to0}f(x)", "<msub"),
                 (r"\operatorname*{score}\limits_{x\to0}f(x)", "<munder>"),
                 (r"\operatorname*{sin}\limits_{x\to0}f(x)", "<munder>"),
                 (r"\mathop{\rm lim}_{x\to0}f(x)", "<munder>"),
                 (r"\mathop{\rm lim}\limits_{x\to0}f(x)", "<munder>"),
-                (r"\mathop{\rm lim}\nolimits_{x\to0}f(x)", "<msub>"),
+                (r"\mathop{\rm lim}\nolimits_{x\to0}f(x)", "<msub"),
             ],
         ),
     ] {
@@ -1440,10 +1440,7 @@ fn compound_named_limits_are_operators_with_canonical_spacing() {
         let result = crate::from_latex(source).unwrap();
         let mathml = result.to_mathml().unwrap();
         assert!(mathml.contains(expected_name), "{source}: {mathml}");
-        assert!(
-            mathml.contains(r#"movablelimits="true""#),
-            "{source}: {mathml}"
-        );
+        assert!(mathml.contains("<mi "), "{source}: {mathml}");
         let latex = result.to_latex().unwrap();
         assert_eq!(
             crate::from_latex(&latex).unwrap().to_mathml().unwrap(),
@@ -1456,7 +1453,8 @@ fn compound_named_limits_are_operators_with_canonical_spacing() {
     let explicit = crate::from_latex(r"\mathop{\operatorname{plim}}\limits").unwrap();
     let mathml = result.to_mathml().unwrap();
     assert!(
-        mathml.contains(r#"<mo movablelimits="false">plim</mo>"#),
+        mathml
+            .contains(r#"<mo movablelimits="false" lspace="0.1667em" rspace="0.1667em">plim</mo>"#),
         "{mathml}"
     );
     assert_eq!(mathml, explicit.to_mathml().unwrap());
@@ -2302,7 +2300,8 @@ fn round_trip_ascii_identifier_script_bases() {
         ("]", "]"),
         ("{", r"{\char`\{}"),
         ("}", r"{\char`\}}"),
-        ("|", r"{\char`|}"),
+        // KaTeX's bar.
+        ("|", "|"),
     ] {
         let input = format!("<math><msup><mi>{ch}</mi><mn>2</mn></msup></math>");
         let expected = format!("{written}^{{2}}");
@@ -3521,12 +3520,16 @@ fn stretchy_accents_parse() {
 
 #[test]
 fn pod_is_a_parenthesis() {
+    // amsmath's: a space of 1em in a display (8mu inline) before the
+    // parenthesis, and `mod` with 6mu after it.
     let latex = |input: &str| crate::from_latex(input).unwrap().to_latex().unwrap();
-    assert_eq!(latex(r"a\pod{6}"), r"a\left( 6 \right)");
-    assert_eq!(
-        latex(r"a\pmod 6"),
-        r"a\left( \operatorname*{mod}\;6 \right)"
-    );
+    for (input, output) in [
+        (r"a\pod{6}", r"a{\quad (6)}"),
+        (r"a\pmod 6", r"a{\quad (\operatorname{mod}\,6)}"),
+    ] {
+        assert_eq!(latex(input), output);
+        assert_eq!(latex(output), output);
+    }
 }
 
 #[test]
@@ -4497,7 +4500,7 @@ fn separated_decimal_numbers_after_a_leading_script_are_stable() {
         let tex = crate::convert(input, crate::Format::LaTeX, crate::Format::LaTeX).unwrap();
         let xml =
             |src: &str| crate::convert(src, crate::Format::LaTeX, crate::Format::MathML).unwrap();
-        assert!(xml(input).contains("<mo>.</mo>"), "{input}");
+        assert!(xml(input).contains("<mi>.</mi>"), "{input}");
         assert_eq!(xml(input), xml(&tex), "{tex}");
         let again = crate::convert(&tex, crate::Format::LaTeX, crate::Format::LaTeX).unwrap();
         assert_eq!(tex, again);

@@ -13,6 +13,8 @@ use crate::error::{
     Error, Format, LocatedError, ParseResult, Result, Strictness,
 };
 use crate::reader::Reader as MathReader;
+use crate::unicode::fonts::{is_lone_greek_capital, italic_greek_capitals};
+use crate::unicode::operators::is_ordinary_symbol;
 use crate::writer::mathml::{KERN_ATTRIBUTE, LOGICAL_SIZES, SIZE_ATTRIBUTE, size_attributes};
 
 mod content;
@@ -203,6 +205,10 @@ struct MathmlCompactParser<'a> {
     /// need to survive until its closing tag. Nested rows use their own slice.
     fence_depth: Option<u32>,
     fence_marks: SmallVec<[(NodeId, FenceRole); 4]>,
+    /// The U+2061 just read.
+    application: Option<NodeId>,
+    /// The function names read from `<mi>`, which has no `movablelimits`.
+    named_identifiers: NodeSet,
     /// Text size in force from enclosing `mathsize`, as a multiple of the
     /// normal size: MathML sizes are relative, `SizeScale` is not.
     text_size: f64,
@@ -293,6 +299,8 @@ impl<'a> MathmlCompactParser<'a> {
             mathvariant_style: None,
             fence_depth: None,
             fence_marks: SmallVec::new(),
+            application: None,
+            named_identifiers: NodeSet::default(),
             text_size: 1.0,
             text_points: None,
             base_size: None,
@@ -766,6 +774,18 @@ impl<'a> MathmlCompactParser<'a> {
                         self.parse_element_by_name(name, &e)?
                     };
                     self.restore_style(previous);
+                    // A row that makes a name and its U+2061 one argument.
+                    let id = if empty || self.named_identifiers.is_empty() || is_list(parent_tag) {
+                        id
+                    } else {
+                        self.function_argument(id)
+                    };
+                    if self.application.take() == Some(id)
+                        && is_list(parent_tag)
+                        && let Some(&function) = nodes.last()
+                    {
+                        self.mark_applied_function(function, true);
+                    }
                     nodes.push(id);
                 },
                 Event::End(e) => {
@@ -788,19 +808,19 @@ impl<'a> MathmlCompactParser<'a> {
             }
         }
         self.depth -= 1;
+        // A sign that nothing is applied to (KaTeX's `\sin^2` has it within
+        // the base) only says that its name is a function's.
+        if let [.., function, sign] = nodes[..]
+            && matches!(*self.arena.node(sign), CompactNode::Symbol(_, sid)
+                if self.arena.str_val(sid) == "\u{2061}")
+            && is_list(parent_tag)
+            && self.is_function(function)
+        {
+            nodes.pop();
+        }
         // The runs of an `mrow` are opened once its fences are known.
         if self.size_runs.len() > runs_start && parent_tag != "mrow" {
-            if matches!(
-                parent_tag,
-                "math"
-                    | "mstyle"
-                    | "msqrt"
-                    | "mtd"
-                    | "mpadded"
-                    | "mphantom"
-                    | "menclose"
-                    | "merror"
-            ) {
+            if is_list(parent_tag) {
                 self.splice_size_runs(&mut nodes, runs_start);
             }
             self.size_runs.truncate(runs_start);
@@ -1034,10 +1054,9 @@ impl<'a> MathmlCompactParser<'a> {
                 "style" => &mut attrs.style,
                 "linebreak" => &mut attrs.linebreak,
                 KERN_ATTRIBUTE => &mut attrs.kern,
-                "height" | "depth" => {
-                    attrs.has_dimension = true;
-                    continue;
-                },
+                "height" => &mut attrs.height,
+                "depth" => &mut attrs.depth,
+                "mathbackground" => &mut attrs.background,
                 _ => continue,
             };
             // The first of a repeated attribute counts.
@@ -1047,6 +1066,9 @@ impl<'a> MathmlCompactParser<'a> {
         }
         if attrs.is_newline() {
             return self.arena.push_node(CompactNode::Newline);
+        }
+        if let Some(rule) = self.rule(&attrs) {
+            return rule;
         }
         let Some(width) = attrs.width.as_deref() else {
             return self.arena.push_node(CompactNode::Space(Rational::zero()));
@@ -1080,6 +1102,99 @@ impl<'a> MathmlCompactParser<'a> {
                 self.arena.push_node(CompactNode::Space(Rational::zero()))
             },
         }
+    }
+
+    /// A rule, an `mspace` with a background, or a strut, one of zero width.
+    /// MathJax's struts have no `width`, KaTeX's a background: these stand
+    /// for nothing in the source.
+    fn rule(&mut self, attrs: &MspaceAttributes<'_>) -> Option<NodeId> {
+        if attrs.height.is_none() && attrs.depth.is_none() {
+            return None;
+        }
+        let ems = |value: &Option<Cow<'_, str>>| match value.as_deref().map(|v| self.length(v)) {
+            Some(Some(MathLength::FontRelative(r) | MathLength::Absolute(r))) => r,
+            _ => Rational::zero(),
+        };
+        let (width, above, below) = (ems(&attrs.width), ems(&attrs.height), ems(&attrs.depth));
+        let height = above.plus(below)?;
+        let color = attrs.background.as_deref().map_or("", str::trim);
+        let filled = !color.is_empty() && !color.eq_ignore_ascii_case("transparent");
+        let strut = !filled && attrs.width.is_some();
+        if height.num <= 0 || width.num > 0 && !filled || width.num <= 0 && !strut {
+            return None;
+        }
+        let rule = self.arena.push_node(CompactNode::Rule {
+            width,
+            height,
+            lift: below.negated()?,
+        });
+        // Black is what KaTeX and MathJax give a rule without a colour.
+        let inherited = !filled
+            || ["currentcolor", "black", "#000", "#000000"]
+                .iter()
+                .any(|name| color.eq_ignore_ascii_case(name));
+        Some(if inherited {
+            rule
+        } else {
+            let color = self.arena.push_str(color);
+            self.arena.push_node(CompactNode::Color {
+                color,
+                content: rule,
+            })
+        })
+    }
+
+    /// `\smash`, `\hphantom` and `\vphantom` as their zeroed dimensions, and
+    /// a rule raised by `voffset`. Other `mpadded` are read as their content.
+    fn padded(&mut self, start: &quick_xml::events::BytesStart<'_>, content: NodeId) -> NodeId {
+        let zero = |key| get_attr(start, key).is_some_and(|value| is_zero_length(&value));
+        let hidden = match *self.arena.node(content) {
+            CompactNode::Rule {
+                width,
+                height,
+                lift,
+            } => {
+                let shift = get_attr(start, "voffset").and_then(|value| self.length(&value));
+                if let Some(MathLength::FontRelative(shift) | MathLength::Absolute(shift)) = shift
+                    && let Some(lift) = lift.plus(shift)
+                {
+                    *self.arena.node_mut_in_place(content) = CompactNode::Rule {
+                        width,
+                        height,
+                        lift,
+                    };
+                }
+                return content;
+            },
+            CompactNode::Phantom(inner, PhantomKind::Full) => Some(inner),
+            _ => None,
+        };
+        let kind = match (hidden, zero("width"), zero("height"), zero("depth")) {
+            (Some(_), true, false, false) => Some(PhantomKind::Vertical),
+            (Some(_), false, true, true) => Some(PhantomKind::Horizontal),
+            (None, false, true, true) => Some(PhantomKind::SmashBoth),
+            (None, false, true, false) => Some(PhantomKind::SmashTop),
+            (None, false, false, true) => Some(PhantomKind::SmashBottom),
+            _ => None,
+        };
+        // The zero dimensions of a phantom or smash are its kind; any other
+        // dimension has no AST form.
+        let lost = ["width", "height", "depth", "lspace", "voffset"]
+            .into_iter()
+            .filter(|attribute| kind.is_none() || !zero(attribute))
+            .any(|attribute| {
+                get_attr(start, attribute).is_some_and(|value| !mpadded_attribute_is_noop(&value))
+            });
+        if lost {
+            self.style_warning(
+                "mpadded dimensions are not represented; only its child content was kept".into(),
+            );
+        }
+        let Some(kind) = kind else {
+            return content;
+        };
+        self.arena
+            .push_node(CompactNode::Phantom(hidden.unwrap_or(content), kind))
     }
 
     /// The text size a `mathsize` selects: its `SizeScale` index, `None` when
@@ -1643,6 +1758,65 @@ impl<'a> MathmlCompactParser<'a> {
         }
     }
 
+    /// Read the name an U+2061 follows, or that of its scripts, as a function.
+    fn mark_applied_function(&mut self, id: NodeId, alone: bool) {
+        match *self.arena.node(id) {
+            // One letter is a function name where it is upright.
+            CompactNode::Styled(TextStyle::Normal, span)
+                if let &[letter] = self.arena.children(span)
+                    && let CompactNode::Identifier(name) = *self.arena.node(letter)
+                    && single_accent_char(self.arena.str_val(name))
+                        .is_some_and(char::is_alphabetic) =>
+            {
+                if let Some(attrs) = self.arena.attrs(letter).cloned() {
+                    self.arena.add_attrs(id, &attrs);
+                }
+                self.name_function(id, name, alone);
+            },
+            CompactNode::Identifier(name) if self.arena.str_val(name).chars().nth(1).is_some() => {
+                self.name_function(id, name, alone);
+            },
+            CompactNode::Subscript { base, .. }
+            | CompactNode::Superscript { base, .. }
+            | CompactNode::SubSup { base, .. } => self.mark_applied_function(base, false),
+            _ => {},
+        }
+    }
+
+    /// Whether a node is a function name read from `<mi>`, with any scripts.
+    fn is_function(&self, id: NodeId) -> bool {
+        match *self.arena.node(id) {
+            CompactNode::Subscript { base, .. }
+            | CompactNode::Superscript { base, .. }
+            | CompactNode::SubSup { base, .. } => self.is_function(base),
+            _ => self.named_identifiers.contains(id),
+        }
+    }
+
+    /// An argument: the function alone, where a row holds just that.
+    fn function_argument(&self, id: NodeId) -> NodeId {
+        match *self.arena.node(id) {
+            CompactNode::Row(span) => match self.arena.children(span) {
+                &[only] if self.is_function(only) => only,
+                _ => id,
+            },
+            _ => id,
+        }
+    }
+
+    /// Make a node the function `name`, as `<mi>` writes it.
+    fn name_function(&mut self, id: NodeId, name: StrId, alone: bool) {
+        let movable =
+            alone && crate::unicode::symbols::operator_has_limits(self.arena.str_val(name));
+        let limits = if movable {
+            LimitStyle::Default
+        } else {
+            LimitStyle::SubSup
+        };
+        *self.arena.node_mut_in_place(id) = CompactNode::Operator { name, limits };
+        self.named_identifiers.insert(id);
+    }
+
     fn operator_token(&mut self, text: &str, start: &quick_xml::events::BytesStart<'_>) -> NodeId {
         let id = self.bare_operator_token(text, start);
         if std::mem::take(&mut self.sized_operator) {
@@ -1712,6 +1886,13 @@ impl<'a> MathmlCompactParser<'a> {
         {
             kind = SymbolKind::Ordinary;
         }
+        if vertical_line && attrs.fixed_literal && !attrs.fenced {
+            match attrs.form {
+                FenceRole::Prefix => kind = SymbolKind::Open,
+                FenceRole::Postfix => kind = SymbolKind::Close,
+                _ => {},
+            }
+        }
         let movable = attrs.movable_limits;
         let mut chars = name.chars();
         let named = attrs.named_operator
@@ -1723,7 +1904,26 @@ impl<'a> MathmlCompactParser<'a> {
                         || attrs.texclass_op
                 });
         let sid = self.arena.push_str(if named { name } else { text });
-        let id = if named {
+        if class.kind == SymbolKind::Punctuation && attrs.symbol_kind == Some(SymbolKind::Ordinary)
+        {
+            let content = self
+                .arena
+                .push_node(CompactNode::Symbol(SymbolKind::Punctuation, sid));
+            return self.arena.push_node(CompactNode::MathAtom {
+                atom_type: MathAtomType::Ord,
+                content,
+            });
+        }
+        let id = if named && name == "mod" && attrs.thick {
+            let operator = self.arena.push_node(CompactNode::Operator {
+                name: sid,
+                limits: LimitStyle::SubSup,
+            });
+            return self.arena.push_node(CompactNode::MathAtom {
+                atom_type: MathAtomType::Bin,
+                content: operator,
+            });
+        } else if named {
             let limits = match movable {
                 Some(true) => LimitStyle::Default,
                 Some(false) => LimitStyle::AboveBelow,
@@ -1748,6 +1948,9 @@ impl<'a> MathmlCompactParser<'a> {
         };
         if attrs.stretchy && !named {
             self.wide_accents.insert(id);
+        }
+        if name == "\u{2061}" {
+            self.application = Some(id);
         }
 
         if mark_fences && attrs.fenced {
@@ -1789,6 +1992,120 @@ impl<'a> MathmlCompactParser<'a> {
             return Ok(*id);
         }
         result
+    }
+
+    /// An `<mi>`: a letter, a function name, an ordinary symbol or a bar.
+    /// Kept out of `parse_element_by_name_inner`, whose frame each nested
+    /// element pays for.
+    #[inline(never)]
+    fn parse_mi(
+        &mut self,
+        name: &str,
+        start: &quick_xml::events::BytesStart<'_>,
+    ) -> Result<NodeId> {
+        let attributed = start.len() != name.len();
+        let mathvariant = attributed.then(|| get_attr(start, "mathvariant")).flatten();
+        let text = self.read_text_content(name)?;
+        // A plain variable.
+        if let [byte] = text.as_bytes()
+            && byte.is_ascii_alphabetic()
+            && mathvariant.is_none()
+        {
+            let sid = self.arena.push_str(&text);
+            return Ok(self.arena.push_node(CompactNode::Identifier(sid)));
+        }
+        if self.mathvariant_style.is_none() && is_lone_greek_capital(&text) {
+            let style = mathvariant.as_deref().and_then(mathvariant_to_style);
+            // TeX's own capitals are upright (`\Gamma`, not `\varGamma`).
+            let text = match style {
+                None | Some(TextStyle::Italic) => italic_greek_capitals(&text),
+                _ => text,
+            };
+            let sid = self.arena.push_str(&text);
+            let letter = self.arena.push_node(CompactNode::Identifier(sid));
+            return Ok(match style {
+                None | Some(TextStyle::Italic | TextStyle::Normal) => letter,
+                Some(style) => {
+                    let span = self.arena.push_children_deferred(&[letter]);
+                    self.arena.push_node(CompactNode::Styled(style, span))
+                },
+            });
+        }
+        let sid = self.arena.push_str(&text);
+        // KaTeX's bars, which TeX takes as ordinary symbols.
+        if let "|" | "∣" | "‖" | "∥" = &*text
+            && matches!(
+                mathvariant.as_deref().and_then(mathvariant_to_style),
+                None | Some(TextStyle::Normal | TextStyle::Italic)
+            )
+        {
+            let glyph = match &*text {
+                "|" | "∣" => "|",
+                _ => "‖",
+            };
+            let sid = self.arena.push_str(glyph);
+            let id = self
+                .arena
+                .push_node(CompactNode::Symbol(SymbolKind::Fence, sid));
+            if self.fence_depth == Some(self.depth) {
+                self.fence_marks.push((id, FenceRole::LiteralContent));
+            }
+            return Ok(id);
+        }
+        // `\operatorname`, which the writer marks.
+        if attributed
+            && start.attributes_raw().contains("data-mathema-operator")
+            && get_attr(start, "data-mathema-operator").as_deref() == Some("name")
+        {
+            let sid = self.arena.push_str(&text);
+            let id = self.arena.push_node(CompactNode::Identifier(sid));
+            self.name_function(id, sid, true);
+            return Ok(id);
+        }
+        // The writer marks a word that is no function `normal`.
+        if mathvariant.is_none()
+            && self.mathvariant_style.is_none()
+            && text.len() > 1
+            && crate::unicode::symbols::is_operator_command(&text)
+        {
+            let id = self.arena.push_node(CompactNode::Identifier(sid));
+            self.name_function(id, sid, true);
+            return Ok(id);
+        }
+        if is_ordinary_symbol(&text) {
+            let symbol = self
+                .arena
+                .push_node(CompactNode::Symbol(SymbolKind::Ordinary, sid));
+            let style = mathvariant.as_deref().and_then(mathvariant_to_style);
+            return Ok(match style {
+                None | Some(TextStyle::Normal | TextStyle::Italic) => symbol,
+                Some(style) => {
+                    let span = self.arena.push_children_deferred(&[symbol]);
+                    self.arena.push_node(CompactNode::Styled(style, span))
+                },
+            });
+        }
+        if let Some(variant) = mathvariant
+            && let Some(style) = mathvariant_to_style(&variant)
+            && self.mathvariant_style != Some(style)
+            // `normal` only undoes the italics of a lone letter.
+            && (style != TextStyle::Normal
+                || self.mathvariant_style.is_some()
+                || single_accent_char(&text).is_none_or(has_math_italic))
+            && (style != TextStyle::Italic
+                || self.mathvariant_style.is_some()
+                || text.chars().count() > 1)
+            && !(style == TextStyle::Normal
+                && text.chars().count() > 1
+                && self
+                    .mathvariant_style
+                    .is_none_or(|inherited| inherited == TextStyle::Normal))
+        {
+            let inner = self.arena.push_node(CompactNode::Identifier(sid));
+            let span = self.arena.push_children_deferred(&[inner]);
+            return Ok(self.arena.push_node(CompactNode::Styled(style, span)));
+        }
+        Ok(self.arena.push_node(CompactNode::Identifier(sid)))
     }
 
     fn parse_element_by_name_inner(
@@ -1833,7 +2150,7 @@ impl<'a> MathmlCompactParser<'a> {
                 let sid = self.arena.push_str(&text);
                 Ok(self.arena.push_node(CompactNode::Number(sid)))
             },
-            "mi" => self.parse_mi(start),
+            "mi" => self.parse_mi(name, start),
             "mo" => {
                 let text = self.read_text_content(name)?;
                 Ok(self.operator_token(&text, start))
@@ -1908,17 +2225,8 @@ impl<'a> MathmlCompactParser<'a> {
             "mstyle" => self.parse_mstyle(start, false),
             "merror" => self.parse_merror(),
             "mpadded" => {
-                let attributes = ["width", "height", "depth", "lspace", "voffset"];
-                if attributes.into_iter().any(|attribute| {
-                    get_attr(start, attribute)
-                        .is_some_and(|value| !mpadded_attribute_is_noop(&value))
-                }) {
-                    self.style_warning(
-                        "mpadded dimensions are not represented; only its child content was kept"
-                            .into(),
-                    );
-                }
-                self.parse_child_id(name)
+                let content = self.parse_child_id(name)?;
+                Ok(self.padded(start, content))
             },
             "mmultiscripts" => self.parse_multiscripts_element(name),
             "maction" => self.parse_maction(start),
@@ -1942,30 +2250,6 @@ impl<'a> MathmlCompactParser<'a> {
                 Ok(self.flatten_ids(&children))
             },
         }
-    }
-
-    #[inline(never)]
-    fn parse_mi(&mut self, start: &quick_xml::events::BytesStart<'_>) -> Result<NodeId> {
-        let mathvariant = get_attr(start, "mathvariant");
-        let text = self.read_text_content("mi")?;
-        let sid = self.arena.push_str(&text);
-        if let Some(variant) = mathvariant
-            && let Some(style) = mathvariant_to_style(&variant)
-            && self.mathvariant_style != Some(style)
-            && (style != TextStyle::Italic
-                || self.mathvariant_style.is_some()
-                || text.chars().count() > 1)
-            && !(style == TextStyle::Normal
-                && text.chars().count() > 1
-                && self
-                    .mathvariant_style
-                    .is_none_or(|inherited| inherited == TextStyle::Normal))
-        {
-            let inner = self.arena.push_node(CompactNode::Identifier(sid));
-            let span = self.arena.push_children_deferred(&[inner]);
-            return Ok(self.arena.push_node(CompactNode::Styled(style, span)));
-        }
-        Ok(self.arena.push_node(CompactNode::Identifier(sid)))
     }
 
     #[inline(never)]
@@ -3129,6 +3413,7 @@ impl<'a> MathmlCompactParser<'a> {
             core = only;
         }
         if self.movable_limit_operators.get(&core) != Some(&true)
+            && !self.named_identifiers.contains(core)
             && let CompactNode::Operator { limits, .. } = self.arena.node_mut_in_place(core)
             && *limits == LimitStyle::Default
         {
@@ -3165,7 +3450,15 @@ impl<'a> MathmlCompactParser<'a> {
         }
         match *self.arena.node(base) {
             CompactNode::Operator { name, .. } => {
-                let limits = if !stacked {
+                let identifier = self.named_identifiers.contains(base);
+                let movable =
+                    || crate::unicode::symbols::operator_has_limits(self.arena.str_val(name));
+                // KaTeX chooses the element of `\lim_x` by the style.
+                let limits = if identifier && stacked && self.style_display
+                    || identifier && !stacked && !self.style_display && movable()
+                {
+                    LimitStyle::Default
+                } else if !stacked {
                     LimitStyle::SubSup
                 } else if self.movable_limit_operators.get(&base) == Some(&true) {
                     LimitStyle::Default
@@ -3300,6 +3593,7 @@ impl<'a> MathmlCompactParser<'a> {
         has_pre: bool,
         pre: &[NodeId],
     ) -> NodeId {
+        let base = self.function_argument(base);
         let base = self.apply_script_pair(base, post);
         if has_pre {
             let pre_sub = self.optional_script_id(pre.first());
@@ -3375,6 +3669,7 @@ impl<'a> MathmlCompactParser<'a> {
                             .then(|| self.enter_script_child_style(parent_tag, 1))
                             .flatten();
                         let id = self.parse_element_by_name(name, &e)?;
+                        let id = self.function_argument(id);
                         self.restore_style(previous);
                         if !seen_base {
                             base = id;
@@ -3451,7 +3746,54 @@ impl<'a> MathmlCompactParser<'a> {
 // Helpers (no arena access needed)
 // ---------------------------------------------------------------------------
 
+/// A set of nodes, one bit each.
+#[derive(Default)]
+struct NodeSet(Vec<u64>);
+
+impl NodeSet {
+    fn insert(&mut self, id: NodeId) {
+        let at = id.index();
+        if self.0.len() <= at / 64 {
+            self.0.resize(at / 64 + 1, 0);
+        }
+        self.0[at / 64] |= 1 << (at % 64);
+    }
+
+    fn contains(&self, id: NodeId) -> bool {
+        let at = id.index();
+        self.0
+            .get(at / 64)
+            .is_some_and(|word| word & (1 << (at % 64)) != 0)
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
 #[inline]
+/// Whether an element's children are a list, rather than arguments.
+fn is_list(tag: &str) -> bool {
+    matches!(
+        tag,
+        "math"
+            | "mrow"
+            | "mstyle"
+            | "msqrt"
+            | "mtd"
+            | "mpadded"
+            | "mphantom"
+            | "menclose"
+            | "merror"
+    )
+}
+
+/// Whether a lone letter is italic in `<mi>` (MathML Core, appendix C.1).
+pub(crate) fn has_math_italic(ch: char) -> bool {
+    matches!(ch, '\u{131}' | '\u{237}')
+        || crate::unicode::fonts::styled_char(ch, TextStyle::Italic).is_some()
+}
+
 fn is_true_mathml_boolean(value: &str) -> bool {
     value.trim().eq_ignore_ascii_case("true")
 }
@@ -3585,6 +3927,7 @@ struct OperatorAttributes {
     zero_lspace: bool,
     zero_rspace: bool,
     separator: bool,
+    thick: bool,
 }
 
 impl OperatorAttributes {
@@ -3736,11 +4079,14 @@ fn operator_attributes(
                 result.constrained |= inspect_fences;
             },
             "lspace" | "rspace" => {
-                let zero = is_zero_length(&fence_attr_value(&attr.value));
+                let value = fence_attr_value(&attr.value);
+                let zero = is_zero_length(&value);
                 if attr.key.as_ref() == "lspace" {
                     result.zero_lspace = zero;
                 } else {
                     result.zero_rspace = zero;
+                    // MathJax's `\bmod`.
+                    result.thick = matches!(value.trim(), "thickmathspace" | "0.2778em");
                 }
                 result.constrained |= inspect_fences;
             },
@@ -4182,7 +4528,9 @@ struct MspaceAttributes<'a> {
     style: Option<Cow<'a, str>>,
     linebreak: Option<Cow<'a, str>>,
     kern: Option<Cow<'a, str>>,
-    has_dimension: bool,
+    height: Option<Cow<'a, str>>,
+    depth: Option<Cow<'a, str>>,
+    background: Option<Cow<'a, str>>,
 }
 
 impl MspaceAttributes<'_> {
@@ -4195,7 +4543,8 @@ impl MspaceAttributes<'_> {
             self.linebreak.as_deref().map(str::trim),
             Some("newline" | "indentingnewline")
         ) && self.width.is_none()
-            && !self.has_dimension
+            && self.height.is_none()
+            && self.depth.is_none()
     }
 
     /// The width; `None` when it is not a length. A zero width with a
@@ -5118,10 +5467,22 @@ mod tests {
             assert_eq!(*sub, MathNode::Identifier("a".into()));
             assert_eq!(*sup, MathNode::Identifier("b".into()));
         }
-        assert_eq!(
-            parse_one("<math><mi>lim</mi></math>"),
-            MathNode::Identifier("lim".into())
-        );
+        // KaTeX, MathJax and the writer spell a function as `<mi>`.
+        for (xml, node) in [
+            (
+                "<math><mi>lim</mi></math>",
+                MathNode::Operator(OperatorAttr {
+                    name: "lim".into(),
+                    limit_style: LimitStyle::Default,
+                }),
+            ),
+            (
+                r#"<math><mi mathvariant="normal">lim</mi></math>"#,
+                MathNode::Identifier("lim".into()),
+            ),
+        ] {
+            assert_eq!(parse_one(xml), node);
+        }
     }
 
     #[test]
@@ -5982,7 +6343,7 @@ mod tests {
             let heap =
                 crate::writer::mathml::MathmlWriter::write(&original.expr(), &config).unwrap();
             assert_eq!(heap, compact, "{source}");
-            assert!(compact.contains(&format!(r#"fence="false" stretchy="true" form="{form}""#)));
+            assert!(compact.contains(&format!(r#"fence="false" stretchy="false" form="{form}""#)));
             assert!(!compact.contains("data-mjx-texclass"), "{compact}");
             let reread = crate::from_mathml(&compact).unwrap();
             assert_eq!(reread.expr(), original.expr(), "{source}: {compact}");
@@ -5995,7 +6356,7 @@ mod tests {
             .unwrap();
         let from_unicode = crate::from_unicode_math(&unicode).unwrap();
         let unicode_mathml = from_unicode.to_mathml().unwrap();
-        assert!(unicode_mathml.contains(r#"fence="false" stretchy="true" form="prefix">⟨"#));
+        assert!(unicode_mathml.contains(r#"fence="false" stretchy="false" form="prefix">⟨"#));
         assert!(
             !unicode_mathml.contains("data-mjx-texclass"),
             "{unicode_mathml}"

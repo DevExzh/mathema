@@ -539,7 +539,8 @@ fn bare_delimiters_keep_their_size() {
     );
     check(
         r"\lvert x\rvert",
-        r#"<mo stretchy="false" form="prefix">|</mo><mi>x</mi><mo stretchy="false" form="postfix">|</mo>"#,
+        // MathJax's spelling, which keeps TeX's class.
+        r#"<mo fence="false" stretchy="false" form="prefix" data-mjx-texclass="OPEN">|</mo><mi>x</mi><mo fence="false" stretchy="false" form="postfix" data-mjx-texclass="CLOSE">|</mo>"#,
     );
     check(
         r"\vert",
