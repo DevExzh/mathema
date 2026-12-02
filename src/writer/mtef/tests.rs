@@ -1889,6 +1889,14 @@ fn astral_alphanumerics_without_an_mtef_style_are_plain_in_lenient_mode() {
             other => panic!("{ch}: {:?}", other.map(|_| ())),
         };
         assert!(message.contains("16 bits"), "{message}");
+        assert!(
+            message.contains(if base == "k" {
+                "double-struck"
+            } else {
+                "sans-serif"
+            }),
+            "{message}"
+        );
         let source = crate::from_mathml_with(&mathml, &lenient).unwrap();
         let (bytes, diagnostics) = source
             .to_mtef_bytes_with_diagnostics(&MtefWriteOptions::default())

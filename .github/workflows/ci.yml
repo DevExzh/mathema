@@ -210,6 +210,9 @@ jobs:
                 format="${target#fuzz_}"
                 cargo +nightly fuzz run "$target" "fuzz/corpus/$target" "fuzz/seeds/${format%_roundtrip}" -- \
                   -max_total_time=30 -runs=100000 ;;
+              fuzz_mtef_ole)
+                cargo +nightly fuzz run "$target" "fuzz/corpus/$target" fuzz/seeds/mtef-ole -- \
+                  -max_total_time=30 -runs=100000 ;;
               *)
                 cargo +nightly fuzz run "$target" -- -max_total_time=30 -runs=100000 ;;
             esac

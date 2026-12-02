@@ -791,3 +791,187 @@ fn the_input_limit_counts_the_container() {
         Err(Error::InputTooLarge { .. })
     ));
 }
+
+// ── Boundaries ─────────────────────────────────────────────────────────
+
+/// `\alpha= \frac{l}{r}` padded with zeros to `len` stream bytes.
+fn padded_equation_native(len: usize) -> Vec<u8> {
+    let mut data = equation_native();
+    data[8..12].copy_from_slice(&(len as u32 - 28).to_le_bytes());
+    data.resize(len, 0);
+    data
+}
+
+#[test]
+fn streams_whose_size_is_a_whole_number_of_sectors() {
+    // 320 = 5 mini sectors, 4096 = the cutoff (a regular stream of 8
+    // sectors), 8192 = 16 sectors.
+    for len in [320, 4096, 8192] {
+        let data = padded_equation_native(len);
+        let built = build(vec![Node::Stream("Equation Native", data.clone())], false);
+        assert_eq!(latex(&built.bytes), FRACTION, "{len}");
+        let found = MtefReader::ole_equations(&built.bytes).unwrap();
+        assert_eq!(found[0].data, data, "{len}");
+    }
+    // The stream itself, byte for byte, when it is not padded.
+    let built = simple();
+    assert_eq!(
+        MtefReader::ole_equations(&built.bytes).unwrap()[0].data,
+        large_equation_native()
+    );
+}
+
+#[test]
+fn a_4096_byte_stream_is_not_in_the_mini_stream() {
+    // The test writer puts a 4096-byte stream in regular sectors; reading it
+    // from the mini stream instead finds other bytes.
+    let data = padded_equation_native(4096);
+    let built = build(
+        vec![
+            Node::Stream("Small", vec![0xAB; 600]),
+            Node::Stream("Equation Native", data.clone()),
+        ],
+        false,
+    );
+    assert_eq!(
+        MtefReader::ole_equations(&built.bytes).unwrap()[0].data,
+        data
+    );
+}
+
+#[test]
+fn a_name_of_the_same_length_is_another_name() {
+    for name in ["Equation Nativf", "Fquation Native", "Equation_Native"] {
+        let built = build(vec![Node::Stream(name, equation_native())], false);
+        assert!(
+            strict_error(&built.bytes).contains("holds no equation"),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn storages_are_searched_32_levels_deep() {
+    fn nest(depth: usize, leaf: Node) -> Node {
+        (0..depth).fold(leaf, |inner, _| Node::Storage("S", vec![inner]))
+    }
+    let at = |depth| {
+        build(
+            vec![nest(
+                depth,
+                Node::Stream("Equation Native", equation_native()),
+            )],
+            false,
+        )
+    };
+    assert_eq!(latex(&at(31).bytes), FRACTION);
+    assert!(strict_error(&at(32).bytes).contains("holds no equation"));
+}
+
+#[test]
+fn the_root_entry_must_be_a_root() {
+    let mut built = simple();
+    let kind = built.entry(0) + 66;
+    built.bytes[kind] = 1;
+    assert_damaged(&built.bytes, "no root entry");
+}
+
+#[test]
+fn a_version_4_size_uses_its_high_half() {
+    let mut built = build(
+        vec![Node::Stream("Equation Native", large_equation_native())],
+        true,
+    );
+    let high = built.entry(1) + 124;
+    built.set_u32(high, 1);
+    assert_damaged(&built.bytes, "more than the input holds");
+}
+
+#[test]
+fn a_header_alone_is_not_short() {
+    let built = simple();
+    let error = strict_error(&built.bytes[..512]);
+    assert!(!error.contains("header needs"), "{error}");
+    assert!(error.contains("damaged"), "{error}");
+}
+
+#[test]
+fn fat_sectors_listed_in_a_difat_sector_are_read() {
+    let mut built = simple();
+    let sector_len = built.sector_len;
+    // Move the FAT sector's index from the header to a new DIFAT sector at
+    // the end, in its last entry before the link.
+    let difat = (built.bytes.len() / sector_len - 1) as u32;
+    let mut sector = vec![0xFFu8; sector_len];
+    let last = sector_len / 4 - 2;
+    sector[4 * last..4 * last + 4].copy_from_slice(&0u32.to_le_bytes());
+    sector[sector_len - 4..].copy_from_slice(&END.to_le_bytes());
+    built.bytes.extend_from_slice(&sector);
+    built.set_u32(76, FREE);
+    built.set_u32(68, difat);
+    built.set_u32(72, 1);
+    assert_eq!(latex(&built.bytes), FRACTION);
+}
+
+#[test]
+fn the_class_can_be_named_by_the_program_id_alone() {
+    let mtef = fixture("mtef/v3-pile.bin");
+    let golden = latex(&mtef);
+    // User type, clipboard format (none, a standard one, a named one), and
+    // the program identifier.
+    let with_clipboard = |clipboard: &[u8]| {
+        let mut out = vec![0u8; 28];
+        out.extend_from_slice(&7u32.to_le_bytes());
+        out.extend_from_slice(b"Object\0");
+        out.extend_from_slice(clipboard);
+        out.extend_from_slice(&11u32.to_le_bytes());
+        out.extend_from_slice(b"Equation.3\0");
+        out
+    };
+    let mut named = 13u32.to_le_bytes().to_vec();
+    named.extend_from_slice(b"Native Data\0\0");
+    for clipboard in [
+        0u32.to_le_bytes().to_vec(),
+        [0xFF, 0xFF, 0xFF, 0xFF, 3, 0, 0, 0].to_vec(),
+        [0xFE, 0xFF, 0xFF, 0xFF, 3, 0, 0, 0].to_vec(),
+        named,
+    ] {
+        let built = build(
+            vec![
+                Node::Stream("\u{1}CompObj", with_clipboard(&clipboard)),
+                Node::Stream("\u{1}Ole10Native", ole10(&mtef)),
+            ],
+            false,
+        );
+        assert_eq!(latex(&built.bytes), golden, "{clipboard:?}");
+    }
+}
+
+#[test]
+fn reading_a_container_charges_the_work_budget() {
+    use mathema::{RequestControl, from_mtef_bytes_with_control};
+    fn least_budget(bytes: &[u8]) -> usize {
+        let fits = |budget| {
+            from_mtef_bytes_with_control(
+                bytes,
+                &Config::default(),
+                &RequestControl::with_max_work(budget),
+            )
+            .is_ok()
+        };
+        let (mut low, mut high) = (0, 1 << 20);
+        assert!(fits(high));
+        while low + 1 < high {
+            let mid = (low + high) / 2;
+            if fits(mid) { high = mid } else { low = mid }
+        }
+        high
+    }
+    // A 1 MiB stream: 256 sectors of 4096 bytes, one work unit for every 8.
+    let data = padded_equation_native(1 << 20);
+    let built = build(vec![Node::Stream("Equation Native", data.clone())], true);
+    let alone = least_budget(&data);
+    let contained = least_budget(&built.bytes);
+    assert!(contained > alone + 16, "{alone} {contained}");
+    assert!(contained < alone + 80, "{alone} {contained}");
+}

@@ -75,3 +75,8 @@ doc = false
 name = "fuzz_unicode_math_roundtrip"
 path = "fuzz_targets/fuzz_unicode_math_roundtrip.rs"
 doc = false
+
+[[bin]]
+name = "fuzz_mtef_ole"
+path = "fuzz_targets/fuzz_mtef_ole.rs"
+doc = false
