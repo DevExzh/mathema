@@ -4,6 +4,7 @@
 use super::{fonts_registry::FontId, glyph_variants::Axis};
 use std::ops::Range;
 
+mod index;
 mod outline;
 pub(crate) use outline::{OutlineBuilder, replay};
 
@@ -66,24 +67,26 @@ fn by_gid<const N: usize>(range: Range<usize>, gid: GlyphId) -> Option<usize> {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Face(records::FaceDesc);
+pub(crate) struct Face(usize);
 
 #[inline]
 pub(crate) const fn face(id: FontId) -> Face {
-    let index = id.physical().index();
-    Face(records::FaceDesc(
-        sections::FACES.start + records::FaceDesc::SIZE * index,
-    ))
+    Face(id.physical().index())
 }
 
 impl Face {
     #[inline]
+    const fn descriptor(self) -> records::FaceDesc {
+        records::FaceDesc(sections::FACES.start + records::FaceDesc::SIZE * self.0)
+    }
+
+    #[inline]
     pub(crate) const fn units_per_em(self) -> u16 {
-        self.0.upem()
+        self.descriptor().upem()
     }
     #[inline]
     pub(super) const fn number_of_glyphs(self) -> u16 {
-        self.0.glyph_count()
+        self.descriptor().glyph_count()
     }
 
     #[inline]
@@ -104,14 +107,30 @@ impl Face {
 
     #[inline]
     pub(crate) fn glyph_index(self, ch: char) -> Option<GlyphId> {
-        Self::cmap(self.0.unicode(), self.0.unicode_count(), ch)
+        let cp = ch as usize;
+        let gid = if ch.is_ascii() {
+            index::ASCII[self.0][cp]
+        } else if self.0 == FontId::Math.index() && index::MATH_ALPHANUMERICS.contains(&cp) {
+            index::ALPHANUMERIC[cp - index::MATH_ALPHANUMERICS.start]
+        } else {
+            return Self::cmap(
+                self.descriptor().unicode(),
+                self.descriptor().unicode_count(),
+                ch,
+            );
+        };
+        (gid != u16::MAX).then_some(GlyphId(gid))
     }
 
     #[cfg(feature = "raster")]
     pub(super) fn raster_gid(self, ch: char) -> GlyphId {
-        Self::cmap(self.0.raster(), self.0.raster_count(), ch)
-            .or_else(|| self.glyph_index(ch))
-            .unwrap_or(GlyphId(0))
+        Self::cmap(
+            self.descriptor().raster(),
+            self.descriptor().raster_count(),
+            ch,
+        )
+        .or_else(|| self.glyph_index(ch))
+        .unwrap_or(GlyphId(0))
     }
 
     #[inline]
@@ -121,7 +140,7 @@ impl Face {
         }
         let record = records::Glyph(
             sections::GLYPHS.start
-                + self.0.glyphs() as usize
+                + self.descriptor().glyphs() as usize
                 + records::Glyph::SIZE * usize::from(gid.0),
         );
         Some(GlyphRow {
@@ -142,6 +161,7 @@ impl Face {
             .filter(|row| row.path != 0)
             .map(|row| row.bounds)
     }
+    #[cfg(test)]
     #[inline]
     pub(crate) fn glyph_hor_advance(self, gid: GlyphId) -> Option<u16> {
         self.row(gid).map(|row| row.advance)
@@ -149,21 +169,27 @@ impl Face {
 }
 
 #[inline]
-fn math_value(id: FontId, gid: GlyphId, range: Range<usize>) -> Option<i16> {
+fn math_value(
+    id: FontId,
+    gid: GlyphId,
+    index: &index::GidIndex,
+    range: Range<usize>,
+) -> Option<i16> {
     if !id.physical().is_math() {
         return None;
     }
-    by_gid::<{ records::MathValue::SIZE }>(range, gid).map(|at| records::MathValue(at).value())
+    let n = index.row(gid)?;
+    Some(records::MathValue(range.start + n * records::MathValue::SIZE).value())
 }
 
 #[inline]
 pub(super) fn italic(id: FontId, gid: GlyphId) -> Option<i16> {
-    math_value(id, gid, sections::ITALICS)
+    math_value(id, gid, &index::ITALICS, sections::ITALICS)
 }
 
 #[inline]
 pub(super) fn accent(id: FontId, gid: GlyphId) -> Option<i16> {
-    math_value(id, gid, sections::ACCENTS)
+    math_value(id, gid, &index::ACCENTS, sections::ACCENTS)
 }
 
 #[inline]
@@ -173,7 +199,8 @@ pub(super) fn script_pair(ch: char) -> Option<[GlyphId; 2]> {
 
 #[inline]
 pub(super) fn script_gids(gid: GlyphId) -> Option<[GlyphId; 2]> {
-    let rec = records::Script(by_gid::<{ records::Script::SIZE }>(sections::SCRIPTS, gid)?);
+    let rec =
+        records::Script(sections::SCRIPTS.start + index::SCRIPTS.row(gid)? * records::Script::SIZE);
     Some([GlyphId(rec.script()), GlyphId(rec.scriptscript())])
 }
 

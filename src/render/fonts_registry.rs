@@ -256,8 +256,18 @@ pub(super) fn face_glyph_metrics(font: FontId, ch: char) -> Option<GlyphMetrics>
     let f = face(font);
     let upem = f64::from(f.units_per_em());
     let gid = glyph_index(font, ch)?;
-    let width = f64::from(f.glyph_hor_advance(gid).unwrap_or(0)) / upem;
-    let (height, depth) = match f.glyph_bounding_box(gid) {
+    #[cfg(not(mathema_font_tables))]
+    let (advance, bounds) = (
+        f.glyph_hor_advance(gid).unwrap_or(0),
+        f.glyph_bounding_box(gid),
+    );
+    #[cfg(mathema_font_tables)]
+    let (advance, bounds) = {
+        let row = f.row(gid)?;
+        (row.advance, (row.path != 0).then_some(row.bounds))
+    };
+    let width = f64::from(advance) / upem;
+    let (height, depth) = match bounds {
         Some(bbox) => (
             (f64::from(bbox.y_max) / upem).max(0.0),
             (-f64::from(bbox.y_min) / upem).max(0.0),
