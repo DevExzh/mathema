@@ -1,8 +1,7 @@
 //! Public renderer goldens, compiled as an external consumer of the selected revision.
 use mathema::render::{
-    RenderOptions, SvgLimits, SvgMode, SvgOptions, prepare_render_compact, raster,
-    render_to_svg, render_to_svg_compact_with_options, render_to_svg_standalone,
-    render_to_svg_with_options,
+    RenderOptions, SvgLimits, SvgMode, SvgOptions, prepare_render_compact, raster, render_to_svg,
+    render_to_svg_compact_with_options, render_to_svg_standalone, render_to_svg_with_options,
 };
 use std::{fmt::Write, fs, path::Path};
 
