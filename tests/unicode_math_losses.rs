@@ -174,3 +174,36 @@ fn expressible_constructs_read_back() {
         );
     }
 }
+
+fn unicode_math_messages(latex: &str) -> Vec<String> {
+    let read = from_latex(latex).unwrap();
+    let (_, diagnostics) = read.to_unicode_math_with_diagnostics().unwrap();
+    diagnostics.into_iter().map(|d| d.message).collect()
+}
+
+/// Losses only some inputs show, and near misses that are no loss.
+#[test]
+fn edge_losses_are_reported_and_near_misses_are_not() {
+    // A row spacing without \jot (cases: \arraystretch 1.2) is a loss.
+    let stretched = unicode_math_messages(r"\begin{cases}a&b\\c&d\end{cases}");
+    assert!(names(stretched.clone(), "row spacing"), "{stretched:?}");
+    // Fixed brackets around a tall operand are noted: UnicodeMath brackets grow.
+    let fixed = unicode_math_messages(r"(\frac{a}{b})");
+    assert!(names(fixed.clone(), "brackets grow"), "{fixed:?}");
+    // A blank bold text has nothing to lose.
+    let blank = unicode_math_messages(r"a\textbf{ }b");
+    assert!(blank.is_empty(), "{blank:?}");
+    // A cell's own style is reported with the table, not as a style switch.
+    let small = unicode_math_messages(r"\begin{smallmatrix}a\end{smallmatrix}");
+    assert!(names(small.clone(), "no style for the cells"), "{small:?}");
+    assert!(!names(small.clone(), "style switch"), "{small:?}");
+    // A bar read back as a fence of another class is spelled alike in MathML.
+    let bar = unicode_math_messages(r"a\vert b\Vert c");
+    assert!(!names(bar.clone(), "spacing class"), "{bar:?}");
+    // Quoted letters of a math alphabet that is no text face keep their
+    // letters: LaTeX text has no such alphabet.
+    for (unicode, latex) in [("\"𝕒𝕓\"", r"\text{𝕒𝕓}"), ("\"𝔞\"", r"\text{𝔞}")] {
+        let read = from_unicode_math(unicode).unwrap();
+        assert_eq!(read.to_latex().unwrap(), latex, "{unicode}");
+    }
+}
