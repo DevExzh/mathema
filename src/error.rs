@@ -264,9 +264,10 @@ impl std::fmt::Display for LimitKind {
 /// Cooperative cancellation and work budget for one parsing or conversion
 /// request.
 ///
-/// A control can be cloned and shared with a worker that owns the request. The
-/// reader checkpoints are thread-local to the controlled call, so concurrent
-/// requests do not share counters or cancellation state.
+/// Clones share one work counter, work ceiling and cancellation flag, including
+/// across threads. Work from successive or concurrent calls accumulates against
+/// that ceiling. Use [`fork()`](Self::fork) to start an independent request
+/// with the same ceiling.
 #[derive(Clone, Debug)]
 pub struct RequestControl {
     state: Arc<RequestState>,
@@ -289,13 +290,7 @@ impl RequestControl {
     /// Create a request control with no work ceiling.
     #[must_use]
     pub fn new() -> Self {
-        Self {
-            state: Arc::new(RequestState {
-                cancelled: Arc::new(AtomicBool::new(false)),
-                work: AtomicUsize::new(0),
-                max_work: None,
-            }),
-        }
+        Self::with_ceiling(None)
     }
 
     /// Create a request control with a maximum number of cooperative work
@@ -303,11 +298,22 @@ impl RequestControl {
     /// reader implementation.
     #[must_use]
     pub fn with_max_work(max_work: usize) -> Self {
+        Self::with_ceiling(Some(max_work))
+    }
+
+    /// Start a fresh, uncancelled request with this control's work ceiling and
+    /// a zero work counter. Cancelling either request affects only its clones.
+    #[must_use]
+    pub fn fork(&self) -> Self {
+        Self::with_ceiling(self.state.max_work)
+    }
+
+    fn with_ceiling(max_work: Option<usize>) -> Self {
         Self {
             state: Arc::new(RequestState {
                 cancelled: Arc::new(AtomicBool::new(false)),
                 work: AtomicUsize::new(0),
-                max_work: Some(max_work),
+                max_work,
             }),
         }
     }

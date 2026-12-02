@@ -497,6 +497,32 @@ fn bounded_svg_preserves_missing_glyph_and_host_paint_diagnostics() {
 }
 
 #[test]
+fn clones_share_work_and_cancellation_while_forks_start_fresh() {
+    let control = RequestControl::with_max_work(3);
+    let worker = control.clone();
+    thread::spawn(move || worker.checkpoint(2))
+        .join()
+        .unwrap()
+        .unwrap();
+    assert_eq!(control.work(), 2);
+    assert!(control.checkpoint(2).is_err());
+    control.cancel();
+    assert!(control.clone().is_cancelled());
+
+    let independent = control.fork();
+    assert_eq!(independent.work(), 0);
+    independent.checkpoint(3).unwrap();
+    assert!(matches!(
+        independent.checkpoint(1),
+        Err(Error::LimitExceeded {
+            kind: mathema::LimitKind::Work,
+            limit: 3,
+        })
+    ));
+    assert_eq!(control.work(), 2);
+}
+
+#[test]
 fn concurrent_charges_share_one_work_limit() {
     let control = RequestControl::with_max_work(101);
     let start = std::sync::Barrier::new(4);
