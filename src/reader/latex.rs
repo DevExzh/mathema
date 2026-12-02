@@ -657,10 +657,8 @@ mod tests {
 
     #[test]
     fn pmod() {
-        let node = parse_one("\\pmod{n}");
-        let MathNode::Row(nodes) = node else {
-            panic!("{node:?}");
-        };
+        // The expansion joins the list it is in.
+        let nodes = parse("\\pmod{n}");
         assert!(matches!(&nodes[1], MathNode::Symbol(SymbolKind::Open, _)));
         assert!(matches!(&nodes[2], MathNode::Operator(_)));
     }

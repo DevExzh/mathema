@@ -3524,8 +3524,10 @@ fn pod_is_a_parenthesis() {
     // parenthesis, and `mod` with 6mu after it.
     let latex = |input: &str| crate::from_latex(input).unwrap().to_latex().unwrap();
     for (input, output) in [
-        (r"a\pod{6}", r"a{\quad (6)}"),
-        (r"a\pmod 6", r"a{\quad (\operatorname{mod}\,6)}"),
+        (r"a\pod{6}", r"a\quad (6)"),
+        (r"a\pmod 6", r"a\quad (\operatorname{mod}\,6)"),
+        // `(#1)`: scripts after the argument are the parenthesis's.
+        (r"a\pod{6}^2", r"a\quad (6)^{2}"),
     ] {
         assert_eq!(latex(input), output);
         assert_eq!(latex(output), output);

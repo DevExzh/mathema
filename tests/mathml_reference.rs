@@ -1161,3 +1161,17 @@ fn authored_operator_properties_are_kept() {
     );
     assert_eq!(katex.to_latex().unwrap(), "|x|");
 }
+
+/// amsmath's `\mod#1`, `\pod#1` and `\pmod#1` do not group their argument:
+/// in `\mod{a+b}^2` the exponent is b's, in `\pmod{n}^2` the parenthesis's,
+/// as TeX, KaTeX and MathJax set them.
+#[test]
+fn mod_arguments_are_not_groups() {
+    let mathml = |latex: &str| convert(latex, LaTeX, MathML).unwrap();
+    assert_eq!(mathml(r"a\mod{a+b}^2"), mathml(r"a\mod{a+b^2}"));
+    assert!(mathml(r"a\mod{a+b}^2").contains("<msup><mi>b</mi>"));
+    assert!(mathml(r"a\pmod{n}^2").contains(r#"<msup><mo stretchy="false">)</mo>"#));
+    assert!(mathml(r"a\pod{n}^2").contains(r#"<msup><mo stretchy="false">)</mo>"#));
+    // A single token is the argument as it is.
+    assert!(mathml(r"a\mod n^2").contains("<msup><mi>n</mi>"));
+}

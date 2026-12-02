@@ -2325,6 +2325,9 @@ pub(crate) struct LatexCompactParser {
     /// base of its own (`^`, `_` or `'` after white space), which TeX attaches to the
     /// preceding atom.
     implicit_base_script: Option<NodeId>,
+    /// A row standing for a macro's expansion (`\mod{a+b}`), whose items
+    /// join the list it is read in.
+    spliced_row: Option<NodeId>,
     /// Whether the current old-style font declaration began in the top-level
     /// expression. Such scopes retain Mathema's existing hard source-newline
     /// behavior while nested group parsers continue to treat newlines as
@@ -2415,6 +2418,7 @@ impl LatexCompactParser {
             infix_markers: Vec::new(),
             infix_reported: HashSet::new(),
             implicit_base_script: None,
+            spliced_row: None,
             font_scope_preserve_breaks: false,
             in_left_right: false,
             fence_list: false,
@@ -2966,6 +2970,12 @@ impl LatexCompactParser {
                 prev,
                 id,
             ));
+            return;
+        }
+        if self.spliced_row.take() == Some(id)
+            && let CompactNode::Row(span) = *self.arena.node(id)
+        {
+            ids.extend_from_slice(self.arena.children(span));
             return;
         }
         ids.push(id);
@@ -4304,7 +4314,7 @@ impl LatexCompactParser {
 
             // --- Mod operators ---
             "pmod" | "pod" => self.parse_pmod(input, name),
-            "mod" => Ok((input, self.parse_mod())),
+            "mod" => self.parse_mod(input),
 
             // --- Kern/space dimension commands ---
             "kern" | "mkern" | "hskip" | "mskip" => self.parse_kern(input, name),
@@ -6435,11 +6445,13 @@ impl LatexCompactParser {
         ))
     }
 
-    /// amsmath's `\mod`: the space, `{\operator@font mod}`, which is an
-    /// ordinary atom (no operator space, in a group or not), and `\,\,`.
+    /// amsmath's `\mod#1`: the space, `{\operator@font mod}`, which is an
+    /// ordinary atom (no operator space, in a group or not), and `\,\,`
+    /// before its argument, which is not grouped: in `\mod{a+b}^2` the
+    /// exponent is b's.
     #[cold]
     #[inline(never)]
-    fn parse_mod(&mut self) -> NodeId {
+    fn parse_mod<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
         let space = self.mod_space(12);
         let content = self.mod_operator();
         let name = self.arena.push_node(CompactNode::MathAtom {
@@ -6449,8 +6461,41 @@ impl LatexCompactParser {
         let after = self
             .arena
             .push_node(CompactNode::Space(Rational::new(6, 18)));
-        let span = self.arena.push_children_deferred(&[space, name, after]);
-        self.arena.push_node(CompactNode::Row(span))
+        let mut nodes: SmallVec<[NodeId; 8]> = SmallVec::from_slice(&[space, name, after]);
+        let input = self.unbraced_argument(input, &mut nodes)?;
+        Ok((input, self.spliced(&nodes)))
+    }
+
+    /// A macro argument in braces, which the macro's body does not group:
+    /// its items, with any scripts after the closing brace on the last.
+    fn unbraced_argument<'a>(
+        &mut self,
+        input: &'a str,
+        nodes: &mut SmallVec<[NodeId; 8]>,
+    ) -> std::result::Result<&'a str, nom::Err<nom::error::Error<&'a str>>> {
+        let (rest, _) = ws(input)?;
+        if !rest.starts_with('{') {
+            return Ok(input);
+        }
+        let (rest, group) = self.parse_braced_group(rest)?;
+        match *self.arena.node(group) {
+            CompactNode::Row(span) if !span.is_empty() => {
+                nodes.extend_from_slice(self.arena.children(span));
+            },
+            _ => nodes.push(group),
+        }
+        let base = nodes[nodes.len() - 1];
+        let (rest, scripted) = self.parse_scripts(rest, base)?;
+        *nodes.last_mut().expect("the argument") = scripted;
+        Ok(rest)
+    }
+
+    /// A row of `nodes` that joins the list around it.
+    fn spliced(&mut self, nodes: &[NodeId]) -> NodeId {
+        let span = self.arena.push_children_deferred(nodes);
+        let row = self.arena.push_node(CompactNode::Row(span));
+        self.spliced_row = Some(row);
+        row
     }
 
     fn mod_operator(&mut self) -> NodeId {
@@ -6484,7 +6529,7 @@ impl LatexCompactParser {
         };
         let open = delimiter(SymbolKind::Open, "(");
         let close = delimiter(SymbolKind::Close, ")");
-        let mut nodes: SmallVec<[NodeId; 6]> = SmallVec::from_slice(&[space, open]);
+        let mut nodes: SmallVec<[NodeId; 8]> = SmallVec::from_slice(&[space, open]);
         if name == "pmod" {
             nodes.push(self.mod_operator());
             // The operator's thin space makes it 6mu.
@@ -6493,9 +6538,15 @@ impl LatexCompactParser {
                     .push_node(CompactNode::Space(Rational::new(3, 18))),
             );
         }
-        nodes.extend([content, close]);
-        let span = self.arena.push_children_deferred(&nodes);
-        Ok((input, self.arena.push_node(CompactNode::Row(span))))
+        // `(#1)`: the argument's braces group nothing, and scripts after
+        // them are the closing parenthesis's.
+        match *self.arena.node(content) {
+            CompactNode::Row(span) => nodes.extend_from_slice(self.arena.children(span)),
+            _ => nodes.push(content),
+        }
+        let (input, close) = self.parse_scripts(input, close)?;
+        nodes.push(close);
+        Ok((input, self.spliced(&nodes)))
     }
 
     /// A kern takes a fixed dimension. Glue additionally accepts stretch and
