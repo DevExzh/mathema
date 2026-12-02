@@ -600,7 +600,12 @@ fn fence_target(
     depth: f64,
 ) -> f64 {
     let distance = (height - params.axis_height * size).max(depth + params.axis_height * size);
-    let required = (distance / 500.0 * 901.0).max(2.0 * distance - 0.5 * size);
+    // TeX divides the distance in scaled points before multiplying by
+    // delimiterfactor. Rounding after the multiplication can select the
+    // next glyph at a variant boundary (e.g. angle brackets around an integral).
+    const SP_PER_EM: f64 = 10.0 * 65536.0;
+    let factored = ((distance * SP_PER_EM).round() / 500.0).floor() * 901.0 / SP_PER_EM;
+    let required = factored.max(2.0 * distance - 0.5 * size);
     let target = match (genfrac, display, round) {
         (false, _, _) => required,
         (true, true, true) => required.max(params.delim1 * size),

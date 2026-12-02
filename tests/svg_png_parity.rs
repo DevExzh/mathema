@@ -443,7 +443,7 @@ fn large_font_keeps_a_margin_on_each_canvas() {
         .unwrap();
         assert_eq!((svg.0, svg.1), (png.0, png.1));
         for (w, h, pixels) in [svg, png] {
-            for (i, px) in pixels.chunks_exact(4).enumerate() {
+            for (i, px) in pixels.as_chunks::<4>().0.iter().enumerate() {
                 let (x, y) = (i as u32 % w, i as u32 / w);
                 if x == 0 || y == 0 || x == w - 1 || y == h - 1 {
                     assert!(px[3] == 0 || px[..3] == [255; 3], "{size}px at {x},{y}");

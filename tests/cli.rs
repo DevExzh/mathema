@@ -1814,3 +1814,31 @@ fn render_scale_and_automatic_width_fit() {
         .success()
         .stderr(predicate::str::contains("downscaled raster"));
 }
+
+#[cfg(feature = "render")]
+#[test]
+fn default_render_names_and_annotates_the_formula() {
+    let svg = mathema()
+        .args(["render", "--from", "latex", "x^2"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let doc = roxmltree::Document::parse(std::str::from_utf8(&svg).unwrap()).unwrap();
+    assert_eq!(doc.root_element().attribute("role"), Some("img"));
+    assert_eq!(
+        doc.descendants()
+            .find(|n| n.has_tag_name("title"))
+            .unwrap()
+            .text(),
+        Some("x^2")
+    );
+    assert_eq!(
+        doc.descendants()
+            .find(|n| n.has_tag_name("annotation"))
+            .unwrap()
+            .text(),
+        Some("x^2")
+    );
+}

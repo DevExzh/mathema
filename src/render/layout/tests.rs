@@ -3794,6 +3794,12 @@ fn cancellation_and_inline_integrals_match_xetex_boxes() {
         (r"\cancel{x}", 0.572, 0.7155, 0.0345),
         (r"\bcancel{x}", 0.572, 0.7155, 0.0345),
         (r"\xcancel{x}", 0.572, 0.7155, 0.0345),
+        (
+            r"\left\langle\int\middle| x\right\rangle",
+            2.293,
+            0.8055,
+            0.3055,
+        ),
         (r"\int", 0.665, 0.8055, 0.3055),
     ] {
         assert_arena_heap_equivalent(tex, MathStyle::Text);
