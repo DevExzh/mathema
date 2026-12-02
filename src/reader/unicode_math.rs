@@ -3646,7 +3646,10 @@ pub(crate) fn is_run_char(c: char) -> bool {
 /// and operators that make up most other characters of a formula.
 pub(crate) fn is_alphanumeric(c: char) -> bool {
     match c {
-        '\u{2000}'..='\u{206F}' | '\u{2190}'..='\u{23FF}' | '\u{27C0}'..='\u{2AFF}' => false,
+        '\u{2000}'..='\u{206F}'
+        | '\u{2190}'..='\u{23FF}'
+        | '\u{2500}'..='\u{25FF}'
+        | '\u{27C0}'..='\u{2AFF}' => false,
         '〖' | '〗' => false,
         _ => c.is_alphanumeric(),
     }

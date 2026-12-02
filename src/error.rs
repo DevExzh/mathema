@@ -516,6 +516,7 @@ impl RequestControl {
         self.checkpoint(0)?;
         let guard =
             ActiveControlGuard(ACTIVE_CONTROL.with(|slot| slot.replace(Some(self.clone()))));
+        CONTROLLED.with(|controlled| controlled.set(true));
         let result = f();
         drop(guard);
         let value = result?;
@@ -531,6 +532,9 @@ impl RequestControl {
 
 thread_local! {
     static ACTIVE_CONTROL: RefCell<Option<RequestControl>> = const { RefCell::new(None) };
+    /// Whether `ACTIVE_CONTROL` holds a control: a checkpoint outside any
+    /// reads this flag only, not the cell it would borrow.
+    static CONTROLLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 struct ActiveControlGuard(Option<RequestControl>);
@@ -538,6 +542,7 @@ struct ActiveControlGuard(Option<RequestControl>);
 impl Drop for ActiveControlGuard {
     fn drop(&mut self) {
         let previous = self.0.take();
+        CONTROLLED.with(|controlled| controlled.set(previous.is_some()));
         ACTIVE_CONTROL.with(|slot| {
             slot.replace(previous);
         });
@@ -548,6 +553,9 @@ impl Drop for ActiveControlGuard {
 /// no-op, retaining the existing parser hot path and API behavior.
 #[inline]
 pub(crate) fn request_checkpoint(units: usize) -> Result<()> {
+    if !request_controlled() {
+        return Ok(());
+    }
     ACTIVE_CONTROL.with(|slot| match slot.borrow().as_ref() {
         Some(control) => control.checkpoint(units),
         None => Ok(()),
@@ -571,6 +579,13 @@ pub(crate) fn remaining_request_work() -> usize {
 
 pub(crate) fn active_request_control() -> Option<RequestControl> {
     ACTIVE_CONTROL.with(|slot| slot.borrow().clone())
+}
+
+/// Whether a request control is active on this thread, so that a walk can
+/// skip [`request_checkpoint`] for each node when none is.
+#[inline]
+pub(crate) fn request_controlled() -> bool {
+    CONTROLLED.with(std::cell::Cell::get)
 }
 
 /// Whether the current thread is inside a controlled request. This lets

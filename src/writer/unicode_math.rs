@@ -448,7 +448,10 @@ impl UnicodeMathWriter {
     }
 
     fn compact_diagnostics_checked(expr: &CompactExpr) -> Result<Vec<Diagnostic>> {
-        let mut visitor = UnicodeMathLossVisitor::default();
+        let mut visitor = UnicodeMathLossVisitor {
+            controlled: crate::error::request_controlled(),
+            ..UnicodeMathLossVisitor::default()
+        };
         visitor.visit_expr(expr);
         if let Some(error) = visitor.error {
             return Err(error);
@@ -510,6 +513,8 @@ impl UnicodeMathWriter {
 struct UnicodeMathLossVisitor {
     diagnostics: Vec<Diagnostic>,
     error: Option<crate::Error>,
+    /// Whether a request control counts the nodes visited.
+    controlled: bool,
     /// Whether a size switch (`\\large`) was dropped.
     size_switches: bool,
 }
@@ -534,7 +539,9 @@ impl CompactVisitor for UnicodeMathLossVisitor {
         if self.error.is_some() {
             return;
         }
-        if let Err(error) = crate::error::request_checkpoint(1) {
+        if self.controlled
+            && let Err(error) = crate::error::request_checkpoint(1)
+        {
             self.error = Some(error);
             return;
         }
@@ -542,9 +549,8 @@ impl CompactVisitor for UnicodeMathLossVisitor {
         // The `█(...)` spelling is a native aligned-row form. Its alignment
         // is preserved in the AST and in the writer, so it does not carry a
         // loss diagnostic unless some separate table feature is dropped.
-        let message = (!arena.is_equation_array(id))
-            .then(|| unicode_math_loss(arena, node))
-            .flatten();
+        let message = unicode_math_loss(arena, node)
+            .filter(|_| !matches!(node, CompactNode::Array { .. }) || !arena.is_equation_array(id));
         if let Some(message) = message {
             self.diagnostics.push(Diagnostic {
                 kind: DiagnosticKind::Warning,
@@ -827,11 +833,14 @@ fn cell_style_lost(arena: &AstArena, cells: crate::ast::compact::NodeSpan) -> bo
 /// Whether a symbol is an operator character written as a literal (UTN #28
 /// section 3.2): `\/`, `\_`, `\#`, ….
 fn is_literal_symbol(text: &str) -> bool {
-    let mut chars = text.chars();
-    chars.next().is_some_and(|c| {
-        crate::reader::unicode_math::is_literal_operator(c)
-            || crate::reader::unicode_math::is_literal_delimiter(c)
-    }) && chars.next().is_none()
+    match text.as_bytes() {
+        &[byte] => {
+            let c = char::from(byte);
+            crate::reader::unicode_math::is_literal_operator(c)
+                || crate::reader::unicode_math::is_literal_delimiter(c)
+        },
+        _ => text == "\u{2044}",
+    }
 }
 
 /// The one character of `text`.
@@ -949,7 +958,7 @@ fn fixed_delimiter(node: &MathNode) -> Option<FixedDelimiter<'_>> {
 /// The positions of the delimiters of fixed size in `nodes` that pair
 /// (`(` … `)`, `\bigl[` … `\bigr)`), in order. They are written `├0(` …
 /// `┤0)`: plain brackets would be read back as a pair that grows.
-fn fixed_pairs_c(arena: &AstArena, children: &[NodeId]) -> SmallVec<[usize; 8]> {
+fn fixed_pairs_c(arena: &AstArena, children: &[NodeId]) -> Vec<usize> {
     fixed_pairs(children, |&id| match *arena.node(id) {
         // Most symbols are operators: only a bracket's kind is checked.
         CompactNode::Symbol(SymbolKind::Open | SymbolKind::Close, _)
@@ -994,9 +1003,9 @@ fn write_scripted_close(out: &mut dyn UnicodeSink, write: impl FnOnce(&mut dyn U
     }
 }
 
-fn fixed_pairs<T>(nodes: &[T], opens_at: impl Fn(&T) -> Option<bool>) -> SmallVec<[usize; 8]> {
+fn fixed_pairs<T>(nodes: &[T], opens_at: impl Fn(&T) -> Option<bool>) -> Vec<usize> {
     let mut opens: SmallVec<[usize; 4]> = SmallVec::new();
-    let mut paired = SmallVec::new();
+    let mut paired = Vec::new();
     for (index, node) in nodes.iter().enumerate() {
         match opens_at(node) {
             Some(true) => opens.push(index),
@@ -1009,7 +1018,9 @@ fn fixed_pairs<T>(nodes: &[T], opens_at: impl Fn(&T) -> Option<bool>) -> SmallVe
             _ => {},
         }
     }
-    paired.sort_unstable();
+    if paired.len() > 2 {
+        paired.sort_unstable();
+    }
     paired
 }
 
@@ -5696,6 +5707,8 @@ fn select_mathchoice_c(arena: &AstArena, id: NodeId, style: MathStyle) -> NodeId
     }
 }
 
+// Kept out of `select_mathchoice_c`, which most nodes leave at once.
+#[inline(never)]
 fn select_operand_c(arena: &AstArena, id: NodeId, style: MathStyle) -> NodeId {
     let mut id = id;
     loop {
