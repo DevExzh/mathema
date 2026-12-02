@@ -455,6 +455,10 @@ pub(crate) fn mo_texclass_marker(text: &str, kind: crate::ast::SymbolKind) -> Op
 
 /// Whether `<mi>` and `<mo>` of a lone character are the same ordinary symbol
 /// (`∞`, `%`): it is no letter, and as an operator it has no class.
+/// Letters a package names as symbols (`\Finv`, `\circledS`), in code
+/// point order; a test checks them against the package tables.
+const PACKAGE_LETTER_SYMBOLS: &[char] = &['\u{2132}', '\u{24C8}'];
+
 pub(crate) fn is_ordinary_symbol(text: &str) -> bool {
     let Some(ch) = single_char(text) else {
         return false;
@@ -467,14 +471,7 @@ pub(crate) fn is_ordinary_symbol(text: &str) -> bool {
     // letter, as the alphanumerics around it are letters.
     let letter = ch.is_alphanumeric() || crate::unicode::fonts::unstyled_char(ch).is_some();
     // `\Finv`.
-    let symbol = || {
-        !matches!(ch, '\0'..='\u{3FF}')
-            && crate::latex::packages::package_command_for_symbol(
-                text,
-                crate::ast::SymbolKind::Ordinary,
-            )
-            .is_some()
-    };
+    let symbol = || PACKAGE_LETTER_SYMBOLS.contains(&ch);
     (!letter || symbol())
         && !ch.is_whitespace()
         && !ch.is_control()
@@ -609,6 +606,22 @@ fn listed_mo_kind(text: &str) -> Option<crate::ast::SymbolKind> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn package_letters_are_the_listed_symbols() {
+        let found: Vec<char> = (char::from_u32(0x400).unwrap()..=char::MAX)
+            .filter(|ch| {
+                let text = ch.to_string();
+                (ch.is_alphanumeric() || crate::unicode::fonts::unstyled_char(*ch).is_some())
+                    && crate::latex::packages::package_command_for_symbol(
+                        &text,
+                        crate::ast::SymbolKind::Ordinary,
+                    )
+                    .is_some()
+            })
+            .collect();
+        assert_eq!(found, PACKAGE_LETTER_SYMBOLS, "{found:?}");
+    }
 
     #[test]
     fn listed_brackets_agree_with_the_listed_kinds() {

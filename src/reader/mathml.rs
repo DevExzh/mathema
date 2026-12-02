@@ -17,6 +17,30 @@ use crate::unicode::fonts::{is_lone_greek_capital, italic_greek_capitals};
 use crate::unicode::operators::is_ordinary_symbol;
 use crate::writer::mathml::{KERN_ATTRIBUTE, LOGICAL_SIZES, SIZE_ATTRIBUTE, size_attributes};
 
+/// Nodes the parser marks while it reads. Node ids are dense numbers the
+/// parser hands out, so one multiplication spreads them well enough, and
+/// costs less than SipHash.
+type NodeHashSet = HashSet<NodeId, std::hash::BuildHasherDefault<NodeIdHasher>>;
+
+#[derive(Default)]
+struct NodeIdHasher(u64);
+
+impl std::hash::Hasher for NodeIdHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 = (self.0.rotate_left(8) ^ u64::from(byte)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        }
+    }
+
+    fn write_u32(&mut self, value: u32) {
+        self.0 = (self.0 ^ u64::from(value)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
+}
+
 mod content;
 
 pub struct MathmlReader;
@@ -184,12 +208,12 @@ struct MathmlCompactParser<'a> {
     depth: u32,
     movable_limit_operators: HashMap<NodeId, bool>,
     /// Content rows whose prefix operator can take following operands into its scope.
-    prefix_rows: HashSet<NodeId>,
+    prefix_rows: NodeHashSet,
     /// Standard MathML `stretchy` state for operator tokens used as accent scripts.
-    wide_accents: HashSet<NodeId>,
+    wide_accents: NodeHashSet,
     /// Opening and closing `<mo>` an author made stretchy outside a marked
     /// fence: a pair in one row becomes a fence that grows with its content.
-    stretchy_brackets: HashSet<NodeId>,
+    stretchy_brackets: NodeHashSet,
     /// Non-fatal losses while lowering MathML features that have no compact
     /// AST representation (for example dashed table rules or rule boundaries
     /// beyond the AST's 32-bit masks).
@@ -227,7 +251,7 @@ struct MathmlCompactParser<'a> {
     /// Set for an element whose `mathsize` is already read.
     size_checked: bool,
     /// Lists whose items all have sizes.
-    sized_rows: std::collections::HashSet<NodeId>,
+    sized_rows: NodeHashSet,
     /// Whether to recover lengths that are not valid MathML.
     lenient: bool,
     /// Rows read from an `mstyle` that only sets a size, to be spliced into
@@ -297,9 +321,9 @@ impl<'a> MathmlCompactParser<'a> {
             display: None,
             depth: 0,
             movable_limit_operators: HashMap::new(),
-            prefix_rows: HashSet::new(),
-            wide_accents: HashSet::new(),
-            stretchy_brackets: HashSet::new(),
+            prefix_rows: NodeHashSet::default(),
+            wide_accents: NodeHashSet::default(),
+            stretchy_brackets: NodeHashSet::default(),
             diagnostics: Vec::new(),
             diagnostic_metadata: Vec::new(),
             style_display: display == DisplayStyle::Block,
@@ -314,7 +338,7 @@ impl<'a> MathmlCompactParser<'a> {
             base_size: None,
             sized_operator: false,
             size_checked: false,
-            sized_rows: std::collections::HashSet::new(),
+            sized_rows: NodeHashSet::default(),
             lenient: false,
             size_runs: SmallVec::new(),
             style_warnings: HashSet::new(),
@@ -688,6 +712,9 @@ impl<'a> MathmlCompactParser<'a> {
     /// bare TeX bracket keeps its size. One without a partner is reported.
     #[cold]
     fn fence_stretchy_brackets(&mut self, nodes: &mut SmallVec<[NodeId; 8]>) {
+        if !nodes.iter().any(|id| self.stretchy_brackets.contains(id)) {
+            return;
+        }
         let mut out: SmallVec<[NodeId; 8]> = SmallVec::with_capacity(nodes.len());
         // Open brackets and where their content starts in `out`.
         let mut opens: SmallVec<[(NodeId, usize); 2]> = SmallVec::new();
