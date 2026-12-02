@@ -1,0 +1,64 @@
+name: Bug report
+description: A conversion, rendering or CLI result that is wrong, lost content, or failed.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Suspected security problems (panics, hangs or memory blow-ups on crafted input,
+        unsafe output) go through private reporting instead: see SECURITY.md.
+  - type: input
+    id: version
+    attributes:
+      label: mathema version or commit
+      placeholder: 0.1.0, or a commit hash
+    validations:
+      required: true
+  - type: input
+    id: features
+    attributes:
+      label: Enabled features and target
+      placeholder: cli,raster on x86_64-unknown-linux-gnu; or wasm in a browser
+  - type: dropdown
+    id: from
+    attributes:
+      label: Source format
+      options: [LaTeX, MathML, OMML, UnicodeMath, MTEF, not applicable]
+    validations:
+      required: true
+  - type: dropdown
+    id: to
+    attributes:
+      label: Target format
+      options: [LaTeX, MathML, OMML, UnicodeMath, MTEF, SVG, PNG, JPEG, none (validation)]
+    validations:
+      required: true
+  - type: textarea
+    id: input
+    attributes:
+      label: Input
+      description: The smallest input that shows the problem. Attach MTEF and other binary files.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: call
+    attributes:
+      label: API call or CLI command
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: Output, error or diagnostics. For rendering, attach the image.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      description: For example the output of TeX, KaTeX, MathJax, Word or MathType for the same input.
+    validations:
+      required: true

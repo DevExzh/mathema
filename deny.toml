@@ -1,0 +1,51 @@
+# cargo-deny configuration (https://embarkstudios.github.io/cargo-deny/).
+# Run `cargo deny check` after adding or updating a dependency; see
+# CONTRIBUTING.md. Checked over every feature and every target, development
+# dependencies included, since tests and benches build them too.
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+ignore = [
+    # ttf-parser is unmaintained. render uses it directly and fontdue (raster)
+    # depends on it too, so no single swap removes it; a migration to
+    # skrifa/read-fonts, including a fontdue replacement, is planned.
+    { id = "RUSTSEC-2026-0192", reason = "no maintained drop-in; migration planned" },
+]
+
+[licenses]
+version = 2
+# Every licence in the current tree. Crates offering a choice ("MIT OR
+# Apache-2.0") pass when one of their options is listed.
+allow = [
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "IJG",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.9
+
+[bans]
+# Duplicate versions come from dev-dependencies (resvg, criterion, proptest)
+# and the clap/miette stack; report them without failing.
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+deny = [
+    # mathema does no networking; OpenSSL or native TLS appearing in the
+    # tree would be a mistake.
+    { name = "openssl" },
+    { name = "openssl-sys" },
+    { name = "native-tls" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

@@ -1,0 +1,23 @@
+name: Feature request
+description: A LaTeX command or package, a format construct, an API or a CLI option mathema does not support.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What should mathema support?
+      description: Name the command, element, record or option, with an example input.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Use case
+      description: Where the input comes from and what you need to produce.
+    validations:
+      required: true
+  - type: textarea
+    id: reference
+    attributes:
+      label: Reference behaviour
+      description: A specification section, or how another tool handles it.
