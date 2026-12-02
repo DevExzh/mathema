@@ -1076,6 +1076,13 @@ fn presentation_and_content_parse_at_the_depth_limit() {
             "</apply>",
             "<mover",
         ),
+        // Enclosures, whose notations are read once per level.
+        (
+            r#"<menclose notation="box">"#,
+            r#"<mi xmlns="http://www.w3.org/1998/Math/MathML">x</mi>"#,
+            "</menclose>",
+            "<menclose",
+        ),
     ] {
         for count in [128, 129] {
             let source = format!("{}{leaf}{}", open.repeat(count), close.repeat(count));

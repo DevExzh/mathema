@@ -4767,13 +4767,31 @@ fn sole_written_child(arena: &AstArena, children: &[NodeId]) -> Option<NodeId> {
 }
 
 /// A row of nothing but such rows, which writes nothing.
+///
+/// Breadth first, so a node that writes something near the top ends the walk,
+/// and bounded: a row of more empty rows than that is taken as written, as
+/// every row was before, so that a writer asking this at every level of a deep
+/// formula stays linear.
 fn is_blank_row(arena: &AstArena, id: NodeId) -> bool {
-    let mut pending = vec![id];
-    while let Some(id) = pending.pop() {
+    const MOST: usize = 32;
+    let CompactNode::Row(span) = *arena.node(id) else {
+        return false;
+    };
+    let children = arena.children(span);
+    if children.len() > MOST {
+        return false;
+    }
+    let mut pending: smallvec::SmallVec<[NodeId; 8]> = smallvec::SmallVec::from_slice(children);
+    let mut next = 0;
+    while let Some(&id) = pending.get(next) {
         let CompactNode::Row(span) = *arena.node(id) else {
             return false;
         };
         pending.extend_from_slice(arena.children(span));
+        if pending.len() > MOST {
+            return false;
+        }
+        next += 1;
     }
     true
 }
