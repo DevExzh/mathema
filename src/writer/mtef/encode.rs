@@ -1535,6 +1535,14 @@ impl<'a> Encoder<'a> {
 
     /// The glyph for one character of a leaf, and the run it continues.
     fn leaf_glyph(&mut self, kind: Leaf, ch: char) -> Result<(Glyph, Option<Run>)> {
+        // MTEF character values have 16 bits. A mathematical alphanumeric
+        // symbol beyond them is its base letter or digit in its style.
+        if u32::from(ch) > 0xFFFF
+            && matches!(kind, Leaf::Identifier | Leaf::Number)
+            && let Some((base, style)) = crate::unicode::fonts::unstyled_char(ch)
+        {
+            return self.alphanumeric_glyph(ch, base, style);
+        }
         Ok(match kind {
             // Equation Editor and MathType put CJK text in the Far East text
             // style, whose font has the glyphs.
@@ -1584,6 +1592,59 @@ impl<'a> Encoder<'a> {
             Leaf::Identifier if ch.is_alphabetic() => self.styled_letter(ch)?,
             Leaf::Identifier => (chars::identifier_glyph(ch), None),
         })
+    }
+
+    /// A mathematical alphanumeric symbol (U+1D400 to U+1D7FF) written as
+    /// `base` in `style`, as the reader reads it back: an italic Latin or
+    /// lower-case Greek letter is a variable, other letters and bold digits
+    /// take the style's typeface, and Fraktur letters and script capitals
+    /// the alphabet fonts of MTEF 5. Another style has no MTEF equivalent:
+    /// an error in Strict mode, else the plain letter with a loss.
+    fn alphanumeric_glyph(
+        &mut self,
+        ch: char,
+        base: char,
+        style: TextStyle,
+    ) -> Result<(Glyph, Option<Run>)> {
+        let latin = base.is_ascii_alphabetic();
+        let written = match style {
+            TextStyle::Italic if latin || base.is_lowercase() => Some(None),
+            TextStyle::Italic | TextStyle::Bold | TextStyle::BoldItalic if base.is_alphabetic() => {
+                Some(Some(style))
+            },
+            TextStyle::Bold if base.is_ascii_digit() => Some(Some(style)),
+            TextStyle::Fraktur | TextStyle::BoldFraktur if self.v5 && latin => Some(Some(style)),
+            TextStyle::Script | TextStyle::BoldScript if self.v5 && base.is_ascii_uppercase() => {
+                Some(Some(style))
+            },
+            _ => None,
+        };
+        let style = match written {
+            Some(style) => style,
+            None if self.strict => {
+                return Err(Error::Unsupported(format!(
+                    "character U+{:04X} cannot be written in MTEF, whose character values have 16 bits, nor as {base:?} in a {} style{}",
+                    u32::from(ch),
+                    style_name(style),
+                    if self.v5 { "" } else { " in MTEF 3" },
+                )));
+            },
+            None => {
+                self.lose(
+                    "MTEF has no style for some mathematical alphanumeric symbols; they were written as plain letters and digits",
+                );
+                None
+            },
+        };
+        let kind = if base.is_ascii_digit() {
+            Leaf::Number
+        } else {
+            Leaf::Identifier
+        };
+        let outer = std::mem::replace(&mut self.style, style);
+        let glyph = self.leaf_glyph(kind, base);
+        self.style = outer;
+        glyph
     }
 
     /// A letter of a variable in the current style.
@@ -3562,6 +3623,26 @@ fn is_bracket_accent(glyph: char, position: AccentPosition) -> bool {
 
 /// Whether a number is of several digits, with a point only between digits:
 /// one the reader joins.
+/// How a math alphabet is named in messages.
+fn style_name(style: TextStyle) -> &'static str {
+    match style {
+        TextStyle::Normal => "upright",
+        TextStyle::Bold => "bold",
+        TextStyle::Italic => "italic",
+        TextStyle::BoldItalic => "bold italic",
+        TextStyle::Monospace => "monospace",
+        TextStyle::SansSerif => "sans-serif",
+        TextStyle::SansSerifBold => "bold sans-serif",
+        TextStyle::SansSerifItalic => "italic sans-serif",
+        TextStyle::SansSerifBoldItalic => "bold italic sans-serif",
+        TextStyle::DoubleStruck => "double-struck",
+        TextStyle::Script => "script",
+        TextStyle::BoldScript => "bold script",
+        TextStyle::Fraktur => "Fraktur",
+        TextStyle::BoldFraktur => "bold Fraktur",
+    }
+}
+
 fn is_bold_number(text: &str) -> bool {
     text.len() > 1
         && text.bytes().all(|b| b.is_ascii_digit() || b == b'.')

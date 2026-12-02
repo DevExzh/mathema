@@ -679,7 +679,8 @@ fn oversized_matrix_is_refused() {
 
 #[test]
 fn characters_beyond_16_bits_depend_on_strictness() {
-    let expr = MathExpr::inline(vec![MathNode::Identifier("\u{1D400}".into())]);
+    // Not a mathematical alphanumeric symbol: no MTEF form at all.
+    let expr = MathExpr::inline(vec![MathNode::Identifier("\u{1F600}".into())]);
     let compact = CompactExpr::from_math_expr(&expr).unwrap();
     let options = MtefWriteOptions::default();
     assert!(matches!(
@@ -1806,5 +1807,99 @@ fn punctuation_keeps_the_function_style() {
         assert_eq!(function_style(latex, MtefVersion::V5), in_v5, "{latex}");
         // MTEF 3 has no definitions of styles: names are written plain.
         assert!(function_style(latex, MtefVersion::V3), "{latex}");
+    }
+}
+
+/// Every mathematical alphanumeric symbol beyond 16 bits is written as its
+/// base character in its style where MTEF has that style, and reads back
+/// as the same symbol; the others remain a typed error in Strict mode.
+#[test]
+fn astral_alphanumerics_are_written_as_styled_base_characters() {
+    use crate::unicode::fonts::unstyled_char;
+    let mut written = [0usize; 2];
+    for ch in ('\u{1D400}'..='\u{1D7FF}').filter(|&ch| unstyled_char(ch).is_some()) {
+        let (base, style) = unstyled_char(ch).unwrap();
+        let tag = if base.is_ascii_digit() { "mn" } else { "mi" };
+        let source = crate::from_mathml(&format!("<math><{tag}>{ch}</{tag}></math>")).unwrap();
+        for (i, version) in [MtefVersion::V5, MtefVersion::V3].into_iter().enumerate() {
+            let v5 = version == MtefVersion::V5;
+            let latin = base.is_ascii_alphabetic();
+            let representable = match style {
+                TextStyle::Italic | TextStyle::Bold | TextStyle::BoldItalic => {
+                    base.is_alphabetic() || style == TextStyle::Bold && base.is_ascii_digit()
+                },
+                TextStyle::Fraktur | TextStyle::BoldFraktur => v5 && latin,
+                TextStyle::Script | TextStyle::BoldScript => v5 && base.is_ascii_uppercase(),
+                _ => false,
+            };
+            let options = MtefWriteOptions::new(version);
+            match source.to_mtef_bytes_with_diagnostics(&options) {
+                Ok((bytes, diagnostics)) => {
+                    assert!(representable, "{ch} U+{:X} {version:?}", u32::from(ch));
+                    assert!(diagnostics.is_empty(), "{ch}: {diagnostics:?}");
+                    let back = crate::from_mtef_bytes(&bytes)
+                        .unwrap()
+                        .to_unicode_math()
+                        .unwrap();
+                    let mut chars = back.chars();
+                    let read = chars.next().unwrap();
+                    assert_eq!(chars.next(), None, "{ch} read back as {back}");
+                    // An italic Latin or lower-case Greek letter is a
+                    // variable, which is italic; reserved code points read
+                    // back as the Letterlike Symbols they stand for.
+                    if style == TextStyle::Italic && (latin || base.is_lowercase()) {
+                        assert_eq!(read, base, "{ch} U+{:X}", u32::from(ch));
+                    } else {
+                        assert_eq!(
+                            unstyled_char(read),
+                            Some((base, style)),
+                            "{ch} read back as {read}"
+                        );
+                    }
+                    written[i] += 1;
+                },
+                Err(Error::Unsupported(message)) => {
+                    assert!(!representable, "{ch} {version:?}: {message}");
+                    assert!(
+                        message.starts_with(&format!(
+                            "character U+{:X} cannot be written in MTEF",
+                            u32::from(ch)
+                        )),
+                        "{message}"
+                    );
+                },
+                Err(e) => panic!("{ch}: {e}"),
+            }
+        }
+    }
+    // Bold, italic and bold italic Latin and Greek letters and bold digits,
+    // plus Fraktur letters and script capitals in MTEF 5.
+    assert!(written[0] > written[1] && written[1] > 250, "{written:?}");
+}
+
+#[test]
+fn astral_alphanumerics_without_an_mtef_style_are_plain_in_lenient_mode() {
+    let lenient = Config::default().with_strictness(Strictness::Lenient);
+    // Double-struck k (`\Bbbk`) and sans-serif a.
+    for (ch, base) in [('\u{1D55C}', "k"), ('\u{1D5BA}', "a")] {
+        let mathml = format!("<math><mi>{ch}</mi></math>");
+        let strict = crate::from_mathml(&mathml).unwrap();
+        let message = match strict.to_mtef_bytes(&MtefWriteOptions::default()) {
+            Err(Error::Unsupported(message)) => message,
+            other => panic!("{ch}: {:?}", other.map(|_| ())),
+        };
+        assert!(message.contains("16 bits"), "{message}");
+        let source = crate::from_mathml_with(&mathml, &lenient).unwrap();
+        let (bytes, diagnostics) = source
+            .to_mtef_bytes_with_diagnostics(&MtefWriteOptions::default())
+            .unwrap();
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.message.contains("mathematical alphanumeric symbols")),
+            "{diagnostics:?}"
+        );
+        let back = crate::from_mtef_bytes(&bytes).unwrap().to_latex().unwrap();
+        assert_eq!(back, base);
     }
 }

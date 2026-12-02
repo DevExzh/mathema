@@ -32,6 +32,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   container without an equation is an error that names it. The bounded
   in-crate reader adds no dependency and refuses looping chains, sizes past
   the input and out-of-range sectors.
+- The MTEF writer writes a mathematical alphanumeric symbol beyond 16 bits
+  (U+1D400 to U+1D7FF) in a variable or number as its base letter or digit in its style where MTEF
+  has one, and the reader reads it back as the same symbol: italic letters
+  as variables, bold, italic and bold-italic Latin and Greek letters, bold
+  digits, and in MTEF 5 Fraktur letters and script capitals. Double-struck
+  (`\Bbbk`), sans-serif, monospace and script lower-case letters remain a
+  typed error in Strict mode; Lenient mode writes the plain base character
+  with a loss instead of U+FFFD.
 - Rendering now defaults to embedded-outline SVG. The text backend remains an
   explicit choice through `to_svg_text`, `SvgMode::Text`, `--svg-mode text`, or
   `toSvgText`. `SvgOptions` can add a title, an ARIA label, and an XML-safe ID

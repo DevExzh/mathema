@@ -18,6 +18,16 @@
 //! in the Euclid Fraktur and Euclid Math One fonts with MTCode's private-use
 //! values; MTEF 3 has no math alphabets.
 //!
+//! MTEF character values have 16 bits. A mathematical alphanumeric symbol
+//! beyond them (U+1D400 to U+1D7FF) in a variable or number is written as its base letter or digit
+//! in its style, which the reader reads back as the same symbol: an italic
+//! Latin or lower-case Greek letter as a variable, bold, italic and bold
+//! italic letters and bold digits in those styles, and in MTEF 5 Fraktur
+//! letters and script capitals in their alphabet fonts. Double-struck,
+//! sans-serif, monospace and script lower-case letters have no style MTEF
+//! files are known to use, and no other character beyond 16 bits has an
+//! MTEF form.
+//!
 //! The AST holds no typesetting data, so none is written: no nudges, rulers,
 //! line spacing, or explicit point sizes. Typesize records are
 //! written where scripts, limits and operator signs change the size, as the
@@ -375,8 +385,10 @@ impl MtefWriter {
     /// read back for any other reason (a writer defect);
     /// [`Error::Unsupported`](crate::Error::Unsupported) for an array with
     /// more than 255 rows or columns, and in Strict mode for a character
-    /// outside the Basic Multilingual Plane (Lenient mode writes U+FFFD and
-    /// reports it).
+    /// outside the Basic Multilingual Plane other than a mathematical
+    /// alphanumeric symbol in a variable or number that MTEF has a style for (Lenient mode writes such a
+    /// symbol as its plain base character, any other such character as
+    /// U+FFFD, and reports it).
     pub fn write_bytes(
         expr: &CompactExpr,
         config: &Config,
