@@ -187,6 +187,9 @@ struct MathmlCompactParser<'a> {
     prefix_rows: HashSet<NodeId>,
     /// Standard MathML `stretchy` state for operator tokens used as accent scripts.
     wide_accents: HashSet<NodeId>,
+    /// Opening and closing `<mo>` an author made stretchy outside a marked
+    /// fence: a pair in one row becomes a fence that grows with its content.
+    stretchy_brackets: HashSet<NodeId>,
     /// Non-fatal losses while lowering MathML features that have no compact
     /// AST representation (for example dashed table rules or rule boundaries
     /// beyond the AST's 32-bit masks).
@@ -296,6 +299,7 @@ impl<'a> MathmlCompactParser<'a> {
             movable_limit_operators: HashMap::new(),
             prefix_rows: HashSet::new(),
             wide_accents: HashSet::new(),
+            stretchy_brackets: HashSet::new(),
             diagnostics: Vec::new(),
             diagnostic_metadata: Vec::new(),
             style_display: display == DisplayStyle::Block,
@@ -679,6 +683,62 @@ impl<'a> MathmlCompactParser<'a> {
         }))
     }
 
+    /// Make each pair of brackets an author marked `stretchy="true"` in a
+    /// row a fence around what is between them, as `\left(…\right)` is: a
+    /// bare TeX bracket keeps its size. One without a partner is reported.
+    #[cold]
+    fn fence_stretchy_brackets(&mut self, nodes: &mut SmallVec<[NodeId; 8]>) {
+        let mut out: SmallVec<[NodeId; 8]> = SmallVec::with_capacity(nodes.len());
+        // Open brackets and where their content starts in `out`.
+        let mut opens: SmallVec<[(NodeId, usize); 2]> = SmallVec::new();
+        for &id in nodes.iter() {
+            if !self.stretchy_brackets.remove(&id) {
+                out.push(id);
+                continue;
+            }
+            let kind = match *self.arena.node(id) {
+                CompactNode::Symbol(kind, _) => kind,
+                _ => SymbolKind::Ordinary,
+            };
+            if kind == SymbolKind::Open {
+                opens.push((id, out.len() + 1));
+                out.push(id);
+            } else if let Some((open, from)) = opens.pop() {
+                let (Some(open_sid), Some(close_sid)) =
+                    (self.fence_delimiter(open), self.fence_delimiter(id))
+                else {
+                    out.push(id);
+                    continue;
+                };
+                let content = self.arena.push_children_deferred(&out[from..]);
+                out.truncate(from - 1);
+                out.push(self.arena.push_node(CompactNode::Fenced {
+                    open: open_sid,
+                    close: close_sid,
+                    content,
+                }));
+            } else {
+                self.unpaired_stretchy_bracket(id);
+                out.push(id);
+            }
+        }
+        for (open, _) in opens {
+            self.unpaired_stretchy_bracket(open);
+        }
+        *nodes = out;
+    }
+
+    #[cold]
+    fn unpaired_stretchy_bracket(&mut self, id: NodeId) {
+        let glyph = self
+            .fence_delimiter(id)
+            .map_or("", |sid| self.arena.str_val(sid))
+            .to_owned();
+        self.style_warning(format!(
+            "mo stretchy=\"true\" on \"{glyph}\" has no partner in its row; it keeps its natural size"
+        ));
+    }
+
     fn fence_delimiter(&self, id: NodeId) -> Option<StrId> {
         match *self.arena.node(id) {
             CompactNode::Symbol(_, sid) => Some(sid),
@@ -813,6 +873,9 @@ impl<'a> MathmlCompactParser<'a> {
             }
         }
         self.depth -= 1;
+        if !self.stretchy_brackets.is_empty() && is_list(parent_tag) {
+            self.fence_stretchy_brackets(&mut nodes);
+        }
         // A sign that nothing is applied to (KaTeX's `\sin^2` has it within
         // the base) only says that its name is a function's.
         if let [.., function, sign] = nodes[..]
@@ -2247,7 +2310,11 @@ impl<'a> MathmlCompactParser<'a> {
                 || marked_bar && matches!(kind, SymbolKind::Open | SymbolKind::Close)
         }) {
             kind = marked_kind;
-        } else if class.listed.is_none() && attrs.zero_lspace && attrs.zero_rspace
+        } else if attrs.zero_lspace
+            && attrs.zero_rspace
+            // A colon without its spaces is KaTeX's `{:}`; other listed
+            // glyphs keep their reading.
+            && (class.listed.is_none() || name == ":")
             || marked_bar && attrs.fixed_literal && attrs.form == FenceRole::Inferred
         {
             kind = SymbolKind::Ordinary;
@@ -2314,6 +2381,9 @@ impl<'a> MathmlCompactParser<'a> {
         };
         if attrs.stretchy && !named {
             self.wide_accents.insert(id);
+            if !attrs.fenced && matches!(kind, SymbolKind::Open | SymbolKind::Close) {
+                self.stretchy_brackets.insert(id);
+            }
         }
         if name == "\u{2061}" {
             self.application = Some(id);
@@ -2398,21 +2468,20 @@ impl<'a> MathmlCompactParser<'a> {
             });
         }
         let sid = self.arena.push_str(&text);
-        // KaTeX's bars, which TeX takes as ordinary symbols.
+        // KaTeX's bars, which TeX takes as ordinary symbols. KaTeX writes
+        // `|` and `\|` as upright U+2223 and U+2225; another producer's
+        // unmarked U+2223 or U+2225 is kept as written.
+        let style = mathvariant.as_deref().and_then(mathvariant_to_style);
         if let "|" | "∣" | "‖" | "∥" = &*text
-            && matches!(
-                mathvariant.as_deref().and_then(mathvariant_to_style),
-                None | Some(TextStyle::Normal | TextStyle::Italic)
-            )
+            && matches!(style, None | Some(TextStyle::Normal | TextStyle::Italic))
         {
-            let glyph = match &*text {
-                "|" | "∣" => "|",
-                _ => "‖",
+            let (glyph, kind) = match &*text {
+                "∣" | "∥" if style != Some(TextStyle::Normal) => (&*text, SymbolKind::Ordinary),
+                "|" | "∣" => ("|", SymbolKind::Fence),
+                _ => ("‖", SymbolKind::Fence),
             };
             let sid = self.arena.push_str(glyph);
-            let id = self
-                .arena
-                .push_node(CompactNode::Symbol(SymbolKind::Fence, sid));
+            let id = self.arena.push_node(CompactNode::Symbol(kind, sid));
             if self.fence_depth == Some(self.depth) {
                 self.fence_marks.push((id, FenceRole::LiteralContent));
             }

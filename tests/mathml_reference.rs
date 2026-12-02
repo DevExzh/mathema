@@ -1108,3 +1108,56 @@ fn a_replaced_control_character_reads_back_as_written() {
         assert_eq!(convert(&mathml, MathML, MathML).unwrap(), mathml);
     }
 }
+
+/// What an author wrote on an `<mo>` or `<mi>` is kept: brackets made
+/// stretchy grow with their content, a colon set without its spaces stays
+/// unspaced, and an unmarked U+2223 or U+2225 keeps its code point.
+#[test]
+fn authored_operator_properties_are_kept() {
+    let config = mathema::Config::default().with_strictness(mathema::Strictness::Lenient);
+    let read = |xml: &str| mathema::from_mathml_with(xml, &config).unwrap();
+    let stretchy = read(
+        r#"<math><mi>f</mi><mo stretchy="true">(</mo><mfrac><mi>a</mi><mi>b</mi></mfrac><mo stretchy="true">)</mo></math>"#,
+    );
+    assert_eq!(stretchy.to_latex().unwrap(), r"f\left( \frac{a}{b} \right)");
+    assert!(stretchy.diagnostics().is_empty());
+    assert!(
+        !stretchy
+            .to_mathml()
+            .unwrap()
+            .contains(r#"stretchy="false""#)
+    );
+    let lone = read(r#"<math><mi>f</mi><mo stretchy="true">(</mo><mi>x</mi></math>"#);
+    assert!(
+        lone.diagnostics()
+            .iter()
+            .any(|d| d.message.contains("no partner")),
+        "{:?}",
+        lone.diagnostics()
+    );
+    // KaTeX's `a{:}b`.
+    let colon = read(r#"<math><mi>a</mi><mo lspace="0em" rspace="0em">:</mo><mi>b</mi></math>"#);
+    assert_eq!(colon.to_latex().unwrap(), "a{:}b");
+    assert!(
+        colon
+            .to_mathml()
+            .unwrap()
+            .contains(r#"lspace="0em" rspace="0em">:"#)
+    );
+    for glyph in ["∣", "∥"] {
+        let mathml = read(&format!("<math><mi>{glyph}</mi><mi>x</mi></math>"))
+            .to_mathml()
+            .unwrap();
+        assert!(mathml.contains(glyph), "{mathml}");
+        assert_eq!(
+            read(&mathml).to_mathml().unwrap(),
+            mathml,
+            "stable after one pass"
+        );
+    }
+    // KaTeX's own bars are TeX's `|` and `\|`.
+    let katex = read(
+        r#"<math><mi mathvariant="normal">∣</mi><mi>x</mi><mi mathvariant="normal">∣</mi></math>"#,
+    );
+    assert_eq!(katex.to_latex().unwrap(), "|x|");
+}
