@@ -1494,19 +1494,29 @@ fn svg_smash_both() {
 
 #[test]
 fn svg_smash_reduces_height() {
-    let with_smash = latex_to_svg(r"\frac{1}{\smash[b]{q}}");
-    let without_smash = latex_to_svg(r"\frac{1}{q}");
-    // Extract height from SVG
-    fn extract_height(svg: &str) -> f64 {
-        let start = svg.find("height=\"").unwrap() + 8;
-        let end = svg[start..].find('"').unwrap();
-        svg[start..start + end].parse().unwrap()
-    }
-    let h_with = extract_height(&with_smash);
-    let h_without = extract_height(&without_smash);
+    // TeX's box loses the descender's depth, so the radical is shorter; the
+    // canvas still covers the descender's ink.
+    let layout = |input: &str| {
+        let parsed = LatexReader::parse(input, &Config::default()).unwrap();
+        mathema::render::layout::layout_expr(
+            &parsed.expr,
+            mathema::render::style::MathStyle::Display,
+            &RenderOptions::default(),
+        )
+    };
+    let (with_smash, without_smash) = (layout(r"\sqrt{\smash[b]{q}}"), layout(r"\sqrt{q}"));
     assert!(
-        h_with < h_without,
-        "smash[b] should reduce height: {h_with} < {h_without}"
+        with_smash.depth < without_smash.depth,
+        "smash[b] should reduce depth: {} < {}",
+        with_smash.depth,
+        without_smash.depth
+    );
+    let svg = latex_to_svg(r"\smash[b]{q}");
+    let plain = latex_to_svg("q");
+    assert_eq!(
+        svg.split('"').nth(5),
+        plain.split('"').nth(5),
+        "the canvas keeps the descender: {svg}"
     );
 }
 

@@ -1147,25 +1147,24 @@ impl<'a> MathmlCompactParser<'a> {
     /// `\smash`, `\hphantom` and `\vphantom` as their zeroed dimensions, and
     /// a rule raised by `voffset`. Other `mpadded` are read as their content.
     fn padded(&mut self, start: &quick_xml::events::BytesStart<'_>, content: NodeId) -> NodeId {
-        let zero = |key| get_attr(start, key).is_some_and(|value| is_zero_length(&value));
-        let hidden = match *self.arena.node(content) {
-            CompactNode::Rule {
+        if let CompactNode::Rule {
+            width,
+            height,
+            lift,
+        } = *self.arena.node(content)
+            && let Some(lift) = self.raised_rule(start, height, lift)
+        {
+            *self.arena.node_mut_in_place(content) = CompactNode::Rule {
                 width,
                 height,
                 lift,
-            } => {
-                let shift = get_attr(start, "voffset").and_then(|value| self.length(&value));
-                if let Some(MathLength::FontRelative(shift) | MathLength::Absolute(shift)) = shift
-                    && let Some(lift) = lift.plus(shift)
-                {
-                    *self.arena.node_mut_in_place(content) = CompactNode::Rule {
-                        width,
-                        height,
-                        lift,
-                    };
-                }
-                return content;
-            },
+            };
+            return content;
+        }
+        // Only an unsigned zero sets a dimension to zero: a signed value is
+        // an increment to the content's own (MathML 3 §3.3.6.2).
+        let zero = |key| get_attr(start, key).is_some_and(|value| padding_is_zero(&value));
+        let hidden = match *self.arena.node(content) {
             CompactNode::Phantom(inner, PhantomKind::Full) => Some(inner),
             _ => None,
         };
@@ -1179,22 +1178,174 @@ impl<'a> MathmlCompactParser<'a> {
         };
         // The zero dimensions of a phantom or smash are its kind; any other
         // dimension has no AST form.
-        let lost = ["width", "height", "depth", "lspace", "voffset"]
+        let set = |attribute: &&str| {
+            get_attr(start, attribute).is_some_and(|value| !mpadded_attribute_is_noop(&value))
+        };
+        let mut lost: Vec<&str> = ["height", "depth", "voffset"]
             .into_iter()
             .filter(|attribute| kind.is_none() || !zero(attribute))
-            .any(|attribute| {
-                get_attr(start, attribute).is_some_and(|value| !mpadded_attribute_is_noop(&value))
-            });
-        if lost {
-            self.style_warning(
-                "mpadded dimensions are not represented; only its child content was kept".into(),
-            );
-        }
-        let Some(kind) = kind else {
-            return content;
+            .filter(set)
+            .collect();
+        lost.extend(
+            ["mathcolor", "mathbackground"]
+                .into_iter()
+                .filter(|attribute| get_attr(start, attribute).is_some()),
+        );
+        // Space beside the content is kept as kerns, unless the padding
+        // loses something else anyway (MathJax's `\xrightarrow` label).
+        let sides = if kind == Some(PhantomKind::Vertical) || !lost.is_empty() {
+            None
+        } else {
+            self.side_padding(start, content)
         };
-        self.arena
-            .push_node(CompactNode::Phantom(hidden.unwrap_or(content), kind))
+        if sides.is_none() {
+            let horizontal = ["width", "lspace"]
+                .into_iter()
+                .filter(|attribute| kind != Some(PhantomKind::Vertical) || !zero(attribute))
+                .filter(set);
+            lost.splice(0..0, horizontal);
+        }
+        if !lost.is_empty() {
+            let (names, verb, them) = match lost.as_slice() {
+                [one] => ((*one).to_owned(), "is", "it"),
+                _ => (lost.join(", "), "are", "them"),
+            };
+            self.style_warning(format!(
+                "mpadded {names} {verb} not represented; its content was kept without {them}"
+            ));
+        }
+        let id = match kind {
+            Some(kind) => self
+                .arena
+                .push_node(CompactNode::Phantom(hidden.unwrap_or(content), kind)),
+            None => content,
+        };
+        let Some((left, right)) = sides else {
+            return id;
+        };
+        let mut row = Vec::with_capacity(3);
+        if let Some(left) = left {
+            row.push(self.padding_space(left));
+        }
+        row.push(id);
+        if let Some(right) = right {
+            row.push(self.padding_space(right));
+        }
+        let span = self.arena.push_children_deferred(&row);
+        self.arena.push_node(CompactNode::Row(span))
+    }
+
+    /// The lift of a rule raised (or lowered) by `voffset` in an `mpadded`
+    /// whose height and depth, set or changed, are the moved rule's: the
+    /// writer's form and KaTeX's and MathJax's (`height="+0.2em"`). `None`
+    /// for any other padding.
+    fn raised_rule(
+        &self,
+        start: &quick_xml::events::BytesStart<'_>,
+        height: Rational,
+        lift: Rational,
+    ) -> Option<Rational> {
+        let ems = |value: &str| match self.length(value)? {
+            MathLength::FontRelative(r) | MathLength::Absolute(r) => Some(r.as_f64()),
+            _ => None,
+        };
+        // The dimension the mpadded gives its content of `own`.
+        let resulting = |key, own: f64| match get_attr(start, key) {
+            None => Some(own),
+            Some(value) if is_signed(&value) => Some(own + ems(&value)?),
+            Some(value) => ems(&value),
+        };
+        if ["width", "lspace"]
+            .into_iter()
+            .any(|key| get_attr(start, key).is_some_and(|value| !mpadded_attribute_is_noop(&value)))
+        {
+            return None;
+        }
+        let shift = match self.length(&get_attr(start, "voffset")?)? {
+            MathLength::FontRelative(r) | MathLength::Absolute(r) => r,
+            _ => return None,
+        };
+        let moved = lift.plus(shift)?;
+        let top = |lift: Rational| Some(lift.plus(height)?.as_f64().max(0.0));
+        let bottom = |lift: Rational| (-lift.as_f64()).max(0.0);
+        let same = |got: Option<f64>, want: f64| got.is_some_and(|got| (got - want).abs() <= 1e-9);
+        (same(resulting("height", top(lift)?), top(moved)?)
+            && same(resulting("depth", bottom(lift)), bottom(moved)))
+        .then_some(moved)
+    }
+
+    /// The kerns before and after `content` that `lspace` and `width` add:
+    /// `lspace` moves the content right inside its width, a signed `width`
+    /// grows or shrinks it, and an unsigned one sets it, which needs the
+    /// width of a rule. `None` when neither is set, or either has no kern.
+    fn side_padding(
+        &self,
+        start: &quick_xml::events::BytesStart<'_>,
+        content: NodeId,
+    ) -> Option<(Option<MathLength>, Option<MathLength>)> {
+        let lspace = get_attr(start, "lspace").filter(|value| !mpadded_attribute_is_noop(value));
+        let width = get_attr(start, "width").filter(|value| !mpadded_attribute_is_noop(value));
+        if lspace.is_none() && width.is_none() {
+            return None;
+        }
+        let kern = |value: &str| match self.length(value.trim()) {
+            Some(length @ (MathLength::FontRelative(_) | MathLength::Absolute(_))) => Some(length),
+            _ => None,
+        };
+        // A signed lspace adds to its default, 0.
+        let left = match lspace.as_deref() {
+            Some(value) => Some(kern(value)?),
+            None => None,
+        };
+        let grow = match width.as_deref() {
+            None => None,
+            Some(value) if is_signed(value) => Some(kern(value)?),
+            Some(value) => {
+                let CompactNode::Rule { width: own, .. } = *self.arena.node(content) else {
+                    return None;
+                };
+                let set = kern(value)?;
+                let same_unit = |r: Rational| match set {
+                    MathLength::FontRelative(_) => MathLength::FontRelative(r),
+                    _ => MathLength::Absolute(r),
+                };
+                let (MathLength::FontRelative(set) | MathLength::Absolute(set)) = set else {
+                    return None;
+                };
+                Some(same_unit(set.plus(own.negated()?)?))
+            },
+        };
+        let ems = |length: MathLength| match length {
+            MathLength::FontRelative(r) | MathLength::Absolute(r) => Some(r),
+            _ => None,
+        };
+        // The right kern takes back the lspace, so the width stays as set.
+        let right = match (left, grow) {
+            (None, grow) => grow,
+            (Some(left), None) => Some(match left {
+                MathLength::FontRelative(r) => MathLength::FontRelative(r.negated()?),
+                _ => MathLength::Absolute(ems(left)?.negated()?),
+            }),
+            (Some(left), Some(grow)) => {
+                let total = ems(grow)?.plus(ems(left)?.negated()?)?;
+                Some(match (left, grow) {
+                    (MathLength::FontRelative(_), MathLength::FontRelative(_)) => {
+                        MathLength::FontRelative(total)
+                    },
+                    _ => MathLength::Absolute(total),
+                })
+            },
+        };
+        Some((left, right))
+    }
+
+    fn padding_space(&mut self, length: MathLength) -> NodeId {
+        match length {
+            MathLength::Absolute(r) => self.arena.push_space(r, SpaceBasis::Physical),
+            MathLength::FontRelative(r) | MathLength::Percent(r) | MathLength::Multiple(r) => {
+                self.arena.push_node(CompactNode::Space(r))
+            },
+        }
     }
 
     /// An `<menclose>` as the nodes that draw its notations: strikes as
@@ -4078,7 +4229,18 @@ fn table_attribute_is_noop(name: &str, value: &str) -> bool {
 /// A plus-zero `mpadded` adjustment leaves the corresponding inherited
 /// dimension unchanged. Other values affect layout and are reported.
 fn mpadded_attribute_is_noop(value: &str) -> bool {
-    value.trim().strip_prefix('+').is_some_and(is_zero_length)
+    let value = value.trim();
+    is_signed(value) && is_zero_length(&value[1..])
+}
+
+/// An `mpadded` value that changes its dimension relatively (`+0.1em`).
+fn is_signed(value: &str) -> bool {
+    matches!(value.trim_start().as_bytes().first(), Some(b'+' | b'-'))
+}
+
+/// An `mpadded` value that sets its dimension to zero.
+fn padding_is_zero(value: &str) -> bool {
+    !is_signed(value) && is_zero_length(value)
 }
 
 /// A null delimiter or one glyph that TeX accepts after `\big`, the same set
@@ -4224,10 +4386,12 @@ fn operator_attributes(
 
 /// Whether a MathML length (`0`, `0em`, `0.0pt`, …) is zero.
 fn is_zero_length(value: &str) -> bool {
-    let number = value
-        .trim()
-        .trim_end_matches(|c: char| c.is_ascii_alphabetic() || c == '%');
-    !number.is_empty() && number.parse::<f64>().is_ok_and(|n| n == 0.0)
+    parse_length(value).is_some_and(|length| match length {
+        MathLength::FontRelative(r)
+        | MathLength::Absolute(r)
+        | MathLength::Percent(r)
+        | MathLength::Multiple(r) => r.num == 0,
+    })
 }
 
 #[derive(Default)]

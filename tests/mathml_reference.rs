@@ -887,6 +887,15 @@ fn smashes_and_phantoms_survive_mathml() {
         r"\vphantom{x}",
         r"\hphantom{x}",
         r"\phantom{x}",
+        r"\rule[-0.2em]{0.8em}{0.7em}",
+        r"\rule[0.3em]{0.8em}{0.7em}",
+        r"\rule[-1em]{0.8em}{0.7em}",
+        r"\smash{\rule[-0.2em]{0.8em}{0.7em}}",
+        r"\smash[t]{\rule[-0.2em]{0.8em}{0.7em}}",
+        r"\smash[b]{\rule[-0.2em]{0.8em}{0.7em}}",
+        r"\smash{\rule[0.3em]{0.8em}{0.7em}}",
+        r"\smash[b]{\rule[-1em]{0.8em}{0.7em}}",
+        r"\vphantom{\rule[0.1em]{0.8em}{0.7em}}",
     ] {
         let mathml = convert(latex, LaTeX, MathML).unwrap();
         assert_eq!(convert(&mathml, MathML, LaTeX).unwrap(), latex, "{mathml}");
@@ -902,6 +911,61 @@ fn smashes_and_phantoms_survive_mathml() {
         let svg = from_mathml(&hidden).unwrap().to_svg().unwrap();
         assert!(!svg.contains("<use "), "{svg}");
     }
+}
+
+/// `mpadded` follows MathML 3 §3.3.6: a signed value changes the content's
+/// own dimension, so only an unsigned zero (in a valid unit) smashes; side
+/// padding becomes kerns; whatever else it sets is reported.
+#[test]
+fn mpadded_dimensions_are_kept_or_reported() {
+    let config = mathema::Config::default().with_strictness(mathema::Strictness::Lenient);
+    for (padded, latex, reported) in [
+        (r#"height="+0em""#, "g", None),
+        (r#"depth="-0em""#, "g", None),
+        (r#"height="0bogus""#, "g", Some("height")),
+        (r#"height="0px""#, r"\smash[t]{g}", None),
+        (r#"height="0in" depth="0ex""#, r"\smash{g}", None),
+        (r#"height="+0.5em""#, "g", Some("height")),
+        (r#"voffset="0.2em""#, "g", Some("voffset")),
+        (r#"lspace="0.5em""#, r"{\enspace g\hspace{-0.5em}}", None),
+        (r#"width="+1em""#, r"{g\quad }", None),
+        (r#"width="1em""#, "g", Some("width")),
+        (
+            r#"mathcolor="red" height="0em""#,
+            r"\smash[t]{g}",
+            Some("mathcolor"),
+        ),
+    ] {
+        let mathml = format!("<math><mpadded {padded}><mi>g</mi></mpadded></math>");
+        let parsed = mathema::from_mathml_with(&mathml, &config).unwrap();
+        assert_eq!(parsed.to_latex().unwrap(), latex, "{padded}");
+        let messages: Vec<_> = parsed
+            .diagnostics()
+            .iter()
+            .map(|d| d.message.clone())
+            .collect();
+        match reported {
+            Some(name) => assert!(
+                messages
+                    .iter()
+                    .any(|m| m.contains(&format!("mpadded {name}"))),
+                "{padded}: {messages:?}"
+            ),
+            None => assert!(messages.is_empty(), "{padded}: {messages:?}"),
+        }
+    }
+    // An unsigned width sets a rule's box: lspace and the rest are kerns.
+    let rule = r#"<math><mpadded width="7em" lspace="2em"><mspace width="1em" height="1em" mathbackground="black"/></mpadded></math>"#;
+    let parsed = mathema::from_mathml_with(rule, &config).unwrap();
+    assert_eq!(
+        parsed.to_latex().unwrap(),
+        r"{\qquad \rule{1em}{1em}\hspace{4em}}"
+    );
+    assert!(
+        parsed.diagnostics().is_empty(),
+        "{:?}",
+        parsed.diagnostics()
+    );
 }
 
 /// Each `menclose` notation is drawn by the node that draws it in LaTeX, or
