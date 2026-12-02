@@ -66,7 +66,9 @@ with tarfile.open(archive) as crate:
             sys.exit(f"Generated-data notice differs from the upstream inventory: {name}")
 
 subprocess.run(["tar", "-xzf", archive, "-C", scratch], check=True)
-env = {**os.environ, "CARGO_TARGET_DIR": str(target / "package-target")}
+# Tests use env!("CARGO_MANIFEST_DIR") for fixtures. A binary reused from a
+# previous temporary extraction would still point at that deleted directory.
+env = {**os.environ, "CARGO_TARGET_DIR": str(scratch / "target")}
 subprocess.run(["cargo", "check", "--locked", "--all-features", "--examples", "--benches"],
                cwd=scratch / prefix, env=env, check=True)
 print(f"Verified {archive} with its notices, {len(sums)} fonts, examples and benchmarks")
