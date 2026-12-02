@@ -355,8 +355,8 @@ impl LatexCompactParser {
         Some(den)
     }
 
-    /// The same nodes as the equivalent `\genfrac`: `\choose` is
-    /// `\genfrac(){0pt}{}`, `\overwithdelims()` is `\genfrac(){}{}`.
+    /// Keep the primitive ruled fraction distinct from amsmath’s `\genfrac`,
+    /// which constructs its fences separately in the text font.
     fn make_infix_fraction(&mut self, marker: InfixFraction, num: NodeId, den: NodeId) -> NodeId {
         let kind = if marker.has_rule {
             FractionKind::Normal

@@ -67,7 +67,7 @@ const SIGMA_DENOM1: [f64; 3] = [0.686, 0.752, 1.025];
 const SIGMA_DENOM2: [f64; 3] = [0.345, 0.344, 0.532];
 // TeX fraction delimiter minima (Rule 15e).
 const SIGMA_DELIM1: [f64; 3] = [2.390, 1.700, 1.980];
-const SIGMA_DELIM2: [f64; 3] = [1.000, 1.157, 1.420];
+const SIGMA_DELIM2: [f64; 3] = [1.000, 1.450, 1.350];
 const XI_RULE: [f64; 3] = [0.040, 0.049, 0.049];
 const SIGMA_QUAD: [f64; 3] = [1.000, 1.171, 1.472];
 /// Limits and labels: the gaps and baseline distances of Latin Modern Math's

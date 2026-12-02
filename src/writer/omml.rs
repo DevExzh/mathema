@@ -1339,7 +1339,7 @@ impl<'a> Emitter<'a> {
                 let style = kind.forced_style().unwrap_or(self.style);
                 self.open("m:f");
                 let ty = match kind {
-                    FractionKind::Normal => None,
+                    FractionKind::Normal | FractionKind::Delimited => None,
                     FractionKind::Display | FractionKind::Continued => {
                         self.loss("OMML has no display-style fraction; written as a bar fraction");
                         None

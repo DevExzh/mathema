@@ -83,7 +83,7 @@ fn genfrac_style_and_default_thickness() {
         ),
         (
             r"\genfrac(){}{1}{a}{b}",
-            r"{\textstyle \left( \frac{a}{b} \right)}",
+            r"{\textstyle \genfrac{(}{)}{}{}{a}{b}}",
         ),
     ];
     for (input, expected) in cases {

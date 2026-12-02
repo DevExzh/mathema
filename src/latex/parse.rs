@@ -5615,7 +5615,8 @@ impl LatexCompactParser {
             (true, _, _) => (FractionKind::NoBar, style),
             (false, Some(0), false) => (FractionKind::Display, None),
             (false, Some(1), false) => (FractionKind::Inline, None),
-            (false, _, _) => (FractionKind::Normal, style),
+            (false, _, true) => (FractionKind::Delimited, style),
+            (false, _, false) => (FractionKind::Normal, style),
         };
         let mut node = self.arena.push_node(CompactNode::Fraction {
             kind,

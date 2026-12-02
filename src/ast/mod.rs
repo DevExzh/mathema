@@ -673,6 +673,8 @@ pub enum FractionKind {
     NoBar,
     /// `\sfrac`-style skewed (diagonal) fraction.
     Skewed,
+    /// Ruled `\genfrac` whose surrounding fences use the fraction delimiter size.
+    Delimited,
 }
 
 /// Horizontal alignment of an array/matrix column.

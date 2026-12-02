@@ -261,7 +261,12 @@ fn cancel_stroke(stroke: StrokeKind, w: f64, h: f64, d: f64, text_size: f64) -> 
 }
 
 pub(super) fn layout_cancel(stroke: StrokeKind, content: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
-    let inner = layout_node(content, ctx);
+    let math_box = matches!(
+        stroke,
+        StrokeKind::Forward | StrokeKind::Backward | StrokeKind::Cross
+    )
+    .then(|| ctx.with_math_box());
+    let inner = layout_node(content, math_box.as_ref().unwrap_or(ctx));
     let line = cancel_stroke(
         stroke,
         inner.width,
@@ -273,7 +278,7 @@ pub(super) fn layout_cancel(stroke: StrokeKind, content: &MathNode, ctx: &Layout
     let path = cancel_stroke_path(stroke, line.width, line.height + line.depth);
     LayoutBox {
         width: inner.width,
-        height: inner.height.max(line.height),
+        height: line.height,
         depth: line.box_depth,
         kind: BoxKind::HBox {
             children: vec![
@@ -742,7 +747,12 @@ pub(super) fn layout_cancel_arena(
     arena: &mut LayoutArena,
     ctx: &ArenaLayoutCtx,
 ) -> LayoutBoxId {
-    let inner_id = layout_node_arena(ast, content, arena, ctx);
+    let math_box = matches!(
+        stroke,
+        StrokeKind::Forward | StrokeKind::Backward | StrokeKind::Cross
+    )
+    .then(|| ctx.with_math_box());
+    let inner_id = layout_node_arena(ast, content, arena, math_box.as_ref().unwrap_or(ctx));
     let inner_w = arena.get(inner_id).width;
     let inner_h = arena.get(inner_id).height;
     let inner_d = arena.get(inner_id).depth;
@@ -771,7 +781,7 @@ pub(super) fn layout_cancel_arena(
 
     arena.alloc(ArenaLayoutBox {
         width: inner_w,
-        height: inner_h.max(line.height),
+        height: line.height,
         depth: line.box_depth,
         kind: ArenaBoxKind::HBox { children },
     })
@@ -854,7 +864,8 @@ pub(super) fn layout_styled_node_arena(
                 if mapped.chars().count() == 1 {
                     let ch = mapped.chars().next().expect("non-empty checked");
                     let class = ctx.style.size_class();
-                    let (ch, italic, font) = math_glyph(ch, is_math_italic_char(ch), class);
+                    let (ch, italic, font) =
+                        math_glyph(ch, is_math_italic_char(ch), class, ctx.font_math_box);
                     alloc_glyph_font(arena, ch, ctx.size(), italic, font)
                 } else {
                     layout_text_run_arena(&mapped, arena, ctx, false, None)

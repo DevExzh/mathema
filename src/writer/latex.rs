@@ -1776,6 +1776,31 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                 return;
             }
 
+            if let [id] = content_ids
+                && let CompactNode::Fraction {
+                    kind: FractionKind::Delimited,
+                    num,
+                    den,
+                } = *arena.node(*id)
+                && writes_as_delimiter(open_str)
+                && writes_as_delimiter(close_str)
+            {
+                buf.push_str("\\genfrac");
+                for delim in [open_str, close_str] {
+                    buf.push('{');
+                    if !delim.is_empty() {
+                        write_delim(buf, delim);
+                    }
+                    buf.push('}');
+                }
+                buf.push_str("{}{}{");
+                write_wrapped_content(buf, arena, num);
+                buf.push_str("}{");
+                write_wrapped_content(buf, arena, den);
+                buf.push('}');
+                return;
+            }
+
             // A fenced barless fraction: `\binom`, or `\genfrac` with the
             // `\brace`/`\brack` delimiters (both KaTeX and MathJax read
             // these as `\genfrac` delimiters).
@@ -2093,7 +2118,7 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
             // A barless fraction is `\genfrac` with a zero rule: unlike the
             // infix `\atop`, it cannot capture the rest of its row.
             let cmd = match kind {
-                FractionKind::Normal => "\\frac{",
+                FractionKind::Normal | FractionKind::Delimited => "\\frac{",
                 FractionKind::Display => "\\dfrac{",
                 FractionKind::Continued => "\\cfrac{",
                 FractionKind::Inline => "\\tfrac{",

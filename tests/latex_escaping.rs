@@ -2827,7 +2827,7 @@ fn compound_symbols_are_null_delimiters() {
             );
             let written = read.to_latex().unwrap();
             assert!(
-                written.contains(r"\right)") || written.contains(r"\left( "),
+                written == r"\genfrac{}{)}{}{}{a}{b}" || written == r"\genfrac{(}{}{}{}{a}{b}",
                 "{written}"
             );
             assert_eq!(

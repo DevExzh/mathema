@@ -153,7 +153,7 @@ export type TextStyle =
   | "DoubleStruck" | "Script" | "BoldScript" | "Fraktur" | "BoldFraktur";
 
 /** Fraction spelling. Continued is LaTeX `\cfrac`, including its display-style strut. */
-export type FractionKind = "Normal" | "Display" | "Continued" | "Inline" | "NoBar" | "Skewed";
+export type FractionKind = "Normal" | "Display" | "Continued" | "Inline" | "NoBar" | "Skewed" | "Delimited";
 export type ColumnAlign = "Left" | "Center" | "Right";
 export type SpanBoundary = "SuppressGlue" | "Rule";
 export type AccentPosition = "Above" | "Below";

@@ -327,8 +327,19 @@ pub(crate) fn math_italic_codepoint(ch: char) -> Option<char> {
 /// the given size class. The designs for scripts are those of the character
 /// that is drawn.
 #[inline]
-fn math_glyph(ch: char, italic: bool, size_class: usize) -> (char, bool, FontId) {
+fn math_glyph(
+    ch: char,
+    italic: bool,
+    size_class: usize,
+    font_math_box: bool,
+) -> (char, bool, FontId) {
     if size_class == 0 {
+        if font_math_box
+            && italic
+            && let Some(drawn) = math_italic_codepoint(ch)
+        {
+            return (drawn, false, FontId::Math);
+        }
         return (ch, italic, FontId::Math);
     }
     let drawn = match ch {
@@ -510,6 +521,7 @@ struct LayoutCtx<'a> {
     base_pt: f32,
     /// MathML can request the display branch while retaining script optical size.
     display_choice: bool,
+    font_math_box: bool,
     /// Inherited typography for a structured operator body. Explicit
     /// `Styled` descendants replace this face while composite descendants
     /// continue to pass it to their leaves.
@@ -536,8 +548,15 @@ impl<'a> LayoutCtx<'a> {
             size_scale: self.size_scale,
             base_pt: self.base_pt,
             display_choice: false,
+            font_math_box: self.font_math_box,
             styled_face: self.styled_face,
         }
+    }
+
+    fn with_math_box(&self) -> Self {
+        let mut next = self.clone();
+        next.font_math_box = true;
+        next
     }
 
     fn with_styled_face(&self, style: TextStyle) -> LayoutCtx<'a> {
@@ -593,6 +612,7 @@ impl<'a> LayoutCtx<'a> {
             size_scale: self.size_scale,
             base_pt: self.base_pt,
             display_choice: self.display_choice,
+            font_math_box: self.font_math_box,
             styled_face: self.styled_face,
         }
     }
@@ -610,6 +630,7 @@ pub fn layout_expr(expr: &MathExpr, style: MathStyle, options: &RenderOptions) -
         size_scale: 1.0,
         base_pt: crate::ast::attrs::base_size_pt(Some(&expr.meta)) as f32,
         display_choice: false,
+        font_math_box: false,
         styled_face: None,
     };
     layout_row(&expr.nodes, &ctx)
@@ -738,7 +759,8 @@ fn layout_node(node: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
                 // because chars().count() == 1 guarantees at least one char
                 let ch = s.chars().next().expect("non-empty checked");
                 let class = ctx.style.size_class();
-                let (ch, italic, font) = math_glyph(ch, is_math_italic_char(ch), class);
+                let (ch, italic, font) =
+                    math_glyph(ch, is_math_italic_char(ch), class, ctx.font_math_box);
                 LayoutBox::glyph_font(ch, ctx.size(), italic, font)
             } else {
                 layout_text_run(s, ctx, false, None)
@@ -757,7 +779,8 @@ fn layout_node(node: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
                     let m = metrics::glyph_metrics_display(ch);
                     LayoutBox::glyph_with_metrics(ch, m, size, display_font(ch))
                 } else {
-                    let (ch, _, font) = math_glyph(ch, false, ctx.style.size_class());
+                    let (ch, _, font) =
+                        math_glyph(ch, false, ctx.style.size_class(), ctx.font_math_box);
                     let glyph = LayoutBox::glyph_font(ch, ctx.size(), false, font);
                     if *kind == SymbolKind::Punctuation && ch == ':' {
                         let (before, after) = colon_space(ctx.size());
@@ -1417,6 +1440,7 @@ impl<'a> LayoutBuilder<'a> {
             base_pt: crate::ast::attrs::base_size_pt(expr.meta.as_deref()) as f32,
             glyph_scale: 1.0,
             display_choice: false,
+            font_math_box: false,
             styled_face: None,
         };
         layout_row_arena(&expr.arena, expr.roots, arena, &ctx)
@@ -1435,6 +1459,7 @@ struct ArenaLayoutCtx<'a> {
     /// The size of the node's own sign, as a multiple of its text.
     glyph_scale: f64,
     display_choice: bool,
+    font_math_box: bool,
     styled_face: Option<TextStyle>,
 }
 
@@ -1459,8 +1484,15 @@ impl<'a> ArenaLayoutCtx<'a> {
             base_pt: self.base_pt,
             glyph_scale: 1.0,
             display_choice: false,
+            font_math_box: self.font_math_box,
             styled_face: self.styled_face,
         }
+    }
+
+    fn with_math_box(&self) -> Self {
+        let mut next = self.clone();
+        next.font_math_box = true;
+        next
     }
 
     fn with_styled_face(&self, style: TextStyle) -> ArenaLayoutCtx<'a> {
@@ -1517,6 +1549,7 @@ impl<'a> ArenaLayoutCtx<'a> {
             base_pt: self.base_pt,
             glyph_scale: 1.0,
             display_choice: self.display_choice,
+            font_math_box: self.font_math_box,
             styled_face: self.styled_face,
         }
     }
@@ -1992,7 +2025,7 @@ fn layout_symbol_arena(
             let m = metrics::glyph_metrics_display(ch);
             alloc_glyph_with_metrics(arena, ch, m, size, display_font(ch))
         } else {
-            let (ch, _, font) = math_glyph(ch, false, ctx.style.size_class());
+            let (ch, _, font) = math_glyph(ch, false, ctx.style.size_class(), ctx.font_math_box);
             let glyph_id = alloc_glyph_font(arena, ch, ctx.size(), false, font);
             if kind == SymbolKind::Punctuation && ch == ':' {
                 let (before, after) = colon_space(ctx.size());
@@ -2082,7 +2115,8 @@ fn layout_node_arena(
             if s.chars().count() == 1 {
                 let ch = s.chars().next().expect("non-empty checked");
                 let class = ctx.style.size_class();
-                let (ch, italic, font) = math_glyph(ch, is_math_italic_char(ch), class);
+                let (ch, italic, font) =
+                    math_glyph(ch, is_math_italic_char(ch), class, ctx.font_math_box);
                 alloc_glyph_font(arena, ch, ctx.size(), italic, font)
             } else {
                 layout_text_run_arena(s, arena, ctx, false, None)

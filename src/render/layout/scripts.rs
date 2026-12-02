@@ -1,5 +1,160 @@
 use super::*;
 
+/// Rule 18 starts from the dimensions of a compound nucleus. A character has
+/// no initial drop. After cancel.sty's math choice TeX starts a new, empty
+/// ordinary atom for the scripts, independently of the raised overlay.
+enum ScriptBase {
+    Character,
+    Box(f64, f64),
+    AfterCancel,
+}
+
+struct ScriptPlacement {
+    up: f64,
+    sub_only: f64,
+    sub_both: f64,
+    sup_bottom: f64,
+    sub_top: f64,
+    gap: f64,
+    sup_bottom_with_sub: f64,
+}
+
+impl ScriptPlacement {
+    fn new(
+        p: &TexParams,
+        style: MathStyle,
+        display: bool,
+        size: f64,
+        base: ScriptBase,
+        font_math_box: bool,
+    ) -> Self {
+        let text_size = size / style.size_multiplier();
+        if (font_math_box || matches!(base, ScriptBase::AfterCancel))
+            && let Some(math) = math_table::math_constants()
+        {
+            // cancel.sty's last math-choice branch leaves the scriptscript font
+            // selected for the clearances around the following empty atom.
+            let last = if matches!(base, ScriptBase::AfterCancel) {
+                MathStyle::ScriptScript.size_multiplier() * text_size
+            } else {
+                size
+            };
+            let mut up = if style.is_cramped() {
+                math.superscript_shift_up_cramped
+            } else {
+                math.superscript_shift_up
+            } * size;
+            let mut down = math.subscript_shift_down * size;
+            if let ScriptBase::Box(height, depth) = base {
+                let child = style.sup().size_multiplier() * text_size;
+                up = up.max(height - math.superscript_baseline_drop_max * child);
+                down = down.max(depth + math.subscript_baseline_drop_min * child);
+            }
+            return Self {
+                up,
+                sub_only: down,
+                sub_both: down,
+                sup_bottom: math.superscript_bottom_min * last,
+                sub_top: math.subscript_top_max * last,
+                gap: math.sub_superscript_gap_min * last,
+                sup_bottom_with_sub: math.superscript_bottom_max_with_subscript * last,
+            };
+        }
+        let mut up = if style.is_cramped() {
+            p.sup3
+        } else if display {
+            p.sup1
+        } else {
+            p.sup2
+        } * size;
+        let mut down: f64 = 0.0;
+        if let ScriptBase::Box(height, depth) = base {
+            let child = style.sup();
+            let child_size = child.size_multiplier() * text_size;
+            let params = TexParams::for_size_class(child.size_class());
+            up = up.max(height - params.sup_drop * child_size);
+            down = depth + params.sub_drop * child_size;
+        }
+        Self {
+            up,
+            sub_only: down.max(p.sub1 * size),
+            sub_both: down.max(p.sub2 * size),
+            sup_bottom: p.x_height * size / 4.0,
+            sub_top: 4.0 * p.x_height * size / 5.0,
+            gap: 4.0 * p.rule_thickness * size,
+            sup_bottom_with_sub: 0.8 * p.x_height * size,
+        }
+    }
+
+    fn superscript(&self, depth: f64) -> f64 {
+        self.up.max(self.sup_bottom + depth)
+    }
+
+    fn subscript(&self, height: f64) -> f64 {
+        self.sub_only.max(height - self.sub_top)
+    }
+
+    fn both(&self, sup_depth: f64, sub_height: f64) -> (f64, f64) {
+        let up = self.superscript(sup_depth);
+        let down = self.sub_both.max(self.gap - (up - sup_depth) + sub_height);
+        let adjust = (self.sup_bottom_with_sub - (up - sup_depth)).max(0.0);
+        (up + adjust, (down - adjust).max(0.0))
+    }
+}
+
+fn script_placement(base: &MathNode, layout: &LayoutBox, ctx: &LayoutCtx) -> ScriptPlacement {
+    let nucleus = match base {
+        MathNode::Cancel {
+            stroke: StrokeKind::Forward | StrokeKind::Backward | StrokeKind::Cross,
+            ..
+        } => ScriptBase::AfterCancel,
+        _ if matches!(script_nucleus(base, layout).kind, BoxKind::Glyph { .. }) => {
+            ScriptBase::Character
+        },
+        _ => ScriptBase::Box(layout.height, layout.depth),
+    };
+    ScriptPlacement::new(
+        &ctx.params,
+        ctx.style,
+        ctx.branch_style().is_display(),
+        ctx.size(),
+        nucleus,
+        ctx.font_math_box,
+    )
+}
+
+fn script_placement_arena(
+    ast: &AstArena,
+    base: NodeId,
+    id: LayoutBoxId,
+    arena: &LayoutArena,
+    ctx: &ArenaLayoutCtx,
+) -> ScriptPlacement {
+    let layout = arena.get(id);
+    let nucleus = match ast.node(base) {
+        CompactNode::Cancel {
+            stroke: StrokeKind::Forward | StrokeKind::Backward | StrokeKind::Cross,
+            ..
+        } => ScriptBase::AfterCancel,
+        _ if matches!(
+            arena.get(script_nucleus_arena(ast, base, id, arena)).kind,
+            ArenaBoxKind::Glyph { .. }
+        ) =>
+        {
+            ScriptBase::Character
+        },
+        _ => ScriptBase::Box(layout.height, layout.depth),
+    };
+    ScriptPlacement::new(
+        &ctx.params,
+        ctx.style,
+        ctx.branch_style().is_display(),
+        ctx.size(),
+        nucleus,
+        ctx.font_math_box,
+    )
+}
+
 /// TeXBook Rule 18a: superscript positioning.
 /// When the base is a large operator in display mode, place the superscript above as a limit.
 pub(super) fn layout_superscript(base: &MathNode, sup: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
@@ -15,28 +170,7 @@ pub(super) fn layout_superscript(base: &MathNode, sup: &MathNode, ctx: &LayoutCt
     let sup_ctx = ctx.with_style(ctx.style.sup());
     let sup_box = layout_node(sup, &sup_ctx);
 
-    let p = &ctx.params;
-    let size = ctx.size();
-    // Bug 1 fix: use child (script) style params for sup_drop, scaled by child/parent size ratio
-    let sup_style = ctx.style.sup();
-    let sup_params = TexParams::for_size_class(sup_style.size_class());
-    let sup_size_ratio = sup_style.size_multiplier() / ctx.style.size_multiplier();
-
-    // Superscript shift: max of sup1/sup2/sup3, base.height - sup_drop, x_height/4 + sup.depth
-    let mut shift_up = if ctx.style.is_cramped() {
-        p.sup3 * size
-    } else if ctx.branch_style().is_display() {
-        p.sup1 * size
-    } else {
-        p.sup2 * size
-    };
-
-    // Bug 2 fix: only apply height-based sup_drop term when base is not a single character
-    let is_char_box = matches!(script_nucleus(base, &base_box).kind, BoxKind::Glyph { .. });
-    if !is_char_box {
-        shift_up = shift_up.max(base_box.height - sup_params.sup_drop * sup_size_ratio * size);
-    }
-    let shift_up = shift_up.max(p.x_height * size / 4.0 + sup_box.depth);
+    let shift_up = script_placement(base, &base_box, ctx).superscript(sup_box.depth);
 
     let base_width_for_sup = base_box.width + accent_italic_correction(&base_box);
     let total_width = base_width_for_sup + sup_box.width + SCRIPT_SPACE * ctx.text_size();
@@ -73,20 +207,7 @@ pub(super) fn layout_subscript(base: &MathNode, sub: &MathNode, ctx: &LayoutCtx)
     let sub_ctx = ctx.with_style(ctx.style.sub());
     let sub_box = layout_node(sub, &sub_ctx);
 
-    let p = &ctx.params;
-    let size = ctx.size();
-    // Bug 1 fix: use child (script) style params for sub_drop, scaled by child/parent size ratio
-    let sub_style = ctx.style.sub();
-    let sub_params = TexParams::for_size_class(sub_style.size_class());
-    let sub_size_ratio = sub_style.size_multiplier() / ctx.style.size_multiplier();
-
-    // Bug 2 fix: only apply depth-based sub_drop term when base is not a single character
-    let is_char_box = matches!(script_nucleus(base, &base_box).kind, BoxKind::Glyph { .. });
-    let mut shift_down = p.sub1 * size;
-    if !is_char_box {
-        shift_down = shift_down.max(base_box.depth + sub_params.sub_drop * sub_size_ratio * size);
-    }
-    let shift_down = shift_down.max(sub_box.height - (4.0 * p.x_height * size / 5.0));
+    let shift_down = script_placement(base, &base_box, ctx).subscript(sub_box.height);
 
     // Rule 18: a subscript goes where the base's advance ends, without the
     // italic correction its box includes.
@@ -134,56 +255,8 @@ pub(super) fn layout_subsup(
     let sup_box = layout_node(sup, &sup_ctx);
     let sub_box = layout_node(sub, &sub_ctx);
 
-    let p = &ctx.params;
-    let size = ctx.size();
-
-    // Bug 1 fix: use child style params for sup_drop/sub_drop
-    let sup_style = ctx.style.sup();
-    let sup_params = TexParams::for_size_class(sup_style.size_class());
-    let sup_size_ratio = sup_style.size_multiplier() / ctx.style.size_multiplier();
-    let sub_style = ctx.style.sub();
-    let sub_params = TexParams::for_size_class(sub_style.size_class());
-    let sub_size_ratio = sub_style.size_multiplier() / ctx.style.size_multiplier();
-
-    // Bug 2 fix: only apply height/depth-based drop terms when base is not a single character
-    let is_char_box = matches!(script_nucleus(base, &base_box).kind, BoxKind::Glyph { .. });
-
-    // Superscript shift
-    let mut shift_up = if ctx.style.is_cramped() {
-        p.sup3 * size
-    } else if ctx.branch_style().is_display() {
-        p.sup1 * size
-    } else {
-        p.sup2 * size
-    };
-    if !is_char_box {
-        shift_up = shift_up.max(base_box.height - sup_params.sup_drop * sup_size_ratio * size);
-    }
-    shift_up = shift_up.max(p.x_height * size / 4.0 + sup_box.depth);
-
-    // Subscript shift
-    let mut shift_down = p.sub2 * size;
-    if !is_char_box {
-        shift_down = shift_down.max(base_box.depth + sub_params.sub_drop * sub_size_ratio * size);
-    }
-
-    // Bug 3 fix: ensure gap between sub top and sup bottom (Rule 18d)
-    // KaTeX puts the entire gap adjustment into the subscript, then checks sup bottom vs xHeight
-    let gap = (shift_up - sup_box.depth) - (sub_box.height - shift_down);
-    let min_gap = 4.0 * p.rule_thickness * ctx.size();
-    if gap < min_gap {
-        // Push subscript down to meet minimum gap (entire adjustment into sub)
-        shift_down = min_gap - (shift_up - sup_box.depth) + sub_box.height;
-    }
-
-    // Then check if sup bottom is above 0.8 * xHeight
-    let psi = 0.8 * p.x_height * ctx.size() - (shift_up - sup_box.depth);
-    if psi > 0.0 {
-        shift_up += psi;
-        shift_down -= psi;
-        // Safety: ensure subscript stays below baseline
-        shift_down = shift_down.max(0.0);
-    }
+    let (shift_up, shift_down) =
+        script_placement(base, &base_box, ctx).both(sup_box.depth, sub_box.height);
 
     let ic = if is_accent_layout_box(&base_box) {
         0.0
@@ -644,28 +717,7 @@ pub(super) fn layout_superscript_arena(
     let sup_d = arena.get(sup_id).depth;
     let sup_w = arena.get(sup_id).width;
 
-    // Bug 2 fix: check if base is a single character
-    let nucleus = script_nucleus_arena(ast, base, base_id, arena);
-    let is_char_box = matches!(arena.get(nucleus).kind, ArenaBoxKind::Glyph { .. });
-
-    let p = &ctx.params;
-    let size = ctx.size();
-    // Bug 1 fix: use child (script) style params for sup_drop
-    let sup_style = ctx.style.sup();
-    let sup_params = TexParams::for_size_class(sup_style.size_class());
-    let sup_size_ratio = sup_style.size_multiplier() / ctx.style.size_multiplier();
-
-    let mut shift_up = if ctx.style.is_cramped() {
-        p.sup3 * size
-    } else if ctx.branch_style().is_display() {
-        p.sup1 * size
-    } else {
-        p.sup2 * size
-    };
-    if !is_char_box {
-        shift_up = shift_up.max(base_h - sup_params.sup_drop * sup_size_ratio * size);
-    }
-    let shift_up = shift_up.max(p.x_height * size / 4.0 + sup_d);
+    let shift_up = script_placement_arena(ast, base, base_id, arena, ctx).superscript(sup_d);
 
     let base_width_for_sup = base_w + accent_italic_correction_arena(base_id, arena);
     let total_width = base_width_for_sup + sup_w + SCRIPT_SPACE * ctx.text_size();
@@ -727,22 +779,7 @@ pub(super) fn layout_subscript_arena(
     };
     let sub_dx = (base_w - ic).max(0.0);
 
-    // Bug 2 fix: check if base is a single character
-    let nucleus = script_nucleus_arena(ast, base, base_id, arena);
-    let is_char_box = matches!(arena.get(nucleus).kind, ArenaBoxKind::Glyph { .. });
-
-    let p = &ctx.params;
-    let size = ctx.size();
-    // Bug 1 fix: use child (script) style params for sub_drop
-    let sub_style = ctx.style.sub();
-    let sub_params = TexParams::for_size_class(sub_style.size_class());
-    let sub_size_ratio = sub_style.size_multiplier() / ctx.style.size_multiplier();
-
-    let mut shift_down = p.sub1 * size;
-    if !is_char_box {
-        shift_down = shift_down.max(base_d + sub_params.sub_drop * sub_size_ratio * size);
-    }
-    let shift_down = shift_down.max(sub_h - (4.0 * p.x_height * size / 5.0));
+    let shift_down = script_placement_arena(ast, base, base_id, arena, ctx).subscript(sub_h);
 
     let total_width = sub_dx + sub_w + SCRIPT_SPACE * ctx.text_size();
     let total_height = base_h;
@@ -806,52 +843,8 @@ pub(super) fn layout_subsup_arena(
     } else {
         italic_correction_arena(script_nucleus_arena(ast, base, base_id, arena), arena)
     };
-    // Bug 2 fix: check if base is a single character
-    let nucleus = script_nucleus_arena(ast, base, base_id, arena);
-    let is_char_box = matches!(arena.get(nucleus).kind, ArenaBoxKind::Glyph { .. });
-
-    let p = &ctx.params;
-    let size = ctx.size();
-
-    // Bug 1 fix: use child style params for sup_drop/sub_drop
-    let sup_style = ctx.style.sup();
-    let sup_params = TexParams::for_size_class(sup_style.size_class());
-    let sup_size_ratio = sup_style.size_multiplier() / ctx.style.size_multiplier();
-    let sub_style = ctx.style.sub();
-    let sub_params = TexParams::for_size_class(sub_style.size_class());
-    let sub_size_ratio = sub_style.size_multiplier() / ctx.style.size_multiplier();
-
-    let mut shift_up = if ctx.style.is_cramped() {
-        p.sup3 * size
-    } else if ctx.branch_style().is_display() {
-        p.sup1 * size
-    } else {
-        p.sup2 * size
-    };
-    if !is_char_box {
-        shift_up = shift_up.max(base_h - sup_params.sup_drop * sup_size_ratio * size);
-    }
-    shift_up = shift_up.max(p.x_height * size / 4.0 + sup_d);
-
-    let mut shift_down = p.sub2 * size;
-    if !is_char_box {
-        shift_down = shift_down.max(base_d + sub_params.sub_drop * sub_size_ratio * size);
-    }
-
-    // Bug 3 fix: ensure gap between sub top and sup bottom (Rule 18d)
-    let gap = (shift_up - sup_d) - (sub_h - shift_down);
-    let min_gap = 4.0 * p.rule_thickness * ctx.size();
-    if gap < min_gap {
-        shift_down = min_gap - (shift_up - sup_d) + sub_h;
-    }
-
-    let psi = 0.8 * p.x_height * ctx.size() - (shift_up - sup_d);
-    if psi > 0.0 {
-        shift_up += psi;
-        shift_down -= psi;
-        // Safety: ensure subscript stays below baseline
-        shift_down = shift_down.max(0.0);
-    }
+    let (shift_up, shift_down) =
+        script_placement_arena(ast, base, base_id, arena, ctx).both(sup_d, sub_h);
 
     let sup_dx = base_w + accent_italic_correction_arena(base_id, arena);
     let sub_dx = (base_w - ic).max(0.0);

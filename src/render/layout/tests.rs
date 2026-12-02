@@ -682,7 +682,7 @@ fn fraction_delimiters_match_the_reference_style() {
             "\\tbinom{\\frac{a}{b}}{c}",
             MathStyle::Text,
             1.471,
-            0.934,
+            0.941,
             0.352,
         ),
         (
@@ -1400,6 +1400,7 @@ fn layout_phantom_has_dimensions_but_invisible() {
             size_scale: 1.0,
             base_pt: 12.0,
             display_choice: false,
+            font_math_box: false,
             styled_face: None,
         },
     );
@@ -1431,6 +1432,7 @@ fn layout_vphantom_has_zero_width() {
             size_scale: 1.0,
             base_pt: 12.0,
             display_choice: false,
+            font_math_box: false,
             styled_face: None,
         },
     );
@@ -1471,6 +1473,7 @@ fn layout_hphantom_has_zero_height_depth() {
             size_scale: 1.0,
             base_pt: 12.0,
             display_choice: false,
+            font_math_box: false,
             styled_face: None,
         },
     );
@@ -1558,6 +1561,7 @@ fn layout_boxed_adds_padding() {
             size_scale: 1.0,
             base_pt: 12.0,
             display_choice: false,
+            font_math_box: false,
             styled_face: None,
         },
     );
@@ -1598,6 +1602,7 @@ fn layout_scaled_doubles_dimensions() {
             size_scale: 1.0,
             base_pt: 12.0,
             display_choice: false,
+            font_math_box: false,
             styled_face: None,
         },
     );
@@ -1633,6 +1638,7 @@ fn layout_scaled_scales_child_positions() {
         size_scale: 1.0,
         base_pt: 12.0,
         display_choice: false,
+        font_math_box: false,
         styled_face: None,
     };
     let normal = layout_node(&content, &ctx);
@@ -3509,6 +3515,7 @@ fn scaled_delimiter_with_other_factor_keeps_scaling() {
         size_scale: 1.0,
         base_pt: 12.0,
         display_choice: false,
+        font_math_box: false,
         styled_face: None,
     };
     let normal = layout_node(&content, &ctx);
@@ -3542,6 +3549,7 @@ fn big_delimiter_at(latex: &str, size_scale: f64) -> (f64, LayoutBox) {
         size_scale,
         base_pt: 12.0,
         display_choice: false,
+        font_math_box: false,
         styled_face: None,
     };
     let root = layout_node(&MathNode::Row(parsed.expr.nodes.clone()), &ctx);
@@ -3852,5 +3860,87 @@ fn nonpositive_explicit_rules_keep_their_advance_without_ink() {
         let root = layout_expr(&parsed.expr(), MathStyle::Text, &default_options());
         assert_eq!(root.width, width);
         assert!(!parsed.to_svg().unwrap().contains("<rect"));
+    }
+}
+
+#[test]
+fn fraction_fences_and_script_floors_match_isolated_xetex_boxes() {
+    for (source, style, expected) in [
+        (
+            r"\genfrac(){}{}{a}{b}",
+            MathStyle::Display,
+            (2.001, 1.446, 0.946),
+        ),
+        (
+            r"\genfrac[]{}{}{a}{b}",
+            MathStyle::Text,
+            (0.990, 0.750, 0.352),
+        ),
+        (
+            r"\binom{\frac{\frac{\frac ab}{c}}{e}}{d}",
+            MathStyle::Display,
+            (2.579, 2.1066, 0.946),
+        ),
+        (
+            r"\genfrac[]{0pt}{}{\frac{\frac{\frac ab}{c}}{e}}{d}",
+            MathStyle::Display,
+            (2.163, 2.1066, 0.950),
+        ),
+        (
+            r"\left\lfloor\dfrac ab\right\rfloor",
+            MathStyle::Script,
+            (1.6412, 1.225, 0.875),
+        ),
+    ] {
+        assert_arena_heap_equivalent(source, style);
+        let root = layout_expr(
+            &crate::from_latex(source).unwrap().expr(),
+            style,
+            &default_options(),
+        );
+        for (value, oracle) in [
+            (root.width, expected.0),
+            (root.height, expected.1),
+            (root.depth, expected.2),
+        ] {
+            assert!(
+                (value - oracle).abs() < 0.001,
+                "{source} {style:?} {value} vs {oracle}"
+            );
+        }
+    }
+}
+
+#[test]
+fn tall_fences_apply_five_point_shortfall() {
+    // Three em from the axis brings the shortfall term above the factor term.
+    let p = TexParams::default();
+    assert_eq!(
+        super::stretchy::fence_target(&p, 1.0, false, false, p.axis_height + 3.0, 0.0),
+        5.5
+    );
+}
+
+#[test]
+fn cancel_box_stroke_and_scripts_match_the_picture_overlay() {
+    for (source, style, height, depth) in [
+        (r"\cancel{abc}", MathStyle::Text, 0.74875, 0.011),
+        (r"\xcancel{x^2+y^2}", MathStyle::Display, 0.73754, 0.205),
+        (r"\xcancel{x^2+y^2}", MathStyle::Script, 0.5209, 0.1428),
+        (r"\cancel{x}^2_3", MathStyle::Display, 0.82784, 0.26103),
+        (r"\bcancel{x}^2_3", MathStyle::Text, 0.82784, 0.26103),
+        (r"\xcancel{x}^2_3", MathStyle::Script, 0.65085, 0.18392),
+        (r"\cancel{\frac ab}^2_3", MathStyle::Text, 0.82784, 0.35204),
+    ] {
+        assert_arena_heap_equivalent(source, style);
+        let root = layout_expr(
+            &crate::from_latex(source).unwrap().expr(),
+            style,
+            &default_options(),
+        );
+        assert!(
+            (root.height - height).abs() < 0.001 && (root.depth - depth).abs() < 0.001,
+            "{source}: {root:?}"
+        );
     }
 }

@@ -17,7 +17,14 @@ pub(super) fn layout_fraction(
     let override_ctx = kind.forced_style().map(|style| ctx.with_style(style));
     let ctx = override_ctx.as_ref().unwrap_or(ctx);
 
-    let p = &ctx.params;
+    // The unscripted integral's native glyph determines the numerator depth.
+    let font_box = (matches!(kind, FractionKind::Display) || matches!(num, MathNode::Nary { op, sub: None, sup: None, .. } if metrics::is_integral(*op))).then(|| ctx.with_math_box());
+    let ctx = font_box.as_ref().unwrap_or(ctx);
+    let p = if ctx.font_math_box {
+        TexParams::default()
+    } else {
+        ctx.params
+    };
     let size = ctx.size();
 
     let num_style = if ctx.display_choice {
@@ -56,12 +63,17 @@ pub(super) fn layout_fraction(
     let mut num_up = num_shift;
     let mut den_down = den_shift;
 
+    let gap_size = if ctx.font_math_box {
+        last_glyph_size(&den_box).unwrap_or(den_ctx.size())
+    } else {
+        size
+    };
     if bar_thickness > 0.0 {
         // Clearance from bar: at least 3*bar_thickness in display, 1*bar_thickness otherwise
         let min_clearance = if ctx.branch_style().is_display() {
-            3.0 * bar_thickness
+            3.0 * p.rule_thickness * gap_size
         } else {
-            bar_thickness
+            p.rule_thickness * gap_size
         };
 
         let num_clearance = (num_up - num_box.depth) - (axis + bar_thickness / 2.0);
@@ -76,9 +88,9 @@ pub(super) fn layout_fraction(
     } else {
         // No bar: ensure gap between num bottom and den top
         let min_gap = if ctx.branch_style().is_display() {
-            7.0 * p.rule_thickness * size
+            7.0 * p.rule_thickness * gap_size
         } else {
-            3.0 * p.rule_thickness * size
+            3.0 * p.rule_thickness * gap_size
         };
         let gap = (num_up - num_box.depth) - (den_box.height - den_down);
         if gap < min_gap {
@@ -134,7 +146,14 @@ pub(super) fn layout_fraction_arena(
     let override_ctx = kind.forced_style().map(|style| ctx.with_style(style));
     let ctx = override_ctx.as_ref().unwrap_or(ctx);
 
-    let p = &ctx.params;
+    // The unscripted integral's native glyph determines the numerator depth.
+    let font_box = (matches!(kind, FractionKind::Display) || matches!(ast.node(num), CompactNode::Nary { op, sub, sup, .. } if sub.is_none() && sup.is_none() && metrics::is_integral(*op))).then(|| ctx.with_math_box());
+    let ctx = font_box.as_ref().unwrap_or(ctx);
+    let p = if ctx.font_math_box {
+        TexParams::default()
+    } else {
+        ctx.params
+    };
     let size = ctx.size();
 
     let num_style = if ctx.display_choice {
@@ -185,11 +204,16 @@ pub(super) fn layout_fraction_arena(
     let mut num_up = num_shift;
     let mut den_down = den_shift;
 
+    let gap_size = if ctx.font_math_box {
+        last_glyph_size_arena(arena, den_id).unwrap_or(den_ctx.size())
+    } else {
+        size
+    };
     if bar_thickness > 0.0 {
         let min_clearance = if ctx.branch_style().is_display() {
-            3.0 * bar_thickness
+            3.0 * p.rule_thickness * gap_size
         } else {
-            bar_thickness
+            p.rule_thickness * gap_size
         };
 
         let num_clearance = (num_up - num_d) - (axis + bar_thickness / 2.0);
@@ -203,9 +227,9 @@ pub(super) fn layout_fraction_arena(
         }
     } else {
         let min_gap = if ctx.branch_style().is_display() {
-            7.0 * p.rule_thickness * size
+            7.0 * p.rule_thickness * gap_size
         } else {
-            3.0 * p.rule_thickness * size
+            3.0 * p.rule_thickness * gap_size
         };
         let gap = (num_up - num_d) - (den_h - den_down);
         if gap < min_gap {
@@ -257,3 +281,34 @@ pub(super) fn layout_fraction_arena(
 }
 
 // ── Remaining arena layout functions ─────────────────────────────────
+
+// XeTeX reads OpenType gap constants from the last font in the denominator.
+// In a nested fraction this can be the scriptscript design.
+fn last_glyph_size(layout: &LayoutBox) -> Option<f64> {
+    match &layout.kind {
+        BoxKind::Glyph { size, .. } | BoxKind::TextRun { size, .. } => Some(*size),
+        BoxKind::HBox { children } | BoxKind::VBox { children } => children
+            .iter()
+            .rev()
+            .find_map(|child| last_glyph_size(&child.layout)),
+        BoxKind::Color { child, .. }
+        | BoxKind::Boxed { child, .. }
+        | BoxKind::Reflected { child } => last_glyph_size(&child.layout),
+        _ => None,
+    }
+}
+
+fn last_glyph_size_arena(arena: &LayoutArena, id: LayoutBoxId) -> Option<f64> {
+    match arena.get(id).kind {
+        ArenaBoxKind::Glyph { size, .. } | ArenaBoxKind::TextRun { size, .. } => Some(size),
+        ArenaBoxKind::HBox { children } | ArenaBoxKind::VBox { children } => arena
+            .children(children)
+            .iter()
+            .rev()
+            .find_map(|child| last_glyph_size_arena(arena, child.id)),
+        ArenaBoxKind::Color { child, .. }
+        | ArenaBoxKind::Boxed { child, .. }
+        | ArenaBoxKind::Reflected { child } => last_glyph_size_arena(arena, child),
+        _ => None,
+    }
+}

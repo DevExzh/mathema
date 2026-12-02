@@ -13,7 +13,8 @@ fn mathml(input: &str) -> String {
     from_latex(input).unwrap().to_mathml().unwrap()
 }
 
-/// Each infix form parses to the same AST as its `\genfrac` spelling.
+/// Infix forms preserve the same mathematical content as their amsmath spelling.
+/// A ruled amsmath fraction also records its distinct delimiter sizing.
 #[test]
 fn withdelims_reads_as_genfrac() {
     let cases = [
@@ -42,11 +43,15 @@ fn withdelims_reads_as_genfrac() {
     ];
     for (input, equivalent) in cases {
         let parsed = from_latex(input).unwrap_or_else(|e| panic!("{input}: {e}"));
-        assert_eq!(
-            parsed.expr(),
-            from_latex(equivalent).unwrap().expr(),
-            "{input} vs {equivalent}"
-        );
+        if equivalent.contains("{}{}{") {
+            assert_eq!(parsed.to_mathml().unwrap(), mathml(equivalent), "{input}");
+        } else {
+            assert_eq!(
+                parsed.expr(),
+                from_latex(equivalent).unwrap().expr(),
+                "{input}"
+            );
+        }
         assert!(
             !parsed.to_mathml().unwrap().contains("__infix"),
             "{input}: marker leaked"
@@ -127,8 +132,8 @@ fn genfrac_dot_is_the_null_delimiter() {
     let cases = [
         (r"\genfrac{.}{.}{}{}{a}{b}", r"\frac{a}{b}"),
         (r"\genfrac..{0pt}{}{a}{b}", r"\genfrac{}{}{0pt}{}{a}{b}"),
-        (r"\genfrac.){}{}{a}{b}", r"\left. \frac{a}{b} \right)"),
-        (r"\genfrac{(}{.}{}{}{a}{b}", r"\left( \frac{a}{b} \right."),
+        (r"\genfrac.){}{}{a}{b}", r"\genfrac{}{)}{}{}{a}{b}"),
+        (r"\genfrac{(}{.}{}{}{a}{b}", r"\genfrac{(}{}{}{}{a}{b}"),
         (
             r"\genfrac{.}{]}{0pt}{}{a}{b}",
             r"\left. \genfrac{}{}{0pt}{}{a}{b} \right]",
@@ -145,8 +150,8 @@ fn genfrac_dot_is_the_null_delimiter() {
         );
     }
     assert_eq!(
-        from_latex(r"\genfrac.){}{}{a}{b}").unwrap().expr(),
-        from_latex(r"\left. \frac{a}{b} \right)").unwrap().expr()
+        mathml(r"\genfrac.){}{}{a}{b}"),
+        mathml(r"\left. \frac{a}{b} \right)")
     );
 }
 

@@ -588,17 +588,23 @@ fn fence_atom_gap(
     })
 }
 
-/// Rule 19 measures the greater distance from the math axis. For a round
-/// display genfrac, Rule 15e also sets a minimum delimiter size.
-fn fence_target(
+/// Rule 15e uses the fraction delimiter parameter. Rule 19 measures an
+/// ordinary fence from the math axis to the more distant edge.
+pub(super) fn fence_target(
     params: &TexParams,
     size: f64,
     display: bool,
     genfrac: bool,
-    round: bool,
     height: f64,
     depth: f64,
 ) -> f64 {
+    if genfrac {
+        return (if display {
+            params.delim1
+        } else {
+            params.delim2
+        }) * size;
+    }
     let distance = (height - params.axis_height * size).max(depth + params.axis_height * size);
     // TeX divides the distance in scaled points before multiplying by
     // delimiterfactor. Rounding after the multiplication can select the
@@ -606,13 +612,7 @@ fn fence_target(
     const SP_PER_EM: f64 = 10.0 * 65536.0;
     let factored = ((distance * SP_PER_EM).round() / 500.0).floor() * 901.0 / SP_PER_EM;
     let required = factored.max(2.0 * distance - 0.5 * size);
-    let target = match (genfrac, display, round) {
-        (false, _, _) => required,
-        (true, true, true) => required.max(params.delim1 * size),
-        (true, true, false) => params.delim1 * size,
-        (true, false, _) => params.delim2 * size,
-    };
-    quantize_delim_height(target)
+    quantize_delim_height(required)
 }
 
 pub(super) fn layout_fenced(
@@ -624,11 +624,20 @@ pub(super) fn layout_fenced(
     // Pass 1: Layout all Element items, compute max_h/max_d for delimiter sizing.
     // Store laid-out boxes for reuse in pass 2.
     let mut laid_out = Vec::with_capacity(content.len());
-    let mut current_ctx = ctx.clone();
+    let is_genfrac = matches!(
+        content,
+        [FencedItem::Element(MathNode::Fraction {
+            kind: FractionKind::NoBar | FractionKind::Delimited,
+            ..
+        })]
+    );
+    let mut current_ctx = if is_genfrac {
+        ctx.with_math_box()
+    } else {
+        ctx.clone()
+    };
     let mut max_h: f64 = 0.0;
     let mut max_d: f64 = 0.0;
-    let mut element_count = 0usize;
-    let mut sole_nobar_frac = false;
 
     for item in content {
         match item {
@@ -660,15 +669,6 @@ pub(super) fn layout_fenced(
                         current_ctx.size()
                     },
                 });
-                element_count += 1;
-                sole_nobar_frac = element_count == 1
-                    && matches!(
-                        n,
-                        MathNode::Fraction {
-                            kind: FractionKind::NoBar,
-                            ..
-                        }
-                    );
             },
             FencedItem::Middle(delim) => {
                 laid_out.push(FencePart::Middle(delim.as_str()));
@@ -681,22 +681,25 @@ pub(super) fn layout_fenced(
 
     settle_operators(&mut laid_out);
 
-    // Detect fraction-with-delimiters (e.g., \binom{n}{k}) — TeX Rule 15e
-    let is_genfrac = element_count == 1 && sole_nobar_frac;
-
-    let axis = ctx.params.axis_height * ctx.size();
+    // amsmath builds its delimiter in a text-style hbox, taking the target
+    // height from the font of the chosen math style.
+    let fence_size = if is_genfrac {
+        ctx.text_size()
+    } else {
+        ctx.size()
+    };
+    let axis = ctx.params.axis_height * fence_size;
     let target_h = fence_target(
         &ctx.params,
         ctx.size(),
         ctx.branch_style().is_display(),
         is_genfrac,
-        fence_char(open) == Some('(') && fence_char(close) == Some(')'),
         max_h,
         max_d,
     );
     let fence = FenceSize {
         target: target_h,
-        size: ctx.size(),
+        size: fence_size,
         axis,
     };
 
@@ -783,11 +786,14 @@ pub(super) fn layout_fenced_arena(
     // Pass 1: Layout all Element items, compute max_h/max_d for delimiter sizing.
     let content_children = ast.children(content);
     let mut laid_out = Vec::with_capacity(content_children.len());
-    let mut current_ctx = ctx.clone();
+    let is_genfrac = matches!(content_children, [id] if matches!(ast.node(*id), CompactNode::Fraction { kind: FractionKind::NoBar | FractionKind::Delimited, .. }));
+    let mut current_ctx = if is_genfrac {
+        ctx.with_math_box()
+    } else {
+        ctx.clone()
+    };
     let mut max_h: f64 = 0.0;
     let mut max_d: f64 = 0.0;
-    let mut element_count = 0usize;
-    let mut sole_nobar_frac = false;
 
     for &child_id in content_children {
         match *ast.node(child_id) {
@@ -826,37 +832,31 @@ pub(super) fn layout_fenced_arena(
                         current_ctx.size()
                     },
                 });
-                element_count += 1;
-                sole_nobar_frac = element_count == 1
-                    && matches!(
-                        *ast.node(child_id),
-                        CompactNode::Fraction {
-                            kind: FractionKind::NoBar,
-                            ..
-                        }
-                    );
             },
         }
     }
 
     settle_operators(&mut laid_out);
 
-    // Detect fraction-with-delimiters (e.g., \binom) — TeX Rule 15e
-    let is_genfrac = element_count == 1 && sole_nobar_frac;
-
-    let axis = ctx.params.axis_height * ctx.size();
+    // amsmath builds its delimiter in a text-style hbox, taking the target
+    // height from the font of the chosen math style.
+    let fence_size = if is_genfrac {
+        ctx.text_size()
+    } else {
+        ctx.size()
+    };
+    let axis = ctx.params.axis_height * fence_size;
     let target_h = fence_target(
         &ctx.params,
         ctx.size(),
         ctx.branch_style().is_display(),
         is_genfrac,
-        fence_char(ast.str_val(open)) == Some('(') && fence_char(ast.str_val(close)) == Some(')'),
         max_h,
         max_d,
     );
     let fence = FenceSize {
         target: target_h,
-        size: ctx.size(),
+        size: fence_size,
         axis,
     };
 
