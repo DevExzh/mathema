@@ -3923,6 +3923,8 @@ fn tall_fences_apply_five_point_shortfall() {
 
 #[test]
 fn cancel_box_stroke_and_scripts_match_the_picture_overlay() {
+    use crate::render::arena::LayoutArena;
+
     for (source, style, height, depth) in [
         (r"\cancel{abc}", MathStyle::Text, 0.74875, 0.011),
         (r"\xcancel{x^2+y^2}", MathStyle::Display, 0.73754, 0.205),
@@ -3933,14 +3935,17 @@ fn cancel_box_stroke_and_scripts_match_the_picture_overlay() {
         (r"\cancel{\frac ab}^2_3", MathStyle::Text, 0.82784, 0.35204),
     ] {
         assert_arena_heap_equivalent(source, style);
-        let root = layout_expr(
-            &crate::from_latex(source).unwrap().expr(),
-            style,
-            &default_options(),
-        );
-        assert!(
-            (root.height - height).abs() < 0.001 && (root.depth - depth).abs() < 0.001,
-            "{source}: {root:?}"
-        );
+        let parsed = crate::from_latex(source).unwrap();
+        let options = default_options();
+        let heap = layout_expr(&parsed.expr(), style, &options);
+        let mut arena = LayoutArena::new();
+        let id = LayoutBuilder::new(style, &options).layout(&mut arena, parsed.compact_expr());
+        let compact = arena.get(id);
+        for (h, d) in [(heap.height, heap.depth), (compact.height, compact.depth)] {
+            assert!(
+                (h - height).abs() < 0.001 && (d - depth).abs() < 0.001,
+                "{source} ({style:?}): height {h}, depth {d}"
+            );
+        }
     }
 }
