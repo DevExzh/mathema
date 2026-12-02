@@ -975,3 +975,19 @@ fn reading_a_container_charges_the_work_budget() {
     assert!(contained > alone + 16, "{alone} {contained}");
     assert!(contained < alone + 80, "{alone} {contained}");
 }
+
+#[test]
+fn left_siblings_are_searched() {
+    let mut built = build(
+        vec![
+            Node::Stream("A", vec![1; 70]),
+            Node::Stream("Equation Native", equation_native()),
+        ],
+        false,
+    );
+    // Reach the equation only through `A`'s left link.
+    let a = built.entry(1);
+    built.set_u32(a + 72, FREE);
+    built.set_u32(a + 68, 2);
+    assert_eq!(latex(&built.bytes), FRACTION);
+}
