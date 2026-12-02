@@ -710,7 +710,7 @@ mod tests {
     }
 
     fn font_width(ch: char) -> f64 {
-        let face = ttf_parser::Face::parse(crate::render::FONT_DATA, 0).unwrap();
+        let face = crate::render::fonts_registry::face(crate::render::fonts_registry::FontId::Math);
         let gid = face.glyph_index(ch).unwrap();
         f64::from(face.glyph_hor_advance(gid).unwrap()) / 1000.0
     }

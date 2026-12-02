@@ -12,8 +12,19 @@
 //! fraktur) keep using the Math font via the Unicode-remap path; for those
 //! [`text_font_for_style`] returns `None`.
 
-use super::font_cache::FontCache;
-use std::sync::{Arc, LazyLock, OnceLock};
+#[cfg(not(mathema_font_tables))]
+mod parsed;
+#[cfg(not(mathema_font_tables))]
+use parsed as backend;
+#[cfg(not(mathema_font_tables))]
+pub(crate) use parsed::{GlyphId, OutlineBuilder, clear_cache, face, font_bytes, font_info};
+
+#[cfg(mathema_font_tables)]
+use crate::render::font_data as backend;
+#[cfg(mathema_font_tables)]
+pub(crate) use backend::{GlyphId, face};
+#[cfg(mathema_font_tables)]
+pub(crate) use ttf_parser::OutlineBuilder;
 
 use crate::ast::TextStyle;
 
@@ -119,132 +130,6 @@ impl FontId {
     }
 }
 
-/// Raw embedded OpenType bytes for a font identity.
-///
-/// `Math` aliases the shared `super::FONT_DATA` so the existing fast paths that
-/// compare against it (and the MATH-table extractors) keep working unchanged.
-#[inline]
-pub fn font_bytes(id: FontId) -> &'static [u8] {
-    match id {
-        FontId::Math | FontId::MathScript | FontId::MathScriptScript | FontId::MathDisplay => {
-            super::FONT_DATA
-        },
-        FontId::RomanRegular => include_bytes!("fonts/lmroman10-regular.otf"),
-        FontId::RomanBold => include_bytes!("fonts/lmroman10-bold.otf"),
-        FontId::RomanItalic => include_bytes!("fonts/lmroman10-italic.otf"),
-        FontId::RomanBoldItalic => include_bytes!("fonts/lmroman10-bolditalic.otf"),
-        FontId::SansRegular => include_bytes!("fonts/lmsans10-regular.otf"),
-        FontId::SansBold => include_bytes!("fonts/lmsans10-bold.otf"),
-        FontId::SansItalic => include_bytes!("fonts/lmsans10-oblique.otf"),
-        FontId::SansBoldItalic => include_bytes!("fonts/lmsans10-boldoblique.otf"),
-        FontId::MonoRegular => include_bytes!("fonts/lmmono10-regular.otf"),
-        FontId::MonoItalic => include_bytes!("fonts/lmmono10-italic.otf"),
-        FontId::MonoBold => include_bytes!("fonts/lmmonolt10-bold.otf"),
-        FontId::MonoBoldItalic => include_bytes!("fonts/lmmonolt10-boldoblique.otf"),
-    }
-}
-
-/// Per-id lazily-parsed faces. Parsing is deferred until a face is first used,
-/// so a math-only render never pays to parse the 12 text faces.
-static FACE_CELLS: [OnceLock<ttf_parser::Face<'static>>; 13] = [const { OnceLock::new() }; 13];
-
-/// Parsed `ttf_parser::Face` for a font identity.
-///
-/// The embedded font data is static and validated, so a parse failure is a
-/// build-time defect: we `expect` rather than thread `Result` through the
-/// glyph-extraction hot paths.
-#[inline]
-pub fn face(id: FontId) -> &'static ttf_parser::Face<'static> {
-    let id = match id {
-        FontId::MathScript | FontId::MathScriptScript | FontId::MathDisplay => FontId::Math,
-        id => id,
-    };
-    FACE_CELLS[id.index()].get_or_init(|| {
-        ttf_parser::Face::parse(font_bytes(id), 0).expect("embedded font data must be valid")
-    })
-}
-
-/// A character of the Math font with designs for scripts and for scripts of
-/// scripts (OpenType `ssty`), and their metrics once read.
-struct ScriptGlyph {
-    glyphs: [u16; 2],
-    metrics: [OnceLock<Option<GlyphMetrics>>; 2],
-}
-
-/// The alternates of the Math font's `ssty` feature.
-static SCRIPT_ALTERNATES: LazyLock<Vec<ttf_parser::gsub::AlternateSubstitution<'static>>> =
-    LazyLock::new(|| {
-        let Some(gsub) = face(FontId::Math).tables().gsub else {
-            return Vec::new();
-        };
-        gsub.features
-            .into_iter()
-            .filter(|feature| feature.tag == ttf_parser::Tag::from_bytes(b"ssty"))
-            .flat_map(|feature| feature.lookup_indices)
-            .filter_map(|index| gsub.lookups.get(index))
-            .flat_map(|lookup| {
-                lookup
-                    .subtables
-                    .into_iter::<ttf_parser::gsub::SubstitutionSubtable<'static>>()
-            })
-            .filter_map(|table| match table {
-                ttf_parser::gsub::SubstitutionSubtable::Alternate(table) => Some(table),
-                _ => None,
-            })
-            .collect()
-    });
-
-/// The designs of `ch` for scripts, read from the font.
-fn read_script_glyph(ch: char) -> Option<ScriptGlyph> {
-    let gid = face(FontId::Math).glyph_index(ch)?;
-    let glyphs = SCRIPT_ALTERNATES.iter().find_map(|table| {
-        let set = table.alternate_sets.get(table.coverage.get(gid)?)?;
-        Some([set.alternates.get(0)?.0, set.alternates.get(1)?.0])
-    })?;
-    let metrics = [const { OnceLock::new() }; 2];
-    Some(ScriptGlyph { glyphs, metrics })
-}
-
-/// The first code point of the Mathematical Alphanumeric Symbols.
-const MATH_ALPHANUMERICS: u32 = 0x1D400;
-
-/// The designs for scripts, read as characters are first drawn: ASCII and the
-/// math alphanumerics in fixed tables.
-static ASCII_SCRIPT_GLYPHS: [OnceLock<Option<ScriptGlyph>>; 128] = [const { OnceLock::new() }; 128];
-static ALPHANUMERIC_SCRIPT_GLYPHS: [OnceLock<Option<ScriptGlyph>>; 1024] =
-    [const { OnceLock::new() }; 1024];
-
-static OTHER_SCRIPT_GLYPHS: LazyLock<FontCache<Arc<ScriptGlyph>>> = LazyLock::new(FontCache::new);
-
-#[inline]
-fn with_script_glyph<T>(ch: char, use_glyph: impl FnOnce(&ScriptGlyph) -> T) -> Option<T> {
-    let code = ch as u32;
-    if let Some(cell) = ASCII_SCRIPT_GLYPHS.get(code as usize) {
-        return cell
-            .get_or_init(|| read_script_glyph(ch))
-            .as_ref()
-            .map(use_glyph);
-    }
-    if let Some(cell) = code
-        .checked_sub(MATH_ALPHANUMERICS)
-        .and_then(|index| ALPHANUMERIC_SCRIPT_GLYPHS.get(index as usize))
-    {
-        return cell
-            .get_or_init(|| read_script_glyph(ch))
-            .as_ref()
-            .map(use_glyph);
-    }
-    OTHER_SCRIPT_GLYPHS
-        .lookup(
-            FontId::Math,
-            ch as u32,
-            || read_script_glyph(ch).map(Arc::new),
-            |_| std::mem::size_of::<ScriptGlyph>(),
-        )
-        .as_deref()
-        .map(use_glyph)
-}
-
 /// The font for `ch`, a character of the Math font, in a style of the given size
 /// class: the Math font has designs for scripts of most letters and digits.
 #[inline]
@@ -254,7 +139,7 @@ pub fn script_font(ch: char, size_class: usize) -> Option<FontId> {
         1 => FontId::MathScript,
         _ => FontId::MathScriptScript,
     };
-    with_script_glyph(ch, |_| font)
+    backend::script_pair(ch).map(|_| font)
 }
 
 /// The level of a font of designs for scripts.
@@ -269,43 +154,27 @@ fn script_level(id: FontId) -> Option<usize> {
 
 /// The glyph of `ch` in a font.
 #[inline]
-pub fn glyph_index(id: FontId, ch: char) -> Option<ttf_parser::GlyphId> {
+pub fn glyph_index(id: FontId, ch: char) -> Option<GlyphId> {
     if id == FontId::MathDisplay {
-        return super::glyph_variants::display_operator_variant(ch)
-            .map(|v| ttf_parser::GlyphId(v.glyph_id));
+        return super::glyph_variants::display_operator_variant(ch).map(|v| GlyphId(v.glyph_id));
     }
     let Some(level) = script_level(id) else {
         return face(id).glyph_index(ch).filter(|gid| gid.0 != 0);
     };
-    with_script_glyph(ch, |glyph| ttf_parser::GlyphId(glyph.glyphs[level]))
+    Some(backend::script_pair(ch)?[level])
 }
 
 /// The point of `ch` in a design for scripts that an accent is centred on, em.
 pub fn script_top_accent(id: FontId, ch: char) -> Option<f64> {
-    let info = face(id).tables().math?.glyph_info?;
-    let at = info.top_accent_attachments?.get(glyph_index(id, ch)?)?;
-    Some(f64::from(at.value) / font_info(id).units_per_em)
+    let at = backend::accent(id, glyph_index(id, ch)?)?;
+    Some(f64::from(at) / font_info(id).units_per_em)
 }
 
-/// Per-id cached font-level info (units per em).
-static FONT_INFO_CELLS: [OnceLock<FontInfo>; 16] = [const { OnceLock::new() }; 16];
-
-/// Font-level metrics (units per em) for a font identity.
-#[inline]
-pub fn font_info(id: FontId) -> FontInfo {
-    *FONT_INFO_CELLS[id.index()].get_or_init(|| FontInfo {
+#[cfg(mathema_font_tables)]
+pub(crate) fn font_info(id: FontId) -> FontInfo {
+    FontInfo {
         units_per_em: f64::from(face(id).units_per_em()),
-    })
-}
-
-/// Cache of font-derived metrics keyed by `(FontId, char)` for the text faces.
-/// Metric extraction parses CFF/glyf tables, so caching avoids redoing the work
-/// for repeated glyphs across the layout and the emitters.
-static TEXT_METRICS_CACHE: LazyLock<FontCache<GlyphMetrics>> = LazyLock::new(FontCache::new);
-
-pub(super) fn clear_cache() {
-    TEXT_METRICS_CACHE.clear();
-    OTHER_SCRIPT_GLYPHS.clear();
+    }
 }
 
 /// Map a styled-text [`TextStyle`] to the Latin Modern text face that best
@@ -367,16 +236,10 @@ pub fn text_metrics(ch: char, italic: bool, font: FontId) -> GlyphMetrics {
             glyph_metrics_upright(ch)
         };
     }
-    if let Some(level) = script_level(font)
-        && let Some(metrics) = with_script_glyph(ch, |glyph| {
-            *glyph.metrics[level].get_or_init(|| face_glyph_metrics(font, ch))
-        })
-    {
-        return metrics.unwrap_or_else(|| glyph_metrics_upright(ch));
-    }
-    TEXT_METRICS_CACHE
-        .lookup(font, ch as u32, || face_glyph_metrics(font, ch), |_| 0)
-        .unwrap_or_else(|| glyph_metrics_upright(ch))
+    #[cfg(not(mathema_font_tables))]
+    return backend::cached_metrics(font, ch);
+    #[cfg(mathema_font_tables)]
+    face_glyph_metrics(font, ch).unwrap_or_else(|| glyph_metrics_upright(ch))
 }
 
 /// Read advance/bbox metrics for `ch` from `font`'s face, or `None` if absent.
@@ -393,11 +256,7 @@ pub(super) fn face_glyph_metrics(font: FontId, ch: char) -> Option<GlyphMetrics>
         None => (0.0, 0.0),
     };
     // Only the Math font has a MATH table.
-    let italic = f
-        .tables()
-        .math
-        .and_then(|math| math.glyph_info?.italic_corrections?.get(gid))
-        .map_or(0.0, |value| f64::from(value.value) / upem);
+    let italic = backend::italic(font, gid).map_or(0.0, |value| f64::from(value) / upem);
     Some(GlyphMetrics::new(height, depth, width, italic))
 }
 
@@ -440,6 +299,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(mathema_font_tables))]
     #[test]
     fn math_aliases_shared_font_data() {
         assert!(std::ptr::eq(
@@ -469,10 +329,7 @@ mod tests {
     #[test]
     fn notdef_cmap_entry_has_no_embedded_glyph() {
         let ch = '\u{ffff}';
-        assert_eq!(
-            face(FontId::RomanRegular).glyph_index(ch),
-            Some(ttf_parser::GlyphId(0))
-        );
+        assert_eq!(face(FontId::RomanRegular).glyph_index(ch), Some(GlyphId(0)));
         assert_eq!(glyph_index(FontId::RomanRegular, ch), None);
     }
 

@@ -1,7 +1,7 @@
 //! Immutable views into the chunked Mathema v2 payload. The generator validates
 //! record ranges, GIDs, offsets and contour commands before emitting the data.
 
-use super::fonts_registry::FontId;
+use super::{fonts_registry::FontId, glyph_variants::Axis};
 
 mathema_fonts::include_fonts! {
     Math => math("src/render/fonts/LatinModernMath-Regular.otf"),
@@ -167,19 +167,26 @@ impl Face {
     }
 }
 
-pub(super) fn italic(gid: GlyphId) -> Option<i16> {
+pub(super) fn italic(id: FontId, gid: GlyphId) -> Option<i16> {
+    if face(id).0 != face(FontId::Math).0 {
+        return None;
+    }
     Records::section(8, 4)
         .gid(gid)
         .map(|at| word(at + 2) as i16)
 }
 
-pub(super) fn accent(gid: GlyphId) -> Option<i16> {
+pub(super) fn accent(id: FontId, gid: GlyphId) -> Option<i16> {
+    if face(id).0 != face(FontId::Math).0 {
+        return None;
+    }
     Records::section(9, 4)
         .gid(gid)
         .map(|at| word(at + 2) as i16)
 }
 
-pub(super) fn scripts(gid: GlyphId) -> Option<[GlyphId; 2]> {
+pub(super) fn script_pair(ch: char) -> Option<[GlyphId; 2]> {
+    let gid = face(FontId::Math).glyph_index(ch)?;
     let at = Records::section(10, 6).gid(gid)?;
     Some([GlyphId(word(at + 2)), GlyphId(word(at + 4))])
 }
@@ -206,4 +213,58 @@ mod tests {
         assert_eq!(space.path, 0);
         assert!(roman.row(GlyphId(roman.number_of_glyphs())).is_none());
     }
+}
+
+pub(super) struct Construction(usize);
+
+impl Construction {
+    pub(super) fn get(ch: char, axis: Axis) -> Option<Self> {
+        let gid = face(FontId::Math).glyph_index(ch)?;
+        let section = match axis {
+            Axis::Vertical => 11,
+            Axis::Horizontal => 12,
+        };
+        Records::section(section, 14).gid(gid).map(Self)
+    }
+
+    pub(super) fn variants(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = (GlyphId, u16)> + Clone + use<> {
+        self.records(2, 13, 4)
+            .map(|p| (GlyphId(word(p)), word(p + 2)))
+    }
+
+    pub(super) fn has_parts(&self) -> bool {
+        word(self.0 + 8) != 0
+    }
+
+    pub(super) fn parts(&self) -> impl Iterator<Item = Part> + use<> {
+        self.records(6, 14, 10).map(|p| Part {
+            gid: GlyphId(word(p)),
+            start: word(p + 2),
+            end: word(p + 4),
+            advance: word(p + 6),
+            extender: word(p + 8) & 1 != 0,
+        })
+    }
+
+    fn records(
+        &self,
+        field: usize,
+        table: usize,
+        stride: usize,
+    ) -> impl DoubleEndedIterator<Item = usize> + Clone + use<> {
+        let first = usize::from(word(self.0 + field));
+        let count = usize::from(word(self.0 + field + 2));
+        let start = section(table) + first * stride;
+        (0..count).map(move |i| start + i * stride)
+    }
+}
+
+pub(super) struct Part {
+    pub gid: GlyphId,
+    pub start: u16,
+    pub end: u16,
+    pub advance: u16,
+    pub extender: bool,
 }

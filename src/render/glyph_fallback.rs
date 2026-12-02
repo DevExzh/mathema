@@ -30,13 +30,14 @@ use super::path_writer::PathWriter;
 
 // ── Coverage ────────────────────────────────────────────────────────────────
 
-/// Code points below this bound are answered from the [`MATH_COVERAGE`] bitset
+/// Code points below this bound are answered from the Math coverage bitset
 /// (BMP + SMP, which holds the math alphanumerics); anything above falls back
 /// to a cmap lookup.
 const BITSET_LIMIT: u32 = 0x2_0000;
 
 /// One bit per code point in `0..BITSET_LIMIT`: set when Latin Modern Math maps
 /// it to a real (non-notdef) glyph. 16 KiB, built once from the cmap.
+#[cfg(not(mathema_font_tables))]
 static MATH_COVERAGE: LazyLock<Box<[u64]>> = LazyLock::new(|| {
     let mut bits = vec![0_u64; (BITSET_LIMIT / 64) as usize].into_boxed_slice();
     let face = fonts_registry::face(FontId::Math);
@@ -60,7 +61,12 @@ static MATH_COVERAGE: LazyLock<Box<[u64]>> = LazyLock::new(|| {
 fn math_has_glyph(ch: char) -> bool {
     let cp = ch as u32;
     if cp < BITSET_LIMIT {
-        MATH_COVERAGE[(cp / 64) as usize] & (1 << (cp % 64)) != 0
+        #[cfg(mathema_font_tables)]
+        return super::font_data::covered(cp);
+        #[cfg(not(mathema_font_tables))]
+        {
+            MATH_COVERAGE[(cp / 64) as usize] & (1 << (cp % 64)) != 0
+        }
     } else {
         fonts_registry::face(FontId::Math)
             .glyph_index(ch)
@@ -635,7 +641,7 @@ impl Outline {
             Rect(x0, y0, x1, y1) => sink.poly(&[(x0, y0), (x1, y0), (x1, y1), (x0, y1)]),
             Poly(pts) => sink.poly(pts),
             Path(segs) => {
-                use ttf_parser::OutlineBuilder;
+                use fonts_registry::OutlineBuilder;
                 for s in segs {
                     match *s {
                         Seg::M(x, y) => sink.move_to(x, y),
@@ -684,7 +690,7 @@ impl Sink<'_> {
     }
 
     fn poly(&mut self, pts: &[(f32, f32)]) {
-        use ttf_parser::OutlineBuilder;
+        use fonts_registry::OutlineBuilder;
         let Some(&(x, y)) = pts.first() else { return };
         self.move_to(x, y);
         for &(x, y) in &pts[1..] {
@@ -694,7 +700,7 @@ impl Sink<'_> {
     }
 }
 
-impl ttf_parser::OutlineBuilder for Sink<'_> {
+impl fonts_registry::OutlineBuilder for Sink<'_> {
     fn move_to(&mut self, x: f32, y: f32) {
         self.contour += 1;
         if self.active() {

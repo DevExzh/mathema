@@ -10,7 +10,21 @@
 //!
 //! This module currently implements (1) — pre-designed variant selection.
 
-use std::sync::LazyLock;
+#[cfg(not(mathema_font_tables))]
+mod parsed;
+#[cfg(not(mathema_font_tables))]
+use parsed as source;
+#[cfg(mathema_font_tables)]
+mod generated;
+#[cfg(mathema_font_tables)]
+use generated as source;
+pub use source::display_operator_min_height;
+
+#[derive(Clone, Copy)]
+pub(super) enum Axis {
+    Vertical,
+    Horizontal,
+}
 
 /// A single part in an OpenType MATH vertical glyph assembly (e.g. the bottom
 /// hook, stretchy extender, or top of a radical/brace).
@@ -82,176 +96,6 @@ pub struct VariantGlyph {
     pub h_adv_em: f64,
 }
 
-/// Parsed vertical and horizontal glyph variants for all covered glyphs.
-#[allow(dead_code)] // used only when `raster` feature is enabled
-struct VariantTable {
-    /// Map from base character to its sorted list of vertical variants
-    /// (sorted by ascending advance_em).
-    vertical: Vec<(char, Vec<VariantGlyph>)>,
-    /// Map from base character to its sorted list of horizontal variants
-    /// (sorted by ascending advance_em).
-    horizontal: Vec<(char, Vec<VariantGlyph>)>,
-    /// Map from base character to its vertical assembly recipe (parts).
-    vertical_assemblies: Vec<(char, AssemblyRecipe)>,
-    /// Minimum connector overlap between adjacent assembly parts, in em.
-    min_connector_overlap: f64,
-    /// The display_operator_min_height from the MATH constants, in em units.
-    display_op_min_height: f64,
-}
-
-#[allow(dead_code)] // used by pub functions that are feature-gated consumers
-static VARIANT_TABLE: LazyLock<VariantTable> = LazyLock::new(|| {
-    let font_bytes = super::FONT_DATA;
-    let face = ttf_parser::Face::parse(font_bytes, 0).expect("embedded font data must be valid");
-    let upem = face.units_per_em() as f64;
-
-    let math = match face.tables().math.as_ref() {
-        Some(m) => m,
-        None => {
-            return VariantTable {
-                vertical: Vec::new(),
-                horizontal: Vec::new(),
-                vertical_assemblies: Vec::new(),
-                min_connector_overlap: 0.0,
-                display_op_min_height: 0.0,
-            };
-        },
-    };
-
-    let display_op_min_height = math
-        .constants
-        .as_ref()
-        .map(|c| c.display_operator_min_height() as f64 / upem)
-        .unwrap_or(0.0);
-
-    let mut vertical = Vec::new();
-    let mut horizontal = Vec::new();
-    let mut vertical_assemblies: Vec<(char, AssemblyRecipe)> = Vec::new();
-    let min_connector_overlap = math
-        .variants
-        .as_ref()
-        .map(|v| v.min_connector_overlap as f64 / upem)
-        .unwrap_or(0.0);
-
-    // Build a `VariantGlyph`, looking up the variant glyph's bounding box and
-    // horizontal advance (needed so the layout can position e.g. a radical
-    // surd precisely relative to its vinculum).
-    let mk_variant = |gid: ttf_parser::GlyphId, advance_em: f64| -> VariantGlyph {
-        let (y_max_em, y_min_em) = face
-            .glyph_bounding_box(gid)
-            .map(|b| (b.y_max as f64 / upem, b.y_min as f64 / upem))
-            .unwrap_or((0.0, 0.0));
-        let h_adv_em = face.glyph_hor_advance(gid).unwrap_or(0) as f64 / upem;
-        VariantGlyph {
-            glyph_id: gid.0,
-            advance_em,
-            y_max_em,
-            y_min_em,
-            h_adv_em,
-        }
-    };
-
-    if let Some(ref variants) = math.variants {
-        // Iterate all cmap entries to find characters with vertical/horizontal variants.
-        if let Some(cmap) = face.tables().cmap.as_ref() {
-            for subtable in cmap.subtables.into_iter() {
-                if !subtable.is_unicode() {
-                    continue;
-                }
-                subtable.codepoints(|cp| {
-                    let Some(ch) = char::from_u32(cp) else {
-                        return;
-                    };
-                    let Some(gid) = face.glyph_index(ch) else {
-                        return;
-                    };
-                    // Check if this glyph has vertical variants.
-                    if let Some(construction) = variants.vertical_constructions.get(gid) {
-                        let mut glyph_variants = Vec::new();
-                        for i in 0..construction.variants.len() {
-                            let Some(v) = construction.variants.get(i) else {
-                                continue;
-                            };
-                            glyph_variants.push(mk_variant(
-                                v.variant_glyph,
-                                v.advance_measurement as f64 / upem,
-                            ));
-                        }
-                        if !glyph_variants.is_empty() {
-                            // Sort by advance (should already be sorted per spec, but be safe).
-                            glyph_variants.sort_by(|a, b| a.advance_em.total_cmp(&b.advance_em));
-                            vertical.push((ch, glyph_variants));
-                        }
-                        // Extract the stretchy assembly recipe, if present.
-                        if let Some(asm) = construction.assembly {
-                            let mut parts = Vec::new();
-                            let mut width_em = 0.0_f64;
-                            for i in 0..asm.parts.len() {
-                                let Some(p) = asm.parts.get(i) else { continue };
-                                let (y_min_em, y_max_em) = face
-                                    .glyph_bounding_box(p.glyph_id)
-                                    .map(|b| (b.y_min as f64 / upem, b.y_max as f64 / upem))
-                                    .unwrap_or((0.0, 0.0));
-                                let h_adv =
-                                    face.glyph_hor_advance(p.glyph_id).unwrap_or(0) as f64 / upem;
-                                width_em = width_em.max(h_adv);
-                                parts.push(AssemblyPart {
-                                    glyph_id: p.glyph_id.0,
-                                    full_adv_em: p.full_advance as f64 / upem,
-                                    start_conn_em: p.start_connector_length as f64 / upem,
-                                    end_conn_em: p.end_connector_length as f64 / upem,
-                                    is_extender: p.part_flags.extender(),
-                                    y_min_em,
-                                    y_max_em,
-                                });
-                            }
-                            if !parts.is_empty() {
-                                vertical_assemblies.push((ch, AssemblyRecipe { parts, width_em }));
-                            }
-                        }
-                    }
-                    // Check if this glyph has horizontal variants.
-                    if let Some(construction) = variants.horizontal_constructions.get(gid) {
-                        let mut glyph_variants = Vec::new();
-                        for i in 0..construction.variants.len() {
-                            let Some(v) = construction.variants.get(i) else {
-                                continue;
-                            };
-                            glyph_variants.push(mk_variant(
-                                v.variant_glyph,
-                                v.advance_measurement as f64 / upem,
-                            ));
-                        }
-                        if !glyph_variants.is_empty() {
-                            glyph_variants.sort_by(|a, b| a.advance_em.total_cmp(&b.advance_em));
-                            horizontal.push((ch, glyph_variants));
-                        }
-                    }
-                });
-            }
-        }
-    }
-
-    // Sort by character for binary search.
-    vertical.sort_by_key(|(ch, _)| *ch);
-    // Deduplicate (multiple cmap subtables may list the same character).
-    vertical.dedup_by_key(|(ch, _)| *ch);
-
-    horizontal.sort_by_key(|(ch, _)| *ch);
-    horizontal.dedup_by_key(|(ch, _)| *ch);
-
-    vertical_assemblies.sort_by_key(|(ch, _)| *ch);
-    vertical_assemblies.dedup_by_key(|(ch, _)| *ch);
-
-    VariantTable {
-        vertical,
-        horizontal,
-        vertical_assemblies,
-        min_connector_overlap,
-        display_op_min_height,
-    }
-});
-
 /// Select the best vertical glyph variant for a character at the given target height.
 ///
 /// Returns the smallest variant whose advance is >= `target_height_em`, or the largest
@@ -260,21 +104,15 @@ static VARIANT_TABLE: LazyLock<VariantTable> = LazyLock::new(|| {
 /// Returns `None` if no variants exist for this character.
 #[allow(dead_code)] // called from raster.rs (feature-gated)
 pub fn select_vertical_variant(ch: char, target_height_em: f64) -> Option<VariantGlyph> {
-    let table = &*VARIANT_TABLE;
-    let idx = table.vertical.binary_search_by_key(&ch, |(c, _)| *c).ok()?;
-    let variants = &table.vertical[idx].1;
-    if variants.is_empty() {
-        return None;
-    }
+    select_variant(ch, target_height_em, Axis::Vertical)
+}
 
-    // Find the smallest variant that meets the target height.
-    for v in variants {
-        if v.advance_em >= target_height_em {
-            return Some(*v);
-        }
-    }
-    // If no variant is large enough, return the largest one.
-    variants.last().copied()
+fn select_variant(ch: char, target: f64, axis: Axis) -> Option<VariantGlyph> {
+    let mut variants = source::variants(ch, axis)?;
+    let mut all = variants.clone();
+    variants
+        .find(|v| v.advance_em >= target)
+        .or_else(|| all.next_back())
 }
 
 /// Select the display-mode variant for a large operator character.
@@ -285,11 +123,11 @@ pub fn select_vertical_variant(ch: char, target_height_em: f64) -> Option<Varian
 /// Returns `None` if no display variant exists.
 #[allow(dead_code)] // called from raster.rs (feature-gated)
 pub fn display_operator_variant(ch: char) -> Option<VariantGlyph> {
-    let table = &*VARIANT_TABLE;
-    if table.display_op_min_height <= 0.0 {
+    let minimum = display_operator_min_height();
+    if minimum <= 0.0 {
         return None;
     }
-    select_vertical_variant(ch, table.display_op_min_height)
+    select_vertical_variant(ch, minimum)
 }
 
 /// Select the best horizontal glyph variant for a character at the given target width.
@@ -300,24 +138,7 @@ pub fn display_operator_variant(ch: char) -> Option<VariantGlyph> {
 /// Returns `None` if no horizontal variants exist for this character.
 #[allow(dead_code)]
 pub fn select_horizontal_variant(ch: char, target_width_em: f64) -> Option<VariantGlyph> {
-    let table = &*VARIANT_TABLE;
-    let idx = table
-        .horizontal
-        .binary_search_by_key(&ch, |(c, _)| *c)
-        .ok()?;
-    let variants = &table.horizontal[idx].1;
-    if variants.is_empty() {
-        return None;
-    }
-
-    // Find the smallest variant that meets the target width.
-    for v in variants {
-        if v.advance_em >= target_width_em {
-            return Some(*v);
-        }
-    }
-    // If no variant is wide enough, return the widest one.
-    variants.last().copied()
+    select_variant(ch, target_width_em, Axis::Horizontal)
 }
 
 /// Select a vertical variant for a stretchy **delimiter** at `target_height_em`,
@@ -369,26 +190,20 @@ pub enum BigDelimiterGlyph {
 ///
 /// Returns `None` when the font has no vertical variants for `ch`.
 pub fn big_delimiter_glyph(ch: char, target_height_em: f64) -> Option<BigDelimiterGlyph> {
-    let table = &*VARIANT_TABLE;
-    let idx = table.vertical.binary_search_by_key(&ch, |(c, _)| *c).ok()?;
-    let variants = &table.vertical[idx].1;
+    let variants = source::variants(ch, Axis::Vertical)?;
     let min_height = target_height_em * BIG_DELIM_MIN_FRACTION;
     let distance = |v: &VariantGlyph| (v.advance_em / target_height_em).ln().abs();
     if let Some(v) = variants
-        .iter()
+        .clone()
         .filter(|v| v.advance_em >= min_height)
         .min_by(|a, b| distance(a).total_cmp(&distance(b)))
     {
-        return Some(BigDelimiterGlyph::Variant(*v));
+        return Some(BigDelimiterGlyph::Variant(v));
     }
-    let has_assembly = table
-        .vertical_assemblies
-        .binary_search_by_key(&ch, |(c, _)| *c)
-        .is_ok();
-    if has_assembly {
+    if source::has_assembly(ch) {
         Some(BigDelimiterGlyph::Assembly)
     } else {
-        variants.last().copied().map(BigDelimiterGlyph::Variant)
+        variants.clone().next_back().map(BigDelimiterGlyph::Variant)
     }
 }
 
@@ -403,18 +218,13 @@ pub fn big_delimiter_glyph(ch: char, target_height_em: f64) -> Option<BigDelimit
 /// uniformly scaled or approximated by a synthetic path.
 #[allow(dead_code)]
 pub fn vertical_assembly(ch: char, target_height_em: f64) -> Option<StretchyAssembly> {
-    let table = &*VARIANT_TABLE;
-    let idx = table
-        .vertical_assemblies
-        .binary_search_by_key(&ch, |(c, _)| *c)
-        .ok()?;
-    let recipe = &table.vertical_assemblies[idx].1;
+    let recipe = source::recipe(ch)?;
     let parts = &recipe.parts;
     if parts.is_empty() {
         return None;
     }
 
-    let min_overlap = table.min_connector_overlap;
+    let min_overlap = source::min_overlap();
     // Maximum overlap any connection allows = min over adjacent connector pairs.
     let mut max_overlap = f64::INFINITY;
     for w in parts.windows(2) {
@@ -498,12 +308,6 @@ pub fn vertical_assembly(ch: char, target_height_em: f64) -> Option<StretchyAsse
     })
 }
 
-/// Get the display_operator_min_height from the MATH table, in em units.
-#[allow(dead_code)]
-pub fn display_operator_min_height() -> f64 {
-    VARIANT_TABLE.display_op_min_height
-}
-
 /// Whether a character is a large (n-ary) operator that may have display-size
 /// MATH-table variants (∑, ∫, ∏, …). Shared by the raster and SVG emitters so
 /// both pick the same variant glyph for display-mode operators.
@@ -536,20 +340,13 @@ pub fn is_large_op_char(ch: char) -> bool {
 /// Get all vertical variants for a character (for debugging/testing).
 #[cfg(test)]
 pub fn vertical_variants(ch: char) -> Option<Vec<VariantGlyph>> {
-    let table = &*VARIANT_TABLE;
-    let idx = table.vertical.binary_search_by_key(&ch, |(c, _)| *c).ok()?;
-    Some(table.vertical[idx].1.clone())
+    Some(source::variants(ch, Axis::Vertical)?.collect())
 }
 
 /// Get all horizontal variants for a character (for debugging/testing).
 #[cfg(test)]
 pub fn horizontal_variants(ch: char) -> Option<Vec<VariantGlyph>> {
-    let table = &*VARIANT_TABLE;
-    let idx = table
-        .horizontal
-        .binary_search_by_key(&ch, |(c, _)| *c)
-        .ok()?;
-    Some(table.horizontal[idx].1.clone())
+    Some(source::variants(ch, Axis::Horizontal)?.collect())
 }
 
 #[cfg(test)]
@@ -558,9 +355,8 @@ mod tests {
 
     #[test]
     fn variant_table_is_non_empty() {
-        let table = &*VARIANT_TABLE;
         assert!(
-            !table.vertical.is_empty(),
+            vertical_variants('|').is_some(),
             "MATH table should have vertical variants"
         );
     }
@@ -669,36 +465,18 @@ mod tests {
     }
 
     #[test]
-    fn horizontal_table_is_populated() {
-        let table = &*VARIANT_TABLE;
-        // Latin Modern Math should have horizontal variants for some glyphs
-        // (e.g., overbrace, underbrace, horizontal arrows).
-        eprintln!("horizontal variant entries: {}", table.horizontal.len());
-        // Dump which characters have horizontal variants for debugging.
-        for (ch, variants) in &table.horizontal {
-            eprintln!(
-                "  U+{:04X} '{}': {} variants",
-                *ch as u32,
-                ch,
-                variants.len()
-            );
-            // Also test the public lookup function
-            let _ = horizontal_variants(*ch);
-        }
-    }
-
-    #[test]
     fn horizontal_variants_sorted() {
-        let table = &*VARIANT_TABLE;
-        for (ch, variants) in &table.horizontal {
-            for w in variants.windows(2) {
+        let mut count = 0;
+        for ch in (0..=0x10ffff).filter_map(char::from_u32) {
+            if let Some(variants) = horizontal_variants(ch) {
                 assert!(
-                    w[0].advance_em <= w[1].advance_em,
-                    "horizontal variants for U+{:04X} should be sorted by advance",
-                    *ch as u32
+                    variants.is_sorted_by(|a, b| a.advance_em <= b.advance_em),
+                    "{ch}"
                 );
+                count += 1;
             }
         }
+        assert!(count > 0);
     }
 
     #[test]

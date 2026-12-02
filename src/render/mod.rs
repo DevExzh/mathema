@@ -122,6 +122,7 @@ pub fn release_thread_render_cache() -> bool {
 /// references and later renders can refill the caches.
 pub fn clear_font_caches() {
     font_embed::clear_caches();
+    #[cfg(not(mathema_font_tables))]
     fonts_registry::clear_cache();
     glyph_fallback::clear_cache();
 }
