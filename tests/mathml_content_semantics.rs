@@ -1077,3 +1077,70 @@ fn identifier_text_and_markup_keep_source_order() {
         assert_eq!(xml_text(&parsed.to_mathml().unwrap(), "math"), "ABC");
     }
 }
+
+#[test]
+fn indexed_operators_keep_their_character_and_slots() {
+    for (name, glyph) in [
+        ("plus", "∑"),
+        ("times", "∏"),
+        ("union", "⋃"),
+        ("intersect", "⋂"),
+        ("and", "⋀"),
+        ("or", "⋁"),
+    ] {
+        let parsed = lenient(&format!(
+            "<apply><{name}/><bvar><ci>i</ci></bvar><domainofapplication><ci>S</ci></domainofapplication><ci>A</ci></apply>"
+        ));
+        let mathml = parsed.to_mathml().unwrap();
+        assert_eq!(xml_text(&mathml, "mo"), glyph);
+        let omml = parsed.to_omml().unwrap();
+        assert!(
+            omml.contains(&format!(r#"<m:chr m:val="{glyph}"/>"#)),
+            "{omml}"
+        );
+        assert_eq!(xml_text(&omml, "sub"), "i∈S");
+        assert_eq!(xml_text(&omml, "e"), "A");
+    }
+}
+
+#[test]
+fn strict_product_inequality_and_existential_keep_their_symbols() {
+    for (cd, name, operator) in [("arith1", "times", "⁢"), ("relation1", "neq", "≠")] {
+        let parsed = lenient(&format!(
+            r#"<apply><csymbol cd="{cd}">{name}</csymbol><ci>a</ci><ci>b</ci></apply>"#
+        ));
+        assert_eq!(
+            xml_text(&parsed.to_mathml().unwrap(), "math"),
+            format!("a{operator}b")
+        );
+    }
+    let parsed = lenient(
+        r#"<bind><csymbol cd="quant1">exists</csymbol><bvar><ci>x</ci></bvar><ci>P</ci></bind>"#,
+    );
+    assert_eq!(xml_text(&parsed.to_omml().unwrap(), "oMath"), "∃x:P");
+}
+
+#[test]
+fn approach_sign_is_attached_to_the_destination() {
+    for (side, sign) in [("above", "+"), ("below", "−")] {
+        let parsed = lenient(&format!(
+            r#"<apply><tendsto type="{side}"/><ci>x</ci><apply><minus/><ci>a</ci><ci>b</ci></apply></apply>"#
+        ));
+        assert_eq!(
+            xml_text(&parsed.to_mathml().unwrap(), "msup"),
+            format!("(a−b){sign}")
+        );
+        assert_eq!(xml_text(&parsed.to_omml().unwrap(), "sup"), sign);
+    }
+}
+
+#[test]
+fn piecewise_value_and_predicate_occupy_their_own_cells() {
+    let parsed = lenient(
+        "<piecewise><piece><ci>V</ci><ci>P</ci></piece><otherwise><ci>W</ci></otherwise></piecewise>",
+    );
+    let mathml = parsed.to_mathml().unwrap();
+    assert_eq!(xml_text(&mathml, "mtd"), "V");
+    let omml = parsed.to_omml().unwrap();
+    assert_eq!(xml_text(&omml, "mr"), "Vif P");
+}
