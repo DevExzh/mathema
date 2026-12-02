@@ -133,7 +133,8 @@ fn katex_aliases_match_their_canonical_commands() {
         (r"\darr", r"\downarrow"),
         (r"\Rarr", r"\Rightarrow"),
         (r"\lrArr", r"\Leftrightarrow"),
-        (r"\impliedby", r"\Longleftarrow"),
+        (r"\impliedby", r"\;\Longleftarrow\;"),
+        (r"\iff", r"\;\Longleftrightarrow\;"),
         (r"\shortmid", r"\mid"),
         (r"\thicksim", r"\sim"),
         (r"\lang x \rang", r"\langle x \rangle"),
@@ -161,7 +162,7 @@ fn eastern_function_names_are_operators() {
         "tg", "ctg", "cotg", "cosec", "sh", "ch", "th", "cth", "arctg", "arcctg",
     ] {
         assert!(
-            mathml(&format!(r"\{name} x")).contains(&format!("<mo>{name}</mo>")),
+            mathml(&format!(r"\{name} x")).contains(&format!(">{name}</mi>")),
             "{name}"
         );
     }

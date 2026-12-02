@@ -61,7 +61,7 @@ const CASES: &[(&str, &str, &str)] = &[
     (
         r"x\sideset{_1 {}_2}{}\sum",
         r"x{}_{1} {{}_{2}\sum}",
-        "<mi>x</mi><msub><mrow></mrow><mn>1</mn></msub><mmultiscripts><mo largeop=\"true\" form=\"prefix\">∑</mo><mprescripts/><mn>2</mn><none/></mmultiscripts>",
+        "<mi>x</mi><msub><mrow></mrow><mn>1</mn></msub><mmultiscripts><mo>∑</mo><mprescripts/><mn>2</mn><none/></mmultiscripts>",
     ),
 ];
 

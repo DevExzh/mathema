@@ -79,7 +79,7 @@ fn mathml_of_a_split_number() {
     );
     let math = mathml(r"x^2.5");
     assert!(
-        math.contains("<msup><mi>x</mi><mn>2</mn></msup><mo>.</mo><mn>5</mn>"),
+        math.contains("<msup><mi>x</mi><mn>2</mn></msup><mi>.</mi><mn>5</mn>"),
         "{math}"
     );
     let math = mathml(r"x^{22}");
@@ -345,24 +345,21 @@ fn sideset_keeps_material_after_its_scripts() {
     let cases = [
         (
             r"\sideset{_12}{}\sum",
-            "<mmultiscripts><mn>2</mn><mprescripts/><mn>1</mn><none/></mmultiscripts><mo largeop=\"true\" form=\"prefix\">∑</mo>",
+            "<mmultiscripts><mn>2</mn><mprescripts/><mn>1</mn><none/></mmultiscripts><mo>∑</mo>",
         ),
         (
             r"\sideset{}{_12}\sum",
-            "<msub><mo largeop=\"true\" form=\"prefix\">∑</mo><mn>1</mn></msub><mn>2</mn>",
+            "<msub><mo>∑</mo><mn>1</mn></msub><mn>2</mn>",
         ),
         (
             r"\sideset{_1}{^23}\sum",
-            "<msup><mmultiscripts><mo largeop=\"true\" form=\"prefix\">∑</mo><mprescripts/><mn>1</mn><none/></mmultiscripts><mn>2</mn></msup><mn>3</mn>",
+            "<msup><mmultiscripts><mo>∑</mo><mprescripts/><mn>1</mn><none/></mmultiscripts><mn>2</mn></msup><mn>3</mn>",
         ),
         (
             r"\sideset{_a b}{}\sum",
-            "<mmultiscripts><mi>b</mi><mprescripts/><mi>a</mi><none/></mmultiscripts><mo largeop=\"true\" form=\"prefix\">∑</mo>",
+            "<mmultiscripts><mi>b</mi><mprescripts/><mi>a</mi><none/></mmultiscripts><mo>∑</mo>",
         ),
-        (
-            r"\sideset{a}{b}\prod",
-            "<mi>a</mi><mo largeop=\"true\" form=\"prefix\">∏</mo><mi>b</mi>",
-        ),
+        (r"\sideset{a}{b}\prod", "<mi>a</mi><mo>∏</mo><mi>b</mi>"),
     ];
     for (input, expected) in cases {
         let math = mathml(input);

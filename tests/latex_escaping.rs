@@ -1648,9 +1648,9 @@ fn fenced_content_is_normalized_as_a_list() {
 fn sized_and_starred_operators_in_accents_are_stable() {
     for (source, latex) in [
         (r"\hat{\operatorname*{mod}}", r"\hat{\operatorname{mod}}"),
-        (r"\^\big\bmod", r"\hat{\operatorname{mod}}"),
+        (r"\^\big\bmod", r"\hat{\bmod}"),
         (r"\hat{\Big\lim}", r"\hat{\lim}"),
-        (r"\vec{\big\big\bmod}", r"\vec{\operatorname{mod}}"),
+        (r"\vec{\big\big\bmod}", r"\vec{\bmod}"),
         (
             r"\hat{\textcolor{$}{\operatorname*{mod}}}",
             r"\hat{\operatorname{mod}}",
@@ -1704,7 +1704,7 @@ fn scripts_and_limits_with_nothing_beside_them_are_stable() {
     for (source, latex) in [
         (r"_{\hspace{}^C}", r"{}_{{}^{C}}"),
         (r"\mathop\max{^2}", r"\max\nolimits^{2}"),
-        (r"\mathop\bmod{}^t", r"\operatorname{mod}^t"),
+        (r"\mathop\bmod{}^t", r"\mathop{\bmod}\nolimits^t"),
         (r"\overset{}\mathop|'", r"{\overset{}{\mathop{|}}}^{\prime}"),
         (r"\overset{a}{\mathop{x}}", r"\mathop{x}\limits^a"),
         (
@@ -2274,8 +2274,9 @@ fn bare_operators_in_fences_are_stable() {
         ),
         (
             r"\pmod{\textcolor{}\int)}",
-            r"\left( \operatorname*{mod}\;\int ) \right)",
+            r"\quad (\operatorname{mod}\,\int ))",
         ),
+        (r"\pod{\textcolor{}\int)}", r"\quad (\int ))"),
     ] {
         assert_eq!(mathema::convert(source, LaTeX, LaTeX).unwrap(), latex);
         assert_eq!(mathema::convert(latex, LaTeX, LaTeX).unwrap(), latex);

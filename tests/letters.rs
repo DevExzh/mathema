@@ -33,7 +33,10 @@ fn letters_of_latex() {
     for (source, expected) in [
         ("kr", "<mi>k</mi><mi>r</mi>"),
         ("2xy", "<mn>2</mn><mi>x</mi><mi>y</mi>"),
-        (r"\sin xy", "<mo>sin</mo><mi>x</mi><mi>y</mi>"),
+        (
+            r"\sin xy",
+            r#"<mi style="margin-inline-end:0.1667em">sin</mi><mi>x</mi><mi>y</mi>"#,
+        ),
         (
             r"\frac{ab}{c}",
             "<mfrac><mrow><mi>a</mi><mi>b</mi></mrow><mi>c</mi></mfrac>",
@@ -53,7 +56,10 @@ fn letters_of_latex() {
             r"\mathrm{kr}",
             r#"<mstyle mathvariant="normal"><mi mathvariant="normal">k</mi><mi mathvariant="normal">r</mi></mstyle>"#,
         ),
-        (r"\operatorname{kr}", "<mo>kr</mo>"),
+        (
+            r"\operatorname{kr}",
+            r#"<mi data-mathema-operator="name">kr</mi>"#,
+        ),
     ] {
         assert_eq!(mathml(source, Format::LaTeX), expected, "{source}");
         let latex = convert(source, Format::LaTeX, Format::LaTeX).unwrap();
@@ -71,7 +77,7 @@ fn letters_of_the_other_formats() {
     let source = r#"<math><mi>kr</mi><mi>sin</mi><mi>x</mi></math>"#;
     assert_eq!(
         mathml(source, Format::MathML),
-        r#"<mi mathvariant="normal">kr</mi><mi mathvariant="normal">sin</mi><mi>x</mi>"#
+        r#"<mi mathvariant="normal">kr</mi><mi style="margin-inline:0.1667em">sin</mi><mi>x</mi>"#
     );
     // Word's default style is italic ([MS-OI29500] 2.1.1705).
     for source in [
@@ -262,6 +268,7 @@ fn words_are_upright_in_omml() {
         let upright = [
             format!(r#"mathvariant="normal">{word}<"#),
             format!("<mo>{word}<"),
+            format!("<mi>{word}<"),
         ];
         assert!(upright.iter().any(|w| mathml.contains(w)), "{mathml}");
     }
@@ -620,7 +627,7 @@ fn arguments_of_functions() {
     }
     assert_eq!(
         mathml(r"\sin {xy}z", Format::LaTeX),
-        "<mo>sin</mo><mi>x</mi><mi>y</mi><mi>z</mi>"
+        r#"<mi style="margin-inline-end:0.1667em">sin</mi><mi>x</mi><mi>y</mi><mi>z</mi>"#
     );
 }
 

@@ -739,7 +739,11 @@ const OPERANDS: &[(&str, &str, &str)] = &[
         r"\sum\limits a\perp \frac{b}{c}",
     ),
     (r"\langle\frac{b}{c}", "⟨b/c", r"\langle\frac{b}{c}"),
-    (r"a\iff\frac{b}{c}", "a⟺b/c", r"a\iff \frac{b}{c}"),
+    (
+        r"a\Longleftrightarrow\frac{b}{c}",
+        "a⟺b/c",
+        r"a\Longleftrightarrow \frac{b}{c}",
+    ),
     (r"\,a", "\u{2009}a", r"\,a"),
     (r"{\sum a}^2", r"〖∑ a〗^2", r"{\sum\limits a}^{2}"),
     (r"{\sum a}_1", r"〖∑ a〗_1", r"{\sum\limits a}_{1}"),

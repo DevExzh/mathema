@@ -337,6 +337,14 @@ pub fn structure(mathml: &str) -> String {
             .unwrap_or_default()
             .trim_end_matches('/');
         let leaf = matches!(name, "mi" | "mn" | "mo" | "mtext");
+        // Ordinary symbols are `<mi>` or `<mo>`, by the spacing of `<mo>`.
+        let mut chars = text.chars();
+        let name = match (name, chars.next(), chars.next()) {
+            ("mi", Some(c), None) if !c.is_alphanumeric() => "mo",
+            // Function names are either, too; another word is marked upright.
+            ("mi", _, Some(_)) if !tag.contains("mathvariant") => "mo",
+            _ => name,
+        };
         let mut children: Vec<String> = Vec::new();
         if !tag.ends_with('/') {
             while let Some((tag, text)) = tokens.next() {
@@ -344,6 +352,10 @@ pub fn structure(mathml: &str) -> String {
                     break;
                 }
                 let (inner_name, inner) = element(tokens, tag, text);
+                // The sign after a function's name.
+                if inner_name == "mo" && inner == ["\u{2061}"] {
+                    continue;
+                }
                 // A style change is no structure.
                 let row = matches!(inner_name.as_str(), "mrow" | "mstyle");
                 let splices = matches!(
@@ -383,7 +395,7 @@ pub fn structure(mathml: &str) -> String {
             // (`⊥` is `\\perp` and `\\bot`).
             let class: String = tag
                 .split(' ')
-                .filter(|part| text != "⊥" && part.starts_with("data-mjx-texclass"))
+                .filter(|part| !matches!(text, "⊥" | ":" | ".") && part.starts_with("data-mjx-texclass"))
                 .collect();
             children = vec![format!("{text}{class}")];
         }

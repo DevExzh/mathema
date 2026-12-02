@@ -1,0 +1,875 @@
+//! MathML output checked against MathML Core, TeX and what KaTeX and MathJax
+//! write, and the readers against those spellings.
+
+use mathema::Format::{LaTeX, MathML, Omml, UnicodeMath};
+use mathema::{convert, from_latex, from_mathml};
+
+/// The MathML of a formula, without its `<math>` element.
+fn mathml(latex: &str) -> String {
+    inner(&convert(latex, LaTeX, MathML).unwrap())
+}
+
+fn inner(math: &str) -> String {
+    let start = math.find('>').unwrap() + 1;
+    math[start..].trim_end_matches("</math>").to_owned()
+}
+
+/// What `to` makes of the MathML, with or without a `<math>` element.
+fn read(mathml: &str, to: mathema::Format) -> String {
+    convert(&format!("<math>{mathml}</math>"), MathML, to).unwrap()
+}
+
+/// The formula's MathML is `expected`, from both entry points, and reads back
+/// as the formula.
+fn check(latex: &str, expected: &str) {
+    assert_eq!(mathml(latex), expected, "{latex}");
+    let parsed = from_latex(latex).unwrap();
+    let built = parsed.to_mathml().unwrap();
+    let read = from_mathml(&built).unwrap();
+    assert_eq!(read.expr(), parsed.expr(), "{latex}: {built}");
+}
+
+#[test]
+fn smashed_content_is_visible_in_every_format() {
+    check(
+        r"\smash{a}",
+        r#"<mpadded height="0em" depth="0em"><mi>a</mi></mpadded>"#,
+    );
+    check(
+        r"\smash[t]{a}",
+        r#"<mpadded height="0em"><mi>a</mi></mpadded>"#,
+    );
+    check(
+        r"\smash[b]{a}",
+        r#"<mpadded depth="0em"><mi>a</mi></mpadded>"#,
+    );
+    check(
+        r"\hphantom{a}",
+        r#"<mpadded height="0em" depth="0em"><mphantom><mi>a</mi></mphantom></mpadded>"#,
+    );
+    check(
+        r"\vphantom{a}",
+        r#"<mpadded width="0em"><mphantom><mi>a</mi></mphantom></mpadded>"#,
+    );
+    check(r"\phantom{a}", "<mphantom><mi>a</mi></mphantom>");
+    // UTN #28 section 3.17.
+    for (latex, unicode) in [
+        (r"\smash{a+b}", "⬍(a+b)"),
+        (r"\smash[t]{a}", "⬆a"),
+        (r"\smash[b]{a}", "⬇a"),
+        (r"\hphantom{a}", "⬄a"),
+        (r"\vphantom{a}", "⇳a"),
+        (r"\phantom{a}", "⟡a"),
+    ] {
+        assert_eq!(convert(latex, LaTeX, UnicodeMath).unwrap(), unicode);
+        assert_eq!(
+            convert(unicode, UnicodeMath, LaTeX)
+                .unwrap()
+                .replace(' ', ""),
+            latex
+        );
+        let omml = convert(latex, LaTeX, Omml).unwrap();
+        assert_eq!(convert(&omml, Omml, LaTeX).unwrap().replace(' ', ""), latex);
+        assert_eq!(
+            omml.contains(r#"<m:show m:val="0"/>"#),
+            latex.contains("phantom")
+        );
+    }
+    // KaTeX 0.16 and MathJax 3.
+    for (theirs, latex) in [
+        (
+            r#"<mpadded height="0px" depth="0px"><mi>a</mi></mpadded>"#,
+            r"\smash{a}",
+        ),
+        (
+            r#"<mpadded height="0"><mi>a</mi></mpadded>"#,
+            r"\smash[t]{a}",
+        ),
+        (
+            r#"<mpadded width="0px"><mphantom><mi>a</mi></mphantom></mpadded>"#,
+            r"\vphantom{a}",
+        ),
+        // Boxes whose overlap has no node are read as their content.
+        (r#"<mpadded width="0px"><mi>a</mi></mpadded>"#, "a"),
+        (
+            r#"<mpadded width="0" height="0" depth="0"><mi>a</mi></mpadded>"#,
+            "a",
+        ),
+    ] {
+        assert_eq!(read(theirs, LaTeX), latex, "{theirs}");
+    }
+}
+
+#[test]
+fn rules_have_ink_and_read_back() {
+    check(
+        r"\rule{1em}{2em}",
+        r#"<mspace width="1em" height="2em" depth="0em" mathbackground="currentcolor"/>"#,
+    );
+    check(
+        r"\rule[-0.1em]{1em}{0.4em}",
+        r#"<mspace width="1em" height="0.3em" depth="0.1em" mathbackground="currentcolor"/>"#,
+    );
+    check(
+        r"\rule[0.2em]{1em}{2em}",
+        r#"<mpadded height="2.2em" depth="0em" voffset="0.2em"><mspace width="1em" height="2em" depth="0em" mathbackground="currentcolor"/></mpadded>"#,
+    );
+    check(
+        r"\rule[-0.2em]{1em}{0.1em}",
+        r#"<mpadded height="0em" depth="0.2em" voffset="-0.2em"><mspace width="1em" height="0.1em" depth="0em" mathbackground="currentcolor"/></mpadded>"#,
+    );
+    check(
+        r"\rule{0em}{2em}",
+        r#"<mspace width="0em" height="2em" depth="0em"/>"#,
+    );
+    for (theirs, latex) in [
+        // KaTeX, MathJax.
+        (
+            r#"<mpadded height="+0.2em" voffset="0.2em"><mspace mathbackground="black" width="1em" height="2em"/></mpadded>"#,
+            r"\rule[0.2em]{1em}{2em}",
+        ),
+        (
+            r#"<mspace width="1em" height="2em" mathbackground="red"></mspace>"#,
+            r"\textcolor{red}{\rule{1em}{2em}}",
+        ),
+        // A space, not a rule.
+        (r#"<mspace width="1em" height="2em"/>"#, r"\quad "),
+    ] {
+        assert_eq!(
+            read(theirs, LaTeX).replace(r"\hspace{1em}", r"\quad "),
+            latex,
+            "{theirs}"
+        );
+    }
+}
+
+#[test]
+fn a_bracket_after_a_row_break_and_a_space_is_content() {
+    for environment in [
+        "matrix",
+        "pmatrix",
+        "cases",
+        "aligned",
+        "gathered",
+        "smallmatrix",
+    ] {
+        let latex = format!(r"\begin{{{environment}}} a \\ [1cm] \end{{{environment}}}");
+        for to in [LaTeX, MathML, Omml, UnicodeMath] {
+            let output = convert(&latex, LaTeX, to).unwrap();
+            assert!(output.contains('['), "{latex}: {output}");
+        }
+        let back = convert(&convert(&latex, LaTeX, LaTeX).unwrap(), LaTeX, LaTeX).unwrap();
+        assert!(back.contains("[1cm]"), "{back}");
+    }
+    assert!(mathml(r"\substack{a \\ [c]}").contains("<mi>c</mi>"));
+    assert!(mathml(r"\begin{array}{c} a \cr[1cm] b \end{array}").contains("<mi>m</mi>"));
+    // LaTeX's own array skips the space before a length.
+    for (latex, spacing) in [
+        (r"\begin{array}{c} a \\ [1cm] b \end{array}", true),
+        (r"\begin{array}{c} a \\ [1em plus 1fil] b \end{array}", true),
+        (r"\begin{array}{c} a \\ [\jot] b \end{array}", true),
+        (r"\begin{array}{c} a \\ [0, 1] \end{array}", false),
+        (r"\begin{array}{c} a \\ [c] \end{array}", false),
+        (r"\begin{matrix} a \\[1cm] b \end{matrix}", true),
+        (r"\begin{matrix} a \\[c] b \end{matrix}", true),
+    ] {
+        assert_eq!(!mathml(latex).contains('['), spacing, "{latex}");
+    }
+}
+
+#[test]
+fn greek_capitals_are_upright_from_tex_and_omml_and_italic_from_mathml() {
+    check(r"\Gamma", r#"<mi mathvariant="normal">Γ</mi>"#);
+    check(r"\varGamma", "<mi>𝛤</mi>");
+    check(r"\alpha\aleph", "<mi>α</mi><mi>ℵ</mi>");
+    check(
+        r"\mathbf{\Gamma}",
+        r#"<mstyle mathvariant="bold"><mi>Γ</mi></mstyle>"#,
+    );
+    check(
+        r"\mathit{\Gamma}",
+        r#"<mstyle mathvariant="italic"><mi>Γ</mi></mstyle>"#,
+    );
+    for (theirs, latex) in [
+        // Italic by MathML's rule for one letter; `\varGamma` in KaTeX is so.
+        ("<mi>Γ</mi>", r"\varGamma "),
+        (r#"<mi mathvariant="italic">Γ</mi>"#, r"\varGamma "),
+        (r#"<mi mathvariant="normal">Γ</mi>"#, r"\Gamma "),
+        (r#"<mi mathvariant="bold">Γ</mi>"#, r"\mathbf{\Gamma}"),
+        (
+            r#"<mstyle mathvariant="bold"><mi>Γ</mi></mstyle>"#,
+            r"\mathbf{\Gamma}",
+        ),
+        ("<mi>ΔT</mi>", r"\Delta T"),
+        ("<ci>Γ</ci>", r"\varGamma"),
+    ] {
+        assert_eq!(read(theirs, LaTeX).trim(), latex.trim(), "{theirs}");
+    }
+
+    let run = |properties: &str, text: &str| {
+        format!(
+            r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r>{properties}<m:t>{text}</m:t></m:r></m:oMath>"#
+        )
+    };
+    let upright = r#"<m:rPr><m:sty m:val="p"/></m:rPr>"#;
+    let italic = r#"<m:rPr><m:sty m:val="i"/></m:rPr>"#;
+    for (omml, latex) in [
+        // Word draws a capital of a run without `m:sty` upright, as TeX.
+        (run("", "Γ"), r"\Gamma"),
+        (run("", "𝛤"), r"\varGamma"),
+        (run(upright, "Γ"), r"\Gamma"),
+        (run(italic, "Γ"), r"\varGamma"),
+        (run("", "Δx"), r"\Delta x"),
+        (run(italic, "Δx"), r"\varDelta x"),
+        (run(upright, "Δx"), r"\mathrm{\Delta x}"),
+    ] {
+        assert_eq!(convert(&omml, Omml, LaTeX).unwrap(), latex, "{omml}");
+    }
+    for latex in [
+        r"\Gamma",
+        r"\varGamma",
+        r"\mathbf{\Gamma}",
+        r"\Delta x",
+        r"\sin\Sigma_{\Omega}",
+        r"\mathbf{\varGamma}",
+    ] {
+        for format in [MathML, Omml, UnicodeMath] {
+            // Their styled letters have no TeX spelling of their own.
+            if format == UnicodeMath && latex.contains("mathbf")
+                || format == Omml && latex == r"\mathbf{\varGamma}"
+            {
+                continue;
+            }
+            let there = convert(latex, LaTeX, format).unwrap();
+            let back = convert(&there, format, LaTeX).unwrap();
+            assert_eq!(back, convert(latex, LaTeX, LaTeX).unwrap(), "{there}");
+        }
+    }
+    assert_eq!(
+        convert(r"\mathit{\Gamma}", LaTeX, UnicodeMath).unwrap(),
+        "𝛤"
+    );
+    for (latex, back) in [
+        // A style for all capitals: a mixed equation loses the italic.
+        (r"\Gamma\varGamma x", r"\Gamma\Gamma x"),
+        (r"\varGamma x", r"\varGamma x"),
+        (r"\mathit{\Gamma}", r"\varGamma"),
+    ] {
+        let mtef = from_latex(latex).unwrap().to_mtef().unwrap();
+        let read = mathema::from_mtef(&mtef).unwrap();
+        assert_eq!(read.to_latex().unwrap(), back);
+    }
+    let omml = convert(r"\Gamma x", LaTeX, Omml).unwrap();
+    assert!(
+        omml.contains(r#"<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>Γ</m:t></m:r><m:r><m:t>x"#),
+        "{omml}"
+    );
+    #[cfg(feature = "render")]
+    assert_eq!(
+        from_latex(r"\mathit{\Gamma}").unwrap().to_svg().unwrap(),
+        from_latex(r"\varGamma").unwrap().to_svg().unwrap()
+    );
+}
+
+#[test]
+fn ordinary_symbols_have_no_operator_space() {
+    // Not in MathML Core's operator dictionary, or spaced there.
+    for (latex, glyph) in [
+        (r"\infty", "∞"),
+        (r"\partial", "∂"),
+        (r"\%", "%"),
+        (r"\$", "$"),
+        (r"\emptyset", "∅"),
+        (r"\sharp", "♯"),
+        (r"\clubsuit", "♣"),
+        (r"\top", "⊤"),
+        (".", "."),
+        ("?", "?"),
+    ] {
+        check(latex, &format!("<mi>{glyph}</mi>"));
+        for theirs in [
+            format!("<mi>{glyph}</mi>"),
+            format!(r#"<mi mathvariant="normal">{glyph}</mi>"#),
+            format!("<mo>{glyph}</mo>"),
+        ] {
+            let read = from_mathml(&format!("<math>{theirs}</math>")).unwrap();
+            assert_eq!(read.expr().nodes, from_latex(latex).unwrap().expr().nodes);
+        }
+    }
+    // Listed there without space.
+    for (latex, glyph) in [
+        (r"\forall", "∀"),
+        (r"\nabla", "∇"),
+        (r"\neg", "¬"),
+        ("!", "!"),
+        (r"\prime", "′"),
+        (r"\ldots", "…"),
+    ] {
+        check(latex, &format!("<mo>{glyph}</mo>"));
+    }
+    assert_eq!(
+        read(r#"<mi mathvariant="bold">∞</mi>"#, LaTeX),
+        r"\mathbf{\infty}"
+    );
+}
+
+#[test]
+fn function_names_are_identifiers() {
+    // Without U+2061: TeX does not say what the argument of `\sin 2x` is.
+    check(
+        r"\sin x",
+        r#"<mi style="margin-inline-end:0.1667em">sin</mi><mi>x</mi>"#,
+    );
+    check(
+        r"a\cos(x)",
+        r#"<mi>a</mi><mi style="margin-inline-start:0.1667em">cos</mi><mo stretchy="false">(</mo><mi>x</mi><mo stretchy="false">)</mo>"#,
+    );
+    check(
+        r"a\log_2 x",
+        r#"<mi>a</mi><msub style="margin-inline:0.1667em"><mi>log</mi><mn>2</mn></msub><mi>x</mi>"#,
+    );
+    check(r"\sin=\cos", "<mi>sin</mi><mo>=</mo><mi>cos</mi>");
+    check(
+        r"\operatorname{foo}",
+        r#"<mi data-mathema-operator="name">foo</mi>"#,
+    );
+    check(
+        r"\operatorname{E}",
+        r#"<mi mathvariant="normal" data-mathema-operator="name">E</mi>"#,
+    );
+    check(r"\max", "<mi>max</mi>");
+    check(
+        r"\frac{\sin}{x_{\ln^2}}",
+        "<mfrac><mi>sin</mi><msub><mi>x</mi><msup><mi>ln</mi><mn>2</mn></msup></msub></mfrac>",
+    );
+    assert!(!mathml(r"\sum\sin 2x").contains('\u{2061}'));
+    // Movable limits need an operator, spaced as TeX does.
+    check(
+        r"\lim_x f",
+        r#"<munder><mo movablelimits="true" lspace="0.1667em" rspace="0.1667em">lim</mo><mi>x</mi></munder><mi>f</mi>"#,
+    );
+    // Both entry points and both writers.
+    for latex in [
+        r"\sin x\cos(y)+\log_2\max x",
+        r"\left(a\sin\middle|\tan^2 b\right)",
+        r"\large a\sin\small x",
+        r"\sum\sin x",
+        r"a:=b\colon c",
+        r"1{,}000\bmod 5\pmod{n}",
+        r"=~'=~'z",
+        r"{}_{\max}W",
+        r"\mathbf{\operatorname{E}}x",
+    ] {
+        let parsed = from_latex(latex).unwrap();
+        let heap = <mathema::writer::mathml::MathmlWriter as mathema::writer::Writer>::write(
+            &parsed.expr(),
+            &Default::default(),
+        )
+        .unwrap();
+        assert_eq!(heap, parsed.to_mathml().unwrap(), "{latex}");
+        let read = from_mathml(&heap).unwrap();
+        assert_eq!(read.to_mathml().unwrap(), heap, "{latex}");
+    }
+
+    for (theirs, latex) in [
+        // An application keeps its sign, which LaTeX spells `\mathord{}`.
+        (
+            "<mi>sin</mi><mo>&#x2061;</mo><mi>x</mi>",
+            r"\sin \mathord{}x",
+        ),
+        ("<mo>sin</mo><mi>x</mi>", r"\sin x"),
+        ("<mi>sin</mi>", r"\sin"),
+        // KaTeX.
+        (
+            "<msup><mrow><mi>sin</mi><mo>&#x2061;</mo></mrow><mn>2</mn></msup><mi>x</mi>",
+            r"\sin^{2}x",
+        ),
+        (
+            "<munder><mrow><mi>lim</mi><mo>&#x2061;</mo></mrow><mi>n</mi></munder>",
+            r"\lim_n",
+        ),
+        (
+            r#"<mi mathvariant="normal">E</mi><mo>&#x2061;</mo><mi>x</mi>"#,
+            r"\operatorname{E}\mathord{}x",
+        ),
+        // MathJax.
+        (
+            r#"<msub><mi>log</mi><mn>2</mn></msub><mo data-mjx-texclass="NONE">&#x2061;</mo><mi>x</mi>"#,
+            r"\log_{2}\mathord{}x",
+        ),
+        (
+            r#"<munder><mo data-mjx-texclass="OP" movablelimits="true">lim</mo><mi>n</mi></munder>"#,
+            r"\lim_n",
+        ),
+        // Not a function's name.
+        (r#"<mi mathvariant="normal">sin</mi>"#, "sin"),
+    ] {
+        let theirs = format!(r#"<math display="block">{theirs}</math>"#);
+        assert_eq!(
+            convert(&theirs, MathML, LaTeX).unwrap().trim(),
+            latex,
+            "{theirs}"
+        );
+    }
+    // An application stays one, of a function and of a variable.
+    for name in ["f", "sin", "foo"] {
+        let there = format!("<math><mi>{name}</mi><mo>&#x2061;</mo><mi>x</mi></math>");
+        assert_eq!(from_mathml(&there).unwrap().expr().nodes.len(), 3);
+        let again = convert(&there, MathML, MathML).unwrap();
+        assert_eq!(again.matches('\u{2061}').count(), 1);
+        assert_eq!(convert(&again, MathML, MathML).unwrap(), again);
+        assert!(convert(&there, MathML, Omml).unwrap().contains("<m:func>"));
+    }
+    // TeX's output asserts none.
+    assert!(
+        !convert(r"\sin 2x", LaTeX, MathML)
+            .unwrap()
+            .contains('\u{2061}')
+    );
+}
+
+#[test]
+fn colons_mod_commas_and_implications_are_spaced_as_in_tex() {
+    check(
+        "a:b",
+        r#"<mi>a</mi><mo lspace="0.2778em" rspace="0.2778em">:</mo><mi>b</mi>"#,
+    );
+    check(
+        "a:=b",
+        r#"<mi>a</mi><mo lspace="0.2778em" rspace="0em">:</mo><mo lspace="0em">=</mo><mi>b</mi>"#,
+    );
+    check(
+        r"f\colon A",
+        r#"<mi>f</mi><mo data-mjx-texclass="PUNCT" lspace="0.1111em" rspace="0.3333em">:</mo><mi>A</mi>"#,
+    );
+    check(
+        r"a\bmod n",
+        r#"<mi>a</mi><mo lspace="0.2778em" rspace="0.2778em">mod</mo><mi>n</mi>"#,
+    );
+    check(
+        "1{,}000",
+        r#"<mn>1</mn><mo data-mjx-texclass="ORD" lspace="0em" rspace="0em">,</mo><mn>000</mn>"#,
+    );
+    check(
+        "f(x,y)_{,}",
+        "<mi>f</mi><mo stretchy=\"false\">(</mo><mi>x</mi><mo>,</mo><mi>y</mi><msub><mo stretchy=\"false\">)</mo><mo>,</mo></msub>",
+    );
+    for (latex, arrow) in [
+        (r"\iff", r"\Longleftrightarrow"),
+        (r"\implies", r"\Longrightarrow"),
+        (r"\impliedby", r"\Longleftarrow"),
+    ] {
+        let spaced = format!(r"a\;{arrow}\;b");
+        assert_eq!(mathml(&format!("a{latex} b")), mathml(&spaced));
+        assert_eq!(
+            convert(&format!("a{latex} b"), LaTeX, LaTeX).unwrap(),
+            spaced
+        );
+        assert_eq!(convert(&spaced, LaTeX, LaTeX).unwrap(), spaced);
+    }
+    for (latex, output) in [
+        (r"f\colon A: B", r"f\colon A: B"),
+        (r"a\bmod n", r"a\bmod n"),
+        (r"a\pod{n}", r"a\quad (n)"),
+        (r"a\pmod{n}", r"a\quad (\operatorname{mod}\,n)"),
+        (
+            r"a\mod n",
+            r"a\hspace{0.8333333333333334em}\operatorname{mod}\,n",
+        ),
+    ] {
+        let written = convert(latex, LaTeX, LaTeX).unwrap();
+        assert_eq!(written, output);
+        assert_eq!(convert(&written, LaTeX, LaTeX).unwrap(), written);
+    }
+    // MathJax's `\bmod`.
+    let bmod =
+        r#"<mi>a</mi><mo lspace="thickmathspace" rspace="thickmathspace">mod</mo><mi>n</mi>"#;
+    assert_eq!(read(bmod, LaTeX), r"a\bmod n");
+    for colon in ["a:b", r"a\colon b"] {
+        for format in [MathML, Omml, UnicodeMath] {
+            let there = convert(colon, LaTeX, format).unwrap();
+            let back = convert(&there, format, LaTeX).unwrap().replace(' ', "");
+            // Only MathML tells them apart.
+            let expected = if format == MathML { colon } else { "a:b" };
+            assert_eq!(back, expected.replace(' ', ""), "{there}");
+        }
+    }
+    #[cfg(feature = "render")]
+    for (latex, same) in [("a:b", r"a\mathrel{:}b"), (r"a{,}b", r"a\mathord{,}b")] {
+        assert_eq!(
+            from_latex(latex).unwrap().to_svg().unwrap(),
+            from_latex(same).unwrap().to_svg().unwrap()
+        );
+    }
+}
+
+#[test]
+fn bare_delimiters_keep_their_size() {
+    check(
+        r"f(\frac{a}{b})",
+        r#"<mi>f</mi><mo stretchy="false">(</mo><mfrac><mi>a</mi><mi>b</mi></mfrac><mo stretchy="false">)</mo>"#,
+    );
+    for (latex, glyph) in [
+        (r"\{", "{"),
+        (r"\rangle", "⟩"),
+        (r"\lfloor", "⌊"),
+        (r"\llbracket", "⟦"),
+        (r"\uparrow", "↑"),
+        (r"\Downarrow", "⇓"),
+        ("[", "["),
+    ] {
+        check(latex, &format!(r#"<mo stretchy="false">{glyph}</mo>"#));
+    }
+    for (latex, glyph) in [("/", "/"), (r"\to", "→"), (r"\sum", "∑"), (r"\int", "∫")] {
+        let expected = format!("<mi>a</mi><mo>{glyph}</mo><mi>b</mi>");
+        assert_eq!(mathml(&format!("a{latex} b")), expected);
+    }
+    check("a/b", "<mi>a</mi><mo>/</mo><mi>b</mi>");
+    #[cfg(feature = "render")]
+    assert_eq!(
+        from_latex("a/b").unwrap().to_svg().unwrap(),
+        from_latex(r"a\mathord{/}b").unwrap().to_svg().unwrap()
+    );
+    // The bars of `|x|` are ordinary symbols in TeX.
+    check("|x|", "<mi>|</mi><mi>x</mi><mi>|</mi>");
+    check(r"\|x\|", "<mi>‖</mi><mi>x</mi><mi>‖</mi>");
+    check(
+        "P(a|b)",
+        r#"<mi>P</mi><mo stretchy="false">(</mo><mi>a</mi><mi>|</mi><mi>b</mi><mo stretchy="false">)</mo>"#,
+    );
+    check(
+        r"\lvert x\rvert",
+        r#"<mo stretchy="false" form="prefix">|</mo><mi>x</mi><mo stretchy="false" form="postfix">|</mo>"#,
+    );
+    check(
+        r"\vert",
+        r#"<mo fence="false" stretchy="false" lspace="0em" rspace="0em">|</mo>"#,
+    );
+    // `\left` and `\right` stretch, as MathML's fences do.
+    check(
+        r"\left(x|y\right)",
+        r#"<mrow><mo fence="true">(</mo><mi>x</mi><mi>|</mi><mi>y</mi><mo fence="true">)</mo></mrow>"#,
+    );
+    check(
+        r"\left|x|y\right|",
+        r#"<mrow><mo fence="true" form="prefix" stretchy="true" symmetric="true">|</mo><mi>x</mi><mi>|</mi><mi>y</mi><mo fence="true" form="postfix" stretchy="true" symmetric="true">|</mo></mrow>"#,
+    );
+    for (theirs, latex) in [
+        // KaTeX, MathJax, and this writer before.
+        (
+            r#"<mi mathvariant="normal">∣</mi><mi>x</mi><mi mathvariant="normal">∣</mi>"#,
+            "|x|",
+        ),
+        (
+            r#"<mo data-mjx-texclass="ORD" stretchy="false">|</mo>"#,
+            "|",
+        ),
+        (
+            r#"<mo fence="true" stretchy="true" form="prefix">|</mo>"#,
+            "|",
+        ),
+        (r#"<mi mathvariant="normal">∥</mi>"#, r"\|"),
+        (r#"<mo stretchy="true" form="prefix">(</mo>"#, "("),
+        (r#"<mo largeop="true" form="prefix">∑</mo>"#, r"\sum"),
+        (r#"<mo stretchy="false">(</mo>"#, "("),
+        (r#"<mi mathvariant="normal">/</mi>"#, "/"),
+        (r#"<mi mathvariant="normal">ℜ</mi>"#, r"\Re"),
+        (r#"<mi mathvariant="normal">x</mi>"#, r"\mathrm{x}"),
+    ] {
+        assert_eq!(read(theirs, LaTeX).trim(), latex, "{theirs}");
+    }
+}
+
+#[test]
+fn upright_letters_are_upright_in_mathml_core() {
+    // Core ignores `mathvariant` on `mstyle`.
+    check(
+        r"\mathrm{d}x",
+        r#"<mi mathvariant="normal">d</mi><mi>x</mi>"#,
+    );
+    for (latex, letters) in [
+        (r"\mathrm{a_b}", 2),
+        (r"\mathrm{xy}", 2),
+        (r"\mathbf{a}", 0),
+        (r"\mathrm{\Gamma}", 1),
+        // A letter `<mi>` does not make italic stays in its style.
+        (r"\mathrm{\hbar}", 0),
+    ] {
+        let parsed = from_latex(latex).unwrap();
+        let written = parsed.to_mathml().unwrap();
+        assert_eq!(
+            written.matches(r#"<mi mathvariant="normal">"#).count(),
+            letters,
+            "{written}"
+        );
+        let read = from_mathml(&written).unwrap();
+        // A style of several nodes reads back with a row in it.
+        if !latex.contains("xy") && !latex.contains("a_b") {
+            assert_eq!(read.expr().nodes, parsed.expr().nodes, "{written}");
+        }
+        assert_eq!(
+            read.to_latex().unwrap().replace(['{', '}'], ""),
+            parsed.to_latex().unwrap().replace(['{', '}'], "")
+        );
+    }
+}
+
+#[test]
+fn katex_commands_are_known() {
+    for (command, same) in [
+        (r"\Bbb R", r"\mathbb{R}"),
+        (r"\frak{g}", r"\mathfrak{g}"),
+        (r"\bold x", r"\mathbf{x}"),
+        (r"\AA", "Å"),
+        (r"a\space b", r"a\ b"),
+        (r"\lparen x\rparen", "(x)"),
+        (r"a\ordinarycolon b", "a:b"),
+        (r"\operatornamewithlimits{foo}_x", r"\operatorname*{foo}_x"),
+        (
+            r"\infin\plusmn\sdot\sube\supe",
+            r"\infty\pm\cdot\subseteq\supseteq",
+        ),
+        (
+            r"\clubs\diamonds\hearts\spades",
+            r"\clubsuit\diamondsuit\heartsuit\spadesuit",
+        ),
+        (r"a\DOTSB b", "ab"),
+        (r"a\Doteq b", r"a\mathrel{≑}b"),
+        (r"a\backsimeq b", r"a\mathrel{⋍}b"),
+        (r"a\backepsilon b", r"a\mathrel{∍}b"),
+    ] {
+        let parsed = from_latex(command).unwrap();
+        assert!(parsed.diagnostics().is_empty(), "{command}");
+        assert_eq!(
+            parsed.to_mathml().unwrap(),
+            from_latex(same).unwrap().to_mathml().unwrap()
+        );
+        let latex = parsed.to_latex().unwrap();
+        assert_eq!(from_latex(&latex).unwrap().to_latex().unwrap(), latex);
+    }
+}
+
+#[test]
+fn an_at_sign_does_not_join_the_command_before() {
+    // KaTeX takes `@` for a letter.
+    for (latex, written) in [
+        (r"\infty @", r"\infty @"),
+        (r"\lVert @x", r"\lVert @x"),
+        ("1@", "1@"),
+    ] {
+        assert_eq!(convert(latex, LaTeX, LaTeX).unwrap(), written);
+    }
+}
+
+#[test]
+fn applied_functions_have_one_application_sign() {
+    let content = "<apply><sin/><ci>x</ci></apply>";
+    let written = inner(&convert(&format!("<math>{content}</math>"), MathML, MathML).unwrap());
+    assert_eq!(written.matches('\u{2061}').count(), 1, "{written}");
+    // OMML's function object, and its name, stay in the tree.
+    let function = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>sin</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func></m:oMath>"#;
+    for (there, from) in [
+        (function.to_owned(), Omml),
+        (format!("<math>{content}</math>"), MathML),
+    ] {
+        let mathml = convert(&there, from, MathML).unwrap();
+        assert!(
+            convert(&mathml, MathML, Omml).unwrap().contains("<m:func>"),
+            "{mathml}"
+        );
+        assert_eq!(convert(&mathml, MathML, MathML).unwrap(), mathml);
+    }
+    for theirs in [
+        content,
+        "<true/>",
+        "<mo>sin</mo><mo>&#x2061;</mo><mi>x</mi>",
+    ] {
+        let first = from_mathml(&format!("<math>{theirs}</math>")).unwrap();
+        let written = first.to_mathml().unwrap();
+        let again = from_mathml(&written).unwrap();
+        assert_eq!(again.to_mathml().unwrap(), written);
+    }
+}
+
+#[test]
+fn what_writes_nothing_is_not_spaced() {
+    // The builder does not normalize: an empty space stays in the tree.
+    for latex in [
+        r"M=\mkern0 =0z",
+        r"M:\mkern0 :0z",
+        r"x+\mkern0 +",
+        r"=\xymatrix%",
+        r"~=\ce\\ a",
+        r"m{}_{s}/\Gamma",
+        r"m{}_{s}+b",
+        r"a12\mkern0 34",
+    ] {
+        let first = from_latex(latex).unwrap().to_latex().unwrap();
+        let second = from_latex(&first).unwrap().to_latex().unwrap();
+        assert_eq!(second, first, "{latex}");
+    }
+    assert_eq!(read("<mn>12:30</mn>", LaTeX), "12{:}30");
+    assert_eq!(convert("12{:}30", LaTeX, LaTeX).unwrap(), "12{:}30");
+}
+
+#[test]
+fn spaces_of_operators_do_not_depend_on_groups_and_sizes() {
+    for latex in [
+        r":\large:x",
+        r"a\mathrel{>}>>b",
+        r"x\large\sin\small y",
+        r"\mathrm{a}{\sin}x",
+        r"b\,\sin\,c",
+    ] {
+        let first = from_latex(latex).unwrap().to_mathml().unwrap();
+        let second = from_mathml(&first).unwrap().to_mathml().unwrap();
+        assert_eq!(second, first, "{latex}");
+    }
+    // A row among others keeps its group, one that is an argument does not.
+    for theirs in [
+        "<mrow><mtext>a</mtext><mrow><mi>sin</mi><mo>&#x2061;</mo></mrow></mrow>",
+        "<mfrac><mrow><mi>sin</mi><mo>&#x2061;</mo></mrow><mi>a</mi></mfrac>",
+    ] {
+        let first = from_mathml(&format!("<math>{theirs}</math>"))
+            .unwrap()
+            .to_mathml()
+            .unwrap();
+        let second = from_mathml(&first).unwrap().to_mathml().unwrap();
+        assert_eq!(second, first, "{theirs}");
+    }
+}
+
+#[test]
+fn bars_are_the_same_tree_from_every_spelling() {
+    let source = from_latex("|x|").unwrap();
+    for theirs in [
+        "<mi>|</mi><mi>x</mi><mi>|</mi>",
+        // What this writer wrote before.
+        r#"<mo fence="true" stretchy="true" form="prefix">|</mo><mi>x</mi><mo fence="true" stretchy="true" form="prefix">|</mo>"#,
+    ] {
+        let read = from_mathml(&format!(r#"<math display="block">{theirs}</math>"#)).unwrap();
+        assert_eq!(read.expr(), source.expr());
+        #[cfg(feature = "render")]
+        assert_eq!(read.to_svg().unwrap(), source.to_svg().unwrap());
+    }
+}
+
+#[test]
+fn a_function_after_a_large_operator_is_spaced_not_its_scripts() {
+    // The large operator's body is the scripted `\sin`, whose superscript has
+    // a function of its own: the space after the body is the `<msup>`'s.
+    let stable = |latex: &str| {
+        let built = from_latex(latex).unwrap().to_mathml().unwrap();
+        assert_eq!(from_mathml(&built).unwrap().to_mathml().unwrap(), built);
+        inner(&built)
+    };
+    assert_eq!(
+        stable(r"\sum\sin^{\log x}y"),
+        concat!(
+            r#"<mo>∑</mo><msup style="margin-inline-end:0.1667em"><mi>sin</mi>"#,
+            r#"<mrow><mi style="margin-inline-end:0.1667em">log</mi><mi>x</mi></mrow>"#,
+            r#"</msup><mi>y</mi>"#,
+        ),
+    );
+    let built = stable(r"\bigcup_{}\lg^{\log\,\log}y");
+    assert!(
+        built.contains(r#"<mspace width="0.16666666666666666em"/>"#),
+        "{built}"
+    );
+}
+
+#[test]
+fn an_empty_atom_beside_a_function_is_nothing() {
+    // `〖〗` is an empty inner atom, written as an empty `<mrow>`, which
+    // reads back as nothing: no space for it.
+    let built = convert("sec〖〗x", UnicodeMath, MathML).unwrap();
+    assert_eq!(inner(&built), "<mi>sec</mi><mrow></mrow><mi>x</mi>");
+    assert_eq!(from_mathml(&built).unwrap().to_mathml().unwrap(), built);
+}
+
+#[test]
+fn what_the_reader_makes_of_functions_bars_rules_and_mod() {
+    for (theirs, latex) in [
+        // A function name alone has its limits as a function, one with
+        // scripts at its side has them there.
+        (
+            "<mi>lim</mi><mo>\u{2061}</mo><mi>x</mi>",
+            r"\lim \mathord{}x",
+        ),
+        (
+            "<msub><mi>lim</mi><mi>n</mi></msub><mo>\u{2061}</mo><mi>x</mi>",
+            r"\lim\nolimits_n\mathord{}x",
+        ),
+        // Limits under a name are movable only in a display.
+        (
+            r#"<math display="inline"><munder><mi>lim</mi><mi>n</mi></munder><mi>x</mi></math>"#,
+            r"\lim\limits_nx",
+        ),
+        (
+            r#"<math display="block"><munder><mi>lim</mi><mi>n</mi></munder><mi>x</mi></math>"#,
+            r"\lim_nx",
+        ),
+        // Fixed bars with a form are delimiters, unless marked fences.
+        (
+            r#"<mo form="prefix" stretchy="false">|</mo><mi>x</mi><mo form="postfix" stretchy="false">|</mo>"#,
+            r"\lvert x\rvert",
+        ),
+        (
+            r#"<mo fence="true" form="prefix" stretchy="false">|</mo><mi>x</mi><mo fence="true" form="postfix" stretchy="false">|</mo>"#,
+            "|x|",
+        ),
+        // MathJax's `\bmod` has thick spaces; a bare `mod` is a name.
+        (
+            r#"<mi>a</mi><mo lspace="0.2778em" rspace="0.2778em">mod</mo><mi>b</mi>"#,
+            r"a\bmod b",
+        ),
+        ("<mi>a</mi><mo>mod</mo><mi>b</mi>", r"a\operatorname{mod}b"),
+        // A rule has a height.
+        (
+            r#"<mspace width="1em" height="0.1em" mathbackground="currentcolor"/>"#,
+            r"\rule{1em}{0.1em}",
+        ),
+        (
+            r#"<mspace width="1em" height="0em" mathbackground="currentcolor"/>"#,
+            r"\quad",
+        ),
+    ] {
+        let math = if theirs.starts_with("<math") {
+            theirs.to_owned()
+        } else {
+            format!("<math>{theirs}</math>")
+        };
+        assert_eq!(
+            convert(&math, MathML, LaTeX).unwrap().trim(),
+            latex,
+            "{theirs}"
+        );
+    }
+    // An upright word before U+2061 is a function: alone, a name with limits
+    // has them, with scripts at its side it has them there.
+    let tree = |mathml: &str| {
+        from_mathml(&format!("<math>{mathml}</math>"))
+            .unwrap()
+            .expr()
+            .nodes
+            .clone()
+    };
+    for (upright, function) in [
+        (
+            r#"<mi mathvariant="normal">lim</mi><mo>⁡</mo><mi>x</mi>"#,
+            "<mi>lim</mi><mo>⁡</mo><mi>x</mi>",
+        ),
+        (
+            r#"<msub><mi mathvariant="normal">lim</mi><mi>n</mi></msub><mo>⁡</mo><mi>x</mi>"#,
+            "<msub><mi>lim</mi><mi>n</mi></msub><mo>⁡</mo><mi>x</mi>",
+        ),
+    ] {
+        assert_eq!(tree(upright), tree(function), "{upright}");
+    }
+    // A Greek capital, which `<mi>` would make italic, names a function as
+    // `<mo>`.
+    check(
+        r"\operatorname{\Gamma}x",
+        r#"<mo data-mathema-operator="name" lspace="0.1667em" rspace="0.1667em">Γ</mo><mi>x</mi>"#,
+    );
+}
