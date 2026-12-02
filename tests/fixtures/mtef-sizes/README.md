@@ -1,26 +1,58 @@
 # Nested MTEF sizes
 
-Inputs the `fuzz_mtef` target found while font sizes were being added: they
-nest typesizes in operator slots, primes and fences, and once took more than
-one rewrite to settle. Each is stable without sizes as well. They are fuzzer
-mutations, not documents.
+Inputs with font sizes nested in operator slots, primes, fences and matrices,
+used by `tests/typesetting.rs` (`nested_sizes_settle_after_one_rewrite` reads
+all 13 leniently and checks that writing MTEF 3 and 5 settles after one
+rewrite; the size-route tests use those that read strictly). `01.bin` to
+`10.bin` were found by the `fuzz_mtef` target while font sizes were being
+added; `11.bin` to `13.bin` are written by mathema itself. None is a
+document.
 
-## Ancestry
+## `01.bin` to `10.bin`
 
-The fuzzer started from the fixtures in `../mtef` and `../mtef-writer` and its
+Fuzzer mutations. The fuzzer started from the fixtures in `../mtef` and its
 own corpus, which is not kept, so the exact seed of each file is not
-recorded. What the bytes show (longest common run with any fixture in
-`../mtef` or `../mtef-writer`):
+recorded; the longest run of bytes each shares with any fixture in `../mtef`
+or `../mtef-writer` is 14 to 63 bytes.
 
-| Files | Longest shared run | With |
-| --- | --- | --- |
-| `01.bin`–`10.bin` | 14–63 bytes | files in `../mtef` |
-| `11.bin`, `13.bin` | 120 and 171 bytes | `../mtef-writer/upstream-v5-leading-scripts-sums.bin` (MIT, see `../mtef/README.md`) |
-| `12.bin` | 205 bytes | `../mtef-writer/upstream-v5-leading-scripts-sums.bin` (MIT) |
+## `11.bin` to `13.bin`
 
-Runs of about 100 bytes shared with other MathType files are MathType's
-standard equation-preference and font-definition block, which every MathType
-5 equation of the same version starts with. If a file is found to derive from
-material that may not be redistributed, replace it with an input written by
-mathema's MTEF writer that exercises the same records, as
-`../latex-escaping/README.md` does.
+Written for this project by mathema's MTEF writer from the MathML below, then
+edited by appending the four bytes `ff ff ff ff` after the final `END`. The
+edit makes each file fail in Strict mode (`4 bytes of data follow the end of
+the equation`) and read with that warning in Lenient mode, as the fuzzer
+inputs they replace did; without it the size-route tests would read them too.
+The CLI writes MTEF as hexadecimal text:
+
+```sh
+mathema convert -t mtef 11.mml | xxd -r -p > 11.bin
+printf '\377\377\377\377' >> 11.bin
+```
+
+The writer warns that it approximates or drops some of these sizes and styles;
+what it writes is the fixture. They were made with the writer at commit
+`428402f8`; a later writer may write different bytes.
+
+### `11.mml`
+
+A two-row matrix: coloured and sized letters, a sum with a sized lower limit, a sized double prime on a sized letter, a sized subscript inside brackets and a percentage size inside parentheses.
+
+```xml
+<math><mtable><mtr><mtd><mi mathsize="9pt" mathcolor="#000083">m</mi><mo>=</mo><munder><mo>∑</mo><mi mathsize="7pt">k</mi></munder><msup><mi mathsize="10pt">L</mi><mi mathsize="6pt">″</mi></msup></mtd></mtr><mtr><mtd><mrow><mo>[</mo><msub><mi mathsize="14pt">x</mi><mn mathsize="8pt">2</mn></msub><mo>]</mo></mrow><mrow><mo>(</mo><mi mathsize="150%">y</mi><mo>)</mo></mrow></mtd></mtr></mtable></math>
+```
+
+### `12.mml`
+
+A right-aligned matrix: a sized function name with a sized under-limit, a sum whose limits hold sized letters and digits, a sized prime in a sub-superscript, and sized text in a subscript.
+
+```xml
+<math><mtable columnalign="right"><mtr><mtd><munder><mi mathsize="11pt">min</mi><mrow><mi mathsize="7pt">k</mi><mo>∈</mo><mi mathsize="70%">K</mi></mrow></munder><munderover><mo>∑</mo><mrow><mi>j</mi><mo>=</mo><mn mathsize="6pt">1</mn></mrow><mi mathsize="9pt">n</mi></munderover><msubsup><mi mathsize="13pt">a</mi><mi mathsize="7pt">j</mi><mo>′</mo></msubsup></mtd></mtr><mtr><mtd><mi>n</mi><msub><mi mathsize="9pt">j</mi><mtext mathsize="6pt">max</mtext></msub></mtd></mtr></mtable></math>
+```
+
+### `13.mml`
+
+Parentheses as the base of an operator with limits: a sized double prime below, and above it brackets holding sized scripts on a sized letter, a sized superscript in parentheses and a sized over-script on `=`; then an integral with a sized prime as its limit and sized primes and letters in its body.
+
+```xml
+<math><munderover><mrow><mo>(</mo><mi mathsize="14pt" mathcolor="#000083">O</mi><mo>)</mo></mrow><mrow><mi mathsize="7pt">″</mi></mrow><mrow><mo>[</mo><munder><mrow><msubsup><mi mathsize="10pt">y</mi><mi mathsize="6pt">i</mi><mrow><mo>(</mo><mi mathsize="5pt">s</mi><mo>)</mo></mrow></msubsup></mrow><mrow><mover><mo>=</mo><mi mathsize="8pt">x</mi></mover></mrow></munder><mo>]</mo></mrow></munderover><msub><mo>∫</mo><mi mathsize="6pt">′</mi></msub><mrow><msup><mi mathsize="12pt" mathcolor="#000083">l</mi><mi mathsize="7pt">′</mi></msup><mi>d</mi><mi mathsize="9pt">t</mi></mrow></math>
+```
