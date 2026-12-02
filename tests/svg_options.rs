@@ -205,15 +205,155 @@ fn mathml_annotations_are_diagnosed_and_svg_describes_the_presentation() {
             .iter()
             .any(|d| d.message.contains("annotation") && d.message.contains("dropped"))
     );
-    let svg = parsed.to_svg().unwrap();
+    for mode in [mathema::SvgMode::Text, mathema::SvgMode::Standalone] {
+        for generate in [None, Some(true), None, Some(false)] {
+            let options = SvgOptions::default()
+                .with_mode(mode)
+                .with_source_metadata(generate);
+            let svg = parsed.to_svg_with_svg_options(&options).unwrap();
+            let doc = roxmltree::Document::parse(&svg).unwrap();
+            let root = doc.root_element();
+            let text = |tag| {
+                root.descendants()
+                    .find(|n| n.has_tag_name(tag))
+                    .and_then(|n| n.text())
+            };
+            assert_eq!(
+                root.attribute("role"),
+                (generate != Some(false)).then_some("img")
+            );
+            assert_eq!(
+                text("title"),
+                match generate {
+                    Some(true) => Some("x"),
+                    Some(false) => None,
+                    None => Some("Mathematical expression"),
+                }
+            );
+            assert_eq!(text("desc").is_some(), generate != Some(false));
+            assert_eq!(text("annotation"), (generate == Some(true)).then_some("x"));
+            assert!(!svg.contains("wrong"));
+            let limits = mathema::SvgLimits::with_max_bytes(svg.len());
+            assert_eq!(
+                parsed
+                    .to_svg_with_svg_options_and_limits(&options, &limits)
+                    .unwrap(),
+                svg
+            );
+            let short = mathema::SvgLimits::with_max_bytes(svg.len() - 1);
+            assert!(matches!(
+                parsed.to_svg_with_svg_options_and_limits(&options, &short),
+                Err(mathema::Error::OutputLimit { .. })
+            ));
+            assert_eq!(
+                mathema::convert_with_svg_options(input, Format::MathML, Format::Svg, &options)
+                    .unwrap(),
+                svg
+            );
+            let prepared = parsed.prepare_render(&options.render).unwrap();
+            assert_eq!(prepared.to_svg_with_svg_options(&options).unwrap(), svg);
+        }
+    }
+}
+
+#[test]
+fn other_formats_and_caller_built_asts_generate_tex_only_on_request() {
+    let x = from_latex("x").unwrap();
+    let mathml = mathema::from_mathml(&x.to_mathml().unwrap()).unwrap();
+    for generate in [None, Some(true)] {
+        let options = SvgOptions::default().with_source_metadata(generate);
+        let expected = mathml.to_svg_with_svg_options(&options).unwrap();
+        for parsed in [
+            mathema::from_omml(&x.to_omml().unwrap()).unwrap(),
+            mathema::from_mtef(&x.to_mtef().unwrap()).unwrap(),
+            mathema::from_unicode_math("x").unwrap(),
+        ] {
+            assert_eq!(parsed.to_svg_with_svg_options(&options).unwrap(), expected);
+        }
+        assert_eq!(
+            mathema::render_to_svg_with_options(&x.expr(), &options).unwrap(),
+            expected
+        );
+        assert_eq!(
+            mathema::render_to_svg_compact_with_options(x.compact_expr(), &options).unwrap(),
+            expected
+        );
+        let prepared = mathema::prepare_render_compact(x.compact_expr(), &options.render).unwrap();
+        assert_eq!(
+            prepared.to_svg_with_svg_options(&options).unwrap(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn cached_tex_markup_respects_each_title_and_aria_label() {
+    let parsed = from_latex("x").unwrap();
+    let default = parsed.to_svg().unwrap();
+    for (title, label) in [(Some("Variable"), None), (None, Some("Unknown x"))] {
+        let mut options = SvgOptions::default();
+        if let Some(title) = title {
+            options = options.with_title(title);
+        }
+        if let Some(label) = label {
+            options = options.with_aria_label(label);
+        }
+        let svg = parsed.to_svg_with_svg_options(&options).unwrap();
+        let doc = roxmltree::Document::parse(&svg).unwrap();
+        let root = doc.root_element();
+        assert_eq!(root.attribute("aria-label"), label);
+        assert_eq!(
+            root.children()
+                .find(|n| n.has_tag_name("title"))
+                .unwrap()
+                .text(),
+            title.or(Some("x"))
+        );
+        let fresh = from_latex("x").unwrap();
+        assert_eq!(fresh.to_svg_with_svg_options(&options).unwrap(), svg);
+        assert_eq!(fresh.to_svg().unwrap(), default);
+    }
+}
+
+#[test]
+fn explicit_title_alone_marks_svg_as_an_image() {
+    let options = SvgOptions::default()
+        .with_source_metadata(false)
+        .with_title("Velocity");
+    let svg = from_latex("v")
+        .unwrap()
+        .to_svg_with_svg_options(&options)
+        .unwrap();
     let doc = roxmltree::Document::parse(&svg).unwrap();
+    let root = doc.root_element();
+    assert_eq!(root.attribute("role"), Some("img"));
+    assert_eq!(root.attribute("aria-label"), None);
     assert_eq!(
-        doc.descendants()
-            .find(|n| n.has_tag_name("annotation"))
+        root.children()
+            .find(|n| n.has_tag_name("title"))
             .unwrap()
             .text(),
-        Some("x")
+        Some("Velocity")
     );
+    assert!(root.descendants().all(|n| !n.has_tag_name("annotation")));
+}
+
+#[test]
+fn empty_expressions_have_an_accessible_title() {
+    for parsed in [
+        from_latex("  % a comment").unwrap(),
+        mathema::from_mathml("<math/>").unwrap(),
+    ] {
+        for svg in [parsed.to_svg().unwrap(), parsed.to_svg_text().unwrap()] {
+            let doc = roxmltree::Document::parse(&svg).unwrap();
+            let title = doc
+                .root_element()
+                .children()
+                .find(|node| node.has_tag_name("title"))
+                .unwrap();
+            assert_eq!(title.text(), Some("Empty mathematical expression"));
+        }
+    }
 }
 
 #[test]
@@ -265,6 +405,4 @@ fn source_metadata_respects_comments_opt_out_and_input_format() {
         source_text(&svg),
         (Some(literal.into()), Some(literal.into()))
     );
-    let svg = mathema::convert("<math><mi>x</mi></math>", Format::MathML, Format::Svg).unwrap();
-    assert_eq!(source_text(&svg), (Some("x".into()), Some("x".into())));
 }

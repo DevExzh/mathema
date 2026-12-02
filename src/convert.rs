@@ -1245,7 +1245,9 @@ impl ConvertResult {
     fn default_svg(&self, mode: SvgMode) -> Result<String> {
         let expr = self.output_expr()?;
         let mut options = SvgOptions::default().with_mode(mode);
-        options.source = Some(self.svg_source());
+        // LaTeX retains its source at parse time. Other formats can render
+        // their generic metadata directly from the expression.
+        options.source = self.svg_source.get().cloned();
         crate::render::render_validated_svg(expr, &options)
     }
 

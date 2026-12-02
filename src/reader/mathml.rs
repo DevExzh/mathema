@@ -6361,7 +6361,11 @@ mod tests {
         let latex = parsed.to_latex().unwrap();
         assert!(latex.contains(r"\multicolumn{1}{@{}r"));
         let latex_reparsed = crate::from_latex(&latex).unwrap();
-        assert_eq!(parsed.to_svg().unwrap(), latex_reparsed.to_svg().unwrap());
+        let with_tex = crate::SvgOptions::default().with_source_metadata(true);
+        assert_eq!(
+            parsed.to_svg_with_svg_options(&with_tex).unwrap(),
+            latex_reparsed.to_svg().unwrap()
+        );
         let MathNode::Array { rows, .. } = &parsed.expr().nodes[0] else {
             panic!("expected table array");
         };

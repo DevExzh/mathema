@@ -131,6 +131,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   links and stdin are compared by file identity on Windows too.
 - The list-length error explains that 65,535 items per row, argument list or
   table is a fixed AST limit and how to stay under it; the README documents it.
+- Both SVG backends embed a TeX annotation by default for LaTeX input. Other
+  formats and caller-built ASTs get an image role, title and description.
+  To generate a TeX annotation for them, use `SvgOptions::with_source_metadata(true)`,
+  the CLI's `--source-metadata tex`, or the WASM SVG methods' final `true` argument.
 
 - MathML round trips preserve the outer fence around a literal opening or
   closing delimiter, including sized delimiters. Explicit spacing classes on

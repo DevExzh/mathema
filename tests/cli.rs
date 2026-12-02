@@ -1870,6 +1870,32 @@ fn cli_can_omit_svg_source_metadata() {
     }
 }
 
+#[cfg(feature = "render")]
+#[test]
+fn cli_generates_tex_for_mathml_only_on_request() {
+    for args in [["render", "--format", "svg"], ["convert", "--to", "svg"]] {
+        for metadata in [None, Some("tex"), Some("none")] {
+            let mut command = mathema();
+            command.args(args).args(["--from", "mathml"]);
+            if let Some(value) = metadata {
+                command.args(["--source-metadata", value]);
+            }
+            let out = command.arg("<math><mi>x</mi></math>").assert().success();
+            let svg = std::str::from_utf8(&out.get_output().stdout).unwrap();
+            let doc = roxmltree::Document::parse(svg).unwrap();
+            assert_eq!(
+                doc.root_element().attribute("role"),
+                (metadata != Some("none")).then_some("img")
+            );
+            let annotation = doc.descendants().find(|n| n.has_tag_name("annotation"));
+            assert_eq!(
+                annotation.and_then(|n| n.text()),
+                (metadata == Some("tex")).then_some("x")
+            );
+        }
+    }
+}
+
 #[cfg(feature = "raster")]
 #[test]
 fn png_warns_once_for_each_missing_character() {

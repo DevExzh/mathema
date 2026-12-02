@@ -56,6 +56,22 @@ assert.ok(!wasm.convertSvg('x', 'latex', true, false).includes('<annotation'));
 assert.ok(!parsed.toSvg(16, false, false).includes('<title>'));
 assert.ok(!parsed.toSvgText(16, false, false).includes('<desc>'));
 assert.ok(!parsed.toSvgWithOptions(16, false, 'Equation', undefined, undefined, false).includes('<annotation'));
+const mathmlSource = '<math><mi>x</mi></math>';
+const mathmlConverter = new wasm.MathemaConverter('mathml');
+const mathmlResult = mathmlConverter.parse(mathmlSource);
+for (const render of [
+  (metadata) => wasm.convertSvg(mathmlSource, 'mathml', false, metadata),
+  (metadata) => mathmlResult.toSvg(16, false, metadata),
+  (metadata) => mathmlResult.toSvgText(16, false, metadata),
+  (metadata) => mathmlResult.toSvgWithOptions(16, false, undefined, undefined, undefined, metadata),
+]) {
+  assert.ok(render(true).includes('<annotation encoding="application/x-tex">x</annotation>'));
+  const svg = render();
+  assert.ok(svg.includes('<title>Mathematical expression</title>'));
+  assert.ok(!svg.includes('<annotation'));
+}
+mathmlResult.free();
+mathmlConverter.free();
 const labelledSvg = parsed.toSvgWithOptions(16, false, 'Equation', 'x squared', 'eq_1_');
 if (
   !labelledSvg.includes('<title>Equation</title>') ||

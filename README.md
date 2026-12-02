@@ -282,13 +282,17 @@ Format names: `latex` (`tex`), `mathml` (`mml`), `omml`, `mtef`, `unicodemath` (
 
 Conversion and render commands use embedded-outline SVG by default. The builder
 method `to_svg_text` and the WASM method `toSvgText` select the client-font
-text backend. Both include a title, description and MathML `application/x-tex`
-annotation. LaTeX input retains its spelling after TeX comments are stripped
-and XML characters are escaped. Other formats and AST inputs use generated
-TeX. The MathML reader reports discarded source annotations.
+text backend. Both mark the SVG as an image and include a title and description.
+LaTeX input also supplies the title text and a MathML `application/x-tex`
+annotation from the original spelling, with TeX comments stripped and XML
+characters escaped. Other input formats and caller-built ASTs get a generic
+title and description. The MathML reader reports discarded source annotations.
 
-Use `--no-source-metadata` with `mathema render` or `mathema convert`, or use
-`SvgOptions::with_source_metadata(false)`. Explicit titles, ARIA labels and
+To generate a TeX title and annotation from these inputs, pass
+`--source-metadata tex` to `mathema render` or `mathema convert`, use
+`SvgOptions::with_source_metadata(true)` in Rust, or pass `true` as the final
+source-metadata argument to the WASM SVG methods. Use `--no-source-metadata`
+or pass `false` to omit automatic metadata. Explicit titles, ARIA labels and
 glyph ID prefixes still apply.
 
 ### LaTeX output profile

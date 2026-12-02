@@ -145,7 +145,7 @@ pub struct SvgOptions {
     pub render: RenderOptions,
     /// SVG backend.
     pub mode: SvgMode,
-    omit_source: bool,
+    source_metadata: Option<bool>,
     pub(crate) source: Option<Arc<SvgSource>>,
     title: Option<String>,
     aria_label: Option<String>,
@@ -228,11 +228,15 @@ impl SvgOptions {
             .filter(|prefix| !prefix.is_empty())
     }
 
-    /// Include a source-derived title, description and MathML TeX annotation.
-    /// TeX comments are removed from source metadata. Enabled by default. Explicit titles and ARIA labels are always retained.
+    /// Set whether to include a TeX annotation and use it as the default title.
+    ///
+    /// By default (`None`), LaTeX input uses its source with comments stripped.
+    /// Other inputs get a generic title and description. Pass `true` to generate
+    /// TeX for those inputs, or `false` to omit automatic metadata altogether.
+    /// Explicit titles and ARIA labels are always retained.
     #[must_use]
-    pub fn with_source_metadata(mut self, enabled: bool) -> Self {
-        self.omit_source = !enabled;
+    pub fn with_source_metadata(mut self, enabled: impl Into<Option<bool>>) -> Self {
+        self.source_metadata = enabled.into();
         self
     }
 }

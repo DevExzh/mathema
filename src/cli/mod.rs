@@ -93,6 +93,35 @@ impl MathmlProfileArg {
     }
 }
 
+#[cfg(feature = "render")]
+#[derive(Args, Clone, Copy)]
+struct SvgMetadataArgs {
+    /// Include TeX for every SVG input (tex) or omit automatic metadata (none)
+    #[arg(long, value_name = "tex|none", value_parser = parse_source_metadata, conflicts_with = "no_source_metadata")]
+    source_metadata: Option<bool>,
+
+    /// Omit the automatic SVG title, description and TeX annotation
+    #[arg(long)]
+    no_source_metadata: bool,
+}
+
+#[cfg(feature = "render")]
+impl SvgMetadataArgs {
+    fn enabled(self) -> Option<bool> {
+        self.source_metadata
+            .or(self.no_source_metadata.then_some(false))
+    }
+}
+
+#[cfg(feature = "render")]
+fn parse_source_metadata(value: &str) -> Result<bool, String> {
+    match value {
+        "tex" => Ok(true),
+        "none" => Ok(false),
+        _ => Err("expected tex or none".into()),
+    }
+}
+
 #[derive(Args)]
 pub struct ConvertArgs {
     /// Maximum output bytes per equation, or "unlimited".
@@ -112,10 +141,9 @@ pub struct ConvertArgs {
     #[arg(long, default_value = "standalone", value_parser = parse_svg_mode)]
     pub svg_mode: SvgMode,
 
-    /// Omit the source-derived SVG title, description and TeX annotation
     #[cfg(feature = "render")]
-    #[arg(long)]
-    pub no_source_metadata: bool,
+    #[command(flatten)]
+    metadata: SvgMetadataArgs,
 
     /// Output file or directory (stdout if omitted)
     #[arg(short, long)]
@@ -205,10 +233,8 @@ pub struct RenderArgs {
     #[arg(long, default_value = "standalone", value_parser = parse_svg_mode)]
     pub svg_mode: SvgMode,
 
-    /// Omit the source-derived SVG title, description and TeX annotation
-    #[cfg(feature = "render")]
-    #[arg(long)]
-    pub no_source_metadata: bool,
+    #[command(flatten)]
+    metadata: SvgMetadataArgs,
 
     /// Font size in pixels
     #[arg(long, default_value = "16")]
@@ -375,7 +401,7 @@ fn run_convert(args: ConvertArgs) -> Result<(), CliError> {
                 #[cfg(feature = "render")]
                 svg_mode: args.svg_mode,
                 #[cfg(feature = "render")]
-                no_source_metadata: args.no_source_metadata,
+                source_metadata: args.metadata.enabled(),
             },
         );
     }
@@ -397,7 +423,7 @@ fn run_convert(args: ConvertArgs) -> Result<(), CliError> {
                 #[cfg(feature = "render")]
                 svg_mode: args.svg_mode,
                 #[cfg(feature = "render")]
-                no_source_metadata: args.no_source_metadata,
+                source_metadata: args.metadata.enabled(),
             },
         )?
     } else {
@@ -415,7 +441,7 @@ fn run_convert(args: ConvertArgs) -> Result<(), CliError> {
                 #[cfg(feature = "render")]
                 svg_mode: args.svg_mode,
                 #[cfg(feature = "render")]
-                no_source_metadata: args.no_source_metadata,
+                source_metadata: args.metadata.enabled(),
             },
         )?
     };
@@ -695,7 +721,7 @@ fn run_render(args: RenderArgs) -> Result<(), CliError> {
     };
     let mut svg_opts = mathema::SvgOptions::new(render_opts.clone())
         .with_mode(args.svg_mode)
-        .with_source_metadata(!args.no_source_metadata);
+        .with_source_metadata(args.metadata.enabled());
     if let Some(title) = args.title {
         svg_opts = svg_opts.with_title(title);
     }
@@ -1500,7 +1526,7 @@ struct ConvertOptions {
     #[cfg(feature = "render")]
     svg_mode: SvgMode,
     #[cfg(feature = "render")]
-    no_source_metadata: bool,
+    source_metadata: Option<bool>,
 }
 
 #[derive(Clone, Copy)]
@@ -1510,7 +1536,7 @@ struct ConversionOutputOptions {
     #[cfg(feature = "render")]
     svg_mode: SvgMode,
     #[cfg(feature = "render")]
-    no_source_metadata: bool,
+    source_metadata: Option<bool>,
 }
 
 #[cfg(feature = "render")]
@@ -1518,7 +1544,7 @@ impl ConversionOutputOptions {
     fn svg_options(self) -> mathema::SvgOptions {
         mathema::SvgOptions::default()
             .with_mode(self.svg_mode)
-            .with_source_metadata(!self.no_source_metadata)
+            .with_source_metadata(self.source_metadata)
     }
 }
 
@@ -1530,7 +1556,7 @@ impl ConvertOptions {
             #[cfg(feature = "render")]
             svg_mode: self.svg_mode,
             #[cfg(feature = "render")]
-            no_source_metadata: self.no_source_metadata,
+            source_metadata: self.source_metadata,
         }
     }
 }

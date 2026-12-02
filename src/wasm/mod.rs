@@ -90,7 +90,7 @@ pub fn convert_svg_with_metadata(
     };
     let options = crate::render::SvgOptions::default()
         .with_mode(mode)
-        .with_source_metadata(source_metadata.unwrap_or(true));
+        .with_source_metadata(source_metadata);
     crate::convert::convert_with_svg_options(input, from_fmt, Format::Svg, &options)
         .map_err(to_js_err)
 }

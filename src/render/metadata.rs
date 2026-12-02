@@ -6,11 +6,19 @@ use crate::writer::xml_chars;
 use std::borrow::Cow;
 use std::sync::{Arc, OnceLock};
 
+const EMPTY_TITLE: &str = "Empty mathematical expression";
+
 #[derive(Debug)]
 enum Input {
     Latex(Box<str>),
     Parsed(Arc<CompactParseResult>),
     Compact(Arc<CompactExpr>),
+}
+
+enum MetadataContent<'a> {
+    Omit,
+    Generic(&'a CompactExpr),
+    Tex(&'a str),
 }
 
 /// Keep the inputs until an SVG actually requests source metadata. A prepared
@@ -19,7 +27,8 @@ enum Input {
 pub(crate) struct SvgSource {
     input: Input,
     tex: OnceLock<Box<str>>,
-    default: OnceLock<Arc<SvgMetadata>>,
+    // Only uncustomized markup containing TeX is cached.
+    tex_markup: OnceLock<Arc<SvgMetadata>>,
 }
 
 impl SvgSource {
@@ -27,7 +36,7 @@ impl SvgSource {
         Arc::new(Self {
             input,
             tex: OnceLock::new(),
-            default: OnceLock::new(),
+            tex_markup: OnceLock::new(),
         })
     }
 
@@ -106,10 +115,14 @@ impl SvgOptions {
         if let Some(source) = self.source.as_ref() {
             return self.metadata_from(source, limits);
         }
-        let tex = (!self.omit_source)
-            .then(|| canonical_tex_validated(expr, limits))
-            .transpose()?;
-        self.metadata_markup(tex.as_deref(), limits).map(Arc::new)
+        match self.source_metadata {
+            None => self.metadata_markup(MetadataContent::Generic(expr), limits),
+            Some(false) => self.metadata_markup(MetadataContent::Omit, limits),
+            Some(true) => {
+                let tex = canonical_tex_validated(expr, limits)?;
+                self.metadata_markup(MetadataContent::Tex(&tex), limits)
+            },
+        }
     }
 
     pub(super) fn metadata_from(
@@ -117,54 +130,89 @@ impl SvgOptions {
         source: &SvgSource,
         limits: &SvgLimits,
     ) -> Result<Arc<SvgMetadata>> {
-        if self.omit_source {
-            return self.metadata_markup(None, limits).map(Arc::new);
-        }
+        let content = match (&source.input, self.source_metadata) {
+            (_, Some(false)) => MetadataContent::Omit,
+            (Input::Parsed(parsed), None) => MetadataContent::Generic(&parsed.expr),
+            (Input::Compact(expr), None) => MetadataContent::Generic(expr),
+            _ => return self.cached_tex_metadata(source, limits),
+        };
+        self.metadata_markup(content, limits)
+    }
+
+    fn cached_tex_metadata(
+        &self,
+        source: &SvgSource,
+        limits: &SvgLimits,
+    ) -> Result<Arc<SvgMetadata>> {
         let default = self.title.is_none() && self.aria_label.is_none();
-        if default && let Some(markup) = source.default.get() {
+        if default && let Some(markup) = source.tex_markup.get() {
             check_len(markup.len(), limits)?;
             return Ok(Arc::clone(markup));
         }
         let tex = source.tex(limits)?;
-        let markup = Arc::new(self.metadata_markup(Some(tex), limits)?);
+        let markup = self.metadata_markup(MetadataContent::Tex(tex), limits)?;
         if default {
-            return Ok(Arc::clone(source.default.get_or_init(|| markup)));
+            return Ok(Arc::clone(source.tex_markup.get_or_init(|| markup)));
         }
         Ok(markup)
     }
 
-    fn metadata_markup(&self, tex: Option<&str>, limits: &SvgLimits) -> Result<SvgMetadata> {
-        const DESCRIPTION: &str = "<desc>Mathematical expression in TeX notation.</desc>";
+    fn metadata_markup(
+        &self,
+        content: MetadataContent<'_>,
+        limits: &SvgLimits,
+    ) -> Result<Arc<SvgMetadata>> {
         const ANNOTATION: &str = r#"<metadata><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow/><annotation encoding="application/x-tex">"#;
         const END: &str = "</annotation></semantics></math></metadata>";
-        let label = self.aria_label.as_deref();
-        let role = if label.is_some() {
-            r#" role="img" aria-label=""#
-        } else if self.title.is_some() || tex.is_some() {
-            r#" role="img""#
-        } else {
-            ""
+        let (tex, fallback_title, description) = match content {
+            MetadataContent::Omit => (None, None, ""),
+            MetadataContent::Generic(expr) => {
+                let title = if expr.roots.is_empty() {
+                    EMPTY_TITLE
+                } else {
+                    "Mathematical expression"
+                };
+                (
+                    None,
+                    Some(title),
+                    "<desc>Rendered mathematical notation.</desc>",
+                )
+            },
+            MetadataContent::Tex(source) => {
+                let tex = escape(source, limits)?;
+                let empty_title = tex.trim_start().is_empty().then_some(EMPTY_TITLE);
+                (
+                    Some(tex),
+                    empty_title,
+                    "<desc>Mathematical expression in TeX notation.</desc>",
+                )
+            },
         };
-        let tex = tex.map(|s| escape(s, limits)).transpose()?;
-        let label = label.map(|s| escape(s, limits)).transpose()?;
+        let label = self
+            .aria_label
+            .as_deref()
+            .map(|s| escape(s, limits))
+            .transpose()?;
         let title = if let Some(title) = self.title.as_deref() {
             Some(escape(title, limits)?)
         } else {
-            tex.as_deref().map(|source| {
-                Cow::Borrowed(if source.trim_start().is_empty() {
-                    "Empty mathematical expression"
-                } else {
-                    source
-                })
-            })
+            fallback_title.or(tex.as_deref()).map(Cow::Borrowed)
+        };
+        let role = if label.is_some() {
+            r#" role="img" aria-label=""#
+        } else if title.is_some() {
+            r#" role="img""#
+        } else {
+            ""
         };
         let attrs_len = role.len() + label.as_deref().map_or(0, |s| s.len() + 1);
         let body_len = title
             .as_deref()
             .map_or(0, |s| s.len() + "<title></title>".len())
-            + tex.as_deref().map_or(0, |s| {
-                s.len() + DESCRIPTION.len() + ANNOTATION.len() + END.len()
-            });
+            + description.len()
+            + tex
+                .as_deref()
+                .map_or(0, |s| s.len() + ANNOTATION.len() + END.len());
         check_len(attrs_len + body_len, limits)?;
         let mut attrs = String::with_capacity(attrs_len);
         attrs.push_str(role);
@@ -178,13 +226,13 @@ impl SvgOptions {
             body.push_str(&title);
             body.push_str("</title>");
         }
+        body.push_str(description);
         if let Some(tex) = tex {
-            body.push_str(DESCRIPTION);
             body.push_str(ANNOTATION);
             body.push_str(&tex);
             body.push_str(END);
         }
-        Ok(SvgMetadata { attrs, body })
+        Ok(Arc::new(SvgMetadata { attrs, body }))
     }
 }
 
@@ -241,21 +289,27 @@ mod tests {
             .with_title("<&")
             .with_aria_label("x&y");
         let markup = options
-            .metadata_markup(Some("a<b"), &SvgLimits::default())
+            .metadata_markup(MetadataContent::Tex("a<b"), &SvgLimits::default())
             .unwrap();
         assert!(
             options
-                .metadata_markup(Some("a<b"), &SvgLimits::with_max_bytes(markup.len()))
+                .metadata_markup(
+                    MetadataContent::Tex("a<b"),
+                    &SvgLimits::with_max_bytes(markup.len())
+                )
                 .is_ok()
         );
         assert!(matches!(
-            options.metadata_markup(Some("a<b"), &SvgLimits::with_max_bytes(markup.len() - 1)),
+            options.metadata_markup(
+                MetadataContent::Tex("a<b"),
+                &SvgLimits::with_max_bytes(markup.len() - 1)
+            ),
             Err(crate::Error::OutputLimit { .. })
         ));
     }
 
     #[test]
-    fn prepared_raster_and_geometry_leave_mathml_tex_generation_lazy() {
+    fn mathml_generates_and_caches_tex_only_on_request() {
         let parsed = crate::from_mathml("<math><mi>x</mi></math>").unwrap();
         let render = super::super::RenderOptions::default();
         let prepared = parsed.prepare_render(&render).unwrap();
@@ -265,12 +319,18 @@ mod tests {
         prepared
             .to_svg_with_svg_options(&SvgOptions::default().with_source_metadata(false))
             .unwrap();
-        assert!(prepared.source.tex.get().is_none());
+        let default = parsed.to_svg().unwrap();
         prepared.to_svg_text(&render).unwrap();
-        let markup = prepared.source.default.get().unwrap();
-        parsed.to_svg_text().unwrap();
-        let again = parsed.prepare_render(&render).unwrap();
-        assert!(Arc::ptr_eq(markup, again.source.default.get().unwrap()));
+        assert!(prepared.source.tex.get().is_none());
+        assert!(prepared.source.tex_markup.get().is_none());
+
+        let annotated = SvgOptions::default().with_source_metadata(true);
+        let svg = prepared.to_svg_with_svg_options(&annotated).unwrap();
         assert_eq!(prepared.source.tex.get().unwrap().as_ref(), "x");
+        let markup = prepared.source.tex_markup.get().unwrap();
+        assert_eq!(parsed.to_svg_with_svg_options(&annotated).unwrap(), svg);
+        let again = parsed.prepare_render(&render).unwrap();
+        assert!(Arc::ptr_eq(markup, again.source.tex_markup.get().unwrap()));
+        assert_eq!(prepared.to_svg(&render).unwrap(), default);
     }
 }
