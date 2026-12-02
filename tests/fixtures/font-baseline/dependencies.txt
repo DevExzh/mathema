@@ -1,13 +1,44 @@
 mathema v0.1.0 (.)
-├── fontdue v0.9.5
-│   ├── hashbrown v0.15.5
-│   │   ├── allocator-api2 v0.2.21
-│   │   ├── equivalent v1.0.3
-│   │   └── foldhash v0.1.5
-│   └── ttf-parser v0.25.1
-│       └── core_maths v0.1.1
-│           └── libm v0.2.16
 ├── jpeg-encoder v0.7.1
+├── mathema-fonts v0.1.0 (proc-macro) (./crates/mathema-fonts)
+│   ├── proc-macro2 v1.0.107
+│   │   └── unicode-ident v1.0.27
+│   ├── quote v1.0.47
+│   │   └── proc-macro2 v1.0.107 (*)
+│   ├── read-fonts v0.46.0
+│   │   ├── bytemuck v1.25.2
+│   │   │   └── bytemuck_derive v1.12.1 (proc-macro)
+│   │   │       ├── proc-macro2 v1.0.107 (*)
+│   │   │       ├── quote v1.0.47 (*)
+│   │   │       └── syn v3.0.10
+│   │   │           ├── proc-macro2 v1.0.107 (*)
+│   │   │           ├── quote v1.0.47 (*)
+│   │   │           └── unicode-ident v1.0.27
+│   │   ├── foldhash v0.2.0
+│   │   ├── font-types v0.12.7
+│   │   │   └── bytemuck v1.25.2 (*)
+│   │   ├── once_cell v1.21.4
+│   │   ├── smallvec v1.16.6
+│   │   └── yoke v0.8.4
+│   │       ├── stable_deref_trait v1.2.1
+│   │       ├── yoke-derive v0.8.4 (proc-macro)
+│   │       │   ├── proc-macro2 v1.0.107 (*)
+│   │       │   ├── quote v1.0.47 (*)
+│   │       │   ├── syn v3.0.10 (*)
+│   │       │   └── synstructure v0.14.0
+│   │       │       ├── proc-macro2 v1.0.107 (*)
+│   │       │       ├── quote v1.0.47 (*)
+│   │       │       └── syn v3.0.10 (*)
+│   │       └── zerofrom v0.1.8
+│   │           └── zerofrom-derive v0.1.8 (proc-macro)
+│   │               ├── proc-macro2 v1.0.107 (*)
+│   │               ├── quote v1.0.47 (*)
+│   │               ├── syn v3.0.10 (*)
+│   │               └── synstructure v0.14.0 (*)
+│   └── syn v2.0.119
+│       ├── proc-macro2 v1.0.107 (*)
+│       ├── quote v1.0.47 (*)
+│       └── unicode-ident v1.0.27
 ├── nom v8.0.0
 │   └── memchr v2.8.3
 ├── phf v0.14.0
@@ -17,14 +48,9 @@ mathema v0.1.0 (.)
 │   │   │   └── phf_shared v0.14.0
 │   │   │       └── siphasher v1.0.4
 │   │   ├── phf_shared v0.14.0 (*)
-│   │   ├── proc-macro2 v1.0.107
-│   │   │   └── unicode-ident v1.0.27
-│   │   ├── quote v1.0.47
-│   │   │   └── proc-macro2 v1.0.107 (*)
-│   │   └── syn v2.0.119
-│   │       ├── proc-macro2 v1.0.107 (*)
-│   │       ├── quote v1.0.47 (*)
-│   │       └── unicode-ident v1.0.27
+│   │   ├── proc-macro2 v1.0.107 (*)
+│   │   ├── quote v1.0.47 (*)
+│   │   └── syn v2.0.119 (*)
 │   └── phf_shared v0.14.0
 │       └── siphasher v1.0.4
 ├── png v0.18.1
@@ -48,10 +74,7 @@ mathema v0.1.0 (.)
 │   └── serde_derive v1.0.229 (proc-macro)
 │       ├── proc-macro2 v1.0.107 (*)
 │       ├── quote v1.0.47 (*)
-│       └── syn v3.0.10
-│           ├── proc-macro2 v1.0.107 (*)
-│           ├── quote v1.0.47 (*)
-│           └── unicode-ident v1.0.27
+│       └── syn v3.0.10 (*)
 ├── smallvec v1.16.6
 ├── thiserror v2.0.21
 │   └── thiserror-impl v2.0.21 (proc-macro)
@@ -69,5 +92,4 @@ mathema v0.1.0 (.)
 │       ├── arrayref v0.3.9
 │       ├── bytemuck v1.25.2
 │       └── strict-num v0.1.1
-├── ttf-parser v0.25.1 (*)
 └── unicode-width v0.2.3

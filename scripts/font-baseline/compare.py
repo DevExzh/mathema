@@ -93,8 +93,19 @@ def compare_formula(path, a, b, rows):
             raise ValueError(f"{path.name}: visible color error over {bg} exceeds {FORMULA[3]}")
 
 
-def compare(ref, candidate, aa, render_only):
+def pooled(rows):
+    return 100 * sum(r[1] for r in rows) / (255 * max(1, sum(r[2] for r in rows)))
+
+
+def compare(ref, candidate, aa, render_only, report=None):
     groups = defaultdict(list)
+    changes = ["path\tframes\tpooled_mae_pct\tworst_frame_pct\tpeak_255\treason"]
+    reasons = {
+        ".alpha": "4x supersampled glyph coverage",
+        ".png": "4x character masks in the composited formula",
+        ".jpg": "JPEG encoding of the changed white-background formula",
+    }
+
     def files(root):
         return {p.relative_to(root) for p in root.rglob("*") if p.is_file()
                 and (not render_only or p.relative_to(root).parts[0] in {"svg","traces","images"})}
@@ -103,22 +114,23 @@ def compare(ref, candidate, aa, render_only):
         raise ValueError(f"File inventory differs: {sorted(paths ^ files(candidate))[:5]}")
     for path in sorted(paths):
         a, b = ref/path, candidate/path
+        samples = defaultdict(list)
         if aa and path == Path("dependencies.txt"):
             graph = b.read_text()
             if "mathema-fonts v" not in graph or "read-fonts v" not in graph or "ttf-parser v" in graph or "fontdue v" in graph:
                 raise ValueError("Expected the generated renderer dependency graph")
         elif aa and path.suffix == ".alpha":
-            compare_glyph(a, b, groups)
+            compare_glyph(a, b, samples)
         elif path.suffix in {".jpg", ".png"}:
             p, q = image(a), image(b)
             if p.shape != q.shape:
                 raise ValueError(f"{path}: dimensions changed")
             if aa and path.suffix == ".png" and not path.name.startswith("fixed."):
-                compare_formula(path, p, q, groups)
+                compare_formula(path, p, q, samples)
             elif aa and path.suffix == ".jpg" and not path.name.startswith("fixed."):
                 # capture_renderer independently verifies the exact encoding of the
                 # corresponding white PNG. Compare the visible JPEG pixels as well.
-                check_case(path.name, 255-p[:, :, :3], 255-q[:, :, :3], "jpeg", FORMULA, groups)
+                check_case(path.name, 255-p[:, :, :3], 255-q[:, :, :3], "jpeg", FORMULA, samples)
             elif not np.array_equal(p, q):
                 raise ValueError(f"{path}: first changed pixel/channel {np.argwhere(p != q)[0]}")
             elif a.read_bytes() != b.read_bytes():
@@ -132,14 +144,22 @@ def compare(ref, candidate, aa, render_only):
                         window = slice(max(0,pos-32),pos+48)
                         raise ValueError(f"{path}:{i}:{pos+1}: {x[window]!r} != {y[window]!r}")
             raise ValueError(f"{path}: bytes differ")
+        for group, rows in samples.items():
+            groups[group].extend(rows)
+        if report and samples and a.read_bytes() != b.read_bytes():
+            rows = [r for group in samples.values() for r in group]
+            changes.append(f"{path}\t{len(rows)}\t{pooled(rows):.6f}\t{max(r[0] for r in rows):.6f}"
+                           f"\t{max(r[3] for r in rows)}\t{reasons[path.suffix]}")
     for group, rows in sorted(groups.items()):
         limits = GLYPH if group == "glyph" else FORMULA
-        pooled = 100*sum(r[1] for r in rows)/(255*max(1,sum(r[2] for r in rows)))
+        mean = pooled(rows)
         ordered = sorted(r[0] for r in rows)
         p95 = ordered[ceil(0.95*len(rows))-1]
-        print(f"{group}: {len(rows)} cases, pooled {pooled:.4f}%, p95 {p95:.4f}%, max {ordered[-1]:.4f}%, peak {max(r[3] for r in rows)}")
-        if pooled > limits[0] or p95 > limits[1]:
+        print(f"{group}: {len(rows)} cases, pooled {mean:.4f}%, p95 {p95:.4f}%, max {ordered[-1]:.4f}%, peak {max(r[3] for r in rows)}")
+        if mean > limits[0] or p95 > limits[1]:
             raise ValueError(f"{group} exceeds pooled or percentile limit")
+    if report:
+        report.write_text("\n".join(changes) + "\n")
     print(f"Compared {len(paths)} files")
 
 
@@ -149,5 +169,8 @@ if __name__ == "__main__":
     parser.add_argument("candidate", type=Path)
     parser.add_argument("--aa", action="store_true", help="apply accepted fontdue coverage tolerances")
     parser.add_argument("--render-only", action="store_true")
+    parser.add_argument("--report", type=Path, help="write the per-file AA changes and measurements as TSV")
     args = parser.parse_args()
-    compare(args.reference, args.candidate, args.aa, args.render_only)
+    if args.report and not args.aa:
+        parser.error("--report requires --aa")
+    compare(args.reference, args.candidate, args.aa, args.render_only, args.report)

@@ -1,0 +1,199 @@
+path	frames	pooled_mae_pct	worst_frame_pct	peak_255	reason
+glyphs/Math-0.alpha	15	0.249599	0.570410	7	4x supersampled glyph coverage
+glyphs/Math-A.alpha	15	0.366917	0.667355	9	4x supersampled glyph coverage
+glyphs/Math-f.alpha	15	0.736141	1.327300	9	4x supersampled glyph coverage
+glyphs/Math-g.alpha	15	0.236029	0.445633	7	4x supersampled glyph coverage
+glyphs/Math-j.alpha	15	0.451436	1.098039	9	4x supersampled glyph coverage
+glyphs/Math-x.alpha	15	0.361731	0.681115	8	4x supersampled glyph coverage
+glyphs/Math-xMathScript.alpha	15	0.259827	0.735294	7	4x supersampled glyph coverage
+glyphs/Math-xMathScriptScript.alpha	15	0.435387	0.997199	8	4x supersampled glyph coverage
+glyphs/Math-é.alpha	15	0.309874	0.653595	8	4x supersampled glyph coverage
+glyphs/Math-α.alpha	15	0.194388	0.392157	4	4x supersampled glyph coverage
+glyphs/Math-∂.alpha	15	0.221710	0.422323	8	4x supersampled glyph coverage
+glyphs/Math-∑.alpha	15	0.199138	0.328906	8	4x supersampled glyph coverage
+glyphs/Math-∫.alpha	15	0.171862	0.331825	4	4x supersampled glyph coverage
+glyphs/Math-𝑥.alpha	15	0.178014	0.341006	4	4x supersampled glyph coverage
+glyphs/MonoBold-0.alpha	15	0.119774	0.354809	5	4x supersampled glyph coverage
+glyphs/MonoBold-A.alpha	15	0.140413	0.522876	7	4x supersampled glyph coverage
+glyphs/MonoBold-f.alpha	15	0.432184	0.956863	11	4x supersampled glyph coverage
+glyphs/MonoBold-g.alpha	15	0.144319	0.407240	6	4x supersampled glyph coverage
+glyphs/MonoBold-j.alpha	15	0.339083	1.116139	8	4x supersampled glyph coverage
+glyphs/MonoBold-é.alpha	15	0.227212	0.497512	9	4x supersampled glyph coverage
+glyphs/MonoBoldItalic-0.alpha	15	0.156863	0.392157	7	4x supersampled glyph coverage
+glyphs/MonoBoldItalic-A.alpha	15	0.169103	0.415225	8	4x supersampled glyph coverage
+glyphs/MonoBoldItalic-f.alpha	15	0.295201	0.715110	8	4x supersampled glyph coverage
+glyphs/MonoBoldItalic-g.alpha	15	0.177189	0.501961	7	4x supersampled glyph coverage
+glyphs/MonoBoldItalic-j.alpha	15	0.256891	0.718954	8	4x supersampled glyph coverage
+glyphs/MonoBoldItalic-é.alpha	15	0.249294	0.552585	8	4x supersampled glyph coverage
+glyphs/MonoItalic-0.alpha	15	0.150515	0.305011	4	4x supersampled glyph coverage
+glyphs/MonoItalic-A.alpha	15	0.299318	0.705882	7	4x supersampled glyph coverage
+glyphs/MonoItalic-f.alpha	15	0.204172	0.474716	8	4x supersampled glyph coverage
+glyphs/MonoItalic-g.alpha	15	0.151040	0.317460	4	4x supersampled glyph coverage
+glyphs/MonoItalic-j.alpha	15	0.147441	0.305011	3	4x supersampled glyph coverage
+glyphs/MonoItalic-é.alpha	15	0.171252	0.370370	8	4x supersampled glyph coverage
+glyphs/MonoRegular-0.alpha	15	0.132589	0.313725	5	4x supersampled glyph coverage
+glyphs/MonoRegular-A.alpha	15	0.180166	0.444444	7	4x supersampled glyph coverage
+glyphs/MonoRegular-f.alpha	15	0.528711	0.860215	13	4x supersampled glyph coverage
+glyphs/MonoRegular-g.alpha	15	0.169947	0.517647	8	4x supersampled glyph coverage
+glyphs/MonoRegular-j.alpha	15	0.446953	1.126194	10	4x supersampled glyph coverage
+glyphs/MonoRegular-é.alpha	15	0.255568	0.653595	8	4x supersampled glyph coverage
+glyphs/RomanBold-0.alpha	15	0.194283	0.527903	7	4x supersampled glyph coverage
+glyphs/RomanBold-A.alpha	15	0.243644	0.692532	8	4x supersampled glyph coverage
+glyphs/RomanBold-f.alpha	15	0.478178	1.224005	10	4x supersampled glyph coverage
+glyphs/RomanBold-g.alpha	15	0.200020	0.473293	8	4x supersampled glyph coverage
+glyphs/RomanBold-j.alpha	15	0.377906	0.650407	8	4x supersampled glyph coverage
+glyphs/RomanBold-é.alpha	15	0.214172	0.470588	8	4x supersampled glyph coverage
+glyphs/RomanBoldItalic-0.alpha	15	0.118559	0.298380	3	4x supersampled glyph coverage
+glyphs/RomanBoldItalic-A.alpha	15	0.232029	0.457516	10	4x supersampled glyph coverage
+glyphs/RomanBoldItalic-f.alpha	15	0.209955	0.427015	7	4x supersampled glyph coverage
+glyphs/RomanBoldItalic-g.alpha	15	0.136817	0.310458	4	4x supersampled glyph coverage
+glyphs/RomanBoldItalic-j.alpha	15	0.138016	0.509804	4	4x supersampled glyph coverage
+glyphs/RomanBoldItalic-é.alpha	15	0.168268	0.443308	5	4x supersampled glyph coverage
+glyphs/RomanItalic-0.alpha	15	0.158969	0.392157	4	4x supersampled glyph coverage
+glyphs/RomanItalic-A.alpha	15	0.305230	0.627451	8	4x supersampled glyph coverage
+glyphs/RomanItalic-f.alpha	15	0.254472	0.326797	6	4x supersampled glyph coverage
+glyphs/RomanItalic-g.alpha	15	0.182897	0.336134	3	4x supersampled glyph coverage
+glyphs/RomanItalic-j.alpha	15	0.170222	0.287582	3	4x supersampled glyph coverage
+glyphs/RomanItalic-é.alpha	15	0.234232	0.506009	7	4x supersampled glyph coverage
+glyphs/RomanRegular-0.alpha	15	0.249599	0.570410	7	4x supersampled glyph coverage
+glyphs/RomanRegular-A.alpha	15	0.366917	0.667355	9	4x supersampled glyph coverage
+glyphs/RomanRegular-f.alpha	15	0.736141	1.327300	9	4x supersampled glyph coverage
+glyphs/RomanRegular-g.alpha	15	0.236029	0.445633	7	4x supersampled glyph coverage
+glyphs/RomanRegular-j.alpha	15	0.451436	1.098039	9	4x supersampled glyph coverage
+glyphs/RomanRegular-é.alpha	15	0.309874	0.653595	8	4x supersampled glyph coverage
+glyphs/SansBold-0.alpha	15	0.182850	0.622042	7	4x supersampled glyph coverage
+glyphs/SansBold-A.alpha	15	0.177326	0.436552	7	4x supersampled glyph coverage
+glyphs/SansBold-f.alpha	15	0.218314	0.708899	8	4x supersampled glyph coverage
+glyphs/SansBold-g.alpha	15	0.166043	0.406162	8	4x supersampled glyph coverage
+glyphs/SansBold-j.alpha	15	0.360076	1.045752	7	4x supersampled glyph coverage
+glyphs/SansBold-é.alpha	15	0.231492	0.579710	7	4x supersampled glyph coverage
+glyphs/SansBoldItalic-0.alpha	15	0.101562	0.280112	4	4x supersampled glyph coverage
+glyphs/SansBoldItalic-A.alpha	15	0.174415	0.413943	7	4x supersampled glyph coverage
+glyphs/SansBoldItalic-f.alpha	15	0.124293	0.343137	9	4x supersampled glyph coverage
+glyphs/SansBoldItalic-g.alpha	15	0.165596	0.406681	7	4x supersampled glyph coverage
+glyphs/SansBoldItalic-j.alpha	15	0.131702	0.371517	7	4x supersampled glyph coverage
+glyphs/SansBoldItalic-é.alpha	15	0.248576	0.611765	7	4x supersampled glyph coverage
+glyphs/SansItalic-0.alpha	15	0.155548	0.490196	6	4x supersampled glyph coverage
+glyphs/SansItalic-A.alpha	15	0.226309	0.504202	8	4x supersampled glyph coverage
+glyphs/SansItalic-f.alpha	15	0.272588	0.723982	9	4x supersampled glyph coverage
+glyphs/SansItalic-g.alpha	15	0.202853	0.490196	8	4x supersampled glyph coverage
+glyphs/SansItalic-j.alpha	15	0.222918	0.392157	7	4x supersampled glyph coverage
+glyphs/SansItalic-é.alpha	15	0.340598	0.512821	6	4x supersampled glyph coverage
+glyphs/SansRegular-0.alpha	15	0.196302	0.372217	6	4x supersampled glyph coverage
+glyphs/SansRegular-A.alpha	15	0.215244	0.493359	8	4x supersampled glyph coverage
+glyphs/SansRegular-f.alpha	15	0.637255	1.598793	9	4x supersampled glyph coverage
+glyphs/SansRegular-g.alpha	15	0.195501	0.375107	8	4x supersampled glyph coverage
+glyphs/SansRegular-j.alpha	15	0.743828	1.089325	11	4x supersampled glyph coverage
+glyphs/SansRegular-é.alpha	15	0.310588	0.485528	6	4x supersampled glyph coverage
+images/accents.1.transparent.png	1	0.465334	0.465334	8	4x character masks in the composited formula
+images/accents.1.white.png	1	0.465334	0.465334	8	4x character masks in the composited formula
+images/accents.2.transparent.png	1	0.357720	0.357720	6	4x character masks in the composited formula
+images/accents.2.white.png	1	0.357720	0.357720	6	4x character masks in the composited formula
+images/actuarial.1.transparent.png	1	0.486977	0.486977	8	4x character masks in the composited formula
+images/actuarial.1.white.png	1	0.486977	0.486977	8	4x character masks in the composited formula
+images/actuarial.2.transparent.png	1	0.414371	0.414371	9	4x character masks in the composited formula
+images/actuarial.2.white.png	1	0.414371	0.414371	9	4x character masks in the composited formula
+images/big_family.1.transparent.png	1	0.023731	0.023731	4	4x character masks in the composited formula
+images/big_family.1.white.png	1	0.023731	0.023731	4	4x character masks in the composited formula
+images/big_family.2.transparent.png	1	0.011265	0.011265	2	4x character masks in the composited formula
+images/big_family.2.white.png	1	0.011265	0.011265	2	4x character masks in the composited formula
+images/big_family_sizes.1.transparent.png	1	0.029333	0.029333	4	4x character masks in the composited formula
+images/big_family_sizes.1.white.png	1	0.029333	0.029333	4	4x character masks in the composited formula
+images/big_family_sizes.2.transparent.png	1	0.018038	0.018038	3	4x character masks in the composited formula
+images/big_family_sizes.2.white.png	1	0.018038	0.018038	3	4x character masks in the composited formula
+images/binom.1.transparent.png	1	0.249987	0.249987	5	4x character masks in the composited formula
+images/binom.1.white.png	1	0.249987	0.249987	5	4x character masks in the composited formula
+images/binom.2.transparent.png	1	0.215217	0.215217	7	4x character masks in the composited formula
+images/binom.2.white.png	1	0.215217	0.215217	7	4x character masks in the composited formula
+images/braces.1.transparent.png	1	0.423818	0.423818	8	4x character masks in the composited formula
+images/braces.1.white.png	1	0.423818	0.423818	8	4x character masks in the composited formula
+images/braces.2.transparent.png	1	0.304085	0.304085	6	4x character masks in the composited formula
+images/braces.2.white.png	1	0.304085	0.304085	6	4x character masks in the composited formula
+images/cases.1.transparent.png	1	0.494630	0.494630	8	4x character masks in the composited formula
+images/cases.1.white.png	1	0.494630	0.494630	8	4x character masks in the composited formula
+images/cases.2.transparent.png	1	0.369097	0.369097	10	4x character masks in the composited formula
+images/cases.2.white.png	1	0.369097	0.369097	10	4x character masks in the composited formula
+images/color_boxed.1.transparent.png	1	0.165152	0.165152	14	4x character masks in the composited formula
+images/color_boxed.1.white.png	1	0.110101	0.110101	14	4x character masks in the composited formula
+images/color_boxed.2.transparent.png	1	0.195537	0.195537	8	4x character masks in the composited formula
+images/color_boxed.2.white.png	1	0.130358	0.130358	8	4x character masks in the composited formula
+images/dashed_rules.1.transparent.png	1	0.128294	0.128294	3	4x character masks in the composited formula
+images/dashed_rules.1.white.png	1	0.128294	0.128294	3	4x character masks in the composited formula
+images/dashed_rules.2.transparent.png	1	0.104766	0.104766	8	4x character masks in the composited formula
+images/dashed_rules.2.white.png	1	0.104766	0.104766	8	4x character masks in the composited formula
+images/delims_big.1.transparent.png	1	0.261438	0.261438	8	4x character masks in the composited formula
+images/delims_big.1.white.png	1	0.261438	0.261438	8	4x character masks in the composited formula
+images/delims_big.2.transparent.png	1	0.194857	0.194857	10	4x character masks in the composited formula
+images/delims_big.2.white.png	1	0.194857	0.194857	10	4x character masks in the composited formula
+images/frac_nested.1.transparent.png	1	0.380808	0.380808	8	4x character masks in the composited formula
+images/frac_nested.1.white.png	1	0.380808	0.380808	8	4x character masks in the composited formula
+images/frac_nested.2.transparent.png	1	0.334921	0.334921	8	4x character masks in the composited formula
+images/frac_nested.2.white.png	1	0.334921	0.334921	8	4x character masks in the composited formula
+images/ident_ops.1.transparent.png	1	0.490533	0.490533	8	4x character masks in the composited formula
+images/ident_ops.1.white.png	1	0.490533	0.490533	8	4x character masks in the composited formula
+images/ident_ops.2.transparent.png	1	0.514674	0.514674	7	4x character masks in the composited formula
+images/ident_ops.2.white.png	1	0.514674	0.514674	7	4x character masks in the composited formula
+images/integral_triple.1.transparent.png	1	0.200710	0.200710	8	4x character masks in the composited formula
+images/integral_triple.1.white.png	1	0.200710	0.200710	8	4x character masks in the composited formula
+images/integral_triple.2.transparent.png	1	0.155025	0.155025	7	4x character masks in the composited formula
+images/integral_triple.2.white.png	1	0.155025	0.155025	7	4x character masks in the composited formula
+images/matrix_b.1.transparent.png	1	0.440263	0.440263	7	4x character masks in the composited formula
+images/matrix_b.1.white.png	1	0.440263	0.440263	7	4x character masks in the composited formula
+images/matrix_b.2.transparent.png	1	0.379795	0.379795	10	4x character masks in the composited formula
+images/matrix_b.2.white.png	1	0.379795	0.379795	10	4x character masks in the composited formula
+images/matrix_p.1.transparent.png	1	0.145816	0.145816	3	4x character masks in the composited formula
+images/matrix_p.1.white.png	1	0.145816	0.145816	3	4x character masks in the composited formula
+images/matrix_p.2.transparent.png	1	0.117068	0.117068	4	4x character masks in the composited formula
+images/matrix_p.2.white.png	1	0.117068	0.117068	4	4x character masks in the composited formula
+images/metadata.1.transparent.jpg	1	0.163648	0.163648	10	JPEG encoding of the changed white-background formula
+images/metadata.1.transparent.png	1	0.112402	0.112402	3	4x character masks in the composited formula
+images/metadata.1.white.jpg	1	0.163648	0.163648	10	JPEG encoding of the changed white-background formula
+images/metadata.1.white.png	1	0.064267	0.064267	3	4x character masks in the composited formula
+images/metadata.2.transparent.jpg	1	0.149554	0.149554	19	JPEG encoding of the changed white-background formula
+images/metadata.2.transparent.png	1	0.120996	0.120996	3	4x character masks in the composited formula
+images/metadata.2.white.jpg	1	0.149554	0.149554	19	JPEG encoding of the changed white-background formula
+images/metadata.2.white.png	1	0.065720	0.065720	3	4x character masks in the composited formula
+images/middle.1.transparent.png	1	0.152841	0.152841	4	4x character masks in the composited formula
+images/middle.1.white.png	1	0.152841	0.152841	4	4x character masks in the composited formula
+images/middle.2.transparent.png	1	0.123716	0.123716	3	4x character masks in the composited formula
+images/middle.2.white.png	1	0.123716	0.123716	3	4x character masks in the composited formula
+images/mirrored.1.transparent.png	1	0.437545	0.437545	8	4x character masks in the composited formula
+images/mirrored.1.white.png	1	0.437545	0.437545	8	4x character masks in the composited formula
+images/mirrored.2.transparent.png	1	0.338493	0.338493	6	4x character masks in the composited formula
+images/mirrored.2.white.png	1	0.338493	0.338493	6	4x character masks in the composited formula
+images/missing_glyph_fallbacks.1.transparent.png	1	0.056952	0.056952	4	4x character masks in the composited formula
+images/missing_glyph_fallbacks.1.white.png	1	0.056952	0.056952	4	4x character masks in the composited formula
+images/missing_glyph_fallbacks.2.transparent.png	1	0.044890	0.044890	4	4x character masks in the composited formula
+images/missing_glyph_fallbacks.2.white.png	1	0.044890	0.044890	4	4x character masks in the composited formula
+images/nested_supersub.1.transparent.png	1	0.478829	0.478829	8	4x character masks in the composited formula
+images/nested_supersub.1.white.png	1	0.478829	0.478829	8	4x character masks in the composited formula
+images/nested_supersub.2.transparent.png	1	0.381588	0.381588	8	4x character masks in the composited formula
+images/nested_supersub.2.white.png	1	0.381588	0.381588	8	4x character masks in the composited formula
+images/quadratic.1.transparent.png	1	0.387476	0.387476	9	4x character masks in the composited formula
+images/quadratic.1.white.png	1	0.387476	0.387476	9	4x character masks in the composited formula
+images/quadratic.2.transparent.png	1	0.329280	0.329280	10	4x character masks in the composited formula
+images/quadratic.2.white.png	1	0.329280	0.329280	10	4x character masks in the composited formula
+images/script_designs.1.transparent.png	1	0.392157	0.392157	9	4x character masks in the composited formula
+images/script_designs.1.white.png	1	0.392157	0.392157	9	4x character masks in the composited formula
+images/script_designs.2.transparent.png	1	0.302930	0.302930	8	4x character masks in the composited formula
+images/script_designs.2.white.png	1	0.302930	0.302930	8	4x character masks in the composited formula
+images/sqrt_index.1.transparent.png	1	0.458591	0.458591	8	4x character masks in the composited formula
+images/sqrt_index.1.white.png	1	0.458591	0.458591	8	4x character masks in the composited formula
+images/sqrt_index.2.transparent.png	1	0.343425	0.343425	10	4x character masks in the composited formula
+images/sqrt_index.2.white.png	1	0.343425	0.343425	10	4x character masks in the composited formula
+images/styles.1.transparent.png	1	0.427534	0.427534	8	4x character masks in the composited formula
+images/styles.1.white.png	1	0.427534	0.427534	8	4x character masks in the composited formula
+images/styles.2.transparent.png	1	0.305963	0.305963	9	4x character masks in the composited formula
+images/styles.2.white.png	1	0.305963	0.305963	9	4x character masks in the composited formula
+images/sum_int_display.1.transparent.png	1	0.349819	0.349819	8	4x character masks in the composited formula
+images/sum_int_display.1.white.png	1	0.349819	0.349819	8	4x character masks in the composited formula
+images/sum_int_display.2.transparent.png	1	0.262006	0.262006	9	4x character masks in the composited formula
+images/sum_int_display.2.white.png	1	0.262006	0.262006	9	4x character masks in the composited formula
+images/supersub.1.transparent.png	1	0.580909	0.580909	8	4x character masks in the composited formula
+images/supersub.1.white.png	1	0.580909	0.580909	8	4x character masks in the composited formula
+images/supersub.2.transparent.png	1	0.488728	0.488728	10	4x character masks in the composited formula
+images/supersub.2.white.png	1	0.488728	0.488728	10	4x character masks in the composited formula
+images/tall_frac_paren.1.transparent.png	1	0.134526	0.134526	4	4x character masks in the composited formula
+images/tall_frac_paren.1.white.png	1	0.134526	0.134526	4	4x character masks in the composited formula
+images/tall_frac_paren.2.transparent.png	1	0.086052	0.086052	3	4x character masks in the composited formula
+images/tall_frac_paren.2.white.png	1	0.086052	0.086052	3	4x character masks in the composited formula
