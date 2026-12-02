@@ -20,8 +20,7 @@ const LOSSES: &[(&str, &str)] = &[
     (r"\widehat{AB}", r"\widehat"),
     (r"\overset{⏞}{x}", "accent ⏞"),
     (r"{\displaystyle x}^2", r"\displaystyle"),
-    (r"\left( a\middle| b\right)", r"\middle"),
-    (r"\left\langle x\right|", r"\left"),
+    (r"\left/ x\right|", r"\left"),
     (r"a\\b", r"line break"),
     (r"a⟌b", "large operator"),
     (r"\overbar{x}", r"\overbar"),
@@ -243,9 +242,39 @@ fn edge_losses_are_reported_and_near_misses_are_not() {
     // A row spacing without \jot (cases: \arraystretch 1.2) is a loss.
     let stretched = unicode_math_messages(r"\begin{cases}a&b\\c&d\end{cases}");
     assert!(names(stretched.clone(), "row spacing"), "{stretched:?}");
-    // Fixed brackets around a tall operand are noted: UnicodeMath brackets grow.
-    let fixed = unicode_math_messages(r"(\frac{a}{b})");
-    assert!(names(fixed.clone(), "brackets grow"), "{fixed:?}");
+    // Brackets of fixed size are written so (UTN #28 section 3.1), and a
+    // \middle delimiter as a separator that grows.
+    for (latex, written) in [
+        (r"(\frac{a}{b})", "├0(a/b┤0)"),
+        (r"a(x)b", "a├0(x┤0)b"),
+        (r"\bigl[x\bigr)", "├1[x┤1)"),
+        (r"\Bigg\{", "├4{┤ "),
+        (r"a[b", "a\\[b"),
+        (r"\left[0,1\right)", "├[0,1┤)"),
+        (r"\left.x\right|", "├ x┤|"),
+        (r"\left( a\middle| b\right)", "(a│b)"),
+        (r"\left\langle x\middle\| y\right\rangle", "├⟨x║‖y┤⟩"),
+    ] {
+        let read = from_latex(latex).unwrap();
+        let (unicode, diagnostics) = read.to_unicode_math_with_diagnostics().unwrap();
+        assert_eq!(unicode, written, "{latex}");
+        assert!(diagnostics.is_empty(), "{latex}: {diagnostics:?}");
+        let back = from_unicode_math(&unicode).unwrap();
+        assert_eq!(back.to_unicode_math().unwrap(), unicode, "{latex}");
+        #[cfg(feature = "render")]
+        {
+            let inline = mathema::render::RenderOptions {
+                display_mode: Some(false),
+                ..Default::default()
+            };
+            assert_eq!(
+                back.to_svg_with(&inline).unwrap(),
+                read.to_svg_with(&inline).unwrap(),
+                "{latex}: {}",
+                back.to_latex().unwrap()
+            );
+        }
+    }
     // Plain text with a character outside the face stays as it is.
     let mixed = from_latex(r"\text{𝐀!}").unwrap();
     let (unicode, diagnostics) = mixed.to_unicode_math_with_diagnostics().unwrap();

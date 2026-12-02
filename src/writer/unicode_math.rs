@@ -111,6 +111,8 @@ fn unicode_math_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
             close,
             content,
         } if !is_bracket_pair(arena.str_val(*open), arena.str_val(*close))
+            && !(writes_explicit_side(arena.str_val(*open))
+                && writes_explicit_side(arena.str_val(*close)))
             && !(arena.str_val(*open) == "{"
                 && arena.str_val(*close).is_empty()
                 && cases_array_c(arena, *content).is_some()) =>
@@ -131,7 +133,7 @@ fn unicode_math_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
             "UnicodeMath has no spelling of the operator name {} (\\operatorname); it is read back as letters",
             arena.str_val(*name)
         )),
-        CompactNode::Middle(sid) => Some(format!(
+        CompactNode::Middle(sid) if !writes_middle(arena.str_val(*sid)) => Some(format!(
             "UnicodeMath has no \\middle delimiter that grows; {} was written as a symbol of fixed size",
             arena.str_val(*sid)
         )),
@@ -247,7 +249,11 @@ fn unicode_math_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
             "UnicodeMath writes a color as a name or #RGB value (✎(red&x)); the color {} was dropped",
             arena.str_val(*color)
         )),
-        CompactNode::Scaled { factor, .. } if *factor != Rational::one() => Some(format!(
+        CompactNode::Scaled { factor, content }
+            if *factor != Rational::one()
+                && !matches!(*arena.node(*content), CompactNode::Symbol(_, sid)
+                    if FixedDelimiter::scaled(*factor, arena.str_val(sid)).is_some()) =>
+        Some(format!(
             "UnicodeMath cannot preserve explicit scale factor {factor}; delimiter or content size was written at the standard size"
         )),
         CompactNode::RaiseBox { .. } => {
@@ -265,6 +271,16 @@ fn unicode_math_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
             atom_type: MathAtomType::Inner,
             ..
         } => None,
+        // An opening or closing delimiter is read back as one.
+        CompactNode::MathAtom {
+            atom_type: atom_type @ (MathAtomType::Open | MathAtomType::Close),
+            content,
+        } if fixed_delimiter_c(arena, *content).is_some_and(|delimiter| {
+            delimiter.opens == Some(*atom_type == MathAtomType::Open)
+        }) =>
+        {
+            None
+        },
         CompactNode::MathAtom { .. } => {
             Some("UnicodeMath does not preserve the math atom spacing class".into())
         },
@@ -337,13 +353,9 @@ fn symbol_loss(kind: SymbolKind, text: &str) -> Option<String> {
                 "UnicodeMath reads the math digit {ch} as a number; this symbol is read back with the spacing of one"
             ));
         },
-        // Paired bracket endpoints are handled by the enclosing sequence.
-        '(' | ')' | '[' | ']' | '{' | '}' => {
-            return Some(
-                "UnicodeMath reads this symbol as text and loses its math atom spacing class"
-                    .into(),
-            );
-        },
+        // A bracket is written as a literal (`\(`) or one of a pair of
+        // fixed size (`├0(`).
+        '(' | ')' | '[' | ']' | '{' | '}' => delimiter_kind(ch),
         _ => crate::unicode::symbols::glyph_class(ch).unwrap_or(SymbolKind::Ordinary),
     };
     // An ordinary symbol or fence the reader gives another of these kinds
@@ -442,13 +454,6 @@ impl UnicodeMathWriter {
             return Err(error);
         }
         let mut diagnostics = visitor.diagnostics;
-        if visitor.fixed_brackets {
-            diagnostics.push(Diagnostic {
-                kind: DiagnosticKind::Info,
-                message: "UnicodeMath brackets grow to fit what they enclose (UTN #28 section 3.1); a pair of brackets of fixed size is read back as a \\left…\\right pair, with its spacing".into(),
-                span: None,
-            });
-        }
         // A size of the whole equation (MathML `mathsize` on `<math>`, OMML
         // `w:sz` on its only run) is lost too.
         let base_size = expr
@@ -505,38 +510,16 @@ impl UnicodeMathWriter {
 struct UnicodeMathLossVisitor {
     diagnostics: Vec<Diagnostic>,
     error: Option<crate::Error>,
-    /// Whether a pair of brackets that do not grow was written: UnicodeMath
-    /// brackets do.
-    fixed_brackets: bool,
     /// Whether a size switch (`\\large`) was dropped.
     size_switches: bool,
 }
 
 impl UnicodeMathLossVisitor {
     fn visit_sequence(&mut self, arena: &AstArena, ids: &[NodeId]) {
-        let mut opens: SmallVec<[(&str, NodeId); 4]> = SmallVec::new();
         for &id in ids {
             if self.error.is_some() {
                 return;
             }
-            match *arena.node(id) {
-                CompactNode::Symbol(SymbolKind::Open, sid)
-                    if matches!(arena.str_val(sid), "(" | "[" | "{") =>
-                {
-                    opens.push((arena.str_val(sid), id));
-                },
-                CompactNode::Symbol(SymbolKind::Close, sid)
-                    if opens
-                        .last()
-                        .is_some_and(|&(open, _)| is_bracket_pair(open, arena.str_val(sid))) =>
-                {
-                    opens.pop();
-                    self.fixed_brackets = true;
-                },
-                _ => self.visit_node(arena, id),
-            }
-        }
-        for (_, id) in opens {
             self.visit_node(arena, id);
         }
     }
@@ -845,10 +828,175 @@ fn cell_style_lost(arena: &AstArena, cells: crate::ast::compact::NodeSpan) -> bo
 /// section 3.2): `\/`, `\_`, `\#`, ….
 fn is_literal_symbol(text: &str) -> bool {
     let mut chars = text.chars();
-    chars
-        .next()
-        .is_some_and(crate::reader::unicode_math::is_literal_operator)
-        && chars.next().is_none()
+    chars.next().is_some_and(|c| {
+        crate::reader::unicode_math::is_literal_operator(c)
+            || crate::reader::unicode_math::is_literal_delimiter(c)
+    }) && chars.next().is_none()
+}
+
+/// The one character of `text`.
+fn single_char(text: &str) -> Option<char> {
+    let mut chars = text.chars();
+    let c = chars.next()?;
+    chars.next().is_none().then_some(c)
+}
+
+/// The size digit of a TeX delimiter size (UTN #28 section 3.1: `├1(` is
+/// `\big(`).
+fn size_digit(factor: Rational) -> Option<char> {
+    (1..=4).find_map(|size| {
+        (crate::reader::unicode_math::delimiter_factor(size) == Some(factor))
+            .then(|| char::from(b'0' + size))
+    })
+}
+
+/// A delimiter of fixed size, which UTN #28 section 3.1 writes after `├` or
+/// `┤` with a size digit (`├0(`, `┤1]`). Gives its glyph, its digit, and
+/// whether it opens (`None` for a bar, which neither opens nor closes).
+#[derive(Clone, Copy)]
+struct FixedDelimiter<'a> {
+    glyph: &'a str,
+    digit: char,
+    opens: Option<bool>,
+}
+
+impl<'a> FixedDelimiter<'a> {
+    fn bracket(glyph: &'a str) -> Option<Self> {
+        let c = single_char(glyph)?;
+        crate::reader::unicode_math::is_literal_delimiter(c).then(|| Self {
+            glyph,
+            digit: '0',
+            opens: Some(delimiter_kind(c) == SymbolKind::Open),
+        })
+    }
+
+    fn scaled(factor: Rational, glyph: &'a str) -> Option<Self> {
+        let digit = size_digit(factor)?;
+        let c = single_char(glyph)?;
+        if !crate::reader::unicode_math::is_explicit_delimiter(c) {
+            return None;
+        }
+        let opens = match delimiter_kind(c) {
+            SymbolKind::Open => Some(true),
+            SymbolKind::Close => Some(false),
+            _ => None,
+        };
+        Some(Self {
+            glyph,
+            digit,
+            opens,
+        })
+    }
+
+    fn atom(self, atom_type: MathAtomType) -> Option<Self> {
+        let opens = match atom_type {
+            MathAtomType::Open => true,
+            MathAtomType::Close => false,
+            _ => return None,
+        };
+        Some(Self {
+            opens: Some(opens),
+            ..self
+        })
+    }
+
+    /// Write one of a pair (`├1(`) or, with `alone`, one with no other side
+    /// (`├1(┤ `, `├ ┤1)`).
+    fn write(self, out: &mut dyn UnicodeSink, alone: bool) {
+        let closes = self.opens == Some(false);
+        if alone && closes {
+            out.push_str("├ ");
+        }
+        out.push(if closes { '┤' } else { '├' });
+        out.push(self.digit);
+        out.push_str(self.glyph);
+        if alone && !closes {
+            out.push_str("┤ ");
+        }
+    }
+}
+
+fn fixed_delimiter_c(arena: &AstArena, id: NodeId) -> Option<FixedDelimiter<'_>> {
+    match *arena.node(id) {
+        CompactNode::Symbol(_, sid) => FixedDelimiter::bracket(arena.str_val(sid)),
+        CompactNode::Scaled { factor, content } => match *arena.node(content) {
+            CompactNode::Symbol(_, sid) => FixedDelimiter::scaled(factor, arena.str_val(sid)),
+            _ => None,
+        },
+        CompactNode::MathAtom { atom_type, content } => {
+            fixed_delimiter_c(arena, content)?.atom(atom_type)
+        },
+        _ => None,
+    }
+}
+
+fn fixed_delimiter(node: &MathNode) -> Option<FixedDelimiter<'_>> {
+    match node {
+        MathNode::Symbol(_, glyph) => FixedDelimiter::bracket(glyph),
+        MathNode::Scaled { factor, content } => match &**content {
+            MathNode::Symbol(_, glyph) => FixedDelimiter::scaled(*factor, glyph),
+            _ => None,
+        },
+        MathNode::MathAtom { atom_type, content } => fixed_delimiter(content)?.atom(*atom_type),
+        _ => None,
+    }
+}
+
+/// The positions of the delimiters of fixed size in `nodes` that pair
+/// (`(` … `)`, `\bigl[` … `\bigr)`), in order. They are written `├0(` …
+/// `┤0)`: plain brackets would be read back as a pair that grows.
+fn fixed_pairs<T>(nodes: &[T], opens_at: impl Fn(&T) -> Option<bool>) -> SmallVec<[usize; 8]> {
+    let mut opens: SmallVec<[usize; 4]> = SmallVec::new();
+    let mut paired = SmallVec::new();
+    for (index, node) in nodes.iter().enumerate() {
+        match opens_at(node) {
+            Some(true) => opens.push(index),
+            Some(false) => {
+                if let Some(open) = opens.pop() {
+                    paired.push(open);
+                    paired.push(index);
+                }
+            },
+            _ => {},
+        }
+    }
+    paired.sort_unstable();
+    paired
+}
+
+/// How UTN #28 section 3.1 writes a `\middle` delimiter: `│` for a bar,
+/// otherwise `║` before it.
+fn write_middle(out: &mut dyn UnicodeSink, delim: &str) {
+    match single_char(delim) {
+        Some('|') => out.push('│'),
+        Some(c) if !c.is_whitespace() => {
+            out.push('║');
+            out.push(c);
+        },
+        _ => {},
+    }
+}
+
+fn writes_middle(delim: &str) -> bool {
+    single_char(delim).is_some_and(|c| !c.is_whitespace())
+}
+
+/// Whether a side of a fence can follow `├` or `┤`: nothing, or a delimiter.
+fn writes_explicit_side(side: &str) -> bool {
+    side.is_empty()
+        || single_char(side).is_some_and(crate::reader::unicode_math::is_explicit_delimiter)
+}
+
+/// Write a side of a fence: plainly for a bracket pair (`(`), otherwise
+/// after `├` or `┤` (`├[`, `┤ ` for none).
+fn write_fence_side(out: &mut dyn UnicodeSink, mark: Option<char>, side: &str) {
+    if let Some(mark) = mark {
+        out.push(mark);
+        if side.is_empty() {
+            out.push(' ');
+        }
+    }
+    out.push_str(side);
 }
 
 fn write_literal(out: &mut dyn UnicodeSink, text: &str) {
@@ -1244,7 +1392,8 @@ fn write_node(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
                 write_heap_table(out, array, 'Ⓒ');
                 return;
             }
-            out.push_str(open);
+            let explicit = !is_bracket_pair(open, close);
+            write_fence_side(out, explicit.then_some('├'), open);
             let start = out.len();
             let mut segment: SmallVec<[&MathNode; 8]> = SmallVec::new();
             for item in content {
@@ -1255,7 +1404,7 @@ fn write_node(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
                     FencedItem::Middle(delim) => {
                         write_nodes_tracking(out, &segment, style, None);
                         segment.clear();
-                        out.push_str(delim);
+                        write_middle(out, delim);
                     },
                 }
             }
@@ -1265,7 +1414,7 @@ fn write_node(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
             {
                 separate_bar_content(out, start);
             }
-            out.push_str(close);
+            write_fence_side(out, explicit.then_some('┤'), close);
         },
 
         MathNode::Subscript { base, sub } => {
@@ -1564,6 +1713,9 @@ fn write_node(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
             out.push(')');
         },
 
+        MathNode::Scaled { .. } if let Some(delimiter) = fixed_delimiter(node) => {
+            delimiter.write(out, true);
+        },
         MathNode::Scaled { content, .. } | MathNode::RaiseBox { content, .. } => {
             write_node(out, content, style);
         },
@@ -2273,9 +2425,10 @@ fn write_script_base(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyl
 }
 
 use crate::reader::unicode_math::{
-    breaks_naryand, breaks_operand_at, is_alphanumeric, is_nary_char, is_prime as is_prime_char,
-    is_run_char, opening_fence, pair_bars_at, pairs_bars, phantom_sign, reads_as_naryand,
-    reads_as_script_run, starts_signed_script_operand, symbol_takes_prime, takes_box_operand,
+    breaks_naryand, breaks_operand_at, delimiter_kind, is_alphanumeric, is_nary_char,
+    is_prime as is_prime_char, is_run_char, opening_fence, pair_bars_at, pairs_bars, phantom_sign,
+    reads_as_naryand, reads_as_script_run, starts_signed_script_operand, symbol_takes_prime,
+    takes_box_operand,
 };
 
 /// A symbol node that starts with a prime, which the reader never gives
@@ -3211,6 +3364,8 @@ fn select_mathchoice(node: &MathNode, style: MathStyle) -> &MathNode {
             MathNode::Color { color, content } if !is_unicode_math_color(color) => {
                 node = content;
             },
+            // A delimiter of a TeX size is written `├1(┤ `.
+            MathNode::Scaled { .. } if fixed_delimiter(node).is_some() => return node,
             MathNode::Scaled { content, .. }
             | MathNode::RaiseBox { content, .. }
             | MathNode::Reflect { content, .. } => node = content,
@@ -3240,6 +3395,7 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
     // Start of the letters of the identifiers written last.
     let mut word = None;
     let mut struck = false;
+    let paired = fixed_pairs(nodes, |node| fixed_delimiter(node.borrow())?.opens);
     for (index, node) in nodes.iter().enumerate() {
         let node = node.borrow();
         if let MathNode::StyleSwitch(value) = node {
@@ -3288,6 +3444,11 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
         // Within a list a word is broken once what follows it is written.
         if identifier {
             write_word(out, selected);
+        } else if !paired.is_empty()
+            && paired.binary_search(&index).is_ok()
+            && let Some(delimiter) = fixed_delimiter(node)
+        {
+            delimiter.write(out, false);
         } else if grouped {
             write_nary(out, node, current_style, true);
         } else {
@@ -4357,7 +4518,9 @@ fn write_node_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
                 write_compact_table(out, arena, array, 'Ⓒ');
                 return;
             }
-            out.push_str(arena.str_val(open));
+            let (open, close) = (arena.str_val(open), arena.str_val(close));
+            let explicit = !is_bracket_pair(open, close);
+            write_fence_side(out, explicit.then_some('├'), open);
             let start = out.len();
             // A `\middle` delimiter starts a new segment, with the fence's
             // style.
@@ -4373,7 +4536,7 @@ fn write_node_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
                 };
                 write_nodes_c_tracking(out, arena, nodes, style, None);
                 if let Some(CompactNode::Middle(sid)) = middle.map(|id| *arena.node(id)) {
-                    out.push_str(arena.str_val(sid));
+                    write_middle(out, arena.str_val(sid));
                 }
             }
             if let Some(&first) = children.first()
@@ -4381,7 +4544,7 @@ fn write_node_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
             {
                 separate_bar_content(out, start);
             }
-            out.push_str(arena.str_val(close));
+            write_fence_side(out, explicit.then_some('┤'), close);
         },
 
         CompactNode::Subscript { base, sub } => {
@@ -4676,6 +4839,9 @@ fn write_node_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
             out.push(')');
         },
 
+        CompactNode::Scaled { .. } if let Some(delimiter) = fixed_delimiter_c(arena, id) => {
+            delimiter.write(out, true);
+        },
         CompactNode::Scaled { content, .. } => {
             write_node_c(out, arena, content, style);
         },
@@ -4726,8 +4892,8 @@ fn write_node_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
         },
         CompactNode::Reflect { content, .. } => write_node_c(out, arena, content, style),
 
-        CompactNode::Middle(_)
-        | CompactNode::ColAlign(_)
+        CompactNode::Middle(sid) => write_middle(out, arena.str_val(sid)),
+        CompactNode::ColAlign(_)
         | CompactNode::Rule { .. }
         | CompactNode::StyleSwitch(_)
         | CompactNode::SizeScale(_)
@@ -5498,6 +5664,8 @@ fn select_operand_c(arena: &AstArena, id: NodeId, style: MathStyle) -> NodeId {
             {
                 content
             },
+            // A delimiter of a TeX size is written `├1(┤ `.
+            CompactNode::Scaled { .. } if fixed_delimiter_c(arena, id).is_some() => return id,
             CompactNode::Scaled { content, .. }
             | CompactNode::RaiseBox { content, .. }
             | CompactNode::Reflect { content, .. } => content,
@@ -5546,6 +5714,7 @@ fn write_nodes_c_tracking(
     // Start of the letters of the identifiers written last.
     let mut word = None;
     let mut struck = false;
+    let paired = fixed_pairs(children, |&id| fixed_delimiter_c(arena, id)?.opens);
     for (index, &id) in children.iter().enumerate() {
         if let CompactNode::StyleSwitch(value) = *arena.node(id) {
             current_style = MathStyle::branch_from_switch(value);
@@ -5627,6 +5796,11 @@ fn write_nodes_c_tracking(
         // Within a list a word is broken once what follows it is written.
         if let CompactNode::Identifier(sid) | CompactNode::Number(sid) = node {
             out.push_str(arena.str_val(sid));
+        } else if !paired.is_empty()
+            && paired.binary_search(&index).is_ok()
+            && let Some(delimiter) = fixed_delimiter_c(arena, id)
+        {
+            delimiter.write(out, false);
         } else if let CompactNode::Symbol(_, sid) = node
             && !is_literal_symbol(arena.str_val(sid))
         {
@@ -6234,7 +6408,7 @@ mod tests {
 
         let source = r"\left(\scriptstyle\mathchoice{271}{272}{273}{274}\middle|\mathchoice{275}{276}{277}{278}\right)";
         let (compact, heap) = choice_latex(source, DisplayStyle::Block);
-        assert_eq!(compact, "(273|275)");
+        assert_eq!(compact, "(273│275)");
         assert_eq!(heap, compact);
     }
 

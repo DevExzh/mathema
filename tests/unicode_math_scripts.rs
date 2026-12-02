@@ -120,11 +120,7 @@ const READS: &[(&str, &str, &str)] = &[
     ("_1 〖a/b〗", "(_1)〖a/b〗", r"{{}_{1}\frac{a}{b}}"),
     ("(_1)〖a/b〗", "(_1)〖a/b〗", r"{{}_{1}\frac{a}{b}}"),
     // A grouped denominator keeps its accent.
-    (
-        "x/〖ab〗̅",
-        "x/〖ab〗̅",
-        r"\frac{x}{\overline{ab}}",
-    ),
+    ("x/〖ab〗̅", "x/〖ab〗̅", r"\frac{x}{\overline{ab}}"),
     // Empty operands are empty groups.
     ("\u{200B}/y", "〖〗/y", r"\frac{\mathinner{}}{y}"),
     ("√\u{200B}", "√〖〗", r"\sqrt{\mathinner{}}"),
@@ -309,7 +305,8 @@ fn latex_naryand_parentheses_stay_single() {
     for (input, written) in [
         ("\\prod_k \\left(1+x_k\\right)", "∏_k (1+x_k)"),
         ("\\sum_k \\binom{n}{k}", "∑_k (n¦k)"),
-        ("\\sum_i (a_i+b_i)", "∑_i (a_i+b_i)"),
+        // The n-aryand is the opening parenthesis alone.
+        ("\\sum_i (a_i+b_i)", "∑_i \\(a_i+b_i\\)"),
     ] {
         assert_eq!(
             convert(input, Format::LaTeX, Format::UnicodeMath).unwrap(),

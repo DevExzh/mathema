@@ -352,10 +352,11 @@ pub(super) fn pair_bars(source: &str) -> Pairs {
                 Previous::Operand
             },
             // The character after these is an operand (`\/`, `x^*`).
-            '\\' | '_' | '^' | '┬' | '┴' => {
+            '\\' | '_' | '^' | '┬' | '┴' | '║' => {
                 if let Some(next) = rest.chars().next()
-                    && breaks_operand_at(next)
-                    && BRACKETS.iter().all(|pair| pair.0 != next)
+                    && ((c == '\\' && super::is_literal_delimiter(next))
+                        || c == '║'
+                        || (breaks_operand_at(next) && BRACKETS.iter().all(|pair| pair.0 != next)))
                 {
                     rest = &rest[next.len_utf8()..];
                     Previous::Operand
@@ -367,7 +368,17 @@ pub(super) fn pair_bars(source: &str) -> Pairs {
                 scan.end_cell();
                 Previous::Operator
             },
-            '/' | '\u{A6}' | '\u{2592}' | '√' | '∛' | '∜' | '├' => Previous::Operator,
+            // An explicit delimiter (UTN #28 section 3.1: `├[`, `┤0)`) is
+            // no bar and no bracket of a pair.
+            '├' | '┤' => {
+                rest = super::skip_explicit_delimiter(rest);
+                if c == '├' {
+                    Previous::Operator
+                } else {
+                    Previous::Operand
+                }
+            },
+            '/' | '\u{A6}' | '\u{2592}' | '√' | '∛' | '∜' => Previous::Operator,
             // A postfix operator (`|A^†|`, `|A†|`).
             '\u{2020}' | '\u{2021}' => Previous::Operand,
             _ => {

@@ -58,6 +58,9 @@ const EXAMPLES: &[(&str, &str)] = &[
     ("▭(E = mc^2)", r"\boxed{E= m{c}^{2}}"),
     // Section 3.8: the arrow stretches over a+b; the parentheses group it.
     ("(a+b)┴→", r"\overrightarrow{a+ b}"),
+    // Section 3.1: explicit delimiters and a separator that grows.
+    ("├]a+b┤[", r"\left] a+b \right["),
+    ("(a│b)", r"\left( a \middle| b \right)"),
     ("→┴a + b", r"\overset{a}{\rightarrow}+ b"),
     ("→┴(a+b)", r"\overset{a+ b}{\rightarrow}"),
     ("■(a&b@c&d)", r"\begin{matrix} a & b \\ c & d \end{matrix}"),
@@ -99,9 +102,7 @@ const GAPS: &[(&str, &str)] = &[
     ("(a/(b+c))∕(d/e + f)", r"\frac{\frac{a}{b+ c}}{\frac{d}{e}+ f}"),
     ("n⒞k", r"\binom{n}{k}"),
     ("|x| = Ⓒ(&x\" if \"x ≥ 0@−&x\" if \"x < 0)", r"|x|= \begin{cases} x\text{ if }x\geq 0 \\ -x\text{ if }x< 0 \end{cases}"),
-    ("├]a+b┤[", r"\left] a+b \right["),
     ("⒜(x+y)", "|x+ y|"),
-    ("(a│b)", r"\left( a\middle|b \right)"),
     ("▁x", r"\underline{x}"),
     ("⏟(x+y+z)_(>0)", r"\underbrace{x+ y+ z}_{> 0}"),
     ("⒨(a&b@c&d)", r"\begin{pmatrix} a & b \\ c & d \end{pmatrix}"),

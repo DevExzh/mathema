@@ -286,11 +286,6 @@ fn unicode_math_reports_symbols_that_split_or_become_text() {
             "?",
             "spacing class",
         ),
-        (
-            r#"<mo data-mjx-texclass="OPEN">(</mo>"#,
-            "(",
-            "spacing class",
-        ),
         ("<mo>≨≨</mo>", "≨≨", "as one operator token"),
         ("<mo>()</mo>", "()", "as one operator token"),
         ("<mo>..</mo>", "..", "as one operator token"),
@@ -310,15 +305,9 @@ fn unicode_math_reports_symbols_that_split_or_become_text() {
 fn unicode_math_keeps_paired_delimiter_tokens_representable() {
     let read = mathema::from_mathml("<math><mo>(</mo><mi>x</mi><mo>)</mo></math>").unwrap();
     let (written, diagnostics) = read.to_unicode_math_with_diagnostics().unwrap();
-    // Only that UnicodeMath brackets grow (UTN #28 section 3.1).
-    assert!(
-        diagnostics.iter().all(
-            |diagnostic| diagnostic.kind == mathema::DiagnosticKind::Info
-                && diagnostic.message.contains("brackets grow")
-        ),
-        "{diagnostics:?}"
-    );
-    assert_eq!(written, "(x)");
+    // Brackets of fixed size (UTN #28 section 3.1).
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert_eq!(written, "├0(x┤0)");
 
     let nested = mathema::from_latex(r"\left[(x)\right]").unwrap();
     let (written, diagnostics) = nested.to_unicode_math_with_diagnostics().unwrap();
@@ -465,16 +454,12 @@ fn unicode_math_reports_dropped_upright_style() {
 }
 
 #[test]
-fn unicode_math_reports_explicit_delimiter_size_loss() {
+fn unicode_math_writes_delimiter_sizes() {
+    // UTN #28 section 3.1 gives TeX's four sizes.
     let parsed = mathema::from_latex(r"\bigl(x\bigr)").unwrap();
     let (written, diagnostics) = parsed.to_unicode_math_with_diagnostics().unwrap();
-    assert_eq!(written, "(x)");
-    assert!(
-        diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.message.contains("explicit scale factor")),
-        "{diagnostics:?}"
-    );
+    assert_eq!(written, "├1(x┤1)");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
 }
 
 #[test]
@@ -549,7 +534,7 @@ fn unicode_math_groups_compound_mathop_bases_before_scripts() {
 #[test]
 fn a_sign_script_is_set_apart_from_an_operand() {
     check(
-        &[("x^-(y)", "x^− (y)"), ("x^- 1", "x^− 1")],
+        &[("x^-(y)", "x^−├0(y┤0)"), ("x^- 1", "x^− 1")],
         |&(input, written)| {
             let unicode = convert(input, Format::LaTeX, Format::UnicodeMath).unwrap();
             expect(&unicode, written)?;
@@ -674,7 +659,11 @@ const OPERANDS: &[(&str, &str, &str)] = &[
         "(a b/c)",
         r"\left( a\frac{b}{c} \right)",
     ),
-    (r"\left|\frac{a}{b}\right|", "|a/b|", r"|\frac{a}{b}|"),
+    (
+        r"\left|\frac{a}{b}\right|",
+        "├| a/b┤|",
+        r"\left| \frac{a}{b} \right|",
+    ),
     // A wide combining accent follows its base like any other.
     (r"\widehat{x}", "x̂", r"\hat{x}"),
     (
@@ -685,16 +674,24 @@ const OPERANDS: &[(&str, &str, &str)] = &[
     // Bars that may not pair as written are set apart from a fraction.
     (
         r"\left|a\left|\frac{b}{c}\right|\right|",
-        "|a| b/c||",
-        r"|a|\frac{b}{c}||",
+        "├|a├| b/c┤|┤|",
+        r"\left| a\left| \frac{b}{c} \right| \right|",
     ),
-    (r"\left|\frac{a}{b}+\right|", "| a/b+|", r"|\frac{a}{b}+ |"),
-    (r"x_{\left|a\right|}", "x_(|a|)", r"x_{|a|}"),
-    (r"{\left|a\right|}_1", "〖|a|〗_1", r"{|a|}_{1}"),
+    (
+        r"\left|\frac{a}{b}+\right|",
+        "├| a/b+┤|",
+        r"\left| \frac{a}{b}+ \right|",
+    ),
+    (r"x_{\left|a\right|}", "x_(├|a┤|)", r"x_{\left| a \right|}"),
+    (
+        r"{\left|a\right|}_1",
+        "〖├|a┤|〗_1",
+        r"{\mathinner{\left| a \right|}}_{1}",
+    ),
     (
         r"\frac{\left|a\right|}{\left|b\right|}",
-        "(|a|)/(|b|)",
-        r"\frac{|a|}{|b|}",
+        "(├|a┤|)/(├|b┤|)",
+        r"\frac{\left| a \right|}{\left| b \right|}",
     ),
     (r"\hat{\sqrt{x}}", "〖√x〗̂", r"\hat{\sqrt{x}}"),
     (
@@ -842,13 +839,13 @@ const OPERANDS: &[(&str, &str, &str)] = &[
     (r"\left(max\right)", r"(m ax)", r"\left( max \right)"),
     (
         r"\left(x_1\middle|y\right)",
-        r"(x_1|y)",
-        r"\left( x_{1}|y \right)",
+        r"(x_1│y)",
+        r"\left( x_{1} \middle| y \right)",
     ),
     (
         r"\left(max\middle|log x\right)",
-        r"(m ax|logx)",
-        r"\left( max|logx \right)",
+        r"(m ax│logx)",
+        r"\left( max \middle| logx \right)",
     ),
     (
         r"\begin{matrix}max&sin\end{matrix}",

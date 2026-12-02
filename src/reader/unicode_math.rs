@@ -58,6 +58,12 @@ pub(crate) fn is_literal_operator(c: char) -> bool {
     )
 }
 
+/// A bracket a backslash makes a literal symbol (UTN #28 section 3.2: `\[`),
+/// which pairs with nothing.
+pub(crate) fn is_literal_delimiter(c: char) -> bool {
+    matches!(c, '(' | ')' | '[' | ']' | '{' | '}')
+}
+
 /// Characters outside quoted text, with byte offsets in the original input.
 fn unquoted_chars(source: &str) -> impl Iterator<Item = (usize, char)> + '_ {
     let mut rest = source;
@@ -74,7 +80,10 @@ fn unquoted_chars(source: &str) -> impl Iterator<Item = (usize, char)> + '_ {
             }
             // A literal operator is no delimiter and starts no text.
             if ch == '\\'
-                && let Some(next) = rest.chars().next().filter(|&c| is_literal_operator(c))
+                && let Some(next) = rest
+                    .chars()
+                    .next()
+                    .filter(|&c| is_literal_operator(c) || is_literal_delimiter(c))
             {
                 rest = &rest[next.len_utf8()..];
                 return Some((index, ch));
@@ -155,7 +164,23 @@ fn delimiter_ends(source: &str) -> DelimiterEnds {
     }
     let mut open_parens = Vec::new();
     let mut open_braces = Vec::new();
+    // The end of an explicit delimiter (`├(`, `┤0)`), which pairs nothing.
+    let mut explicit_end = 0;
     for (offset, ch) in unquoted_chars(source) {
+        if offset < explicit_end {
+            continue;
+        }
+        if matches!(ch, '├' | '┤') {
+            let after = offset + ch.len_utf8();
+            explicit_end = source.len() - skip_explicit_delimiter(&source[after..]).len();
+            continue;
+        }
+        // A separator `║(` pairs nothing either.
+        if ch == '║' {
+            let after = offset + ch.len_utf8();
+            explicit_end = after + source[after..].chars().next().map_or(0, char::len_utf8);
+            continue;
+        }
         let (pairs, stack) = match ch {
             '(' | ')' => (&mut ends.parens, &mut open_parens),
             '{' | '}' => (&mut ends.braces, &mut open_braces),
@@ -171,6 +196,66 @@ fn delimiter_ends(source: &str) -> DelimiterEnds {
     ends.parens.retain(|&(_, end)| end != 0);
     ends.braces.retain(|&(_, end)| end != 0);
     ends
+}
+
+/// The delimiters `├` and `┤` take (UTN #28 section 3.1): brackets, bars and
+/// floors and ceilings.
+pub(crate) fn is_explicit_delimiter(c: char) -> bool {
+    matches!(
+        c,
+        '(' | ')' | '[' | ']' | '{' | '}' | '|' | '\u{2016}' | '⟨' | '⟩' | '⌈' | '⌉' | '⌊' | '⌋'
+    )
+}
+
+/// `input` after the size digit and the delimiter that follow `├` or `┤`
+/// (`├0(`, `┤]`), or a blank that stands for no delimiter (`├ `).
+pub(crate) fn skip_explicit_delimiter(input: &str) -> &str {
+    explicit_side(input).0
+}
+
+/// What follows `├` or `┤`: the rest, the size digit and the delimiter.
+fn explicit_side(input: &str) -> (&str, Option<u8>, Option<char>) {
+    let (rest, size) = match input.as_bytes().first() {
+        Some(&digit @ b'0'..=b'4') => (&input[1..], Some(digit - b'0')),
+        _ => (input, None),
+    };
+    match rest.chars().next() {
+        Some(' ') => (&rest[1..], size, None),
+        Some(c) if is_explicit_delimiter(c) => (&rest[c.len_utf8()..], size, Some(c)),
+        _ => (rest, size, None),
+    }
+}
+
+/// The class of a delimiter glyph: opening, closing or a bar.
+pub(crate) fn delimiter_kind(glyph: char) -> SymbolKind {
+    match glyph {
+        '(' | '[' | '{' | '⟨' | '⌈' | '⌊' => SymbolKind::Open,
+        ')' | ']' | '}' | '⟩' | '⌉' | '⌋' => SymbolKind::Close,
+        _ => SymbolKind::Fence,
+    }
+}
+
+/// The scale of a TeX delimiter size (`\big` is 1); 0 keeps the size.
+pub(crate) fn delimiter_factor(size: u8) -> Option<Rational> {
+    match size {
+        1 => Some(Rational::new(6, 5)),
+        2 => Some(Rational::new(9, 5)),
+        3 => Some(Rational::new(12, 5)),
+        4 => Some(Rational::new(3, 1)),
+        _ => None,
+    }
+}
+
+/// A separator (UTN #28 section 3.1): `│` is a bar that grows, and `║`
+/// makes the character after it one (`║/`). Returns the rest and the
+/// separator.
+fn separator(input: &str) -> Option<(&str, char)> {
+    if let Some(rest) = input.strip_prefix('│') {
+        return Some((rest, '|'));
+    }
+    let rest = input.strip_prefix('║')?;
+    let c = rest.chars().next().filter(|c| !c.is_whitespace())?;
+    Some((&rest[c.len_utf8()..], c))
 }
 
 /// Find the top-level `&` in the body of an nth-root argument. UnicodeMath
@@ -375,6 +460,9 @@ struct CompactParser {
     /// (`_1 F`): set by the element loops at the start of a list and after
     /// white space, and taken by `parse_element`.
     baseless_ok: bool,
+    /// The rows of delimiters of fixed size and what they enclose, which
+    /// are operands of the list they are in.
+    fixed_fences: Vec<NodeId>,
     /// Byte offset of the latest strict parse attempt that failed.
     last_failure_offset: Option<usize>,
     /// Units of work done, for tests of the parser's complexity.
@@ -437,6 +525,7 @@ impl CompactParser {
             literal_fallback: None,
             pending_cells: 0,
             baseless_ok: false,
+            fixed_fences: Vec::new(),
             last_failure_offset: None,
             #[cfg(test)]
             steps: 0,
@@ -998,6 +1087,20 @@ impl CompactParser {
             run.start = ids.len();
         }
         let id = self.ungroup_after_leading_script(ids, id);
+        // Delimiters of fixed size are symbols among the operands
+        // (`a├0(x┤0)b`), not a group.
+        if let Some(&last) = self.fixed_fences.last()
+            && last == id
+            && let CompactNode::Row(span) = *self.arena.node(id)
+        {
+            self.fixed_fences.pop();
+            let children: SmallVec<[NodeId; 8]> = SmallVec::from_slice(self.arena.children(span));
+            let (&last, before) = children.split_last().unwrap_or((&id, &[]));
+            ids.extend_from_slice(before);
+            ids.push(last);
+            run.start = ids.len();
+            return Ok(rest);
+        }
         ids.push(id);
         let fraction = rest.starts_with(['/', '\u{A6}', '\u{2044}']);
         // A dagger right before a fraction bar is the adjoint's (`a†/b`), as
@@ -1844,16 +1947,42 @@ impl CompactParser {
         open: char,
         close: char,
     ) -> IResult<&'a str, SmallVec<[NodeId; 8]>> {
+        self.parse_delimited_as(input, open, close, false)
+    }
+
+    /// [`parse_delimited`](Self::parse_delimited); with `middles`, a
+    /// separator (`│`, `║c`) is a `Middle` of the fence being read.
+    fn parse_delimited_as<'a>(
+        &mut self,
+        input: &'a str,
+        open: char,
+        close: char,
+        middles: bool,
+    ) -> IResult<&'a str, SmallVec<[NodeId; 8]>> {
         let Some(content) = input.strip_prefix(open) else {
             return Err(parse_error(input, nom::error::ErrorKind::Char));
         };
-        self.memo_failure(input, |this, _| this.parse_until_close(content, close))
+        self.memo_failure(input, |this, _| {
+            this.parse_until_close_as(content, close, middles)
+        })
     }
 
     fn parse_until_close<'a>(
         &mut self,
         content: &'a str,
         close: char,
+    ) -> IResult<&'a str, SmallVec<[NodeId; 8]>> {
+        self.parse_until_close_as(content, close, false)
+    }
+
+    /// The elements up to `close`. A separator (UTN #28 section 3.1: `│`, or
+    /// `║` before a character) is a `Middle` with `middles`, and otherwise
+    /// the symbol (so whether this succeeds does not depend on `middles`).
+    fn parse_until_close_as<'a>(
+        &mut self,
+        content: &'a str,
+        close: char,
+        middles: bool,
     ) -> IResult<&'a str, SmallVec<[NodeId; 8]>> {
         let mut remaining = content;
         let mut children: SmallVec<[NodeId; 8]> = SmallVec::new();
@@ -1880,6 +2009,18 @@ impl CompactParser {
             }
             if remaining.starts_with(close) {
                 break;
+            }
+            if let Some((rest, separator)) = separator(remaining) {
+                let sid = self.arena.push_str(separator.encode_utf8(&mut [0; 4]));
+                children.push(self.push_node(if middles {
+                    CompactNode::Middle(sid)
+                } else {
+                    CompactNode::Symbol(SymbolKind::Ordinary, sid)
+                }));
+                run = OperandRun::default();
+                remaining = rest;
+                spaced = true;
+                continue;
             }
             // The typographic spaces emitted by the writer (thin/en/em) are
             // meaningful content inside an invisible group. Their UTF-8
@@ -1947,6 +2088,7 @@ impl CompactParser {
             parse_legacy_cases,
             parse_text_quoted,
             parse_nary_op,
+            parse_explicit_fence,
             parse_group,
             parse_number,
             parse_math_digits,
@@ -2058,12 +2200,21 @@ impl CompactParser {
     fn parse_literal_operator<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
         let literal = input
             .strip_prefix('\\')
-            .and_then(|rest| rest.chars().next().filter(|&c| is_literal_operator(c)))
+            .and_then(|rest| {
+                rest.chars()
+                    .next()
+                    .filter(|&c| is_literal_operator(c) || is_literal_delimiter(c))
+            })
             .ok_or_else(|| parse_error(input, nom::error::ErrorKind::Tag))?;
         let sid = self.arena.push_str(literal.encode_utf8(&mut [0; 4]));
+        let kind = if is_literal_delimiter(literal) {
+            delimiter_kind(literal)
+        } else {
+            SymbolKind::Ordinary
+        };
         Ok((
             &input[1 + literal.len_utf8()..],
-            self.push_node(CompactNode::Symbol(SymbolKind::Ordinary, sid)),
+            self.push_node(CompactNode::Symbol(kind, sid)),
         ))
     }
 
@@ -2318,6 +2469,115 @@ impl CompactParser {
     }
 
     /// Flatten a single-element slice into its element, or wrap in Row.
+    /// The content of a fence: its elements, or with a `Middle` among them,
+    /// the elements and separators themselves.
+    fn fence_content(&mut self, children: &[NodeId]) -> NodeSpan {
+        if children
+            .iter()
+            .any(|&id| matches!(*self.arena.node(id), CompactNode::Middle(_)))
+        {
+            self.arena.push_children_deferred(children)
+        } else {
+            let content_id = self.flatten_single(children);
+            self.arena.push_children_deferred(&[content_id])
+        }
+    }
+
+    /// UTN #28 section 3.1: `├` and `┤` with an optional size digit (`0`
+    /// keeps the size, `1`–`4` are TeX `\big`–`\Bigg`) and a delimiter, a
+    /// blank or nothing for none (`├[a+b┤)`, `├1(x┤1)`, `├ x┤|`).
+    fn parse_explicit_fence<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
+        let Some(after) = input.strip_prefix('├') else {
+            return Err(parse_error(input, nom::error::ErrorKind::Char));
+        };
+        let (content, open_size, open) = explicit_side(after);
+        self.enter(content)?;
+        let parsed = self.memo_failure(input, |this, _| {
+            this.parse_until_close_as(content, '┤', true)
+        });
+        self.depth -= 1;
+        let (rest, mut children) = parsed?;
+        let (rest, close_size, close) = explicit_side(rest);
+        if open_size.is_none() && close_size.is_none() {
+            let mut buf = [0_u8; 4];
+            let open = self
+                .arena
+                .push_str(open.map_or("", |c| c.encode_utf8(&mut buf)));
+            let close = self
+                .arena
+                .push_str(close.map_or("", |c| c.encode_utf8(&mut buf)));
+            let content = self.fence_content(&children);
+            return Ok((
+                rest,
+                self.push_node(CompactNode::Fenced {
+                    open,
+                    close,
+                    content,
+                }),
+            ));
+        }
+        // Delimiters of fixed size are symbols around the content; a
+        // separator between them is the symbol it stands for.
+        for child in &mut children {
+            if let CompactNode::Middle(sid) = *self.arena.node(*child) {
+                *child = self.push_node(CompactNode::Symbol(SymbolKind::Ordinary, sid));
+            }
+        }
+        let both = open.is_some() && close.is_some();
+        let mut nodes: SmallVec<[NodeId; 8]> = SmallVec::new();
+        if let Some(open) = open {
+            nodes.push(self.fixed_delimiter(open, open_size, both.then_some(MathAtomType::Open)));
+        }
+        nodes.extend(children);
+        if let Some(close) = close {
+            nodes.push(self.fixed_delimiter(
+                close,
+                close_size,
+                both.then_some(MathAtomType::Close),
+            ));
+        }
+        let id = self.flatten_single(&nodes);
+        if nodes.len() > 1 {
+            self.fixed_fences.push(id);
+        }
+        Ok((rest, id))
+    }
+
+    /// A delimiter of a fixed size (`size` digit, none for 0). One of a pair
+    /// is an opening or closing atom (`atom`) even when its glyph is not (a
+    /// bar).
+    fn fixed_delimiter(
+        &mut self,
+        glyph: char,
+        size: Option<u8>,
+        atom: Option<MathAtomType>,
+    ) -> NodeId {
+        let kind = delimiter_kind(glyph);
+        let sid = self.arena.push_str(glyph.encode_utf8(&mut [0; 4]));
+        let mut id = self.push_node(CompactNode::Symbol(kind, sid));
+        if let Some(factor) = size.and_then(delimiter_factor) {
+            id = self.push_node(CompactNode::Scaled {
+                factor,
+                content: id,
+            });
+        }
+        match atom {
+            Some(atom @ MathAtomType::Open) if kind != SymbolKind::Open => {
+                self.push_node(CompactNode::MathAtom {
+                    atom_type: atom,
+                    content: id,
+                })
+            },
+            Some(atom @ MathAtomType::Close) if kind != SymbolKind::Close => {
+                self.push_node(CompactNode::MathAtom {
+                    atom_type: atom,
+                    content: id,
+                })
+            },
+            _ => id,
+        }
+    }
+
     fn flatten_single(&mut self, ids: &[NodeId]) -> NodeId {
         if ids.len() == 1 {
             ids[0]
@@ -2346,12 +2606,11 @@ impl CompactParser {
         open: char,
         close: char,
     ) -> IResult<&'a str, NodeId> {
-        let (remaining, children) = self.parse_delimited(input, open, close)?;
-        let content_id = self.flatten_single(&children);
+        let (remaining, children) = self.parse_delimited_as(input, open, close, true)?;
         let mut buf = [0_u8; 4];
         let open = self.arena.push_str(open.encode_utf8(&mut buf));
         let close = self.arena.push_str(close.encode_utf8(&mut buf));
-        let content_span = self.arena.push_children_deferred(&[content_id]);
+        let content_span = self.fence_content(&children);
         let id = self.push_node(CompactNode::Fenced {
             open,
             close,
@@ -3864,7 +4123,7 @@ mod tests {
                 && source[index + 1..]
                     .chars()
                     .next()
-                    .is_some_and(is_literal_operator)
+                    .is_some_and(|c| is_literal_operator(c) || is_literal_delimiter(c))
         };
         let mut opens = Vec::new();
         let mut index = 0;
