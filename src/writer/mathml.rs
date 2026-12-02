@@ -1038,8 +1038,9 @@ trait RowOutput {
         }
         Ok(())
     }
-    /// Remove a space of the `<mo>` written from byte `at`.
-    fn remove_space(&mut self, at: usize, name: &str) -> Result<()> {
+    /// Remove a space, `lspace` or `rspace`, of the `<mo>` written from
+    /// byte `at`.
+    fn remove_space(&mut self, at: usize, name: SpaceSide) -> Result<()> {
         let written = &self.bytes()[at..];
         let Some(tag) = written
             .starts_with(b"<mo")
@@ -1048,7 +1049,10 @@ trait RowOutput {
         else {
             return Ok(());
         };
-        let spaced = format!(" {name}=\"{THICK_SPACE}\"");
+        let (spaced, zero) = match name {
+            SpaceSide::Left => (" lspace=\"0.2778em\"", " lspace=\"0em\""),
+            SpaceSide::Right => (" rspace=\"0.2778em\"", " rspace=\"0em\""),
+        };
         let found = written[..tag]
             .windows(spaced.len())
             .position(|window| window == spaced.as_bytes());
@@ -1056,15 +1060,15 @@ trait RowOutput {
             let value = at + found + spaced.len() - THICK_SPACE.len() - 1;
             self.replace(value..value + THICK_SPACE.len(), "0em")
         } else {
-            self.insert(at + "<mo".len(), &format!(" {name}=\"0em\""))
+            self.insert(at + "<mo".len(), zero)
         }
     }
     /// Put thin spaces beside the element written from byte `at`.
     fn space_around(&mut self, at: usize, before: bool, after: bool) -> Result<()> {
-        let property = match (before, after) {
-            (true, true) => "margin-inline",
-            (true, false) => "margin-inline-start",
-            (false, true) => "margin-inline-end",
+        let style = match (before, after) {
+            (true, true) => " style=\"margin-inline:0.1667em\"",
+            (true, false) => " style=\"margin-inline-start:0.1667em\"",
+            (false, true) => " style=\"margin-inline-end:0.1667em\"",
             (false, false) => return Ok(()),
         };
         // Nothing is written once the output stops at its limit.
@@ -1075,9 +1079,15 @@ trait RowOutput {
             .iter()
             .take_while(|byte| byte.is_ascii_alphabetic())
             .count();
-        let style = format!(" style=\"{property}:{THIN_SPACE}\"");
-        self.insert(at + 1 + name, &style)
+        self.insert(at + 1 + name, style)
     }
+}
+
+/// Which space of an operator.
+#[derive(Clone, Copy)]
+enum SpaceSide {
+    Left,
+    Right,
 }
 
 /// Where to insert ` form="infix"` in output starting with an `<mo>` that
@@ -1207,6 +1217,7 @@ fn write_sized_sequence<T, W>(
     explicit_row: bool,
     carried: &mut Option<u8>,
     classify: impl Fn(&T) -> RowItem,
+    spaced: impl Fn(&T) -> bool,
     beside: impl Fn(&T) -> Beside,
     emit: impl Fn(&mut MathOutput<W>, &T, MathStyle) -> Result<()>,
 ) -> Result<()>
@@ -1305,7 +1316,9 @@ where
         for (position, node) in run.nodes.iter().enumerate() {
             let at = w.written();
             emit(w, node, active)?;
-            space_function(w, at, nodes, run.start + position, &beside)?;
+            if spaced(node) {
+                space_function(w, at, nodes, run.start + position, &beside)?;
+            }
             let edge = position == 0 && leads || position + 1 == run.nodes.len() && trails;
             if edge && matches!(classify(node), RowItem::Infix) {
                 w.force_infix(at)?;
@@ -1371,6 +1384,7 @@ fn write_sequence<T>(
     explicit_row: bool,
     carried: &mut Option<u8>,
     classify: impl Fn(&T) -> RowItem,
+    spaced: impl Fn(&T) -> bool,
     beside: impl Fn(&T) -> Beside,
     emit: impl Fn(&mut XmlWriter, &T, MathStyle) -> Result<()>,
 ) -> Result<()> {
@@ -1386,6 +1400,7 @@ fn write_sequence<T>(
             explicit_row,
             carried,
             classify,
+            spaced,
             beside,
             |w, node, style| emit(w, node, style),
         )?;
@@ -1409,7 +1424,9 @@ fn write_sequence<T>(
         for (index, node) in run.iter().enumerate() {
             let at = w.written();
             emit(w, node, active_style)?;
-            space_function(w, at, run, index, &beside)?;
+            if spaced(node) {
+                space_function(w, at, run, index, &beside)?;
+            }
         }
         if style.is_some() {
             w.write_event(Event::End(BytesEnd::new("mstyle")))
@@ -1436,6 +1453,7 @@ fn write_nodes(
         explicit_row,
         &mut None,
         row_item,
+        may_be_spaced,
         beside,
         write_node,
     )
@@ -1495,6 +1513,7 @@ fn write_sized_fast(
         explicit_row,
         carried,
         |&id| row_item_fast(arena, id),
+        |&id| may_be_spaced_fast(arena, id),
         |&id| beside_fast(arena, id),
         |buf, &id, style| {
             emit(buf, arena, id, style);
@@ -1536,7 +1555,7 @@ fn write_style_sequence_fast(
             }
             let at = buf.len();
             emit(buf, arena, id, active_style);
-            if is_spaced_by_neighbors(arena, run, index) {
+            if run.len() > 1 && is_spaced_by_neighbors(arena, run, index) {
                 // The buffer records its own failure.
                 let _ = space_function(buf, at, run, index, |&id| beside_fast(arena, id));
             }
@@ -1711,6 +1730,7 @@ fn write_node_in(
                     false,
                     &mut carried,
                     classify,
+                    |item: &FencedItem| matches!(item, FencedItem::Element(node) if may_be_spaced(node)),
                     item_beside,
                     emit,
                 )?;
@@ -3135,8 +3155,7 @@ fn beside_symbol(kind: SymbolKind, text: &str) -> Beside {
 /// A glyph whose `<mo>` the reader always takes as an opening or closing
 /// bracket, whatever class it is marked with.
 fn is_listed_bracket(text: &str) -> bool {
-    let class = crate::unicode::operators::mo_class(text);
-    matches!(class.listed, Some(SymbolKind::Open | SymbolKind::Close))
+    crate::unicode::operators::is_listed_bracket(text)
 }
 
 fn beside_atom(atom: MathAtomType, symbol: bool) -> Beside {
@@ -3265,6 +3284,43 @@ fn beside_fast(arena: &AstArena, id: NodeId) -> Beside {
     }
 }
 
+/// Whether [`space_function`] may space a node: a function or a relation.
+/// Rows without one skip finding what is beside each node.
+fn may_be_spaced(node: &MathNode) -> bool {
+    match node {
+        MathNode::Operator(_) | MathNode::Nary { .. } => true,
+        MathNode::Subscript { base, .. }
+        | MathNode::Superscript { base, .. }
+        | MathNode::SubSup { base, .. } => matches!(
+            **base,
+            MathNode::Operator(_)
+                | MathNode::Subscript { .. }
+                | MathNode::Superscript { .. }
+                | MathNode::SubSup { .. }
+        ),
+        MathNode::Symbol(SymbolKind::Relation, _) | MathNode::MathAtom { .. } => true,
+        _ => false,
+    }
+}
+
+/// Arena form of [`may_be_spaced`].
+fn may_be_spaced_fast(arena: &AstArena, id: NodeId) -> bool {
+    match *arena.node(id) {
+        CompactNode::Operator { .. } | CompactNode::Nary { .. } => true,
+        CompactNode::Subscript { base, .. }
+        | CompactNode::Superscript { base, .. }
+        | CompactNode::SubSup { base, .. } => matches!(
+            arena.node(base),
+            CompactNode::Operator { .. }
+                | CompactNode::Subscript { .. }
+                | CompactNode::Superscript { .. }
+                | CompactNode::SubSup { .. }
+        ),
+        CompactNode::Symbol(SymbolKind::Relation, _) | CompactNode::MathAtom { .. } => true,
+        _ => false,
+    }
+}
+
 /// Whether [`space_function`] may space the node at `index`: most nodes are no
 /// function, and most relations have none beside them.
 #[inline]
@@ -3339,17 +3395,21 @@ fn space_function<T, W>(
 where
     MathOutput<W>: RowOutput,
 {
+    // Spaces are given beside neighbours, which a lone node has none of.
+    if row.len() < 2 {
+        return Ok(());
+    }
     let this = beside(&row[index]);
     match this {
         Beside::Function | Beside::TailFunction => {},
         Beside::Relation => {
             let follows = nearest(row[..index].iter().rev(), &beside) == Some(Beside::Relation);
             if follows {
-                w.remove_space(at, "lspace")?;
+                w.remove_space(at, SpaceSide::Left)?;
             // One space of each operator stays, or the reader takes it for
             // an ordinary symbol.
             } else if nearest(row[index + 1..].iter(), &beside) == Some(Beside::Relation) {
-                w.remove_space(at, "rspace")?;
+                w.remove_space(at, SpaceSide::Right)?;
             }
             return Ok(());
         },

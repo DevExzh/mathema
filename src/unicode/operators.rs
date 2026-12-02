@@ -561,6 +561,27 @@ fn single_char(s: &str) -> Option<char> {
 
 /// The reader's own `<mo>` operator list. Its fences, delimiters and
 /// punctuation drive fence recovery, so explicit markers do not override them.
+/// Whether [`listed_mo_kind`] makes `text` an opening or closing bracket,
+/// without the rest of its lookup.
+pub(crate) fn is_listed_bracket(text: &str) -> bool {
+    matches!(
+        text.trim_start().chars().next(),
+        Some(
+            '(' | '['
+                | '{'
+                | '\u{27E8}'
+                | '\u{230A}'
+                | '\u{2308}'
+                | ')'
+                | ']'
+                | '}'
+                | '\u{27E9}'
+                | '\u{230B}'
+                | '\u{2309}'
+        )
+    )
+}
+
 fn listed_mo_kind(text: &str) -> Option<crate::ast::SymbolKind> {
     use crate::ast::SymbolKind;
     let text = text.trim();
@@ -588,6 +609,23 @@ fn listed_mo_kind(text: &str) -> Option<crate::ast::SymbolKind> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn listed_brackets_agree_with_the_listed_kinds() {
+        use crate::ast::SymbolKind;
+        for ch in ('\0'..='\u{2FFF}').chain(['\u{FFFD}']) {
+            for text in [ch.to_string(), format!(" {ch}x")] {
+                assert_eq!(
+                    is_listed_bracket(&text),
+                    matches!(
+                        listed_mo_kind(&text),
+                        Some(SymbolKind::Open | SymbolKind::Close)
+                    ),
+                    "{text:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn lookup_basic() {

@@ -1,4 +1,4 @@
-use phf::{phf_map, phf_set};
+use phf::phf_map;
 
 use crate::ast::{LimitStyle, SymbolKind};
 use SymbolKind::*;
@@ -827,21 +827,35 @@ static UNICODE_TO_LATEX: phf::Map<char, (&'static str, SymbolKind)> = phf_map! {
     '\u{2984}' => ("rBrace", Close),
 };
 
+/// Define [`operator_command`] by a match, which costs less than hashing
+/// the name.
+macro_rules! operator_commands {
+    ($($($name:literal),+;)+) => {
+        /// The static spelling of a named function's command.
+        fn operator_command(name: &str) -> Option<&'static str> {
+            match name {
+                $($($name => Some($name),)+)+
+                _ => None,
+            }
+        }
+    };
+}
+
 // Named functions have word-valued glyphs and are separate from n-ary symbols.
-static OPERATOR_COMMANDS: phf::Set<&'static str> = phf_set! {
-    "sin", "cos", "tan", "sec", "csc", "cot",
-    "arcsin", "arccos", "arctan",
-    "sinh", "cosh", "tanh", "coth",
-    "log", "ln", "lg", "exp",
-    "lim", "liminf", "limsup", "injlim", "projlim",
-    "sup", "inf", "min", "max",
-    "det", "dim", "ker", "hom", "arg", "deg",
-    "gcd", "lcm", "sgn",
-    "Pr", "Var", "Cov", "supp", "mod",
-    "argmax", "argmin",
+operator_commands! {
+    "sin", "cos", "tan", "sec", "csc", "cot";
+    "arcsin", "arccos", "arctan";
+    "sinh", "cosh", "tanh", "coth";
+    "log", "ln", "lg", "exp";
+    "lim", "liminf", "limsup", "injlim", "projlim";
+    "sup", "inf", "min", "max";
+    "det", "dim", "ker", "hom", "arg", "deg";
+    "gcd", "lcm", "sgn";
+    "Pr", "Var", "Cov", "supp", "mod";
+    "argmax", "argmin";
     // Russian/Eastern-European names supported by KaTeX.
-    "arctg", "arcctg", "ch", "cosec", "cotg", "ctg", "cth", "sh", "tg", "th",
-};
+    "arctg", "arcctg", "ch", "cosec", "cotg", "ctg", "cth", "sh", "tg", "th";
+}
 
 /// Compound limit commands whose typeset names contain a thin space.
 const COMPOUND_LIMIT_NAMES: &[(&str, &str)] = &[
@@ -895,7 +909,7 @@ pub(crate) fn unicode_math_operator_prefix(input: &str) -> Option<(&str, LimitSt
     let command = if word == "plim" {
         "plim"
     } else {
-        OPERATOR_COMMANDS.get_key(word).copied()?
+        operator_command(word)?
     };
     let limits = if command == "plim" {
         LimitStyle::AboveBelow
@@ -918,11 +932,6 @@ pub(crate) fn compound_limit_command(name: &str) -> Option<&'static str> {
         .iter()
         .find_map(|&(cmd, text)| (text == name).then_some(cmd))
 }
-
-static LIMIT_OPERATORS: phf::Set<&'static str> = phf_set! {
-    "lim", "liminf", "limsup", "injlim", "projlim",
-    "sup", "inf", "min", "max", "det", "gcd", "Pr", "argmax", "argmin",
-};
 
 // ---------------------------------------------------------------------------
 // Public API
@@ -1298,13 +1307,30 @@ pub fn is_nary_command(command: &str) -> bool {
 /// Check whether a LaTeX command is a named operator (like sin, cos, lim).
 #[inline]
 pub fn is_operator_command(command: &str) -> bool {
-    OPERATOR_COMMANDS.contains(command)
+    operator_command(command).is_some()
 }
 
 /// Whether a named operator uses limit-style placement by default.
 #[inline]
 pub fn operator_has_limits(name: &str) -> bool {
-    LIMIT_OPERATORS.contains(name) || compound_limit_command(name).is_some()
+    // A match on these few short names costs less than hashing the name.
+    matches!(
+        name,
+        "lim"
+            | "liminf"
+            | "limsup"
+            | "injlim"
+            | "projlim"
+            | "sup"
+            | "inf"
+            | "min"
+            | "max"
+            | "det"
+            | "gcd"
+            | "Pr"
+            | "argmax"
+            | "argmin"
+    ) || compound_limit_command(name).is_some()
 }
 
 #[cfg(test)]

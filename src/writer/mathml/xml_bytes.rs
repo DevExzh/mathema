@@ -48,6 +48,24 @@ impl XmlBytes {
     ) -> Result<()> {
         let removed = range.len();
         let at = range.start;
+        let grow = value.len().saturating_sub(removed);
+        // A replacement that crosses no limit or poll boundary moves the
+        // tail once.
+        if grow == 0 || self.writable(grow)? == grow {
+            let len = self.bytes.len();
+            let end = at + value.len();
+            if grow > 0 {
+                self.bytes.resize(len + grow, 0);
+            }
+            self.bytes.copy_within(range.end..len, end);
+            self.bytes[at..end].copy_from_slice(value);
+            let shrink = removed - (value.len() - grow);
+            self.bytes.truncate(len + grow - shrink);
+            if self.poll_at != usize::MAX {
+                self.poll_at -= shrink;
+            }
+            return Ok(());
+        }
         self.bytes.drain(range);
         // Rewriting written bytes still costs work.
         if self.poll_at != usize::MAX {
