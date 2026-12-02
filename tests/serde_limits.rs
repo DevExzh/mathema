@@ -106,3 +106,11 @@ fn bare_serde_uses_default_budgets_and_accepts_future_fields() {
     assert!(serde_json::from_str::<FencedItem>(r#"{"Element":"LineBreak"}"#).is_ok());
     assert!(serde_json::from_str::<FencedItem>(r#"{"Middle":"|"}"#).is_ok());
 }
+
+#[test]
+fn bare_fenced_items_limit_decoded_text() {
+    let large = "x".repeat(mathema::error::DEFAULT_MAX_INPUT_BYTES + 1);
+    let item = serde_json::json!({ "Middle": large });
+    let error = serde_json::from_value::<mathema::ast::FencedItem>(item).unwrap_err();
+    assert!(error.to_string().contains("decoded byte limit"));
+}

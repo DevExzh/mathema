@@ -41,11 +41,13 @@ use crate::error::{Config, DiagnosticKind, DiagnosticRecord, Format, Strictness}
 use super::to_js_err;
 
 #[derive(::serde::Deserialize, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(rename_all = "camelCase")]
 enum ReaderLimit {
-    MaxInputBytes,
-    MaxNodes,
-    MaxDepth,
+    #[serde(rename = "maxInputBytes")]
+    InputBytes,
+    #[serde(rename = "maxNodes")]
+    Nodes,
+    #[serde(rename = "maxDepth")]
+    Depth,
 }
 
 // Deserializing a map enumerates the object's own keys in serde-wasm-bindgen.
@@ -64,11 +66,9 @@ fn configure_reader(config: &mut Config, patch: Option<ReaderLimits>) -> Result<
     for (key, value) in patch {
         let value = value.map(|v| v as usize);
         match key {
-            ReaderLimit::MaxInputBytes => {
-                updated.max_input_bytes = value.or(defaults.max_input_bytes)
-            },
-            ReaderLimit::MaxNodes => updated.max_nodes = value.or(defaults.max_nodes),
-            ReaderLimit::MaxDepth => {
+            ReaderLimit::InputBytes => updated.max_input_bytes = value.or(defaults.max_input_bytes),
+            ReaderLimit::Nodes => updated.max_nodes = value.or(defaults.max_nodes),
+            ReaderLimit::Depth => {
                 let depth = value.unwrap_or(defaults.max_depth);
                 if depth > defaults.max_depth {
                     return Err(format!(

@@ -88,6 +88,9 @@ for (const field of mathExprFields) {
 }
 
 for (const signature of [
+  'configure(limits: ReaderLimits | null): void;',
+  'toSvgWithLimits(options: SvgOutputLimits): string;',
+  'toSvgTextWithLimits(options: SvgOutputLimits): string;',
   'toAst(): MathExpr;',
   'diagnosticsStructured(): Diagnostic[];',
   'diagnosticsFor(target: string): Diagnostic[];',

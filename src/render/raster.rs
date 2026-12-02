@@ -2754,6 +2754,21 @@ mod tests {
     }
 
     #[test]
+    fn raster_byte_budget_tracks_pixels_and_can_be_lifted() {
+        assert_eq!(
+            RasterRequestLimits::new().output().max_bytes,
+            Some(DEFAULT_MAX_PIXELS * 8 + 65536)
+        );
+        assert_eq!(
+            RasterRequestLimits::from(RasterLimits::unlimited())
+                .output()
+                .max_bytes,
+            None
+        );
+        assert_eq!(RasterLimits::unlimited().encoded_limits().max_bytes, None);
+    }
+
+    #[test]
     fn raster_glyph_cache_reuses_small_bitmaps_across_renders() {
         let key = (FontId::Math, 'x', 16.0_f32.to_bits());
         let mut cache = RasterGlyphCache::default();

@@ -261,8 +261,8 @@ fn raster_default_rejects_large_areas_before_encoding() {
     let parsed = from_latex(r"\begin{matrix}xxxx&xxxx\\xxxx&xxxx\\xxxx&xxxx\end{matrix}").unwrap();
     let error = parsed
         .to_png_with(&options)
-        .err()
-        .expect("area exceeds the default");
+        .map(|image| image.len())
+        .expect_err("area exceeds the default");
     assert!(
         matches!(
             error,
@@ -278,4 +278,35 @@ fn raster_default_rejects_large_areas_before_encoding() {
         mathema::RasterRequestLimits::new().pixels(),
         mathema::RasterLimits::default()
     );
+}
+
+#[cfg(feature = "raster")]
+#[test]
+fn ordinary_large_renders_fit_the_defaults() {
+    let text = format!(r"\text{{{}}}", "数".repeat(2000));
+    let parsed = from_latex(&text).unwrap();
+    assert!(parsed.to_svg().unwrap().len() > 256 * 1024);
+
+    let rows = (0..30)
+        .map(|n| format!(r"x^{{{n}}}+\sqrt{{{n}}} & x<{n}"))
+        .collect::<Vec<_>>()
+        .join(r"\\");
+    let input = format!(r"f(x)=\begin{{cases}}{rows}\end{{cases}}");
+    let parsed = from_latex(&input).unwrap();
+    let options = mathema::RasterOptions {
+        render: mathema::RenderOptions {
+            font_size_px: 100.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let png = parsed.to_png_with(&options).unwrap();
+    assert!(
+        png.len()
+            > OutputLimits::for_input_bytes(input.len())
+                .max_bytes
+                .unwrap()
+    );
+    let prepared = parsed.prepare_render(&options.render).unwrap();
+    assert_eq!(prepared.to_image(&options).unwrap(), png);
 }
