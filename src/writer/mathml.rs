@@ -315,11 +315,12 @@ fn write_compact_limited_validated_with_replacement(
     limits: &OutputLimits,
 ) -> Result<(String, bool)> {
     let mut buf = write_math_fast(expr, expr.arena.has_size_scale(), limits);
-    if buf.missed_size {
+    if buf.missed_size && !buf.stopped() {
         buf = write_math_fast(expr, true, limits);
     }
-    let suspect = buf.invalid_glyph || xml_chars::has_non_xml_char(expr.arena.string_storage());
+    let invalid_glyph = buf.invalid_glyph;
     let raw = buf.finish_limited()?;
+    let suspect = invalid_glyph || xml_chars::has_non_xml_char(expr.arena.string_storage());
     if suspect && xml_chars::has_non_xml_char(&raw) {
         let repaired_len = repaired_xml_len(&raw, limits)?;
         limits.check_bytes(repaired_len)?;
@@ -541,7 +542,7 @@ fn write_base_size(buf: &mut XmlBuffer, expr: &CompactExpr) {
         let tag = buf.len() - 1;
         buf.truncate(tag);
         buf.push_str(" mathsize=\"");
-        base.write_scaled_decimal(buf, 1);
+        buf.push_decimal(base, 1);
         buf.push_str("pt\">");
     }
 }
@@ -868,6 +869,14 @@ impl MathOutput<String> {
         }
     }
 
+    fn push_decimal(&mut self, value: Rational, multiplier: u32) {
+        if !self.stopped() {
+            let mut decimal = String::new();
+            value.write_scaled_decimal(&mut decimal, multiplier);
+            self.push_str(&decimal);
+        }
+    }
+
     fn insert_str(&mut self, at: usize, value: &str) {
         if self.check_output(value.len()) {
             self.target.insert_str(at, value);
@@ -884,6 +893,17 @@ impl MathOutput<String> {
             return Err(failure.into_error());
         }
         Ok(self.target)
+    }
+}
+
+impl std::fmt::Write for MathOutput<String> {
+    fn write_str(&mut self, value: &str) -> std::fmt::Result {
+        self.push_str(value);
+        if self.stopped() {
+            Err(std::fmt::Error)
+        } else {
+            Ok(())
+        }
     }
 }
 
@@ -1482,6 +1502,9 @@ fn write_style_sequence_fast(
             inherited
         };
         for &id in run {
+            if buf.stopped() {
+                return;
+            }
             emit(buf, arena, id, active_style);
         }
         if style.is_some() {
@@ -2837,6 +2860,9 @@ fn xml_escape_into(buf: &mut XmlBuffer, s: &str) {
         return;
     }
     for ch in s.chars() {
+        if buf.stopped() {
+            return;
+        }
         match ch {
             '<' => buf.push_str("&lt;"),
             '>' => buf.push_str("&gt;"),
@@ -2983,13 +3009,13 @@ fn write_bare_node_fast(
             } else {
                 buf.push_str("<mspace width=\"");
             }
-            width.write_scaled_decimal(buf, 1);
+            buf.push_decimal(width, 1);
             buf.push_str("em\"");
             if basis == Some(SpaceBasis::Physical) {
                 buf.push(' ');
                 buf.push_str(KERN_ATTRIBUTE);
                 buf.push_str("=\"");
-                r.write_scaled_decimal(buf, 10);
+                buf.push_decimal(r, 10);
                 buf.push_str("pt\"");
             }
             buf.push_str("/>");

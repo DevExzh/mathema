@@ -6,6 +6,40 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, atomic::AtomicBool};
 use std::thread;
 
+#[path = "support/byte_buffers.rs"]
+mod byte_buffers;
+
+#[test]
+fn mathml_observes_cancellation_during_emission() {
+    let parsed = from_latex(&"x+".repeat(2048)).unwrap();
+    let baseline = RequestControl::new();
+    let output = baseline.scope(|| parsed.to_mathml()).unwrap();
+    assert!(output.len() > 4096);
+
+    let control = RequestControl::new();
+    thread_local! {
+        static CANCEL: std::cell::Cell<Option<Arc<AtomicBool>>> = const { std::cell::Cell::new(None) };
+    }
+    let result = control.scope(|| {
+        CANCEL.set(Some(control.cancellation_handle()));
+        // Cancel as the already-running writer grows its output buffer. This
+        // exercises mid-write cancellation independently of thread scheduling.
+        let result = byte_buffers::observe(
+            |_| {
+                if let Some(flag) = CANCEL.take() {
+                    flag.store(true, std::sync::atomic::Ordering::Release);
+                }
+            },
+            || parsed.to_mathml(),
+        );
+        // Check the writer's result before the scope's exit checkpoint.
+        assert!(matches!(result, Err(Error::RequestCancelled)));
+        Ok(())
+    });
+    assert!(matches!(result, Err(Error::RequestCancelled)));
+    assert!(control.work() > 0 && control.work() < baseline.work() / 2);
+}
+
 #[test]
 fn a_zero_work_budget_stops_each_reader_at_a_checkpoint() {
     let control = RequestControl::with_max_work(0);
