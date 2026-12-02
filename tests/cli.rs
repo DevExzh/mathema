@@ -1258,3 +1258,142 @@ fn render_with_an_output_directory_names_the_file_after_the_input() {
         .success();
     assert!(dir.path().join("out/eq.svg").is_file());
 }
+
+#[cfg(unix)]
+#[test]
+fn an_output_hard_linked_to_the_input_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.tex"), "x^2").unwrap();
+    std::fs::hard_link(dir.path().join("a.tex"), dir.path().join("alias.mml")).unwrap();
+    mathema()
+        .current_dir(dir.path())
+        .args([
+            "convert",
+            "-f",
+            "latex",
+            "-t",
+            "mathml",
+            "-o",
+            "alias.mml",
+            "a.tex",
+        ])
+        .assert()
+        .failure()
+        .code(73);
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("a.tex")).unwrap(),
+        "x^2"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_output_that_stdin_reads_from_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = dir.path().join("a.tex");
+    std::fs::write(&a, "x^2").unwrap();
+    // Redirect stdin from the file itself, as `< a.tex` does.
+    let output = std::process::Command::new(assert_cmd::cargo::cargo_bin("mathema"))
+        .current_dir(dir.path())
+        .args(["convert", "-f", "latex", "-t", "mathml", "-o", "a.tex"])
+        .stdin(std::fs::File::open(&a).unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(73));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("stdin reads from"));
+    assert_eq!(std::fs::read_to_string(&a).unwrap(), "x^2");
+}
+
+#[test]
+fn an_output_directory_through_dot_dot_is_resolved_before_creating_it() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.tex"), "x^2").unwrap();
+    mathema()
+        .current_dir(dir.path())
+        .args([
+            "convert", "-f", "latex", "-t", "latex", "-o", "new/../", "a.tex",
+        ])
+        .assert()
+        .failure()
+        .code(73);
+    assert!(!dir.path().join("new").exists());
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("a.tex")).unwrap(),
+        "x^2"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn batch_outputs_joined_by_links_collide() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.tex"), "x").unwrap();
+    std::fs::write(dir.path().join("b.tex"), "y").unwrap();
+    let out = dir.path().join("out");
+    std::fs::create_dir(&out).unwrap();
+    // A dangling link: out/a.mml would write out/b.mml.
+    std::os::unix::fs::symlink("b.mml", out.join("a.mml")).unwrap();
+    let run = || {
+        mathema()
+            .current_dir(dir.path())
+            .args(["convert", "-t", "mathml", "-o", "out", "a.tex", "b.tex"])
+            .assert()
+            .failure()
+            .code(73)
+            .stderr(predicate::str::contains("would both be written to"));
+    };
+    run();
+    assert!(!out.join("b.mml").exists());
+    // Two existing outputs that are hard links of one file.
+    std::fs::remove_file(out.join("a.mml")).unwrap();
+    std::fs::write(out.join("a.mml"), "").unwrap();
+    std::fs::hard_link(out.join("a.mml"), out.join("b.mml")).unwrap();
+    run();
+    assert_eq!(std::fs::read_to_string(out.join("a.mml")).unwrap(), "");
+}
+
+#[test]
+fn a_directory_in_place_of_an_output_is_found_before_writing() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.tex"), "x").unwrap();
+    std::fs::write(dir.path().join("b.tex"), "y").unwrap();
+    std::fs::create_dir_all(dir.path().join("out/b.mml")).unwrap();
+    mathema()
+        .current_dir(dir.path())
+        .args(["convert", "-t", "mathml", "-o", "out", "a.tex", "b.tex"])
+        .assert()
+        .failure()
+        .code(73)
+        .stderr(predicate::str::contains("is a directory"));
+    assert!(!dir.path().join("out/a.mml").exists());
+}
+
+#[cfg(feature = "render")]
+#[test]
+fn batch_render_finds_a_directory_in_place_of_an_output_before_writing() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.tex"), "x").unwrap();
+    std::fs::write(dir.path().join("b.tex"), "y").unwrap();
+    std::fs::create_dir_all(dir.path().join("out/b.svg")).unwrap();
+    mathema()
+        .current_dir(dir.path())
+        .args(["render", "-o", "out", "a.tex", "b.tex"])
+        .assert()
+        .failure()
+        .code(73);
+    assert!(!dir.path().join("out/a.svg").exists());
+}
+
+#[test]
+fn a_missing_path_with_spaces_or_an_absolute_path_is_not_an_expression() {
+    let dir = tempfile::tempdir().unwrap();
+    for arg in ["./no such file.tex", "/no-such-dir-for-mathema/eq"] {
+        mathema()
+            .current_dir(dir.path())
+            .args(["convert", "-f", "latex", "-t", "mathml", arg])
+            .assert()
+            .failure()
+            .code(66)
+            .stdout(predicate::str::is_empty());
+    }
+}

@@ -1,5 +1,6 @@
 pub mod detect;
 pub mod error;
+mod output;
 
 #[cfg(feature = "raster")]
 use std::io::Write as _;
@@ -714,12 +715,13 @@ fn run_render(args: RenderArgs) -> Result<(), CliError> {
     // Single input. Check where the output goes before doing any work.
     let input = &inputs[0];
     let output = single_output_path(input, args.output.as_deref(), format_extension(args.format))?;
-    if output.is_none() && args.format != Format::Svg {
-        check_binary_stdout(
-            args.format,
-            io::IsTerminal::is_terminal(&io::stdout()),
-            args.force,
-        )?;
+    if args.format != Format::Svg {
+        // Stdout, or an explicit terminal device such as `-o /dev/stdout`.
+        let to_terminal = match &output {
+            None => io::IsTerminal::is_terminal(&io::stdout()),
+            Some(path) => output_is_terminal(path),
+        };
+        check_binary_stdout(args.format, to_terminal, args.force)?;
     }
     let source_name = input_source_name(input);
     let conv = if args.mtef_binary {
@@ -1368,14 +1370,13 @@ fn single_output_path(
     } else {
         output.to_owned()
     };
-    if let Some(source) = source
-        && path_key(source) == path_key(&target)
-    {
-        return Err(CliError::OutputConflict(format!(
-            "refusing to overwrite the input {}",
-            source.display()
-        )));
-    }
+    let sources = output::Sources {
+        files: source.into_iter().collect(),
+        stdin: matches!(input, Input::Stdin)
+            .then(output::stdin_identity)
+            .flatten(),
+    };
+    output::check_outputs(&sources, &[], std::slice::from_ref(&target))?;
     if ends_with_separator(output) {
         create_output_dir(Some(output))?;
     }
@@ -1386,6 +1387,18 @@ fn ends_with_separator(path: &Path) -> bool {
     path.as_os_str()
         .to_string_lossy()
         .ends_with(std::path::is_separator)
+}
+
+/// Whether an explicit output path is a terminal device (`/dev/stdout`,
+/// `/dev/tty`). A regular file or a path that does not exist is not.
+#[cfg(feature = "render")]
+fn output_is_terminal(path: &Path) -> bool {
+    let is_device = std::fs::metadata(path).is_ok_and(|meta| !meta.is_file() && !meta.is_dir());
+    is_device
+        && std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .is_ok_and(|file| io::IsTerminal::is_terminal(&file))
 }
 
 /// Refuse to write image bytes to a terminal unless `--force` is given.
@@ -1410,7 +1423,7 @@ fn check_binary_stdout(
 /// sits next to its input with the new extension. A plan in which an output
 /// is one of the inputs (`a.tex` converted to LaTeX in place, or `a.tex` and
 /// `a.mml` converted to MathML) or two inputs share an output (`a/x.tex` and
-/// `b/x.tex` with `-o out`) is refused as a whole.
+/// `b/x.tex` with `-o out`) is refused as a whole; see [`output`].
 fn batch_output_paths(
     inputs: &[Input],
     output: Option<&Path>,
@@ -1431,34 +1444,14 @@ fn batch_output_paths(
         })
         .collect();
 
-    let source_keys: std::collections::HashMap<PathBuf, &Path> = sources
-        .iter()
-        .map(|source| (path_key(source), *source))
-        .collect();
-    let mut written: std::collections::HashMap<PathBuf, &Path> =
-        std::collections::HashMap::with_capacity(targets.len());
-    for (source, target) in sources.iter().zip(&targets) {
-        let key = path_key(target);
-        if let Some(input) = source_keys.get(&key) {
-            return Err(CliError::OutputConflict(if path_key(source) == key {
-                format!("refusing to overwrite the input {}", source.display())
-            } else {
-                format!(
-                    "the output of {} would overwrite the input {}",
-                    source.display(),
-                    input.display()
-                )
-            }));
-        }
-        if let Some(first) = written.insert(key, source) {
-            return Err(CliError::OutputConflict(format!(
-                "{} and {} would both be written to {}",
-                first.display(),
-                source.display(),
-                target.display()
-            )));
-        }
-    }
+    output::check_outputs(
+        &output::Sources {
+            files: sources.clone(),
+            stdin: None,
+        },
+        &sources,
+        &targets,
+    )?;
     Ok(targets)
 }
 
@@ -1468,26 +1461,6 @@ fn output_file_name(source: Option<&Path>, ext: &str) -> String {
         .and_then(Path::file_stem)
         .map_or_else(|| "formula".into(), |stem| stem.to_string_lossy());
     format!("{stem}.{ext}")
-}
-
-/// A comparable form of a path that may not exist yet: the canonical path when
-/// it exists, else its canonical parent joined with its file name, else the
-/// absolute path.
-fn path_key(path: &Path) -> PathBuf {
-    if let Ok(canonical) = path.canonicalize() {
-        return canonical;
-    }
-    if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
-        let parent = if parent.as_os_str().is_empty() {
-            Path::new(".")
-        } else {
-            parent
-        };
-        if let Ok(parent) = parent.canonicalize() {
-            return parent.join(name);
-        }
-    }
-    std::path::absolute(path).unwrap_or_else(|_| path.to_owned())
 }
 
 /// Create the batch output directory if one was given and it does not exist.
@@ -1613,11 +1586,12 @@ fn resolve_inputs(input: Vec<String>, inline: bool) -> Result<Vec<Input>, CliErr
 }
 
 /// Whether an argument that names no existing file was meant as a path: it
-/// has an input or output file extension, starts with `./`, `../` or `~/`, or
-/// sits in a directory that exists. Expressions such as `x^2`, `1/2` and
-/// `\frac{a}{b}` do not.
+/// starts with `./`, `../` or `~/`, has an input or output file extension, is
+/// an absolute path of at least two components (`/data/eq`), or has no white
+/// space and sits in a directory that exists. Expressions such as `x^2`,
+/// `1/2`, `/x` and `\frac{a}{b}` do not.
 fn looks_like_path(arg: &str) -> bool {
-    if arg.is_empty() || arg.chars().any(char::is_whitespace) {
+    if arg.trim().is_empty() {
         return false;
     }
     let path = Path::new(arg);
@@ -1634,10 +1608,12 @@ fn looks_like_path(arg: &str) -> bool {
                     .iter()
                     .any(|known| ext.eq_ignore_ascii_case(known))
             });
-    let in_existing_dir = path.parent().is_some_and(|parent| {
-        !parent.as_os_str().is_empty() && parent.parent().is_some() && parent.is_dir()
-    });
-    relative_prefix || file_extension || in_existing_dir
+    let absolute = path.is_absolute() && path.components().count() > 2;
+    let in_existing_dir = !arg.chars().any(char::is_whitespace)
+        && path.parent().is_some_and(|parent| {
+            !parent.as_os_str().is_empty() && parent.parent().is_some() && parent.is_dir()
+        });
+    relative_prefix || file_extension || absolute || in_existing_dir
 }
 
 #[cfg(test)]
@@ -1671,6 +1647,9 @@ mod tests {
             "../x",
             "~/x",
             "/missing.bin",
+            "./no such file.tex",
+            "no such file.tex",
+            "/no/such/file",
         ] {
             assert!(looks_like_path(path), "{path}");
         }

@@ -104,13 +104,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - No feature is enabled by default: a plain dependency is the library alone.
   The `mathema` binary needs the `cli` feature
   (`cargo install mathema --features cli,raster`).
-- The CLI refuses an output that would overwrite an input, and batch outputs
-  that collide (`a/x.tex` and `b/x.tex` with `-o out/`), before writing
-  anything (exit code 73). A single argument that looks like a path but names
-  no file is an error instead of being converted as text; `--inline` converts
-  any argument as an expression. `-o <dir>` with one input writes
-  `<dir>/<stem>.<ext>`. `render` refuses to write PNG or JPEG bytes to a
-  terminal unless `--force` is given.
+- The CLI refuses an output that would overwrite an input (through a symbolic
+  or hard link, or the file stdin is redirected from), an output that is a
+  directory, and batch outputs that are the same file (`a/x.tex` and `b/x.tex`
+  with `-o out/`, linked names, case-only differences on a case-insensitive
+  file system), before writing anything (exit code 73). A single argument that
+  looks like a path but names no file is an error instead of being converted
+  as text; `--inline` converts any argument as an expression. `-o <dir>` with
+  one input writes `<dir>/<stem>.<ext>`. `render` refuses to write PNG or JPEG
+  bytes to a terminal, including `-o /dev/stdout`, unless `--force` is given.
+  The README lists the exit codes.
 - The list-length error explains that 65,535 items per row, argument list or
   table is a fixed AST limit and how to stay under it; the README documents it.
 

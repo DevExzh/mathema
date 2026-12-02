@@ -181,15 +181,38 @@ mathema render --format png -o out/ *.tex
 
 The `--from` / `-f` flag is optional; the format is auto-detected from file extension or content when omitted.
 A single argument is read as a file when one of that name exists, and as an
-expression otherwise. An argument that looks like a path (it has a file
-extension such as `.tex` or `.mml`, starts with `./`, `../` or `~/`, or sits in
-an existing directory) but names no file is an error rather than an
-expression; pass `--inline` to convert any argument as an expression.
+expression otherwise. An argument that looks like a path but names no file is
+an error rather than an expression: it starts with `./`, `../` or `~/`, has a
+file extension such as `.tex` or `.mml`, is an absolute path such as
+`/data/eq`, or sits in an existing directory. Pass `--inline` to convert any
+argument as an expression. A bare word such as `x2` is still read as an
+expression when no file of that name exists.
+
 `-o <dir>` with a single input writes `<dir>/<stem>.<ext>` (`formula.<ext>` for
-an expression or stdin). An output that would overwrite an input, or two batch
-inputs with the same output name (`a/x.tex` and `b/x.tex` with `-o out/`), is
-refused before anything is written. `render --format png|jpeg` refuses to
-write image bytes to a terminal; give `-o`, redirect stdout, or pass `--force`.
+an expression or stdin). Before anything is written, every output is checked:
+none may be an input (the same path, a symbolic or hard link to it, or the file
+stdin is redirected from), none may be an existing directory, and no two
+outputs of a batch may be the same file (`a/x.tex` and `b/x.tex` with
+`-o out/`, two names linked to one file, or names that differ only in case in
+a directory that ignores case). The check cannot see a file created or linked
+by another program while the run is in progress.
+
+`render --format png|jpeg` refuses to write image bytes to a terminal, through
+stdout or an explicit `-o /dev/stdout`; give `-o <file>`, redirect stdout, or
+pass `--force`.
+
+Exit codes follow sysexits(3):
+
+| Code | Meaning |
+|---|---|
+| 0 | success |
+| 2 | invalid command-line arguments |
+| 64 | unsupported option combination, undetectable format, or image output to a terminal |
+| 65 | the input is invalid or exceeds a limit |
+| 66 | an input file does not exist |
+| 70 | rendering failed |
+| 73 | an output would overwrite an input or another output; nothing was written |
+| 74 | reading or writing a file failed |
 MTEF file arguments are treated as UTF-8 hex text by default. Pass
 `--mtef-binary` (or its `--binary` alias) to read raw MTEF bytes, including an
 OLE `Equation Native` header or a whole OLE object such as a `.docx`'s
