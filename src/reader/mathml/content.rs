@@ -7,9 +7,17 @@
 //! through the existing layout/render pipeline unchanged.
 //!
 //! The conversion is intentionally pragmatic: it covers the operators,
-//! functions, qualifiers, and containers exercised by the test suite, and
-//! falls back to a generic "function application" rendering for any unknown
-//! operator token so nothing is silently dropped.
+//! functions, qualifiers, and containers of MathML 3 chapter 4 (and the
+//! common Strict Content `<csymbol cd=…>` spellings of the same operators).
+//! Anything it cannot represent is either kept visibly or reported:
+//!
+//! - an unknown element in a Content position becomes a named function
+//!   application (`\operatorname{foo}(x)`) with a warning that names it;
+//! - every qualifier (`bvar`, `lowlimit`, `uplimit`, `interval`, `condition`,
+//!   `domainofapplication`, `degree`, `logbase`, `momentabout`) is either
+//!   used by the operator's presentation, shown as a script on the operator,
+//!   or reported as dropped;
+//! - operands beyond an operator's arity are kept visibly and reported.
 
 use quick_xml::events::Event;
 use smallvec::SmallVec;
@@ -21,8 +29,12 @@ use crate::error::Result;
 
 /// The head operator of an `<apply>` (or `<reln>`).
 enum COp {
-    /// A recognised content operator token, e.g. `plus`, `sin`, `int`.
-    Token(String),
+    /// A recognised content operator token, e.g. `plus`, `sin`, `int`, with
+    /// its `type` attribute when that changes the meaning (`tendsto`).
+    Token {
+        name: String,
+        variant: Option<String>,
+    },
     /// An operator that is itself an expression (user function `<ci>f</ci>`,
     /// `<csymbol>`, `<fn>`, or a nested `<apply>` such as an inverse).
     Func(NodeId),
@@ -44,7 +56,79 @@ struct Applied {
     logbase: Option<NodeId>,
     condition: Option<NodeId>,
     domain: Option<NodeId>,
+    momentabout: Option<NodeId>,
     interval: Option<NodeId>,
+    /// Position in `args` of the first `<interval>` child, which is the
+    /// range qualifier when the operator takes one.
+    interval_arg: Option<usize>,
+}
+
+impl Applied {
+    /// Move the first `<interval>` operand to the range qualifier when the
+    /// operator ranges over a bound variable: it has one, or it is an
+    /// integral, sum or product (MathML 3 §4.3.3.1).
+    fn claim_interval(&mut self, ranged_operator: bool) {
+        if let Some(index) = self.interval_arg.take()
+            && (ranged_operator || !self.bvars.is_empty())
+            && index < self.args.len()
+        {
+            self.interval = Some(self.args.remove(index));
+        }
+    }
+
+    /// Whether any qualifier that describes a range of a bound variable is
+    /// present. These make an n-ary operator a "big" operator.
+    fn has_range_qualifiers(&self) -> bool {
+        !self.bvars.is_empty()
+            || self.lowlimit.is_some()
+            || self.uplimit.is_some()
+            || self.condition.is_some()
+            || self.domain.is_some()
+            || self.interval.is_some()
+    }
+
+    fn has_qualifiers(&self) -> bool {
+        self.has_range_qualifiers()
+            || self.degree.is_some()
+            || self.logbase.is_some()
+            || self.momentabout.is_some()
+    }
+
+    /// Names of the qualifiers no lowering consumed.
+    fn unused_qualifiers(&self) -> SmallVec<[&'static str; 4]> {
+        let mut unused = SmallVec::new();
+        if !self.bvars.is_empty() {
+            unused.push("bvar");
+        }
+        if self.bvar_degrees.iter().any(Option::is_some) {
+            unused.push("degree");
+        }
+        for (present, name) in [
+            (self.lowlimit.is_some(), "lowlimit"),
+            (self.uplimit.is_some(), "uplimit"),
+            (self.interval.is_some(), "interval"),
+            (self.condition.is_some(), "condition"),
+            (self.domain.is_some(), "domainofapplication"),
+            (self.degree.is_some(), "degree"),
+            (self.logbase.is_some(), "logbase"),
+            (self.momentabout.is_some(), "momentabout"),
+        ] {
+            if present && !unused.contains(&name) {
+                unused.push(name);
+            }
+        }
+        unused
+    }
+}
+
+/// How the lower qualifier of a big operator spells its bound variables.
+#[derive(Clone, Copy)]
+struct LowerStyle {
+    /// Write `i = a` for a lower limit (sums) instead of just `a` (integrals,
+    /// whose bound variables appear in the differential instead).
+    equate_bounds: bool,
+    /// Show the bound variables alone when no other qualifier names them.
+    list_bvars: bool,
 }
 
 /// Precedence and associativity class for an infix Content MathML operator.
@@ -127,6 +211,216 @@ pub(super) fn is_content_element(name: &str) -> bool {
             | "sep"
     ) || content_constant(name).is_some()
         || is_op_token(name)
+}
+
+/// Presentation (and Content leaf) element names the presentation parser
+/// already handles. Any other element met where Content MathML expects an
+/// operator or operand is unknown and is lowered by
+/// `unknown_content_element`.
+fn is_known_element(name: &str) -> bool {
+    is_content_element(name)
+        || matches!(
+            name,
+            "math"
+                | "mi"
+                | "mn"
+                | "mo"
+                | "mtext"
+                | "mspace"
+                | "ms"
+                | "mglyph"
+                | "mrow"
+                | "mfrac"
+                | "msqrt"
+                | "mroot"
+                | "mstyle"
+                | "merror"
+                | "mpadded"
+                | "mphantom"
+                | "mfenced"
+                | "menclose"
+                | "msub"
+                | "msup"
+                | "msubsup"
+                | "munder"
+                | "mover"
+                | "munderover"
+                | "mmultiscripts"
+                | "mprescripts"
+                | "none"
+                | "mtable"
+                | "mlabeledtr"
+                | "mtr"
+                | "mtd"
+                | "maligngroup"
+                | "malignmark"
+                | "mstack"
+                | "mlongdiv"
+                | "msgroup"
+                | "msrow"
+                | "mscarries"
+                | "mscarry"
+                | "msline"
+                | "maction"
+                | "semantics"
+                | "annotation"
+                | "annotation-xml"
+                | "cs"
+                | "cbytes"
+                | "cerror"
+        )
+}
+
+/// Whether `name` is a well-formed XML local name (`NCName`), so that an
+/// unknown element can be named in the output.
+fn is_element_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|first| first.is_alphabetic() || first == '_')
+        && chars.all(|ch| ch.is_alphanumeric() || matches!(ch, '-' | '_' | '.' | '\u{B7}'))
+}
+
+/// The MathML 3 element equivalent of a Strict Content `<csymbol>` from a
+/// standard OpenMath content dictionary, when the two take the same
+/// arguments (MathML 3 §4.2.3 and chapter 4.3–4.4 "Strict Content"
+/// equivalents). Symbols whose Strict form takes different arguments
+/// (`arith1 root`, `transc1 log`, `calculus1 int`, …) are not listed and stay
+/// ordinary identifiers.
+fn strict_content_symbol(cd: &str, name: &str) -> Option<&'static str> {
+    Some(match (cd, name) {
+        ("arith1", "plus") => "plus",
+        ("arith1", "minus" | "unary_minus") => "minus",
+        ("arith1", "times") => "times",
+        ("arith1", "divide") => "divide",
+        ("arith1", "power") => "power",
+        ("arith1", "abs") => "abs",
+        ("arith1", "gcd") => "gcd",
+        ("arith1", "lcm") => "lcm",
+        ("transc1", "sin") => "sin",
+        ("transc1", "cos") => "cos",
+        ("transc1", "tan") => "tan",
+        ("transc1", "sec") => "sec",
+        ("transc1", "csc") => "csc",
+        ("transc1", "cot") => "cot",
+        ("transc1", "sinh") => "sinh",
+        ("transc1", "cosh") => "cosh",
+        ("transc1", "tanh") => "tanh",
+        ("transc1", "sech") => "sech",
+        ("transc1", "csch") => "csch",
+        ("transc1", "coth") => "coth",
+        ("transc1", "arcsin") => "arcsin",
+        ("transc1", "arccos") => "arccos",
+        ("transc1", "arctan") => "arctan",
+        ("transc1", "arcsec") => "arcsec",
+        ("transc1", "arccsc") => "arccsc",
+        ("transc1", "arccot") => "arccot",
+        ("transc1", "arcsinh") => "arcsinh",
+        ("transc1", "arccosh") => "arccosh",
+        ("transc1", "arctanh") => "arctanh",
+        ("transc1", "arcsech") => "arcsech",
+        ("transc1", "arccsch") => "arccsch",
+        ("transc1", "arccoth") => "arccoth",
+        ("transc1", "exp") => "exp",
+        ("transc1", "ln") => "ln",
+        ("relation1", "eq") => "eq",
+        ("relation1", "neq") => "neq",
+        ("relation1", "lt") => "lt",
+        ("relation1", "gt") => "gt",
+        ("relation1", "leq") => "leq",
+        ("relation1", "geq") => "geq",
+        ("relation1", "approx") => "approx",
+        ("logic1", "and") => "and",
+        ("logic1", "or") => "or",
+        ("logic1", "xor") => "xor",
+        ("logic1", "not") => "not",
+        ("logic1", "implies") => "implies",
+        ("logic1", "equivalent") => "equivalent",
+        ("logic1", "true") => "true",
+        ("logic1", "false") => "false",
+        ("quant1", "forall") => "forall",
+        ("quant1", "exists") => "exists",
+        ("set1", "in") => "in",
+        ("set1", "notin") => "notin",
+        ("set1", "subset") => "subset",
+        ("set1", "prsubset") => "prsubset",
+        ("set1", "notsubset") => "notsubset",
+        ("set1", "notprsubset") => "notprsubset",
+        ("set1", "union") => "union",
+        ("set1", "intersect") => "intersect",
+        ("set1", "setdiff") => "setdiff",
+        ("set1", "cartesian_product") => "cartesianproduct",
+        ("set1", "size") => "card",
+        ("set1", "emptyset") => "emptyset",
+        ("rounding1", "floor") => "floor",
+        ("rounding1", "ceiling") => "ceiling",
+        ("complex1", "real") => "real",
+        ("complex1", "imaginary") => "imaginary",
+        ("complex1", "conjugate") => "conjugate",
+        ("complex1", "argument") => "arg",
+        ("integer1", "factorof") => "factorof",
+        ("integer1", "factorial") => "factorial",
+        ("integer1", "quotient") => "quotient",
+        ("integer1", "remainder") => "rem",
+        ("minmax1", "max") => "max",
+        ("minmax1", "min") => "min",
+        ("s_data1", "mean") => "mean",
+        ("s_data1", "sdev") => "sdev",
+        ("s_data1", "variance") => "variance",
+        ("s_data1", "median") => "median",
+        ("s_data1", "mode") => "mode",
+        ("linalg1", "determinant") => "determinant",
+        ("linalg1", "transpose") => "transpose",
+        ("linalg1", "vectorproduct") => "vectorproduct",
+        ("linalg1", "scalarproduct") => "scalarproduct",
+        ("linalg1", "outerproduct") => "outerproduct",
+        ("veccalc1", "divergence") => "divergence",
+        ("veccalc1", "grad") => "grad",
+        ("veccalc1", "curl") => "curl",
+        ("veccalc1", "Laplacian") => "laplacian",
+        ("fns1", "inverse") => "inverse",
+        ("fns1", "domain") => "domain",
+        ("fns1", "range") => "codomain",
+        ("fns1", "image") => "image",
+        ("fns1", "identity") => "ident",
+        ("fns1", "left_compose") => "compose",
+        ("fns1", "lambda") => "lambda",
+        ("nums1", "pi") => "pi",
+        ("nums1", "e") => "exponentiale",
+        ("nums1", "i") => "imaginaryi",
+        ("nums1", "infinity") => "infinity",
+        ("nums1", "NaN") => "notanumber",
+        ("nums1", "gamma") => "eulergamma",
+        ("setname1", "N") => "naturalnumbers",
+        ("setname1", "Z") => "integers",
+        ("setname1", "Q") => "rationals",
+        ("setname1", "R") => "reals",
+        ("setname1", "C") => "complexes",
+        ("setname1", "P") => "primes",
+        _ => return None,
+    })
+}
+
+/// Operators whose application to bound variables and qualifiers is a "big"
+/// operator (MathML 3 §4.3.4.4 "n-ary operators with qualifiers"), with the
+/// large-operator character that presents it.
+fn big_operator(token: &str) -> Option<char> {
+    Some(match token {
+        "sum" | "plus" => '\u{2211}',
+        "product" | "times" => '\u{220F}',
+        "union" => '\u{22C3}',
+        "intersect" => '\u{22C2}',
+        "and" => '\u{22C0}',
+        "or" => '\u{22C1}',
+        _ => return None,
+    })
+}
+
+/// Named n-ary operators that MathML 3 allows with a bound variable and
+/// condition, and whose qualifier is conventionally written beneath the name
+/// (`max_{x∈S} f(x)`).
+fn qualified_named_operator(token: &str) -> bool {
+    matches!(token, "max" | "min" | "gcd" | "lcm" | "mean" | "median" | "mode")
 }
 
 /// Constant/identifier tokens (empty elements) → (text, kind).
@@ -576,16 +870,12 @@ impl<'a> MathmlCompactParser<'a> {
             },
             "ci" => self.parse_ci(start),
             "cn" => self.parse_cn(start),
-            "csymbol" => {
-                let t = self.read_text_content("csymbol")?;
-                self.style_warning(
-                    "Content MathML <csymbol> operator identity was lowered to an ordinary identifier"
-                        .into(),
-                );
-                Ok(self.c_ident(t.trim()))
+            "csymbol" => match self.parse_csymbol(start)? {
+                Ok(token) => Ok(self.strict_symbol_node(token)),
+                Err(id) => Ok(id),
             },
-            "set" => self.parse_container("set", "{", "}"),
-            "list" => self.parse_container("list", "[", "]"),
+            "set" => self.parse_set_like("set", "{", "}"),
+            "list" => self.parse_set_like("list", "[", "]"),
             "interval" => self.parse_interval(start),
             "vector" => self.parse_container("vector", "(", ")"),
             "matrix" => self.parse_matrix(),
@@ -624,8 +914,14 @@ impl<'a> MathmlCompactParser<'a> {
                     self.skip_element(name)?;
                     Ok(self.c_sym(t, k))
                 } else if is_op_token(name) {
-                    // operator token with (unexpected) children — treat as label
-                    self.skip_element(name)?;
+                    // An operator token with (unexpected) children: keep the
+                    // label and report the children it cannot hold.
+                    let children = self.content_children(name)?;
+                    if !children.is_empty() {
+                        self.style_warning(format!(
+                            "Content MathML <{name}> is an empty operator element; its children were dropped"
+                        ));
+                    }
                     Ok(self.op_label(name))
                 } else {
                     self.parse_child_id(name)
@@ -900,22 +1196,167 @@ impl<'a> MathmlCompactParser<'a> {
                     let n = e.local_name().into_inner();
                     self.collect_apply_child(n, &e, true, &mut acc)?;
                 },
-                Event::Text(e) => {
-                    let t = e.as_ref();
-                    if !t.trim().is_empty() {
-                        let id = self.classify_text_compact(t);
-                        acc.args.push(id);
-                    }
-                },
                 Event::End(e) if e.local_name().into_inner() == tag => {
                     break;
                 },
                 Event::Eof => break,
-                _ => {},
+                event => {
+                    if let Some(text) = super::character_data(event)
+                        && !text.trim().is_empty()
+                    {
+                        let id = self.classify_text_compact(&text);
+                        acc.args.push(id);
+                    }
+                },
             }
         }
         self.unbump_depth();
         Ok(self.build_apply(op, acc))
+    }
+
+    /// Parse a child where Content MathML expects an operand or operator.
+    /// Known elements take their usual path; an unknown element is kept as a
+    /// named function and reported.
+    fn content_child(
+        &mut self,
+        name: &str,
+        start: &quick_xml::events::BytesStart<'_>,
+        is_empty: bool,
+    ) -> Result<NodeId> {
+        if is_known_element(name) {
+            if is_empty {
+                self.parse_empty_element(name, start)
+            } else {
+                self.parse_element_by_name(name, start)
+            }
+        } else {
+            self.unknown_content_element(name, is_empty)
+        }
+    }
+
+    /// Lower an element that is neither Presentation nor Content MathML as a
+    /// function named by the element, applied to its children:
+    /// `<foobar/>` → `foobar`, `<foobar><ci>x</ci></foobar>` → `foobar(x)`.
+    /// The warning names the element and points at it.
+    fn unknown_content_element(&mut self, name: &str, is_empty: bool) -> Result<NodeId> {
+        let start = self.event_start + self.source_lead;
+        let children = if is_empty {
+            SmallVec::new()
+        } else {
+            self.content_children(name)?
+        };
+        let end = self.reader.buffer_position() as usize + self.source_lead;
+        let span = crate::error::Span::new(start, end.max(start));
+        if !is_element_name(name) {
+            // Not an element name a document could mean as an operator
+            // (recovered from malformed markup): keep only the children.
+            self.content_warning_at(
+                format!("malformed MathML element name {name:?}; only its content was kept"),
+                span,
+            );
+            return Ok(self.flatten_ids(&children));
+        }
+        self.content_warning_at(
+            format!("unknown Content MathML element <{name}> was lowered to a function named {name:?}"),
+            span,
+        );
+        let label = self.c_op_named(name);
+        Ok(self.apply_function(label, &children))
+    }
+
+    /// Report a Content lowering with the source span it concerns. Like
+    /// `style_warning`, one message is reported once.
+    #[cold]
+    fn content_warning_at(&mut self, message: String, span: crate::error::Span) {
+        if self.style_warnings.len() < 100 && self.style_warnings.insert(message.clone()) {
+            self.push_diagnostic(
+                crate::error::Diagnostic {
+                    kind: crate::error::DiagnosticKind::Warning,
+                    message,
+                    span: Some(span),
+                },
+                crate::error::DiagnosticCode::ReaderInterpretation,
+            );
+        }
+    }
+
+    /// Read the children of a Content container up to `</tag>`, routing each
+    /// element through `content_child`.
+    fn content_children(&mut self, tag: &str) -> Result<SmallVec<[NodeId; 8]>> {
+        self.bump_depth(tag)?;
+        let mut children: SmallVec<[NodeId; 8]> = SmallVec::new();
+        loop {
+            match self.reader_read_event()? {
+                Event::Start(e) => {
+                    let name = e.local_name().into_inner();
+                    children.push(self.content_child(name, &e, false)?);
+                },
+                Event::Empty(e) => {
+                    let name = e.local_name().into_inner();
+                    children.push(self.content_child(name, &e, true)?);
+                },
+                Event::End(e) if e.local_name().into_inner() == tag => break,
+                Event::Eof => {
+                    self.note_unclosed(tag);
+                    break;
+                },
+                event => {
+                    if let Some(text) = super::character_data(event)
+                        && !text.trim().is_empty()
+                    {
+                        children.push(self.classify_text_compact(&text));
+                    }
+                },
+            }
+        }
+        self.unbump_depth();
+        Ok(children)
+    }
+
+    /// Read a `<csymbol>`. A symbol of a standard content dictionary that has
+    /// a MathML 3 element equivalent is returned as that element's name;
+    /// any other symbol is lowered to an identifier, with a warning.
+    fn parse_csymbol(
+        &mut self,
+        start: &quick_xml::events::BytesStart<'_>,
+    ) -> Result<std::result::Result<&'static str, NodeId>> {
+        let cd = get_attr(start, "cd");
+        let text = self.read_text_content("csymbol")?;
+        let name = text.trim();
+        if let Some(token) = cd
+            .as_deref()
+            .and_then(|cd| strict_content_symbol(cd.trim(), name))
+        {
+            return Ok(Ok(token));
+        }
+        self.style_warning(
+            "Content MathML <csymbol> operator identity was lowered to an ordinary identifier"
+                .into(),
+        );
+        Ok(Err(self.c_ident(name)))
+    }
+
+    /// A Strict Content symbol outside an operator position: a constant
+    /// keeps its glyph, an operator its name.
+    fn strict_symbol_node(&mut self, token: &str) -> NodeId {
+        match content_constant(token) {
+            Some((text, kind)) => self.c_sym(text, kind),
+            None => self.op_label(token),
+        }
+    }
+
+    /// Store a qualifier, reporting a repeated one instead of overwriting it
+    /// silently: the second value is kept beside the first.
+    fn set_qualifier(&mut self, slot: &mut Option<NodeId>, name: &str, id: NodeId) {
+        match *slot {
+            None => *slot = Some(id),
+            Some(previous) => {
+                self.style_warning(format!(
+                    "Content MathML <{name}> is repeated; the qualifiers were joined with a comma"
+                ));
+                *slot = Some(self.combine_qualifiers(&[previous, id]));
+            },
+        }
     }
 
     fn collect_apply_child(
@@ -935,34 +1376,51 @@ impl<'a> MathmlCompactParser<'a> {
                 acc.bvars.push(v);
                 acc.bvar_degrees.push(degree);
             },
-            "lowlimit" => acc.lowlimit = Some(self.parse_qualifier(name, is_empty)?),
-            "uplimit" => acc.uplimit = Some(self.parse_qualifier(name, is_empty)?),
-            "degree" => acc.degree = Some(self.parse_qualifier(name, is_empty)?),
-            "logbase" => acc.logbase = Some(self.parse_qualifier(name, is_empty)?),
-            "condition" => acc.condition = Some(self.parse_qualifier(name, is_empty)?),
-            "domainofapplication" | "momentabout" => {
-                acc.domain = Some(self.parse_qualifier(name, is_empty)?);
-            },
-            "codomain" | "image" => {
-                self.style_warning(format!(
-                    "Content MathML qualifier <{name}> is not represented and was dropped"
-                ));
-                let _ = self.parse_qualifier(name, is_empty)?;
+            "lowlimit" | "uplimit" | "degree" | "logbase" | "condition"
+            | "domainofapplication" | "momentabout" => {
+                let id = self.parse_qualifier(name, is_empty)?;
+                // An empty qualifier says nothing; keep the slot free.
+                if self.is_empty_node(id) {
+                    return Ok(());
+                }
+                let slot = match name {
+                    "lowlimit" => &mut acc.lowlimit,
+                    "uplimit" => &mut acc.uplimit,
+                    "degree" => &mut acc.degree,
+                    "logbase" => &mut acc.logbase,
+                    "condition" => &mut acc.condition,
+                    "domainofapplication" => &mut acc.domain,
+                    _ => &mut acc.momentabout,
+                };
+                let mut value = slot.take();
+                self.set_qualifier(&mut value, name, id);
+                match name {
+                    "lowlimit" => acc.lowlimit = value,
+                    "uplimit" => acc.uplimit = value,
+                    "degree" => acc.degree = value,
+                    "logbase" => acc.logbase = value,
+                    "condition" => acc.condition = value,
+                    "domainofapplication" => acc.domain = value,
+                    _ => acc.momentabout = value,
+                }
             },
             "interval" => {
-                acc.interval = Some(if is_empty {
+                let id = if is_empty {
                     let (open, close) = self.interval_delimiters(start);
                     self.c_fenced(open, close, &[])
                 } else {
                     self.parse_interval(start)?
-                });
+                };
+                // An interval qualifies only an operator that ranges over a
+                // bound variable; elsewhere it is an operand (`W(2,k)` as
+                // LaTeXML writes it). `claim_interval` decides.
+                if acc.interval_arg.is_none() {
+                    acc.interval_arg = Some(acc.args.len());
+                }
+                acc.args.push(id);
             },
             _ => {
-                let id = if is_empty {
-                    self.parse_empty_element(name, start)?
-                } else {
-                    self.parse_element_by_name(name, start)?
-                };
+                let id = self.content_child(name, start, is_empty)?;
                 acc.args.push(id);
             },
         }
@@ -973,7 +1431,8 @@ impl<'a> MathmlCompactParser<'a> {
         if is_empty {
             Ok(self.empty_row())
         } else {
-            self.parse_child_id(name)
+            let children = self.content_children(name)?;
+            Ok(self.flatten_ids(&children))
         }
     }
 
@@ -984,18 +1443,39 @@ impl<'a> MathmlCompactParser<'a> {
                 Event::Start(e) => {
                     let name = e.local_name().into_inner();
                     if is_op_token(name) {
-                        self.skip_element(name)?;
-                        return Ok(Some(COp::Token(name.to_owned())));
+                        let variant = get_attr(&e, "type");
+                        let children = self.content_children(name)?;
+                        if !children.is_empty() {
+                            self.style_warning(format!(
+                                "Content MathML <{name}> is an empty operator element; its children were dropped"
+                            ));
+                        }
+                        return Ok(Some(COp::Token {
+                            name: name.to_owned(),
+                            variant,
+                        }));
                     }
-                    let id = self.parse_element_by_name(name, &e)?;
+                    if name == "csymbol" {
+                        return Ok(Some(match self.parse_csymbol(&e)? {
+                            Ok(token) => COp::Token {
+                                name: token.to_owned(),
+                                variant: None,
+                            },
+                            Err(id) => COp::Func(id),
+                        }));
+                    }
+                    let id = self.content_child(name, &e, false)?;
                     return Ok(Some(COp::Func(id)));
                 },
                 Event::Empty(e) => {
                     let name = e.local_name().into_inner();
                     if is_op_token(name) {
-                        return Ok(Some(COp::Token(name.to_owned())));
+                        return Ok(Some(COp::Token {
+                            name: name.to_owned(),
+                            variant: get_attr(&e, "type"),
+                        }));
                     }
-                    let id = self.parse_empty_element(name, &e)?;
+                    let id = self.content_child(name, &e, true)?;
                     return Ok(Some(COp::Func(id)));
                 },
                 Event::Text(_) => continue,
@@ -1007,58 +1487,51 @@ impl<'a> MathmlCompactParser<'a> {
 
     /// `<bvar>` may contain a variable and an optional `<degree>`.
     fn parse_bvar(&mut self) -> Result<(NodeId, Option<NodeId>)> {
-        let mut var: Option<NodeId> = None;
+        let mut vars: SmallVec<[NodeId; 2]> = SmallVec::new();
         let mut degree: Option<NodeId> = None;
         loop {
             match self.reader_read_event()? {
                 Event::Start(e) => {
                     let n = e.local_name().into_inner();
                     if n == "degree" {
-                        degree = Some(self.parse_child_id("degree")?);
+                        let id = self.parse_qualifier("degree", false)?;
+                        self.set_qualifier(&mut degree, "degree", id);
                     } else {
-                        let id = self.parse_element_by_name(n, &e)?;
-                        if var.is_none() {
-                            var = Some(id);
-                        }
+                        vars.push(self.content_child(n, &e, false)?);
                     }
                 },
                 Event::Empty(e) => {
                     let n = e.local_name().into_inner();
-                    if n == "degree" {
-                        degree = Some(self.empty_row());
-                    } else {
-                        let id = self.parse_empty_element(n, &e)?;
-                        if var.is_none() {
-                            var = Some(id);
-                        }
-                    }
-                },
-                Event::Text(e) => {
-                    let t = e.as_ref();
-                    if !t.trim().is_empty() && var.is_none() {
-                        var = Some(self.classify_text_compact(t));
-                    }
-                },
-                Event::CData(e) => {
-                    let t = e.xml10_content();
-                    if !t.trim().is_empty() && var.is_none() {
-                        var = Some(self.classify_text_compact(t.as_ref()));
-                    }
-                },
-                Event::GeneralRef(e) => {
-                    let t = super::resolve_general_ref(&e);
-                    if !t.trim().is_empty() && var.is_none() {
-                        var = Some(self.classify_text_compact(&t));
+                    if n != "degree" {
+                        vars.push(self.content_child(n, &e, true)?);
                     }
                 },
                 Event::End(e) if e.local_name().into_inner() == "bvar" => {
                     break;
                 },
                 Event::Eof => break,
-                _ => {},
+                event => {
+                    if let Some(text) = super::character_data(event)
+                        && !text.trim().is_empty()
+                    {
+                        vars.push(self.classify_text_compact(&text));
+                    }
+                },
             }
         }
-        let var = var.unwrap_or_else(|| self.empty_row());
+        let var = match vars.as_slice() {
+            [] => self.empty_row(),
+            [only] => *only,
+            _ => {
+                // One bvar holds one variable; keep the extra content
+                // visible rather than choosing one of them.
+                self.style_warning(
+                    "Content MathML <bvar> holds more than one variable; they were kept together"
+                        .into(),
+                );
+                self.c_row(&vars)
+            },
+        };
         // An empty `<degree/>` carries no useful order.  Keep non-empty
         // degrees alongside the variable so `diff`/`partialdiff` can use
         // both the MathML bvar form and the sibling qualifier form.
@@ -1092,7 +1565,12 @@ impl<'a> MathmlCompactParser<'a> {
     }
 
     fn parse_container(&mut self, tag: &str, open: &str, close: &str) -> Result<NodeId> {
-        let children = self.parse_children(tag)?;
+        let children = self.content_children(tag)?;
+        let items = self.comma_items(&children);
+        Ok(self.c_fenced(open, close, &items))
+    }
+
+    fn comma_items(&mut self, children: &[NodeId]) -> SmallVec<[NodeId; 8]> {
         let mut items: SmallVec<[NodeId; 8]> = SmallVec::new();
         for (i, &c) in children.iter().enumerate() {
             if i > 0 {
@@ -1101,7 +1579,90 @@ impl<'a> MathmlCompactParser<'a> {
             }
             items.push(c);
         }
+        items
+    }
+
+    /// Read the children of a binding container (`set`, `list`, `lambda`,
+    /// `bind`) with the same qualifier handling as `<apply>`.
+    fn collect_bound(&mut self, tag: &str) -> Result<Applied> {
+        self.bump_depth(tag)?;
+        let mut acc = Applied::default();
+        loop {
+            match self.reader_read_event()? {
+                Event::Start(e) => {
+                    let n = e.local_name().into_inner();
+                    self.collect_apply_child(n, &e, false, &mut acc)?;
+                },
+                Event::Empty(e) => {
+                    let n = e.local_name().into_inner();
+                    self.collect_apply_child(n, &e, true, &mut acc)?;
+                },
+                Event::End(e) if e.local_name().into_inner() == tag => break,
+                Event::Eof => {
+                    self.note_unclosed(tag);
+                    break;
+                },
+                event => {
+                    if let Some(text) = super::character_data(event)
+                        && !text.trim().is_empty()
+                    {
+                        let id = self.classify_text_compact(&text);
+                        acc.args.push(id);
+                    }
+                },
+            }
+        }
+        self.unbump_depth();
+        acc.claim_interval(false);
+        Ok(acc)
+    }
+
+    /// `<set>`/`<list>`: an enumeration `{a, b}`, or with bound variables a
+    /// set-builder `{x² ∣ x ∈ D, x < 5}` (MathML 3 §4.4.6.1).
+    fn parse_set_like(&mut self, tag: &str, open: &str, close: &str) -> Result<NodeId> {
+        let mut a = self.collect_bound(tag)?;
+        if !a.has_qualifiers() {
+            let items = self.comma_items(&a.args);
+            return Ok(self.c_fenced(open, close, &items));
+        }
+        let args = std::mem::take(&mut a.args);
+        let bvars = a.bvars.clone();
+        let body = if args.is_empty() {
+            self.list_bvars(&bvars)
+        } else {
+            let items = self.comma_items(&args);
+            self.c_row(&items)
+        };
+        let qualifier = self.lower_qualifier(
+            &mut a,
+            LowerStyle {
+                equate_bounds: true,
+                list_bvars: false,
+            },
+        );
+        // The bound variables are shown by the body (or the qualifier).
+        a.bvars.clear();
+        self.report_unused_qualifiers(tag, &a);
+        let mut items: SmallVec<[NodeId; 4]> = SmallVec::new();
+        items.push(body);
+        if let Some((lower, upper)) = qualifier {
+            let mid = self.c_sym("\u{2223}", SymbolKind::Relation);
+            items.push(mid);
+            items.push(lower);
+            if let Some(upper) = upper {
+                // A range given by lowlimit/uplimit: `i = a, …, b`.
+                let comma = self.c_sym(",", SymbolKind::Punctuation);
+                let dots = self.c_sym("\u{2026}", SymbolKind::Ordinary);
+                let comma2 = self.c_sym(",", SymbolKind::Punctuation);
+                items.extend([comma, dots, comma2, upper]);
+            }
+        }
         Ok(self.c_fenced(open, close, &items))
+    }
+
+    fn list_bvars(&mut self, bvars: &[NodeId]) -> NodeId {
+        let items = self.comma_items(bvars);
+        self.c_row(&items)
     }
 
     fn empty_matrix(&mut self) -> NodeId {
@@ -1183,11 +1744,22 @@ impl<'a> MathmlCompactParser<'a> {
                         }
                         rows.push(cells.to_vec());
                     } else {
-                        let _ = self.parse_element_by_name(n, &e)?;
+                        let _ = self.content_child(n, &e, false)?;
+                        self.style_warning(format!(
+                            "Content MathML <matrix> holds <{n}>, which is not a <matrixrow>; it was dropped"
+                        ));
                     }
                 },
                 Event::Empty(e) => {
-                    if e.local_name().into_inner() == "matrixrow" {
+                    if e.local_name().into_inner() != "matrixrow" {
+                        let n = e.local_name().into_inner();
+                        let id = self.content_child(n, &e, true)?;
+                        if !self.is_empty_node(id) {
+                            self.style_warning(format!(
+                                "Content MathML <matrix> holds <{n}>, which is not a <matrixrow>; it was dropped"
+                            ));
+                        }
+                    } else {
                         let row_count = rows
                             .len()
                             .checked_add(1)
@@ -1249,31 +1821,49 @@ impl<'a> MathmlCompactParser<'a> {
                     let n = e.local_name().into_inner();
                     match n {
                         "piece" => {
-                            let kids = self.parse_children("piece")?;
+                            let kids = self.content_children("piece")?;
                             let val = kids.first().copied().unwrap_or_else(|| self.empty_row());
                             let cond = if kids.len() >= 2 {
                                 let label = self.c_text("if ");
-                                self.c_row(&[label, kids[1]])
+                                let condition = self.extra_operands("piece", 2, &kids[1..]);
+                                self.c_row(&[label, condition])
                             } else {
                                 self.empty_row()
                             };
                             rows.push((val, cond));
                         },
                         "otherwise" => {
-                            let kids = self.parse_children("otherwise")?;
-                            let val = kids.first().copied().unwrap_or_else(|| self.empty_row());
+                            let kids = self.content_children("otherwise")?;
+                            let val = if kids.is_empty() {
+                                self.empty_row()
+                            } else {
+                                self.extra_operands("otherwise", 1, &kids)
+                            };
                             let cond = self.c_text("otherwise");
                             rows.push((val, cond));
                         },
                         _ => {
-                            let _ = self.parse_element_by_name(n, &e)?;
+                            // Not a case: keep it as a row of its own.
+                            self.style_warning(format!(
+                                "Content MathML <piecewise> holds <{n}>, which is not a <piece> or <otherwise>; it was kept as an unconditional row"
+                            ));
+                            let val = self.content_child(n, &e, false)?;
+                            rows.push((val, self.empty_row()));
                         },
                     }
                 },
                 Event::Empty(e) => match e.local_name().into_inner() {
                     "piece" => rows.push((self.empty_row(), self.empty_row())),
                     "otherwise" => rows.push((self.empty_row(), self.c_text("otherwise"))),
-                    _ => {},
+                    n => {
+                        let val = self.content_child(n, &e, true)?;
+                        if !self.is_empty_node(val) {
+                            self.style_warning(format!(
+                                "Content MathML <piecewise> holds <{n}>, which is not a <piece> or <otherwise>; it was kept as an unconditional row"
+                            ));
+                            rows.push((val, self.empty_row()));
+                        }
+                    },
                 },
                 Event::End(e) if e.local_name().into_inner() == "piecewise" => {
                     break;
@@ -1321,117 +1911,96 @@ impl<'a> MathmlCompactParser<'a> {
     }
 
     fn parse_lambda(&mut self) -> Result<NodeId> {
-        self.bump_depth("lambda")?;
-        let mut bvars: Vec<NodeId> = Vec::new();
-        let mut body: Option<NodeId> = None;
-        loop {
-            match self.reader_read_event()? {
-                Event::Start(e) => {
-                    let n = e.local_name().into_inner();
-                    if n == "bvar" {
-                        let (var, _) = self.parse_bvar()?;
-                        bvars.push(var);
-                    } else {
-                        let id = self.parse_element_by_name(n, &e)?;
-                        if body.is_none() {
-                            body = Some(id);
-                        }
-                    }
-                },
-                Event::Empty(e) => {
-                    let n = e.local_name().into_inner();
-                    if n == "bvar" {
-                        bvars.push(self.empty_row());
-                    } else {
-                        let id = self.parse_empty_element(n, &e)?;
-                        if body.is_none() {
-                            body = Some(id);
-                        }
-                    }
-                },
-                Event::End(e) if e.local_name().into_inner() == "lambda" => {
-                    break;
-                },
-                Event::Eof => break,
-                _ => {},
-            }
-        }
-        self.unbump_depth();
-        // λ var₁,var₂ . body
+        let a = self.collect_bound("lambda")?;
+        Ok(self.lambda(a))
+    }
+
+    /// `λ x ∈ D, cond . body` (MathML 3 §4.3.10.1).
+    fn lambda(&mut self, mut a: Applied) -> NodeId {
         let mut row: SmallVec<[NodeId; 8]> = SmallVec::new();
         let lambda = self.c_sym("\u{03BB}", SymbolKind::Alphabetic);
         row.push(lambda);
-        for (i, &v) in bvars.iter().enumerate() {
-            if i > 0 {
-                let c = self.c_sym(",", SymbolKind::Punctuation);
-                row.push(c);
+        if let Some((binders, upper)) = self.lower_qualifier(
+            &mut a,
+            LowerStyle {
+                equate_bounds: true,
+                list_bvars: true,
+            },
+        ) {
+            row.push(binders);
+            if let Some(upper) = upper {
+                // An uplimit on a lambda bounds its variable from above.
+                let le = self.c_sym("\u{2264}", SymbolKind::Relation);
+                row.extend([le, upper]);
             }
-            row.push(v);
         }
         let dot = self.c_sym(".", SymbolKind::Punctuation);
         row.push(dot);
-        if let Some(b) = body {
-            row.push(b);
+        let args = std::mem::take(&mut a.args);
+        if !args.is_empty() {
+            let body = self.single_body("lambda", &args);
+            row.push(body);
         }
-        Ok(self.c_row(&row))
+        self.report_unused_qualifiers("lambda", &a);
+        self.c_row(&row)
     }
 
-    /// Lower a Content MathML `<bind>` to a visible function-like form while
-    /// reporting that binding semantics and declaration scope are outside the
-    /// presentation AST. Keeping the operator, binders, and body visible is
-    /// preferable to silently returning only the body.
+    /// Lower a Content MathML `<bind>`. A quantifier or lambda head keeps its
+    /// usual presentation; any other binder becomes a visible function-like
+    /// form `head(bvars): body`, with a warning that binding scope is not
+    /// represented.
     fn parse_bind(&mut self) -> Result<NodeId> {
         self.bump_depth("bind")?;
-        let mut head: Option<NodeId> = None;
-        let mut bvars: Vec<NodeId> = Vec::new();
-        let mut body: Option<NodeId> = None;
-        loop {
-            match self.reader_read_event()? {
-                Event::Start(e) => {
-                    let name = e.local_name().into_inner();
-                    if name == "bvar" {
-                        let (var, _) = self.parse_bvar()?;
-                        bvars.push(var);
-                    } else {
-                        let id = self.parse_element_by_name(name, &e)?;
-                        if head.is_none() {
-                            head = Some(id);
-                        } else if body.is_none() {
-                            body = Some(id);
-                        }
-                    }
-                },
-                Event::Empty(e) => {
-                    let name = e.local_name().into_inner();
-                    if name == "bvar" {
-                        bvars.push(self.empty_row());
-                    } else {
-                        let id = self.parse_empty_element(name, &e)?;
-                        if head.is_none() {
-                            head = Some(id);
-                        } else if body.is_none() {
-                            body = Some(id);
-                        }
-                    }
-                },
-                Event::End(e) if e.local_name().into_inner() == "bind" => break,
-                Event::Eof => break,
+        let op = self.read_content_operator()?;
+        let Some(op) = op else {
+            self.unbump_depth();
+            self.style_warning("Content MathML empty <bind> has no visible binding body".into());
+            return Ok(self.empty_row());
+        };
+        let a = self.collect_bound("bind")?;
+        self.unbump_depth();
+        if let COp::Token { name, .. } = &op {
+            match name.as_str() {
+                "forall" => return Ok(self.quantifier("\u{2200}", a)),
+                "exists" => return Ok(self.quantifier("\u{2203}", a)),
+                "lambda" => return Ok(self.lambda(a)),
                 _ => {},
             }
         }
-        self.unbump_depth();
         self.style_warning(
             "Content MathML <bind> binding scope was lowered to a visible presentation form".into(),
         );
-        let head = head.unwrap_or_else(|| self.empty_row());
-        let binders = if bvars.is_empty() {
+        let head = match op {
+            COp::Func(id) => id,
+            COp::Token { name, .. } => self.op_label(&name),
+        };
+        Ok(self.bind_generic(head, a))
+    }
+
+    fn bind_generic(&mut self, head: NodeId, mut a: Applied) -> NodeId {
+        let binders = match self.lower_qualifier(
+            &mut a,
+            LowerStyle {
+                equate_bounds: true,
+                list_bvars: true,
+            },
+        ) {
+            None => self.empty_row(),
+            Some((lower, None)) => self.c_fenced("(", ")", &[lower]),
+            Some((lower, Some(upper))) => {
+                let comma = self.c_sym(",", SymbolKind::Punctuation);
+                self.c_fenced("(", ")", &[lower, comma, upper])
+            },
+        };
+        let args = std::mem::take(&mut a.args);
+        let body = if args.is_empty() {
             self.empty_row()
         } else {
-            self.c_fenced("(", ")", &bvars)
+            self.single_body("bind", &args)
         };
-        let body = body.unwrap_or_else(|| self.empty_row());
+        self.report_unused_qualifiers("bind", &a);
         let colon = self.c_sym(":", SymbolKind::Punctuation);
-        Ok(self.c_row(&[head, binders, colon, body]))
+        self.c_row(&[head, binders, colon, body])
     }
 
     fn c_text(&mut self, s: &str) -> NodeId {
@@ -1441,33 +2010,146 @@ impl<'a> MathmlCompactParser<'a> {
     }
 
     /// Build a presentation node from an apply's operator + operands.
-    fn build_apply(&mut self, op: COp, a: Applied) -> NodeId {
-        let token = match op {
-            COp::Func(f) => {
-                // Function application: f(args)
-                let arg = self.func_arg(&a.args);
-                if a.args.is_empty() {
-                    return f;
-                }
-                let af = self.c_sym("\u{2061}", SymbolKind::Ordinary); // ApplyFunction
-                let row = [f, af, arg];
-                return self.c_row(&row);
+    fn build_apply(&mut self, op: COp, mut a: Applied) -> NodeId {
+        a.claim_interval(
+            matches!(&op, COp::Token { name, .. } if matches!(name.as_str(), "int" | "sum" | "product")),
+        );
+        match op {
+            COp::Func(f) => self.generic_apply(f, a, None),
+            COp::Token { name, variant } => {
+                let id = self.build_token_apply(&name, variant.as_deref(), &mut a);
+                self.report_unused_qualifiers(&name, &a);
+                id
             },
-            COp::Token(t) => t,
-        };
-        self.build_token_apply(&token, a)
+        }
     }
 
-    fn build_token_apply(&mut self, token: &str, a: Applied) -> NodeId {
-        use SymbolKind::*;
-        let args = &a.args;
-        if matches!(
+    /// Report qualifiers that the lowering of `owner` did not use.
+    fn report_unused_qualifiers(&mut self, owner: &str, a: &Applied) {
+        for qualifier in a.unused_qualifiers() {
+            self.style_warning(format!(
+                "Content MathML qualifier <{qualifier}> is not used by <{owner}> and was dropped"
+            ));
+        }
+    }
+
+    /// `head ⁡ (args)`, or the head alone without arguments.
+    fn apply_function(&mut self, head: NodeId, args: &[NodeId]) -> NodeId {
+        if args.is_empty() {
+            return head;
+        }
+        let arg = self.func_arg(args);
+        let af = self.c_sym("\u{2061}", SymbolKind::Ordinary); // ApplyFunction
+        self.c_row(&[head, af, arg])
+    }
+
+    /// The operand of an operator that takes exactly one. More operands are
+    /// kept as a comma list and reported.
+    fn single_body(&mut self, owner: &str, args: &[NodeId]) -> NodeId {
+        match args {
+            [] => self.empty_row(),
+            [only] => *only,
+            _ => self.extra_operands(owner, 1, args),
+        }
+    }
+
+    /// Keep `args` as one comma-separated operand and report that `owner`
+    /// expected `expected` of them.
+    fn extra_operands(&mut self, owner: &str, expected: usize, args: &[NodeId]) -> NodeId {
+        if args.len() > 1 {
+            self.style_warning(format!(
+                "Content MathML <{owner}> expects {expected} operand{}; the extra operands were kept as a list",
+                if expected == 1 { "" } else { "s" }
+            ));
+        }
+        self.func_arg_raw(args)
+    }
+
+    /// A function application with every qualifier shown as a script on the
+    /// head: `f_{x∈D}^{b}(args)`. Standard named operators (`max`, `min`, …)
+    /// use this form by convention; for any other head the scripts are an
+    /// interpretation and are reported.
+    fn generic_apply(&mut self, head: NodeId, mut a: Applied, token: Option<&str>) -> NodeId {
+        let head = if a.has_qualifiers() {
+            if !token.is_some_and(qualified_named_operator) {
+                self.style_warning(format!(
+                    "Content MathML qualifiers on {} were shown as scripts on the operator",
+                    token.map_or_else(|| "a function".to_owned(), |t| format!("<{t}>"))
+                ));
+            }
+            self.qualified_head(head, &mut a)
+        } else {
+            head
+        };
+        let args = std::mem::take(&mut a.args);
+        self.apply_function(head, &args)
+    }
+
+    fn qualified_head(&mut self, head: NodeId, a: &mut Applied) -> NodeId {
+        let (mut lower, mut upper) = self
+            .lower_qualifier(
+                a,
+                LowerStyle {
+                    equate_bounds: true,
+                    list_bvars: true,
+                },
+            )
+            .map_or((None, None), |(lower, upper)| (Some(lower), upper));
+        let mut lower_extra: SmallVec<[NodeId; 4]> = SmallVec::new();
+        lower_extra.extend(lower.take());
+        lower_extra.extend(a.logbase.take());
+        lower_extra.extend(a.momentabout.take());
+        let lower = (!lower_extra.is_empty()).then(|| self.combine_qualifiers(&lower_extra));
+        let mut upper_parts: SmallVec<[NodeId; 2]> = SmallVec::new();
+        upper_parts.extend(upper.take());
+        upper_parts.extend(a.degree.take());
+        upper_parts.extend(std::mem::take(&mut a.bvar_degrees).into_iter().flatten());
+        let upper = (!upper_parts.is_empty()).then(|| self.combine_qualifiers(&upper_parts));
+        let lower = lower.filter(|&id| !self.is_empty_node(id));
+        match (lower, upper) {
+            (Some(sub), Some(sup)) => self
+                .arena
+                .push_node(CompactNode::SubSup { base: head, sub, sup }),
+            (Some(sub), None) => self.c_sub(head, sub),
+            (None, Some(sup)) => self.c_sup(head, sup),
+            (None, None) => head,
+        }
+    }
+
+    /// Infix operators whose meaning needs at least two operands. With fewer
+    /// the symbol would vanish (`eq(a)` → `a`), so they use the named form.
+    fn infix_needs_two(token: &str) -> bool {
+        !matches!(
             token,
-            "selector" | "domain" | "codomain" | "image" | "moment" | "momentabout"
-        ) {
+            "plus" | "times" | "and" | "or" | "xor" | "union" | "intersect" | "compose"
+        )
+    }
+
+    fn build_token_apply(&mut self, token: &str, variant: Option<&str>, a: &mut Applied) -> NodeId {
+        use SymbolKind::*;
+        if matches!(token, "selector" | "domain" | "codomain" | "image") {
             self.style_warning(format!(
                 "Content MathML operator <{token}> was lowered generically; its semantic metadata is not represented"
             ));
+        }
+        if let Some(op) = big_operator(token)
+            && a.has_range_qualifiers()
+        {
+            return self.nary(op, token, a);
+        }
+        let mut args = std::mem::take(&mut a.args);
+        if token == "tendsto" && args.len() == 2 {
+            match variant.map(str::trim) {
+                None | Some("" | "two-sided" | "all") => {},
+                Some(side @ ("above" | "below")) => {
+                    let sign = if side == "above" { "+" } else { "\u{2212}" };
+                    let sign = self.c_sym(sign, BinaryOp);
+                    args[1] = self.c_sup(args[1], sign);
+                },
+                Some(other) => self.style_warning(format!(
+                    "Content MathML <tendsto type=\"{other}\"> is not a known direction; it was dropped"
+                )),
+            }
         }
         if token == "minus" && args.len() == 1 {
             let m = self.c_sym("\u{2212}", SymbolKind::BinaryOp);
@@ -1476,17 +2158,36 @@ impl<'a> MathmlCompactParser<'a> {
             return self.c_row(&row);
         }
         if let Some(spec) = Self::infix_spec(token) {
-            return self.join_classified_infix(args, spec);
+            if args.is_empty() || (args.len() == 1 && Self::infix_needs_two(token)) {
+                self.style_warning(format!(
+                    "Content MathML <{token}> has fewer operands than its infix form needs; it was written as a named function"
+                ));
+                a.args = args;
+                return self.generic_named(token, a);
+            }
+            return self.join_classified_infix(&args, spec);
+        }
+        // Operators of fixed arity. Another operand count has no faithful
+        // special form, so it keeps the named function form, reported.
+        let arity = match token {
+            "divide" | "power" => Some(2),
+            "factorial" | "not" => Some(1),
+            _ => None,
+        };
+        if let Some(arity) = arity
+            && args.len() != arity
+        {
+            self.style_warning(format!(
+                "Content MathML <{token}> expects {arity} operand{}, got {}; it was written as a named function",
+                if arity == 1 { "" } else { "s" },
+                args.len()
+            ));
+            a.args = args;
+            return self.generic_named(token, a);
         }
         match token {
-            "divide" => {
-                if args.len() >= 2 {
-                    self.c_frac(args[0], args[1])
-                } else {
-                    self.func_arg(args)
-                }
-            },
-            "power" if args.len() >= 2 => {
+            "divide" => self.c_frac(args[0], args[1]),
+            "power" => {
                 let base_needs_group = self.row_infix(args[0]).is_some_and(|class| {
                     class == InfixClass::Unary || class.precedence() <= InfixClass::Add.precedence()
                 }) || self.is_nary_node(args[0])
@@ -1499,8 +2200,8 @@ impl<'a> MathmlCompactParser<'a> {
                 self.c_sup(base, args[1])
             },
             "root" => {
-                let radicand = args.first().copied().unwrap_or_else(|| self.empty_row());
-                match a.degree {
+                let radicand = self.single_body("root", &args);
+                match a.degree.take() {
                     Some(d) if !self.is_two(d) => self
                         .arena
                         .push_node(CompactNode::Root { index: d, radicand }),
@@ -1508,15 +2209,15 @@ impl<'a> MathmlCompactParser<'a> {
                 }
             },
             "abs" | "card" => {
-                let inner = self.func_arg_raw(args);
+                let inner = self.func_arg_raw(&args);
                 self.c_fenced("|", "|", &[inner])
             },
             "floor" => {
-                let inner = self.func_arg_raw(args);
+                let inner = self.func_arg_raw(&args);
                 self.c_fenced("\u{230A}", "\u{230B}", &[inner])
             },
             "ceiling" => {
-                let inner = self.func_arg_raw(args);
+                let inner = self.func_arg_raw(&args);
                 self.c_fenced("\u{2308}", "\u{2309}", &[inner])
             },
             "factorial" => {
@@ -1526,11 +2227,11 @@ impl<'a> MathmlCompactParser<'a> {
                 self.c_row(&row)
             },
             "conjugate" => {
-                let base = self.func_arg_raw(args);
+                let base = self.func_arg_raw(&args);
                 self.c_overbar(base)
             },
-            "mean" => {
-                let base = self.func_arg_raw(args);
+            "mean" if !a.has_qualifiers() => {
+                let base = self.func_arg_raw(&args);
                 self.c_overbar(base)
             },
             "not" => {
@@ -1540,73 +2241,114 @@ impl<'a> MathmlCompactParser<'a> {
                 self.c_row(&row)
             },
             "transpose" => {
-                let base = self.func_arg_raw(args);
+                let base = self.func_arg_raw(&args);
                 let t = self.c_ident("T");
                 self.c_sup(base, t)
             },
             "inverse" => {
-                let base = self.func_arg_raw(args);
+                let base = self.func_arg_raw(&args);
                 let m1 = self.c_num("-1");
                 self.c_sup(base, m1)
             },
-            "real" => self.prefix_symbol("\u{211C}", args), // ℜ
-            "imaginary" => self.prefix_symbol("\u{2111}", args), // ℑ
-            "grad" => self.prefix_symbol("\u{2207}", args),
+            "real" => self.prefix_symbol("\u{211C}", &args), // ℜ
+            "imaginary" => self.prefix_symbol("\u{2111}", &args), // ℑ
+            "grad" => self.prefix_symbol("\u{2207}", &args),
             "laplacian" => {
                 let nabla = self.c_sym("\u{2207}", Ordinary);
                 let two = self.c_num("2");
                 let sq = self.c_sup(nabla, two);
-                let arg = self.func_arg(args);
+                let arg = self.func_arg(&args);
                 let row = [sq, arg];
                 self.c_row(&row)
             },
             "divergence" => {
                 let nabla = self.c_sym("\u{2207}", Ordinary);
                 let dot = self.c_sym("\u{22C5}", BinaryOp);
-                let arg = self.func_arg(args);
+                let arg = self.func_arg(&args);
                 let row = [nabla, dot, arg];
                 self.c_row(&row)
             },
             "curl" => {
                 let nabla = self.c_sym("\u{2207}", Ordinary);
                 let cross = self.c_sym("\u{00D7}", BinaryOp);
-                let arg = self.func_arg(args);
+                let arg = self.func_arg(&args);
                 let row = [nabla, cross, arg];
                 self.c_row(&row)
             },
-            "forall" => self.quantifier("\u{2200}", a),
-            "exists" => self.quantifier("\u{2203}", a),
-            // Big operators
-            "sum" => self.nary('\u{2211}', a),
-            "product" => self.nary('\u{220F}', a),
-            "int" => self.integral(a),
-            "limit" => self.limit(a),
-            "diff" => self.diff(a),
-            "partialdiff" => self.partialdiff(a),
+            "forall" | "exists" => {
+                a.args = args;
+                let sym = if token == "forall" { "\u{2200}" } else { "\u{2203}" };
+                self.quantifier_in(sym, token, a)
+            },
+            "int" => {
+                a.args = args;
+                self.integral(a)
+            },
+            "limit" => {
+                a.args = args;
+                self.limit(a)
+            },
+            "diff" | "partialdiff" => {
+                a.args = args;
+                self.derivative(a, token == "partialdiff")
+            },
+            "moment" => self.moment(&args, a),
+            "lambda" => {
+                a.args = args;
+                let taken = std::mem::take(a);
+                self.lambda(taken)
+            },
             // Functions with the token as upright label
             "log" => {
                 let label = self.c_op_named("log");
-                let head = if let Some(b) = a.logbase {
+                let head = if let Some(b) = a.logbase.take() {
                     self.c_sub(label, b)
                 } else {
                     label
                 };
-                let arg = self.func_arg(args);
-                let af = self.c_sym("\u{2061}", Ordinary);
-                let row = [head, af, arg];
-                self.c_row(&row)
+                self.apply_function_always(head, &args)
             },
             _ => {
-                // Generic upright-named function application: token(args).
-                let label = self.c_op_named(token);
-                if args.is_empty() {
-                    return label;
-                }
-                let arg = self.func_arg(args);
-                let af = self.c_sym("\u{2061}", Ordinary);
-                let row = [label, af, arg];
-                self.c_row(&row)
+                a.args = args;
+                self.generic_named(token, a)
             },
+        }
+    }
+
+    /// `name(args)` with the token as an upright operator name, qualifiers
+    /// shown as scripts.
+    fn generic_named(&mut self, token: &str, a: &mut Applied) -> NodeId {
+        let label = self.c_op_named(token);
+        let taken = std::mem::take(a);
+        self.generic_apply(label, taken, Some(token))
+    }
+
+    /// `head ⁡ arg`, keeping the function-application marker even for an
+    /// empty argument (the historical `log` form).
+    fn apply_function_always(&mut self, head: NodeId, args: &[NodeId]) -> NodeId {
+        let arg = self.func_arg(args);
+        let af = self.c_sym("\u{2061}", SymbolKind::Ordinary);
+        self.c_row(&[head, af, arg])
+    }
+
+    /// `⟨X^{n}⟩_{p}`: the n-th moment of X about p (MathML 3 `moment` with `degree` and `momentabout`).
+    fn moment(&mut self, args: &[NodeId], a: &mut Applied) -> NodeId {
+        let inner = self.func_arg_raw(args);
+        let inner = match a.degree.take() {
+            Some(degree) => {
+                let base = if self.is_simple(inner) {
+                    inner
+                } else {
+                    self.c_fenced("(", ")", &[inner])
+                };
+                self.c_sup(base, degree)
+            },
+            None => inner,
+        };
+        let angle = self.c_fenced("\u{27E8}", "\u{27E9}", &[inner]);
+        match a.momentabout.take() {
+            Some(about) => self.c_sub(angle, about),
+            None => angle,
         }
     }
 
@@ -1664,23 +2406,42 @@ impl<'a> MathmlCompactParser<'a> {
         self.c_op_named(token)
     }
 
-    fn quantifier(&mut self, sym: &str, a: Applied) -> NodeId {
+    fn quantifier(&mut self, sym: &str, mut a: Applied) -> NodeId {
+        let owner = if sym == "\u{2200}" { "forall" } else { "exists" };
+        let id = self.quantifier_in(sym, owner, &mut a);
+        self.report_unused_qualifiers(owner, &a);
+        id
+    }
+
+    /// `∀ x ∈ D, cond : body` (MathML 3 §4.3.7).
+    fn quantifier_in(&mut self, sym: &str, owner: &str, a: &mut Applied) -> NodeId {
         let mut row: SmallVec<[NodeId; 8]> = SmallVec::new();
         let q = self.c_sym(sym, SymbolKind::Ordinary);
         row.push(q);
-        for (i, &v) in a.bvars.iter().enumerate() {
-            if i > 0 {
-                let c = self.c_sym(",", SymbolKind::Punctuation);
-                row.push(c);
+        // The condition follows the variables after a comma, as before; the
+        // other qualifiers bind the variables directly.
+        let condition = a.condition.take();
+        if let Some((binders, upper)) = self.lower_qualifier(
+            a,
+            LowerStyle {
+                equate_bounds: true,
+                list_bvars: true,
+            },
+        ) {
+            row.push(binders);
+            if let Some(upper) = upper {
+                let le = self.c_sym("\u{2264}", SymbolKind::Relation);
+                row.extend([le, upper]);
             }
-            row.push(v);
         }
-        if let Some(cond) = a.condition {
+        if let Some(cond) = condition {
             let c = self.c_sym(",", SymbolKind::Punctuation);
             row.push(c);
             row.push(cond);
         }
-        if let Some(&body) = a.args.first() {
+        let args = std::mem::take(&mut a.args);
+        if !args.is_empty() {
+            let body = self.single_body(owner, &args);
             let colon = self.c_sym(":", SymbolKind::Punctuation);
             row.push(colon);
             row.push(body);
@@ -1688,10 +2449,20 @@ impl<'a> MathmlCompactParser<'a> {
         self.c_row(&row)
     }
 
-    fn nary(&mut self, op: char, a: Applied) -> NodeId {
-        let sub = self.sum_lower(&a);
-        let sup = a.uplimit.unwrap_or_else(|| self.empty_row());
-        let body = a.args.first().copied().unwrap_or_else(|| self.empty_row());
+    /// A big operator `∑`, `∏`, `⋃`, … with its qualifiers as limits.
+    fn nary(&mut self, op: char, owner: &str, a: &mut Applied) -> NodeId {
+        let (sub, sup) = match self.lower_qualifier(
+            a,
+            LowerStyle {
+                equate_bounds: true,
+                list_bvars: true,
+            },
+        ) {
+            Some((lower, upper)) => (lower, upper.unwrap_or_else(|| self.empty_row())),
+            None => (self.empty_row(), self.empty_row()),
+        };
+        let args = std::mem::take(&mut a.args);
+        let body = self.single_body(owner, &args);
         self.arena.push_node(CompactNode::Nary {
             op,
             sub,
@@ -1701,23 +2472,83 @@ impl<'a> MathmlCompactParser<'a> {
         })
     }
 
-    /// Build the lower script of a sum/product: "bvar = lowlimit" or condition.
-    fn sum_lower(&mut self, a: &Applied) -> NodeId {
-        if let Some(low) = a.lowlimit {
-            if let Some(&bv) = a.bvars.first() {
-                let eq = self.c_sym("=", SymbolKind::Relation);
-                let row = [bv, eq, low];
-                return self.c_row(&row);
+    /// The endpoints of a closed two-element interval, `[a, b]`.
+    fn closed_interval_bounds(&self, id: NodeId) -> Option<(NodeId, NodeId)> {
+        let CompactNode::Fenced {
+            open,
+            close,
+            content,
+        } = *self.arena.node(id)
+        else {
+            return None;
+        };
+        if self.arena.str_val(open) != "[" || self.arena.str_val(close) != "]" {
+            return None;
+        }
+        match *self.arena.children(content) {
+            [low, comma, high] if matches!(self.arena.node(comma), CompactNode::Symbol(SymbolKind::Punctuation, sid) if self.arena.str_val(*sid) == ",") => {
+                Some((low, high))
+            },
+            _ => None,
+        }
+    }
+
+    /// Consume the range qualifiers (`bvar`, `lowlimit`, `uplimit`,
+    /// `interval`, `domainofapplication`, `condition`) into a lower script
+    /// and an optional upper script. Nothing is dropped: each present
+    /// qualifier contributes a comma-separated part of the lower script, or
+    /// the upper script. Returns `None` when there is nothing to show.
+    fn lower_qualifier(
+        &mut self,
+        a: &mut Applied,
+        style: LowerStyle,
+    ) -> Option<(NodeId, Option<NodeId>)> {
+        let bvars = std::mem::take(&mut a.bvars);
+        let mut bvar_list = (!bvars.is_empty()).then(|| self.list_bvars(&bvars));
+        let mut parts: SmallVec<[NodeId; 4]> = SmallVec::new();
+        let mut upper = a.uplimit.take();
+        let mut low = a.lowlimit.take();
+        let mut interval = a.interval.take();
+        if low.is_none()
+            && upper.is_none()
+            && let Some((from, to)) = interval.and_then(|id| self.closed_interval_bounds(id))
+        {
+            // A closed interval is the same range as lowlimit/uplimit.
+            low = Some(from);
+            upper = Some(to);
+            interval = None;
+        }
+        if let Some(low) = low {
+            match bvar_list.take().filter(|_| style.equate_bounds) {
+                Some(vars) => {
+                    let eq = self.c_sym("=", SymbolKind::Relation);
+                    parts.push(self.c_row(&[vars, eq, low]));
+                },
+                None => parts.push(low),
             }
-            return low;
         }
-        if let Some(cond) = a.condition {
-            return cond;
+        for set in [interval, a.domain.take()].into_iter().flatten() {
+            match bvar_list.take() {
+                Some(vars) => {
+                    let belongs = self.c_sym("\u{2208}", SymbolKind::Relation);
+                    parts.push(self.c_row(&[vars, belongs, set]));
+                },
+                None => parts.push(set),
+            }
         }
-        if let Some(&bv) = a.bvars.first() {
-            return bv;
+        if let Some(condition) = a.condition.take() {
+            // The condition names the bound variables itself (`x ∈ B`).
+            bvar_list = None;
+            parts.push(condition);
         }
-        self.empty_row()
+        if let Some(vars) = bvar_list.filter(|_| style.list_bvars) {
+            parts.insert(0, vars);
+        }
+        if parts.is_empty() && upper.is_none() {
+            return None;
+        }
+        let lower = self.combine_qualifiers(&parts);
+        Some((lower, upper))
     }
 
     fn combine_qualifiers(&mut self, parts: &[NodeId]) -> NodeId {
@@ -1737,46 +2568,35 @@ impl<'a> MathmlCompactParser<'a> {
         }
     }
 
-    /// Lower integral-only domain qualifiers into the one lower-limit slot
-    /// available in the presentation AST.  The qualifier remains visible as
-    /// `[a,b]` or `x ∈ D`; when ordinary bounds are also present it is joined
-    /// with a comma instead of being silently discarded.
-    fn integral_qualifier(&mut self, a: &Applied) -> Option<NodeId> {
-        let mut parts: SmallVec<[NodeId; 4]> = SmallVec::new();
-        if let Some(interval) = a.interval {
-            parts.push(interval);
-        }
-        if let Some(domain) = a.domain {
-            let domain = if let Some(&bv) = a.bvars.first() {
-                let belongs = self.c_sym("\u{2208}", SymbolKind::Relation);
-                self.c_row(&[bv, belongs, domain])
-            } else {
-                domain
-            };
-            parts.push(domain);
-        }
-        if let Some(condition) = a.condition {
-            parts.push(condition);
-        }
-        (!parts.is_empty()).then(|| self.combine_qualifiers(&parts))
-    }
-
-    fn integral(&mut self, a: Applied) -> NodeId {
-        let qualifier = self.integral_qualifier(&a);
-        let sub = match (a.lowlimit, qualifier) {
-            (Some(low), Some(qualifier)) => self.combine_qualifiers(&[low, qualifier]),
-            (Some(low), None) => low,
-            (None, Some(qualifier)) => qualifier,
-            (None, None) => self.empty_row(),
+    /// `∫_{low}^{up} f dx dy`: bound variables become the differentials,
+    /// every other range qualifier a part of the lower limit.
+    fn integral(&mut self, a: &mut Applied) -> NodeId {
+        let bvars = a.bvars.clone();
+        let degrees = std::mem::take(&mut a.bvar_degrees);
+        let (sub, sup) = match self.lower_qualifier(
+            a,
+            LowerStyle {
+                equate_bounds: false,
+                list_bvars: false,
+            },
+        ) {
+            Some((lower, upper)) => (lower, upper.unwrap_or_else(|| self.empty_row())),
+            None => (self.empty_row(), self.empty_row()),
         };
-        let sup = a.uplimit.unwrap_or_else(|| self.empty_row());
-        let integrand = a.args.first().copied().unwrap_or_else(|| self.empty_row());
+        let args = std::mem::take(&mut a.args);
+        let integrand = self.single_body("int", &args);
         // body = integrand d(bvar₁) d(bvar₂) …
         let mut body: SmallVec<[NodeId; 8]> = SmallVec::new();
         body.push(integrand);
-        for &bv in &a.bvars {
+        for (index, &bv) in bvars.iter().enumerate() {
             let d = self.c_ident("d");
             body.push(d);
+            // A degree on an integration variable (a repeated integral
+            // written as `dx^n`) stays on the differential.
+            let bv = match degrees.get(index).copied().flatten() {
+                Some(degree) => self.c_sup(bv, degree),
+                None => bv,
+            };
             body.push(bv);
         }
         let body = self.c_row(&body);
@@ -1789,23 +2609,36 @@ impl<'a> MathmlCompactParser<'a> {
         })
     }
 
-    fn limit(&mut self, a: Applied) -> NodeId {
+    /// `lim_{x → a, cond} f`.
+    fn limit(&mut self, a: &mut Applied) -> NodeId {
         let lim = self.c_op_named("lim");
-        let under = if let Some(cond) = a.condition {
-            cond
-        } else if let (Some(&bv), Some(low)) = (a.bvars.first(), a.lowlimit) {
-            let to = self.c_sym("\u{2192}", SymbolKind::Relation);
-            let row = [bv, to, low];
-            self.c_row(&row)
-        } else {
-            self.empty_row()
-        };
+        let mut parts: SmallVec<[NodeId; 4]> = SmallVec::new();
+        let bvars = std::mem::take(&mut a.bvars);
+        let mut bvar_list = (!bvars.is_empty()).then(|| self.list_bvars(&bvars));
+        if let Some(low) = a.lowlimit.take() {
+            match bvar_list.take() {
+                Some(vars) => {
+                    let to = self.c_sym("\u{2192}", SymbolKind::Relation);
+                    parts.push(self.c_row(&[vars, to, low]));
+                },
+                None => parts.push(low),
+            }
+        }
+        if let Some(condition) = a.condition.take() {
+            bvar_list = None;
+            parts.push(condition);
+        }
+        if let Some(vars) = bvar_list {
+            parts.insert(0, vars);
+        }
+        let under = self.combine_qualifiers(&parts);
         let head = self.arena.push_node(CompactNode::Underscript {
             base: lim,
             under,
             movable_limits: true,
         });
-        let body = a.args.first().copied().unwrap_or_else(|| self.empty_row());
+        let args = std::mem::take(&mut a.args);
+        let body = self.single_body("limit", &args);
         let row = [head, body];
         self.c_row(&row)
     }
@@ -1946,13 +2779,28 @@ impl<'a> MathmlCompactParser<'a> {
         Some(self.c_row(&[derivative, function]))
     }
 
-    fn derivative(&mut self, a: Applied, partial: bool) -> NodeId {
-        let f = a.args.first().copied().unwrap_or_else(|| self.empty_row());
+    fn derivative(&mut self, a: &mut Applied, partial: bool) -> NodeId {
+        let id = self.derivative_inner(a, partial);
+        // The order and the variables are part of the derivative.
+        a.bvars.clear();
+        a.bvar_degrees.clear();
+        a.degree = None;
+        id
+    }
+
+    fn derivative_inner(&mut self, a: &mut Applied, partial: bool) -> NodeId {
+        let owner = if partial { "partialdiff" } else { "diff" };
+        let args = std::mem::take(&mut a.args);
+        if a.bvars.is_empty()
+            && partial
+            && let Some(function_form) = self.partialdiff_function_form(&args)
+        {
+            return function_form;
+        }
+        let f = self.single_body(owner, &args);
+        let a = &*a;
         if a.bvars.is_empty() {
             if partial {
-                if let Some(function_form) = self.partialdiff_function_form(&a.args) {
-                    return function_form;
-                }
                 self.style_warning(
                     "Content MathML partialdiff has no bound variable or function index list; partial derivative was not represented"
                         .into(),
@@ -1984,11 +2832,4 @@ impl<'a> MathmlCompactParser<'a> {
         self.c_row(&[frac, body])
     }
 
-    fn diff(&mut self, a: Applied) -> NodeId {
-        self.derivative(a, false)
-    }
-
-    fn partialdiff(&mut self, a: Applied) -> NodeId {
-        self.derivative(a, true)
-    }
 }

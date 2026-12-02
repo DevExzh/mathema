@@ -181,7 +181,8 @@ fn content_partialdiff_without_indices_reports_loss() {
 fn content_integral_retains_interval_and_domain_qualifiers() {
     let interval =
         latex("<apply><int/><interval><cn>0</cn><cn>1</cn></interval><ci>f</ci></apply>");
-    assert!(interval.contains("\\left[ 0,1 \\right]"), "{interval}");
+    // A closed interval is the integral's range (MathML 3 §4.3.5.1).
+    assert!(interval.contains("_{0}^{1}"), "{interval}");
 
     let domain = latex(
         "<apply><int/><domainofapplication><ci>D</ci></domainofapplication>\
