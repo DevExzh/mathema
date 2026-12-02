@@ -6,6 +6,18 @@
  * generated declaration so the runtime API and these shapes stay together.
  */
 
+export interface ReaderLimits {
+  maxInputBytes?: number;
+  maxNodes?: number;
+  maxDepth?: number;
+}
+
+export interface SvgOutputLimits {
+  maxBytes: number;
+  fontSizePx?: number;
+  display?: boolean;
+}
+
 /** Top-level expression returned by toAst() */
 export interface MathExpr {
   nodes: MathNode[];

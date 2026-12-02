@@ -23,6 +23,13 @@ unsafe extern "C" {
     /// Native JavaScript representation of parsed diagnostics.
     #[wasm_bindgen(typescript_type = "Diagnostic[]")]
     pub type DiagnosticArray;
+    /// Reader budgets supplied by the JavaScript caller.
+    #[wasm_bindgen(typescript_type = "ReaderLimits")]
+    pub type ReaderLimitsJs;
+    /// Per-call SVG output options supplied by the JavaScript caller.
+    #[cfg(feature = "render")]
+    #[wasm_bindgen(typescript_type = "SvgOutputLimits")]
+    pub type SvgOutputLimitsJs;
 }
 
 #[wasm_bindgen(typescript_custom_section)]
@@ -32,6 +39,47 @@ const TYPESCRIPT_TYPES: &str =
 use crate::error::{Config, DiagnosticKind, DiagnosticRecord, Format, Strictness};
 
 use super::to_js_err;
+
+#[derive(::serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ReaderLimits {
+    max_input_bytes: Option<usize>,
+    max_nodes: Option<usize>,
+    max_depth: Option<usize>,
+}
+
+impl ReaderLimits {
+    fn apply(self, config: &mut Config) {
+        if let Some(bytes) = self.max_input_bytes {
+            config.max_input_bytes = Some(bytes);
+        }
+        if let Some(nodes) = self.max_nodes {
+            config.max_nodes = Some(nodes);
+        }
+        if let Some(depth) = self.max_depth {
+            config.max_depth = depth;
+        }
+    }
+}
+
+#[cfg(feature = "render")]
+#[derive(::serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SvgOutputLimits {
+    max_bytes: usize,
+    font_size_px: Option<f64>,
+    display: Option<bool>,
+}
+
+#[cfg(feature = "render")]
+fn render_options(font_size_px: Option<f64>, display: Option<bool>) -> crate::RenderOptions {
+    let mut options = crate::RenderOptions::default();
+    if let Some(px) = font_size_px.filter(|px| *px > 0.0) {
+        options.font_size_px = px;
+    }
+    options.display_mode = display;
+    options
+}
 
 /// A configured converter that parses input and produces multi-format output.
 #[wasm_bindgen]
@@ -84,6 +132,13 @@ impl MathemaConverter {
                 ..Config::default()
             },
         })
+    }
+
+    /// Set budgets for subsequent parses. Omitted fields keep their current values.
+    pub fn configure(&mut self, limits: ReaderLimitsJs) -> Result<(), JsValue> {
+        let limits: ReaderLimits = super::serde::from_js_value(limits.into())?;
+        limits.apply(&mut self.config);
+        Ok(())
     }
 
     /// Parse input and return a reusable result for multi-format output.
@@ -174,13 +229,7 @@ impl ParsedMath {
         font_size_px: Option<f64>,
         display: Option<bool>,
     ) -> Result<String, JsValue> {
-        let mut opts = crate::render::RenderOptions::default();
-        if let Some(px) = font_size_px
-            && px > 0.0
-        {
-            opts.font_size_px = px;
-        }
-        opts.display_mode = display;
+        let opts = render_options(font_size_px, display);
         self.result.to_svg_with(&opts).map_err(to_js_err)
     }
 
@@ -195,13 +244,7 @@ impl ParsedMath {
         aria_label: Option<String>,
         id_prefix: Option<String>,
     ) -> Result<String, JsValue> {
-        let mut render = crate::render::RenderOptions::default();
-        if let Some(px) = font_size_px
-            && px > 0.0
-        {
-            render.font_size_px = px;
-        }
-        render.display_mode = display;
+        let render = render_options(font_size_px, display);
         let mut options = crate::render::SvgOptions::new(render);
         if let Some(title) = title {
             options = options.with_title(title);
@@ -226,14 +269,26 @@ impl ParsedMath {
         font_size_px: Option<f64>,
         display: Option<bool>,
     ) -> Result<String, JsValue> {
-        let mut opts = crate::render::RenderOptions::default();
-        if let Some(px) = font_size_px
-            && px > 0.0
-        {
-            opts.font_size_px = px;
-        }
-        opts.display_mode = display;
+        let opts = render_options(font_size_px, display);
         self.result.to_svg_text_with(&opts).map_err(to_js_err)
+    }
+
+    /// Render standalone SVG with a per-call output byte limit.
+    #[cfg(feature = "render")]
+    #[wasm_bindgen(js_name = "toSvgWithLimits")]
+    pub fn to_svg_with_limits(&self, options: SvgOutputLimitsJs) -> Result<String, JsValue> {
+        let limits = super::serde::from_js_value(options.into())?;
+        self.render_limited(limits, crate::SvgMode::Standalone)
+            .map_err(to_js_err)
+    }
+
+    /// Render client-font SVG with a per-call output byte limit.
+    #[cfg(feature = "render")]
+    #[wasm_bindgen(js_name = "toSvgTextWithLimits")]
+    pub fn to_svg_text_with_limits(&self, options: SvgOutputLimitsJs) -> Result<String, JsValue> {
+        let limits = super::serde::from_js_value(options.into())?;
+        self.render_limited(limits, crate::SvgMode::Text)
+            .map_err(to_js_err)
     }
 
     /// Get the AST as a JavaScript object (via serde-wasm-bindgen).
@@ -312,6 +367,21 @@ impl ParsedMath {
     }
 }
 
+#[cfg(feature = "render")]
+impl ParsedMath {
+    fn render_limited(
+        &self,
+        limits: SvgOutputLimits,
+        mode: crate::SvgMode,
+    ) -> crate::Result<String> {
+        let render = render_options(limits.font_size_px, limits.display);
+        self.result.to_svg_with_svg_options_and_limits(
+            &crate::SvgOptions::new(render).with_mode(mode),
+            &crate::SvgLimits::with_max_bytes(limits.max_bytes),
+        )
+    }
+}
+
 /// Quote one Rust string using JSON's complete string-escape grammar. The
 /// legacy `diagnostics()` API is kept as a string for compatibility, so it
 /// must remain valid JSON even when a reader includes a control character in a
@@ -374,6 +444,48 @@ impl WasmDiagnostic {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn configured_reader_rejects_each_limit() {
+        for (options, input) in [
+            (r#"{"maxInputBytes":1}"#, "é"),
+            (r#"{"maxNodes":1}"#, "x+y"),
+            (r#"{"maxDepth":0}"#, "x^2"),
+        ] {
+            let mut converter = MathemaConverter::new("latex").unwrap();
+            assert!(converter.parse(input).is_ok());
+            serde_json::from_str::<ReaderLimits>(options)
+                .unwrap()
+                .apply(&mut converter.config);
+            assert!(converter.parse(input).is_err(), "{options}");
+        }
+    }
+
+    #[cfg(feature = "render")]
+    #[test]
+    fn svg_limit_counts_both_backends_in_bytes() {
+        let parsed = MathemaConverter::new("latex").unwrap().parse("x").unwrap();
+        for mode in [crate::SvgMode::Text, crate::SvgMode::Standalone] {
+            let output = match mode {
+                crate::SvgMode::Text => parsed.to_svg_text(None, None),
+                crate::SvgMode::Standalone => parsed.to_svg(None, None),
+            }
+            .unwrap();
+            let options = |max_bytes| SvgOutputLimits {
+                max_bytes,
+                font_size_px: None,
+                display: None,
+            };
+            assert_eq!(
+                parsed.render_limited(options(output.len()), mode).unwrap(),
+                output
+            );
+            assert!(matches!(
+                parsed.render_limited(options(output.len() - 1), mode),
+                Err(crate::Error::OutputLimit { .. })
+            ));
+        }
+    }
 
     #[test]
     fn converter_parse_latex_to_mathml() {

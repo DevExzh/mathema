@@ -24,6 +24,23 @@ if (!freeSvg.includes('<path') || !freeTextSvg.includes('<text')) {
 
 const converter = new wasm.MathemaConverter('latex');
 const parsed = converter.parse('x^2');
+for (const [limits, input, error] of [
+  [{ maxInputBytes: 1 }, 'é', /input.*1/i],
+  [{ maxNodes: 1 }, 'x+y', /node.*1/i],
+  [{ maxDepth: 0 }, 'x^2', /depth.*0/i],
+]) {
+  const limited = new wasm.MathemaConverter('latex');
+  limited.configure(limits);
+  assert.throws(() => limited.parse(input), error);
+  limited.free();
+}
+for (const [write, bounded] of [['toSvg', 'toSvgWithLimits'], ['toSvgText', 'toSvgTextWithLimits']]) {
+  const svg = parsed[write](24, true);
+  const bytes = Buffer.byteLength(svg);
+  const options = { maxBytes: bytes, fontSizePx: 24, display: true };
+  assert.equal(parsed[bounded](options), svg);
+  assert.throws(() => parsed[bounded]({ ...options, maxBytes: bytes - 1 }), /output byte limit/);
+}
 const ast = parsed.toAst();
 const labelledSvg = parsed.toSvgWithOptions(16, false, 'Equation', 'x squared', 'eq_1_');
 if (

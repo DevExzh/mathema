@@ -51,10 +51,15 @@ const textSvg = convertSvg('x^2', 'latex', true);
 
 // Builder pattern (parse once, write many)
 const conv = new MathemaConverter('latex');
+conv.configure({ maxInputBytes: 65536, maxNodes: 10000, maxDepth: 48 });
 const result = conv.parse('\\frac{1}{2}');
 console.log(result.toMathml());
 console.log(result.toOmml());
 console.log(result.toUnicodeMath());
+
+// Set a byte ceiling for one SVG. Both methods also accept fontSizePx and display.
+const boundedSvg = result.toSvgWithLimits({ maxBytes: 32768 });
+const boundedText = result.toSvgTextWithLimits({ maxBytes: 32768 });
 
 // AST inspection (zero-copy via serde-wasm-bindgen)
 const ast = result.toAst();
