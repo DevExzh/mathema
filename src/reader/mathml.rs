@@ -1,4 +1,3 @@
-use nom::FindSubstring;
 use quick_xml::Reader;
 use quick_xml::events::Event;
 use quick_xml::name::NamespaceResolver;
@@ -347,8 +346,10 @@ impl<'a> MathmlCompactParser<'a> {
         // Most documents declare just the MathML namespace on the root.
         // Only pay for tracking XML scopes when the rest of the fragment
         // can actually contain another declaration.
-        self.nested_namespace_declarations =
-            self.reader.get_ref().find_substring("xmlns").is_some();
+        // The slice reader has just consumed a complete tag. Its remaining
+        // input is a UTF-8 suffix, even when it stripped a leading BOM.
+        let consumed = self.source.len() - self.reader.get_ref().len();
+        self.nested_namespace_declarations = self.source[consumed..].contains("xmlns");
         self.enter_xml_element(&element, empty)?;
         let name = element.local_name().into_inner();
         if name == "math" {
@@ -718,6 +719,7 @@ impl<'a> MathmlCompactParser<'a> {
         max_children: usize,
     ) -> Result<(SmallVec<[NodeId; 8]>, bool)> {
         let max_children = max_children.min(AstArena::MAX_CHILDREN);
+        let in_semantics = parent_tag == "semantics";
         let mut body_in_text_style = false;
         let runs_start = self.size_runs.len();
         self.bump_depth(parent_tag)?;
@@ -756,7 +758,7 @@ impl<'a> MathmlCompactParser<'a> {
                     body_in_text_style |= text_sized;
                     let id = if text_sized && !empty {
                         self.parse_mstyle(&e, true)?
-                    } else if parent_tag == "semantics" {
+                    } else if in_semantics {
                         self.content_child(name, &e, empty)?
                     } else if empty {
                         self.parse_empty_element(name, &e)?
@@ -813,7 +815,7 @@ impl<'a> MathmlCompactParser<'a> {
         Ok((nodes, sized))
     }
 
-    /// Once the list is full, only whitespace and the end of the element fit.
+    /// After the child limit, skip ignorable events until the parent ends.
     #[cold]
     fn at_child_list_end(&mut self, parent_tag: &str, event: Event<'_>) -> Result<bool> {
         match event {
@@ -896,28 +898,33 @@ impl<'a> MathmlCompactParser<'a> {
     /// Read the next XML event, mapping reader errors to our error type.
     /// Shared by the Content MathML lowering in the `content` submodule.
     fn reader_read_event(&mut self) -> Result<Event<'a>> {
+        if self.nested_namespace_declarations {
+            self.read_scoped_event()
+        } else {
+            self.read_xml_event()
+        }
+    }
+
+    fn read_xml_event(&mut self) -> Result<Event<'a>> {
         crate::error::request_checkpoint(1)?;
         self.arena.check_limits()?;
         self.event_start = self.reader.buffer_position() as usize;
         self.last_error_position = Some(self.event_start);
-        let event = self.reader.read_event().map_err(|e| {
+        self.reader.read_event().map_err(|e| {
             self.last_error_position = Some(self.reader.error_position() as usize);
             Error::MathmlParse {
                 message: format!("XML error: {e}"),
             }
-        })?;
-        if self.nested_namespace_declarations {
-            self.track_xml_scope(&event)?;
-        }
-        Ok(event)
+        })
     }
 
     #[inline(never)]
-    fn track_xml_scope(&mut self, event: &Event<'_>) -> Result<()> {
+    fn read_scoped_event(&mut self) -> Result<Event<'a>> {
+        let event = self.read_xml_event()?;
         if std::mem::take(&mut self.empty_namespace_scope) {
             self.pop_namespace_scope();
         }
-        match event {
+        match &event {
             Event::Start(start) => self.enter_xml_element(start, false)?,
             Event::Empty(start) => self.enter_xml_element(start, true)?,
             Event::End(_) => {
@@ -928,7 +935,7 @@ impl<'a> MathmlCompactParser<'a> {
             },
             _ => {},
         }
-        Ok(())
+        Ok(event)
     }
 
     fn enter_xml_element(
@@ -1784,8 +1791,6 @@ impl<'a> MathmlCompactParser<'a> {
         result
     }
 
-    // Each open element keeps this dispatcher on the stack while reading its
-    // children. Keep the larger per-element handlers in their own frames.
     fn parse_element_by_name_inner(
         &mut self,
         name: &str,
@@ -1814,6 +1819,8 @@ impl<'a> MathmlCompactParser<'a> {
         self.parse_element_body(name, start)
     }
 
+    // Sized elements can re-enter the dispatcher. Keep its preamble and the
+    // larger per-element handlers out of the shared dispatch frame.
     #[inline(never)]
     fn parse_element_body(
         &mut self,

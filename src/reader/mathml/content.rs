@@ -53,7 +53,8 @@ enum TokenContent<'a> {
     Markup(NodeId),
 }
 
-/// Accumulated children of an `<apply>`.
+/// Accumulated operands and qualifiers. Each open container owns one of these
+/// and lends it to the child reader while parsing nested applications.
 #[derive(Default)]
 struct Applied {
     args: Vec<NodeId>,
@@ -2210,6 +2211,7 @@ impl<'a> MathmlCompactParser<'a> {
     }
 
     /// Build a presentation node from an apply's operator + operands.
+    /// Keep lowering temporaries off the stack while the caller reads nested operands.
     #[inline(never)]
     fn build_apply(&mut self, op: &COp, a: &mut Applied) -> NodeId {
         a.claim_intervals(matches!(op, COp::Token { name, .. } if matches!(name.as_str(), "int" | "sum" | "product")));
