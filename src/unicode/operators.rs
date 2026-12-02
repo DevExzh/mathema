@@ -463,7 +463,9 @@ pub(crate) fn is_ordinary_symbol(text: &str) -> bool {
     if matches!(ch, '\u{391}'..='\u{3A1}' | '\u{3A3}'..='\u{3A9}' | '\u{3B1}'..='\u{3C9}') {
         return false;
     }
-    let letter = ch.is_alphanumeric();
+    // A reserved hole of the math alphanumerics (U+1D455) stands for its
+    // letter, as the alphanumerics around it are letters.
+    let letter = ch.is_alphanumeric() || crate::unicode::fonts::unstyled_char(ch).is_some();
     // `\Finv`.
     let symbol = || {
         !matches!(ch, '\0'..='\u{3FF}')

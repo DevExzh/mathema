@@ -1836,7 +1836,16 @@ fn astral_alphanumerics_are_written_as_styled_base_characters() {
             match source.to_mtef_bytes_with_diagnostics(&options) {
                 Ok((bytes, diagnostics)) => {
                     assert!(representable, "{ch} U+{:X} {version:?}", u32::from(ch));
-                    assert!(diagnostics.is_empty(), "{ch}: {diagnostics:?}");
+                    // MTEF 3 cannot define the upper-case Greek style: an
+                    // italic capital is written upright, with that loss.
+                    let upright = !v5
+                        && style == TextStyle::Italic
+                        && crate::unicode::fonts::is_greek_capital(base);
+                    assert_eq!(
+                        diagnostics.len(),
+                        usize::from(upright),
+                        "{ch}: {diagnostics:?}"
+                    );
                     let back = crate::from_mtef_bytes(&bytes)
                         .unwrap()
                         .to_unicode_math()
@@ -1847,7 +1856,7 @@ fn astral_alphanumerics_are_written_as_styled_base_characters() {
                     // An italic Latin or lower-case Greek letter is a
                     // variable, which is italic; reserved code points read
                     // back as the Letterlike Symbols they stand for.
-                    if style == TextStyle::Italic && (latin || base.is_lowercase()) {
+                    if upright || style == TextStyle::Italic && (latin || base.is_lowercase()) {
                         assert_eq!(read, base, "{ch} U+{:X}", u32::from(ch));
                     } else {
                         assert_eq!(
