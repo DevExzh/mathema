@@ -982,3 +982,14 @@ fn mod_is_spaced_alike_in_and_out_of_a_group() {
     #[cfg(feature = "render")]
     assert_eq!(flat.to_svg().unwrap(), grouped.to_svg().unwrap());
 }
+
+/// A control character, which XML cannot hold, is written as U+FFFD in an
+/// `<mo>`, and that output reads back as itself.
+#[test]
+fn a_replaced_control_character_reads_back_as_written() {
+    for latex in [r"\char2", r"\char0", r"a\char6 b"] {
+        let mathml = convert(latex, LaTeX, MathML).unwrap();
+        assert!(mathml.contains("<mo>\u{FFFD}</mo>"), "{mathml}");
+        assert_eq!(convert(&mathml, MathML, MathML).unwrap(), mathml);
+    }
+}

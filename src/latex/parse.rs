@@ -6435,11 +6435,10 @@ impl LatexCompactParser {
         ))
     }
 
-    /// `\mod`, amsmath's space, the name and `\,\,`.
-    #[cold]
-    #[inline(never)]
     /// amsmath's `\mod`: the space, `{\operator@font mod}`, which is an
     /// ordinary atom (no operator space, in a group or not), and `\,\,`.
+    #[cold]
+    #[inline(never)]
     fn parse_mod(&mut self) -> NodeId {
         let space = self.mod_space(12);
         let content = self.mod_operator();
