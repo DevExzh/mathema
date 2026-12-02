@@ -57,6 +57,8 @@ jobs:
         env:
           BASE_PATH: /${{ github.event.repository.name }}
         run: bun run build
+      - name: Check the site ships the licence and font notices
+        run: node wasm/package-notices.mjs check-dir web/build/notices
 
   fmt:
     name: rustfmt

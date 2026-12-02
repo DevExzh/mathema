@@ -5,3 +5,4 @@ node_modules/
 .DS_Store
 /src/lib/wasm/
 /src/lib/wasm-simd/
+/static/notices/

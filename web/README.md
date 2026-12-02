@@ -44,7 +44,9 @@ bun run preview
 `src/lib/wasm/` and the SIMD128 module in `src/lib/wasm-simd/`. The loader
 checks SIMD support before fetching the matching package. Each package also
 receives the licence and Latin Modern font notices (`../wasm/package-notices.mjs`),
-which must accompany the embedded fonts. Run this build after
+which must accompany the embedded fonts. `bun run dev`, `check` and `build` copy
+the same notices into `static/notices/` (Git-ignored), so the static site serves
+them at `notices/` and its footer links to them; CI checks `build/notices/`. Run this build after
 cloning or changing the Rust library. Both output directories are Git-ignored.
 
 ## How it works

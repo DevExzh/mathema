@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { asset } from '$app/paths';
   import {
     loadMathema,
     process,
@@ -198,7 +199,12 @@
     <footer>
       <p>
         Powered by the <code>mathema</code> Rust crate compiled to WebAssembly. SVG output embeds
-        Latin Modern Math glyph outlines, so it renders identically everywhere.
+        Latin Modern Math glyph outlines for the characters those fonts cover.
+      </p>
+      <p>
+        The module embeds the Latin Modern fonts:
+        <a href={asset('notices/NOTICE-FONTS.txt')}>font notices</a> and
+        <a href={asset('notices/LICENSE')}>licence</a>.
       </p>
     </footer>
   {/if}

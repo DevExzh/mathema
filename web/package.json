@@ -10,10 +10,11 @@
   "description": "SvelteKit web app for the Mathema formula renderer and converter (WebAssembly).",
   "scripts": {
     "wasm": "node build-wasm.mjs",
-    "dev": "vite dev",
-    "build": "vite build",
+    "dev": "node ../wasm/package-notices.mjs copy static/notices && vite dev",
+    "notices": "node ../wasm/package-notices.mjs copy static/notices",
+    "build": "node ../wasm/package-notices.mjs copy static/notices && vite build",
     "preview": "vite preview",
-    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json"
+    "check": "node ../wasm/package-notices.mjs copy static/notices && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json"
   },
   "devDependencies": {
     "@sveltejs/adapter-static": "^4.0.1",
