@@ -35,7 +35,10 @@
 //!
 //! ## Feature flags
 //!
-//! - `cli` *(default)* — the `mathema` command-line binary.
+//! No feature is enabled by default; a plain dependency is the library alone.
+//!
+//! - `cli` — the `mathema` command-line binary
+//!   (`cargo install mathema --features cli,raster`).
 //! - `render` — SVG output via the built-in TeX-style layout engine.
 //! - `raster` — PNG/JPEG output (implies `render`).
 //! - `serde` — AST serialization and bounded deserialization. Use `Config::deserialize_ast_slice`

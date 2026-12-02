@@ -30,6 +30,8 @@ allow = [
     "Zlib",
 ]
 confidence-threshold = 0.9
+# Tests and benches build the development dependencies too.
+include-dev = true
 
 [bans]
 # Duplicate versions come from dev-dependencies (resvg, criterion, proptest)

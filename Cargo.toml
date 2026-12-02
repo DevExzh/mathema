@@ -41,10 +41,10 @@ exclude = [
 ]
 
 # docs.rs builds with the default features only (none), which would hide the
-# optional render/raster/serde public API. Build the docs with those features
-# enabled so the full library surface is visible online.
+# optional render/raster/serde/wasm public API. Build the docs with every
+# feature so the full library surface, `mathema::wasm` included, is online.
 [package.metadata.docs.rs]
-features = ["render", "raster", "serde"]
+all-features = true
 
 [dependencies]
 # Core (always compiled)

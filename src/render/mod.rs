@@ -990,7 +990,7 @@ impl PreparedRender {
 ///
 /// Glyphs are `<text>` elements naming the Latin Modern Math font, so the
 /// result looks right only where that font is installed or loaded. For the
-/// self-contained SVG with embedded glyph outlines, which is the default of
+/// SVG with embedded glyph outlines, which is the default of
 /// [`ConvertResult::to_svg`](crate::ConvertResult::to_svg) and the CLI, use
 /// [`render_to_svg_standalone`].
 ///
@@ -1381,9 +1381,11 @@ pub fn render_to_svg_compact_arena(
 ///
 /// This is the default SVG backend, the one
 /// [`ConvertResult::to_svg`](crate::ConvertResult::to_svg) and the CLI use.
-/// Unlike [`render_to_svg_text`], the output does not require client-side
-/// fonts: glyph outlines from Latin Modern Math are embedded as `<path>`
-/// elements.
+/// Unlike [`render_to_svg_text`], characters the embedded Latin Modern faces
+/// cover are drawn from their glyph outlines, embedded as `<path>` elements,
+/// so they need no client font. A character no embedded face covers (CJK
+/// text, for example) stays a `<text>` fallback that depends on a client font;
+/// [`render_to_svg_standalone_with_diagnostics`] reports each one.
 ///
 /// ```
 /// use mathema::{RenderOptions, from_latex, render_to_svg_standalone};

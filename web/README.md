@@ -7,9 +7,10 @@ compiled to `wasm32-unknown-unknown` and runs client-side.
 
 ## Features
 
-- **Render** any supported input to a self-contained SVG (Latin Modern Math
-  glyph outlines are embedded, so it looks identical everywhere — no web fonts
-  required).
+- **Render** any supported input to an SVG that embeds Latin Modern Math glyph
+  outlines, so covered characters look the same everywhere without web fonts;
+  characters the fonts do not cover (CJK text, for example) fall back to a
+  client font.
 - **Convert** between LaTeX, MathML (Presentation **and** Content), OMML,
   UnicodeMath and MTEF.
 - Live preview, display/inline toggle, strict/lenient parsing, adjustable font

@@ -279,7 +279,8 @@ alone.
 cargo build --features render          # SVG rendering
 cargo build --features raster          # PNG/JPEG rendering
 cargo build --features font-embed      # standalone SVG with embedded fonts
-cargo build --features "render,serde,wasm"  # all optional features
+cargo build --features cli,raster      # the command-line tool with PNG/JPEG
+cargo build --all-features             # every optional feature
 ```
 
 MTEF hexadecimal output and long XML text scans use SIMD on supported targets.
