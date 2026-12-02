@@ -61,7 +61,7 @@ pub(crate) fn is_literal_operator(c: char) -> bool {
 /// A bracket a backslash makes a literal symbol (UTN #28 section 3.2: `\[`),
 /// which pairs with nothing.
 pub(crate) fn is_literal_delimiter(c: char) -> bool {
-    matches!(c, '(' | ')' | '[' | ']' | '{' | '}')
+    matches!(c, '(' | ')' | '[' | ']' | '{' | '}' | '〖' | '〗')
 }
 
 /// Characters outside quoted text, with byte offsets in the original input.
@@ -2207,7 +2207,7 @@ impl CompactParser {
             })
             .ok_or_else(|| parse_error(input, nom::error::ErrorKind::Tag))?;
         let sid = self.arena.push_str(literal.encode_utf8(&mut [0; 4]));
-        let kind = if is_literal_delimiter(literal) {
+        let kind = if is_literal_delimiter(literal) && !matches!(literal, '〖' | '〗') {
             delimiter_kind(literal)
         } else {
             SymbolKind::Ordinary
@@ -2556,13 +2556,20 @@ impl CompactParser {
         let kind = delimiter_kind(glyph);
         let sid = self.arena.push_str(glyph.encode_utf8(&mut [0; 4]));
         let mut id = self.push_node(CompactNode::Symbol(kind, sid));
-        if let Some(factor) = size.and_then(delimiter_factor) {
+        // A sized delimiter alone is an ordinary atom (TeX `\big(`); one of
+        // a pair opens or closes (`\bigl(`).
+        let scaled = size.and_then(delimiter_factor);
+        if let Some(factor) = scaled {
             id = self.push_node(CompactNode::Scaled {
                 factor,
                 content: id,
             });
         }
         match atom {
+            Some(atom) if scaled.is_some() => self.push_node(CompactNode::MathAtom {
+                atom_type: atom,
+                content: id,
+            }),
             Some(atom @ MathAtomType::Open) if kind != SymbolKind::Open => {
                 self.push_node(CompactNode::MathAtom {
                     atom_type: atom,
@@ -3855,7 +3862,9 @@ fn is_other_symbol(c: char) -> bool {
             '\u{A6}' | '\u{2044}' | '\u{200B}' | '\u{2061}'..='\u{2064}' | '\u{0300}'..='\u{036F}'
             | '\u{20D0}'..='\u{20FF}' | '▒' | '■' | '▭' | '┬' | '┴' | '〖' | '〗'
         )
-        && crate::unicode::symbols::is_symbol_glyph(c)
+        && (crate::unicode::symbols::is_symbol_glyph(c)
+            // Pictographs and other symbols of the supplementary planes.
+            || matches!(c, '\u{1F000}'..='\u{1FAFF}'))
 }
 
 /// Whether `id` is a pair of parentheses around its content.
@@ -4133,7 +4142,7 @@ mod tests {
         let mut index = 0;
         while let Some(character) = source[index..].chars().next() {
             if literal(index) {
-                index += 2;
+                index += 1 + source[index + 1..].chars().next().map_or(0, char::len_utf8);
                 continue;
             }
             if character == '"'
@@ -4153,7 +4162,7 @@ mod tests {
             let mut index = open;
             while let Some(character) = source[index..].chars().next() {
                 if literal(index) {
-                    index += 2;
+                    index += 1 + source[index + 1..].chars().next().map_or(0, char::len_utf8);
                     continue;
                 }
                 if character == '"'

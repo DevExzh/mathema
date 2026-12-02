@@ -133,8 +133,10 @@ fn unicode_math_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
             "UnicodeMath has no spelling of the operator name {} (\\operatorname); it is read back as letters",
             arena.str_val(*name)
         )),
-        CompactNode::Middle(sid) if !writes_middle(arena.str_val(*sid)) => Some(format!(
-            "UnicodeMath has no \\middle delimiter that grows; {} was written as a symbol of fixed size",
+        // A separator of a fence's own content is written (`│`), see
+        // `visit_list`.
+        CompactNode::Middle(sid) => Some(format!(
+            "UnicodeMath has no \\middle delimiter that grows outside the content of its fence; {} was written as a symbol of fixed size",
             arena.str_val(*sid)
         )),
         // UTN #28 section 3.8: a brace above or below reads back as it was
@@ -521,9 +523,42 @@ struct UnicodeMathLossVisitor {
 
 impl UnicodeMathLossVisitor {
     fn visit_sequence(&mut self, arena: &AstArena, ids: &[NodeId]) {
-        for &id in ids {
+        self.visit_list(arena, ids, false);
+    }
+
+    /// Visit a list; `fence`: the content of a fence, whose separators are
+    /// written (`│`).
+    fn visit_list(&mut self, arena: &AstArena, ids: &[NodeId], fence: bool) {
+        // `\bigl(` … `\bigr)` is written as a pair (`├1(` … `┤1)`), and read
+        // back as an opening and a closing atom.
+        let paired = if ids
+            .iter()
+            .any(|&id| matches!(*arena.node(id), CompactNode::MathAtom { .. }))
+        {
+            fixed_pairs_c(arena, ids)
+        } else {
+            Vec::new()
+        };
+        for (index, &id) in ids.iter().enumerate() {
             if self.error.is_some() {
                 return;
+            }
+            match *arena.node(id) {
+                CompactNode::Middle(sid) if fence && writes_middle(arena.str_val(sid)) => continue,
+                CompactNode::MathAtom { content, .. }
+                    if !paired.is_empty() && paired.binary_search(&index).is_ok() =>
+                {
+                    self.visit_node(arena, content);
+                    continue;
+                },
+                CompactNode::Row(span) if ids.len() > 1 && groups_operators(arena, span) => {
+                    self.diagnostics.push(Diagnostic {
+                        kind: DiagnosticKind::Warning,
+                        message: "UnicodeMath has no ordinary group ({…}); its content was written in line and is read back with the spacing of its operators".into(),
+                        span: arena.source_range(id),
+                    });
+                },
+                _ => {},
             }
             self.visit_node(arena, id);
         }
@@ -562,10 +597,11 @@ impl CompactVisitor for UnicodeMathLossVisitor {
             self.size_switches = true;
         }
         match *node {
-            CompactNode::Row(span)
-            | CompactNode::Styled(_, span)
-            | CompactNode::Fenced { content: span, .. } => {
+            CompactNode::Row(span) | CompactNode::Styled(_, span) => {
                 self.visit_sequence(arena, arena.children(span));
+            },
+            CompactNode::Fenced { content: span, .. } => {
+                self.visit_list(arena, arena.children(span), true);
             },
             // The style a cell starts with is the table's, reported with it.
             CompactNode::Array { cells, .. } => {
@@ -839,7 +875,7 @@ fn is_literal_symbol(text: &str) -> bool {
             crate::reader::unicode_math::is_literal_operator(c)
                 || crate::reader::unicode_math::is_literal_delimiter(c)
         },
-        _ => text == "\u{2044}",
+        _ => matches!(text, "\u{2044}" | "〖" | "〗"),
     }
 }
 
@@ -889,15 +925,12 @@ impl<'a> FixedDelimiter<'a> {
         if !crate::reader::unicode_math::is_explicit_delimiter(c) {
             return None;
         }
-        let opens = match delimiter_kind(c) {
-            SymbolKind::Open => Some(true),
-            SymbolKind::Close => Some(false),
-            _ => None,
-        };
+        // Alone, a sized delimiter is an ordinary atom; an opening or
+        // closing atom of one is one of a pair.
         Some(Self {
             glyph,
             digit,
-            opens,
+            opens: None,
         })
     }
 
@@ -916,7 +949,10 @@ impl<'a> FixedDelimiter<'a> {
     /// Write one of a pair (`├1(`) or, with `alone`, one with no other side
     /// (`├1(┤ `, `├ ┤1)`).
     fn write(self, out: &mut dyn UnicodeSink, alone: bool) {
-        let closes = self.opens == Some(false);
+        let closes = match self.opens {
+            Some(opens) => !opens,
+            None => single_char(self.glyph).map(delimiter_kind) == Some(SymbolKind::Close),
+        };
         if alone && closes {
             out.push_str("├ ");
         }
@@ -1022,6 +1058,22 @@ fn fixed_pairs<T>(nodes: &[T], opens_at: impl Fn(&T) -> Option<bool>) -> Vec<usi
         paired.sort_unstable();
     }
     paired
+}
+
+/// Whether a group of several nodes in a list holds an operator, whose
+/// spacing changes once the group is written in line (`{x=}a`).
+fn groups_operators(arena: &AstArena, span: crate::ast::compact::NodeSpan) -> bool {
+    let children = arena.children(span);
+    children.len() > 1
+        && children.iter().any(|&child| {
+            matches!(
+                *arena.node(child),
+                CompactNode::Symbol(
+                    SymbolKind::Relation | SymbolKind::BinaryOp | SymbolKind::Punctuation,
+                    _
+                )
+            )
+        })
 }
 
 /// How UTN #28 section 3.1 writes a `\middle` delimiter: `│` for a bar,
