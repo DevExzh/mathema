@@ -29,7 +29,7 @@ fn explicit_sides_read_back() {
     // A size with a blank side is a sized null delimiter (`\bigl.`).
     assert_eq!(latex("├1 x┤1)"), r"\bigl.x\bigr)");
     assert_eq!(latex("├1┤"), r"\big.");
-    assert_eq!(unicode(r"a\Big. b"), "a├2 ┤ b");
+    assert_eq!(unicode(r"a\Big. b"), "a├2 ┤  b");
     assert_eq!(unicode(r"\bigl( x \bigr. \frac{a}{b}"), "├1(x┤1 a/b");
     // A sized brace opens.
     let braces = format!("{:?}", nodes("├1{x┤1}"));
@@ -239,7 +239,9 @@ fn lone_delimiters_stay_out_of_fractions() {
     ] {
         kept_or_reported(latex).unwrap();
     }
-    assert_eq!(latex("├1(┤ a/b"), r"\big(\frac{a}{b}");
+    // The blank side takes one space; a second ends the operand.
+    assert_eq!(latex("├1(┤  a/b"), r"\big(\frac{a}{b}");
+    assert_eq!(latex("├1(┤ a/b"), r"\frac{\big(a}{b}");
     // A styled row with a comma is one denominator; math digits go on with
     // a script run of math letters.
     assert_eq!(unicode(r"\frac{a}{\mathrm{1,000}}"), "a/(1,000)");

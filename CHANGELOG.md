@@ -504,8 +504,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   literal symbols, and private-use and pictograph characters as symbols.
   A brace without a label is a prefix operator after an operand too
   (`x⏞(a+b)` braces `a+b`; `x⏞` alone still braces `x`), and `\⏞`, `\│` are
-  literal symbols. A blank fence side (`├1(┤ a/b`) leaves its space to end
-  the operand, so a lone sized delimiter stays out of a following fraction;
+  literal symbols. A blank fence side is followed by a second space
+  (`├1(┤  a/b`), so a lone sized delimiter stays out of a following fraction;
   a sized blank side is TeX's sized null delimiter (`├1(x┤1 ` is
   `\bigl(x\bigr.`). A stacked operand grouped before a script is that base
   (`〖x┴=〗^2`), math digits go on with a script's run of letters (`x^𝐀𝟏`),

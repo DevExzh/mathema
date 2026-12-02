@@ -226,9 +226,7 @@ fn explicit_side(input: &str) -> (&str, Option<u8>, Option<char>) {
         _ => (input, None),
     };
     match rest.chars().next() {
-        // A blank side (`┤ `) leaves its space to end the operand before
-        // it, so `├1(┤ a/b` is a delimiter before the fraction `a/b`.
-        Some(' ') => (rest, size, None),
+        Some(' ') => (&rest[1..], size, None),
         Some(c) if is_explicit_delimiter(c) => (&rest[c.len_utf8()..], size, Some(c)),
         _ => (rest, size, None),
     }
@@ -2370,6 +2368,9 @@ impl CompactParser {
             // bound whole (`〖x_1〗̂`, `〖a+b〗┴→`) is its base itself.
             if (unicode_accent_suffix(rest).is_some() || rest.starts_with(['┬', '┴']))
                 && (self.is_plain_compound(base)
+                    // Any row: a bound or accent after it is the whole
+                    // row's (`〖a b̅〗┴x`).
+                    || matches!(*self.arena.node(base), CompactNode::Row(span) if !span.is_empty())
                     || is_paren_pair(&self.arena, base)
                     || matches!(
                         *self.arena.node(base),

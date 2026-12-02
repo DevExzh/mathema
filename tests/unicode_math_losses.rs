@@ -260,7 +260,7 @@ fn edge_losses_are_reported_and_near_misses_are_not() {
         (r"(x-a)^2", "├0(x−a┤0)^2"),
         (r"\sin\bigl(x\bigr)", "sin├1(x┤1)"),
         (r"a_{\overrightarrow{q}}", "a_(q┴→)"),
-        (r"\big(x\big)", "├1(┤ x├ ┤1)"),
+        (r"\big(x\big)", "├1(┤  x├ ┤1)"),
         (r"\textcolor{red}{🙂}", "✎(red&🙂)"),
         ("\u{F700}", "\u{F700}"),
         ("〖a〗", "\\〖a\\〗"),

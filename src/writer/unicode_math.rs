@@ -3557,8 +3557,9 @@ fn write_fraction_arg(out: &mut dyn UnicodeSink, node: &MathNode, style: MathSty
     }
     let word = out[start..].contains(' ')
         && matches!(select_mathchoice(node, style), MathNode::Identifier(_));
-    // A broken word is one operand (`(i nf)/2`).
-    if word {
+    // A broken word is one operand (`(i nf)/2`), and so is a literal
+    // symbol, which is no operand of a fraction alone (`(\()/2`).
+    if word || out[start..].starts_with('\\') {
         out.insert(start, '(');
         out.push(')');
     }
@@ -3883,6 +3884,13 @@ fn separate_following_operand(
     let Some(first) = out[start..].chars().next() else {
         return;
     };
+    // A blank fence side takes one space as its blank (`├1(┤ `, `├(x┤ `):
+    // another ends the operand, so that what follows is not joined to the
+    // fence (`├1(┤  a/b` is not `├1(┤ a` over `b`).
+    if out[..start].ends_with("┤ ") && !first.is_whitespace() {
+        out.insert(start, ' ');
+        return;
+    }
     let alphanumeric = is_alphanumeric(first);
     let signed = !alphanumeric
         && (starts_signed_script_operand(first)
@@ -5870,8 +5878,9 @@ fn write_fraction_arg_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId,
         _ => write_node_c(out, arena, id, style),
     }
     let word = out[start..].contains(' ') && matches!(*arena.node(id), CompactNode::Identifier(_));
-    // A broken word is one operand (`(i nf)/2`).
-    if word {
+    // A broken word is one operand (`(i nf)/2`), and so is a literal
+    // symbol (`(\()/2`).
+    if word || out[start..].starts_with('\\') {
         out.insert(start, '(');
         out.push(')');
     }
