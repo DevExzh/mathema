@@ -359,3 +359,61 @@ fn translucent_rule_has_the_same_composite_color_in_svg_and_png() {
         }
     }
 }
+
+#[test]
+fn wide_accent_ink_spans_the_base_without_clipping() {
+    use mathema::render::{layout::layout_expr, style::MathStyle};
+
+    let render = RenderOptions {
+        font_size_px: 64.0,
+        ..Default::default()
+    };
+    for (accent, base) in [
+        ("widehat", "abc"),
+        ("widecheck", "abc"),
+        ("widetilde", "abc"),
+    ] {
+        // The phantom keeps the advance and removes the base ink, so both the
+        // vector bounds and the raster columns measure just the accent.
+        let parsed = mathema::from_latex(&format!(r"\{accent}{{\phantom{{{base}}}}}")).unwrap();
+        let width =
+            layout_expr(&parsed.expr(), MathStyle::Text, &render).width * render.font_size_px;
+        let svg = parsed.to_svg_with(&render).unwrap();
+        let tree = resvg::usvg::Tree::from_str(&svg, &Default::default()).unwrap();
+        let bounds = tree.root().abs_bounding_box().unwrap();
+        let left = (f64::from(tree.size().width()) - width) / 2.0;
+        assert!(
+            f64::from(bounds.left()) >= left - 0.02,
+            "{accent}: {bounds:?}"
+        );
+        assert!(
+            f64::from(bounds.right()) <= left + width + 0.02,
+            "{accent}: {bounds:?}"
+        );
+        assert!((f64::from(bounds.width()) - width).abs() < 1.0);
+
+        let png = parsed
+            .to_png_with(&RasterOptions {
+                render: render.clone(),
+                ..Default::default()
+            })
+            .unwrap();
+        let (w, _, pixels) = decode_png(&png).unwrap();
+        let mut columns = (0..w as usize).filter(|&x| {
+            pixels
+                .chunks_exact(4 * w as usize)
+                .any(|row| row[4 * x + 3] > 16)
+        });
+        let first = columns.next().unwrap();
+        let last = columns.next_back().unwrap();
+        assert!(
+            first > 0 && last + 1 < w as usize,
+            "{accent} touches canvas"
+        );
+        assert!(
+            ((last - first + 1) as f64 - width).abs() <= 1.0,
+            "{accent}: {} vs {width}",
+            last - first + 1
+        );
+    }
+}
