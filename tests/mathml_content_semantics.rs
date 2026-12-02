@@ -1342,3 +1342,139 @@ fn dictionary_names_select_the_correct_operator_and_base() {
         }
     }
 }
+
+#[test]
+fn composition_and_script_bases_have_visible_operand_boundaries() {
+    let sum = "<apply><plus/><ci>a</ci><ci>b</ci></apply>";
+    let product = "<apply><times/><ci>a</ci><ci>b</ci></apply>";
+    let composition = "<apply><compose/><ci>a</ci><ci>b</ci></apply>";
+    let cross = "<apply><csymbol cd='linalg1'>vectorproduct</csymbol><ci>a</ci><ci>b</ci></apply>";
+    for (body, linear, group) in [
+        (
+            format!("<apply><compose/>{sum}<ci>h</ci></apply>"),
+            "(a+b)∘h",
+            "a+b",
+        ),
+        (
+            format!("<apply><compose/><ci>h</ci>{sum}</apply>"),
+            "h∘(a+b)",
+            "a+b",
+        ),
+        (
+            format!("<apply><compose/>{product}<ci>h</ci></apply>"),
+            "(a⁢b)∘h",
+            "a⁢b",
+        ),
+        (
+            format!("<apply><inverse/>{composition}</apply>"),
+            "(a∘b)^-1",
+            "a∘b",
+        ),
+        (
+            format!("<apply><transpose/>{sum}</apply>"),
+            "(a+b)^T",
+            "a+b",
+        ),
+        (
+            format!("<apply><power/>{composition}<cn>2</cn></apply>"),
+            "(a∘b)^2",
+            "a∘b",
+        ),
+        (
+            format!(
+                "<apply><csymbol cd='linalg1'>vectorproduct</csymbol><ci>v</ci>{cross}</apply>"
+            ),
+            "v×(a×b)",
+            "a×b",
+        ),
+    ] {
+        let p = lenient(&body);
+        assert_eq!(p.to_unicode_math().unwrap(), linear);
+        assert_eq!(
+            xml_text(&p.to_mathml().unwrap(), "math"),
+            linear.replace('^', "")
+        );
+        let omml = p.to_omml().unwrap();
+        assert_eq!(xml_text(&omml, "d"), group);
+        if linear.contains('^') {
+            assert!(omml.contains("<m:sSup><m:e><m:d>"), "{omml}");
+        }
+        let tex = p.to_latex().unwrap();
+        assert!(tex.contains(r"\left(") && tex.contains(r"\right)"), "{tex}");
+    }
+}
+
+#[test]
+fn following_operands_stay_outside_binder_and_prefix_scope() {
+    let var = "<bvar><ci>x</ci></bvar>";
+    for (op, argument, symbol) in [
+        (
+            "and",
+            format!("<apply><forall/>{var}<ci>P</ci></apply>"),
+            "∧",
+        ),
+        ("times", format!("<lambda>{var}<ci>x</ci></lambda>"), "⁢"),
+        (
+            "times",
+            format!("<apply><limit/>{var}<lowlimit><cn>0</cn></lowlimit><ci>f</ci></apply>"),
+            "⁢",
+        ),
+        (
+            "times",
+            format!("<apply><diff/>{var}<ci>f</ci></apply>"),
+            "⁢",
+        ),
+        ("times", format!("<apply><max/>{var}<ci>f</ci></apply>"), "⁢"),
+        ("times", "<apply><sin/><ci>a</ci></apply>".into(), "⁢"),
+        ("plus", format!("<apply><sum/>{var}<ci>a</ci></apply>"), "+"),
+    ] {
+        for prefix in ["", "<ci>z</ci>"] {
+            let p = lenient(&format!(
+                "<apply><{op}/>{prefix}{argument}<ci>y</ci></apply>"
+            ));
+            let mml = xml_text(&p.to_mathml().unwrap(), "math");
+            let um = p.to_unicode_math().unwrap();
+            for s in [mml, um] {
+                assert!(
+                    s.starts_with(
+                        if prefix.is_empty() {
+                            "(".into()
+                        } else {
+                            format!("z{symbol}(")
+                        }
+                        .as_str()
+                    ),
+                    "{s}"
+                );
+                assert!(s.ends_with(&format!("){symbol}y")), "{s}");
+            }
+            let omml = p.to_omml().unwrap();
+            assert!(
+                omml.contains(&format!(
+                    "</m:d><m:r><m:t>{symbol}</m:t></m:r><m:r><m:t>y</m:t>"
+                )),
+                "{omml}"
+            );
+            let tex = p.to_latex().unwrap();
+            assert!(
+                tex.contains(r"\left(") && tex.split_once(r"\right)").unwrap().1.contains('y'),
+                "{tex}"
+            );
+        }
+    }
+    let nested = lenient(
+        "<apply><plus/><apply><plus/><ci>a</ci><apply><sin/><ci>b</ci></apply></apply><ci>c</ci></apply>",
+    );
+    assert_eq!(xml_text(&nested.to_mathml().unwrap(), "math"), "(a+sin⁡b)+c");
+    let last = lenient("<apply><times/><ci>y</ci><apply><sin/><ci>a</ci></apply></apply>");
+    assert_eq!(xml_text(&last.to_mathml().unwrap(), "math"), "y⁢sin⁡a");
+}
+
+#[test]
+fn limit_groups_its_complete_body() {
+    let p = lenient(
+        "<apply><limit/><bvar><ci>x</ci></bvar><lowlimit><cn>0</cn></lowlimit><apply><times/><ci>a</ci><ci>b</ci></apply></apply>",
+    );
+    assert_eq!(xml_text(&p.to_mathml().unwrap(), "math"), "limx→0(a⁢b)");
+    assert_eq!(xml_text(&p.to_omml().unwrap(), "d"), "a⁢b");
+}

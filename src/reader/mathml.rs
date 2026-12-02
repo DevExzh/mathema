@@ -179,6 +179,8 @@ struct MathmlCompactParser<'a> {
     display: Option<DisplayStyle>,
     depth: u32,
     movable_limit_operators: HashMap<NodeId, bool>,
+    /// Content rows whose prefix operator can take following operands into its scope.
+    prefix_rows: HashSet<NodeId>,
     /// Standard MathML `stretchy` state for operator tokens used as accent scripts.
     wide_accents: HashSet<NodeId>,
     /// Non-fatal losses while lowering MathML features that have no compact
@@ -282,6 +284,7 @@ impl<'a> MathmlCompactParser<'a> {
             display: None,
             depth: 0,
             movable_limit_operators: HashMap::new(),
+            prefix_rows: HashSet::new(),
             wide_accents: HashSet::new(),
             diagnostics: Vec::new(),
             diagnostic_metadata: Vec::new(),

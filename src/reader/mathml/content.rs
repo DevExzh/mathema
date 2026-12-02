@@ -152,6 +152,7 @@ enum InfixClass {
     Add,
     Subtract,
     Multiply,
+    LinearAlgebraProduct,
     Relation,
     LogicOr,
     LogicXor,
@@ -172,10 +173,10 @@ impl InfixClass {
             Self::SetUnion => 35,
             Self::SetDifference => 36,
             Self::SetIntersect => 40,
-            Self::Compose => 45,
             Self::Add | Self::Subtract => 50,
-            Self::Multiply => 60,
+            Self::Multiply | Self::LinearAlgebraProduct => 60,
             Self::Unary => 70,
+            Self::Compose => 75,
         }
     }
 }
@@ -653,6 +654,12 @@ impl<'a> MathmlCompactParser<'a> {
             self.arena.push_node(CompactNode::Row(span))
         }
     }
+
+    fn prefix_row(&mut self, ids: &[NodeId]) -> NodeId {
+        let id = self.c_row(ids);
+        self.prefix_rows.insert(id);
+        id
+    }
     fn c_fenced(&mut self, open: &str, close: &str, content: &[NodeId]) -> NodeId {
         let open = self.arena.push_str(open);
         let close = self.arena.push_str(close);
@@ -683,22 +690,6 @@ impl<'a> MathmlCompactParser<'a> {
             position: AccentPosition::Above,
             wide: true,
         })
-    }
-
-    /// Join args with an infix operator symbol of the given kind.
-    fn join_infix(&mut self, args: &[NodeId], sym: &str, kind: SymbolKind) -> NodeId {
-        if args.is_empty() {
-            return self.empty_row();
-        }
-        let mut row: SmallVec<[NodeId; 8]> = SmallVec::new();
-        for (i, &a) in args.iter().enumerate() {
-            if i > 0 {
-                let op = self.c_sym(sym, kind);
-                row.push(op);
-            }
-            row.push(a);
-        }
-        self.c_row(&row)
     }
 
     /// Wrap a function's argument list, parenthesising compound arguments.
@@ -749,7 +740,8 @@ impl<'a> MathmlCompactParser<'a> {
             "+" => InfixClass::Add,
             "\u{2212}" | "-" if position > 0 => InfixClass::Subtract,
             "\u{2212}" | "-" => InfixClass::Unary,
-            "\u{00D7}" | "\u{2062}" | "\u{22C5}" | "\u{2297}" => InfixClass::Multiply,
+            "\u{2062}" => InfixClass::Multiply,
+            "\u{00D7}" | "\u{22C5}" | "\u{2297}" => InfixClass::LinearAlgebraProduct,
             "=" | "\u{2260}" | "<" | ">" | "\u{2264}" | "\u{2265}" | "\u{2261}" | "\u{2248}"
             | "\u{2192}" | "\u{2223}" | "\u{21D2}" | "\u{2208}" | "\u{2209}" | "\u{2286}"
             | "\u{2282}" | "\u{2288}" | "\u{2284}" => InfixClass::Relation,
@@ -834,6 +826,32 @@ impl<'a> MathmlCompactParser<'a> {
         matches!(self.arena.node(id), CompactNode::Nary { .. })
     }
 
+    /// A final prefix in a nested infix row can also capture the next
+    /// operand of its parent. Visible fences or a script end that scope.
+    fn has_open_scope(&self, mut id: NodeId) -> bool {
+        while let CompactNode::Row(span) = *self.arena.node(id) {
+            if self.prefix_rows.contains(&id) {
+                return true;
+            }
+            let Some(&last) = self.arena.children(span).last() else {
+                return false;
+            };
+            id = last;
+        }
+        self.is_nary_node(id)
+    }
+
+    fn script_base(&mut self, id: NodeId) -> NodeId {
+        match self.arena.node(id) {
+            CompactNode::Row(_)
+            | CompactNode::Nary { .. }
+            | CompactNode::Superscript { .. }
+            | CompactNode::SubSup { .. } => self.parenthesize(id),
+            _ if self.is_negative_number(id) => self.parenthesize(id),
+            _ => id,
+        }
+    }
+
     /// Add visible parentheses when an apply operand would otherwise be read
     /// with a different precedence.  Existing fences are already sufficient;
     /// leaves are atoms and need no wrapper.
@@ -871,7 +889,9 @@ impl<'a> MathmlCompactParser<'a> {
                 matches!(child, InfixClass::Add | InfixClass::Subtract) && position > 0
             },
             InfixClass::Relation => child == InfixClass::Relation,
-            InfixClass::SetDifference => child == InfixClass::SetDifference && position > 0,
+            InfixClass::SetDifference => child == InfixClass::SetDifference,
+            InfixClass::LinearAlgebraProduct => true,
+            InfixClass::Multiply => child == InfixClass::LinearAlgebraProduct,
             // Same-class logical/set union/intersection and composition are
             // associative at this presentation boundary.
             _ => false,
@@ -879,17 +899,25 @@ impl<'a> MathmlCompactParser<'a> {
     }
 
     fn join_classified_infix(&mut self, args: &[NodeId], spec: InfixSpec) -> NodeId {
-        let mut grouped = SmallVec::<[NodeId; 8]>::new();
+        let mut row = SmallVec::<[NodeId; 8]>::new();
         for (position, &arg) in args.iter().enumerate() {
-            let child = self.row_infix(arg);
-            let arg = if self.infix_operand_needs_parentheses(spec.class, child, position, arg) {
+            if position != 0 {
+                row.push(self.c_sym(spec.symbol, spec.kind));
+            }
+            let arg = if (position + 1 < args.len() && self.has_open_scope(arg))
+                || self.infix_operand_needs_parentheses(
+                    spec.class,
+                    self.row_infix(arg),
+                    position,
+                    arg,
+                ) {
                 self.parenthesize(arg)
             } else {
                 arg
             };
-            grouped.push(arg);
+            row.push(arg);
         }
-        self.join_infix(&grouped, spec.symbol, spec.kind)
+        self.c_row(&row)
     }
 
     // ── entry point from the presentation dispatcher ───────────────────
@@ -2065,7 +2093,7 @@ impl<'a> MathmlCompactParser<'a> {
             row.push(body);
         }
         self.report_unused_qualifiers("lambda", &a);
-        self.c_row(&row)
+        self.prefix_row(&row)
     }
 
     /// Lower a Content MathML `<bind>`. A quantifier or lambda head keeps its
@@ -2112,7 +2140,7 @@ impl<'a> MathmlCompactParser<'a> {
         };
         self.report_unused_qualifiers("bind", &a);
         let colon = self.c_sym(":", SymbolKind::Punctuation);
-        self.c_row(&[head, binders, colon, body])
+        self.prefix_row(&[head, binders, colon, body])
     }
 
     fn c_text(&mut self, s: &str) -> NodeId {
@@ -2170,8 +2198,7 @@ impl<'a> MathmlCompactParser<'a> {
         } else {
             (head, self.func_arg(args))
         };
-        let af = self.c_sym("\u{2061}", SymbolKind::Ordinary); // ApplyFunction
-        self.c_row(&[head, af, arg])
+        self.function_row(head, arg)
     }
 
     /// The operand of an operator that takes exactly one. More operands are
@@ -2332,15 +2359,7 @@ impl<'a> MathmlCompactParser<'a> {
         match token {
             "divide" => self.c_frac(args[0], args[1]),
             "power" => {
-                let base_needs_group = self.row_infix(args[0]).is_some_and(|class| {
-                    class == InfixClass::Unary || class.precedence() <= InfixClass::Add.precedence()
-                }) || self.is_nary_node(args[0])
-                    || self.is_negative_number(args[0]);
-                let base = if base_needs_group {
-                    self.parenthesize(args[0])
-                } else {
-                    args[0]
-                };
+                let base = self.script_base(args[0]);
                 self.c_sup(base, args[1])
             },
             "root" => {
@@ -2382,15 +2401,17 @@ impl<'a> MathmlCompactParser<'a> {
                 let arg = self.maybe_paren(args.first().copied());
                 let neg = self.c_sym("\u{00AC}", Ordinary);
                 let row = [neg, arg];
-                self.c_row(&row)
+                self.prefix_row(&row)
             },
             "transpose" => {
                 let base = self.func_arg_raw(&args);
+                let base = self.script_base(base);
                 let t = self.c_ident("T");
                 self.c_sup(base, t)
             },
             "inverse" => {
                 let base = self.func_arg_raw(&args);
+                let base = self.script_base(base);
                 let m1 = self.c_num("-1");
                 self.c_sup(base, m1)
             },
@@ -2403,21 +2424,21 @@ impl<'a> MathmlCompactParser<'a> {
                 let sq = self.c_sup(nabla, two);
                 let arg = self.func_arg(&args);
                 let row = [sq, arg];
-                self.c_row(&row)
+                self.prefix_row(&row)
             },
             "divergence" => {
                 let nabla = self.c_sym("\u{2207}", Ordinary);
                 let dot = self.c_sym("\u{22C5}", BinaryOp);
                 let arg = self.func_arg(&args);
                 let row = [nabla, dot, arg];
-                self.c_row(&row)
+                self.prefix_row(&row)
             },
             "curl" => {
                 let nabla = self.c_sym("\u{2207}", Ordinary);
                 let cross = self.c_sym("\u{00D7}", BinaryOp);
                 let arg = self.func_arg(&args);
                 let row = [nabla, cross, arg];
-                self.c_row(&row)
+                self.prefix_row(&row)
             },
             "forall" | "exists" => {
                 a.args = args;
@@ -2475,8 +2496,16 @@ impl<'a> MathmlCompactParser<'a> {
     /// empty argument (the historical `log` form).
     fn apply_function_always(&mut self, head: NodeId, args: &[NodeId]) -> NodeId {
         let arg = self.func_arg(args);
+        self.function_row(head, arg)
+    }
+
+    fn function_row(&mut self, head: NodeId, arg: NodeId) -> NodeId {
         let af = self.c_sym("\u{2061}", SymbolKind::Ordinary);
-        self.c_row(&[head, af, arg])
+        if matches!(self.arena.node(arg), CompactNode::Fenced { .. }) {
+            self.c_row(&[head, af, arg])
+        } else {
+            self.prefix_row(&[head, af, arg])
+        }
     }
 
     /// `⟨X^{n}⟩_{p}`: the n-th moment of X about p (MathML 3 `moment` with `degree` and `momentabout`).
@@ -2540,7 +2569,7 @@ impl<'a> MathmlCompactParser<'a> {
         }
         let arg = self.func_arg(args);
         let row = [s, arg];
-        self.c_row(&row)
+        self.prefix_row(&row)
     }
 
     fn is_two(&self, id: NodeId) -> bool {
@@ -2578,7 +2607,7 @@ impl<'a> MathmlCompactParser<'a> {
             row.push(colon);
             row.push(body);
         }
-        self.c_row(&row)
+        self.prefix_row(&row)
     }
 
     /// A row inside a large operator's body needs visible grouping in linear notation.
@@ -2815,7 +2844,7 @@ impl<'a> MathmlCompactParser<'a> {
         let args = std::mem::take(&mut a.args);
         let body = self.single_body("limit", &args);
         let body = self.group_operator_body(body);
-        self.c_row(&[head, body])
+        self.prefix_row(&[head, body])
     }
 
     fn numeric_degree(&self, id: NodeId) -> Option<u32> {
@@ -2948,7 +2977,7 @@ impl<'a> MathmlCompactParser<'a> {
         let index_list = self.c_row(&indices);
         let derivative = self.c_sub(d, index_list);
         let function = self.derivative_body(*function);
-        Some(self.c_row(&[derivative, function]))
+        Some(self.prefix_row(&[derivative, function]))
     }
 
     fn derivative(&mut self, a: &mut Applied, partial: bool) -> NodeId {
@@ -2971,7 +3000,7 @@ impl<'a> MathmlCompactParser<'a> {
                 // Keep the operation visible: `∂ f`.
                 let marker = self.c_sym("\u{2202}", SymbolKind::Ordinary);
                 let body = self.derivative_body(f);
-                return self.c_row(&[marker, body]);
+                return self.prefix_row(&[marker, body]);
             }
             if a.degree.take().is_some() {
                 self.style_warning(
@@ -2998,6 +3027,6 @@ impl<'a> MathmlCompactParser<'a> {
         a.degree = None;
         let frac = self.c_frac(numerator, denominator);
         let body = self.derivative_body(f);
-        self.c_row(&[frac, body])
+        self.prefix_row(&[frac, body])
     }
 }
