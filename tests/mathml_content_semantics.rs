@@ -318,3 +318,466 @@ fn content_unsupported_semantics_are_diagnosed_on_builder_and_one_shot_paths() {
         );
     }
 }
+
+fn lenient(body: &str) -> mathema::ConvertResult {
+    from_mathml_with(
+        &format!("<math>{body}</math>"),
+        &Config::default().with_strictness(Strictness::Lenient),
+    )
+    .unwrap()
+}
+
+fn messages(result: &mathema::ConvertResult) -> Vec<String> {
+    result
+        .diagnostics()
+        .iter()
+        .map(|diagnostic| diagnostic.message.clone())
+        .collect()
+}
+
+#[test]
+fn content_unknown_operator_is_a_named_function_with_a_located_warning() {
+    let source = "<math><apply><foobar/><ci>x</ci></apply></math>";
+    let result = from_mathml_with(
+        source,
+        &Config::default().with_strictness(Strictness::Lenient),
+    )
+    .unwrap();
+    let latex = result.to_latex().unwrap();
+    assert!(latex.contains("\\operatorname{foobar}"), "{latex}");
+    assert!(latex.contains('x'), "{latex}");
+    let mathml = result.to_mathml().unwrap();
+    assert!(mathml.contains("foobar"), "{mathml}");
+    let diagnostic = result
+        .diagnostics()
+        .iter()
+        .find(|diagnostic| diagnostic.message.contains("foobar"))
+        .expect("the unknown operator is reported");
+    let span = diagnostic.span.expect("the warning points at the element");
+    assert_eq!(&source[span.start..span.end], "<foobar/>");
+}
+
+/// Element names that are not Content MathML operators, in operator and in
+/// operand position: each stays visible by name and is reported.
+#[test]
+fn content_every_unrecognised_operator_token_is_reported() {
+    for name in [
+        "foobar",
+        "my-op",
+        "op.v2",
+        "nthroot",
+        "sqrt",
+        "integral",
+        "summation",
+        "qvar",
+        "arctan2",
+        "Laplacian",
+    ] {
+        // A wrapper with content in an operand position keeps the content
+        // and is reported, but has no operator name to show.
+        let wrapper = lenient(&format!(
+            "<apply><plus/><{name}><ci>x</ci></{name}><ci>y</ci></apply>"
+        ));
+        let output = wrapper.to_latex().unwrap();
+        assert!(output.contains('x') && output.contains('y'), "{output}");
+        assert!(
+            messages(&wrapper)
+                .iter()
+                .any(|message| message.contains(&format!("<{name}>"))),
+            "{:?}",
+            messages(&wrapper)
+        );
+        for body in [
+            format!("<apply><{name}/><ci>x</ci><ci>y</ci></apply>"),
+            format!("<apply><{name}><ci>x</ci></{name}><ci>y</ci></apply>"),
+            format!("<apply><plus/><{name}/><ci>x</ci><ci>y</ci></apply>"),
+            format!("<set><{name}/><ci>x</ci><ci>y</ci></set>"),
+            format!("<apply><sum/><bvar><ci>x</ci></bvar><{name}/><ci>y</ci></apply>"),
+        ] {
+            let result = lenient(&body);
+            let latex = result.to_latex().unwrap();
+            let shown = name.replace('-', "{-}");
+            assert!(
+                latex.contains(&format!("\\operatorname{{{name}}}"))
+                    || latex.contains(&format!("\\operatorname{{{shown}}}")),
+                "{body}: {latex}"
+            );
+            assert!(
+                latex.contains('x') && latex.contains('y'),
+                "{body}: {latex}"
+            );
+            assert!(
+                messages(&result)
+                    .iter()
+                    .any(|message| message.contains(&format!("<{name}>"))),
+                "{body}: {:?}",
+                messages(&result)
+            );
+        }
+    }
+}
+
+/// Every operator of MathML 3 chapter 4 keeps both operands and shows
+/// itself; the ones without a special form use their name.
+#[test]
+fn content_every_operator_token_keeps_its_operands_and_identity() {
+    for token in [
+        "plus",
+        "minus",
+        "times",
+        "divide",
+        "power",
+        "root",
+        "rem",
+        "quotient",
+        "max",
+        "min",
+        "gcd",
+        "lcm",
+        "factorial",
+        "abs",
+        "floor",
+        "ceiling",
+        "conjugate",
+        "real",
+        "imaginary",
+        "arg",
+        "exp",
+        "ln",
+        "log",
+        "sin",
+        "cos",
+        "tan",
+        "sec",
+        "csc",
+        "cot",
+        "sinh",
+        "cosh",
+        "tanh",
+        "sech",
+        "csch",
+        "coth",
+        "arcsin",
+        "arccos",
+        "arctan",
+        "arccot",
+        "arcsec",
+        "arccsc",
+        "arcsinh",
+        "arccosh",
+        "arctanh",
+        "arccoth",
+        "arcsech",
+        "arccsch",
+        "eq",
+        "neq",
+        "lt",
+        "gt",
+        "leq",
+        "geq",
+        "equivalent",
+        "approx",
+        "factorof",
+        "tendsto",
+        "and",
+        "or",
+        "xor",
+        "not",
+        "implies",
+        "forall",
+        "exists",
+        "in",
+        "notin",
+        "subset",
+        "prsubset",
+        "notsubset",
+        "notprsubset",
+        "union",
+        "intersect",
+        "setdiff",
+        "cartesianproduct",
+        "compose",
+        "int",
+        "sum",
+        "product",
+        "limit",
+        "diff",
+        "partialdiff",
+        "grad",
+        "divergence",
+        "curl",
+        "laplacian",
+        "determinant",
+        "transpose",
+        "inverse",
+        "ident",
+        "vectorproduct",
+        "scalarproduct",
+        "outerproduct",
+        "selector",
+        "domain",
+        "codomain",
+        "image",
+        "mean",
+        "sdev",
+        "variance",
+        "median",
+        "mode",
+        "moment",
+        "card",
+    ] {
+        let body = format!("<apply><{token}/><ci>p</ci><ci>q</ci></apply>");
+        let result = lenient(&body);
+        let latex = result.to_latex().unwrap();
+        assert!(
+            latex.contains('p') && latex.contains('q'),
+            "{token}: {latex}"
+        );
+        // `times` is the invisible times U+2062, written as an empty atom.
+        if token == "times" {
+            continue;
+        }
+        // Something besides the two operands and grouping is written.
+        let rest = latex
+            .replace("\\mathord{}", "")
+            .replace("\\left(", "")
+            .replace("\\right)", "")
+            .replace(['p', 'q', ',', ' ', '{', '}'], "");
+        assert!(!rest.is_empty(), "{token} vanished: {latex}");
+    }
+}
+
+#[test]
+fn content_multi_bvar_sum_keeps_every_index() {
+    let output =
+        latex("<apply><sum/><bvar><ci>i</ci></bvar><bvar><ci>j</ci></bvar><ci>a</ci></apply>");
+    assert!(output.contains("\\sum_{i,j}"), "{output}");
+
+    let bounded = latex(
+        "<apply><sum/><bvar><ci>i</ci></bvar><bvar><ci>j</ci></bvar>\
+         <lowlimit><cn>1</cn></lowlimit><uplimit><ci>n</ci></uplimit><ci>a</ci></apply>",
+    );
+    assert!(bounded.contains("i,j= 1"), "{bounded}");
+    assert!(bounded.contains("^n"), "{bounded}");
+}
+
+#[test]
+fn content_condition_and_domain_join_the_limits() {
+    let both = lenient(
+        "<apply><sum/><bvar><ci>i</ci></bvar><lowlimit><cn>0</cn></lowlimit>\
+         <uplimit><ci>n</ci></uplimit><condition><apply><neq/><ci>i</ci><cn>3</cn></apply>\
+         </condition><ci>a</ci></apply>",
+    );
+    let output = both.to_latex().unwrap();
+    assert!(output.contains("i= 0"), "{output}");
+    assert!(output.contains("i\\neq 3"), "{output}");
+    assert!(both.diagnostics().is_empty(), "{:?}", messages(&both));
+
+    let domain = latex(
+        "<apply><product/><bvar><ci>x</ci></bvar><domainofapplication><ci>D</ci>\
+         </domainofapplication><ci>x</ci></apply>",
+    );
+    assert!(domain.contains("\\prod_{x\\in D}"), "{domain}");
+
+    let integral = latex(
+        "<apply><int/><bvar><ci>x</ci></bvar><condition><apply><gt/><ci>x</ci><cn>0</cn>\
+         </apply></condition><ci>f</ci></apply>",
+    );
+    assert!(integral.contains("x> 0"), "{integral}");
+    assert!(integral.contains("dx"), "{integral}");
+
+    let limit = latex(
+        "<apply><limit/><bvar><ci>x</ci></bvar><lowlimit><cn>0</cn></lowlimit>\
+         <condition><apply><gt/><ci>x</ci><cn>0</cn></apply></condition><ci>f</ci></apply>",
+    );
+    assert!(limit.contains("x\\rightarrow 0"), "{limit}");
+    assert!(limit.contains("x> 0"), "{limit}");
+}
+
+#[test]
+fn content_qualified_nary_operators_become_big_operators() {
+    let union = latex(
+        "<apply><union/><bvar><ci>i</ci></bvar><lowlimit><cn>0</cn></lowlimit>\
+         <uplimit><ci>n</ci></uplimit><ci>A</ci></apply>",
+    );
+    assert!(union.contains("\\bigcup_{i= 0}^n"), "{union}");
+
+    let max = lenient(
+        "<apply><max/><bvar><ci>x</ci></bvar><condition><apply><in/><ci>x</ci><ci>S</ci>\
+         </apply></condition><ci>x</ci></apply>",
+    );
+    let output = max.to_latex().unwrap();
+    assert!(output.contains("\\max_{x\\in S}"), "{output}");
+    assert!(max.diagnostics().is_empty(), "{:?}", messages(&max));
+}
+
+#[test]
+fn content_interval_is_an_operand_unless_the_operator_ranges() {
+    let operand = latex(
+        "<apply><times/><ci>W</ci><interval closure=\"open\"><cn>2</cn><ci>k</ci></interval></apply>",
+    );
+    assert!(operand.contains("\\left( 2,k \\right)"), "{operand}");
+    assert!(!operand.contains("prod"), "{operand}");
+
+    let sum = latex(
+        "<apply><sum/><bvar><ci>i</ci></bvar><interval><cn>1</cn><ci>n</ci></interval>\
+         <ci>i</ci></apply>",
+    );
+    assert!(sum.contains("\\sum_{i= 1}^n"), "{sum}");
+}
+
+#[test]
+fn content_set_builder_lambda_and_bind_keep_their_qualifiers() {
+    let set = latex(
+        "<set><bvar><ci>x</ci></bvar><condition><apply><lt/><ci>x</ci><cn>5</cn></apply>\
+         </condition></set>",
+    );
+    assert!(set.contains("x\\mid x<5"), "{set}");
+
+    let lambda = latex(
+        "<lambda><bvar><ci>x</ci></bvar><domainofapplication><reals/></domainofapplication>\
+         <apply><sin/><ci>x</ci></apply></lambda>",
+    );
+    assert!(lambda.contains("\\lambda x\\in"), "{lambda}");
+    assert!(lambda.contains("\\sin"), "{lambda}");
+
+    let bind = lenient(
+        "<bind><forall/><bvar><ci>x</ci></bvar><apply><geq/><ci>x</ci><cn>0</cn></apply></bind>",
+    );
+    let output = bind.to_latex().unwrap();
+    assert!(output.contains("\\forall x"), "{output}");
+    assert!(output.contains("x\\geq 0"), "{output}");
+    assert!(bind.diagnostics().is_empty(), "{:?}", messages(&bind));
+
+    let quantified = latex(
+        "<apply><exists/><bvar><ci>x</ci></bvar><domainofapplication><reals/>\
+         </domainofapplication><apply><eq/><ci>x</ci><cn>0</cn></apply></apply>",
+    );
+    assert!(quantified.contains("\\exists x\\in"), "{quantified}");
+}
+
+#[test]
+fn content_unused_qualifiers_and_extra_operands_are_reported() {
+    let divide = lenient("<apply><divide/><degree><cn>3</cn></degree><ci>a</ci><ci>b</ci></apply>");
+    assert!(
+        messages(&divide)
+            .iter()
+            .any(|message| message.contains("<degree> is not used by <divide>")),
+        "{:?}",
+        messages(&divide)
+    );
+
+    let arity = lenient("<apply><divide/><ci>a</ci><ci>b</ci><ci>c</ci></apply>");
+    let output = arity.to_latex().unwrap();
+    assert!(output.contains('c'), "{output}");
+    assert!(
+        messages(&arity)
+            .iter()
+            .any(|message| message.contains("<divide> expects 2 operands")),
+        "{:?}",
+        messages(&arity)
+    );
+
+    let sum = lenient("<apply><sum/><bvar><ci>i</ci></bvar><ci>a</ci><ci>b</ci></apply>");
+    let output = sum.to_latex().unwrap();
+    assert!(output.contains('a') && output.contains('b'), "{output}");
+    assert!(
+        messages(&sum)
+            .iter()
+            .any(|message| message.contains("<sum> expects 1 operand")),
+        "{:?}",
+        messages(&sum)
+    );
+
+    let unary_relation = lenient("<apply><eq/><ci>a</ci></apply>");
+    let output = unary_relation.to_latex().unwrap();
+    assert!(output.contains("\\operatorname{eq}"), "{output}");
+    assert!(!unary_relation.diagnostics().is_empty());
+
+    let repeated = lenient(
+        "<apply><sum/><bvar><ci>i</ci></bvar><lowlimit><cn>0</cn></lowlimit>\
+         <lowlimit><cn>1</cn></lowlimit><ci>i</ci></apply>",
+    );
+    let output = repeated.to_latex().unwrap();
+    assert!(output.contains('0') && output.contains('1'), "{output}");
+    assert!(
+        messages(&repeated)
+            .iter()
+            .any(|message| message.contains("<lowlimit> is repeated")),
+        "{:?}",
+        messages(&repeated)
+    );
+}
+
+#[test]
+fn content_strict_csymbols_map_to_their_operators() {
+    let plus = lenient("<apply><csymbol cd=\"arith1\">plus</csymbol><ci>a</ci><ci>b</ci></apply>");
+    assert!(plus.to_latex().unwrap().contains("a+ b"));
+    assert!(plus.diagnostics().is_empty(), "{:?}", messages(&plus));
+
+    let member = latex(
+        "<apply><csymbol cd=\"set1\">in</csymbol><ci>z</ci>\
+         <csymbol cd=\"setname1\">C</csymbol></apply>",
+    );
+    assert!(member.contains("z\\in"), "{member}");
+
+    let forall = latex(
+        "<bind><csymbol cd=\"quant1\">forall</csymbol><bvar><ci>x</ci></bvar>\
+         <apply><csymbol cd=\"relation1\">eq</csymbol><ci>x</ci><ci>x</ci></apply></bind>",
+    );
+    assert!(forall.contains("\\forall x"), "{forall}");
+
+    let unknown = lenient("<apply><csymbol cd=\"foo\">bar</csymbol><ci>a</ci></apply>");
+    assert!(unknown.to_latex().unwrap().contains("bar"));
+    assert!(!unknown.diagnostics().is_empty());
+}
+
+#[test]
+fn content_tendsto_direction_and_moment_are_shown() {
+    let above = latex(
+        "<apply><limit/><bvar><ci>x</ci></bvar><condition><apply><tendsto type=\"above\"/>\
+         <ci>x</ci><cn>0</cn></apply></condition><ci>f</ci></apply>",
+    );
+    assert!(above.contains("0^+"), "{above}");
+
+    let moment = latex(
+        "<apply><moment/><degree><cn>3</cn></degree><momentabout><ci>p</ci></momentabout>\
+         <ci>X</ci></apply>",
+    );
+    assert!(moment.contains("X^{3}"), "{moment}");
+    assert!(moment.contains("_p"), "{moment}");
+}
+
+#[test]
+fn content_piecewise_and_matrix_strays_are_reported() {
+    let piecewise = lenient(
+        "<piecewise><piece><cn>1</cn><ci>c</ci><ci>extra</ci></piece><ci>stray</ci>\
+         <otherwise><cn>0</cn></otherwise></piecewise>",
+    );
+    let output = piecewise.to_latex().unwrap();
+    assert!(
+        output.contains("extra") && output.contains("stray"),
+        "{output}"
+    );
+    let messages = messages(&piecewise);
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("<piece> expects 2")),
+        "{messages:?}"
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("<piecewise> holds <ci>")),
+        "{messages:?}"
+    );
+
+    let matrix = lenient("<matrix><matrixrow><cn>1</cn></matrixrow><ci>z</ci></matrix>");
+    assert!(
+        matrix
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("<matrix> holds <ci>"))
+    );
+}

@@ -420,7 +420,10 @@ fn big_operator(token: &str) -> Option<char> {
 /// condition, and whose qualifier is conventionally written beneath the name
 /// (`max_{x∈S} f(x)`).
 fn qualified_named_operator(token: &str) -> bool {
-    matches!(token, "max" | "min" | "gcd" | "lcm" | "mean" | "median" | "mode")
+    matches!(
+        token,
+        "max" | "min" | "gcd" | "lcm" | "mean" | "median" | "mode"
+    )
 }
 
 /// Constant/identifier tokens (empty elements) → (text, kind).
@@ -1187,7 +1190,10 @@ impl<'a> MathmlCompactParser<'a> {
         };
         let mut acc = Applied::default();
         loop {
-            match self.reader_read_event()? {
+            match self
+                .reader_read_event()
+                .map_err(|error| super::event_error(tag, error))?
+            {
                 Event::Start(e) => {
                     let n = e.local_name().into_inner();
                     self.collect_apply_child(n, &e, false, &mut acc)?;
@@ -1230,15 +1236,21 @@ impl<'a> MathmlCompactParser<'a> {
                 self.parse_element_by_name(name, start)
             }
         } else {
-            self.unknown_content_element(name, is_empty)
+            self.unknown_content_element(name, is_empty, false)
         }
     }
 
-    /// Lower an element that is neither Presentation nor Content MathML as a
-    /// function named by the element, applied to its children:
-    /// `<foobar/>` → `foobar`, `<foobar><ci>x</ci></foobar>` → `foobar(x)`.
-    /// The warning names the element and points at it.
-    fn unknown_content_element(&mut self, name: &str, is_empty: bool) -> Result<NodeId> {
+    /// Lower an element that is neither Presentation nor Content MathML.
+    /// An empty one is a symbol: it becomes an operator named by the element
+    /// (`<foobar/>` → `foobar`). One with content is a wrapper whose content
+    /// is kept, except as the head of an `<apply>`, where it is the function
+    /// `foobar(x)`. The warning names the element and points at it.
+    fn unknown_content_element(
+        &mut self,
+        name: &str,
+        is_empty: bool,
+        head: bool,
+    ) -> Result<NodeId> {
         let start = self.event_start + self.source_lead;
         let children = if is_empty {
             SmallVec::new()
@@ -1256,8 +1268,17 @@ impl<'a> MathmlCompactParser<'a> {
             );
             return Ok(self.flatten_ids(&children));
         }
+        if !is_empty && !head {
+            self.content_warning_at(
+                format!("unknown Content MathML element <{name}> is not represented; its content was kept"),
+                span,
+            );
+            return Ok(self.flatten_ids(&children));
+        }
         self.content_warning_at(
-            format!("unknown Content MathML element <{name}> was lowered to a function named {name:?}"),
+            format!(
+                "unknown Content MathML element <{name}> was lowered to a function named {name:?}"
+            ),
             span,
         );
         let label = self.c_op_named(name);
@@ -1286,7 +1307,10 @@ impl<'a> MathmlCompactParser<'a> {
         self.bump_depth(tag)?;
         let mut children: SmallVec<[NodeId; 8]> = SmallVec::new();
         loop {
-            match self.reader_read_event()? {
+            match self
+                .reader_read_event()
+                .map_err(|error| super::event_error(tag, error))?
+            {
                 Event::Start(e) => {
                     let name = e.local_name().into_inner();
                     children.push(self.content_child(name, &e, false)?);
@@ -1376,8 +1400,13 @@ impl<'a> MathmlCompactParser<'a> {
                 acc.bvars.push(v);
                 acc.bvar_degrees.push(degree);
             },
-            "lowlimit" | "uplimit" | "degree" | "logbase" | "condition"
-            | "domainofapplication" | "momentabout" => {
+            "lowlimit"
+            | "uplimit"
+            | "degree"
+            | "logbase"
+            | "condition"
+            | "domainofapplication"
+            | "momentabout" => {
                 let id = self.parse_qualifier(name, is_empty)?;
                 // An empty qualifier says nothing; keep the slot free.
                 if self.is_empty_node(id) {
@@ -1464,7 +1493,11 @@ impl<'a> MathmlCompactParser<'a> {
                             Err(id) => COp::Func(id),
                         }));
                     }
-                    let id = self.content_child(name, &e, false)?;
+                    let id = if is_known_element(name) {
+                        self.parse_element_by_name(name, &e)?
+                    } else {
+                        self.unknown_content_element(name, false, true)?
+                    };
                     return Ok(Some(COp::Func(id)));
                 },
                 Event::Empty(e) => {
@@ -1588,7 +1621,10 @@ impl<'a> MathmlCompactParser<'a> {
         self.bump_depth(tag)?;
         let mut acc = Applied::default();
         loop {
-            match self.reader_read_event()? {
+            match self
+                .reader_read_event()
+                .map_err(|error| super::event_error(tag, error))?
+            {
                 Event::Start(e) => {
                     let n = e.local_name().into_inner();
                     self.collect_apply_child(n, &e, false, &mut acc)?;
@@ -2107,9 +2143,11 @@ impl<'a> MathmlCompactParser<'a> {
         let upper = (!upper_parts.is_empty()).then(|| self.combine_qualifiers(&upper_parts));
         let lower = lower.filter(|&id| !self.is_empty_node(id));
         match (lower, upper) {
-            (Some(sub), Some(sup)) => self
-                .arena
-                .push_node(CompactNode::SubSup { base: head, sub, sup }),
+            (Some(sub), Some(sup)) => self.arena.push_node(CompactNode::SubSup {
+                base: head,
+                sub,
+                sup,
+            }),
             (Some(sub), None) => self.c_sub(head, sub),
             (None, Some(sup)) => self.c_sup(head, sup),
             (None, None) => head,
@@ -2277,7 +2315,11 @@ impl<'a> MathmlCompactParser<'a> {
             },
             "forall" | "exists" => {
                 a.args = args;
-                let sym = if token == "forall" { "\u{2200}" } else { "\u{2203}" };
+                let sym = if token == "forall" {
+                    "\u{2200}"
+                } else {
+                    "\u{2203}"
+                };
                 self.quantifier_in(sym, token, a)
             },
             "int" => {
@@ -2407,7 +2449,11 @@ impl<'a> MathmlCompactParser<'a> {
     }
 
     fn quantifier(&mut self, sym: &str, mut a: Applied) -> NodeId {
-        let owner = if sym == "\u{2200}" { "forall" } else { "exists" };
+        let owner = if sym == "\u{2200}" {
+            "forall"
+        } else {
+            "exists"
+        };
         let id = self.quantifier_in(sym, owner, &mut a);
         self.report_unused_qualifiers(owner, &a);
         id
@@ -2802,10 +2848,13 @@ impl<'a> MathmlCompactParser<'a> {
         if a.bvars.is_empty() {
             if partial {
                 self.style_warning(
-                    "Content MathML partialdiff has no bound variable or function index list; partial derivative was not represented"
+                    "Content MathML partialdiff has no bound variable or function index list; the variables of the partial derivative are not represented"
                         .into(),
                 );
-                return f;
+                // Keep the operation visible: `∂ f`.
+                let marker = self.c_sym("\u{2202}", SymbolKind::Ordinary);
+                let body = self.derivative_body(f);
+                return self.c_row(&[marker, body]);
             }
             if a.degree.is_some_and(|id| !self.is_empty_node(id)) {
                 self.style_warning(
@@ -2831,5 +2880,4 @@ impl<'a> MathmlCompactParser<'a> {
         let body = self.derivative_body(f);
         self.c_row(&[frac, body])
     }
-
 }
