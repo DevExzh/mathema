@@ -1,5 +1,6 @@
 //! Standalone SVG paths in font units with the y axis negated.
 use super::fonts_registry::{self, FontId};
+#[cfg(not(mathema_font_tables))]
 use std::fmt::Write;
 
 #[cfg(not(mathema_font_tables))]
@@ -25,10 +26,11 @@ pub fn font_info(font: FontId) -> FontInfo {
     fonts_registry::font_info(font)
 }
 
-/// Builds an SVG path `d` attribute string from `ttf_parser::OutlineBuilder` callbacks.
+/// Builds one SVG path attribute from a glyph’s ordered outline callbacks.
 /// Y-coordinates are negated to convert from font coordinates (y-up) to SVG (y-down).
 pub(crate) struct SvgPathBuilder {
     pw: super::path_writer::PathWriter,
+    #[cfg(not(mathema_font_tables))]
     scratch: String,
 }
 
@@ -36,30 +38,42 @@ impl SvgPathBuilder {
     fn new() -> Self {
         Self {
             pw: super::path_writer::PathWriter::with_capacity(256),
+            #[cfg(not(mathema_font_tables))]
             scratch: String::with_capacity(16),
         }
     }
 
     /// Format a font-unit coordinate compactly (integer when exact, else one
     /// decimal) into `scratch`, then push it through the minimal writer.
+    #[cfg(not(mathema_font_tables))]
     fn coord(&mut self, v: f32) {
         self.scratch.clear();
         let _ = write!(self.scratch, "{}", fmt_coord(v));
         self.pw.number(&self.scratch);
     }
 
+    // The v2 generator checks every control point is an exact signed integer.
+    #[cfg(mathema_font_tables)]
+    fn coord(&mut self, v: f32) {
+        self.pw.push_f64(f64::from(v));
+    }
+
+    #[cfg(not(mathema_font_tables))]
     fn finish(self) -> String {
         self.pw.finish()
     }
 }
 
 /// Format a font-unit coordinate compactly: integer when exact, 1 decimal otherwise.
+#[cfg(not(mathema_font_tables))]
 fn fmt_coord(v: f32) -> CompactCoord {
     CompactCoord(v)
 }
 
+#[cfg(not(mathema_font_tables))]
 struct CompactCoord(f32);
 
+#[cfg(not(mathema_font_tables))]
 impl std::fmt::Display for CompactCoord {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let v = self.0;
@@ -241,13 +255,15 @@ mod tests {
             let Some(outline) = extract_glyph(FontId::Math, ch) else {
                 continue;
             };
+            let mut buffer = DefBuffer::default();
+            let path = outline.format_path(&mut buffer);
             assert!(
-                !crate::writer::xml_chars::needs_xml_sanitization(outline.svg_path_data().as_ref()),
+                !crate::writer::xml_chars::needs_xml_sanitization(path),
                 "generated path for {ch:?} contains XML-sensitive bytes: {}",
-                outline.svg_path_data()
+                path
             );
             assert!(
-                outline.svg_path_data().bytes().all(|byte| {
+                path.bytes().all(|byte| {
                     byte.is_ascii_alphanumeric()
                         || matches!(byte, b' ' | b'.' | b'-' | b'+' | b'\n' | b'\r' | b'\t')
                 }),
