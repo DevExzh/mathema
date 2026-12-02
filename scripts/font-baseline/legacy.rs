@@ -237,6 +237,17 @@ fn capture_legacy_fonts() {
         math_dump(fonts::face(FontId::Math)),
     )
     .unwrap();
+    let mut coverage = vec![0u8; 16384];
+    for sub in fonts::face(FontId::Math).tables().cmap.unwrap().subtables {
+        if sub.is_unicode() {
+            sub.codepoints(|cp| {
+                if cp < 0x20000 && sub.glyph_index(cp).is_some_and(|g| g.0 != 0) {
+                    coverage[cp as usize / 8] |= 1 << (cp % 8);
+                }
+            });
+        }
+    }
+    fs::write(dir.join("faces/math-coverage.bin"), coverage).unwrap();
     // Sparse output. All other scalars miss the alias or require fallback, respectively.
     for &id in &ALL_FONTS {
         let mut out = String::new();

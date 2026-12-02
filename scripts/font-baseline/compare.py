@@ -52,13 +52,14 @@ def compare_glyph(path, other, rows):
 
 
 def compare_formula(path, a, b, rows):
+    group = "extra-" if path.name.split(".")[0] in {"styles", "metadata"} else ""
     if ".white." in path.name:
         if np.any(a[:, :, 3] != 255) or np.any(b[:, :, 3] != 255):
             raise ValueError(f"{path.name}: expected opaque white background")
-        check_case(path.name, 255-a[:, :, :3], 255-b[:, :, :3], "white", FORMULA, rows)
+        check_case(path.name, 255-a[:, :, :3], 255-b[:, :, :3], group+"white", FORMULA, rows)
         return
     old_alpha, new_alpha = a[:, :, 3:], b[:, :, 3:]
-    check_case(path.name, old_alpha, new_alpha, "transparent", FORMULA, rows)
+    check_case(path.name, old_alpha, new_alpha, group+"transparent", FORMULA, rows)
     # Same full coverage must preserve the original paint. Also bound the
     # visible color error over black and over white for fractional coverage.
     solid = (old_alpha[:, :, 0] == 255) & (new_alpha[:, :, 0] == 255)

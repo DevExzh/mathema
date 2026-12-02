@@ -174,6 +174,58 @@ fn thresholds() -> String {
     out
 }
 
+fn font_layout_trace() -> String {
+    use fonts_registry::FontId;
+    let mut out = String::new();
+    for ch in (0..=0x10ffff).filter_map(char::from_u32) {
+        let cp = ch as u32;
+        for (kind, m) in [
+            ('m', math_table::font_glyph_metrics(ch)),
+            ('u', math_table::font_glyph_metrics_upright(ch)),
+        ] {
+            if let Some(m) = m {
+                writeln!(
+                    out,
+                    "{kind} {cp} {:x?}",
+                    [m.width, m.height, m.depth, m.italic].map(bits)
+                )
+                .unwrap();
+            }
+        }
+        if let Some(attachment) = math_table::top_accent_attachment(ch) {
+            writeln!(out, "a {cp} {:x}", bits(attachment)).unwrap();
+        }
+        for alias in [FontId::MathScript, FontId::MathScriptScript] {
+            if let Some(x) = fonts_registry::script_top_accent(alias, ch) {
+                writeln!(out, "{alias:?} {cp} {:x}", bits(x)).unwrap();
+            }
+        }
+        if glyph_fallback::needs_fallback(ch, FontId::Math) {
+            for italic in [false, true] {
+                let resolution = glyph_fallback::resolve(ch, italic);
+                if resolution != glyph_fallback::Resolution::Notdef {
+                    writeln!(out, "fallback {cp} {italic} {resolution:?}").unwrap();
+                }
+            }
+        }
+        if glyph_fallback::has_recipe(ch) {
+            for shape in [
+                glyph_fallback::glyph_shape(ch, 0.7),
+                glyph_fallback::delimiter_shape(ch, 1.2, 2.5, 1.25),
+            ] {
+                writeln!(
+                    out,
+                    "recipe {cp} {:x?} {}",
+                    [shape.width, shape.height, shape.depth].map(bits),
+                    shape.path
+                )
+                .unwrap();
+            }
+        }
+    }
+    out
+}
+
 #[test]
 fn capture_renderer() {
     let dir = std::env::var_os("MATHEMA_BASELINE_DIR").unwrap();
@@ -182,6 +234,7 @@ fn capture_renderer() {
         fs::create_dir_all(dir.join(sub)).unwrap();
     }
     fs::write(dir.join("traces/thresholds.txt"), thresholds()).unwrap();
+    fs::write(dir.join("traces/font-layout.txt"), font_layout_trace()).unwrap();
     for line in include_str!("formulas.tsv").lines() {
         let mut columns = line.splitn(3, '\t');
         let name = columns.next().unwrap();
@@ -197,6 +250,21 @@ fn capture_renderer() {
             opts.font_size_px = 12.5;
             opts.fg_color = "#74419e80".into();
         }
+        let web = RenderOptions {
+            display_mode: Some(display),
+            font_size_px: opts.font_size_px,
+            ..Default::default()
+        };
+        fs::write(
+            dir.join(format!("svg/{name}.web.standalone.svg")),
+            parsed.to_svg_with(&web).unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            dir.join(format!("svg/{name}.web.text.svg")),
+            parsed.to_svg_text_with(&web).unwrap(),
+        )
+        .unwrap();
         let style = if display {
             style::MathStyle::Display
         } else {
