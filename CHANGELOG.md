@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with the parent's work ceiling. Clones share both across calls and threads.
   Cancelling a parent leaves its forks running. `clear_font_caches()` releases
   process-wide outline, metrics, script-glyph and assembled fallback caches.
+- `SECURITY.md` (private reporting through GitHub), `CONTRIBUTING.md`,
+  `deny.toml`, issue templates, and a `documentation` link in `Cargo.toml`.
 
 - The MTEF reader opens the OLE compound file (CFB) that Office embeds an
   equation in (`oleObject1.bin` in a `.docx`, signature `D0 CF 11 E0`): it
@@ -99,6 +101,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or stop emission at a different point. Outline, metric and script-glyph caches have
   finite entry counts. Each outline cache also caps retained path data at
   4 MiB. Missing glyphs occupy a fixed number of slots.
+- No feature is enabled by default: a plain dependency is the library alone.
+  The `mathema` binary needs the `cli` feature
+  (`cargo install mathema --features cli,raster`).
+- The CLI refuses an output that would overwrite an input, and batch outputs
+  that collide (`a/x.tex` and `b/x.tex` with `-o out/`), before writing
+  anything (exit code 73). A single argument that looks like a path but names
+  no file is an error instead of being converted as text; `--inline` converts
+  any argument as an expression. `-o <dir>` with one input writes
+  `<dir>/<stem>.<ext>`. `render` refuses to write PNG or JPEG bytes to a
+  terminal unless `--force` is given.
+- The list-length error explains that 65,535 items per row, argument list or
+  table is a fixed AST limit and how to stay under it; the README documents it.
 
 - MathML round trips preserve the outer fence around a literal opening or
   closing delimiter, including sized delimiters. Explicit spacing classes on
@@ -529,6 +543,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `render_to_svg_standalone*`, as used by `ConvertResult::to_svg()`.
 
 ### Fixed
+
+- The published crate builds its own tests: `tests/fixtures/` ships, and
+  `scripts/verify_package.sh` builds every target of the extracted archive.
+- The npm packages built from the WASM bindings ship `NOTICE-FONTS.txt`, the
+  Latin Modern and LPPL licences, the upstream manifests and `LICENSE-UNICODE`
+  (`wasm/package-notices.mjs`; CI checks `npm pack --dry-run`).
 
 - MathML and SVG: a character XML 1.0 cannot carry (a C0 control other than tab, line
   feed and carriage return, or U+FFFE/U+FFFF; from `\char'23` for one) is written as
