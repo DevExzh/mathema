@@ -1933,6 +1933,51 @@ fn cli_generates_tex_for_mathml_only_on_request() {
     }
 }
 
+#[cfg(feature = "render")]
+#[test]
+fn staged_batch_svgs_use_the_requested_scale_and_metadata() {
+    let dir = tempfile::tempdir().unwrap();
+    let formulas = [
+        ("a", "<math><mi>x</mi></math>"),
+        ("b", "<math><mi>y</mi></math>"),
+    ];
+    for (name, mathml) in formulas {
+        std::fs::write(dir.path().join(format!("{name}.mml")), mathml).unwrap();
+    }
+    for (args, size, annotate) in [
+        (
+            &["render", "--scale", "2", "--source-metadata", "tex"][..],
+            32.,
+            true,
+        ),
+        (
+            &["convert", "--to", "svg", "--no-source-metadata"][..],
+            16.,
+            false,
+        ),
+    ] {
+        mathema()
+            .current_dir(dir.path())
+            .args(args)
+            .args(["--svg-mode", "text", "-o", "out", "a.mml", "b.mml"])
+            .assert()
+            .success();
+        let options = mathema::SvgOptions::new(mathema::RenderOptions {
+            font_size_px: size,
+            ..Default::default()
+        })
+        .with_source_metadata(annotate);
+        for (name, mathml) in formulas {
+            let expected = mathema::from_mathml(mathml)
+                .unwrap()
+                .to_svg_text_with_svg_options(&options)
+                .unwrap();
+            let path = dir.path().join("out").join(format!("{name}.svg"));
+            assert_eq!(std::fs::read_to_string(path).unwrap(), expected);
+        }
+    }
+}
+
 #[cfg(feature = "raster")]
 #[test]
 fn png_warns_once_for_each_missing_character() {

@@ -18,7 +18,7 @@ use mathema::render::raster::{
 };
 use mathema::render::{
     RenderOptions, SvgLimits, SvgMode, SvgOptions, prepare_render_compact,
-    render_to_svg_text_compact_with_limits, render_to_svg_standalone_compact_with_limits,
+    render_to_svg_standalone_compact_with_limits, render_to_svg_text_compact_with_limits,
 };
 
 fn assert_diagnostics_equal(
