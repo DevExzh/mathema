@@ -197,7 +197,7 @@ macro_rules! math_node {
         impl<'de> serde::Deserialize<'de> for MathNode {
             fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
                 #[derive(serde::Deserialize)]
-                #[serde(remote = "MathNode", rename = "MathNode", deny_unknown_fields)]
+                #[serde(remote = "MathNode", rename = "MathNode")]
                 enum Wire { $($variants)* }
                 serde_limits::node(|| Wire::deserialize(d))
             }
@@ -824,7 +824,6 @@ pub enum FencedItem {
 /// A named math operator together with its limit-placement behavior.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct OperatorAttr {
     /// Operator name as it appears in the formula (e.g. `"sin"`, `"lim"`).
     #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::string"))]
@@ -864,7 +863,6 @@ impl OperatorNameForm {
 /// Stored in lowest terms: `gcd(|num|, den) == 1`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct Rational {
     /// Signed numerator.
     pub num: i32,

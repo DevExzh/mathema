@@ -31,21 +31,21 @@ impl Drop for Document {
     }
 }
 
-fn with_config<T>(config: &Config, f: impl FnOnce() -> T) -> T {
+fn enter_document(config: &Config) -> Document {
     let budget = Budget {
         depth: 0,
         max_depth: config.effective_max_depth(),
         nodes_left: config.max_nodes.unwrap_or(usize::MAX),
         bytes_left: config.max_input_bytes.unwrap_or(usize::MAX),
     };
-    let _document = Document(ACTIVE.replace(Some(budget)));
-    f()
+    Document(ACTIVE.replace(Some(budget)))
 }
 
-fn active<E: Error>() -> Result<Budget, E> {
+fn enter_default_if_needed() -> Option<Document> {
     ACTIVE
         .get()
-        .ok_or_else(|| E::custom("AST deserialization requires Config::deserialize_ast_slice"))
+        .is_none()
+        .then(|| enter_document(&Config::default()))
 }
 
 impl Config {
@@ -54,10 +54,11 @@ impl Config {
     /// sequences, before the supplied format decoder runs. Recursive serde
     /// callbacks share the configured node, depth and decoded payload budgets.
     ///
-    /// Serde exposes values without the input byte count. `MathExpr` and
-    /// `MathNode` therefore require this entry point for deserialization.
-    /// Pass the slice to your format's decoder inside the closure. The AST's
-    /// serialized representation is unchanged.
+    /// Bare `Deserialize` uses [`Config::default`] for each top-level AST.
+    /// For example, two sibling expressions in a user struct get separate
+    /// budgets. Use this method to share one budget across the entire document,
+    /// customize the limits or check the encoded length. A format may also
+    /// enforce its own recursion or input limits.
     ///
     /// ```
     /// let bytes = br#"{"display":"Inline","nodes":[{"Identifier":"x"}]}"#;
@@ -71,14 +72,15 @@ impl Config {
         decode: impl FnOnce(&'de [u8]) -> Result<T, E>,
     ) -> Result<T, E> {
         self.check_input_len(bytes.len()).map_err(E::custom)?;
-        with_config(self, || decode(bytes))
+        let _document = enter_document(self);
+        decode(bytes)
     }
 }
 
 impl<'de> Deserialize<'de> for MathExpr {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         #[derive(serde::Deserialize)]
-        #[serde(remote = "MathExpr", rename = "MathExpr", deny_unknown_fields)]
+        #[serde(remote = "MathExpr", rename = "MathExpr")]
         struct Wire {
             #[serde(deserialize_with = "sequence")]
             nodes: Vec<MathNode>,
@@ -86,7 +88,7 @@ impl<'de> Deserialize<'de> for MathExpr {
             #[serde(default)]
             meta: ExprMeta,
         }
-        active::<D::Error>()?;
+        let _document = enter_default_if_needed();
         Wire::deserialize(d)
     }
 }
@@ -101,14 +103,17 @@ impl Drop for NodeDepth {
 }
 
 pub(super) fn node<T, E: Error>(read: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
-    let mut budget = active()?;
+    let _document = enter_default_if_needed();
+    let mut budget = ACTIVE.get().unwrap();
     if budget.depth > budget.max_depth {
-        return Err(E::custom("AST nesting depth limit exceeded"));
+        return Err(E::custom(
+            "AST nesting depth limit exceeded (Config::with_max_depth)",
+        ));
     }
     budget.nodes_left = budget
         .nodes_left
         .checked_sub(1)
-        .ok_or_else(|| E::custom("AST node count limit exceeded"))?;
+        .ok_or_else(|| E::custom("AST node count limit exceeded (Config::with_max_nodes)"))?;
     budget.depth += 1;
     ACTIVE.set(Some(budget));
     let _level = NodeDepth;
@@ -117,13 +122,14 @@ pub(super) fn node<T, E: Error>(read: impl FnOnce() -> Result<T, E>) -> Result<T
 
 fn charge_bytes<E: Error>(bytes: usize) -> Result<(), E> {
     if let Some(mut budget) = ACTIVE.get() {
-        budget.bytes_left = budget
-            .bytes_left
-            .checked_sub(bytes)
-            .ok_or_else(|| E::custom("AST decoded byte limit exceeded"))?;
+        budget.bytes_left = budget.bytes_left.checked_sub(bytes).ok_or_else(|| {
+            E::custom("AST decoded byte limit exceeded (Config::with_max_input_bytes)")
+        })?;
         ACTIVE.set(Some(budget));
     } else if bytes > crate::error::DEFAULT_MAX_INPUT_BYTES {
-        return Err(E::custom("AST decoded byte limit exceeded"));
+        return Err(E::custom(
+            "AST decoded byte limit exceeded (Config::with_max_input_bytes)",
+        ));
     }
     Ok(())
 }

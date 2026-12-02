@@ -20,6 +20,9 @@ fn deep_document_is_rejected_during_decode_without_a_format_recursion_guard() {
         "}".repeat(depth)
     );
     let document = format!(r#"{{"nodes":[{node}],"display":"Inline"}}"#);
+    let error = decode(document.as_bytes()).unwrap_err();
+    assert!(error.to_string().contains("AST nesting depth"), "{error}");
+
     let error = Config::default()
         .deserialize_ast_slice(document.as_bytes(), decode)
         .unwrap_err();
@@ -75,10 +78,31 @@ fn configured_serde_budgets_count_roots_children_and_encoded_bytes() {
 }
 
 #[test]
-fn bare_serde_cannot_skip_the_encoded_byte_check() {
-    let document = br#"{"display":"Block","nodes":[]}"#;
-    let error = serde_json::from_slice::<MathExpr>(document).unwrap_err();
-    assert!(error.to_string().contains("deserialize_ast_slice"));
-    let error = serde_json::from_str::<MathNode>(r#""LineBreak""#).unwrap_err();
-    assert!(error.to_string().contains("deserialize_ast_slice"));
+fn bare_serde_uses_default_budgets_and_accepts_future_fields() {
+    use mathema::ast::FencedItem;
+    let json =
+        r#"{"display":"Block","nodes":[{"Sqrt":"LineBreak"}],"meta":{"future":1},"extra":true}"#;
+    let expr = serde_json::from_str::<MathExpr>(json).unwrap();
+    assert_eq!(
+        serde_json::from_reader::<_, MathExpr>(json.as_bytes()).unwrap(),
+        expr
+    );
+    let value = serde_json::from_str::<serde_json::Value>(json).unwrap();
+    assert_eq!(serde_json::from_value::<MathExpr>(value).unwrap(), expr);
+
+    #[derive(Deserialize)]
+    struct Pair {
+        roots: [MathExpr; 2],
+    }
+    let pair = format!(r#"{{"roots":[{json},{json}]}}"#);
+    assert_eq!(
+        serde_json::from_str::<Pair>(&pair).unwrap().roots,
+        [expr.clone(), expr]
+    );
+    let result = Config::default()
+        .with_max_nodes(Some(3))
+        .deserialize_ast_slice(pair.as_bytes(), serde_json::from_slice::<Pair>);
+    assert!(result.err().unwrap().to_string().contains("node count"));
+    assert!(serde_json::from_str::<FencedItem>(r#"{"Element":"LineBreak"}"#).is_ok());
+    assert!(serde_json::from_str::<FencedItem>(r#"{"Middle":"|"}"#).is_ok());
 }

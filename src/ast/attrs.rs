@@ -15,7 +15,6 @@ use super::Rational;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
-#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct NodeAttrs {
     /// Font size.
     #[cfg_attr(
@@ -78,7 +77,6 @@ impl NodeAttrs {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
-#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub enum FontSize {
     /// A size in points (1/72 inch).
     Points(Rational),
@@ -146,7 +144,6 @@ pub(crate) const DEFAULT_BASE_SIZE_PT: i32 = 12;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
-#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 pub struct ExprMeta {
     /// The size of its ordinary text in points, where the source says it.
     /// [`FontSize::Points`] is seen against it; 12 points when unknown.
