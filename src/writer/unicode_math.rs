@@ -3898,7 +3898,9 @@ fn separate_following_operand(
             || matches!(first, '\u{2308}' | '\u{230A}'));
     let previous_operator = (alphanumeric || signed || first == '.') && previous_operator();
     // Adjacent numbers would read as one (`1 12′` is not `112′`).
-    let digits = first.is_ascii_digit() && out[..start].ends_with(|c: char| c.is_ascii_digit());
+    // So would math digits (`𝟏 𝟐` is not `𝟏𝟐`).
+    let digit = |c: char| c.is_ascii_digit() || crate::reader::unicode_math::is_math_digit(c);
+    let digits = digit(first) && out[..start].ends_with(digit);
     // A point would go on with the number that ends a script, a denominator
     // or an n-aryand (`x^2 .5` is not `x^2.5`).
     let point = first == '.';

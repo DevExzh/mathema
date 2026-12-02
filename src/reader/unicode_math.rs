@@ -2371,6 +2371,8 @@ impl CompactParser {
                     // Any row: a bound or accent after it is the whole
                     // row's (`〖a b̅〗┴x`).
                     || matches!(*self.arena.node(base), CompactNode::Row(span) if !span.is_empty())
+                    // And any fence (`〖├(b+2┤}〗̅`).
+                    || matches!(*self.arena.node(base), CompactNode::Fenced { .. })
                     || is_paren_pair(&self.arena, base)
                     || matches!(
                         *self.arena.node(base),
