@@ -340,3 +340,47 @@ fn pixel_only_overrides_preserve_explicit_encoded_byte_limits() {
         prepared.to_image_with_limits(&options, &unlimited).unwrap()
     );
 }
+
+/// Spaces given to an element after it is written (function names,
+/// adjacent relations), and separators taken back when nothing follows,
+/// stop with the output at every byte limit.
+#[test]
+fn spaced_functions_and_relations_stop_at_every_limit() {
+    type Limited = fn(&CompactExpr, &Config, &OutputLimits) -> mathema::Result<String>;
+    let config = Config::default();
+    let writers: [(Limited, Limited); 4] = [
+        (
+            |e, c, _| MathmlWriter::write_compact(e, c),
+            MathmlWriter::write_compact_with_limits,
+        ),
+        (
+            |e, c, _| LatexWriter::write_compact(e, c),
+            LatexWriter::write_compact_with_limits,
+        ),
+        (
+            |e, c, _| OmmlWriter::write_compact(e, c),
+            OmmlWriter::write_compact_with_limits,
+        ),
+        (
+            |e, c, _| UnicodeMathWriter::write_compact(e, c),
+            UnicodeMathWriter::write_compact_with_limits,
+        ),
+    ];
+    for source in [
+        r"a\sin x\cos^2 y\lim_{n} b",
+        r"a:=b\le c\operatorname{foo}x\bmod y\pmod{n}",
+        r"\left(\sin x\right)\mathrm{d}x\Gamma\infty\smash{y}\,\!\iff",
+    ] {
+        let parsed = from_latex(source).unwrap();
+        let expr = parsed.compact_expr();
+        for (unlimited, limited) in writers {
+            let full = unlimited(expr, &config, &OutputLimits::unlimited()).unwrap();
+            for max in 0..full.len() {
+                let result = limited(expr, &config, &OutputLimits::with_max_bytes(max));
+                assert!(result.is_err(), "{source} at {max}: {result:?}");
+            }
+            let result = limited(expr, &config, &OutputLimits::with_max_bytes(full.len()));
+            assert_eq!(result.unwrap(), full);
+        }
+    }
+}
