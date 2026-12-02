@@ -343,7 +343,7 @@ impl UnicodeMathWriter {
     /// conversion result. Public trait calls retain strict arena validation.
     pub(crate) fn write_compact_trusted(expr: &CompactExpr, config: &Config) -> Result<String> {
         super::validate_compact_trusted(expr, config)?;
-        write_compact_validated(expr)
+        write_compact_limited_validated(expr, &config.output_limits())
     }
 
     /// Trusted diagnostic compact writer used by the parse-once conversion
@@ -354,7 +354,7 @@ impl UnicodeMathWriter {
         config: &Config,
     ) -> Result<(String, Vec<Diagnostic>)> {
         super::validate_compact_trusted(expr, config)?;
-        let out = write_compact_validated(expr)?;
+        let out = write_compact_limited_validated(expr, &config.output_limits())?;
         Ok((out, Self::compact_diagnostics(expr, config)))
     }
 }
@@ -572,11 +572,11 @@ impl MathWriter for UnicodeMathWriter {
         {
             let mut compact = CompactExpr::from_math_expr_after_validation(expr)?;
             super::normalize_leading_scripts_for_write(&mut compact, config)?;
-            return write_compact_validated(&compact);
+            return write_compact_limited_validated(&compact, &config.output_limits());
         }
-        let mut out = String::with_capacity(256);
+        let mut out = LimitedUnicode::new(&config.output_limits());
         write_nodes_with_style(&mut out, &expr.nodes, MathStyle::from(expr.display));
-        Ok(out)
+        out.finish()
     }
 
     fn write_compact_with_diagnostics(
@@ -584,21 +584,14 @@ impl MathWriter for UnicodeMathWriter {
         config: &Config,
     ) -> Result<(String, Vec<Diagnostic>)> {
         let prepared = super::prepare_leading_scripts(expr, config)?;
-        let out = write_compact_validated(&prepared)?;
+        let out = write_compact_limited_validated(&prepared, &config.output_limits())?;
         Ok((out, Self::compact_diagnostics(&prepared, config)))
     }
 
     fn write_compact(expr: &CompactExpr, config: &Config) -> Result<String> {
         let prepared = super::prepare_leading_scripts(expr, config)?;
-        write_compact_validated(&prepared)
+        write_compact_limited_validated(&prepared, &config.output_limits())
     }
-}
-
-fn write_compact_validated(expr: &CompactExpr) -> Result<String> {
-    let mut out = String::with_capacity(256);
-    let arena = &expr.arena;
-    write_nodes_c_with_style(&mut out, arena, expr.roots, MathStyle::from(expr.display));
-    Ok(out)
 }
 
 fn write_compact_limited_validated(expr: &CompactExpr, limits: &OutputLimits) -> Result<String> {

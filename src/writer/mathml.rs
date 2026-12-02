@@ -2,7 +2,8 @@ use crate::ast::style::MathStyle;
 use quick_xml::Writer;
 use quick_xml::events::{BytesEnd, BytesStart, BytesText, Event};
 use std::borrow::Cow;
-use std::io::Cursor;
+mod xml_bytes;
+use xml_bytes::{XmlBytes, to_err};
 
 use super::limits::{OutputFailure, OutputLimits};
 use super::xml_chars;
@@ -152,9 +153,9 @@ impl MathWriter for MathmlWriter {
         if needs_compact {
             let mut compact = CompactExpr::from_math_expr_after_validation(expr)?;
             super::normalize_leading_scripts_for_write(&mut compact, config)?;
-            return write_compact_validated(&compact);
+            return write_compact_limited_validated(&compact, &config.output_limits());
         }
-        let mut writer = MathOutput::new(Writer::new(Cursor::new(Vec::with_capacity(512))));
+        let mut writer = MathOutput::new(Writer::new(XmlBytes::new(512, &config.output_limits())));
 
         let mut math = BytesStart::new("math");
         math.push_attribute(("xmlns", "http://www.w3.org/1998/Math/MathML"));
@@ -171,21 +172,23 @@ impl MathWriter for MathmlWriter {
         write_nodes(&mut writer, &expr.nodes, expr.display.into(), false)?;
         if writer.met_attributes {
             let compact = CompactExpr::from_math_expr_after_validation(expr)?;
-            return write_compact_validated(&compact);
+            return write_compact_limited_validated(&compact, &config.output_limits());
         }
 
         writer
             .write_event(Event::End(BytesEnd::new("math")))
             .map_err(to_err)?;
 
-        let buf = writer.target.into_inner().into_inner();
-        String::from_utf8(buf)
-            .map(xml_chars::replace_non_xml_chars)
-            .map_err(|e| {
-                crate::error::Error::Unsupported(format!(
-                    "MathML output contained invalid UTF-8: {e}"
-                ))
-            })
+        let buf = writer.target.into_inner().bytes;
+        let raw = String::from_utf8(buf)
+            .map_err(|error| crate::Error::Unsupported(format!("invalid MathML UTF-8: {error}")))?;
+        if xml_chars::has_non_xml_char(&raw) {
+            let limits = config.output_limits();
+            limits.check_bytes(repaired_xml_len(&raw, &limits)?)?;
+            Ok(xml_chars::replace_non_xml_chars(raw))
+        } else {
+            Ok(raw)
+        }
     }
 
     fn write_compact_with_diagnostics(
@@ -193,12 +196,12 @@ impl MathWriter for MathmlWriter {
         config: &Config,
     ) -> Result<(String, Vec<Diagnostic>)> {
         let prepared = super::prepare_leading_scripts(expr, config)?;
-        write_with_diagnostics_validated(&prepared)
+        write_limited_with_diagnostics(&prepared, &config.output_limits())
     }
 
     fn write_compact(expr: &CompactExpr, config: &Config) -> Result<String> {
         let prepared = super::prepare_leading_scripts(expr, config)?;
-        write_compact_validated(&prepared)
+        write_compact_limited_validated(&prepared, &config.output_limits())
     }
 }
 
@@ -244,7 +247,7 @@ impl MathmlWriter {
     /// conversion result. Public trait calls retain strict arena validation.
     pub(crate) fn write_compact_trusted(expr: &CompactExpr, config: &Config) -> Result<String> {
         super::validate_compact_trusted(expr, config)?;
-        write_compact_validated(expr)
+        write_compact_limited_validated(expr, &config.output_limits())
     }
 
     /// Write a compact expression with an explicit MathML output profile.
@@ -257,7 +260,7 @@ impl MathmlWriter {
         options: &MathmlOptions,
     ) -> Result<(String, Vec<Diagnostic>)> {
         let prepared = super::prepare_leading_scripts(expr, config)?;
-        write_with_options_validated(&prepared, options)
+        write_with_options_validated(&prepared, options, &config.output_limits())
     }
 
     /// Trusted counterpart of [`Writer::write_compact_with_diagnostics`].
@@ -266,37 +269,25 @@ impl MathmlWriter {
         config: &Config,
     ) -> Result<(String, Vec<Diagnostic>)> {
         super::validate_compact_trusted(expr, config)?;
-        write_with_diagnostics_validated(expr)
+        write_limited_with_diagnostics(expr, &config.output_limits())
     }
-}
-
-/// Write an immutable expression whose arena and depth have already been checked.
-pub(crate) fn write_with_diagnostics_validated(
-    expr: &CompactExpr,
-) -> Result<(String, Vec<Diagnostic>)> {
-    write_with_options_validated(expr, &MathmlOptions::default())
 }
 
 pub(crate) fn write_with_options_validated(
     expr: &CompactExpr,
     options: &MathmlOptions,
+    limits: &OutputLimits,
 ) -> Result<(String, Vec<Diagnostic>)> {
-    let (output, mut diagnostics) =
-        write_limited_with_diagnostics(expr, &OutputLimits::unlimited())?;
+    let (output, mut diagnostics) = write_limited_with_diagnostics(expr, limits)?;
     if options.profile == MathmlProfile::Standard {
-        let standardized = standardize_mathml(&output)?;
+        let standardized = standardize_mathml(&output, limits)?;
         diagnostics.extend(standardized.diagnostics);
         return Ok((standardized.output, diagnostics));
     }
     Ok((output, diagnostics))
 }
 
-/// Write an immutable expression whose arena and depth have already been checked.
-pub(crate) fn write_compact_validated(expr: &CompactExpr) -> Result<String> {
-    write_compact_limited_validated(expr, &OutputLimits::unlimited())
-}
-
-fn write_limited_with_diagnostics(
+pub(crate) fn write_limited_with_diagnostics(
     prepared: &CompactExpr,
     limits: &OutputLimits,
 ) -> Result<(String, Vec<Diagnostic>)> {
@@ -312,7 +303,10 @@ fn write_limited_with_diagnostics(
     Ok((output, diagnostics))
 }
 
-fn write_compact_limited_validated(expr: &CompactExpr, limits: &OutputLimits) -> Result<String> {
+pub(crate) fn write_compact_limited_validated(
+    expr: &CompactExpr,
+    limits: &OutputLimits,
+) -> Result<String> {
     write_compact_limited_validated_with_replacement(expr, limits).map(|(output, _)| output)
 }
 
@@ -359,10 +353,10 @@ struct StandardizedMathml {
 /// Remove private attributes and repair values outside MathML 3's color type.
 /// Parsing the writer's own output through quick-xml keeps this cleanup tied
 /// to XML syntax rather than to fragile string matching.
-fn standardize_mathml(input: &str) -> Result<StandardizedMathml> {
+fn standardize_mathml(input: &str, limits: &OutputLimits) -> Result<StandardizedMathml> {
     let mut reader = quick_xml::Reader::from_str(input);
     reader.config_mut().trim_text(false);
-    let mut writer = Writer::new(Cursor::new(Vec::with_capacity(input.len())));
+    let mut writer = Writer::new(XmlBytes::new(input.len(), limits));
     let mut private = 0usize;
     let mut scriptlevel = 0usize;
     let mut colors = 0usize;
@@ -377,13 +371,9 @@ fn standardize_mathml(input: &str) -> Result<StandardizedMathml> {
                 if let Some(level) = wrapper.as_deref() {
                     let mut style = BytesStart::new("mstyle");
                     style.push_attribute(("scriptlevel", level));
-                    writer
-                        .write_event(Event::Start(style))
-                        .map_err(crate::error::Error::from)?;
+                    writer.write_event(Event::Start(style)).map_err(to_err)?;
                 }
-                writer
-                    .write_event(Event::Start(start))
-                    .map_err(crate::error::Error::from)?;
+                writer.write_event(Event::Start(start)).map_err(to_err)?;
                 wrapped_scriptlevel.push(wrapper.is_some());
             },
             Event::Empty(start) => {
@@ -394,36 +384,28 @@ fn standardize_mathml(input: &str) -> Result<StandardizedMathml> {
                 if let Some(level) = wrapper.as_deref() {
                     let mut style = BytesStart::new("mstyle");
                     style.push_attribute(("scriptlevel", level));
-                    writer
-                        .write_event(Event::Start(style))
-                        .map_err(crate::error::Error::from)?;
+                    writer.write_event(Event::Start(style)).map_err(to_err)?;
                 }
-                writer
-                    .write_event(Event::Empty(start))
-                    .map_err(crate::error::Error::from)?;
+                writer.write_event(Event::Empty(start)).map_err(to_err)?;
                 if wrapper.is_some() {
                     writer
                         .write_event(Event::End(BytesEnd::new("mstyle")))
-                        .map_err(crate::error::Error::from)?;
+                        .map_err(to_err)?;
                 }
             },
             Event::Eof => break,
             Event::End(end) => {
-                writer
-                    .write_event(Event::End(end))
-                    .map_err(crate::error::Error::from)?;
+                writer.write_event(Event::End(end)).map_err(to_err)?;
                 if wrapped_scriptlevel.pop().unwrap_or(false) {
                     writer
                         .write_event(Event::End(BytesEnd::new("mstyle")))
-                        .map_err(crate::error::Error::from)?;
+                        .map_err(to_err)?;
                 }
             },
-            event => writer
-                .write_event(event)
-                .map_err(crate::error::Error::from)?,
+            event => writer.write_event(event).map_err(to_err)?,
         }
     }
-    let output = String::from_utf8(writer.into_inner().into_inner()).map_err(|error| {
+    let output = String::from_utf8(writer.into_inner().bytes).map_err(|error| {
         crate::error::Error::Unsupported(format!("MathML output contained invalid UTF-8: {error}"))
     })?;
     let mut diagnostics = Vec::new();
@@ -746,7 +728,7 @@ fn write_math_fast(expr: &CompactExpr, has_sizes: bool, limits: &OutputLimits) -
     } else {
         buf.push_str("<math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"inline\">");
     }
-    if arena.has_attrs() || expr.meta.is_some() {
+    if !buf.stopped() && (arena.has_attrs() || expr.meta.is_some()) {
         write_base_size(&mut buf, expr);
     }
 
@@ -886,6 +868,12 @@ impl MathOutput<String> {
         }
     }
 
+    fn insert_str(&mut self, at: usize, value: &str) {
+        if self.check_output(value.len()) {
+            self.target.insert_str(at, value);
+        }
+    }
+
     #[inline]
     fn stopped(&self) -> bool {
         self.failure.is_some()
@@ -912,12 +900,8 @@ impl<T> std::ops::DerefMut for MathOutput<T> {
     }
 }
 
-type XmlWriter = MathOutput<Writer<Cursor<Vec<u8>>>>;
+type XmlWriter = MathOutput<Writer<XmlBytes>>;
 type XmlBuffer = MathOutput<String>;
-
-fn to_err(e: std::io::Error) -> crate::error::Error {
-    crate::error::Error::Io(e)
-}
 
 fn math_style_attrs(style: MathStyle) -> (&'static str, &'static str) {
     let depth = match style.size_class() {
@@ -1065,7 +1049,7 @@ trait RowOutput {
     fn written(&self) -> usize;
     /// Give the `<mo>` starting at byte `at` the infix form, which an
     /// operator at the edge of an `mstyle` otherwise does not have.
-    fn force_infix(&mut self, at: usize);
+    fn force_infix(&mut self, at: usize) -> Result<()>;
 }
 
 /// Where to insert ` form="infix"` in output starting with an `<mo>` that
@@ -1111,10 +1095,11 @@ impl RowOutput for XmlBuffer {
     fn written(&self) -> usize {
         self.len()
     }
-    fn force_infix(&mut self, at: usize) {
+    fn force_infix(&mut self, at: usize) -> Result<()> {
         if let Some(offset) = infix_insertion(&self.as_bytes()[at..]) {
             self.insert_str(at + offset, INFIX_FORM);
         }
+        Ok(())
     }
 }
 
@@ -1140,15 +1125,14 @@ impl RowOutput for XmlWriter {
             .map_err(to_err)
     }
     fn written(&self) -> usize {
-        self.get_ref().get_ref().len()
+        self.get_ref().bytes.len()
     }
-    fn force_infix(&mut self, at: usize) {
-        let cursor = self.get_mut();
-        if let Some(offset) = infix_insertion(&cursor.get_ref()[at..]) {
-            let at = at + offset;
-            cursor.get_mut().splice(at..at, INFIX_FORM.bytes());
-            cursor.set_position(cursor.get_ref().len() as u64);
+    fn force_infix(&mut self, at: usize) -> Result<()> {
+        let output = self.get_mut();
+        if let Some(offset) = infix_insertion(&output.bytes[at..]) {
+            output.insert(at + offset, INFIX_FORM.as_bytes())?;
         }
+        Ok(())
     }
 }
 
@@ -1282,7 +1266,7 @@ where
             emit(w, node, active)?;
             let edge = position == 0 && leads || position + 1 == run.nodes.len() && trails;
             if edge && matches!(classify(node), RowItem::Infix) {
-                w.force_infix(at);
+                w.force_infix(at)?;
             }
         }
         w.size_per_mille = outer;

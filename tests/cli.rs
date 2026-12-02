@@ -993,3 +993,63 @@ fn latex_output_profile_requires_a_latex_target() {
         .failure()
         .stderr(predicate::str::contains("--to latex"));
 }
+
+#[test]
+fn output_byte_flag_restricts_and_lifts_conversion() {
+    mathema()
+        .args([
+            "convert",
+            "-f",
+            "latex",
+            "-t",
+            "mathml",
+            "--max-output-bytes",
+            "8",
+            "x",
+        ])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("output byte limit of 8"));
+    mathema()
+        .args([
+            "convert",
+            "-f",
+            "latex",
+            "-t",
+            "mathml",
+            "--max-output-bytes",
+            "unlimited",
+            "x",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("<mi>x</mi>"));
+}
+
+#[cfg(feature = "raster")]
+#[test]
+fn render_flags_limit_pixel_allocation_and_encoded_output() {
+    for (flag, expected) in [
+        ("--max-pixels", "pixel"),
+        ("--max-output-bytes", "output byte limit"),
+    ] {
+        mathema()
+            .args(["render", "-f", "latex", "--format", "png", flag, "1", "x"])
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains(expected));
+    }
+    mathema()
+        .args([
+            "render",
+            "-f",
+            "latex",
+            "--format",
+            "png",
+            "--max-pixels",
+            "unlimited",
+            "x",
+        ])
+        .assert()
+        .success();
+}

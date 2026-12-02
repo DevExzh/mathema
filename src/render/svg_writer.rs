@@ -157,6 +157,7 @@ fn push_svg_open(
 /// The `<defs>` path strings dominate the byte count and are cheap to sum, so a
 /// single pass over them gives a good initial allocation and avoids repeated
 /// `String` regrowth on larger formulas.
+#[cfg(test)]
 fn estimate_capacity(glyphs: &GlyphSet) -> usize {
     let mut cap = 256usize; // header + closing tag
     for fg in glyphs.fonts.values() {
@@ -172,23 +173,10 @@ fn estimate_capacity(glyphs: &GlyphSet) -> usize {
 }
 
 /// Emit SVG with embedded font paths from a heap-based layout tree.
+#[cfg(test)]
 pub fn emit_svg_with_fonts(root: &LayoutBox, options: &RenderOptions, glyphs: &GlyphSet) -> String {
     let mut svg = String::with_capacity(estimate_capacity(glyphs));
     emit_svg_with_fonts_to(root, options, glyphs, &mut svg, None);
-    svg
-}
-
-/// Emit an outlined SVG while prefixing only generated glyph IDs and
-/// references.
-pub fn emit_svg_with_fonts_prefixed(
-    root: &LayoutBox,
-    options: &RenderOptions,
-    glyphs: &GlyphSet,
-    prefix: &str,
-) -> String {
-    let mut svg = String::with_capacity(estimate_capacity(glyphs));
-    let mut sink = PrefixedSink::new(&mut svg, prefix);
-    emit_svg_with_fonts_to(root, options, glyphs, &mut sink, None);
     svg
 }
 
@@ -793,6 +781,7 @@ fn emit_text_fallback(
 // ── Arena-based emission ─────────────────────────────────────────────
 
 /// Emit SVG with embedded font paths from an arena-based layout tree.
+#[cfg(test)]
 pub fn emit_svg_with_fonts_arena(
     arena: &LayoutArena,
     root: LayoutBoxId,
@@ -801,48 +790,6 @@ pub fn emit_svg_with_fonts_arena(
 ) -> String {
     let mut svg = String::with_capacity(estimate_capacity(glyphs));
     emit_svg_with_fonts_arena_to(arena, root, options, glyphs, &mut svg, None);
-    svg
-}
-
-/// Emit an arena standalone SVG with profile metadata at the root opening tag.
-pub(crate) fn emit_svg_with_fonts_arena_metadata(
-    arena: &LayoutArena,
-    root: LayoutBoxId,
-    options: &RenderOptions,
-    glyphs: &GlyphSet,
-    metadata: &SvgMetadata,
-) -> String {
-    let mut svg = String::with_capacity(estimate_capacity(glyphs) + metadata.len());
-    emit_svg_with_fonts_arena_to(arena, root, options, glyphs, &mut svg, Some(metadata));
-    svg
-}
-
-/// Emit an arena-based outlined SVG while prefixing only generated glyph IDs.
-pub fn emit_svg_with_fonts_arena_prefixed(
-    arena: &LayoutArena,
-    root: LayoutBoxId,
-    options: &RenderOptions,
-    glyphs: &GlyphSet,
-    prefix: &str,
-) -> String {
-    let mut svg = String::with_capacity(estimate_capacity(glyphs));
-    let mut sink = PrefixedSink::new(&mut svg, prefix);
-    emit_svg_with_fonts_arena_to(arena, root, options, glyphs, &mut sink, None);
-    svg
-}
-
-/// Emit an arena standalone SVG with profile metadata and prefixed IDs.
-pub(crate) fn emit_svg_with_fonts_arena_metadata_prefixed(
-    arena: &LayoutArena,
-    root: LayoutBoxId,
-    options: &RenderOptions,
-    glyphs: &GlyphSet,
-    metadata: &SvgMetadata,
-    prefix: &str,
-) -> String {
-    let mut svg = String::with_capacity(estimate_capacity(glyphs) + metadata.len());
-    let mut sink = PrefixedSink::new(&mut svg, prefix);
-    emit_svg_with_fonts_arena_to(arena, root, options, glyphs, &mut sink, Some(metadata));
     svg
 }
 

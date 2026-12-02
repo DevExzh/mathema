@@ -67,6 +67,7 @@ decoded wire bytes for both binary and hex input.
 A service can give one conversion a work ceiling and an output-byte limit.
 Clones of the request control share the counter and cancellation flag. A
 worker can call `cancel()` on its clone to stop the request at a checkpoint.
+Use `fork()` for an independent request with a fresh counter and the same ceiling.
 
 ```rust
 use mathema::{Config, Format, OutputLimits, RequestControl, convert_with_control_and_limits};
@@ -79,8 +80,25 @@ let mathml = convert_with_control_and_limits(
 Ok::<(), mathema::Error>(())
 ```
 
-`RasterLimits` can cap allocated pixels and encoded PNG/JPEG bytes. Long-lived
-workers can reclaim their pooled layout scratch with `release_thread_render_cache()`.
+Conversions allow 32 output bytes per input byte, with a 256 KiB minimum
+and an 8 MiB maximum. The budget counts UTF-8 for text (including hex MTEF)
+and encoded bytes for PNG, JPEG or binary MTEF. Writers given an AST without
+a source length use the 8 MiB ceiling. Set `Config::with_max_output_bytes(Some(n))`
+to choose a fixed budget or pass `None` for unlimited output. Explicit
+`OutputLimits` and `SvgLimits` take precedence, including `unlimited()`.
+
+Raster output defaults to 4,194,304 pixels (16 MiB of RGBA pixels). Raise the
+area budget with `Config::with_max_pixels(n)` or `RasterLimits::with_max_pixels(n)`.
+`RasterLimits::unlimited()` allows any area within the hard 8,192-pixel limit
+on each side. The CLI accepts `--max-output-bytes N` on `convert` and `render`,
+and `--max-pixels N` on raster-enabled `render`. Both also accept `unlimited`.
+
+Long-lived workers can call `release_thread_render_cache()` to release their
+layout scratch and raster bitmaps (up to 4,096 cached bitmaps and 8 MiB per
+thread). `clear_font_caches()` releases the process-wide outline, text metric
+and assembled fallback caches. Each of the two outline maps retains up to
+4,096 entries and 4 MiB of path data. The metrics map retains up to 4,096
+entries and assembled fallbacks are bounded by the embedded recipe table.
 
 ## CLI
 

@@ -251,7 +251,7 @@ fn write_lowered(
     report: LossReport,
     normalize: Option<Normalize>,
 ) -> Result<(String, LossReport)> {
-    write_lowered_with_limits(expr, config, report, normalize, &OutputLimits::unlimited())
+    write_lowered_with_limits(expr, config, report, normalize, &config.output_limits())
 }
 
 fn write_lowered_with_limits(

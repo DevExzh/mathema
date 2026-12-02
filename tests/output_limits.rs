@@ -155,3 +155,96 @@ fn public_bounded_writers_validate_caller_compact_arenas() {
         LatexWriter::write_compact_with_diagnostics_and_limits(&expr, &config, &limits).is_err()
     );
 }
+
+#[test]
+fn source_scaled_budget_has_a_floor_a_ceiling_and_an_explicit_override() {
+    assert_eq!(OutputLimits::for_input_bytes(0).max_bytes, Some(256 * 1024));
+    assert_eq!(
+        OutputLimits::for_input_bytes(16_384).max_bytes,
+        Some(524_288)
+    );
+    assert_eq!(
+        OutputLimits::for_input_bytes(usize::MAX).max_bytes,
+        Some(8 << 20)
+    );
+    assert_eq!(OutputLimits::default().max_bytes, Some(8 << 20));
+    assert_eq!(OutputLimits::unlimited().max_bytes, None);
+
+    use mathema::Format;
+    for target in [
+        Format::LaTeX,
+        Format::MathML,
+        Format::Omml,
+        Format::UnicodeMath,
+        Format::Mtef,
+    ] {
+        let limited = Config::default().with_max_output_bytes(Some(0));
+        let unlimited = limited.with_max_output_bytes(None);
+        assert!(
+            matches!(
+                mathema::convert_with("x", Format::LaTeX, target, &limited),
+                Err(mathema::Error::OutputLimit { limit: 0 })
+            ),
+            "{target}"
+        );
+        assert!(mathema::convert_with("x", Format::LaTeX, target, &unlimited).is_ok());
+    }
+}
+
+#[cfg(feature = "render")]
+#[test]
+fn default_svg_budget_rejects_983_kb_of_brace_groups() {
+    let group = format!("{{{}}}", "x".repeat(3838));
+    let source = group.repeat(256);
+    assert_eq!(source.len(), 983_040);
+    let parsed = from_latex(&source).unwrap();
+    assert!(matches!(
+        parsed.to_svg(),
+        Err(mathema::Error::OutputLimit { limit: 8_388_608 })
+    ));
+}
+
+#[cfg(feature = "render")]
+#[test]
+fn parsed_and_prepared_svg_apply_the_source_budget_and_honor_overrides() {
+    use mathema::{RenderOptions, SvgLimits, SvgOptions};
+    let parsed = from_latex("x").unwrap();
+    let options = SvgOptions::default().with_title("a".repeat(256 * 1024));
+    let prepared = parsed.prepare_render(&RenderOptions::default()).unwrap();
+    for output in [
+        parsed.to_svg_with_svg_options(&options),
+        parsed.to_svg_text_with_svg_options(&options),
+        prepared.to_svg_with_svg_options(&options),
+    ] {
+        assert!(matches!(
+            output,
+            Err(mathema::Error::OutputLimit { limit: 262_144 })
+        ));
+    }
+    assert!(
+        parsed
+            .to_svg_with_svg_options_and_limits(&options, &SvgLimits::unlimited())
+            .unwrap()
+            .len()
+            > 262_144
+    );
+}
+
+#[cfg(feature = "raster")]
+#[test]
+fn raster_default_rejects_large_areas_before_encoding() {
+    let options = mathema::RasterOptions {
+        render: mathema::RenderOptions {
+            font_size_px: 500.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let parsed = from_latex(r"\begin{matrix}xxxx&xxxx\\xxxx&xxxx\\xxxx&xxxx\end{matrix}").unwrap();
+    let error = parsed.to_png_with(&options).unwrap_err();
+    assert!(error.to_string().contains("4194304"), "{error}");
+    assert_eq!(
+        mathema::RasterRequestLimits::new().pixels(),
+        mathema::RasterLimits::default()
+    );
+}

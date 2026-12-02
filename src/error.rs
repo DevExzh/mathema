@@ -846,6 +846,12 @@ pub const DEFAULT_MAX_NODES: usize = 1_000_000;
 /// [`MAX_AST_DEPTH`](crate::ast::MAX_AST_DEPTH), so larger values have no effect.
 pub const DEFAULT_MAX_DEPTH: usize = crate::ast::MAX_AST_DEPTH;
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum OutputBytes {
+    FromInput,
+    Fixed(Option<usize>),
+}
+
 /// Configuration for readers and writers.
 // All fields are `Copy`, so deriving `Copy` avoids unnecessary `.clone()` calls
 // across all `from_*_with` conversion functions.
@@ -887,6 +893,9 @@ pub struct Config {
     /// Retain conservative source byte ranges on compact nodes for editing
     /// clients. Disabled by default to keep ordinary parsing allocation-free.
     pub source_ranges: bool,
+    pub(crate) output_bytes: OutputBytes,
+    #[cfg(feature = "raster")]
+    pub(crate) raster_limits: crate::RasterLimits,
 }
 
 impl Default for Config {
@@ -901,6 +910,9 @@ impl Default for Config {
             typesetting: TypesettingPolicy::Semantic,
             latex_profile: LatexProfile::KaTeX,
             source_ranges: false,
+            output_bytes: OutputBytes::FromInput,
+            #[cfg(feature = "raster")]
+            raster_limits: crate::RasterLimits::default(),
         }
     }
 }
@@ -926,6 +938,49 @@ impl Config {
     pub fn with_max_input_bytes(mut self, max_input_bytes: Option<usize>) -> Self {
         self.max_input_bytes = max_input_bytes;
         self
+    }
+
+    /// Override the input-scaled output byte budget. Pass `None` for unlimited
+    /// output. Explicit per-call output limits take precedence.
+    #[must_use]
+    pub fn with_max_output_bytes(mut self, max_bytes: Option<usize>) -> Self {
+        self.output_bytes = OutputBytes::Fixed(max_bytes);
+        self
+    }
+
+    /// Override the raster pixel budget. The 8,192-pixel per-side ceiling also applies.
+    #[cfg(feature = "raster")]
+    #[must_use]
+    pub fn with_max_pixels(mut self, max_pixels: usize) -> Self {
+        self.raster_limits = crate::RasterLimits::with_max_pixels(max_pixels);
+        self
+    }
+
+    pub(crate) fn for_input(mut self, bytes: usize) -> Self {
+        if matches!(self.output_bytes, OutputBytes::FromInput) {
+            self.output_bytes =
+                OutputBytes::Fixed(crate::OutputLimits::for_input_bytes(bytes).max_bytes);
+        }
+        self
+    }
+
+    pub(crate) fn output_limits(&self) -> crate::OutputLimits {
+        match self.output_bytes {
+            OutputBytes::FromInput => crate::OutputLimits::default(),
+            OutputBytes::Fixed(Some(bytes)) => crate::OutputLimits::with_max_bytes(bytes),
+            OutputBytes::Fixed(None) => crate::OutputLimits::unlimited(),
+        }
+    }
+
+    #[cfg(feature = "render")]
+    pub(crate) fn svg_limits(&self) -> crate::SvgLimits {
+        crate::SvgLimits::unlimited().with_output_limits(&self.output_limits())
+    }
+
+    #[cfg(feature = "raster")]
+    pub(crate) fn raster_request_limits(&self) -> crate::RasterRequestLimits {
+        crate::RasterRequestLimits::from(self.raster_limits)
+            .with_output_limits(self.output_limits())
     }
 
     /// Builder: set the maximum number of AST nodes a parse may create

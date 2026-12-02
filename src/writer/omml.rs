@@ -113,7 +113,8 @@ impl MathWriter for OmmlWriter {
         if crate::ast::normalize::compact_has_empty_base_script(&compact) {
             super::normalize_leading_scripts_for_write(&mut compact, config)?;
         }
-        Self::write_with_options_validated(&compact, &OmmlOptions::default()).map(|(s, _)| s)
+        Self::write_with_options_limited(&compact, &OmmlOptions::default(), &config.output_limits())
+            .map(|(s, _)| s)
     }
 
     fn write_compact(expr: &CompactExpr, config: &Config) -> Result<String> {
@@ -201,7 +202,7 @@ impl OmmlWriter {
         options: &OmmlOptions,
     ) -> Result<(String, Vec<Diagnostic>)> {
         super::validate_compact_trusted(expr, config)?;
-        Self::write_with_options_validated(expr, options)
+        Self::write_with_options_limited(expr, options, &config.output_limits())
     }
 
     /// Trusted compact writer used by the parse-once conversion result.
@@ -233,7 +234,7 @@ impl OmmlWriter {
         options: &OmmlOptions,
     ) -> Result<(String, Vec<Diagnostic>)> {
         let prepared = super::prepare_leading_scripts(expr, config)?;
-        Self::write_with_options_validated(&prepared, options)
+        Self::write_with_options_limited(&prepared, options, &config.output_limits())
     }
 
     fn write_with_options_limited(
@@ -241,26 +242,11 @@ impl OmmlWriter {
         options: &OmmlOptions,
         limits: &OutputLimits,
     ) -> Result<(String, Vec<Diagnostic>)> {
-        Self::write_with_options_validated_and_limits(expr, options, Some(limits))
-    }
-
-    fn write_with_options_validated(
-        expr: &CompactExpr,
-        options: &OmmlOptions,
-    ) -> Result<(String, Vec<Diagnostic>)> {
-        Self::write_with_options_validated_and_limits(expr, options, None)
-    }
-
-    fn write_with_options_validated_and_limits(
-        expr: &CompactExpr,
-        options: &OmmlOptions,
-        limits: Option<&OutputLimits>,
-    ) -> Result<(String, Vec<Diagnostic>)> {
         let mut e = Emitter::new(
             &expr.arena,
             options.run_properties,
             MathStyle::from(expr.display),
-            limits.cloned(),
+            Some(limits.clone()),
         );
         if options.display_block {
             e.host_style = MathStyle::Display;
@@ -306,7 +292,12 @@ impl OmmlWriter {
         options: &OmmlOptions,
     ) -> Result<(String, Vec<Diagnostic>)> {
         let empty = AstArena::new();
-        let mut e = Emitter::new(&empty, options.run_properties, MathStyle::Text, None);
+        let mut e = Emitter::new(
+            &empty,
+            options.run_properties,
+            MathStyle::Text,
+            Some(config.output_limits()),
+        );
         e.open_root("m:oMathPara");
         e.paragraph_props(paragraph.justification.or(options.justification));
         for eq in &paragraph.equations {

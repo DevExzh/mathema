@@ -228,11 +228,12 @@ pub enum ImageFormat {
     Jpeg,
 }
 
+/// Default raster area budget (4 megapixels, at most 16 MiB of RGBA pixels).
+pub const DEFAULT_MAX_PIXELS: usize = 2048 * 2048;
+
 /// Resource limits applied before allocating a raster pixmap.
 ///
-/// The default retains the existing 8192-pixel per-side ceiling and permits
-/// the full area that those dimensions can occupy. Service hosts can lower
-/// `max_pixels` for requests that must use a smaller allocation budget.
+/// The 8,192-pixel per-side ceiling also applies to explicitly raised budgets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct RasterLimits {
@@ -243,12 +244,19 @@ pub struct RasterLimits {
 impl Default for RasterLimits {
     fn default() -> Self {
         Self {
-            max_pixels: 8192usize * 8192,
+            max_pixels: DEFAULT_MAX_PIXELS,
         }
     }
 }
 
 impl RasterLimits {
+    /// Permit any area within the renderer's hard per-side ceiling.
+    pub const fn unlimited() -> Self {
+        Self {
+            max_pixels: usize::MAX,
+        }
+    }
+
     /// Return limits with a caller-selected pixel allocation ceiling.
     #[must_use]
     pub const fn with_max_pixels(max_pixels: usize) -> Self {
@@ -278,7 +286,7 @@ impl From<RasterLimits> for RasterRequestLimits {
     fn from(pixels: RasterLimits) -> Self {
         Self {
             pixels,
-            output: OutputLimits::unlimited(),
+            output: OutputLimits::with_max_bytes(crate::writer::limits::DEFAULT_MAX_OUTPUT_BYTES),
         }
     }
 }
@@ -289,9 +297,9 @@ impl RasterRequestLimits {
     pub const fn new() -> Self {
         Self {
             pixels: RasterLimits {
-                max_pixels: 8192usize * 8192,
+                max_pixels: DEFAULT_MAX_PIXELS,
             },
-            output: OutputLimits::unlimited(),
+            output: OutputLimits::with_max_bytes(crate::writer::limits::DEFAULT_MAX_OUTPUT_BYTES),
         }
     }
 
@@ -300,7 +308,7 @@ impl RasterRequestLimits {
     pub const fn with_max_pixels(max_pixels: usize) -> Self {
         Self {
             pixels: RasterLimits { max_pixels },
-            output: OutputLimits::unlimited(),
+            output: OutputLimits::with_max_bytes(crate::writer::limits::DEFAULT_MAX_OUTPUT_BYTES),
         }
     }
 
@@ -393,7 +401,7 @@ pub fn render_to_image_with_limits(
     options: &RasterOptions,
     limits: &RasterLimits,
 ) -> Result<Vec<u8>> {
-    render_to_image_with_output_limits(expr, options, limits, &OutputLimits::unlimited())
+    render_to_image_with_output_limits(expr, options, limits, &OutputLimits::default())
 }
 
 /// Render a math expression with pixel, output-byte, and cancellation limits.
@@ -441,7 +449,7 @@ pub fn render_to_image_compact_with_limits(
     options: &RasterOptions,
     limits: &RasterLimits,
 ) -> Result<Vec<u8>> {
-    render_to_image_compact_with_output_limits(expr, options, limits, &OutputLimits::unlimited())
+    render_to_image_compact_with_output_limits(expr, options, limits, &OutputLimits::default())
 }
 
 /// Render a compact expression with pixel, output-byte, and cancellation limits.
@@ -506,7 +514,7 @@ pub fn render_to_image_with_diagnostics_and_limits(
         expr,
         options,
         limits,
-        &OutputLimits::unlimited(),
+        &OutputLimits::default(),
     )
 }
 
@@ -572,7 +580,7 @@ pub fn render_to_image_compact_with_diagnostics_and_limits(
         expr,
         options,
         limits,
-        &OutputLimits::unlimited(),
+        &OutputLimits::default(),
     )
 }
 
@@ -837,7 +845,7 @@ fn rasterize_layout(
     options: &RasterOptions,
     limits: &RasterLimits,
 ) -> Result<Vec<u8>> {
-    rasterize_layout_with_output(root, options, limits, &OutputLimits::unlimited())
+    rasterize_layout_with_output(root, options, limits, &OutputLimits::default())
 }
 
 fn rasterize_layout_with_output(
@@ -911,18 +919,6 @@ fn rasterize_layout_with_output(
         Ok(())
     })?;
     encode_image(&pixmap, options, output)
-}
-
-/// Arena-based counterpart of [`rasterize_layout`]. Produces byte-identical
-/// output for the same layout geometry, traversing the arena instead of the
-/// heap `LayoutBox` tree.
-pub(crate) fn rasterize_layout_arena(
-    arena: &LayoutArena,
-    root: LayoutBoxId,
-    options: &RasterOptions,
-    limits: &RasterLimits,
-) -> Result<Vec<u8>> {
-    rasterize_layout_arena_with_output(arena, root, options, limits, &OutputLimits::unlimited())
 }
 
 pub(crate) fn rasterize_layout_arena_with_output(

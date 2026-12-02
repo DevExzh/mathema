@@ -955,18 +955,6 @@ pub fn emit_svg_arena(arena: &LayoutArena, root: LayoutBoxId, options: &RenderOp
     svg
 }
 
-/// Emit an arena text SVG with profile metadata at the root opening tag.
-pub(crate) fn emit_svg_arena_with_metadata(
-    arena: &LayoutArena,
-    root: LayoutBoxId,
-    options: &RenderOptions,
-    metadata: &SvgMetadata,
-) -> String {
-    let mut svg = String::with_capacity(4096 + metadata.len());
-    emit_svg_arena_to(arena, root, options, &mut svg, Some(metadata));
-    svg
-}
-
 fn emit_svg_arena_to(
     arena: &LayoutArena,
     root: LayoutBoxId,

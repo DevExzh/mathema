@@ -94,6 +94,10 @@ impl MathmlProfileArg {
 
 #[derive(Args)]
 pub struct ConvertArgs {
+    /// Maximum output bytes per equation, or "unlimited".
+    #[arg(long, value_parser = parse_budget)]
+    max_output_bytes: Option<Budget>,
+
     /// Input format (auto-detected if omitted)
     #[arg(short, long, value_parser = parse_format)]
     pub from: Option<Format>,
@@ -164,6 +168,15 @@ pub struct ValidateArgs {
 #[cfg(feature = "render")]
 #[derive(Args)]
 pub struct RenderArgs {
+    /// Maximum encoded bytes per image, or "unlimited".
+    #[arg(long, value_parser = parse_budget)]
+    max_output_bytes: Option<Budget>,
+
+    /// Maximum pixels per raster image, or "unlimited" within the per-side ceiling.
+    #[cfg(feature = "raster")]
+    #[arg(long, value_parser = parse_budget)]
+    max_pixels: Option<Budget>,
+
     /// Input format (auto-detected if omitted)
     #[arg(short, long, value_parser = parse_format)]
     pub from: Option<Format>,
@@ -218,6 +231,20 @@ pub struct RenderArgs {
 
 #[cfg(feature = "render")]
 type SvgMode = mathema::SvgMode;
+
+#[derive(Clone, Copy)]
+struct Budget(Option<usize>);
+
+fn parse_budget(value: &str) -> Result<Budget, String> {
+    if value == "unlimited" {
+        Ok(Budget(None))
+    } else {
+        value
+            .parse()
+            .map(|n| Budget(Some(n)))
+            .map_err(|_| "expected a nonnegative integer or unlimited".into())
+    }
+}
 
 fn parse_format(s: &str) -> Result<Format, String> {
     s.parse().map_err(|_| {
@@ -280,6 +307,9 @@ pub fn run() -> Result<(), CliError> {
 
 fn run_convert(args: ConvertArgs) -> Result<(), CliError> {
     let mut config = make_config(args.lenient);
+    if let Some(Budget(limit)) = args.max_output_bytes {
+        config = config.with_max_output_bytes(limit);
+    }
     if let Some(profile) = args.latex_profile {
         if args.to != Format::LaTeX {
             return Err(CliError::Unsupported(
@@ -628,7 +658,14 @@ fn print_diagnostics(source_name: &str, diagnostics: &[mathema::Diagnostic], inc
 
 #[cfg(feature = "render")]
 fn run_render(args: RenderArgs) -> Result<(), CliError> {
-    let config = make_config(args.lenient);
+    let mut config = make_config(args.lenient);
+    if let Some(Budget(limit)) = args.max_output_bytes {
+        config = config.with_max_output_bytes(limit);
+    }
+    #[cfg(feature = "raster")]
+    if let Some(Budget(limit)) = args.max_pixels {
+        config = config.with_max_pixels(limit.unwrap_or(usize::MAX));
+    }
     let inputs = resolve_inputs(args.input)?;
     validate_mtef_binary(args.mtef_binary, args.from, &inputs)?;
     let is_batch = inputs.len() > 1;

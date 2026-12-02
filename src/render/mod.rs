@@ -172,10 +172,6 @@ impl SvgMetadata {
     pub(crate) fn body(&self) -> &str {
         &self.body
     }
-
-    pub(crate) fn len(&self) -> usize {
-        self.attrs.len() + self.body.len()
-    }
 }
 
 impl SvgOptions {
@@ -319,8 +315,8 @@ fn xml_escaped_len(value: &str) -> usize {
     })
 }
 
-/// Limits for bounded SVG rendering requests.
-#[derive(Debug, Clone, Default)]
+/// Limits for SVG rendering requests. The default byte ceiling is 8 MiB.
+#[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct SvgLimits {
     /// Maximum number of bytes retained in the SVG output. `None` is unbounded.
@@ -331,7 +327,24 @@ pub struct SvgLimits {
     request_cancellation: Option<Arc<AtomicBool>>,
 }
 
+impl Default for SvgLimits {
+    fn default() -> Self {
+        Self::with_max_bytes(crate::writer::limits::DEFAULT_MAX_OUTPUT_BYTES)
+    }
+}
+
 impl SvgLimits {
+    /// Render without an output-byte ceiling.
+    #[must_use]
+    pub const fn unlimited() -> Self {
+        Self {
+            max_bytes: None,
+            cancellation: None,
+            output_limits: None,
+            request_cancellation: None,
+        }
+    }
+
     /// Return an output limit measured in UTF-8 bytes.
     #[must_use]
     pub const fn with_max_bytes(max_bytes: usize) -> Self {
@@ -421,6 +434,7 @@ pub struct RenderGeometry {
 /// image format. If `display_mode` is set, it must agree with the mode used
 /// when the layout was prepared.
 pub struct PreparedRender {
+    config: crate::Config,
     layout_arena: arena::LayoutArena,
     root: arena::LayoutBoxId,
     display_mode: bool,
@@ -540,6 +554,7 @@ pub fn prepare_render_compact(
     let mut layout_arena = arena::LayoutArena::new();
     let root = layout::LayoutBuilder::new(style, options).layout(&mut layout_arena, expr);
     Ok(PreparedRender {
+        config: crate::Config::default(),
         layout_arena,
         root,
         display_mode,
@@ -547,6 +562,11 @@ pub fn prepare_render_compact(
 }
 
 impl PreparedRender {
+    pub(crate) fn with_config(mut self, config: crate::Config) -> Self {
+        self.config = config;
+        self
+    }
+
     fn validate_options(&self, options: &RenderOptions) -> Result<()> {
         options.validate()?;
         if let Some(display_mode) = options.display_mode
@@ -594,17 +614,7 @@ impl PreparedRender {
 
     /// Emit a text-based SVG using client-installed fonts.
     pub fn to_svg_text(&self, options: &RenderOptions) -> Result<String> {
-        self.charge_output_work()?;
-        self.svg_geometry(options)?;
-        if crate::error::request_control_active() {
-            return emit::emit_svg_arena_with_limits(
-                &self.layout_arena,
-                self.root,
-                options,
-                &SvgLimits::default(),
-            );
-        }
-        Ok(emit::emit_svg_arena(&self.layout_arena, self.root, options))
+        self.to_svg_text_with_limits(options, &self.config.svg_limits())
     }
 
     /// Emit a text SVG with a caller-selected output byte budget and
@@ -625,20 +635,11 @@ impl PreparedRender {
         &self,
         options: &RenderOptions,
     ) -> Result<(String, Vec<Diagnostic>)> {
-        self.charge_output_work()?;
-        self.svg_geometry(options)?;
-        let diagnostics = svg_diagnostics_arena(&self.layout_arena, self.root, &options.fg_color);
-        let output = if crate::error::request_control_active() {
-            emit::emit_svg_arena_with_limits(
-                &self.layout_arena,
-                self.root,
-                options,
-                &SvgLimits::default(),
-            )?
-        } else {
-            emit::emit_svg_arena(&self.layout_arena, self.root, options)
-        };
-        Ok((output, diagnostics))
+        let output = self.to_svg_text(options)?;
+        Ok((
+            output,
+            svg_diagnostics_arena(&self.layout_arena, self.root, &options.fg_color),
+        ))
     }
 
     /// Return structured SVG fallback records without emitting an SVG.
@@ -655,45 +656,12 @@ impl PreparedRender {
     /// Emit a standalone SVG with embedded glyph outlines.
     #[cfg(feature = "render")]
     pub fn to_svg(&self, options: &RenderOptions) -> Result<String> {
-        self.charge_output_work()?;
-        self.svg_geometry(options)?;
-        if crate::error::request_control_active() {
-            return emit_standalone_compact_with_limits(
-                &self.layout_arena,
-                self.root,
-                options,
-                &SvgLimits::default(),
-                None,
-                None,
-            );
-        }
-        Ok(emit_standalone_svg(&self.layout_arena, self.root, options))
+        self.to_svg_with_limits(options, &self.config.svg_limits())
     }
 
     /// Emit a prepared SVG using the selected backend and metadata profile.
     pub fn to_svg_with_svg_options(&self, options: &SvgOptions) -> Result<String> {
-        if crate::error::request_control_active() {
-            return self.to_svg_with_svg_options_and_limits(options, &SvgLimits::default());
-        }
-        self.charge_output_work()?;
-        self.svg_geometry(&options.render)?;
-        let metadata = options.metadata_markup()?;
-        let output = match options.mode {
-            SvgMode::Text => emit::emit_svg_arena_with_metadata(
-                &self.layout_arena,
-                self.root,
-                &options.render,
-                &metadata,
-            ),
-            SvgMode::Standalone => emit_prepared_standalone(
-                &self.layout_arena,
-                self.root,
-                &options.render,
-                options.id_prefix(),
-                Some(&metadata),
-            ),
-        };
-        Ok(output)
+        self.to_svg_with_svg_options_and_limits(options, &self.config.svg_limits())
     }
 
     /// Emit a prepared SVG with metadata, a byte budget, and cancellation.
@@ -714,7 +682,7 @@ impl PreparedRender {
                 &metadata,
                 &limits,
             )?,
-            SvgMode::Standalone => emit_prepared_standalone_with_limits(
+            SvgMode::Standalone => emit_standalone_compact_with_limits(
                 &self.layout_arena,
                 self.root,
                 &options.render,
@@ -731,18 +699,7 @@ impl PreparedRender {
         &self,
         options: &SvgOptions,
     ) -> Result<(String, Vec<Diagnostic>)> {
-        if crate::error::request_control_active() {
-            let output = self.to_svg_with_svg_options_and_limits(options, &SvgLimits::default())?;
-            self.charge_output_work()?;
-            let diagnostics =
-                svg_diagnostics_arena(&self.layout_arena, self.root, &options.render.fg_color);
-            return Ok((output, diagnostics));
-        }
-        self.charge_output_work()?;
-        self.svg_geometry(&options.render)?;
-        let diagnostics =
-            svg_diagnostics_arena(&self.layout_arena, self.root, &options.render.fg_color);
-        Ok((self.to_svg_with_svg_options(options)?, diagnostics))
+        self.to_svg_with_svg_options_and_limits_and_diagnostics(options, &self.config.svg_limits())
     }
 
     /// Emit a prepared SVG with metadata, fallback diagnostics, a byte budget,
@@ -770,16 +727,13 @@ impl PreparedRender {
         reject_if_cancelled(limits)?;
         self.charge_output_work()?;
         self.svg_geometry(options)?;
-        let chars = subset::collect_chars_arena(&self.layout_arena, self.root);
-        let mut glyphs = subset::build_glyph_set(&chars);
-        let variants = subset::collect_variants_arena(&self.layout_arena, self.root);
-        subset::add_variants(&mut glyphs, &variants);
-        svg_writer::emit_svg_with_fonts_arena_limits(
+        emit_standalone_compact_with_limits(
             &self.layout_arena,
             self.root,
             options,
-            &glyphs,
             limits,
+            None,
+            None,
         )
     }
 
@@ -789,28 +743,17 @@ impl PreparedRender {
         &self,
         options: &RenderOptions,
     ) -> Result<(String, Vec<Diagnostic>)> {
-        self.charge_output_work()?;
-        self.svg_geometry(options)?;
-        let diagnostics = svg_diagnostics_arena(&self.layout_arena, self.root, &options.fg_color);
-        let output = if crate::error::request_control_active() {
-            emit_standalone_compact_with_limits(
-                &self.layout_arena,
-                self.root,
-                options,
-                &SvgLimits::default(),
-                None,
-                None,
-            )?
-        } else {
-            emit_standalone_svg(&self.layout_arena, self.root, options)
-        };
-        Ok((output, diagnostics))
+        let output = self.to_svg(options)?;
+        Ok((
+            output,
+            svg_diagnostics_arena(&self.layout_arena, self.root, &options.fg_color),
+        ))
     }
 
     /// Emit a raster image using the format and raster settings in `options`.
     #[cfg(feature = "raster")]
     pub fn to_image(&self, options: &raster::RasterOptions) -> Result<Vec<u8>> {
-        self.to_image_with_limits(options, &raster::RasterLimits::default())
+        self.to_image_with_request_limits(options, &self.config.raster_request_limits())
     }
 
     /// Emit a raster image while enforcing a caller-selected pixel budget.
@@ -820,10 +763,11 @@ impl PreparedRender {
         options: &raster::RasterOptions,
         limits: &raster::RasterLimits,
     ) -> Result<Vec<u8>> {
-        options.validate()?;
-        self.charge_output_work()?;
-        self.validate_options(&options.render)?;
-        raster::rasterize_layout_arena(&self.layout_arena, self.root, options, limits)
+        self.to_image_with_request_limits(
+            options,
+            &raster::RasterRequestLimits::from(*limits)
+                .with_output_limits(self.config.output_limits()),
+        )
     }
 
     /// Emit a raster image with pixel, output-byte, and cancellation limits.
@@ -834,6 +778,7 @@ impl PreparedRender {
         limits: &raster::RasterRequestLimits,
     ) -> Result<Vec<u8>> {
         options.validate()?;
+        self.charge_output_work()?;
         self.validate_options(&options.render)?;
         raster::rasterize_layout_arena_with_output(
             &self.layout_arena,
@@ -850,7 +795,10 @@ impl PreparedRender {
         &self,
         options: &raster::RasterOptions,
     ) -> Result<(Vec<u8>, Vec<Diagnostic>)> {
-        self.to_image_with_diagnostics_and_limits(options, &raster::RasterLimits::default())
+        self.to_image_with_diagnostics_and_request_limits(
+            options,
+            &self.config.raster_request_limits(),
+        )
     }
 
     /// Return structured raster fallback records without encoding an image.
@@ -876,16 +824,11 @@ impl PreparedRender {
         options: &raster::RasterOptions,
         limits: &raster::RasterLimits,
     ) -> Result<(Vec<u8>, Vec<Diagnostic>)> {
-        options.validate()?;
-        self.charge_output_work()?;
-        self.validate_options(&options.render)?;
-        let diagnostics = raster::raster_diagnostics_arena(
-            &self.layout_arena,
-            self.root,
-            &options.render.fg_color,
-        );
-        let image = raster::rasterize_layout_arena(&self.layout_arena, self.root, options, limits)?;
-        Ok((image, diagnostics))
+        self.to_image_with_diagnostics_and_request_limits(
+            options,
+            &raster::RasterRequestLimits::from(*limits)
+                .with_output_limits(self.config.output_limits()),
+        )
     }
 
     /// Emit a raster image with diagnostics and request limits.
@@ -896,6 +839,7 @@ impl PreparedRender {
         limits: &raster::RasterRequestLimits,
     ) -> Result<(Vec<u8>, Vec<Diagnostic>)> {
         options.validate()?;
+        self.charge_output_work()?;
         self.validate_options(&options.render)?;
         let diagnostics = raster::raster_diagnostics_arena(
             &self.layout_arena,
@@ -1017,35 +961,7 @@ impl PreparedRender {
 
 /// Render a math expression to an SVG string.
 pub fn render_to_svg(expr: &MathExpr, options: &RenderOptions) -> Result<String> {
-    options.validate()?;
-    crate::ast::validate_ast_depth(expr)?;
-    // The arena layout looks at nodes, not at what carries their attributes.
-    if crate::ast::has_attributes(expr) {
-        return render_to_svg_compact(&CompactExpr::from_math_expr(expr)?, options);
-    }
-    if crate::error::request_control_active() {
-        return render_to_svg_with_limits(expr, options, &SvgLimits::default());
-    }
-    charge_heap_render_work(expr)?;
-    let style = if options.is_display(expr) {
-        style::MathStyle::Display
-    } else {
-        style::MathStyle::Text
-    };
-    let root = layout::layout_expr(expr, style, options);
-    let em = options.font_size_px;
-    let (view_x_px, width_px) = emit::svg_x_bounds_px(&root, em);
-    let height_px = (root.height + root.depth) * em;
-    let depth_px = root.depth * em;
-    let pad = 0.08 * em;
-    emit::validate_svg_geometry(
-        view_x_px - pad,
-        width_px + 2.0 * pad,
-        height_px + 2.0 * pad,
-        root.height * em + pad,
-        depth_px + pad,
-    )?;
-    Ok(emit::emit_svg(&root, options))
+    render_to_svg_with_limits(expr, options, &SvgLimits::default())
 }
 
 /// Render a standalone SVG with metadata and compositing options.
@@ -1059,35 +975,7 @@ pub fn render_to_svg_compact_with_options(
     expr: &CompactExpr,
     options: &SvgOptions,
 ) -> Result<String> {
-    if crate::error::request_control_active() {
-        return render_to_svg_compact_with_options_and_limits(expr, options, &SvgLimits::default());
-    }
-    let metadata = options.metadata_markup()?;
-    let output = match options.mode {
-        SvgMode::Standalone => render_compact_svg(
-            expr,
-            &options.render,
-            None,
-            |arena, root, render_options| {
-                emit_standalone_svg_with_metadata(
-                    arena,
-                    root,
-                    render_options,
-                    options.id_prefix(),
-                    &metadata,
-                )
-            },
-        )?,
-        SvgMode::Text => render_compact_svg(
-            expr,
-            &options.render,
-            None,
-            |arena, root, render_options| {
-                emit::emit_svg_arena_with_metadata(arena, root, render_options, &metadata)
-            },
-        )?,
-    };
-    Ok(output)
+    render_to_svg_compact_with_options_and_limits(expr, options, &SvgLimits::default())
 }
 
 /// Render a heap expression with metadata, an output-byte budget, and
@@ -1100,46 +988,6 @@ pub fn render_to_svg_with_options_and_limits(
     reject_if_cancelled(limits)?;
     let compact = CompactExpr::from_math_expr(expr)?;
     render_to_svg_compact_with_options_and_limits(&compact, options, limits)
-}
-
-/// Render a compact SVG with profile options and fallback diagnostics.
-pub(crate) fn render_to_svg_compact_with_options_and_diagnostics(
-    expr: &CompactExpr,
-    options: &SvgOptions,
-) -> Result<(String, Vec<Diagnostic>)> {
-    if crate::error::request_control_active() {
-        return render_to_svg_compact_with_options_and_limits_and_diagnostics(
-            expr,
-            options,
-            &SvgLimits::default(),
-        );
-    }
-    let metadata = options.metadata_markup()?;
-    let result = match options.mode {
-        SvgMode::Standalone => render_compact_svg_with_diagnostics(
-            expr,
-            &options.render,
-            None,
-            |arena, root, render_options| {
-                emit_standalone_svg_with_metadata(
-                    arena,
-                    root,
-                    render_options,
-                    options.id_prefix(),
-                    &metadata,
-                )
-            },
-        )?,
-        SvgMode::Text => render_compact_svg_with_diagnostics(
-            expr,
-            &options.render,
-            None,
-            |arena, root, render_options| {
-                emit::emit_svg_arena_with_metadata(arena, root, render_options, &metadata)
-            },
-        )?,
-    };
-    Ok(result)
 }
 
 /// Render SVG with metadata and a byte/cancellation budget.
@@ -1269,17 +1117,7 @@ pub fn render_to_svg_with_diagnostics(
             options,
         );
     }
-    if crate::error::request_control_active() {
-        let output = render_to_svg_with_limits(expr, options, &SvgLimits::default())?;
-        charge_heap_render_work(expr)?;
-        let style = if options.is_display(expr) {
-            style::MathStyle::Display
-        } else {
-            style::MathStyle::Text
-        };
-        let root = layout::layout_expr(expr, style, options);
-        return Ok((output, svg_diagnostics(&root, &options.fg_color)));
-    }
+
     charge_heap_render_work(expr)?;
     let style = if options.is_display(expr) {
         style::MathStyle::Display
@@ -1289,7 +1127,10 @@ pub fn render_to_svg_with_diagnostics(
     let root = layout::layout_expr(expr, style, options);
     validate_svg_layout(&root, options)?;
     let diagnostics = svg_diagnostics(&root, &options.fg_color);
-    Ok((emit::emit_svg(&root, options), diagnostics))
+    Ok((
+        emit::emit_svg_with_limits(&root, options, &SvgLimits::default())?,
+        diagnostics,
+    ))
 }
 
 /// Render a compact math expression to an SVG string.
@@ -1302,10 +1143,7 @@ pub fn render_to_svg_with_diagnostics(
 /// over arena lifetime (e.g. cross-thread batching) can manage their own arena
 /// via [`render_to_svg_compact_arena`].
 pub fn render_to_svg_compact(expr: &CompactExpr, options: &RenderOptions) -> Result<String> {
-    if crate::error::request_control_active() {
-        return render_to_svg_compact_with_limits(expr, options, &SvgLimits::default());
-    }
-    render_compact_svg(expr, options, None, emit::emit_svg_arena)
+    render_to_svg_compact_with_limits(expr, options, &SvgLimits::default())
 }
 
 /// Render a compact expression to text SVG with output and cancellation limits.
@@ -1325,6 +1163,16 @@ fn render_compact_svg_with_limits<T>(
     limits: &SvgLimits,
     emit: impl FnOnce(&arena::LayoutArena, arena::LayoutBoxId, &RenderOptions, &SvgLimits) -> Result<T>,
 ) -> Result<T> {
+    render_compact_svg_in_arena(expr, options, limits, None, emit)
+}
+
+fn render_compact_svg_in_arena<T>(
+    expr: &CompactExpr,
+    options: &RenderOptions,
+    limits: &SvgLimits,
+    layout_arena: Option<&mut arena::LayoutArena>,
+    emit: impl FnOnce(&arena::LayoutArena, arena::LayoutBoxId, &RenderOptions, &SvgLimits) -> Result<T>,
+) -> Result<T> {
     options.validate()?;
     reject_if_cancelled(limits)?;
     crate::ast::validate_compact_for_write(&expr.arena, expr.roots, crate::ast::MAX_AST_DEPTH)?;
@@ -1337,24 +1185,16 @@ fn render_compact_svg_with_limits<T>(
     } else {
         style::MathStyle::Text
     };
-    with_pooled_arena(|arena| {
+    let render = |arena: &mut arena::LayoutArena| {
         arena.clear();
         let root = layout::LayoutBuilder::new(style, options).layout(arena, expr);
-        let root_box = arena.get(root);
-        let em = options.font_size_px;
-        let (view_x_px, width_px) = emit::svg_x_bounds_px_arena(arena, root, em);
-        let height_px = (root_box.height + root_box.depth) * em;
-        let depth_px = root_box.depth * em;
-        let pad = 0.08 * em;
-        emit::validate_svg_geometry(
-            view_x_px - pad,
-            width_px + 2.0 * pad,
-            height_px + 2.0 * pad,
-            root_box.height * em + pad,
-            depth_px + pad,
-        )?;
+        validate_svg_layout_arena(arena, root, arena.get(root), options)?;
         emit(arena, root, options, limits)
-    })
+    };
+    match layout_arena {
+        Some(arena) => render(arena),
+        None => with_pooled_arena(render),
+    }
 }
 
 /// Render a compact text SVG with profile metadata and output limits.
@@ -1398,15 +1238,7 @@ pub fn render_to_svg_compact_with_diagnostics(
     expr: &CompactExpr,
     options: &RenderOptions,
 ) -> Result<(String, Vec<Diagnostic>)> {
-    if crate::error::request_control_active() {
-        return render_to_svg_compact_with_limits_and_diagnostics(
-            expr,
-            options,
-            &SvgLimits::default(),
-            None,
-        );
-    }
-    render_compact_svg_with_diagnostics(expr, options, None, emit::emit_svg_arena)
+    render_to_svg_compact_with_limits_and_diagnostics(expr, options, &SvgLimits::default(), None)
 }
 
 /// Render a compact expression to SVG using arena-based layout (zero heap alloc in layout pass).
@@ -1415,66 +1247,13 @@ pub fn render_to_svg_compact_arena(
     options: &RenderOptions,
     layout_arena: &mut arena::LayoutArena,
 ) -> Result<String> {
-    render_compact_svg(expr, options, Some(layout_arena), emit::emit_svg_arena)
-}
-
-fn render_compact_svg(
-    expr: &CompactExpr,
-    options: &RenderOptions,
-    arena: Option<&mut arena::LayoutArena>,
-    emit: impl FnOnce(&arena::LayoutArena, arena::LayoutBoxId, &RenderOptions) -> String,
-) -> Result<String> {
-    let (output, _) =
-        render_compact_svg_with(expr, options, arena, emit, |_arena, _root| Vec::new())?;
-    Ok(output)
-}
-
-fn render_compact_svg_with_diagnostics(
-    expr: &CompactExpr,
-    options: &RenderOptions,
-    arena: Option<&mut arena::LayoutArena>,
-    emit: impl FnOnce(&arena::LayoutArena, arena::LayoutBoxId, &RenderOptions) -> String,
-) -> Result<(String, Vec<Diagnostic>)> {
-    render_compact_svg_with(expr, options, arena, emit, |arena, root| {
-        svg_diagnostics_arena(arena, root, &options.fg_color)
-    })
-}
-
-fn render_compact_svg_with<T>(
-    expr: &CompactExpr,
-    options: &RenderOptions,
-    arena: Option<&mut arena::LayoutArena>,
-    emit: impl FnOnce(&arena::LayoutArena, arena::LayoutBoxId, &RenderOptions) -> T,
-    diagnostics: impl FnOnce(&arena::LayoutArena, arena::LayoutBoxId) -> Vec<Diagnostic>,
-) -> Result<(T, Vec<Diagnostic>)> {
-    options.validate()?;
-    // Rendering follows auxiliary compact references (strings, column spans,
-    // boundary metadata) in addition to the reachable node graph. Validate
-    // the complete caller-owned arena before the layout traversal so malformed
-    // public inputs return an error instead of panicking in an accessor.
-    crate::ast::validate_compact_for_write(&expr.arena, expr.roots, crate::ast::MAX_AST_DEPTH)?;
-    charge_compact_render_work(expr)?;
-    let style = if options
-        .display_mode
-        .unwrap_or(expr.display == crate::ast::DisplayStyle::Block)
-    {
-        style::MathStyle::Display
-    } else {
-        style::MathStyle::Text
-    };
-    let render = |arena: &mut arena::LayoutArena| {
-        arena.clear();
-        let root = layout::LayoutBuilder::new(style, options).layout(arena, expr);
-        let root_box = arena.get(root);
-        validate_svg_layout_arena(arena, root, root_box, options)?;
-        let diagnostics = diagnostics(arena, root);
-        let output = emit(arena, root, options);
-        Ok((output, diagnostics))
-    };
-    match arena {
-        Some(arena) => render(arena),
-        None => with_pooled_arena(render),
-    }
+    render_compact_svg_in_arena(
+        expr,
+        options,
+        &SvgLimits::default(),
+        Some(layout_arena),
+        emit::emit_svg_arena_with_limits,
+    )
 }
 
 /// Render a math expression to a standalone SVG with embedded font glyph paths.
@@ -1483,60 +1262,7 @@ fn render_compact_svg_with<T>(
 /// glyph outlines from Latin Modern Math are embedded as `<path>` elements.
 #[cfg(feature = "render")]
 pub fn render_to_svg_standalone(expr: &MathExpr, options: &RenderOptions) -> Result<String> {
-    render_to_svg_standalone_with_prefix(expr, options, None)
-}
-
-fn render_to_svg_standalone_with_prefix(
-    expr: &MathExpr,
-    options: &RenderOptions,
-    id_prefix: Option<&str>,
-) -> Result<String> {
-    options.validate()?;
-    crate::ast::validate_ast_depth(expr)?;
-    if crate::ast::has_attributes(expr) {
-        return render_to_svg_standalone_compact_with_prefix(
-            &CompactExpr::from_math_expr(expr)?,
-            options,
-            id_prefix,
-        );
-    }
-    if crate::error::request_control_active() {
-        return render_to_svg_standalone_with_prefix_and_limits(
-            expr,
-            options,
-            &SvgLimits::default(),
-            id_prefix,
-        );
-    }
-    charge_heap_render_work(expr)?;
-    let style = if options.is_display(expr) {
-        style::MathStyle::Display
-    } else {
-        style::MathStyle::Text
-    };
-    let root = layout::layout_expr(expr, style, options);
-    let em = options.font_size_px;
-    let (view_x_px, width_px) = emit::svg_x_bounds_px(&root, em);
-    let height_px = (root.height + root.depth) * em;
-    let depth_px = root.depth * em;
-    let pad = 0.08 * em;
-    emit::validate_svg_geometry(
-        view_x_px - pad,
-        width_px + 2.0 * pad,
-        height_px + 2.0 * pad,
-        root.height * em + pad,
-        depth_px + pad,
-    )?;
-    let chars = subset::collect_chars(&root);
-    let mut glyphs = subset::build_glyph_set(&chars);
-    let variant_ids = subset::collect_variants(&root);
-    subset::add_variants(&mut glyphs, &variant_ids);
-    match id_prefix {
-        None => Ok(svg_writer::emit_svg_with_fonts(&root, options, &glyphs)),
-        Some(prefix) => Ok(svg_writer::emit_svg_with_fonts_prefixed(
-            &root, options, &glyphs, prefix,
-        )),
-    }
+    render_to_svg_standalone_with_limits(expr, options, &SvgLimits::default())
 }
 
 /// Render a heap expression to embedded-outline SVG with output and
@@ -1622,18 +1348,7 @@ pub fn render_to_svg_standalone_with_diagnostics(
             options,
         );
     }
-    if crate::error::request_control_active() {
-        let output = render_to_svg_standalone_with_limits(expr, options, &SvgLimits::default())?;
-        charge_heap_render_work(expr)?;
-        let style = if options.is_display(expr) {
-            style::MathStyle::Display
-        } else {
-            style::MathStyle::Text
-        };
-        let root = layout::layout_expr(expr, style, options);
-        validate_svg_layout(&root, options)?;
-        return Ok((output, svg_diagnostics(&root, &options.fg_color)));
-    }
+
     charge_heap_render_work(expr)?;
     let style = if options.is_display(expr) {
         style::MathStyle::Display
@@ -1647,7 +1362,8 @@ pub fn render_to_svg_standalone_with_diagnostics(
     let mut glyphs = subset::build_glyph_set(&chars);
     let variant_ids = subset::collect_variants(&root);
     subset::add_variants(&mut glyphs, &variant_ids);
-    let output = svg_writer::emit_svg_with_fonts(&root, options, &glyphs);
+    let output =
+        svg_writer::emit_svg_with_fonts_limits(&root, options, &glyphs, &SvgLimits::default())?;
     Ok((output, diagnostics))
 }
 
@@ -1662,28 +1378,7 @@ pub fn render_to_svg_standalone_compact(
     expr: &CompactExpr,
     options: &RenderOptions,
 ) -> Result<String> {
-    if crate::error::request_control_active() {
-        return render_to_svg_standalone_compact_with_limits(expr, options, &SvgLimits::default());
-    }
-    render_compact_svg(expr, options, None, emit_standalone_svg)
-}
-
-pub(crate) fn render_to_svg_standalone_compact_with_prefix(
-    expr: &CompactExpr,
-    options: &RenderOptions,
-    id_prefix: Option<&str>,
-) -> Result<String> {
-    if crate::error::request_control_active() {
-        return render_to_svg_standalone_compact_with_prefix_and_limits(
-            expr,
-            options,
-            &SvgLimits::default(),
-            id_prefix,
-        );
-    }
-    render_compact_svg(expr, options, None, |arena, root, options| {
-        emit_standalone_svg_prefixed(arena, root, options, id_prefix)
-    })
+    render_to_svg_standalone_compact_with_limits(expr, options, &SvgLimits::default())
 }
 
 /// Render a compact expression to embedded-outline SVG with output and
@@ -1715,51 +1410,8 @@ fn render_to_svg_standalone_compact_with_prefix_and_limits_and_metadata(
     id_prefix: Option<&str>,
     metadata: Option<&SvgMetadata>,
 ) -> Result<String> {
-    render_standalone_compact_svg_with_limits(
-        expr,
-        options,
-        limits,
-        |arena, root, options, limits| {
-            emit_standalone_compact_with_limits(arena, root, options, limits, id_prefix, metadata)
-        },
-    )
-}
-
-fn render_standalone_compact_svg_with_limits<T>(
-    expr: &CompactExpr,
-    options: &RenderOptions,
-    limits: &SvgLimits,
-    emit: impl FnOnce(&arena::LayoutArena, arena::LayoutBoxId, &RenderOptions, &SvgLimits) -> Result<T>,
-) -> Result<T> {
-    options.validate()?;
-    reject_if_cancelled(limits)?;
-    crate::ast::validate_compact_for_write(&expr.arena, expr.roots, crate::ast::MAX_AST_DEPTH)?;
-    charge_compact_render_work(expr)?;
-    let style = if options
-        .display_mode
-        .unwrap_or(expr.display == DisplayStyle::Block)
-    {
-        style::MathStyle::Display
-    } else {
-        style::MathStyle::Text
-    };
-    with_pooled_arena(|arena| {
-        arena.clear();
-        let root = layout::LayoutBuilder::new(style, options).layout(arena, expr);
-        let root_box = arena.get(root);
-        let em = options.font_size_px;
-        let (view_x_px, width_px) = emit::svg_x_bounds_px_arena(arena, root, em);
-        let height_px = (root_box.height + root_box.depth) * em;
-        let depth_px = root_box.depth * em;
-        let pad = 0.08 * em;
-        emit::validate_svg_geometry(
-            view_x_px - pad,
-            width_px + 2.0 * pad,
-            height_px + 2.0 * pad,
-            root_box.height * em + pad,
-            depth_px + pad,
-        )?;
-        emit(arena, root, options, limits)
+    render_compact_svg_with_limits(expr, options, limits, |arena, root, options, limits| {
+        emit_standalone_compact_with_limits(arena, root, options, limits, id_prefix, metadata)
     })
 }
 
@@ -1806,18 +1458,12 @@ fn render_to_svg_standalone_compact_with_prefix_and_limits_and_diagnostics_and_m
     id_prefix: Option<&str>,
     metadata: Option<&SvgMetadata>,
 ) -> Result<(String, Vec<Diagnostic>)> {
-    render_standalone_compact_svg_with_limits(
-        expr,
-        options,
-        limits,
-        |arena, root, options, limits| {
-            let output = emit_standalone_compact_with_limits(
-                arena, root, options, limits, id_prefix, metadata,
-            )?;
-            let diagnostics = svg_diagnostics_arena(arena, root, &options.fg_color);
-            Ok((output, diagnostics))
-        },
-    )
+    render_compact_svg_with_limits(expr, options, limits, |arena, root, options, limits| {
+        let output =
+            emit_standalone_compact_with_limits(arena, root, options, limits, id_prefix, metadata)?;
+        let diagnostics = svg_diagnostics_arena(arena, root, &options.fg_color);
+        Ok((output, diagnostics))
+    })
 }
 
 /// Render a compact expression to a standalone SVG and report glyph fallbacks.
@@ -1828,16 +1474,13 @@ pub fn render_to_svg_standalone_compact_with_diagnostics(
     expr: &CompactExpr,
     options: &RenderOptions,
 ) -> Result<(String, Vec<Diagnostic>)> {
-    if crate::error::request_control_active() {
-        return render_to_svg_standalone_compact_with_prefix_and_limits_and_diagnostics_and_metadata(
-            expr,
-            options,
-            &SvgLimits::default(),
-            None,
-            None,
-        );
-    }
-    render_compact_svg_with_diagnostics(expr, options, None, emit_standalone_svg)
+    render_to_svg_standalone_compact_with_prefix_and_limits_and_diagnostics_and_metadata(
+        expr,
+        options,
+        &SvgLimits::default(),
+        None,
+        None,
+    )
 }
 
 /// Render a compact expression to standalone SVG using arena-based layout.
@@ -1847,137 +1490,15 @@ pub fn render_to_svg_standalone_compact_arena(
     options: &RenderOptions,
     layout_arena: &mut arena::LayoutArena,
 ) -> Result<String> {
-    render_compact_svg(expr, options, Some(layout_arena), emit_standalone_svg)
-}
-
-#[cfg(feature = "render")]
-fn emit_standalone_svg(
-    layout_arena: &arena::LayoutArena,
-    root: arena::LayoutBoxId,
-    options: &RenderOptions,
-) -> String {
-    let chars = subset::collect_chars_arena(layout_arena, root);
-    let mut glyphs = subset::build_glyph_set(&chars);
-    let variant_ids = subset::collect_variants_arena(layout_arena, root);
-    subset::add_variants(&mut glyphs, &variant_ids);
-    svg_writer::emit_svg_with_fonts_arena(layout_arena, root, options, &glyphs)
-}
-
-fn emit_standalone_svg_prefixed(
-    layout_arena: &arena::LayoutArena,
-    root: arena::LayoutBoxId,
-    options: &RenderOptions,
-    id_prefix: Option<&str>,
-) -> String {
-    let chars = subset::collect_chars_arena(layout_arena, root);
-    let mut glyphs = subset::build_glyph_set(&chars);
-    let variant_ids = subset::collect_variants_arena(layout_arena, root);
-    subset::add_variants(&mut glyphs, &variant_ids);
-    match id_prefix {
-        None => svg_writer::emit_svg_with_fonts_arena(layout_arena, root, options, &glyphs),
-        Some(prefix) => svg_writer::emit_svg_with_fonts_arena_prefixed(
-            layout_arena,
-            root,
-            options,
-            &glyphs,
-            prefix,
-        ),
-    }
-}
-
-fn emit_standalone_svg_with_metadata(
-    layout_arena: &arena::LayoutArena,
-    root: arena::LayoutBoxId,
-    options: &RenderOptions,
-    id_prefix: Option<&str>,
-    metadata: &SvgMetadata,
-) -> String {
-    let chars = subset::collect_chars_arena(layout_arena, root);
-    let mut glyphs = subset::build_glyph_set(&chars);
-    let variants = subset::collect_variants_arena(layout_arena, root);
-    subset::add_variants(&mut glyphs, &variants);
-    match id_prefix {
-        None => svg_writer::emit_svg_with_fonts_arena_metadata(
-            layout_arena,
-            root,
-            options,
-            &glyphs,
-            metadata,
-        ),
-        Some(prefix) => svg_writer::emit_svg_with_fonts_arena_metadata_prefixed(
-            layout_arena,
-            root,
-            options,
-            &glyphs,
-            metadata,
-            prefix,
-        ),
-    }
-}
-
-fn emit_prepared_standalone(
-    arena: &arena::LayoutArena,
-    root: arena::LayoutBoxId,
-    options: &RenderOptions,
-    id_prefix: Option<&str>,
-    metadata: Option<&SvgMetadata>,
-) -> String {
-    let chars = subset::collect_chars_arena(arena, root);
-    let mut glyphs = subset::build_glyph_set(&chars);
-    let variants = subset::collect_variants_arena(arena, root);
-    subset::add_variants(&mut glyphs, &variants);
-    match id_prefix {
-        None => match metadata {
-            None => svg_writer::emit_svg_with_fonts_arena(arena, root, options, &glyphs),
-            Some(metadata) => svg_writer::emit_svg_with_fonts_arena_metadata(
-                arena, root, options, &glyphs, metadata,
-            ),
+    render_compact_svg_in_arena(
+        expr,
+        options,
+        &SvgLimits::default(),
+        Some(layout_arena),
+        |arena, root, options, limits| {
+            emit_standalone_compact_with_limits(arena, root, options, limits, None, None)
         },
-        Some(prefix) => match metadata {
-            None => svg_writer::emit_svg_with_fonts_arena_prefixed(
-                arena, root, options, &glyphs, prefix,
-            ),
-            Some(metadata) => svg_writer::emit_svg_with_fonts_arena_metadata_prefixed(
-                arena, root, options, &glyphs, metadata, prefix,
-            ),
-        },
-    }
-}
-
-fn emit_prepared_standalone_with_limits(
-    arena: &arena::LayoutArena,
-    root: arena::LayoutBoxId,
-    options: &RenderOptions,
-    limits: &SvgLimits,
-    id_prefix: Option<&str>,
-    metadata: Option<&SvgMetadata>,
-) -> Result<String> {
-    reject_if_cancelled(limits)?;
-    crate::error::request_checkpoint(0)?;
-    let chars = subset::collect_chars_arena(arena, root);
-    crate::error::request_checkpoint(chars.len().max(1))?;
-    let mut glyphs = subset::build_glyph_set(&chars);
-    let variants = subset::collect_variants_arena(arena, root);
-    crate::error::request_checkpoint(variants.len().max(1))?;
-    subset::add_variants(&mut glyphs, &variants);
-    match id_prefix {
-        None => match metadata {
-            None => {
-                svg_writer::emit_svg_with_fonts_arena_limits(arena, root, options, &glyphs, limits)
-            },
-            Some(metadata) => svg_writer::emit_svg_with_fonts_arena_metadata_limits(
-                arena, root, options, &glyphs, metadata, limits,
-            ),
-        },
-        Some(prefix) => match metadata {
-            None => svg_writer::emit_svg_with_fonts_arena_limits_prefixed(
-                arena, root, options, &glyphs, limits, prefix,
-            ),
-            Some(metadata) => svg_writer::emit_svg_with_fonts_arena_metadata_limits_prefixed(
-                arena, root, options, &glyphs, metadata, limits, prefix,
-            ),
-        },
-    }
+    )
 }
 
 fn validate_svg_layout(root: &layout::LayoutBox, options: &RenderOptions) -> Result<()> {

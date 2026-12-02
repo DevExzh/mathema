@@ -326,19 +326,12 @@ impl MtefWriter {
         options: &MtefWriteOptions,
     ) -> Result<(Vec<u8>, Vec<Diagnostic>)> {
         super::validate_compact_trusted(expr, config)?;
-        Self::write_bytes_with_diagnostics_validated(
-            expr,
-            config,
-            options,
-            &OutputLimits::unlimited(),
-        )
+        Self::write_bytes_with_diagnostics_validated(expr, config, options, &config.output_limits())
     }
 
     /// Trusted compact writer used by the parse-once conversion result.
     pub(crate) fn write_compact_trusted(expr: &CompactExpr, config: &Config) -> Result<String> {
-        let (bytes, _) =
-            Self::write_bytes_with_diagnostics_trusted(expr, config, &MtefWriteOptions::default())?;
-        Ok(hex_encode(&bytes))
+        Self::write_compact_with_diagnostics_trusted(expr, config).map(|(output, _)| output)
     }
 
     /// Trusted diagnostic compact writer used by the parse-once conversion
@@ -347,9 +340,13 @@ impl MtefWriter {
         expr: &CompactExpr,
         config: &Config,
     ) -> Result<(String, Vec<Diagnostic>)> {
-        let (bytes, diagnostics) =
-            Self::write_bytes_with_diagnostics_trusted(expr, config, &MtefWriteOptions::default())?;
-        Ok((hex_encode(&bytes), diagnostics))
+        super::validate_compact_trusted(expr, config)?;
+        Self::write_hex_validated(
+            expr,
+            config,
+            &MtefWriteOptions::default(),
+            &config.output_limits(),
+        )
     }
 
     /// Write `expr` as binary MTEF.
@@ -400,12 +397,7 @@ impl MtefWriter {
         options: &MtefWriteOptions,
     ) -> Result<(Vec<u8>, Vec<Diagnostic>)> {
         super::validate_compact_for_write(expr, config)?;
-        Self::write_bytes_with_diagnostics_validated(
-            expr,
-            config,
-            options,
-            &OutputLimits::unlimited(),
-        )
+        Self::write_bytes_with_diagnostics_validated(expr, config, options, &config.output_limits())
     }
 
     /// Write binary MTEF with a maximum number of retained output bytes.
@@ -453,6 +445,15 @@ impl MtefWriter {
         limits: &OutputLimits,
     ) -> Result<(String, Vec<Diagnostic>)> {
         super::validate_compact_for_write(expr, config)?;
+        Self::write_hex_validated(expr, config, options, limits)
+    }
+
+    fn write_hex_validated(
+        expr: &CompactExpr,
+        config: &Config,
+        options: &MtefWriteOptions,
+        limits: &OutputLimits,
+    ) -> Result<(String, Vec<Diagnostic>)> {
         crate::error::request_checkpoint(0)?;
         let binary_limits = limits.with_byte_ceiling(limits.max_bytes.map(|bytes| bytes / 2));
         let (bytes, diagnostics) = match Self::write_bytes_with_diagnostics_validated(
@@ -716,28 +717,29 @@ impl MathWriter for MtefWriter {
     fn write(expr: &MathExpr, config: &Config) -> Result<String> {
         super::validate_heap_for_write(expr, config)?;
         let compact = CompactExpr::from_math_expr_after_validation(expr)?;
-        let (bytes, _) = Self::write_bytes_with_diagnostics_validated(
+        Self::write_hex_validated(
             &compact,
             config,
             &MtefWriteOptions::default(),
-            &OutputLimits::unlimited(),
-        )?;
-        Ok(hex_encode(&bytes))
+            &config.output_limits(),
+        )
+        .map(|(output, _)| output)
     }
 
     fn write_compact(expr: &CompactExpr, config: &Config) -> Result<String> {
-        let (bytes, _) =
-            Self::write_bytes_with_diagnostics(expr, config, &MtefWriteOptions::default())?;
-        Ok(hex_encode(&bytes))
+        Self::write_compact_with_diagnostics(expr, config).map(|(output, _)| output)
     }
 
     fn write_compact_with_diagnostics(
         expr: &CompactExpr,
         config: &Config,
     ) -> Result<(String, Vec<Diagnostic>)> {
-        let (bytes, diagnostics) =
-            Self::write_bytes_with_diagnostics(expr, config, &MtefWriteOptions::default())?;
-        Ok((hex_encode(&bytes), diagnostics))
+        Self::write_compact_with_diagnostics_and_limits(
+            expr,
+            config,
+            &MtefWriteOptions::default(),
+            &config.output_limits(),
+        )
     }
 }
 

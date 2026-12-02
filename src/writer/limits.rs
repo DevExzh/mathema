@@ -5,8 +5,12 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-/// Optional output limits for writer requests.
-#[derive(Clone, Debug, Default)]
+/// Fixed ceiling for requests without a source byte count (8 MiB).
+pub const DEFAULT_MAX_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
+
+/// Output limits for writer requests. The default uses the 8 MiB ceiling.
+/// [`for_input_bytes`](Self::for_input_bytes) scales it to the source size.
+#[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct OutputLimits {
     /// Maximum UTF-8 bytes retained by a text writer. `None` is unbounded.
@@ -20,7 +24,23 @@ pub struct OutputLimits {
     request_cancelled_extra: Vec<Arc<AtomicBool>>,
 }
 
+impl Default for OutputLimits {
+    fn default() -> Self {
+        Self::with_max_bytes(DEFAULT_MAX_OUTPUT_BYTES)
+    }
+}
+
 impl OutputLimits {
+    /// Allow 32 output bytes per input byte, clamped to 256 KiB through 8 MiB.
+    #[must_use]
+    pub fn for_input_bytes(input_bytes: usize) -> Self {
+        Self::with_max_bytes(
+            input_bytes
+                .saturating_mul(32)
+                .clamp(256 * 1024, DEFAULT_MAX_OUTPUT_BYTES),
+        )
+    }
+
     /// Construct an unlimited request.
     #[must_use]
     pub const fn unlimited() -> Self {
