@@ -234,10 +234,10 @@ pub const DEFAULT_MAX_PIXELS: usize = 24 * 1024 * 1024;
 const MAX_DIMENSION: u32 = 8192;
 const MIN_FIT_RATIO: f64 = 0.25;
 
-/// Limits applied before allocating a raster canvas. Widths above
-/// `max_width` are scaled to fit, preserving the aspect ratio. The height
-/// and pixel count of the fitted image must fit the allocation budget. A fit
-/// below 25% of the requested scale returns a render error.
+/// Limits applied before allocating a raster canvas. When the requested width
+/// exceeds `max_width`, fit both dimensions proportionally to the width, the
+/// 8,192-pixel side ceiling and the pixel budget, down to 25% of the requested
+/// scale. Images already within the width limit retain their requested scale.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct RasterLimits {
@@ -738,10 +738,11 @@ pub(crate) fn raster_records_for_output(
     arena: &LayoutArena,
     root: LayoutBoxId,
     options: &RasterOptions,
+    limits: &RasterLimits,
 ) -> Result<Vec<DiagnosticRecord>> {
     let mut records = raster_diagnostic_records_arena(arena, root, &options.render.fg_color);
     // Diagnostics also describe formulas too tall or wide to allocate.
-    if let Ok(canvas) = RasterCanvas::for_arena(arena, root, options, &RasterLimits::default())
+    if let Ok(canvas) = RasterCanvas::for_arena(arena, root, options, limits)
         && let Some(warning) = canvas.warning()
     {
         records.push(DiagnosticRecord::from_owned_write(
@@ -908,17 +909,18 @@ impl RasterCanvas {
         let requested_em = options.render.font_size_px * options.scale;
         // Match the SVG viewport, including its three decimal places, before
         // rounding up to whole raster pixels.
-        let requested_width =
-            svg_dimension(width * requested_em + 2.0 * (super::CANVAS_PADDING_EM * requested_em));
-        let em = requested_em.min(f64::from(limits.max_width) / width_em);
-        let height_px =
-            svg_dimension(height * em + depth * em + 2.0 * (super::CANVAS_PADDING_EM * em));
-        if !requested_width.is_finite() || !height_px.is_finite() {
+        let width_at = |em| svg_dimension(width * em + 2.0 * (super::CANVAS_PADDING_EM * em));
+        let requested_width = width_at(requested_em);
+        let mut em = requested_em.min(f64::from(limits.max_width) / width_em);
+        let height_at =
+            |em| svg_dimension(height * em + depth * em + 2.0 * (super::CANVAS_PADDING_EM * em));
+        if !requested_width.is_finite() || !height_at(em).is_finite() {
             return Err(crate::Error::Render {
                 message: "non-finite raster canvas dimensions".into(),
             });
         }
-        if em < requested_em * MIN_FIT_RATIO {
+        let minimum_em = requested_em * MIN_FIT_RATIO;
+        if em < minimum_em {
             return Err(crate::Error::Render {
                 message: format!(
                     "fitting {:.0} px into {} px would shrink the formula below 25% of its requested scale. For readable output, split the expression or use SVG.",
@@ -927,10 +929,35 @@ impl RasterCanvas {
                 ),
             });
         }
-        let width = requested_width
-            .ceil()
-            .clamp(1.0, f64::from(limits.max_width)) as u32;
-        let height_px = height_px.ceil().max(1.0) as u32;
+        let dimensions_at = |em| {
+            (
+                width_at(em).ceil().clamp(1.0, f64::from(limits.max_width)) as u32,
+                height_at(em).ceil().max(1.0) as u32,
+            )
+        };
+        let fits =
+            |(w, h): (u32, u32)| h <= MAX_DIMENSION && w as usize * h as usize <= limits.max_pixels;
+        if requested_width > f64::from(limits.max_width) && !fits(dimensions_at(em)) {
+            let (w, h) = dimensions_at(minimum_em);
+            check_pixmap_limits(w, h, MAX_DIMENSION, limits)?;
+            // Rounding each side up can put a continuous area fit over budget.
+            // Find the largest scale whose actual allocation fits, including
+            // the exact readability boundary.
+            let (mut low, mut high) = (minimum_em, em);
+            loop {
+                let mid = low.midpoint(high);
+                if mid == low || mid == high {
+                    break;
+                }
+                if fits(dimensions_at(mid)) {
+                    low = mid;
+                } else {
+                    high = mid;
+                }
+            }
+            em = low;
+        }
+        let (width, height_px) = dimensions_at(em);
         check_pixmap_limits(width, height_px, MAX_DIMENSION, limits)?;
         Ok(Self {
             width,

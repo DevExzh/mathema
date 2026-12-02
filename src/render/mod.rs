@@ -779,7 +779,12 @@ impl PreparedRender {
         options.validate()?;
         self.charge_output_work()?;
         self.validate_options(&options.render)?;
-        raster::raster_records_for_output(&self.layout_arena, self.root, options)
+        raster::raster_records_for_output(
+            &self.layout_arena,
+            self.root,
+            options,
+            &self.config.raster_limits,
+        )
     }
 
     /// Emit a raster image with diagnostics and a caller-selected pixel budget.

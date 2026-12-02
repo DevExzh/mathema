@@ -269,14 +269,16 @@ advance. SVG can use a viewer font for it, and raster draws a hollow box.
 Bidirectional reordering and shaping of complex scripts or emoji sequences
 are outside the renderer’s text model.
 
-PNG and JPEG fit wide expressions proportionally to 8,192 pixels, including
-the shared 0.08 em canvas padding. Set a smaller width with
-`RasterLimits::with_max_width`. The fitted height must also fit 8,192 pixels
-and the fitted area must fit `max_pixels`. A fit below 25% of the requested
-scale returns an error. Split the expression or render to SVG for that width. The CLI prints a warning when it
-fits an image. Library callers can retrieve the warning through the diagnostic
-render methods. Use `mathema render --scale 0.5` to request half-size output
-or `--scale 2` for double resolution. SVG keeps the requested dimensions.
+PNG and JPEG measure the padded canvas at the requested scale. If its width
+exceeds 8,192 pixels (or a smaller `RasterLimits::with_max_width`), they fit
+it proportionally to that width first. If needed, they shrink it further until
+the whole-pixel dimensions fit both the 8,192-pixel side ceiling and
+`max_pixels`. The smallest readable fit is 25% of the requested scale. An
+image already within the width limit keeps its scale and must fit the budgets
+at that size. Pixel checks happen before allocation. The encoder then applies
+the pixel-derived or explicitly configured byte cap. The CLI and diagnostic
+render methods report the final fitted width. Use `mathema render --scale 0.5`
+for half-size output or `--scale 2` for double resolution.
 
 Format names: `latex` (`tex`), `mathml` (`mml`), `omml`, `mtef`, `unicodemath` (`um`), `svg`, `png`, `jpeg` (`jpg`).
 

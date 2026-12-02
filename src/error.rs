@@ -1035,7 +1035,7 @@ impl Config {
     ) -> crate::RasterRequestLimits {
         let limits = crate::RasterRequestLimits::from(pixel_override.unwrap_or(self.raster_limits));
         if matches!(self.output_bytes, OutputBytes::Fixed(_))
-            && pixel_override != Some(crate::RasterLimits::unlimited())
+            && !pixel_override.is_some_and(|limits| limits.max_pixels == usize::MAX)
         {
             limits.with_output_limits(self.output_limits())
         } else {

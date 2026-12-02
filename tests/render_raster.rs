@@ -1701,6 +1701,72 @@ fn wide_formulas_fit_the_requested_width() {
 }
 
 #[test]
+fn wide_fit_obeys_rounded_area_readability_and_encoded_bytes() {
+    // At 100 px/em the rule and both margins measure 200 by 100 pixels.
+    let source = r"\rule{1.84em}{.84em}";
+    let mut options = RasterOptions::default();
+    options.render.font_size_px = 100.0;
+    let config = mathema::Config::default().with_max_output_bytes(Some(1));
+    let parsed = mathema::from_latex_with(source, &config).unwrap();
+    let prepared = parsed.prepare_render(&options.render).unwrap();
+    let pixels = |area| RasterLimits::with_max_pixels(area).with_max_width(160);
+
+    for (area, expected) in [
+        (12_800, (160, 80)),
+        (5_000, (100, 50)),
+        (4_999, (99, 50)),
+        (1_250, (50, 25)),
+    ] {
+        let request = RasterRequestLimits::from(pixels(area));
+        let (png, diagnostics) = parsed
+            .to_image_with_diagnostics_and_request_limits(&options, &request)
+            .unwrap();
+        assert_eq!(png_data_dimensions(&png), expected);
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.message.ends_with(&format!("to {} px", expected.0)))
+        );
+        assert_eq!(
+            prepared
+                .to_image_with_request_limits(&options, &request)
+                .unwrap(),
+            png
+        );
+        assert_eq!(
+            render_to_image_with_request_limits(&parsed.expr(), &options, &request).unwrap(),
+            png
+        );
+    }
+    assert!(matches!(
+        prepared.to_image_with_limits(&options, &pixels(1_249)),
+        Err(mathema::Error::PixelLimit {
+            pixels: 1_250,
+            limit: 1_249
+        })
+    ));
+    for format in [ImageFormat::Png, ImageFormat::Jpeg] {
+        options.format = format;
+        for encoded in [
+            parsed.to_image_with_limits(&options, &pixels(5_000)),
+            prepared
+                .to_image_with_diagnostics_and_limits(&options, &pixels(5_000))
+                .map(|(bytes, _)| bytes),
+        ] {
+            assert!(matches!(
+                encoded,
+                Err(mathema::Error::OutputLimit { limit: 1 })
+            ));
+        }
+        assert!(
+            prepared
+                .to_image_with_limits(&options, &RasterLimits::unlimited().with_max_width(160))
+                .is_ok()
+        );
+    }
+}
+
+#[test]
 fn extreme_width_fails_before_allocation_and_tall_diagnostics_remain_available() {
     let options = RasterOptions::default();
     let parsed = from_latex(&vec!["x"; 5000].join("+")).unwrap();

@@ -1788,6 +1788,37 @@ fn a_single_image_reaches_a_fifo_reader() {
 
 #[cfg(feature = "raster")]
 #[test]
+fn render_cli_fits_width_and_area_before_enforcing_encoded_bytes() {
+    let args = [
+        "render",
+        "--from",
+        "latex",
+        "--format",
+        "png",
+        "--font-size",
+        "100",
+        "--max-pixels",
+        "250000",
+        r"\rule{99.84em}{.84em}",
+    ];
+    let output = mathema()
+        .args(args)
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("to 5000 px"));
+    let png = &output.get_output().stdout;
+    assert_eq!(u32::from_be_bytes(png[16..20].try_into().unwrap()), 5000);
+    assert_eq!(u32::from_be_bytes(png[20..24].try_into().unwrap()), 50);
+    mathema()
+        .args(args)
+        .args(["--max-output-bytes", "1"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("--max-output-bytes"));
+}
+
+#[cfg(feature = "raster")]
+#[test]
 fn render_scale_and_automatic_width_fit() {
     let png = |scale: &str| {
         let output = mathema()
