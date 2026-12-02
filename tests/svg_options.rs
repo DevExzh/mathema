@@ -215,3 +215,47 @@ fn mathml_annotations_are_diagnosed_and_svg_describes_the_presentation() {
         Some("x")
     );
 }
+
+#[test]
+fn source_metadata_respects_comments_opt_out_and_input_format() {
+    let input = "x\\%+y%private\r\n+z\\\\%also private\n q";
+    let parsed = from_latex(input).unwrap();
+    let expected = "x\\%+y\r\n+z\\\\\n q".replace("\r\n", "\n");
+    let source_text = |svg: &str| {
+        let doc = roxmltree::Document::parse(svg).unwrap();
+        let text = |tag| {
+            doc.descendants()
+                .find(|node| node.has_tag_name(tag))
+                .and_then(|node| node.text())
+                .map(str::to_owned)
+        };
+        (text("title"), text("annotation"))
+    };
+    for mode in [mathema::SvgMode::Standalone, mathema::SvgMode::Text] {
+        let options = SvgOptions::default().with_mode(mode);
+        let prepared = parsed.prepare_render(&options.render).unwrap();
+        for svg in [
+            parsed.to_svg_with_svg_options(&options).unwrap(),
+            prepared.to_svg_with_svg_options(&options).unwrap(),
+            mathema::convert_with_svg_options(input, Format::LaTeX, Format::Svg, &options).unwrap(),
+        ] {
+            assert!(!svg.contains("private"));
+            assert_eq!(
+                source_text(&svg),
+                (Some(expected.clone()), Some(expected.clone()))
+            );
+        }
+        let options = options.with_source_metadata(false).with_title("Explicit");
+        for svg in [
+            prepared.to_svg_with_svg_options(&options).unwrap(),
+            prepared
+                .to_svg_with_svg_options_and_limits(&options, &Default::default())
+                .unwrap(),
+        ] {
+            assert_eq!(source_text(&svg), (Some("Explicit".into()), None));
+            assert!(!svg.contains("<desc>"));
+        }
+    }
+    let svg = mathema::convert("<math><mi>x</mi></math>", Format::MathML, Format::Svg).unwrap();
+    assert_eq!(source_text(&svg), (Some("x".into()), Some("x".into())));
+}

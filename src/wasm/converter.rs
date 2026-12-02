@@ -268,9 +268,10 @@ impl ParsedMath {
         title: Option<String>,
         aria_label: Option<String>,
         id_prefix: Option<String>,
+        source_metadata: Option<bool>,
     ) -> Result<String, JsValue> {
         let render = render_options(font_size_px, display);
-        let mut options = crate::render::SvgOptions::new(render);
+        let mut options = crate::render::SvgOptions::new(render).with_source_metadata(source_metadata.unwrap_or(true));
         if let Some(title) = title {
             options = options.with_title(title);
         }

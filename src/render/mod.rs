@@ -50,7 +50,9 @@ use std::sync::{
 use crate::ast::compact::CompactExpr;
 use crate::ast::{DisplayStyle, MathExpr};
 use crate::error::{Diagnostic, DiagnosticCode, DiagnosticKind, DiagnosticRecord, Result};
-use crate::writer::xml_chars;
+mod metadata;
+use metadata::SvgMetadata;
+pub(crate) use metadata::SvgSource;
 use std::collections::HashSet;
 
 /// Space on each side of the output canvas in layout ems.
@@ -143,7 +145,7 @@ pub struct SvgOptions {
     /// SVG backend.
     pub mode: SvgMode,
     omit_source: bool,
-    pub(crate) source: Option<Arc<str>>,
+    pub(crate) source: Option<Arc<SvgSource>>,
     title: Option<String>,
     aria_label: Option<String>,
     id_prefix: Option<String>,
@@ -157,27 +159,6 @@ pub enum SvgMode {
     Standalone,
     /// Emit client-font text elements.
     Text,
-}
-
-/// Escaped metadata split at the SVG root boundary.
-///
-/// Attributes belong inside the opening `<svg>` tag, while the title element
-/// belongs immediately after that tag. Keeping the two pieces separate lets
-/// emitters stream metadata at the root instead of copying an already-built
-/// document to insert it afterward.
-pub(crate) struct SvgMetadata {
-    attrs: String,
-    body: String,
-}
-
-impl SvgMetadata {
-    pub(crate) fn attrs(&self) -> &str {
-        &self.attrs
-    }
-
-    pub(crate) fn body(&self) -> &str {
-        &self.body
-    }
 }
 
 impl SvgOptions {
@@ -247,114 +228,12 @@ impl SvgOptions {
     }
 
     /// Include a source-derived title, description and MathML TeX annotation.
-    /// Enabled by default. Explicit titles and ARIA labels are always retained.
+    /// TeX comments are removed from source metadata. Enabled by default. Explicit titles and ARIA labels are always retained.
     #[must_use]
     pub fn with_source_metadata(mut self, enabled: bool) -> Self {
         self.omit_source = !enabled;
         self
     }
-
-    fn metadata_for(&self, expr: &CompactExpr, limits: &SvgLimits) -> Result<SvgMetadata> {
-        self.render.validate()?;
-        reject_if_cancelled(limits)?;
-        let canonical;
-        let tex = if self.omit_source {
-            None
-        } else if let Some(source) = self.source.as_deref() {
-            Some(source)
-        } else {
-            canonical = canonical_tex(expr, limits)?;
-            Some(canonical.as_str())
-        };
-        self.metadata_markup(tex, limits)
-    }
-
-    fn metadata_markup(&self, tex: Option<&str>, limits: &SvgLimits) -> Result<SvgMetadata> {
-        const DESCRIPTION: &str = "<desc>Mathematical expression in TeX notation.</desc>";
-        const ANNOTATION: &str = r#"<metadata><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow/><annotation encoding="application/x-tex">"#;
-        const END: &str = "</annotation></semantics></math></metadata>";
-        let tex = tex.filter(|_| !self.omit_source);
-        let title = self.title.as_deref().or_else(|| {
-            tex.map(|s| {
-                if s.trim().is_empty() {
-                    "Empty mathematical expression"
-                } else {
-                    s
-                }
-            })
-        });
-        let label = self.aria_label.as_deref();
-        let role = if label.is_some() {
-            r#" role="img" aria-label=""#
-        } else if title.is_some() {
-            r#" role="img""#
-        } else {
-            ""
-        };
-        if let Some(limit) = limits.max_bytes {
-            let len = role.len()
-                + label.map_or(0, |s| xml_escaped_len(s) + 1)
-                + title.map_or(0, |s| xml_escaped_len(s) + "<title></title>".len())
-                + tex.map_or(0, |s| {
-                    xml_escaped_len(s) + DESCRIPTION.len() + ANNOTATION.len() + END.len()
-                });
-            if len > limit {
-                return Err(crate::Error::OutputLimit { limit });
-            }
-        }
-        let mut attrs = role.to_owned();
-        if let Some(label) = label {
-            emit::push_xml_escaped(&mut attrs, label);
-            attrs.push('"');
-        }
-        let mut body = String::new();
-        if let Some(title) = title {
-            body.push_str("<title>");
-            emit::push_xml_escaped(&mut body, title);
-            body.push_str("</title>");
-        }
-        if let Some(tex) = tex {
-            body.push_str(DESCRIPTION);
-            body.push_str(ANNOTATION);
-            emit::push_xml_escaped(&mut body, tex);
-            body.push_str(END);
-        }
-        Ok(SvgMetadata { attrs, body })
-    }
-}
-
-/// AST-only render calls use the TeX writer, which also enforces its byte
-/// budget while constructing the annotation.
-fn canonical_tex(expr: &CompactExpr, limits: &SvgLimits) -> Result<String> {
-    let mut output = limits
-        .output_limits
-        .clone()
-        .unwrap_or_default()
-        .with_byte_ceiling(limits.max_bytes);
-    if let Some(flag) = &limits.cancellation {
-        output = output.with_cancellation(flag.clone());
-    }
-    crate::writer::latex::LatexWriter::write_compact_with_limits(
-        expr,
-        &crate::Config::default(),
-        &output,
-    )
-}
-
-fn xml_escaped_len(value: &str) -> usize {
-    value.chars().fold(0usize, |length, ch| {
-        let add = if !xml_chars::is_xml_char(ch) {
-            3
-        } else {
-            match ch {
-                '<' | '>' => 4,
-                '&' => 5,
-                '"' | '\'' => 6,
-                _ => ch.len_utf8(),
-            }
-        };
-        length.saturating_add(add)
-    })
 }
 
 /// Limits for SVG rendering requests. The default byte ceiling is 8 MiB.
@@ -542,7 +421,7 @@ impl<'a> SvgLayout<'a> {
 /// when the layout was prepared.
 pub struct PreparedRender {
     config: crate::Config,
-    tex: Arc<str>,
+    source: Arc<SvgSource>,
     layout_arena: arena::LayoutArena,
     root: arena::LayoutBoxId,
     display_mode: bool,
@@ -654,7 +533,7 @@ pub fn prepare_render_compact(
 pub(crate) fn prepare_render_with_source(
     expr: &CompactExpr,
     options: &RenderOptions,
-    source: Option<Arc<str>>,
+    source: Option<Arc<SvgSource>>,
 ) -> Result<PreparedRender> {
     options.validate()?;
     crate::ast::validate_compact_for_write(&expr.arena, expr.roots, crate::ast::MAX_AST_DEPTH)?;
@@ -669,13 +548,9 @@ pub(crate) fn prepare_render_with_source(
     };
     let mut layout_arena = arena::LayoutArena::new();
     let root = layout::LayoutBuilder::new(style, options).layout(&mut layout_arena, expr);
-    let tex = match source {
-        Some(tex) => tex,
-        None => canonical_tex(expr, &SvgLimits::default())?.into(),
-    };
     Ok(PreparedRender {
         config: crate::Config::default(),
-        tex,
+        source: source.unwrap_or_else(|| SvgSource::compact(Arc::new(expr.clone()))),
         layout_arena,
         root,
         display_mode,
@@ -773,7 +648,7 @@ impl PreparedRender {
         reject_if_cancelled(limits)?;
         self.charge_output_work()?;
         let layout = self.svg_layout(&options.render)?;
-        let metadata = options.metadata_markup(Some(&self.tex), limits)?;
+        let metadata = options.metadata_from(&self.source, limits)?;
         match options.mode {
             SvgMode::Text => emit::emit_text_svg(layout, limits, Some(&metadata)),
             SvgMode::Standalone => emit_standalone_compact_with_limits(

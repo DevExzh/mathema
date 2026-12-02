@@ -70,14 +70,21 @@ pub fn convert(input: &str, from: &str, to: &str) -> Result<String, JsValue> {
 /// pass `true` for the explicit client-font text backend.
 #[cfg(feature = "render")]
 #[wasm_bindgen(js_name = "convertSvg")]
-pub fn convert_svg(input: &str, from: &str, text_backend: Option<bool>) -> Result<String, JsValue> {
+pub fn convert_svg(
+    input: &str,
+    from: &str,
+    text_backend: Option<bool>,
+    source_metadata: Option<bool>,
+) -> Result<String, JsValue> {
     let from_fmt = parse_input_format(from)?;
     let mode = if text_backend.unwrap_or(false) {
         crate::render::SvgMode::Text
     } else {
         crate::render::SvgMode::Standalone
     };
-    let options = crate::render::SvgOptions::default().with_mode(mode);
+    let options = crate::render::SvgOptions::default()
+        .with_mode(mode)
+        .with_source_metadata(source_metadata.unwrap_or(true));
     crate::convert::convert_with_svg_options(input, from_fmt, Format::Svg, &options)
         .map_err(to_js_err)
 }

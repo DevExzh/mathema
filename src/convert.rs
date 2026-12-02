@@ -25,16 +25,16 @@ use crate::writer::mtef::{MtefWriteOptions, MtefWriter};
 use crate::writer::omml::OmmlWriter;
 use crate::writer::unicode_math::UnicodeMathWriter;
 use std::fmt;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 #[cfg(feature = "render")]
-use crate::render::{SvgMode, SvgOptions};
+use crate::render::{SvgMode, SvgOptions, SvgSource};
 
 #[cfg(feature = "render")]
 fn svg_input_options(options: &SvgOptions, from: Format, input: &str) -> SvgOptions {
     let mut options = options.clone();
     if from == Format::LaTeX {
-        options.source = Some(input.into());
+        options.source = Some(SvgSource::latex(input));
     }
     options
 }
@@ -481,7 +481,7 @@ fn write_bounded_target(
         #[cfg(feature = "render")]
         (Format::Svg, _) => {
             let mut options = SvgOptions::default();
-            options.source = _latex_source.map(Into::into);
+            options.source = _latex_source.map(SvgSource::latex);
             let svg_limits = crate::render::SvgLimits::unlimited()
                 .with_output_limits(limits)
                 .with_request_control(_control);
@@ -585,7 +585,7 @@ pub fn convert_with_config_and_diagnostic_records(
         let prepared = crate::render::prepare_render_with_source(
             &parsed.expr,
             &options,
-            (from == Format::LaTeX).then(|| input.into()),
+            (from == Format::LaTeX).then(|| SvgSource::latex(input)),
         )?;
         records.extend(prepared.svg_diagnostic_records(&options)?);
         return Ok((
@@ -818,13 +818,13 @@ fn write_compact_with_diagnostics(
 /// Builder-style conversion result. Parse once, write to multiple formats.
 pub struct ConvertResult {
     #[cfg(feature = "render")]
-    latex_source: Option<std::sync::Arc<str>>,
-    with_leading_scripts: OnceLock<Option<Box<CompactExpr>>>,
+    svg_source: OnceLock<Arc<SvgSource>>,
+    with_leading_scripts: OnceLock<Option<Arc<CompactExpr>>>,
     /// Cached compact tree for pure OMML, which cannot carry colors or
     /// typesetting attributes. Colored builder calls otherwise clone and
     /// normalize the whole arena on every repeated write.
     pure_omml: OnceLock<Option<Box<CompactExpr>>>,
-    compact: CompactParseResult,
+    compact: Arc<CompactParseResult>,
     config: Config,
     mtef: Option<MtefInfo>,
     input_bytes: usize,
@@ -853,14 +853,14 @@ impl ConvertResult {
             cached
         } else {
             let normalized = if crate::ast::normalize::compact_has_empty_base_script(raw) {
-                let mut expr = Box::new(raw.clone());
+                let mut expr = raw.clone();
                 normalize_compact_expr_leading_scripts(&mut expr)?;
                 crate::ast::validate_compact_depth_with(
                     &expr.arena,
                     expr.roots,
                     self.config.effective_max_depth(),
                 )?;
-                Some(expr)
+                Some(Arc::new(expr))
             } else {
                 None
             };
@@ -1211,10 +1211,21 @@ impl ConvertResult {
         Ok((output, diagnostics))
     }
 
+    // output_expr initializes the normalization cache before either SVG route.
+    #[cfg(feature = "render")]
+    fn svg_source(&self) -> Arc<SvgSource> {
+        Arc::clone(self.svg_source.get_or_init(|| {
+            match self.with_leading_scripts.get().and_then(Option::as_ref) {
+                Some(expr) => SvgSource::compact(Arc::clone(expr)),
+                None => SvgSource::parsed(Arc::clone(&self.compact)),
+            }
+        }))
+    }
+
     #[cfg(feature = "render")]
     fn svg_options(&self, options: &SvgOptions) -> SvgOptions {
         let mut options = options.clone();
-        options.source.clone_from(&self.latex_source);
+        options.source = Some(self.svg_source());
         options
     }
 
@@ -1227,7 +1238,15 @@ impl ConvertResult {
     /// to report those fallbacks.
     #[cfg(feature = "render")]
     pub fn to_svg(&self) -> Result<String> {
-        self.to_svg_with_svg_options(&SvgOptions::default())
+        self.default_svg(SvgMode::Standalone)
+    }
+
+    #[cfg(feature = "render")]
+    fn default_svg(&self, mode: SvgMode) -> Result<String> {
+        let expr = self.output_expr()?;
+        let mut options = SvgOptions::default().with_mode(mode);
+        options.source = Some(self.svg_source());
+        crate::render::render_to_svg_compact_with_options(expr, &options)
     }
 
     /// Render to a standalone SVG and report missing embedded glyphs.
@@ -1307,7 +1326,7 @@ impl ConvertResult {
         crate::render::prepare_render_with_source(
             self.output_expr()?,
             options,
-            self.latex_source.clone(),
+            Some(self.svg_source()),
         ).map(|render| render.with_config(self.config))
     }
 
@@ -1316,7 +1335,7 @@ impl ConvertResult {
     /// viewer has installed and will not match the raster output.
     #[cfg(feature = "render")]
     pub fn to_svg_text(&self) -> Result<String> {
-        self.to_svg_text_with_svg_options(&SvgOptions::default())
+        self.default_svg(SvgMode::Text)
     }
 
     /// Render a text-based SVG and report glyphs absent from the embedded fonts.
@@ -1609,10 +1628,10 @@ pub fn from_latex_with(input: &str, config: &Config) -> Result<ConvertResult> {
     check_depth(&compact, config)?;
     Ok(ConvertResult {
         #[cfg(feature = "render")]
-        latex_source: Some(input.into()),
+        svg_source: OnceLock::from(SvgSource::latex(input)),
         with_leading_scripts: OnceLock::new(),
         pure_omml: OnceLock::new(),
-        compact,
+        compact: Arc::new(compact),
         config: config.for_input(input.len()),
         input_bytes: input.len(),
         mtef: None,
@@ -1649,10 +1668,10 @@ pub fn from_mathml_with_location(
         .map_err(|error| LocatedError::new(error, Some(Format::MathML)))?;
     Ok(ConvertResult {
         #[cfg(feature = "render")]
-        latex_source: None,
+        svg_source: OnceLock::new(),
         with_leading_scripts: OnceLock::new(),
         pure_omml: OnceLock::new(),
-        compact,
+        compact: Arc::new(compact),
         config: config.for_input(input.len()),
         input_bytes: input.len(),
         mtef: None,
@@ -1670,10 +1689,10 @@ pub fn from_unicode_math_with_location(
         .map_err(|error| LocatedError::new(error, Some(Format::UnicodeMath)))?;
     Ok(ConvertResult {
         #[cfg(feature = "render")]
-        latex_source: None,
+        svg_source: OnceLock::new(),
         with_leading_scripts: OnceLock::new(),
         pure_omml: OnceLock::new(),
-        compact,
+        compact: Arc::new(compact),
         config: config.for_input(input.len()),
         input_bytes: input.len(),
         mtef: None,
@@ -1709,10 +1728,10 @@ pub fn from_omml_with_location(
     check_depth(&compact, config).map_err(|error| LocatedError::new(error, Some(Format::Omml)))?;
     Ok(ConvertResult {
         #[cfg(feature = "render")]
-        latex_source: None,
+        svg_source: OnceLock::new(),
         with_leading_scripts: OnceLock::new(),
         pure_omml: OnceLock::new(),
-        compact,
+        compact: Arc::new(compact),
         config: config.for_input(input.len()),
         input_bytes: input.len(),
         mtef: None,
@@ -1848,10 +1867,10 @@ fn finish_mtef(
     check_depth(&compact, config)?;
     Ok(ConvertResult {
         #[cfg(feature = "render")]
-        latex_source: None,
+        svg_source: OnceLock::new(),
         with_leading_scripts: OnceLock::new(),
         pure_omml: OnceLock::new(),
-        compact,
+        compact: Arc::new(compact),
         config: config.for_input(input_bytes),
         input_bytes,
         mtef,

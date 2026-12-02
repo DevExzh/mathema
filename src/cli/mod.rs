@@ -112,6 +112,11 @@ pub struct ConvertArgs {
     #[arg(long, default_value = "standalone", value_parser = parse_svg_mode)]
     pub svg_mode: SvgMode,
 
+    /// Omit the source-derived SVG title, description and TeX annotation
+    #[cfg(feature = "render")]
+    #[arg(long)]
+    pub no_source_metadata: bool,
+
     /// Output file or directory (stdout if omitted)
     #[arg(short, long)]
     pub output: Option<PathBuf>,
@@ -199,6 +204,11 @@ pub struct RenderArgs {
     /// SVG backend: embedded outlines (default) or client-font text.
     #[arg(long, default_value = "standalone", value_parser = parse_svg_mode)]
     pub svg_mode: SvgMode,
+
+    /// Omit the source-derived SVG title, description and TeX annotation
+    #[cfg(feature = "render")]
+    #[arg(long)]
+    pub no_source_metadata: bool,
 
     /// Font size in pixels
     #[arg(long, default_value = "16")]
@@ -364,6 +374,8 @@ fn run_convert(args: ConvertArgs) -> Result<(), CliError> {
                 mathml_profile: args.mathml_profile,
                 #[cfg(feature = "render")]
                 svg_mode: args.svg_mode,
+                #[cfg(feature = "render")]
+                no_source_metadata: args.no_source_metadata,
             },
         );
     }
@@ -384,6 +396,8 @@ fn run_convert(args: ConvertArgs) -> Result<(), CliError> {
                 mathml_profile: args.mathml_profile,
                 #[cfg(feature = "render")]
                 svg_mode: args.svg_mode,
+                #[cfg(feature = "render")]
+                no_source_metadata: args.no_source_metadata,
             },
         )?
     } else {
@@ -400,6 +414,8 @@ fn run_convert(args: ConvertArgs) -> Result<(), CliError> {
                 mathml_profile: args.mathml_profile,
                 #[cfg(feature = "render")]
                 svg_mode: args.svg_mode,
+                #[cfg(feature = "render")]
+                no_source_metadata: args.no_source_metadata,
             },
         )?
     };
@@ -677,7 +693,9 @@ fn run_render(args: RenderArgs) -> Result<(), CliError> {
         fg_color: args.color.clone(),
         ..mathema::RenderOptions::default()
     };
-    let mut svg_opts = mathema::SvgOptions::new(render_opts.clone()).with_mode(args.svg_mode);
+    let mut svg_opts = mathema::SvgOptions::new(render_opts.clone())
+        .with_mode(args.svg_mode)
+        .with_source_metadata(!args.no_source_metadata);
     if let Some(title) = args.title {
         svg_opts = svg_opts.with_title(title);
     }
@@ -843,15 +861,15 @@ fn convert_text_input(
         return Ok((output, diagnostics));
     }
     #[cfg(feature = "render")]
-    if to == Format::Svg && output_options.svg_mode == SvgMode::Text {
-        let parsed = parse_input_result(input, from, config, source_name)?;
-        let diagnostics = parsed.diagnostics().to_vec();
-        let (output, writer_diagnostics) = parsed
-            .to_svg_text_with_diagnostics()
-            .map_err(|e| CliError::from_mathema(e, input, source_name))?;
-        let mut diagnostics = diagnostics;
-        diagnostics.extend(writer_diagnostics);
-        return Ok((output, diagnostics));
+    if to == Format::Svg {
+        return mathema::convert_with_config_and_svg_options_and_diagnostics(
+            input,
+            from,
+            to,
+            config,
+            &output_options.svg_options(),
+        )
+        .map_err(|e| CliError::from_mathema(e, input, source_name));
     }
     mathema::convert_with_config_and_diagnostics(input, from, to, config)
         .map_err(|e| CliError::from_mathema(e, input, source_name))
@@ -910,22 +928,9 @@ fn convert_binary_input(
             .to_unicode_math_with_diagnostics()
             .map_err(|e| CliError::from_mathema(e, "", source_name))?,
         #[cfg(feature = "render")]
-        Format::Svg => {
-            #[cfg(feature = "render")]
-            if output_options.svg_mode == SvgMode::Text {
-                parsed
-                    .to_svg_text_with_diagnostics()
-                    .map_err(|e| CliError::from_mathema(e, "", source_name))?
-            } else {
-                parsed
-                    .to_svg_with_diagnostics()
-                    .map_err(|e| CliError::from_mathema(e, "", source_name))?
-            }
-            #[cfg(not(feature = "render"))]
-            {
-                unreachable!("SVG output requires the render feature")
-            }
-        },
+        Format::Svg => parsed
+            .to_svg_with_svg_options_and_diagnostics(&output_options.svg_options())
+            .map_err(|e| CliError::from_mathema(e, "", source_name))?,
         #[cfg(feature = "raster")]
         Format::Png | Format::Jpeg => {
             return Err(CliError::Unsupported(
@@ -1494,6 +1499,8 @@ struct ConvertOptions {
     mathml_profile: Option<MathmlProfileArg>,
     #[cfg(feature = "render")]
     svg_mode: SvgMode,
+    #[cfg(feature = "render")]
+    no_source_metadata: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -1502,6 +1509,17 @@ struct ConversionOutputOptions {
     mathml_profile: Option<MathmlProfileArg>,
     #[cfg(feature = "render")]
     svg_mode: SvgMode,
+    #[cfg(feature = "render")]
+    no_source_metadata: bool,
+}
+
+#[cfg(feature = "render")]
+impl ConversionOutputOptions {
+    fn svg_options(self) -> mathema::SvgOptions {
+        mathema::SvgOptions::default()
+            .with_mode(self.svg_mode)
+            .with_source_metadata(!self.no_source_metadata)
+    }
 }
 
 impl ConvertOptions {
@@ -1511,6 +1529,8 @@ impl ConvertOptions {
             mathml_profile: self.mathml_profile,
             #[cfg(feature = "render")]
             svg_mode: self.svg_mode,
+            #[cfg(feature = "render")]
+            no_source_metadata: self.no_source_metadata,
         }
     }
 }

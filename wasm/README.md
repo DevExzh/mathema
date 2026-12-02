@@ -58,6 +58,7 @@ init(); // Set up panic hook for better error messages
 const mathml = convert('x^2', 'latex', 'mathml');
 const svg = convertSvg('x^2', 'latex');
 const textSvg = convertSvg('x^2', 'latex', true);
+const privateSvg = convertSvg('x^2', 'latex', false, false);
 
 // Builder pattern (parse once, write many)
 const conv = new MathemaConverter('latex');
@@ -132,3 +133,5 @@ node wasm/smoke.mjs web/src/lib/wasm
 toSvg() returns standalone embedded-outline SVG. toSvgText() explicitly
 selects the client-font text backend. toSvgWithOptions() accepts optional
 font size, display mode, title, ARIA label, and an XML-safe ID prefix.
+
+The optional final boolean of `convertSvg` and `toSvgWithOptions` controls source metadata. Pass `false` to omit the generated title, description and TeX annotation. Explicit accessibility labels are retained.
