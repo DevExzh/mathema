@@ -26,6 +26,7 @@ const LOSSES: &[(&str, &str)] = &[
     (r"a\\b", r"line break"),
     (r"\operatorname{Re} x", r"\operatorname"),
     (r"\mathbf{x^2}", r"\mathbf"),
+    (r"a\mathbf{=}b", r"\mathbf"),
     (r"\sideset{_1}{^2}\sum x", r"\sideset"),
     (r"{\large x}y", "size"),
     (r"\textit{2}", r"\textit"),
@@ -151,6 +152,15 @@ fn expressible_constructs_read_back() {
     assert_eq!(unicode, "𝐏_𝟐");
     let back = from_unicode_math(&unicode).unwrap().to_mathml().unwrap();
     assert!(back.contains("<msub><mi>𝐏</mi><mn>𝟐</mn></msub>"), "{back}");
+    // A decimal point between bold digits stays in the number.
+    let decimal = from_latex(r"\mathbf{17.2}x").unwrap();
+    let (unicode, diagnostics) = decimal.to_unicode_math_with_diagnostics().unwrap();
+    assert_eq!(unicode, "𝟏𝟕.𝟐x");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    let back = from_unicode_math(&unicode).unwrap().to_mathml().unwrap();
+    assert!(back.contains("<mn>𝟏𝟕.𝟐</mn><mi>x</mi>"), "{back}");
+    let back = from_unicode_math("𝟏𝟕.x").unwrap().to_mathml().unwrap();
+    assert!(back.contains("<mn>𝟏𝟕</mn><mo"), "{back}");
     for (latex, written) in [
         (r"\overline{x}+\underline{y}", "x̅+y̲"),
         (r"m{V_b}^2", "m〖V_b〗^2"),

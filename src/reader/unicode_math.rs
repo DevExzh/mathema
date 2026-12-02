@@ -3010,9 +3010,16 @@ impl CompactParser {
     /// A run of math alphanumeric digits (`𝟏𝟐`, as the writer writes
     /// `\mathbf{12}`; UTN #28 section 4.1): a number.
     fn parse_math_digits<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
-        let end = input
-            .find(|c: char| !is_math_digit(c))
-            .unwrap_or(input.len());
+        // Digits, with a decimal point between two of them as in `17.2`.
+        let mut end = 0;
+        for (at, c) in input.char_indices() {
+            let point =
+                c == '.' && end > 0 && input[at + 1..].chars().next().is_some_and(is_math_digit);
+            if !is_math_digit(c) && !point {
+                break;
+            }
+            end = at + c.len_utf8();
+        }
         if end == 0 {
             return Err(parse_error(input, nom::error::ErrorKind::Digit));
         }

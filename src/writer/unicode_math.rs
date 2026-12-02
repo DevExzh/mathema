@@ -137,10 +137,10 @@ fn unicode_math_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
         // (UTN #28 section 4.1).
         CompactNode::Styled(style, span)
             if *style != TextStyle::Normal
-                && arena.children(*span).iter().any(|&child| style_is_dropped_on(arena, child)) =>
+                && arena.children(*span).iter().any(|&child| style_is_dropped_on(arena, *style, child)) =>
         {
             Some(format!(
-                "UnicodeMath writes a math alphabet ({}) on letters and digits only; it was dropped on a script, fraction or accent inside it, and text inside it was written as math letters",
+                "UnicodeMath writes a math alphabet ({}) on letters and digits only; it was dropped on a symbol without a form in it or on a script, fraction or accent inside it, and text inside it was written as math letters",
                 math_alphabet_name(*style)
             ))
         },
@@ -782,19 +782,27 @@ fn write_literal(out: &mut dyn UnicodeSink, text: &str) {
     out.push_str(text);
 }
 
-/// Whether the math alphabet of a [`CompactNode::Styled`] around `id` is
-/// lost on it: anything but letters, digits, symbols and groups of them.
-fn style_is_dropped_on(arena: &AstArena, id: NodeId) -> bool {
+/// Whether the math alphabet `style` of a [`CompactNode::Styled`] around
+/// `id` is lost on it: anything but letters, digits and symbols that have a
+/// math alphanumeric form of `style`, and groups of them.
+fn style_is_dropped_on(arena: &AstArena, style: TextStyle, id: NodeId) -> bool {
+    use crate::unicode::fonts::styled_char;
+    let formless = |c: char| styled_char(c, style).is_none_or(|form| form == c);
     match *arena.node(id) {
-        CompactNode::Identifier(_)
-        | CompactNode::Number(_)
-        | CompactNode::Symbol(..)
-        | CompactNode::Space(_)
-        | CompactNode::StyleSwitch(_) => false,
-        CompactNode::Row(span) | CompactNode::Styled(_, span) => arena
+        CompactNode::Identifier(sid) | CompactNode::Symbol(_, sid) => {
+            arena.str_val(sid).chars().any(formless)
+        },
+        CompactNode::Number(sid) => arena
+            .str_val(sid)
+            .chars()
+            .any(|c| c.is_alphanumeric() && formless(c)),
+        CompactNode::Space(_) | CompactNode::StyleSwitch(_) => false,
+        CompactNode::Row(span) => arena
             .children(span)
             .iter()
-            .any(|&child| style_is_dropped_on(arena, child)),
+            .any(|&child| style_is_dropped_on(arena, style, child)),
+        // An inner alphabet replaces this one there, and is checked itself.
+        CompactNode::Styled(..) => false,
         _ => true,
     }
 }
