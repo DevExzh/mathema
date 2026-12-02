@@ -12,6 +12,14 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 GEN = ROOT / "crates/mathema-fonts"
 DIGEST = (GEN / "tests/inputs/payload.sha256").read_text().strip()
+SHADOWS = """
+#[allow(unused_macros)]
+macro_rules! include_bytes { ($($arg:tt)*) => { b"" }; }
+#[allow(unused_macros)]
+macro_rules! concat { ($($arg:tt)*) => { "wrong path" }; }
+#[allow(unused_macros)]
+macro_rules! env { ($($arg:tt)*) => { "wrong manifest directory" }; }
+"""
 PROBE = """
 #[unsafe(no_mangle)]
 pub extern "C" fn mathema_data_len() -> usize { MATHEMA_FONT_DATA.iter().map(|s| s.len()).sum() }
@@ -43,7 +51,7 @@ def setup(scratch, name, reverse):
     if reverse:
         lines = invocation.splitlines()
         invocation = "\n".join([lines[0], *reversed(lines[1:-1]), lines[-1]]) + "\n"
-    (src / "lib.rs").write_text(invocation + PROBE)
+    (src / "lib.rs").write_text(SHADOWS + invocation + PROBE)
     (src / "main.rs").write_text("fn main() { consumer::write_data(); }\n")
     (copy / "unrelated/src/lib.rs").write_text("pub const VALUE: u32 = 1;\n")
     shutil.copytree(ROOT / "src/render/fonts", copy / "consumer/fonts")
@@ -93,8 +101,16 @@ def main(scratch):
     assert hashlib.sha256(base).hexdigest() == DIGEST
     fonts = first / "consumer/fonts"
     no_inputs(target/"debug/consumer", fonts)
-    deps = (target/"debug/consumer.d").read_text()
-    assert all(p.name in deps for p in fonts.glob("*.otf"))
+    inputs = sorted(fonts.glob("*.otf"))
+    assert len(inputs) == 13
+    deps = (target/"debug/libconsumer.d").read_text()
+    for path in inputs:
+        assert str(path).replace(" ", "\\ ") in deps, f"missing dependency: {path}"
+    run(first, target, "release-rlib", "build", "--release", "--lib", "--locked", "-p", "consumer")
+    for profile in ["debug", "release"]:
+        rlib = target/profile/"libconsumer.rlib"
+        no_inputs(rlib, fonts)
+        print(f"{profile} rlib: {rlib.stat().st_size} bytes, 0 embedded OTFs")
     fresh = run(first, target, "fresh", *opts)
     assert "Fresh consumer " in fresh.stderr
     other = first/"unrelated/src/lib.rs"

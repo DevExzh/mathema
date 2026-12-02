@@ -110,14 +110,18 @@ fn expand(inputs: Punctuated<Input, Token![,]>, root: &Path) -> syn::Result<Toke
         };
         let bytes = fs::read(root.join(&name)).map_err(|e| error(e.to_string()))?;
         extract::face(&mut family, id, &bytes).map_err(error)?;
-        tracking.push(quote! { const _: &[u8] = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/", #path)); });
+        tracking.push(path);
     }
     let data = family
         .finish()
         .map_err(|e| syn::Error::new(proc_macro2::Span::call_site(), e))?;
     let chunks = data.chunks(65536).map(Literal::byte_string);
     Ok(quote! {
-        #(#tracking)*
+        // rustc expands these inputs for dep-info. Keeping the expressions in
+        // an unused function body also keeps the OTFs out of rlib metadata.
+        const _: fn() = || {
+            #(let _ = ::core::include_bytes!(::core::concat!(::core::env!("CARGO_MANIFEST_DIR"), "/", #tracking));)*
+        };
         static MATHEMA_FONT_DATA: &[&[u8]] = &[#(#chunks),*];
     })
 }
