@@ -58,8 +58,8 @@ def setup(scratch, name, reverse):
     return copy
 
 
-def run(copy, target, label, *args, toolchain="+1.88", fail=False, logs=None):
-    env = {**os.environ, "CARGO_TARGET_DIR": str(target)}
+def run(copy, target, label, *args, toolchain="+1.88.0", fail=False, logs=None):
+    env = {**os.environ, "CARGO_TARGET_DIR": str(target), "CARGO_TERM_COLOR": "never"}
     start = time.monotonic()
     proc = subprocess.run(["cargo", toolchain, *args], cwd=copy, env=env,
                           capture_output=True, text=True, timeout=600)

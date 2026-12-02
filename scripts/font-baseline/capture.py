@@ -33,17 +33,44 @@ def capture(output, rev, render_only):
         with tarfile.open(archive) as source:
             source.extractall(checkout, filter="data")
         render = checkout / "src/render"
-        shutil.copyfile(HERE / "formulas.tsv", render / "formulas.tsv")
+        public = checkout / "tests/font_baseline_public"
+        internal = render / "font_baseline_trace"
+        for module in [public, internal]:
+            module.mkdir()
+            for source in ["cases.rs", "formulas.tsv"]:
+                shutil.copyfile(HERE / source, module / source)
+        shutil.copyfile(HERE / "render.rs", public / "main.rs")
+
+        # Each revision chooses its own internal adapter. The frozen renderer
+        # predates these scripts and uses the original v1 adapter.
+        adapters = checkout / "scripts/font-baseline/traces"
+        if adapters.is_dir():
+            version = int((adapters / "VERSION").read_text())
+            adapter = adapters / f"v{version}.rs"
+        else:
+            adapter = HERE / "traces/v1.rs"
+        shutil.copyfile(adapter, internal / "mod.rs")
         with (render / "mod.rs").open("a") as mod:
-            for name in (["render"] if render_only else ["render", "legacy"]):
-                shutil.copyfile(HERE / f"{name}.rs", render / f"baseline_{name}.rs")
-                mod.write(f"\n#[cfg(all(test, feature = \"raster\"))]\nmod baseline_{name};\n")
+            mod.write('\n#[cfg(all(test, feature = "raster"))]\nmod font_baseline_trace;\n')
+            if not render_only:
+                shutil.copyfile(HERE / "legacy.rs", render / "font_baseline_legacy.rs")
+                mod.write('\n#[cfg(all(test, feature = "raster"))]\nmod font_baseline_legacy;\n')
+        trace_dir = tmp / "internal-traces"
+        trace_dir.mkdir()
         env = {**os.environ, "MATHEMA_BASELINE_DIR": str(output),
+               "MATHEMA_INTERNAL_TRACE_DIR": str(trace_dir),
                "CARGO_TARGET_DIR": os.getenv("CARGO_TARGET_DIR", str(output.parent / "target")),
                "CARGO_BUILD_JOBS": os.getenv("CARGO_BUILD_JOBS", "8")}
-        subprocess.run(["cargo", "test", "--locked", "--lib", "--features", "raster",
+        subprocess.run(["cargo", "test", "--locked", "--lib", "--test", "font_baseline_public", "--features", "raster",
                         "--config", "profile.test.package.ttf-parser.opt-level=2",
-                        "render::baseline_", "--", "--test-threads=1"], cwd=checkout, env=env, check=True)
+                        "font_baseline_", "--", "--test-threads=1"], cwd=checkout, env=env, check=True)
+        # The frozen per-formula files start with private layout nodes and end
+        # with geometry, diagnostics and errors obtained through the public API.
+        traces = output / "traces"
+        for public_trace in traces.glob("*.txt"):
+            public_trace.write_bytes((trace_dir / public_trace.name).read_bytes() + public_trace.read_bytes())
+        for name in ["thresholds.txt", "font-layout.txt"]:
+            shutil.copyfile(trace_dir / name, traces / name)
         if not render_only:
             fonts = checkout / "src/render/fonts"
             (output / "inputs.sha256").write_text(manifest(fonts))

@@ -100,6 +100,28 @@ jobs:
       - name: Test (no default features)
         run: cargo test --no-default-features
 
+  native-font-baseline:
+    name: native renderer goldens
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Install image comparison dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --no-install-recommends -y python3-numpy python3-pil
+      - name: Compare native SVG, PNG, JPEG and layout traces
+        run: |
+          scratch="$RUNNER_TEMP/font-baseline"
+          /usr/bin/python3 scripts/font-baseline/capture.py "$scratch/reference" --render-only
+          /usr/bin/python3 scripts/font-baseline/capture.py "$scratch/candidate" --rev HEAD --render-only
+          /usr/bin/python3 scripts/font-baseline/compare.py "$scratch/reference" "$scratch/candidate" --render-only
+
   doc:
     name: doc
     runs-on: ubuntu-latest
@@ -176,6 +198,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@5445741acf05630efa19e221cc588ebe0842b13d # 1.88.0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo check --workspace --all-features --locked
+      - name: Check macro tracking and artifact contents with a shadowing consumer
+        run: |
+          rustup target add --toolchain stable wasm32-unknown-unknown
+          python3 scripts/font-baseline/check-macro.py "$RUNNER_TEMP/font-macro"
 
   miri:
     name: miri (unsafe checks)

@@ -1,6 +1,8 @@
 # Renderer reference at 4838687
 
-`SHA256SUMS` fixes each file in a complete capture. The 13 upstream inputs are pinned individually in `inputs.sha256` and `NOTICE-FONTS.txt`. The capture runs in a temporary export of the specified Git revision and calls its real font registry, outline writer, variant selectors, layout engines and public render APIs. The two Rust modules are test instrumentation. They compile only in that export.
+`SHA256SUMS` fixes each file in a complete capture. The 13 upstream inputs are pinned individually in `inputs.sha256` and `NOTICE-FONTS.txt`. The capture runs in a temporary export of the specified Git revision. The public goldens in `scripts/font-baseline/render.rs` compile as an external integration test against that revision's public APIs. The corpus and options in `cases.rs` are shared with the internal trace adapter.
+
+The adapter emits heap and arena traces for each formula, plus `thresholds.txt` and `font-layout.txt`. Each captured revision selects its adapter with `scripts/font-baseline/traces/VERSION`. Revisions before the split use `v1.rs`. When renderer internals change, add an adapter for the new representation and update the version in the same commit. The capture joins the internal trace to each formula's public geometry, diagnostics and byte-limit records in their frozen order.
 
 From the repository root, using a scratch directory for the outputs:
 
