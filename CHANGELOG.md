@@ -1226,7 +1226,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a script base `{\mathord{}}`, which no reader takes for an empty base.
 - LaTeX: an old-style font declaration (`\bf`) or a `\color` switch stays
   in force after a line break, as in KaTeX (`{\bf a \\ b}` bolds both
-  lines). A row separator still ends it with its table cell.
+  lines). A row separator (`\\` or `\cr`) still ends it with its table cell:
+  `\begin{matrix}\color{red}a\cr b\end{matrix}` is two rows, b in black, as
+  in KaTeX and TeX. `\newline` in a table cell's own list ends no row, as in
+  TeX (KaTeX starts a new row): the cell stays on one line, with a warning.
 - LaTeX: an undefined command in text mode (`\text{a\foo b}`) is reported and
   kept like one in math mode, instead of being dropped without a word.
 - LaTeX: a line break in a `\sideset` group is dropped with a warning (TeX

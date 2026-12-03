@@ -212,10 +212,54 @@ fn style_switches_apply_to_every_line() {
             r"\begin{matrix} \textcolor{red}{a} \\ b \end{matrix}",
             r#"<mtd columnalign="center"><mi>b</mi></mtd>"#,
         ),
+        // `\cr` too, as in KaTeX, pdfLaTeX and XeLaTeX: two rows, b in black.
+        (
+            r"\begin{matrix}\color{red}a\cr b\end{matrix}",
+            r"\begin{matrix} \textcolor{red}{a} \\ b \end{matrix}",
+            r#"<mtd columnalign="center"><mi>b</mi></mtd>"#,
+        ),
+        (
+            r"\begin{aligned}\color{red}a&=b\cr c&=d\end{aligned}",
+            r"\begin{aligned} \textcolor{red}{a} & = b \\ c & = d \end{aligned}",
+            r#"<mtd columnalign="right"><mstyle displaystyle="true" scriptlevel="0"><mi>c</mi>"#,
+        ),
+        (
+            r"\begin{cases}\color{red}a&b\cr c&d\end{cases}",
+            r"\begin{cases} \textcolor{red}{a} & b \\ c & d \end{cases}",
+            r#"<mtd columnalign="left"><mi>c</mi></mtd>"#,
+        ),
     ] {
         assert_eq!(stable_latex(input, Format::LaTeX), latex, "{input}");
         let out = convert_with(input, Format::LaTeX, Format::MathML, &Config::default()).unwrap();
         assert!(out.contains(mathml), "{input}: {out}");
+    }
+    // `\newline` ends no row of a table: TeX keeps the cell on one line,
+    // the switch in force over it. (KaTeX, whose `\newline` is `\\`, starts
+    // a new row; TeX is followed.)
+    for (input, latex) in [
+        (
+            r"\begin{matrix}\color{red}a\newline b\end{matrix}",
+            r"\begin{matrix} \textcolor{red}{ab} \end{matrix}",
+        ),
+        (
+            r"\begin{matrix}\bf a\newline b\end{matrix}",
+            r"\begin{matrix} \mathbf{ab} \end{matrix}",
+        ),
+        (
+            r"\begin{matrix}a\newline b\end{matrix}",
+            r"\begin{matrix} ab \end{matrix}",
+        ),
+    ] {
+        let (out, diagnostics) =
+            convert_with_config_and_diagnostics(input, Format::LaTeX, Format::LaTeX, &lenient())
+                .unwrap();
+        assert_eq!(out, latex, "{input}");
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.message.contains(r"\newline in a table cell")),
+            "{input}: {diagnostics:?}"
+        );
     }
     // Without normalization the lines join the enclosing list too.
     let read = mathema::from_latex(r"x\bf a\\ b").unwrap();

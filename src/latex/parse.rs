@@ -5196,7 +5196,10 @@ impl LatexCompactParser {
             "textstyle" => Some(self.arena.push_node(CompactNode::StyleSwitch(1))),
             "scriptstyle" => Some(self.arena.push_node(CompactNode::StyleSwitch(2))),
             "scriptscriptstyle" => Some(self.arena.push_node(CompactNode::StyleSwitch(3))),
-            // Explicit line break.
+            // Explicit line break. In a table cell's own list TeX keeps the
+            // cell on one line (KaTeX, whose `\newline` is `\\`, starts a
+            // new row there).
+            "newline" if self.break_ends_switch => Some(self.newline_in_cell()),
             "newline" => Some(self.arena.push_node(CompactNode::Newline)),
             // TeX's `\relax` terminates scanners and contributes no glyph or
             // spacing.  Keep it as an empty row so scripts can recognize an
@@ -7265,6 +7268,17 @@ impl LatexCompactParser {
         }
     }
 
+    /// `\newline` in a table cell's own list, which TeX draws as nothing.
+    #[cold]
+    #[inline(never)]
+    fn newline_in_cell(&mut self) -> NodeId {
+        self.warn_with_code(
+            "\\newline in a table cell ends no row; the cell stays on one line, as in TeX",
+            DiagnosticCode::ReaderInterpretation,
+        );
+        self.arena.push_node(CompactNode::Row(NodeSpan::EMPTY))
+    }
+
     /// Read the elements a `\color` switch is in force over: the rest of the
     /// list, up to a cell, row or environment boundary. In a fence's own list
     /// it also stops at a `\middle`, which must stay the fence's child, and
@@ -7292,7 +7306,8 @@ impl LatexCompactParser {
             }
             if rest.is_empty()
                 || rest.starts_with('&')
-                || (self.break_ends_switch && rest.starts_with("\\\\"))
+                || (self.break_ends_switch
+                    && (rest.starts_with("\\\\") || is_cr_row_separator(rest)))
                 || strip_control_word(rest, "end").is_some()
                 || strip_control_word(rest, "right").is_some()
                 || rest.starts_with('}')
