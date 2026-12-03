@@ -180,7 +180,7 @@ struct MathmlCompactParser<'a> {
     reader: Reader<&'a [u8]>,
     control: Option<crate::RequestControl>,
     namespaces: Option<NamespaceResolver>,
-    /// A document rooted at <math> with a mistyped namespace is recovered
+    /// A document rooted at `<math>` with a mistyped namespace is recovered
     /// consistently for elements bound to that same URI.
     assumed_math_namespace: Option<String>,
     /// XML depth of each element that declared a namespace. The resolver
