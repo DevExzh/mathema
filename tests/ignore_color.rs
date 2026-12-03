@@ -317,6 +317,16 @@ fn mathml_css_and_style_colors_are_removed() {
             r#"<html xmlns="http://www.w3.org/1999/xhtml"><body><p>a <math xmlns="http://www.w3.org/1998/Math/MathML"><mi mathcolor="red">x</mi></math> b <math xmlns="http://www.w3.org/1998/Math/MathML"><mpadded style="padding: 0.3em" mathbackground="blue"><mi>y</mi></mpadded></math></p></body></html>"#,
             r"axb\colorbox{transparent}{$y$}",
         ),
+        // The padding is read from the declarations, whatever colors are
+        // beside it and in whatever order.
+        (
+            r#"<math><mpadded style="padding: 0.3em; color: red"><mi>x</mi></mpadded></math>"#,
+            r"\colorbox{transparent}{$x$}",
+        ),
+        (
+            r#"<math><mpadded style="background-color: yellow;padding:0.3em;"><mi>x</mi></mpadded></math>"#,
+            r"\colorbox{transparent}{$x$}",
+        ),
         // Padding that is not a `\colorbox` stays without its color.
         (
             r#"<math><mpadded width="+1em" mathbackground="red"><mi>x</mi></mpadded></math>"#,
@@ -338,6 +348,14 @@ fn mathml_css_and_style_colors_are_removed() {
         assert_eq!(result.to_latex().unwrap(), expected, "{input}");
         assert_uncolored(input, &result);
     }
+    // Uncolored padding spelled another way is the same box, colors or not.
+    let plain = from_mathml_with(
+        r#"<math><mpadded style="padding:0.3em"><mi>x</mi></mpadded></math>"#,
+        &Config::default(),
+    )
+    .unwrap();
+    assert!(plain.diagnostics().is_empty(), "{:?}", plain.diagnostics());
+    assert_eq!(plain.to_latex().unwrap(), r"\colorbox{transparent}{$x$}");
 }
 
 #[test]

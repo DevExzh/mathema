@@ -1693,21 +1693,27 @@ impl<'a> MathmlCompactParser<'a> {
     fn padded(&mut self, start: &quick_xml::events::BytesStart<'_>, content: NodeId) -> NodeId {
         // `\colorbox`: a padded background, or the padding alone when its
         // color was not written.
-        if start.attributes_raw().contains("style")
-            && borrowed_attr(start, "style")
-                .is_some_and(|v| v.trim().trim_end_matches(';').trim_end() == COLORBOX_PADDING)
+        let style = if start.attributes_raw().contains("style") {
+            borrowed_attr(start, "style")
+        } else {
+            None
+        };
+        if let Some(style) = style.as_deref()
+            && let Some(paint) = colorbox_style(style)
             && ["width", "height", "depth", "lspace", "voffset"]
                 .iter()
                 .all(|key| borrowed_attr(start, key).is_none())
         {
-            let background = borrowed_attr(start, "mathbackground");
+            let background = borrowed_attr(start, "mathbackground")
+                .or_else(|| paint.background.map(Cow::Borrowed));
             let bg = match background.as_deref() {
                 None => Some(None),
                 Some(bg) => self.mathml_paint("mathbackground", Some(bg)).map(Some),
             };
             if let Some(bg) = bg {
-                let content =
-                    self.apply_mathcolor(content, borrowed_attr(start, "mathcolor").as_deref());
+                let color =
+                    borrowed_attr(start, "mathcolor").or_else(|| paint.color.map(Cow::Borrowed));
+                let content = self.apply_mathcolor(content, color.as_deref());
                 let marked = borrowed_attr(start, "data-mathema-box");
                 let boxed = CompactNode::Boxed {
                     content,
@@ -5220,6 +5226,44 @@ fn only_colors(style: &str) -> bool {
                 .iter()
                 .any(|color| name.eq_ignore_ascii_case(color))
     })
+}
+
+/// The colors of an `mpadded` style that is a color box's padding: the
+/// padding Mathema's writer spells (`padding: 0.3em`), in any order with
+/// colors beside it.
+struct ColorboxStyle<'a> {
+    color: Option<&'a str>,
+    background: Option<&'a str>,
+}
+
+fn colorbox_style(style: &str) -> Option<ColorboxStyle<'_>> {
+    let expected = COLORBOX_PADDING
+        .split_once(':')
+        .map_or("", |(_, value)| value.trim());
+    let mut padded = false;
+    let mut paint = ColorboxStyle {
+        color: None,
+        background: None,
+    };
+    for declaration in style.split(';') {
+        if declaration.trim().is_empty() {
+            continue;
+        }
+        let (property, value) = declaration.split_once(':')?;
+        let (property, value) = (property.trim(), value.trim());
+        if property.eq_ignore_ascii_case("padding") && value.eq_ignore_ascii_case(expected) {
+            padded = true;
+        } else if property.eq_ignore_ascii_case("color") {
+            paint.color = Some(value);
+        } else if property.eq_ignore_ascii_case("background-color")
+            || property.eq_ignore_ascii_case("background")
+        {
+            paint.background = Some(value);
+        } else {
+            return None;
+        }
+    }
+    padded.then_some(paint)
 }
 
 /// An `mpadded` value that changes its dimension relatively (`+0.1em`).
