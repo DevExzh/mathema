@@ -1252,7 +1252,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   character does (`\not x` reads as x̸, as TeX draws it), and is written
   `\not{x}` (`\not\relax` before a symbol), never `\centernot`, which KaTeX
   lacks: `\centernot{x}y` keeps the slash on x. A `\not` with nothing after
-  it is reported. Any other combining mark (General Category Mn or Me) in
+  it is reported. On a number TeX's solidus is on the first digit
+  (`\not{12}` is `\not{1}2`); a solidus in a leaf's text is written on the
+  character before it (`<mi>p&#x338;</mi>` is `\not{p}`). Any other combining mark (General Category Mn or Me) in
   math is written as its character code in an atom of its class
   (`\mathrel{\char824 }`), never bare.
 - The published crate builds its own tests: `tests/fixtures/` ships, and
