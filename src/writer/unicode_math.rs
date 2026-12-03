@@ -861,47 +861,89 @@ impl MathWriter for UnicodeMathWriter {
 fn write_compact_limited_validated(expr: &CompactExpr, limits: &OutputLimits) -> Result<String> {
     let mut out = OutputBuffer::new(256, limits.clone());
     let arena = &expr.arena;
-    let outer = WRITTEN_ROOTS.replace((Some(expr.roots), None));
+    GROUPED_BASE_FITS.set(None);
     write_nodes_c_with_style(&mut out, arena, expr.roots, MathStyle::from(expr.display));
-    WRITTEN_ROOTS.set(outer);
     out.finish()
 }
 
-thread_local! {
-    /// The roots of the compact expression being written, and whether it
-    /// leaves room for the base of two empty atoms of a script on nothing
-    /// (see [`grouped_base_fits`]), found when first asked.
-    static WRITTEN_ROOTS: std::cell::Cell<(Option<crate::ast::compact::NodeSpan>, Option<bool>)> =
-        const { std::cell::Cell::new((None, None)) };
-}
-
 /// Whether the expression being written is shallow enough that a script on
-/// nothing may take a base of two empty atoms (see [`write_grouped_script`]),
-/// which the reader nests two levels deeper than an empty base: output of an
+/// nothing may take a base of two empty atoms (see [`group_script`]), which
+/// the reader nests two levels deeper than an empty base: output of an
 /// expression within the depth limit reads back. Otherwise the script is
-/// written as it is.
+/// written as it is. The height of every node of the arena is found once
+/// (an arena of fewer nodes than the limit cannot be that deep); a cycle
+/// or a node too high anywhere in it counts as no room.
 #[cold]
 #[inline(never)]
 fn grouped_base_fits(arena: &AstArena) -> bool {
-    fn within(arena: &AstArena, id: NodeId, depth: usize, limit: usize) -> bool {
-        depth <= limit
-            && crate::ast::compact_children(arena, arena.node(id))
-                .into_iter()
-                .all(|child| within(arena, child, depth + 1, limit))
-    }
-    let (roots, fits) = WRITTEN_ROOTS.get();
-    if let Some(fits) = fits {
-        return fits;
-    }
     let limit = crate::error::DEFAULT_MAX_DEPTH.saturating_sub(2);
-    let fits = roots.is_none_or(|roots| {
-        arena
-            .children(roots)
-            .iter()
-            .all(|&id| within(arena, id, 0, limit))
-    });
-    WRITTEN_ROOTS.set((roots, Some(fits)));
-    fits
+    let count = arena.nodes().len();
+    if count <= limit {
+        return true;
+    }
+    // Found once for the expression being written, not once per script.
+    match GROUPED_BASE_FITS.get() {
+        Some(fits) => fits,
+        None => {
+            let fits = arena_height_within(arena, limit);
+            GROUPED_BASE_FITS.set(Some(fits));
+            fits
+        },
+    }
+}
+
+thread_local! {
+    /// Whether the expression being written leaves room for the base of two
+    /// empty atoms (see [`grouped_base_fits`]); unknown when its writing
+    /// starts.
+    static GROUPED_BASE_FITS: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Whether no node of `arena` is higher than `limit` (see
+/// [`grouped_base_fits`]), with no cycle.
+fn arena_height_within(arena: &AstArena, limit: usize) -> bool {
+    const UNKNOWN: u8 = u8::MAX;
+    const VISITING: u8 = u8::MAX - 1;
+    let count = arena.nodes().len();
+    let mut height = vec![UNKNOWN; count];
+    let mut stack: Vec<(NodeId, bool)> = Vec::new();
+    for start in 0..count {
+        let Ok(raw) = u32::try_from(start) else {
+            return false;
+        };
+        if height[start] != UNKNOWN {
+            continue;
+        }
+        stack.push((NodeId::new(raw), false));
+        while let Some((id, done)) = stack.pop() {
+            // A node pushed by two parents is found once.
+            if !done && height[id.index()] != UNKNOWN {
+                continue;
+            }
+            let children = crate::ast::compact_children(arena, arena.node(id));
+            if done {
+                let mut tallest = 0_usize;
+                for child in children {
+                    tallest = tallest.max(usize::from(height[child.index()]) + 1);
+                }
+                if tallest > limit {
+                    return false;
+                }
+                height[id.index()] = u8::try_from(tallest).unwrap_or(VISITING);
+                continue;
+            }
+            height[id.index()] = VISITING;
+            stack.push((id, true));
+            for child in children {
+                match height[child.index()] {
+                    VISITING => return false,
+                    UNKNOWN => stack.push((child, false)),
+                    _ => {},
+                }
+            }
+        }
+    }
+    true
 }
 
 fn table_loss(arena: &AstArena, table: &CompactNode) -> Option<String> {
@@ -2164,7 +2206,7 @@ fn writes_nothing_c(arena: &AstArena, id: NodeId) -> bool {
 }
 
 /// The script on nothing of a group of switches written as that script
-/// (see [`write_grouped_script`]).
+/// (see [`group_script`]).
 #[cold]
 #[inline(never)]
 fn grouped_row_script(children: &[MathNode]) -> Option<&MathNode> {
@@ -2202,19 +2244,14 @@ fn next_grouped(grouped: &mut SmallVec<[usize; 2]>, index: usize) -> bool {
 }
 
 /// Write a script on nothing in a group of its own (see
-/// [`grouped_scripts`]), which `write` writes from `start` on (`〖〗^m`),
+/// [`grouped_scripts`]), written at `out[start..]` (`〖〗^m`),
 /// with a base of two empty atoms (`〖\u{200B}\u{200B}〗^m`): the script
 /// then leads nothing after it and is spaced as an ordinary atom, where a
 /// group around it (`〖〖〗^m〗`) would read as an inner atom and nest the
 /// script deeper. Returns whether the script was so written, not grouped.
 #[cold]
 #[inline(never)]
-fn write_grouped_script(
-    out: &mut dyn UnicodeSink,
-    start: usize,
-    write: &mut dyn FnMut(&mut dyn UnicodeSink),
-) -> bool {
-    write(out);
+fn group_script(out: &mut dyn UnicodeSink, start: usize) -> bool {
     if out[start..].starts_with("〖〗") {
         out.insert_str(start + '〖'.len_utf8(), "\u{200B}\u{200B}");
         true
@@ -3714,7 +3751,7 @@ fn leading_primes_c(arena: &AstArena, id: NodeId) -> Option<&str> {
     }
 }
 
-/// Write `primes`, which `write` writes first, between null sides of fixed
+/// Put `primes`, written at `out[start..]` first, between null sides of fixed
 /// size, which the reader drops (`∑ +├0 ║′┤0 `, `∑ +├0 ║′┤0 _a`; see
 /// [`is_operator_nary`]). A group would read as an inner atom and change
 /// the spacing (`∑ +〖′〗`), and around scripts it would nest them deeper.
@@ -3722,13 +3759,7 @@ fn leading_primes_c(arena: &AstArena, id: NodeId) -> Option<&str> {
 /// no script.
 #[cold]
 #[inline(never)]
-fn write_fenced_primes(
-    out: &mut dyn UnicodeSink,
-    start: usize,
-    primes: &str,
-    write: &mut dyn FnMut(&mut dyn UnicodeSink),
-) -> bool {
-    write(out);
+fn fence_primes(out: &mut dyn UnicodeSink, start: usize, primes: &str) -> bool {
     if !out[start..].starts_with(primes) {
         out.insert(start, '〖');
         out.push('〗');
@@ -3745,7 +3776,7 @@ fn write_fenced_primes(
 }
 
 /// Whether the last node of `children` is primes written between null sides
-/// (see [`write_fenced_primes`]), as a list writes them.
+/// (see [`fence_primes`]), as a list writes them.
 fn ends_in_fenced_primes(children: &[MathNode]) -> bool {
     let mut after_operator_nary = false;
     let mut fenced = false;
@@ -3787,7 +3818,7 @@ fn ends_in_fenced_primes_c(arena: &AstArena, children: &[NodeId]) -> bool {
 /// (`∑ +`). The reader would take primes after it as the n-ary's superscript
 /// (`〖∑ +〗^′`), so in a list they and the primes that follow them are
 /// written between null sides (`∑ +├0 ║′┤0 ├0 ║′┤0 _a`; see
-/// [`write_fenced_primes`]).
+/// [`fence_primes`]).
 fn is_operator_nary(node: &MathNode) -> bool {
     matches!(node, MathNode::Nary { body, .. } if matches!(
         &**body,
@@ -4953,7 +4984,7 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
         let mut prime_grouped = false;
         let mut fenced_here = false;
         // A script on nothing whose base is written as a group of its own
-        // (see [`write_grouped_script`]): it ends as the script does.
+        // (see [`group_script`]): it ends as the script does.
         let mut script_grouped = false;
         let mut grouped_script = None;
         // Within a list a word is broken once what follows it is written.
@@ -4974,9 +5005,8 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
             }
         } else if after_operator_nary && let Some(primes) = leading_primes(selected) {
             prime_grouped = true;
-            fenced_here = write_fenced_primes(out, start, primes, &mut |out| {
-                write_node(out, selected, current_style);
-            });
+            write_node(out, selected, current_style);
+            fenced_here = fence_primes(out, start, primes);
         } else if within > 0
             && let MathNode::Symbol(kind, glyph) = selected
             && let Some(glyph) = pair_middle(*kind, glyph)
@@ -5000,9 +5030,8 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
                 index,
             )
         {
-            script_grouped = write_grouped_script(out, start, &mut |out| {
-                write_node(out, selected, current_style);
-            });
+            write_node(out, selected, current_style);
+            script_grouped = group_script(out, start);
         } else if grouped {
             write_nary(out, node, current_style, true);
         } else {
@@ -7546,7 +7575,7 @@ fn write_nodes_c_tracking(
         let mut prime_grouped = false;
         let mut fenced_here = false;
         // A script on nothing whose base is written as a group of its own
-        // (see [`write_grouped_script`]): it ends as the script does.
+        // (see [`group_script`]): it ends as the script does.
         let mut script_grouped = false;
         let mut grouped_script = None;
         let identifier_like = matches!(node, CompactNode::Identifier(_) | CompactNode::Number(_));
@@ -7576,9 +7605,8 @@ fn write_nodes_c_tracking(
             }
         } else if after_operator_nary && let Some(primes) = leading_primes_c(arena, selected) {
             prime_grouped = true;
-            fenced_here = write_fenced_primes(out, start, primes, &mut |out| {
-                write_node_c(out, arena, selected, current_style);
-            });
+            write_node_c(out, arena, selected, current_style);
+            fenced_here = fence_primes(out, start, primes);
         } else if let CompactNode::Symbol(kind, sid) = node {
             let glyph = arena.str_val(sid);
             if writes_bare_symbol(kind, glyph)
@@ -7592,9 +7620,8 @@ fn write_nodes_c_tracking(
             && groups_script_c(arena, children, index, &mut grouped_at)
             && grouped_base_fits(arena)
         {
-            script_grouped = write_grouped_script(out, start, &mut |out| {
-                write_node_c(out, arena, selected, current_style);
-            });
+            write_node_c(out, arena, selected, current_style);
+            script_grouped = group_script(out, start);
         } else if identifier {
             write_word_c(out, arena, selected);
         } else if grouped {
