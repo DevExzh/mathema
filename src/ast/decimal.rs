@@ -69,7 +69,30 @@ impl Rational {
         let n = i64::from(self.num) * i64::from(multiplier);
         let d = i64::from(self.den);
         if d != 0 && n % d == 0 {
-            let _ = write!(buf, "{}", n / d);
+            push_i64(buf, n / d);
+            return;
+        }
+        // A short exact decimal (at most six places and fifteen digits) is
+        // what the shortest float spelling below would write; write it
+        // without formatting a float.
+        if let Some(places) = decimal_places(self.den)
+            && let Some(scaled) = n.checked_mul(10_i64.pow(places) / d)
+            && scaled.unsigned_abs() < 10_u64.pow(9 + places)
+        {
+            if scaled < 0 {
+                buf.push('-');
+            }
+            let scale = 10_u64.pow(places);
+            let magnitude = scaled.unsigned_abs();
+            push_u64(buf, magnitude / scale);
+            let mut fraction = magnitude % scale;
+            buf.push('.');
+            let mut divisor = scale / 10;
+            while fraction != 0 {
+                buf.push(char::from(b'0' + (fraction / divisor) as u8));
+                fraction %= divisor;
+                divisor /= 10;
+            }
             return;
         }
         let start = buf.len();
@@ -195,5 +218,76 @@ mod tests {
         );
         assert_eq!(Rational::from_scaled_decimal("NaN", Rational::one()), None);
         assert_eq!(Rational::from_scaled_decimal(".", Rational::one()), None);
+    }
+}
+
+/// The decimal places of `1/den` if it is a terminating decimal of at most
+/// six places.
+fn decimal_places(den: u32) -> Option<u32> {
+    (1..=6).find(|&places| 10_u32.pow(places) % den == 0)
+}
+
+/// Append a signed integer without the formatting machinery.
+pub(crate) fn push_i64(buf: &mut String, value: i64) {
+    if value < 0 {
+        buf.push('-');
+    }
+    push_u64(buf, value.unsigned_abs());
+}
+
+/// Append an unsigned integer without the formatting machinery.
+pub(crate) fn push_u64(buf: &mut String, mut value: u64) {
+    let mut digits = [0_u8; 20];
+    let mut start = digits.len();
+    loop {
+        start -= 1;
+        digits[start] = b'0' + (value % 10) as u8;
+        value /= 10;
+        if value == 0 {
+            break;
+        }
+    }
+    buf.reserve(digits.len() - start);
+    for &digit in &digits[start..] {
+        buf.push(char::from(digit));
+    }
+}
+
+#[cfg(test)]
+mod fast_decimal_tests {
+    use super::Rational;
+
+    /// The exact short decimals are what the float spelling wrote.
+    #[test]
+    fn short_decimals_match_the_float_spelling() {
+        let dens = [
+            2, 4, 5, 8, 10, 16, 20, 25, 40, 50, 64, 80, 100, 125, 250, 500, 1000,
+        ];
+        let dens = dens
+            .into_iter()
+            .chain([3125, 15625, 62500, 1_000_000, 200_000]);
+        for den in dens {
+            for num in (-3000..3000).chain([i32::MAX, i32::MIN + 1, 999_999_999]) {
+                for multiplier in [1, 10, 100] {
+                    let value = Rational::new(num, den);
+                    let mut fast = String::new();
+                    value.write_scaled_decimal(&mut fast, multiplier);
+                    let (n, d) = (
+                        i64::from(value.num()) * i64::from(multiplier),
+                        i64::from(value.den()),
+                    );
+                    if n % d == 0 {
+                        assert_eq!(fast, (n / d).to_string());
+                        continue;
+                    }
+                    let float = (n as f64 / d as f64).to_string();
+                    if Rational::from_scaled_decimal(&float, Rational::new(1, multiplier))
+                        == Some(value)
+                    {
+                        assert_eq!(fast, float, "{num}/{den} x{multiplier}");
+                    }
+                }
+            }
+        }
     }
 }

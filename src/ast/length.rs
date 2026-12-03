@@ -416,7 +416,7 @@ pub(crate) fn push_decimal(buf: &mut String, value: f64) {
         buf.push('-');
     }
     let magnitude = scaled.unsigned_abs();
-    let _ = std::fmt::Write::write_fmt(buf, format_args!("{}", magnitude / 100_000));
+    super::decimal::push_u64(buf, magnitude / 100_000);
     let mut fraction = magnitude % 100_000;
     if fraction != 0 {
         buf.push('.');
