@@ -580,7 +580,11 @@ fn dropped_colors_leave_a_stable_expression() {
             r"\begin{array}{c}\cellcolor{a=b}x\end{array}",
             r"\begin{array}{c} x \end{array}",
         ),
-        (r"\colorbox{my_c}{x}", "x"),
+        (r"\colorbox{my_c}{x}", r"\colorbox{my_c}{x}"),
+        (
+            r"\textcolor{red!30!ForestGreen}{x}",
+            r"\textcolor{red!30!ForestGreen}{x}",
+        ),
         (r"\colorbox{red!!+}{x}", r"\colorbox{red!!+}{x}"),
     ] {
         let read = mathema::from_latex(input).unwrap();

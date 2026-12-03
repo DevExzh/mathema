@@ -7225,6 +7225,13 @@ impl LatexCompactParser {
         if let Some(rgb) = self.colors.get(token) {
             return Some(*rgb);
         }
+        // A mixed-case name in an xcolor expression may come from dvipsnames
+        // or the surrounding document. CSS lookup would fold its case.
+        if token.bytes().all(|b| b.is_ascii_alphanumeric())
+            && token.bytes().any(|b| b.is_ascii_uppercase())
+        {
+            return None;
+        }
         crate::css_colors::resolve_named_or_hex(token)
     }
 
