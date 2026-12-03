@@ -3640,26 +3640,13 @@ pub(crate) fn reads_as_text(c: char) -> bool {
 #[cold]
 #[inline(never)]
 fn reads_as_text_cached(c: char) -> bool {
-    use std::cell::Cell;
-    const SLOTS: usize = 64;
     thread_local! {
-        // Each slot holds a code point shifted left by one and the answer in
-        // the low bit; zero (no character past ASCII) is empty.
-        static ANSWERS: [Cell<u32>; SLOTS] = const { [const { Cell::new(0) }; SLOTS] };
+        static ANSWERS: [std::cell::Cell<u32>; 64] =
+            const { [const { std::cell::Cell::new(0) }; 64] };
     }
-    let code = u32::from(c);
-    let slot = code as usize % SLOTS;
     ANSWERS
-        .try_with(|answers| {
-            let kept = answers[slot].get();
-            if kept >> 1 == code {
-                return kept & 1 == 1;
-            }
-            let answer = reads_as_text_uncached(c);
-            answers[slot].set(code << 1 | u32::from(answer));
-            answer
-        })
-        .unwrap_or_else(|_| reads_as_text_uncached(c))
+        .try_with(|answers| classify_cached(answers, c, reads_as_text_uncached))
+        .unwrap_or_else(|_| classify(c, reads_as_text_uncached))
 }
 
 /// Whether the reader, given `c` written bare and then quoted text, perhaps
@@ -3667,43 +3654,82 @@ fn reads_as_text_cached(c: char) -> bool {
 /// the input from `c` on as text, so the quoted text is lost. A character
 /// that takes the quoted text as an operand (`▒"x"`, `¯"x"`) does not.
 pub(crate) fn recovers_quotes_after(c: char) -> bool {
-    use std::cell::Cell;
-    const SLOTS: usize = 32;
     thread_local! {
-        // As in `reads_as_text_cached`.
-        static ANSWERS: [Cell<u32>; SLOTS] = const { [const { Cell::new(0) }; SLOTS] };
+        static ANSWERS: [std::cell::Cell<u32>; 32] =
+            const { [const { std::cell::Cell::new(0) }; 32] };
     }
     if c.is_ascii() {
         return false;
     }
-    let code = u32::from(c);
-    let slot = code as usize % SLOTS;
     ANSWERS
-        .try_with(|answers| {
-            let kept = answers[slot].get();
-            if kept >> 1 == code {
-                return kept & 1 == 1;
-            }
-            let answer = recovers_quotes_after_uncached(c);
-            answers[slot].set(code << 1 | u32::from(answer));
+        .try_with(|answers| classify_cached(answers, c, recovers_quotes_after_uncached))
+        .unwrap_or_else(|_| classify(c, recovers_quotes_after_uncached))
+}
+
+/// `classify(c)`, kept in `answers` by code point: each slot holds a code
+/// point past ASCII shifted left by one and the answer in the low bit (zero
+/// is empty). Only an answer the reader gave is kept.
+fn classify_cached(
+    answers: &[std::cell::Cell<u32>],
+    c: char,
+    read: fn(char) -> Option<bool>,
+) -> bool {
+    let code = u32::from(c);
+    let slot = &answers[code as usize % answers.len()];
+    let kept = slot.get();
+    if kept >> 1 == code {
+        return kept & 1 == 1;
+    }
+    match crate::error::unmetered(|| read(c)) {
+        Some(answer) => {
+            slot.set(code << 1 | u32::from(answer));
             answer
-        })
-        .unwrap_or_else(|_| recovers_quotes_after_uncached(c))
+        },
+        None => true,
+    }
+}
+
+/// `read(c)` without a cache; `true` (the cautious answer: quote it) if the
+/// reader gave none.
+fn classify(c: char, read: fn(char) -> Option<bool>) -> bool {
+    crate::error::unmetered(|| read(c)).unwrap_or(true)
+}
+
+/// Whether reading `source` stopped at a limit or a cancellation, not at the
+/// input: it then tells nothing about the input.
+fn stopped_early(error: &crate::error::LocatedError) -> bool {
+    matches!(
+        error.error,
+        Error::LimitExceeded { .. } | Error::RequestCancelled
+    )
 }
 
 #[cold]
 #[inline(never)]
-fn recovers_quotes_after_uncached(c: char) -> bool {
-    ["\"x\"", " \"x\""].iter().any(|quoted| {
-        let source = format!("{c}{quoted}");
-        UnicodeMathReader::parse_compact_located(&source, &Config::default()).is_ok_and(|result| {
-            let expr = &result.expr;
-            expr.arena.nodes().iter().any(|node| {
-                matches!(*node,
-                    CompactNode::Text(_, text) if expr.arena.str_val(text).contains('"'))
-            })
-        })
-    })
+fn recovers_quotes_after_uncached(c: char) -> Option<bool> {
+    // Recovered text that holds what follows `c`, a sign that is not
+    // `c`'s own (a quote, a bracket).
+    let recovers = |follows: &str, sign: char| -> Option<bool> {
+        let source = format!("{c}{follows}");
+        match UnicodeMathReader::parse_compact_located(&source, &Config::default()) {
+            Ok(result) => {
+                let expr = &result.expr;
+                Some(expr.arena.nodes().iter().any(|node| {
+                    matches!(*node,
+                        CompactNode::Text(_, text) if expr.arena.str_val(text).contains(sign))
+                }))
+            },
+            Err(error) if stopped_early(&error) => None,
+            Err(_) => Some(false),
+        }
+    };
+    // An operator that takes a bracketed operand (`■(x)`, `▒(x)`,
+    // `✎(red&x)`) is written as that operator before one.
+    Some(
+        (recovers("\"x\"", '"')? || recovers(" \"x\"", '"')?)
+            && recovers("(x)", '(')?
+            && recovers("(x&y)", '(')?,
+    )
 }
 
 /// The ASCII characters [`reads_as_text`] holds, by code point (checked
@@ -3711,21 +3737,25 @@ fn recovers_quotes_after_uncached(c: char) -> bool {
 /// `` ` ``, `~`, a quote, a backslash and a lone bracket.
 const ASCII_TEXT: u128 = 0xe800_0001_3800_0001_0000_0374_ffff_c1ff;
 
-fn reads_as_text_uncached(c: char) -> bool {
+fn reads_as_text_uncached(c: char) -> Option<bool> {
     let mut buf = [0_u8; 6];
     buf[0] = b'x';
     let len = 1 + c.encode_utf8(&mut buf[1..5]).len();
     buf[len] = b'x';
-    let Ok(source) = std::str::from_utf8(&buf[..=len]) else {
-        return false;
-    };
-    UnicodeMathReader::parse_compact_located(source, &Config::default()).is_ok_and(|result| {
-        let expr = &result.expr;
-        expr.arena
-            .children(expr.roots)
-            .iter()
-            .any(|&id| matches!(*expr.arena.node(id), CompactNode::Text(..)))
-    })
+    let source = std::str::from_utf8(&buf[..=len]).ok()?;
+    match UnicodeMathReader::parse_compact_located(source, &Config::default()) {
+        Ok(result) => {
+            let expr = &result.expr;
+            Some(
+                expr.arena
+                    .children(expr.roots)
+                    .iter()
+                    .any(|&id| matches!(*expr.arena.node(id), CompactNode::Text(..))),
+            )
+        },
+        Err(error) if stopped_early(&error) => None,
+        Err(_) => Some(false),
+    }
 }
 
 /// Whether the symbol `c` ends an operand: the rule for numerators, n-aryands
@@ -4044,7 +4074,7 @@ mod tests {
             let c = char::from(byte);
             assert_eq!(
                 ASCII_TEXT >> byte & 1 == 1,
-                reads_as_text_uncached(c),
+                reads_as_text_uncached(c).unwrap(),
                 "{c:?}"
             );
         }

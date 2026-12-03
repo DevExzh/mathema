@@ -23,9 +23,8 @@ trait UnicodeSink: std::ops::Deref<Target = str> {
     fn written_expression(&mut self) -> Option<&mut WrittenExpression> {
         None
     }
-    /// Note that quoted text was opened right after characters the reader
-    /// keeps as text written bare (see [`open_quote`]).
-    fn quoted_after_text(&mut self) {}
+    /// Note that quoted text was opened (see [`open_quote`]).
+    fn opened_quote(&mut self) {}
 }
 
 impl UnicodeSink for String {
@@ -62,8 +61,8 @@ struct UnicodeOutput<'a> {
     buffer: &'a mut OutputBuffer,
     /// The compact expression written, if any.
     expression: Option<WrittenExpression>,
-    /// Whether quoted text was opened after bare text (see [`open_quote`]).
-    quoted_after_text: bool,
+    /// Whether quoted text was opened (see [`open_quote`]).
+    quoted: bool,
 }
 
 /// What a write finds once about the compact expression it writes.
@@ -82,16 +81,15 @@ struct WrittenExpression {
 }
 
 /// How a script on nothing written in a group of its own (see
-/// [`grouped_scripts`]) takes a base.
+/// [`grouped_scripts`]) takes a base. Written as it is (`〖〗^m`), it would
+/// lead what follows it (a prescript of `a` in `〖〗^ma`), so it always has
+/// one of these.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum GroupedBase {
     /// Two empty atoms (`〖\u{200B}\u{200B}〗^m`), spaced as an ordinary atom.
     EmptyAtoms,
     /// A group around the script (`〖〖〗^m〗`), one level shallower.
     Group,
-    /// None: the script is written as it is (`〖〗^m`), which reads back
-    /// within any depth the source does but may lead what follows it.
-    AsItIs,
 }
 
 impl<'a> UnicodeOutput<'a> {
@@ -100,15 +98,15 @@ impl<'a> UnicodeOutput<'a> {
         Self {
             buffer,
             expression,
-            quoted_after_text: false,
+            quoted: false,
         }
     }
 
     /// Quote bare text before quoted text, once all is written.
     #[inline]
     fn settle(self) {
-        if self.quoted_after_text {
-            quote_text_before_quotes(self.buffer);
+        if self.quoted && !self.buffer.stopped() {
+            quote_bare_text(self.buffer);
         }
     }
 }
@@ -148,59 +146,93 @@ impl UnicodeSink for UnicodeOutput<'_> {
     fn written_expression(&mut self) -> Option<&mut WrittenExpression> {
         self.expression.as_mut()
     }
-    fn quoted_after_text(&mut self) {
-        self.quoted_after_text = true;
+    fn opened_quote(&mut self) {
+        self.quoted = true;
     }
 }
 
-/// Quote the characters the reader keeps as text written bare right before
-/// quoted text, or before spaces before it (`☃"ln"` is read as the one text
-/// `☃"ln"`; `"☃""ln"` as `☃ln`). Done once the whole output is written, from
-/// its end.
+/// Quote each run of characters the reader keeps as text that is written
+/// bare before quoted text. The reader takes the input from such a
+/// character to the end of its list as text (`☃9"ln"` is the one text
+/// `☃9"ln"`, quotes and all), so a quote after it would be drawn; quoted
+/// (`"☃"9"ln"`) it is text of its own. A character after `║` is a symbol
+/// of a pair of fixed size, and one after a backslash a literal.
+///
+/// Done once the whole output is written, in one pass that copies it once,
+/// under the output's limits.
 #[cold]
 #[inline(never)]
-fn quote_text_before_quotes(out: &mut OutputBuffer) {
-    let mut found: SmallVec<[(usize, usize); 2]> = SmallVec::new();
+fn quote_bare_text(out: &mut OutputBuffer) {
+    // Bare text after the last quote is not followed by one.
+    let Some(last_quote) = out.rfind('"') else {
+        return;
+    };
+    let mut runs: SmallVec<[(usize, usize); 4]> = SmallVec::new();
+    // Runs not yet followed by an opening quote.
+    let mut pending: SmallVec<[(usize, usize); 4]> = SmallVec::new();
     let mut quoted = false;
-    let mut chars = out.char_indices().peekable();
+    let mut previous = None;
+    let mut chars = out[..=last_quote].char_indices();
     while let Some((index, c)) = chars.next() {
+        if quoted {
+            match c {
+                '\\' => {
+                    chars.next();
+                },
+                '"' => quoted = false,
+                _ => {},
+            }
+            previous = Some(c);
+            continue;
+        }
         match c {
-            // An escape inside quotes, a literal outside.
+            // The character after it is a literal.
             '\\' => {
-                chars.next();
+                previous = chars.next().map(|(_, c)| c);
+                continue;
             },
-            '"' if quoted => quoted = false,
             '"' => {
                 quoted = true;
-                // A space between is a separator the reader passes over.
-                let index = out[..index].trim_end_matches(' ').len();
-                let mut from = index;
-                for (before, c) in out[..index].char_indices().rev() {
-                    // A fence side or separator the writer wrote is not text,
-                    // nor an operator that takes the quoted text (`▒"x"`).
-                    if !starts_text(c)
-                        || crate::reader::unicode_math::is_literal_operator(c)
-                        || !crate::reader::unicode_math::recovers_quotes_after(c)
-                    {
-                        break;
-                    }
-                    from = before;
-                }
-                // A character after a backslash is a literal.
-                if out[..from].ends_with('\\') {
-                    from += out[from..].chars().next().map_or(0, char::len_utf8);
-                }
-                if from < index {
-                    found.push((from, index));
+                runs.append(&mut pending);
+            },
+            c if starts_bare_text(c, previous) => {
+                let end = index + c.len_utf8();
+                match pending.last_mut() {
+                    Some(run) if run.1 == index => run.1 = end,
+                    _ => pending.push((index, end)),
                 }
             },
             _ => {},
         }
+        previous = Some(c);
     }
-    for &(from, to) in found.iter().rev() {
-        out.insert_str(to, "\"");
-        out.insert_str(from, "\"");
+    if runs.is_empty() {
+        return;
     }
+    let written = out.split_off(0);
+    let mut copied = 0;
+    for (from, to) in runs {
+        out.push_str(&written[copied..from]);
+        out.push('"');
+        out.push_str(&written[from..to]);
+        out.push('"');
+        copied = to;
+    }
+    out.push_str(&written[copied..]);
+}
+
+/// Whether `c`, written bare after `previous`, starts text the reader keeps
+/// to the end of its list (see [`quote_bare_text`]). Structure the writer
+/// writes is not: a fence side or separator (`┤`, `║`), an operator that
+/// takes what follows (`▒`, `¯`), an empty atom (U+200B), or a symbol of a
+/// pair of fixed size after its `║`.
+fn starts_bare_text(c: char, previous: Option<char>) -> bool {
+    !c.is_ascii()
+        && c != '\u{200B}'
+        && previous != Some('║')
+        && !crate::reader::unicode_math::is_literal_operator(c)
+        && starts_text(c)
+        && crate::reader::unicode_math::recovers_quotes_after(c)
 }
 
 impl UnicodeSink for OutputBuffer {
@@ -715,20 +747,39 @@ impl UnicodeMathLossVisitor {
     fn visit_list(&mut self, arena: &AstArena, ids: &[NodeId], fence: bool) {
         // `\bigl(` … `\bigr)` is written as a pair (`├1(` … `┤1)`), and read
         // back as an opening and a closing atom.
-        let paired = if ids
-            .iter()
-            .any(|&id| matches!(*arena.node(id), CompactNode::MathAtom { .. }))
-        {
+        // A symbol between a pair of fixed size that is written between
+        // separators (`├0(x║+║́┤0)`) is read back in its class.
+        let paired = if ids.iter().any(|&id| match *arena.node(id) {
+            CompactNode::MathAtom { .. } => true,
+            CompactNode::Symbol(kind, sid) => pair_middle(kind, arena.str_val(sid)).is_some(),
+            _ => false,
+        }) {
             fixed_pairs_c(arena, ids)
         } else {
             Pairs::new()
         };
+        let mut within = 0_usize;
         for (index, &id) in ids.iter().enumerate() {
             if self.error.is_some() {
                 return;
             }
+            if !paired.is_empty()
+                && paired.binary_search(&index).is_ok()
+                && let Some(delimiter) = fixed_delimiter_c(arena, id)
+            {
+                if delimiter.opens == Some(true) {
+                    within += 1;
+                } else {
+                    within = within.saturating_sub(1);
+                }
+            }
             match *arena.node(id) {
                 CompactNode::Middle(sid) if fence && writes_middle(arena.str_val(sid)) => continue,
+                CompactNode::Symbol(kind, sid)
+                    if within > 0 && pair_middle(kind, arena.str_val(sid)).is_some() =>
+                {
+                    continue;
+                },
                 CompactNode::MathAtom { content, .. }
                     if !paired.is_empty() && paired.binary_search(&index).is_ok() =>
                 {
@@ -1060,14 +1111,14 @@ fn write_compact_limited_validated(
         expr.roots,
         MathStyle::from(expr.display),
     );
-    if out
+    let unchecked = out
         .expression
         .as_ref()
-        .is_some_and(|expression| expression.unchecked)
-    {
-        return write_compact_checked(expr, buffer.into_limits(), depth_limit);
-    }
+        .is_some_and(|expression| expression.unchecked);
     out.settle();
+    if unchecked {
+        return write_compact_checked(expr, buffer, depth_limit);
+    }
     buffer.finish()
 }
 
@@ -1085,7 +1136,7 @@ fn write_compact_with_base(
             roots: expr.roots,
             depth_limit,
             base,
-            deep: None,
+            deep: Some(false),
             unchecked: false,
         }),
     );
@@ -1099,39 +1150,132 @@ fn write_compact_with_base(
     buffer.finish()
 }
 
-/// Write `expr`, whose grouped scripts may take its output past
-/// `depth_limit`, with the first base whose output the reader takes within
-/// it: two empty atoms, a group, else none (as the source is).
+/// Keep the output of `expr` in `written`, whose grouped scripts may take
+/// it past `depth_limit`, if the reader takes it within that depth; else
+/// the first other spelling it takes: a group for each grouped script, then
+/// either spelling with its brackets of fixed size written flat (`\(` for
+/// `├0(`), kept only if read back and written again it is the spelling it
+/// stands for. If none, the output is too deep for the reader: an error,
+/// never output the reader rejects or reads with other scripts. Each
+/// spelling is written under the request's limits.
 #[cold]
 #[inline(never)]
 fn write_compact_checked(
     expr: &CompactExpr,
-    limits: OutputLimits,
+    written: OutputBuffer,
     depth_limit: usize,
 ) -> Result<String> {
+    let (first, limits) = written.finish_keeping_limits();
+    let mut first = Some(first);
+    let mut deep = SmallVec::<[(GroupedBase, String); 2]>::new();
+    let mut over_limit = None;
     for base in [GroupedBase::EmptyAtoms, GroupedBase::Group] {
-        let trial =
-            write_compact_with_base(expr, limits.with_byte_ceiling(None), depth_limit, base)?;
-        let config = Config::default().with_max_depth(depth_limit);
-        match crate::convert::from_unicode_math_with(&trial, &config) {
-            Ok(_) => return write_compact_with_base(expr, limits, depth_limit, base),
-            Err(crate::error::Error::LimitExceeded {
-                kind: crate::error::LimitKind::Depth,
-                ..
-            }) => {},
-            // The request's own limits stop the write.
-            Err(
-                error @ (crate::error::Error::RequestCancelled
-                | crate::error::Error::LimitExceeded {
-                    kind: crate::error::LimitKind::Work,
-                    ..
-                }),
-            ) => return Err(error),
-            // Output the reader rejects otherwise does so whatever the base.
-            Err(_) => return write_compact_with_base(expr, limits, depth_limit, base),
+        let text = match first.take() {
+            Some(text) => text,
+            None => write_compact_with_base(expr, limits.clone(), depth_limit, base),
+        };
+        match text {
+            Ok(text) => {
+                if reads_back_within(&text, depth_limit)? {
+                    return Ok(text);
+                }
+                deep.push((base, text));
+            },
+            Err(error @ crate::error::Error::OutputLimit { .. }) => over_limit = Some(error),
+            Err(error) => return Err(error),
         }
     }
-    write_compact_with_base(expr, limits, depth_limit, GroupedBase::AsItIs)
+    for (base, text) in &deep {
+        if let Some(flat) = flat_fixed_sides(text)
+            && reads_back_within(&flat, depth_limit)?
+            && rewrites_as(&flat, text, *base, depth_limit)?
+        {
+            return Ok(flat);
+        }
+    }
+    Err(match over_limit {
+        Some(error) if deep.is_empty() => error,
+        _ => crate::error::Error::LimitExceeded {
+            kind: crate::error::LimitKind::Depth,
+            limit: depth_limit,
+        },
+    })
+}
+
+/// Whether the reader takes `text` within `depth_limit`. A request out of
+/// work or cancelled stops here; output the reader rejects for its syntax
+/// does so whatever the bases of its scripts.
+fn reads_back_within(text: &str, depth_limit: usize) -> Result<bool> {
+    let config = Config::default().with_max_depth(depth_limit);
+    match crate::convert::from_unicode_math_with(text, &config) {
+        Ok(_) => Ok(true),
+        Err(error) => match error {
+            crate::error::Error::LimitExceeded {
+                kind: crate::error::LimitKind::Depth,
+                ..
+            } => Ok(false),
+            error @ (crate::error::Error::RequestCancelled
+            | crate::error::Error::LimitExceeded { .. }) => Err(error),
+            _ => Ok(true),
+        },
+    }
+}
+
+/// `text` with each bracket of fixed size of size 0 written flat, as a
+/// literal (`\(` for `├0(`, `\)` for `┤0)`), which the reader does not
+/// nest; `None` if it has none.
+fn flat_fixed_sides(text: &str) -> Option<String> {
+    let mut flat = String::with_capacity(text.len());
+    let mut changed = false;
+    let mut quoted = false;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        flat.push(c);
+        match c {
+            '\\' => {
+                if let Some(next) = chars.next() {
+                    flat.push(next);
+                }
+            },
+            '"' => quoted = !quoted,
+            '├' | '┤' if !quoted && chars.peek() == Some(&'0') => {
+                let mut after = chars.clone();
+                after.next();
+                let bracket = after.next();
+                if bracket.is_some_and(|b| {
+                    if c == '├' {
+                        matches!(b, '(' | '[' | '{')
+                    } else {
+                        matches!(b, ')' | ']' | '}')
+                    }
+                }) {
+                    flat.pop();
+                    flat.push('\\');
+                    chars.next();
+                    changed = true;
+                }
+            },
+            _ => {},
+        }
+    }
+    changed.then_some(flat)
+}
+
+/// Whether `flat`, read back within `depth_limit` and written again with
+/// grouped scripts on bases of `base`, is `spelling`: the same scripts on
+/// the same bases, and the same pairs.
+fn rewrites_as(flat: &str, spelling: &str, base: GroupedBase, depth_limit: usize) -> Result<bool> {
+    let config = Config::default().with_max_depth(depth_limit);
+    let Ok(read) = crate::convert::from_unicode_math_with(flat, &config) else {
+        return Ok(false);
+    };
+    let again = write_compact_with_base(
+        read.compact_expr(),
+        OutputLimits::unlimited(),
+        depth_limit,
+        base,
+    )?;
+    Ok(again == spelling)
 }
 
 /// The base of the node at `index` of `children`, a script on nothing,
@@ -1149,7 +1293,7 @@ fn grouped_script_base(
     if !groups_script_c(arena, children, index, grouped) {
         return None;
     }
-    Some(grouped_base(out, arena)).filter(|&base| base != GroupedBase::AsItIs)
+    Some(grouped_base(out, arena))
 }
 
 /// How a script on nothing written in a group of its own takes a base in the
@@ -1163,9 +1307,6 @@ fn grouped_base(out: &mut dyn UnicodeSink, arena: &AstArena) -> GroupedBase {
     let Some(expression) = out.written_expression() else {
         return GroupedBase::Group;
     };
-    if expression.base == GroupedBase::AsItIs {
-        return GroupedBase::AsItIs;
-    }
     let (roots, limit) = (expression.roots, expression.depth_limit);
     let deep = *expression.deep.get_or_insert_with(|| {
         !reads_within(arena, roots, limit.saturating_sub(GROUPED_BASE_ROOM))
@@ -1195,37 +1336,30 @@ fn reads_within(arena: &AstArena, roots: crate::ast::compact::NodeSpan, limit: u
     let limit = usize::from(limit.min(u8::MAX - 1));
     let mut deepest = vec![0_u8; count];
     let mut stack: Vec<(NodeId, usize)> = Vec::new();
-    // A leaf is checked where it is met, any other node pushed; a bracket
-    // in a list may nest what follows it.
-    let meet = |stack: &mut Vec<(NodeId, usize)>, id: NodeId, depth: usize| -> (bool, bool) {
+    // A leaf is checked where it is met, any other node pushed.
+    let meet = |stack: &mut Vec<(NodeId, usize)>, id: NodeId, depth: usize| -> bool {
         match arena.try_node(id) {
-            Some(CompactNode::Identifier(_) | CompactNode::Number(_)) => (depth <= limit, false),
-            Some(&CompactNode::Symbol(kind, sid)) => (
-                depth <= limit,
-                matches!(
-                    kind,
-                    SymbolKind::Open | SymbolKind::Close | SymbolKind::Fence
-                ) || arena.str_val(sid).chars().any(|c| {
-                    opening_fence(c).is_some()
-                        || crate::reader::unicode_math::is_literal_delimiter(c)
-                }),
-            ),
-            Some(CompactNode::Row(span)) if span.is_empty() => (depth <= limit, false),
+            Some(CompactNode::Identifier(_) | CompactNode::Number(_) | CompactNode::Symbol(..)) => {
+                depth <= limit
+            },
+            Some(CompactNode::Row(span)) if span.is_empty() => depth <= limit,
             Some(_) => {
                 stack.push((id, depth));
-                (true, false)
+                true
             },
-            None => (true, false),
+            None => true,
         }
     };
+    // In a list, a bracket not yet closed may nest what follows it.
     let list = |stack: &mut Vec<(NodeId, usize)>, children: &[NodeId], depth: usize| {
-        let mut brackets = 0;
+        let mut open: SmallVec<[char; 8]> = SmallVec::new();
         for &child in children {
-            let (within, bracket) = meet(stack, child, depth + 2 * brackets);
-            if !within {
+            if !meet(stack, child, depth + 2 * open.len()) {
                 return false;
             }
-            brackets += usize::from(bracket);
+            if let Some(&CompactNode::Symbol(kind, sid)) = arena.try_node(child) {
+                read_bracket(&mut open, kind, arena.str_val(sid));
+            }
         }
         true
     };
@@ -1249,11 +1383,11 @@ fn reads_within(arena: &AstArena, roots: crate::ast::compact::NodeSpan, limit: u
             },
             CompactNode::Subscript { base, sub: script }
             | CompactNode::Superscript { base, sup: script } => {
-                meet(&mut stack, base, below).0 && meet(&mut stack, script, below).0
+                meet(&mut stack, base, below) && meet(&mut stack, script, below)
             },
             ref node => crate::ast::compact_children(arena, node)
                 .into_iter()
-                .all(|child| meet(&mut stack, child, below).0),
+                .all(|child| meet(&mut stack, child, below)),
         };
         if !within {
             return false;
@@ -1265,6 +1399,33 @@ fn reads_within(arena: &AstArena, roots: crate::ast::compact::NodeSpan, limit: u
 /// Reader levels a node of the source may take in a bound on the depth of
 /// its output (see [`reads_within`]).
 const READ_LEVELS: usize = 3;
+
+/// Follow the brackets of a list that are not yet closed in `open`, given
+/// its next symbol: an opening bracket or a bar is pushed (a bar may open),
+/// a closing bracket pops its own opening one only, so `open` holds at least
+/// the brackets the reader may nest what follows in.
+fn read_bracket(open: &mut SmallVec<[char; 8]>, kind: SymbolKind, glyph: &str) {
+    let c = single_char(glyph);
+    let opening = match c {
+        Some('〗') => Some('〖'),
+        Some(c) => crate::reader::unicode_math::opening_fence(c).filter(|&o| o != c),
+        None => None,
+    };
+    if let Some(opening) = opening {
+        if open.last() == Some(&opening) {
+            open.pop();
+        }
+    } else if matches!(kind, SymbolKind::Open | SymbolKind::Fence)
+        || c.is_some_and(|c| {
+            matches!(
+                c,
+                '(' | '[' | '{' | '〖' | '|' | '\u{2016}' | '\u{27E8}' | '\u{2308}' | '\u{230A}'
+            )
+        })
+    {
+        open.push(c.unwrap_or('\0'));
+    }
+}
 
 fn table_loss(arena: &AstArena, table: &CompactNode) -> Option<String> {
     let CompactNode::Array {
@@ -2104,34 +2265,13 @@ fn write_undefined_command_name(out: &mut dyn UnicodeSink, name: &str) {
     out.push('"');
 }
 
-/// Open quoted text. Characters the reader keeps as text written bare just
+/// Open quoted text. Characters the reader keeps as text written bare
 /// before it are quoted too once the output is written (see
-/// [`quote_text_before_quotes`]).
+/// [`quote_bare_text`]).
 #[inline]
 fn open_quote(out: &mut dyn UnicodeSink) {
-    // Only a character past ASCII starts text, perhaps before spaces.
-    if out
-        .as_bytes()
-        .last()
-        .is_some_and(|&byte| byte >= 0x80 || byte == b' ')
-    {
-        note_quote_after_text(out);
-    }
+    out.opened_quote();
     out.push('"');
-}
-
-/// Note a quote opened after bare text (see [`open_quote`]).
-#[cold]
-#[inline(never)]
-fn note_quote_after_text(out: &mut dyn UnicodeSink) {
-    if out
-        .trim_end_matches(' ')
-        .chars()
-        .next_back()
-        .is_some_and(starts_text)
-    {
-        out.quoted_after_text();
-    }
 }
 
 /// Ordinary text (UTN #28 section 3.15), quoted, with `\"` for a quote and
@@ -2204,16 +2344,44 @@ fn write_masked_open(out: &mut dyn UnicodeSink, mask: u8) {
 }
 
 /// Whether the reader takes `color` back from `✎(color&…)`: a name or a
-/// `#` value of ASCII letters and digits (UTN #28 section 3.25).
+/// `#` value of ASCII letters and digits (UTN #28 section 3.25), or a
+/// concrete CSS colour of another spelling (`hsl(0,100%,50%)`), which is
+/// written as its `#` value (see [`unicode_math_color`]).
 pub(crate) fn is_unicode_math_color(color: &str) -> bool {
     let name = color.strip_prefix('#').unwrap_or(color);
     !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric())
+        || functional_color(color).is_some()
+}
+
+/// A concrete CSS colour the reader does not take as written
+/// (`rgb(255 0 0 / 50%)`), as its `#` value (`#ff000080`).
+#[cold]
+#[inline(never)]
+fn functional_color(color: &str) -> Option<String> {
+    if color != color.trim() || !color.ends_with(')') {
+        return None;
+    }
+    let paint = crate::css_colors::paint::concrete(color)?;
+    let mut hex = crate::css_colors::rgb_to_hex(paint.rgb());
+    if paint.alpha != 255 {
+        use std::fmt::Write;
+        let _ = write!(hex, "{:02x}", paint.alpha);
+    }
+    Some(hex)
+}
+
+/// `color` as the reader takes it back (see [`is_unicode_math_color`]).
+fn unicode_math_color(color: &str) -> std::borrow::Cow<'_, str> {
+    match functional_color(color) {
+        Some(hex) => std::borrow::Cow::Owned(hex),
+        None => std::borrow::Cow::Borrowed(color),
+    }
 }
 
 /// `✎(color&`: the opening of colored content.
 fn write_color_open(out: &mut dyn UnicodeSink, color: &str) {
     out.push_str("\u{270E}(");
-    out.push_str(color);
+    out.push_str(&unicode_math_color(color));
     out.push('&');
 }
 
@@ -2624,6 +2792,18 @@ fn next_grouped(grouped: &mut SmallVec<[usize; 2]>, index: usize) -> bool {
         }
     }
     false
+}
+
+/// Give the script on nothing written from `start` on, in a run of a math
+/// alphabet with more after it, a base of its own (see [`group_script`]),
+/// ended by a blank where that base is two empty atoms.
+#[cold]
+#[inline(never)]
+fn group_styled_script(out: &mut dyn UnicodeSink, arena: &AstArena, start: usize) {
+    let base = grouped_base(out, arena);
+    if group_script(out, start, base == GroupedBase::EmptyAtoms) {
+        out.push(' ');
+    }
 }
 
 /// Write a script on nothing in a group of its own (see
@@ -6594,6 +6774,19 @@ fn write_styled_children_c(
                 current_style,
             ),
             _ => write_node_c(out, arena, child_id, current_style),
+        }
+        // A script on nothing followed by more would lead it (`〖〗^2"t"`
+        // is a prescript of `t`), as in a list (see `grouped_scripts`).
+        if out[start..].starts_with("〖〗")
+            && out[start + "〖〗".len()..].starts_with(['^', '_'])
+            && children[index + 1..].iter().any(|&id| {
+                !matches!(
+                    *arena.node(id),
+                    CompactNode::StyleSwitch(_) | CompactNode::SizeScale(_)
+                )
+            })
+        {
+            group_styled_script(out, arena, start);
         }
         separate_after_script(
             out,

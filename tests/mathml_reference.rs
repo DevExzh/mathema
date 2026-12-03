@@ -2200,18 +2200,17 @@ fn css_colors_preserve_rgb_and_report_unrepresentable_alpha() {
         let (omml, ds) = result.to_omml_with_options(&options).unwrap();
         assert!(omml.contains(&hex.to_uppercase()), "{omml}");
         assert_eq!(ds.iter().any(|d| d.message.contains("alpha")), alpha);
-        // UnicodeMath writes a colour as a name or `#` value (`✎(#f00&x)`)
-        // and reports one written as a CSS function, which it drops.
+        // UnicodeMath writes a colour as a name or `#` value (`✎(#f00&x)`),
+        // one written as a CSS function as its `#` value, with its alpha.
         let (unicode, ds) = result.to_unicode_math_with_diagnostics().unwrap();
-        let functional = css.contains('(');
-        assert_eq!(!ds.is_empty(), functional, "{css}: {ds:?}");
+        assert!(ds.is_empty(), "{css}: {ds:?}");
+        assert!(
+            unicode.contains(&format!("\u{270E}({spelling}&")),
+            "{unicode}"
+        );
         assert_eq!(
             convert(&unicode, UnicodeMath, LaTeX).unwrap(),
-            if functional {
-                "x".to_owned()
-            } else {
-                format!(r"\textcolor{{{css}}}{{x}}")
-            },
+            format!(r"\textcolor{{{spelling}}}{{x}}"),
             "{css}"
         );
     }

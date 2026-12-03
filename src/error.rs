@@ -562,6 +562,21 @@ pub(crate) fn request_checkpoint(units: usize) -> Result<()> {
     })
 }
 
+/// Run `f` outside any request control on this thread, restoring it after:
+/// for a fixed, bounded piece of work whose result does not depend on the
+/// request (classifying one character by reading it), which a request that
+/// is out of work or cancelled must not be able to interrupt half-done.
+pub(crate) fn unmetered<T>(f: impl FnOnce() -> T) -> T {
+    if !request_controlled() {
+        return f();
+    }
+    let guard = ActiveControlGuard(ACTIVE_CONTROL.with(|slot| slot.replace(None)));
+    CONTROLLED.with(|controlled| controlled.set(false));
+    let value = f();
+    drop(guard);
+    value
+}
+
 /// Cap speculative storage by the work the active request can still perform.
 pub(crate) fn remaining_request_work() -> usize {
     ACTIVE_CONTROL.with(|slot| {

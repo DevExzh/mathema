@@ -242,19 +242,21 @@ impl OutputBuffer {
         }
     }
 
-    /// The limits this output was written under, for another write.
-    pub(crate) fn into_limits(self) -> OutputLimits {
-        self.control.limits
+    pub(crate) fn finish(self) -> Result<String> {
+        self.finish_keeping_limits().0
     }
 
-    pub(crate) fn finish(mut self) -> Result<String> {
+    /// [`Self::finish`], with the limits this output was written under, for
+    /// another write.
+    pub(crate) fn finish_keeping_limits(mut self) -> (Result<String>, OutputLimits) {
         if !self.stopped() && self.poll_at != usize::MAX {
             self.poll();
         }
-        match self.failure {
+        let text = match self.failure {
             Some(failure) => Err(failure.into_error()),
             None => Ok(self.text),
-        }
+        };
+        (text, self.control.limits)
     }
 }
 

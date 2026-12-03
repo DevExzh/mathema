@@ -1208,6 +1208,37 @@ fn round_twelve_spellings_read_back_on_every_route() {
             "x\"☃\"\"ln\"",
             "<mtext>☃ln</mtext>",
         ),
+        // Bare text next to quoted text is quoted too, whatever is between.
+        (
+            r"\mathrm{☃9\rm\text{ln}}",
+            Format::LaTeX,
+            "\"☃\"9\"ln\"",
+            "<mtext>☃</mtext><mn>9</mn><mtext>ln</mtext>",
+        ),
+        (
+            r"\backslash\mathrm{☃\rm\text{ln}}",
+            Format::LaTeX,
+            "\\\\\"☃\"\"ln\"",
+            "<mtext>☃ln</mtext>",
+        ),
+        (
+            r"\mathrm{☃\&\rm\text{ln}}",
+            Format::LaTeX,
+            "\"☃\"\\&\"ln\"",
+            "<mtext>☃</mtext><mo>&amp;</mo><mtext>ln</mtext>",
+        ),
+        (
+            "\\mathrm{☃\"\\rm\\text{ln}}",
+            Format::LaTeX,
+            "\"☃\"\\\"\"ln\"",
+            "<mtext>☃</mtext><mo>&quot;</mo><mtext>ln</mtext>",
+        ),
+        (
+            "\\mathrm{☃\u{200B}\\rm\\text{ln}}",
+            Format::LaTeX,
+            "\"☃\"\u{200B}\"ln\"",
+            "<mtext>☃</mtext><mrow></mrow><mtext>ln</mtext>",
+        ),
     ] {
         let unicode = written_on_every_route(input, from);
         assert_eq!(unicode, written, "{input}");
@@ -1217,4 +1248,104 @@ fn round_twelve_spellings_read_back_on_every_route() {
         let again = convert(&unicode_math(&unicode), Format::UnicodeMath, Format::MathML).unwrap();
         assert_eq!(again, back, "{input}");
     }
+}
+
+#[test]
+fn round_thirteen_failed_classification_is_not_kept() {
+    use mathema::RequestControl;
+    // Stopped while the writer asks the reader how it takes `☃`: the
+    // request fails, and no answer of that stopped read is kept for later
+    // requests on the thread. Each budget starts on a thread of its own,
+    // where nothing is known yet.
+    for work in 0..64 {
+        std::thread::spawn(move || {
+            let result = mathema::from_latex(r"\mathrm{☃\rm\text{ln}}").unwrap();
+            let stopped = RequestControl::with_max_work(work).scope(|| result.to_unicode_math());
+            if let Ok(unicode) = stopped {
+                assert_eq!(unicode, "\"☃\"\"ln\"", "{work}");
+            }
+            for _ in 0..2 {
+                assert_eq!(result.to_unicode_math().unwrap(), "\"☃\"\"ln\"", "{work}");
+            }
+        })
+        .join()
+        .unwrap();
+    }
+}
+
+#[test]
+fn round_thirteen_too_deep_output_keeps_its_scripts_or_fails() {
+    for (input, depth, written) in [
+        // Brackets of fixed size written flat (`\(`) take no reader level.
+        (
+            r"{{}^m\tiny}a+((i))",
+            3,
+            "〖\u{200B}\u{200B}〗^m a+\\(\\(i\\)\\)",
+        ),
+        (
+            r"{{}^i\tiny}a+({{}^m\tiny}b)",
+            2,
+            "〖〖〗^i〗a+\\(〖〖〗^m〗b\\)",
+        ),
+    ] {
+        let config = Config::default().with_max_depth(depth);
+        let result = mathema::from_latex_with(input, &config).unwrap();
+        let unicode = result.to_unicode_math_with(&config).unwrap();
+        assert_eq!(unicode, written, "{input}");
+        // Read back within the depth, each script on nothing and leading
+        // nothing (`a` and `b` no base of a prescript).
+        let back = mathema::from_unicode_math_with(&unicode, &config).unwrap();
+        let back = back.to_mathml().unwrap();
+        let source = result.to_mathml().unwrap();
+        assert_eq!(
+            back.matches("<msup>").count(),
+            source.matches("<msup>").count()
+        );
+        assert!(!back.contains("mprescripts"), "{input}: {back}");
+        assert!(
+            back.contains("</msup><mi>a</mi><mo>+</mo>"),
+            "{input}: {back}"
+        );
+    }
+    // Output the reader cannot take within the depth is an error.
+    let config = Config::default().with_max_depth(2);
+    let result = mathema::from_latex_with(r"{{}^m\tiny}a+\frac{\frac{x}{y}}{z}", &config);
+    if let Ok(result) = result
+        && let Ok(unicode) = result.to_unicode_math_with(&config)
+    {
+        assert!(
+            mathema::from_unicode_math_with(&unicode, &config).is_ok(),
+            "{unicode}"
+        );
+    }
+}
+
+#[test]
+fn round_thirteen_styled_scripts_on_nothing_lead_nothing() {
+    for (input, written, reread) in [
+        (
+            r"\mathrm{{{}^2\tiny}\text{t}}",
+            "〖\u{200B}\u{200B}〗^2 \"t\"",
+            "<mn>2</mn></msup><mtext>t</mtext>",
+        ),
+        (
+            r"\mathrm{x{{}_i\tiny}y}",
+            "x〖\u{200B}\u{200B}〗_i y",
+            "<mi>i</mi></msub><mi>y</mi>",
+        ),
+    ] {
+        let unicode = convert(input, Format::LaTeX, Format::UnicodeMath).unwrap();
+        assert_eq!(unicode, written, "{input}");
+        let back = convert(&unicode, Format::UnicodeMath, Format::MathML).unwrap();
+        assert!(back.contains(reread), "{input}: {back}");
+        assert!(!back.contains("mprescripts"), "{input}: {back}");
+    }
+}
+
+#[test]
+fn round_thirteen_separator_marked_operator_is_not_reported() {
+    let result = mathema::from_unicode_math("├0(x║+║\u{301}┤0)").unwrap();
+    let (unicode, diagnostics) = result.to_unicode_math_with_diagnostics().unwrap();
+    assert_eq!(unicode, "├0(x║+║\u{301}┤0)");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
 }
