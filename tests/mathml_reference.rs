@@ -1887,6 +1887,29 @@ fn embedded_math_and_host_text_survive_foreign_wrappers() {
     ] {
         assert_eq!(from_mathml(&xml).unwrap().to_latex().unwrap(), expected);
     }
+    let island = format!(
+        "<svg xmlns='urn:svg'><foreignObject><math xmlns='{math}'><mfrac><mi>a</mi><mi>b</mi></mfrac></math></foreignObject></svg>"
+    );
+    for xml in [
+        format!("<html>{island}</html>"),
+        format!("<mi>t</mi>{island}"),
+    ] {
+        assert!(
+            from_mathml(&xml)
+                .unwrap()
+                .to_latex()
+                .unwrap()
+                .ends_with(r"\frac{a}{b}"),
+            "{xml}"
+        );
+    }
+    for empty in [
+        "<math xmlns='urn:wrong'/>",
+        "<math xmlns='urn:wrong'></math>",
+    ] {
+        assert!(from_mathml(empty).is_err());
+    }
+    assert!(from_mathml("<math/><h:div xmlns:h='urn:h'/>").is_err());
     for uri in ["urn:wrong", &format!("{math}/")] {
         let xml = format!("<math xmlns='{uri}'><mi>x</mi><mi xmlns='urn:other'>y</mi></math>");
         let parsed = from_mathml(&xml).unwrap();

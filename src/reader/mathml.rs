@@ -403,26 +403,8 @@ impl<'a> MathmlCompactParser<'a> {
                 ResolveResult::Bound(Namespace(uri)) if uri != MATHML_NS);
         }
         let name = element.local_name().into_inner();
-        if let Some(resolver) = &self.namespaces
-            && let ResolveResult::Bound(Namespace(uri)) = resolver.resolve_element(element.name()).0
-            && uri != MATHML_NS
-        {
-            if name == "math" {
-                self.assumed_math_namespace = Some(uri.to_owned());
-                self.style_warning(format!(
-                    "root <math> uses namespace {uri:?}; it was interpreted as MathML"
-                ));
-            } else {
-                let mut nodes = self.read_host_content(name, empty)?;
-                nodes.extend(self.collect_remaining()?);
-                self.finish_document(name)?;
-                return Ok(nodes);
-            }
-        } else if !self.is_mathml_element(&element, false)? {
-            if !empty {
-                self.skip_foreign_element(name)?;
-            }
-            let nodes = self.collect_remaining()?;
+        if let Some(mut nodes) = self.foreign_fragment(&element, empty, true)? {
+            nodes.extend(self.collect_remaining()?);
             self.finish_document(name)?;
             return Ok(nodes);
         }
@@ -452,18 +434,24 @@ impl<'a> MathmlCompactParser<'a> {
             if let Some(display) = self.display {
                 self.style_display = display == DisplayStyle::Block;
             }
-            if empty {
-                self.finish_document("math")?;
-                return Ok(SmallVec::new());
-            }
-            if let Some((_, text_size)) = size {
-                self.text_size = text_size;
-            }
-            let mut nodes = self.parse_children("math")?;
-            if let Some((Some(scale), _)) = size {
-                nodes.insert(0, self.arena.push_node(CompactNode::SizeScale(scale)));
-            }
+            let nodes = if empty {
+                SmallVec::new()
+            } else {
+                if let Some((_, text_size)) = size {
+                    self.text_size = text_size;
+                }
+                let mut nodes = self.parse_children("math")?;
+                if let Some((Some(scale), _)) = size {
+                    nodes.insert(0, self.arena.push_node(CompactNode::SizeScale(scale)));
+                }
+                nodes
+            };
             self.finish_document("math")?;
+            if nodes.is_empty() && self.assumed_math_namespace.is_some() && !self.lenient {
+                return Err(Error::MathmlParse {
+                    message: "empty <math> in an unrecognized namespace".into(),
+                });
+            }
             return Ok(nodes);
         }
         let id = if empty {
@@ -516,7 +504,7 @@ impl<'a> MathmlCompactParser<'a> {
             return Ok(());
         }
         loop {
-            let event = self.reader_read_event()?;
+            let event = self.fragment_event()?;
             let trailing = match event {
                 Event::Eof => return Ok(()),
                 Event::Start(element) => Some(format!(
@@ -593,17 +581,70 @@ impl<'a> MathmlCompactParser<'a> {
         self.arena.push_children(&expanded)
     }
 
+    fn fragment_event(&mut self) -> Result<Event<'a>> {
+        if self.scoped_events {
+            self.read_scoped_xml_event()
+        } else {
+            self.read_xml_event()
+        }
+    }
+
+    fn foreign_fragment(
+        &mut self,
+        element: &quick_xml::events::BytesStart<'_>,
+        empty: bool,
+        root: bool,
+    ) -> Result<Option<SmallVec<[NodeId; 8]>>> {
+        let name = element.local_name().into_inner();
+        let binding = self
+            .namespaces
+            .as_ref()
+            .map(|ns| ns.resolve_element(element.name()).0);
+        match binding {
+            Some(ResolveResult::Bound(Namespace(uri))) if uri != MATHML_NS => {
+                if root && name == "math" {
+                    self.assumed_math_namespace = Some(uri.to_owned());
+                    self.style_warning(format!(
+                        "root <math> uses namespace {uri:?}; it was interpreted as MathML"
+                    ));
+                } else {
+                    return self.read_host_content(name, empty, false).map(Some);
+                }
+            },
+            Some(ResolveResult::Unbound) | None
+                if self.scoped_events
+                    && matches!(name, "html" | "svg")
+                    && element.name().prefix().is_none() =>
+            {
+                return self.read_host_content(name, empty, true).map(Some);
+            },
+            _ => {
+                if !self.is_mathml_element(element, false)? {
+                    if !empty {
+                        self.skip_foreign_element(name)?;
+                    }
+                    return Ok(Some(SmallVec::new()));
+                }
+            },
+        }
+        Ok(None)
+    }
+
     fn collect_remaining(&mut self) -> Result<SmallVec<[NodeId; 8]>> {
         let mut nodes: SmallVec<[NodeId; 8]> = SmallVec::new();
         loop {
-            match self.reader_read_event()? {
-                Event::Start(e) => {
+            let event = self.fragment_event()?;
+            let empty = matches!(event, Event::Empty(_));
+            match event {
+                Event::Start(e) | Event::Empty(e) => {
                     let name = e.local_name().into_inner();
-                    nodes.push(self.parse_element_by_name(name, &e)?);
-                },
-                Event::Empty(e) => {
-                    let name = e.local_name().into_inner();
-                    nodes.push(self.parse_empty_element(name, &e)?);
+                    if let Some(embedded) = self.foreign_fragment(&e, empty, false)? {
+                        nodes.extend(embedded);
+                    } else if empty {
+                        nodes.push(self.parse_empty_element(name, &e)?);
+                    } else {
+                        nodes.push(self.parse_element_by_name(name, &e)?);
+                    }
                 },
                 Event::Eof | Event::End(_) => break,
                 event => {
@@ -619,10 +660,15 @@ impl<'a> MathmlCompactParser<'a> {
         Ok(nodes)
     }
 
-    /// Read host markup iteratively. Only explicitly namespaced math islands
-    /// enter the MathML dispatcher. Keep surrounding character data in order,
+    /// Read host markup iteratively. A MathML island must declare its
+    /// namespace in a foreign host. Keep surrounding character data in order,
     /// as for a fragment inside an unqualified wrapper.
-    fn read_host_content(&mut self, root: &str, empty: bool) -> Result<SmallVec<[NodeId; 8]>> {
+    fn read_host_content(
+        &mut self,
+        root: &str,
+        empty: bool,
+        unqualified: bool,
+    ) -> Result<SmallVec<[NodeId; 8]>> {
         let mut nodes = SmallVec::new();
         if empty {
             return Ok(nodes);
@@ -633,10 +679,15 @@ impl<'a> MathmlCompactParser<'a> {
             let empty = matches!(event, Event::Empty(_));
             match event {
                 Event::Start(e) | Event::Empty(e) => {
-                    let (ns, name) = self.namespaces.as_ref().unwrap().resolve_element(e.name());
+                    let (ns, name) = self
+                        .namespaces
+                        .get_or_insert_with(Default::default)
+                        .resolve_element(e.name());
                     match ns {
-                        ResolveResult::Bound(Namespace(MATHML_NS))
-                            if name.into_inner() == "math" && !empty =>
+                        ResolveResult::Bound(Namespace(MATHML_NS)) | ResolveResult::Unbound
+                            if name.into_inner() == "math"
+                                && !empty
+                                && (unqualified || matches!(ns, ResolveResult::Bound(_))) =>
                         {
                             nodes.push(self.parse_element_by_name("math", &e)?);
                         },
@@ -1238,7 +1289,9 @@ impl<'a> MathmlCompactParser<'a> {
             let event = self.read_scoped_xml_event()?;
             match &event {
                 Event::Start(e) if !self.is_mathml_element(e, false)? => {
+                    let start = self.event_start;
                     self.skip_foreign_element(e.local_name().into_inner())?;
+                    self.event_start = start;
                 },
                 Event::Empty(e) if !self.is_mathml_element(e, false)? => {},
                 _ => return Ok(event),
