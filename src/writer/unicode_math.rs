@@ -2149,6 +2149,41 @@ fn groups_script_c(
     )
 }
 
+/// Whether `node` is a group of switches, written as nothing.
+#[cold]
+#[inline(never)]
+fn writes_nothing(node: &MathNode) -> bool {
+    lead_kind(node) == LeadKind::Switch
+}
+
+/// [`writes_nothing`] in the compact AST.
+#[cold]
+#[inline(never)]
+fn writes_nothing_c(arena: &AstArena, id: NodeId) -> bool {
+    lead_kind_c(arena, id) == LeadKind::Switch
+}
+
+/// The script on nothing of a group of switches written as that script
+/// (see [`write_grouped_script`]).
+#[cold]
+#[inline(never)]
+fn grouped_row_script(children: &[MathNode]) -> Option<&MathNode> {
+    children
+        .iter()
+        .find(|child| lead_kind(child) == LeadKind::Script)
+}
+
+/// [`grouped_row_script`] in the compact AST.
+#[cold]
+#[inline(never)]
+fn grouped_row_script_c(arena: &AstArena, span: crate::ast::compact::NodeSpan) -> Option<NodeId> {
+    arena
+        .children(span)
+        .iter()
+        .copied()
+        .find(|&child| lead_kind_c(arena, child) == LeadKind::Script)
+}
+
 /// Whether `index` is the next of the indices `grouped` (in decreasing
 /// order, as [`grouped_scripts`] finds them), asked in increasing order:
 /// those before it are dropped, so a list is gone through once.
@@ -3648,7 +3683,8 @@ fn is_prime_run(glyph: &str) -> bool {
 
 /// The primes `node` is written starting with: primes, or the base of
 /// scripts on them (`′_a`).
-#[inline]
+#[cold]
+#[inline(never)]
 fn leading_primes(node: &MathNode) -> Option<&str> {
     let base = match node {
         MathNode::Subscript { base, .. }
@@ -3663,7 +3699,8 @@ fn leading_primes(node: &MathNode) -> Option<&str> {
 }
 
 /// [`leading_primes`] in the compact AST.
-#[inline]
+#[cold]
+#[inline(never)]
 fn leading_primes_c(arena: &AstArena, id: NodeId) -> Option<&str> {
     let base = match *arena.node(id) {
         CompactNode::Subscript { base, .. }
@@ -4547,12 +4584,13 @@ fn write_word_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId) {
 /// they would read as a function name with what follows (`i nf(x)`).
 fn break_function_names(out: &mut dyn UnicodeSink, from: usize, mut to: usize) {
     let mut start = from;
-    while start < to {
+    // A sink stopped at its output limit keeps less than was written to it.
+    while start < to.min(out.len()) {
         // A quoted name is text.
         if out.as_bytes()[start] == b'"' {
             let mut escaped = false;
             start += 1;
-            while start < to && (escaped || out.as_bytes()[start] != b'"') {
+            while start < to.min(out.len()) && (escaped || out.as_bytes()[start] != b'"') {
                 escaped = !escaped && out.as_bytes()[start] == b'\\';
                 start += 1;
             }
@@ -4973,7 +5011,7 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
         // A group of switches, written as nothing, leaves it.
         after_operator_nary = prime_grouped
             || is_operator_nary(selected)
-            || (after_operator_nary && lead_kind(selected) == LeadKind::Switch);
+            || (after_operator_nary && writes_nothing(selected));
         if matches!(selected, MathNode::Row(row) if row.len() > 1)
             && index > 0
             && matches!(nodes[index - 1].borrow(), MathNode::Symbol(_, s) if s == "\u{2061}")
@@ -4994,9 +5032,7 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
         let (first, current) = match selected {
             // Of switches and a script on nothing, written as the script.
             MathNode::Row(children) if script_grouped => {
-                grouped_script = children
-                    .iter()
-                    .find(|child| lead_kind(child) == LeadKind::Script);
+                grouped_script = grouped_row_script(children);
                 let edge = grouped_script.map_or(current, operand_edge);
                 (edge, edge)
             },
@@ -7571,7 +7607,7 @@ fn write_nodes_c_tracking(
                 *arena.node(body),
                 CompactNode::Symbol(SymbolKind::BinaryOp | SymbolKind::Relation, _)
             ))
-            || (after_operator_nary && lead_kind_c(arena, selected) == LeadKind::Switch);
+            || (after_operator_nary && writes_nothing_c(arena, selected));
         if matches!(node, CompactNode::Row(span) if span.len() > 1)
             && index > 0
             && matches!(*arena.node(children[index - 1]), CompactNode::Symbol(_, sid)
@@ -7597,11 +7633,7 @@ fn write_nodes_c_tracking(
         // ends as its last (`x 〖x/x〗` is written `x x/x`).
         let (first, current) = match node {
             CompactNode::Row(span) if script_grouped => {
-                grouped_script = arena
-                    .children(span)
-                    .iter()
-                    .copied()
-                    .find(|&child| lead_kind_c(arena, child) == LeadKind::Script);
+                grouped_script = grouped_row_script_c(arena, span);
                 let edge = grouped_script.map_or(current, |script| operand_edge_c(arena, script));
                 (edge, edge)
             },

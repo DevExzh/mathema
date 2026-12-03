@@ -427,3 +427,33 @@ fn spaced_functions_and_relations_stop_at_every_limit() {
         }
     }
 }
+
+/// A quoted name after letters, whose function names are broken once the
+/// list is written, stops at every byte limit (the sink keeps less than was
+/// written to it).
+#[test]
+fn quoted_names_after_letters_stop_at_every_limit() {
+    let config = Config::default();
+    for source in [
+        "<math><mi>a</mi><mi>ln^</mi></math>",
+        "<math><mi>ab</mi><mi>sin\"</mi><mi>f</mi></math>",
+    ] {
+        let parsed = mathema::from_mathml(source).unwrap();
+        let expr = parsed.compact_expr();
+        let full = UnicodeMathWriter::write_compact(expr, &config).unwrap();
+        for max in 0..full.len() {
+            let result = UnicodeMathWriter::write_compact_with_limits(
+                expr,
+                &config,
+                &OutputLimits::with_max_bytes(max),
+            );
+            assert!(result.is_err(), "{source} at {max}: {result:?}");
+        }
+        let result = UnicodeMathWriter::write_compact_with_limits(
+            expr,
+            &config,
+            &OutputLimits::with_max_bytes(full.len()),
+        );
+        assert_eq!(result.unwrap(), full);
+    }
+}
