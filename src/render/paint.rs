@@ -135,6 +135,17 @@ pub(crate) fn is_css_color(value: &str) -> bool {
     !value.eq_ignore_ascii_case("none") && classify(value) != PaintClass::Invalid
 }
 
+/// Whether a target without box colours would invent a visible border.
+/// With no explicit frame, only a fully transparent fill loses the whole box.
+pub(crate) fn omit_transparent_box(background: &str, border: &str) -> bool {
+    let paint = if border.is_empty() {
+        background
+    } else {
+        border
+    };
+    !paint.is_empty() && concrete(paint).is_some_and(|color| color.alpha == 0)
+}
+
 pub(crate) fn concrete(value: &str) -> Option<Srgba> {
     let value = value.trim();
     if value.eq_ignore_ascii_case("transparent") {

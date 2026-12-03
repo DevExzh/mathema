@@ -98,6 +98,9 @@ fn unicode_math_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
             "UnicodeMath cannot represent a cancellation stroke; only the content is written"
                 .into(),
         ),
+        CompactNode::Boxed { bg_color, border_color, .. }
+            if crate::css_colors::paint::omit_transparent_box(arena.str_val(*bg_color), arena.str_val(*border_color)) =>
+            Some("UnicodeMath cannot paint this box without adding a visible frame; only the content was written".into()),
         CompactNode::Boxed { .. } => Some(
             "UnicodeMath box (▭) round-trips structurally but drops background/border color".into(),
         ),
@@ -1005,6 +1008,17 @@ fn write_node(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
             write_paren_if_complex(out, inner, style);
         },
 
+        MathNode::Boxed {
+            content,
+            bg_color,
+            border_color,
+        } if crate::css_colors::paint::omit_transparent_box(
+            bg_color.as_deref().unwrap_or(""),
+            border_color.as_deref().unwrap_or(""),
+        ) =>
+        {
+            write_node(out, content, style);
+        },
         MathNode::Boxed { content: inner, .. } => {
             out.push('\u{25AD}'); // rectangle
             write_paren_if_complex(out, inner, style);
@@ -3969,6 +3983,17 @@ fn write_node_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
             write_paren_if_complex_c(out, arena, inner, style);
         },
 
+        CompactNode::Boxed {
+            content,
+            bg_color,
+            border_color,
+        } if crate::css_colors::paint::omit_transparent_box(
+            arena.str_val(bg_color),
+            arena.str_val(border_color),
+        ) =>
+        {
+            write_node_c(out, arena, content, style);
+        },
         CompactNode::Boxed { content: inner, .. } => {
             out.push('\u{25AD}');
             write_paren_if_complex_c(out, arena, inner, style);

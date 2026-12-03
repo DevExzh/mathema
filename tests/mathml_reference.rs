@@ -2044,6 +2044,21 @@ fn rule_backgrounds_validate_paint_and_preserve_transparent_dimensions() {
 
 #[test]
 fn zero_alpha_preserves_content_and_inherited_office_ink() {
+    for (tex, expected) in [
+        (r"\colorbox{transparent}{x}", "x"),
+        (r"\fcolorbox{red}{#ff00}{x}", r"\boxed{x}"),
+        (r"\fcolorbox{#ff00}{#ff00}{x}", "x"),
+    ] {
+        for target in [Omml, mathema::Format::Mtef, UnicodeMath] {
+            let (output, ds) = mathema::convert_with_diagnostics(tex, LaTeX, target).unwrap();
+            assert!(!ds.is_empty(), "{tex} {target}");
+            assert_eq!(
+                convert(&output, target, LaTeX).unwrap(),
+                expected,
+                "{tex} {target}"
+            );
+        }
+    }
     let result = from_mathml(
         "<math><mstyle mathcolor='red'><mi mathcolor='#ff00'>x</mi><mi>y</mi></mstyle></math>",
     )
