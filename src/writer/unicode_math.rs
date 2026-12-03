@@ -1684,7 +1684,7 @@ fn write_styled_children(
     let mut current_style = style;
     let mut previous_operator = false;
     let mut takes_prime = false;
-    let mut null_side = false;
+    let mut styled_null = false;
     for child in children {
         if let MathNode::StyleSwitch(value) = child {
             current_style = MathStyle::branch_from_switch(*value);
@@ -1705,14 +1705,14 @@ fn write_styled_children(
             },
             _ => write_node(out, child, current_style),
         }
-        separate_after_script(out, start, previous_operator, takes_prime, null_side);
+        separate_after_script(out, start, previous_operator, takes_prime, styled_null);
         previous_operator = terminates;
         if out.len() > start {
             takes_prime = match child {
                 MathNode::Text(_, text) => text_takes_prime(text),
                 _ => takes_prime_after(child),
             };
-            null_side = ends_in_null_side(child, false);
+            styled_null = ends_in_null_side(child, false);
         }
     }
 }
@@ -2186,7 +2186,9 @@ fn write_structured_nodes_with_style(
     let mut wrote_node = false;
     let mut previous_operator = false;
     let mut takes_prime = false;
-    let mut null_side = false;
+    // The node written last, asked lazily whether it takes a prime and
+    // whether it ends in a null fence side.
+    let mut last = None;
     let mut edge = OperandEdge::Break;
     let mut identifier_run = String::new();
     for node in nodes {
@@ -2197,7 +2199,7 @@ fn write_structured_nodes_with_style(
                 wrote_node = true;
                 previous_operator = false;
                 takes_prime = true;
-                null_side = false;
+                last = None;
                 edge = OperandEdge::Operand;
             }
             current_style = MathStyle::branch_from_switch(*value);
@@ -2213,7 +2215,7 @@ fn write_structured_nodes_with_style(
             wrote_node = true;
             previous_operator = false;
             takes_prime = true;
-            null_side = false;
+            last = None;
             edge = OperandEdge::Operand;
         }
         if wrote_node
@@ -2230,14 +2232,14 @@ fn write_structured_nodes_with_style(
             out,
             start,
             || previous_operator,
-            takes_prime,
-            null_side,
+            || takes_prime && last.is_none_or(takes_prime_after),
+            || last.is_some_and(|node| ends_in_null_side(node, false)),
             edge,
             current,
         );
         previous_operator = needs_operator_terminator(node, current_style);
-        takes_prime = takes_prime_after(node);
-        null_side = ends_in_null_side(node, false);
+        takes_prime = true;
+        last = Some(node);
         edge = current;
         wrote_node = true;
     }
@@ -3888,7 +3890,9 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
     // Whether the node written last is a point of punctuation.
     let mut point = false;
     let mut takes_prime = false;
-    let mut null_side = false;
+    // The node written last, asked lazily whether it takes a prime and
+    // whether it ends in a null fence side.
+    let mut last = None;
     let mut function = false;
     let mut edge = OperandEdge::Break;
     // Start of the letters of the identifiers written last.
@@ -3929,7 +3933,7 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
             edge = symbol_edge(next);
             previous = None;
             takes_prime = true;
-            null_side = false;
+            last = None;
             function = false;
             wrote_node = true;
             struck = true;
@@ -4001,8 +4005,8 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
             out,
             start,
             previous_operator,
-            takes_prime,
-            null_side,
+            || takes_prime && last.is_none_or(|(node, _)| takes_prime_after(node)),
+            || last.is_some_and(|(node, paired)| ends_in_null_side(node, paired)),
             edge,
             first,
         );
@@ -4027,8 +4031,8 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
             word = Some(out.len() - letter.len());
         }
         previous = Some((node, current_style));
-        takes_prime = !opened && takes_prime_after(node);
-        null_side = ends_in_null_side(node, paired_here);
+        takes_prime = !opened;
+        last = Some((node, paired_here));
         function = applied.is_some() && is_function_head(selected);
         edge = current;
         wrote_node = true;
@@ -4134,8 +4138,8 @@ fn separate_following_operand(
     out: &mut dyn UnicodeSink,
     start: usize,
     previous_operator: impl FnOnce() -> bool,
-    takes_prime: bool,
-    null_side: bool,
+    takes_prime: impl FnOnce() -> bool,
+    null_side: impl FnOnce() -> bool,
     previous: OperandEdge,
     current: OperandEdge,
 ) {
@@ -4147,10 +4151,10 @@ fn separate_following_operand(
     // is not joined to the fence (`├1(┤  a/b` is not `├1(┤ a` over `b`) and
     // a prime is not its script (`├1 ┤1  ′`). After a closing side of a pair
     // an operand reads apart already (`├1(x┤1 a/b`).
-    if null_side
-        && out[..start].ends_with(' ')
+    if out[..start].ends_with(' ')
         && !first.is_whitespace()
         && (is_prime_char(first) || out[..start].ends_with("┤ "))
+        && null_side()
     {
         out.insert(start, ' ');
         return;
@@ -4205,7 +4209,7 @@ fn separate_following_operand(
         && !first.is_whitespace();
     let joins = prefix
         || (previous_operator && (alphanumeric || point))
-        || (takes_prime && is_prime_char(first))
+        || (is_prime_char(first) && takes_prime())
         || digits
         || fraction
         || nary_control
@@ -4291,8 +4295,8 @@ fn separate_after_script(
         out,
         start,
         || previous_operator,
-        takes_prime,
-        null_side,
+        || takes_prime,
+        || null_side,
         OperandEdge::Break,
         OperandEdge::Break,
     );
@@ -4996,7 +5000,7 @@ fn write_styled_children_c(
     let mut current_style = style;
     let mut previous_operator = false;
     let mut takes_prime = false;
-    let mut null_side = false;
+    let mut styled_null = false;
     for &child_id in children {
         let child = *arena.node(child_id);
         if let CompactNode::StyleSwitch(value) = child {
@@ -5024,14 +5028,14 @@ fn write_styled_children_c(
             ),
             _ => write_node_c(out, arena, child_id, current_style),
         }
-        separate_after_script(out, start, previous_operator, takes_prime, null_side);
+        separate_after_script(out, start, previous_operator, takes_prime, styled_null);
         previous_operator = terminates;
         if out.len() > start {
             takes_prime = match child {
                 CompactNode::Text(_, sid) => text_takes_prime(arena.str_val(sid)),
                 _ => takes_prime_after_c(arena, child_id),
             };
-            null_side = ends_in_null_side_c(arena, child_id, false);
+            styled_null = ends_in_null_side_c(arena, child_id, false);
         }
     }
 }
@@ -5515,7 +5519,9 @@ fn write_structured_nodes_c_with_style(
     let mut wrote_node = false;
     let mut previous_operator = false;
     let mut takes_prime = false;
-    let mut null_side = false;
+    // The node written last, asked lazily whether it takes a prime and
+    // whether it ends in a null fence side.
+    let mut last = None;
     let mut edge = OperandEdge::Break;
     let mut identifier_run = String::new();
     for &id in arena.children(span) {
@@ -5526,7 +5532,7 @@ fn write_structured_nodes_c_with_style(
                 wrote_node = true;
                 previous_operator = false;
                 takes_prime = true;
-                null_side = false;
+                last = None;
                 edge = OperandEdge::Operand;
             }
             current_style = MathStyle::branch_from_switch(value);
@@ -5542,7 +5548,7 @@ fn write_structured_nodes_c_with_style(
             wrote_node = true;
             previous_operator = false;
             takes_prime = true;
-            null_side = false;
+            last = None;
             edge = OperandEdge::Operand;
         }
         if wrote_node
@@ -5559,14 +5565,14 @@ fn write_structured_nodes_c_with_style(
             out,
             start,
             || previous_operator,
-            takes_prime,
-            null_side,
+            || takes_prime && last.is_none_or(|id| takes_prime_after_c(arena, id)),
+            || last.is_some_and(|id| ends_in_null_side_c(arena, id, false)),
             edge,
             current,
         );
         previous_operator = needs_operator_terminator_c(arena, id, current_style);
-        takes_prime = takes_prime_after_c(arena, id);
-        null_side = ends_in_null_side_c(arena, id, false);
+        takes_prime = true;
+        last = Some(id);
         edge = current;
         wrote_node = true;
     }
@@ -6306,7 +6312,9 @@ fn write_nodes_c_tracking(
     // Whether the node written last is a point of punctuation.
     let mut point = false;
     let mut takes_prime = false;
-    let mut null_side = false;
+    // The node written last, asked lazily whether it takes a prime and
+    // whether it ends in a null fence side.
+    let mut last = None;
     let mut function = false;
     let mut edge = OperandEdge::Break;
     // Start of the letters of the identifiers written last.
@@ -6337,7 +6345,7 @@ fn write_nodes_c_tracking(
             edge = symbol_edge(arena.str_val(next));
             previous = None;
             takes_prime = true;
-            null_side = false;
+            last = None;
             function = false;
             wrote_node = true;
             struck = true;
@@ -6460,8 +6468,11 @@ fn write_nodes_c_tracking(
             out,
             start,
             previous_operator,
-            takes_prime,
-            null_side,
+            || {
+                takes_prime
+                    && last.is_none_or(|(selected, _, _)| takes_prime_after_c(arena, selected))
+            },
+            || last.is_some_and(|(_, id, paired)| ends_in_null_side_c(arena, id, paired)),
             edge,
             first,
         );
@@ -6488,8 +6499,8 @@ fn write_nodes_c_tracking(
             word = Some(out.len() - letter.len());
         }
         previous = (!atom).then_some((selected, current_style));
-        takes_prime = !opened && takes_prime_after_c(arena, selected);
-        null_side = ends_in_null_side_c(arena, id, paired_here);
+        takes_prime = !opened;
+        last = Some((selected, id, paired_here));
         function = applied.is_some() && !atom && is_function_head_c(arena, selected);
         edge = current;
         wrote_node = true;
