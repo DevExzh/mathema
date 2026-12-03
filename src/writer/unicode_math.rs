@@ -3586,48 +3586,15 @@ fn starts_with_prime_c(arena: &AstArena, id: NodeId) -> bool {
     }
 }
 
-/// Whether the node at `index` of a list, which starts with primes
-/// ([`starts_with_prime`]), is written in a group of its own: after an n-ary
-/// operator whose n-aryand is an operator (`∑ +`), the reader would take the
-/// primes as the n-ary's superscript (`〖∑ +〗^′`), so they and the primes
-/// that follow them are grouped (`∑ + 〖′〗〖′_a〗`).
-#[cold]
-#[inline(never)]
-fn groups_prime<N: std::borrow::Borrow<MathNode>>(nodes: &[N], index: usize) -> bool {
-    for node in nodes[..index].iter().rev().map(std::borrow::Borrow::borrow) {
-        match node {
-            MathNode::StyleSwitch(_) => {},
-            node if starts_with_prime(node) => {},
-            MathNode::Nary { body, .. } => {
-                return matches!(
-                    &**body,
-                    MathNode::Symbol(SymbolKind::BinaryOp | SymbolKind::Relation, _)
-                );
-            },
-            _ => return false,
-        }
-    }
-    false
-}
-
-/// [`groups_prime`] in the compact AST.
-#[cold]
-#[inline(never)]
-fn groups_prime_c(arena: &AstArena, children: &[NodeId], index: usize) -> bool {
-    for &id in children[..index].iter().rev() {
-        match *arena.node(id) {
-            CompactNode::StyleSwitch(_) => {},
-            _ if starts_with_prime_c(arena, id) => {},
-            CompactNode::Nary { body, .. } => {
-                return matches!(
-                    *arena.node(body),
-                    CompactNode::Symbol(SymbolKind::BinaryOp | SymbolKind::Relation, _)
-                );
-            },
-            _ => return false,
-        }
-    }
-    false
+/// Whether `node` is an n-ary operator whose n-aryand is an operator
+/// (`∑ +`). The reader would take primes after it as the n-ary's superscript
+/// (`〖∑ +〗^′`), so in a list they and the primes that follow them are
+/// grouped (`∑ +〖′〗〖′_a〗`).
+fn is_operator_nary(node: &MathNode) -> bool {
+    matches!(node, MathNode::Nary { body, .. } if matches!(
+        &**body,
+        MathNode::Symbol(SymbolKind::BinaryOp | SymbolKind::Relation, _)
+    ))
 }
 
 fn is_prime_glyph(glyph: &str) -> bool {
@@ -4701,6 +4668,9 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
     // Scripts on nothing written in a group of their own, found when the
     // first script on nothing is written: most lists have none.
     let mut grouped_at: Option<SmallVec<[usize; 2]>> = None;
+    // Whether what was written last is an n-ary operator with an operator
+    // n-aryand, and the primes grouped after it (see [`is_operator_nary`]).
+    let mut after_operator_nary = false;
     let paired = fixed_pairs(nodes, |node, pending| match node.borrow() {
         node @ (MathNode::Symbol(SymbolKind::Open, _)
         | MathNode::Scaled { .. }
@@ -4740,6 +4710,7 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
             function = false;
             wrote_node = true;
             struck = true;
+            after_operator_nary = false;
             continue;
         }
         let selected = select_mathchoice(node, current_style);
@@ -4767,6 +4738,7 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
         let paired_here = !paired.is_empty() && paired.binary_search(&index).is_ok();
         // A separator glyph written in a pair (`║0`), which ends in no blank.
         let mut middle = false;
+        let mut prime_grouped = false;
         // Within a list a word is broken once what follows it is written.
         if identifier {
             write_word(out, selected);
@@ -4783,7 +4755,8 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
             } else {
                 within = within.saturating_sub(1);
             }
-        } else if index > 0 && starts_with_prime(selected) && groups_prime(nodes, index) {
+        } else if after_operator_nary && starts_with_prime(selected) {
+            prime_grouped = true;
             out.push('〖');
             write_node(out, selected, current_style);
             out.push('〗');
@@ -4817,6 +4790,7 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
         } else {
             write_node(out, node, current_style);
         }
+        after_operator_nary = prime_grouped || is_operator_nary(selected);
         if matches!(selected, MathNode::Row(row) if row.len() > 1)
             && index > 0
             && matches!(nodes[index - 1].borrow(), MathNode::Symbol(_, s) if s == "\u{2061}")
@@ -7258,6 +7232,9 @@ fn write_nodes_c_tracking(
     // nothing grouped.
     let mut within = 0_usize;
     let mut grouped_at: Option<SmallVec<[usize; 2]>> = None;
+    // Whether what was written last is an n-ary operator with an operator
+    // n-aryand, and the primes grouped after it (see [`is_operator_nary`]).
+    let mut after_operator_nary = false;
     for (index, &id) in children.iter().enumerate() {
         if let CompactNode::StyleSwitch(value) = *arena.node(id) {
             current_style = MathStyle::branch_from_switch(value);
@@ -7284,6 +7261,7 @@ fn write_nodes_c_tracking(
             function = false;
             wrote_node = true;
             struck = true;
+            after_operator_nary = false;
             continue;
         }
         // A letter after a letter: nothing comes between, and what both meet
@@ -7296,6 +7274,7 @@ fn write_nodes_c_tracking(
             && name.bytes().all(|b| b.is_ascii_alphabetic())
         {
             out.push_str(name);
+            after_operator_nary = false;
             continue;
         }
         let selected = select_mathchoice_c(arena, id, current_style);
@@ -7339,6 +7318,7 @@ fn write_nodes_c_tracking(
         // separator glyph in one.
         let mut opened = false;
         let mut middle = false;
+        let mut prime_grouped = false;
         let identifier_like = matches!(node, CompactNode::Identifier(_) | CompactNode::Number(_));
         let paired_here = !identifier_like
             && may_pair_c(arena, id)
@@ -7364,10 +7344,8 @@ fn write_nodes_c_tracking(
             } else {
                 within = within.saturating_sub(1);
             }
-        } else if index > 0
-            && starts_with_prime_c(arena, selected)
-            && groups_prime_c(arena, children, index)
-        {
+        } else if after_operator_nary && starts_with_prime_c(arena, selected) {
+            prime_grouped = true;
             out.push('〖');
             write_node_c(out, arena, selected, current_style);
             out.push('〗');
@@ -7393,6 +7371,11 @@ fn write_nodes_c_tracking(
         } else {
             write_node_c(out, arena, selected, current_style);
         }
+        after_operator_nary = prime_grouped
+            || matches!(node, CompactNode::Nary { body, .. } if matches!(
+                *arena.node(body),
+                CompactNode::Symbol(SymbolKind::BinaryOp | SymbolKind::Relation, _)
+            ));
         if matches!(node, CompactNode::Row(span) if span.len() > 1)
             && index > 0
             && matches!(*arena.node(children[index - 1]), CompactNode::Symbol(_, sid)
