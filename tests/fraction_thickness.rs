@@ -538,6 +538,44 @@ fn mathml_writer_and_reader_keep_the_thickness() {
         fraction(&from_mathml(edited).unwrap().expr().nodes),
         Some((FractionKind::Normal, css(3, 1, LengthUnit::Px)))
     );
+    // The marker is checked in the fraction's own style only: `2em` is how
+    // a TeX `1em` is spelled in scriptscript, but this fraction is in text
+    // style, so the edit wins.
+    let edited = r#"<math><mfrac linethickness="2em" data-mathema-linethickness="1em"><mi>a</mi><mi>b</mi></mfrac></math>"#;
+    assert_eq!(
+        fraction(&from_mathml(edited).unwrap().expr().nodes),
+        Some((FractionKind::Normal, css(2, 1, LengthUnit::Em)))
+    );
+    // In scriptscript the same pair is the TeX length.
+    let nested = r#"<math><msup><mi>x</mi><msup><mi>y</mi><mfrac linethickness="2em" data-mathema-linethickness="1em"><mi>a</mi><mi>b</mi></mfrac></msup></msup></math>"#;
+    assert!(
+        from_mathml(nested)
+            .unwrap()
+            .to_latex()
+            .unwrap()
+            .contains("{1em}"),
+        "{nested}"
+    );
+    // A spelling of the same number keeps the TeX length, in display style
+    // too.
+    for math in ["<math>", r#"<math display="block">"#] {
+        let respelled = format!(
+            r#"{math}<mfrac linethickness="1.0em" data-mathema-linethickness="1em"><mi>a</mi><mi>b</mi></mfrac></math>"#
+        );
+        let original = format!(
+            r#"{math}<mfrac linethickness="1em" data-mathema-linethickness="1em"><mi>a</mi><mi>b</mi></mfrac></math>"#
+        );
+        assert_eq!(
+            fraction(&from_mathml(&respelled).unwrap().expr().nodes),
+            fraction(&from_mathml(&original).unwrap().expr().nodes),
+            "{math}"
+        );
+        assert_eq!(
+            fraction(&from_mathml(&original).unwrap().expr().nodes),
+            Some((FractionKind::Normal, length(1, 1, LengthUnit::Em))),
+            "{math}"
+        );
+    }
 }
 
 #[test]

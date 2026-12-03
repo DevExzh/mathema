@@ -2740,6 +2740,17 @@ impl<'a> MathmlCompactParser<'a> {
         }
     }
 
+    /// The style the content read next is in, at TeX's three sizes.
+    fn own_style(&self) -> crate::ast::style::MathStyle {
+        use crate::ast::style::MathStyle;
+        match (self.style_display, self.style_level) {
+            (true, ..=0) => MathStyle::Display,
+            (false, ..=0) => MathStyle::Text,
+            (_, 1) => MathStyle::Script,
+            _ => MathStyle::ScriptScript,
+        }
+    }
+
     fn style_marker_for(&self, style: (bool, i64)) -> u8 {
         match (style.0, style.1) {
             (true, 1) => crate::ast::style::MathStyle::DISPLAY_AT_SCRIPT,
@@ -3542,7 +3553,7 @@ impl<'a> MathmlCompactParser<'a> {
         } else {
             match thickness.as_deref() {
                 Some(value) if !value.trim().eq_ignore_ascii_case("medium") => {
-                    match rule_thickness(start, value) {
+                    match rule_thickness(start, value, self.own_style()) {
                         // No rule: zero (to the scaled point) or, natively,
                         // negative. A TeX dimension keeps its sign.
                         Some(given) if given.is_zero() => FractionKind::NoBar,
@@ -5367,33 +5378,35 @@ fn operator_attributes(
     result
 }
 
-/// Whether a MathML length (`0`, `0em`, `0.0pt`, …) is zero.
-/// The thickness of an `mfrac` rule. Mathema's writer keeps a TeX length
-/// MathML lacks in [`LINETHICKNESS_ATTRIBUTE`](crate::writer::mathml::LINETHICKNESS_ATTRIBUTE)
-/// beside the `linethickness` it writes for it; the TeX length counts while
-/// the two still agree.
+/// The thickness of an `mfrac` rule in `style`, the fraction's own. Mathema's
+/// writer keeps a TeX length MathML lacks in
+/// [`LINETHICKNESS_ATTRIBUTE`](crate::writer::mathml::LINETHICKNESS_ATTRIBUTE)
+/// beside the `linethickness` it writes for it in that style; the TeX length
+/// counts only while the visible value still equals that spelling as a
+/// number (`1.0em` for `1em`), so an edited `linethickness` wins over a
+/// stale marker.
 fn rule_thickness(
     start: &quick_xml::events::BytesStart<'_>,
     value: &str,
+    style: crate::ast::style::MathStyle,
 ) -> Option<crate::ast::RuleThickness> {
     use crate::ast::RuleThickness;
-    use crate::ast::style::MathStyle;
+    let visible = RuleThickness::parse_mathml(value);
     if let Some(tex) = get_attr(start, crate::writer::mathml::LINETHICKNESS_ATTRIBUTE)
         && let Some(tex) = RuleThickness::parse_tex_length(&tex)
     {
-        // The writer spells a font-relative TeX length for the style it
-        // was in.
-        for style in [MathStyle::Text, MathStyle::Script, MathStyle::ScriptScript] {
-            let mut written = String::new();
-            tex.write_mathml(&mut written, style);
-            if written == value.trim() {
-                return Some(tex);
-            }
+        let mut written = String::new();
+        tex.write_mathml(&mut written, style);
+        if written == value.trim()
+            || visible.is_some() && RuleThickness::parse_mathml(&written) == visible
+        {
+            return Some(tex);
         }
     }
-    RuleThickness::parse_mathml(value)
+    visible
 }
 
+/// Whether a MathML length (`0`, `0em`, `0.0pt`, …) is zero.
 fn is_zero_length(value: &str) -> bool {
     parse_length(value).is_some_and(|length| match length {
         MathLength::FontRelative(r)
