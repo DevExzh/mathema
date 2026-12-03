@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The MathML reader finds embedded `<math>` elements in XML documents and
+  fragments, including XHTML and SVG wrappers. It preserves surrounding text
+  and reads multiple formulas in document order.
 - `Config::with_max_output_bytes` and `Config::with_max_pixels` select service
   budgets. The CLI accepts `--max-output-bytes` on `convert` and `render`
   and `--max-pixels` on raster `render`. Both flags accept `unlimited`.
@@ -197,8 +200,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   AST. (UnicodeMath remains a deliberately lossy linear format and is not
   asserted idempotent — see the test note.)
 
+<details>
+<summary>Archive contents in the early packaging trial</summary>
+
+- **Publish hygiene:** `Cargo.toml` now declares `repository`, `homepage`,
+  `readme`, `keywords`, and `categories`, plus an `exclude` list that drops the
+  multi-megabyte format specs, internal planning docs, demo web/WASM apps,
+  debug examples, and test fixtures from the published tarball (172 → 111
+  files).
+
+</details>
+
 ### Changed
 
+- MathML color conversion accepts CSS names, hex, RGB and HSL. Writers report
+  color or opacity that the target cannot represent. LaTeX preserves native
+  xcolor names and mixes, and the KaTeX profile keeps math inside color boxes
+  when the output is read back.
 - Rendering compiles the Latin Modern tables on the host. The public API and
   Cargo feature names are compatible. Standalone and text SVG retain their
   exact bytes. Ordinary PNG/JPEG glyph edges now use 4× supersampled
@@ -936,6 +954,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- MathML resolves namespace bindings before interpreting element names.
+  Foreign children keep their argument positions in fractions, scripts and
+  Content MathML. Lenient recovery ignores an invalid binding and keeps
+  valid bindings on the same element.
+- MathML token and row colors stay scoped to their contents. Backgrounds on
+  tokens, rows and styles preserve the formula's geometry, and a colored
+  large operator keeps its limit placement. Standard MathML retains visible
+  rule ink, and transparent rules keep their dimensions.
+- Explicitly upright MathML words remain a single identifier. Horizontal
+  arrow accents stretch across their base and round-trip to the corresponding
+  LaTeX command.
 - On Unix, an interrupted CLI batch cleans up its staged files even when the
   environment restricts socket operations.
 - MathML resolves `&NewLine;` and `&Tab;` to line feed and tab, and
@@ -949,6 +978,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `LICENSE-W3C` and the mhchem `NOTICE`
   (CI checks the packed tarball), and the static
   web site serves them under `notices/`.
+
+<details>
+<summary>Earlier crate and npm packaging checks, superseded before release</summary>
+
+- The published crate builds its own tests: `tests/fixtures/` ships, and
+  `scripts/verify_package.sh` builds every target of the extracted archive.
+- The npm packages built from the WASM bindings ship `NOTICE-FONTS.txt`, the
+  Latin Modern and LPPL licences, the upstream manifests and `LICENSE-UNICODE`
+  (`wasm/package-notices.mjs`; CI checks `npm pack --dry-run`), and the static
+  web site serves them under `notices/`.
+
+</details>
 
 - MathML and SVG: a character XML 1.0 cannot carry (a C0 control other than tab, line
   feed and carriage return, or U+FFFE/U+FFFF; from `\char'23` for one) is written as
@@ -1342,6 +1383,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Performance
 
+- The MathML reader caches the active request control and skips namespace
+  setup for ordinary unprefixed MathML. Style lookup borrows attribute values
+  and repeated style warnings reuse the recorded diagnostic text.
 - **The default compact SVG path now reuses a pooled layout arena.**
   `render_to_svg_compact` / `render_to_svg_standalone_compact` (and therefore
   `convert(.., Svg)`) borrow a per-thread `LayoutArena` instead of allocating a
