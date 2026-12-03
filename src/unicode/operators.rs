@@ -392,10 +392,9 @@ pub(crate) struct MoClass {
 /// a binary operator), so `<mo>` keeps operator spacing in TeX output.
 pub(crate) fn mo_class(text: &str) -> MoClass {
     use crate::ast::SymbolKind;
-    let text = text.trim();
     let listed = listed_mo_kind(text);
     let kind = listed
-        .or_else(|| single_char(text).and_then(crate::unicode::symbols::operator_glyph_kind))
+        .or_else(|| single_char(text.trim()).and_then(crate::unicode::symbols::operator_glyph_kind))
         .unwrap_or(SymbolKind::Ordinary);
     MoClass { listed, kind }
 }
@@ -583,6 +582,7 @@ pub(crate) fn is_listed_bracket(text: &str) -> bool {
 
 fn listed_mo_kind(text: &str) -> Option<crate::ast::SymbolKind> {
     use crate::ast::SymbolKind;
+    let text = text.trim();
     let ch = text.chars().next().unwrap_or(' ');
     Some(match ch {
         '+' | '-' | '\u{2212}' | '\u{00B1}' | '\u{2213}' | '\u{00D7}' | '\u{00F7}' | '\u{22C5}'
