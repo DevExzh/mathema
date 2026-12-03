@@ -5347,7 +5347,7 @@ impl LatexCompactParser {
             // cell on one line (KaTeX, whose `\newline` is `\\`, starts a
             // new row there).
             "newline" if self.sideset_depth > 0 => Some(self.sideset_line_break(name)),
-            "newline" if self.break_ends_switch => Some(self.newline_in_cell()),
+            "newline" if self.table_cells > 0 => Some(self.newline_in_cell()),
             "newline" => Some(self.arena.push_node(CompactNode::Newline)),
             // TeX's `\relax` terminates scanners and contributes no glyph or
             // spacing.  Keep it as an empty row so scripts can recognize an
@@ -7425,7 +7425,7 @@ impl LatexCompactParser {
         self.arena.push_node(CompactNode::Row(NodeSpan::EMPTY))
     }
 
-    /// `\newline` in a table cell's own list, which TeX draws as nothing.
+    /// `\newline` in a table cell, at any depth in it, which TeX draws as nothing.
     #[cold]
     #[inline(never)]
     fn newline_in_cell(&mut self) -> NodeId {

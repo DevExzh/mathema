@@ -308,6 +308,15 @@ fn style_switches_apply_to_every_line() {
             r"\begin{matrix}a\newline b\end{matrix}",
             r"\begin{matrix} ab \end{matrix}",
         ),
+        // At any depth in the cell (pdfLaTeX: both letters red, on one line).
+        (
+            r"\begin{matrix}{\color{red}a\newline b}\end{matrix}",
+            r"\begin{matrix} \textcolor{red}{ab} \end{matrix}",
+        ),
+        (
+            r"\begin{matrix}\frac{a\newline b}{c}\end{matrix}",
+            r"\begin{matrix} \frac{ab}{c} \end{matrix}",
+        ),
     ] {
         let (out, diagnostics) =
             convert_with_config_and_diagnostics(input, Format::LaTeX, Format::LaTeX, &lenient())
