@@ -395,7 +395,9 @@ pub fn structure(mathml: &str) -> String {
             // (`⊥` is `\\perp` and `\\bot`).
             let class: String = tag
                 .split(' ')
-                .filter(|part| !matches!(text, "⊥" | ":" | ".") && part.starts_with("data-mjx-texclass"))
+                .filter(|part| {
+                    !matches!(text, "⊥" | ":" | ".") && part.starts_with("data-mjx-texclass")
+                })
                 .collect();
             children = vec![format!("{text}{class}")];
         }
