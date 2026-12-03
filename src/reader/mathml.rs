@@ -1740,7 +1740,8 @@ impl<'a> MathmlCompactParser<'a> {
                 height,
                 lift,
             };
-            self.report_lost_padding(&paint_attributes(start).collect::<Vec<_>>());
+            let lost: Vec<_> = paint_attributes(start, self.ignore_color).collect();
+            self.report_lost_padding(&lost);
             return content;
         }
         // Only an unsigned zero sets a dimension to zero: a signed value is
@@ -1768,7 +1769,7 @@ impl<'a> MathmlCompactParser<'a> {
             .filter(|attribute| kind.is_none() || !zero(attribute))
             .filter(set)
             .collect();
-        lost.extend(paint_attributes(start));
+        lost.extend(paint_attributes(start, self.ignore_color));
         // Space beside the content is kept as kerns, unless the padding
         // loses something else anyway (MathJax's `\xrightarrow` label).
         let sides = if kind == Some(PhantomKind::Vertical) || !lost.is_empty() {
@@ -5183,12 +5184,31 @@ fn mpadded_attribute_is_noop(value: &str) -> bool {
 /// The attributes of an `mpadded` that paint, which no padding node keeps.
 fn paint_attributes<'a>(
     start: &'a quick_xml::events::BytesStart<'_>,
+    ignore_color: bool,
 ) -> impl Iterator<Item = &'static str> + 'a {
-    ["mathcolor", "mathbackground", "style"]
-        .into_iter()
-        .filter(|attribute| {
-            get_attr(start, attribute).is_some_and(|value| !value.trim().is_empty())
+    // Colors that are ignored lose nothing.
+    let colors: &[&'static str] = if ignore_color {
+        &["style"]
+    } else {
+        &["mathcolor", "mathbackground", "style"]
+    };
+    colors.iter().copied().filter(move |attribute| {
+        get_attr(start, attribute).is_some_and(|value| {
+            !value.trim().is_empty()
+                && !(ignore_color && *attribute == "style" && only_colors(&value))
         })
+    })
+}
+
+/// Whether a `style` sets nothing but colors.
+fn only_colors(style: &str) -> bool {
+    style.split(';').all(|declaration| {
+        let name = declaration.split(':').next().unwrap_or("").trim();
+        name.is_empty()
+            || ["color", "background-color", "background", "border-color"]
+                .iter()
+                .any(|color| name.eq_ignore_ascii_case(color))
+    })
 }
 
 /// An `mpadded` value that changes its dimension relatively (`+0.1em`).

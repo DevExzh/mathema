@@ -87,7 +87,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `\colorbox{transparent}`, or `\fbox` with no rule for pdfLaTeX), and a
   colortbl cell background goes with the space it took. Nothing is reported
   about the removed colors, including the MathML reader's warnings about
-  backgrounds it cannot draw and unsupported color values. Every reader applies it, also when called
+  backgrounds it cannot draw and unsupported color values, and an
+  `mpadded` whose only other loss would be its color keeps the padding it
+  can represent. Every reader applies it, also when called
   directly (`LatexReader`, `MathmlReader`, `OmmlReader` including
   `parse_paragraph`, and `MtefReader` for hex text, bytes and OLE
   equations).

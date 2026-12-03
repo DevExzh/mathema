@@ -317,6 +317,15 @@ fn mathml_css_and_style_colors_are_removed() {
             r#"<html xmlns="http://www.w3.org/1999/xhtml"><body><p>a <math xmlns="http://www.w3.org/1998/Math/MathML"><mi mathcolor="red">x</mi></math> b <math xmlns="http://www.w3.org/1998/Math/MathML"><mpadded style="padding: 0.3em" mathbackground="blue"><mi>y</mi></mpadded></math></p></body></html>"#,
             r"axb\colorbox{transparent}{$y$}",
         ),
+        // Padding that is not a `\colorbox` stays without its color.
+        (
+            r#"<math><mpadded width="+1em" mathbackground="red"><mi>x</mi></mpadded></math>"#,
+            r"{x\quad }",
+        ),
+        (
+            r#"<math><mpadded lspace="1em" width="+1em" style="background-color: red"><mi>x</mi></mpadded></math>"#,
+            r"{\quad x}",
+        ),
     ];
     for (input, expected) in cases {
         let colored = from_mathml_with(input, &Config::default()).unwrap();
