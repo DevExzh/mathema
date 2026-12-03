@@ -768,9 +768,11 @@ impl<'i> Parser<'i> {
         loop {
             self.event_start = self.reader.buffer_position() as usize;
             self.last_error_offset = Some(self.event_start);
-            let read = self.reader.read_resolved_event();
+            // Only start tags need their namespace: resolving end tags too
+            // (as `read_resolved_event` does) would be wasted work.
+            let read = self.reader.read_event();
             let (ns, local_start, event) = match read {
-                Ok((res, event)) => {
+                Ok(event) => {
                     let (ns, local_start) = match &event {
                         Event::Start(s) => {
                             let name = s.name();
@@ -779,6 +781,7 @@ impl<'i> Parser<'i> {
                                 .into_inner()
                                 .len()
                                 .saturating_sub(local.into_inner().len());
+                            let res = self.reader.resolver().resolve_prefix(prefix, true);
                             (
                                 classify_ns(&res, prefix.map(|p| p.into_inner())),
                                 local_start,
