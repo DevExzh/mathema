@@ -163,12 +163,8 @@ impl UnicodeSink for UnicodeOutput<'_> {
 #[cold]
 #[inline(never)]
 fn quote_bare_text(out: &mut OutputBuffer) {
-    // Bare text after the last quote is not followed by one.
-    let Some(last_quote) = out.rfind('"') else {
-        return;
-    };
     // Bare text starts with a character past ASCII.
-    if out.as_bytes()[..last_quote].is_ascii() {
+    if out.is_ascii() {
         return;
     }
     let mut runs: SmallVec<[(usize, usize); 4]> = SmallVec::new();
@@ -178,7 +174,9 @@ fn quote_bare_text(out: &mut OutputBuffer) {
     // Whether the character before is a separator mark (`║`).
     let mut after_mark = false;
     let text: &str = out;
-    let bytes = &text.as_bytes()[..=last_quote];
+    // Bare text after the last quote is not followed by one: its runs stay
+    // pending.
+    let bytes = text.as_bytes();
     let mut index = 0;
     // Bytes, as most of the output is ASCII; a character of more only
     // outside quotes, where it may start text.
