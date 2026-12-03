@@ -77,6 +77,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
+          toolchain: stable
           components: rustfmt, clippy
       - name: Format, lint and test the workspace
         run: |
@@ -153,6 +154,8 @@ jobs:
           ref: ${{ needs.verify.outputs.commit }}
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
       - name: Recheck crates.io before uploading
         id: registry
         run: .github/scripts/pending-uploads.sh fonts main
@@ -204,7 +207,9 @@ jobs:
         run: |
           if [[ -n "$NODE_AUTH_TOKEN" ]]; then
             umask 077
-            echo '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}' > "$NPM_CONFIG_USERCONFIG"
+            cat > "$NPM_CONFIG_USERCONFIG" <<'NPMRC'
+          //registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}
+          NPMRC
           fi
           npm publish --provenance --access public --ignore-scripts "$RUNNER_TEMP/npm-release/mathema.tgz"
 

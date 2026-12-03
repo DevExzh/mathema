@@ -173,10 +173,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `cargo fmt --check`, `cargo clippy --all-features -- -D warnings`, the test
   suite, and a fuzz smoke job.
 - **Publish hygiene:** `Cargo.toml` now declares `repository`, `homepage`,
-  `readme`, `keywords`, and `categories`, plus an `exclude` list that drops the
-  multi-megabyte format specs, internal planning docs, demo web/WASM apps,
-  debug examples, and test fixtures from the published tarball (172 → 111
-  files).
+  `readme`, `keywords`, and `categories`. Early packaging trials cut the file
+  count from 172 to 111 by excluding specs, planning docs, demo apps, debug
+  examples and test fixtures. The release ships the examples and small test
+  fixtures used to verify the extracted crate.
 - **CI coverage for the library-only and docs paths:** new jobs run
   `cargo build`/`cargo test --no-default-features` (the common
   `default-features = false` consumer path) and
