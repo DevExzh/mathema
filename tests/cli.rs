@@ -1842,3 +1842,40 @@ fn png_warns_once_for_each_missing_character() {
         }
     }
 }
+
+#[test]
+fn convert_ignore_color_discards_colors() {
+    mathema()
+        .args([
+            "convert",
+            "--from",
+            "latex",
+            "--to",
+            "mathml",
+            "--ignore-color",
+            r"\color{red}{x}+\colorbox{blue}{y}",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("<mi>x</mi>"))
+        .stdout(predicate::str::contains("color").not());
+}
+
+#[cfg(feature = "render")]
+#[test]
+fn render_ignore_color_discards_colors() {
+    mathema()
+        .args([
+            "render",
+            "--from",
+            "latex",
+            "--ignore-color",
+            "--source-metadata",
+            "none",
+            r"\textcolor{red}{x}",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("#ff0000").not())
+        .stdout(predicate::str::contains("red").not());
+}

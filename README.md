@@ -68,6 +68,13 @@ Word or PowerPoint document.
 > version family and header form, pass `MtefWriteOptions::from_info` the
 > parsed stream information.
 
+To discard every color of the input (`\color`, `\textcolor`, the backgrounds
+of `\colorbox`, `\fcolorbox` and colortbl cells, MathML `mathcolor` and
+`mathbackground`, OMML and MTEF colors) for every output, read it with
+`Config::default().with_ignore_color(true)` (`--ignore-color` on the CLI).
+What stays is what LaTeX's `monochrome` color option keeps: `\fcolorbox`'s
+frame and `\colorbox`'s `\fboxsep` kerns.
+
 For editing-oriented clients, opt into conservative source byte ranges with
 `Config::default().with_source_ranges(true)`. Read ranges from
 `CompactExpr::source_range(node_id)`. Ranges are retained through supported
@@ -164,6 +171,8 @@ mathema convert -f latex -t unicodemath "\\color{red}{x}"
 mathema convert -f latex -t omml --omml-dialect word "\\color{red}{x}"
 # Add informational diagnostics too (and recover where possible)
 mathema convert --lenient --diagnostics -f latex -t unicodemath "\\color{red}{x}"
+# Discard every color of the input
+mathema convert --ignore-color -f latex -t mathml "\\color{red}{x}"
 
 # Render to SVG, PNG, or JPEG
 mathema render -f latex "x^2"                              # standalone SVG to stdout

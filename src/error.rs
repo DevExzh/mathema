@@ -956,6 +956,11 @@ pub struct Config {
     /// Retain conservative source byte ranges on compact nodes for editing
     /// clients. Disabled by default to keep ordinary parsing allocation-free.
     pub source_ranges: bool,
+    /// Discard every color of the input (default: `false`): `\color`,
+    /// `\textcolor`, the backgrounds of `\colorbox`, `\fcolorbox` and
+    /// colortbl's cells, MathML `mathcolor`, `mathbackground` and `color`, and
+    /// OMML and MTEF colors. See [`Config::with_ignore_color`].
+    pub ignore_color: bool,
     pub(crate) output_bytes: OutputBytes,
     #[cfg(feature = "raster")]
     pub(crate) raster_limits: crate::RasterLimits,
@@ -973,6 +978,7 @@ impl Default for Config {
             typesetting: TypesettingPolicy::Semantic,
             latex_profile: LatexProfile::KaTeX,
             source_ranges: false,
+            ignore_color: false,
             output_bytes: OutputBytes::Automatic(crate::writer::limits::DEFAULT_MAX_OUTPUT_BYTES),
             #[cfg(feature = "raster")]
             raster_limits: crate::RasterLimits::default(),
@@ -1099,6 +1105,25 @@ impl Config {
     #[must_use]
     pub fn with_source_ranges(mut self, source_ranges: bool) -> Self {
         self.source_ranges = source_ranges;
+        self
+    }
+
+    /// Builder: discard every color of the input.
+    ///
+    /// The expression is read as LaTeX draws it without color (the
+    /// `monochrome` option of the `color` package): a colored node is its
+    /// content, `\fcolorbox` keeps its frame in the text's color, `\colorbox`
+    /// keeps the `\fboxsep` kerns beside its content (not the space above and
+    /// below it), and a background that is all of a table cell goes with the
+    /// space it took. It applies to every reader through
+    /// [`convert_with`](crate::convert_with) and the `from_*` functions, so
+    /// every output is uncolored, and reports nothing about what it removed.
+    /// The SVG `<annotation>` of the source keeps the input as written, and
+    /// the renderer's own colors (the foreground and background of the render
+    /// options, an undefined command's red) are not the input's.
+    #[must_use]
+    pub fn with_ignore_color(mut self, ignore_color: bool) -> Self {
+        self.ignore_color = ignore_color;
         self
     }
 

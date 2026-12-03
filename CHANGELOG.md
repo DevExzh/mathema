@@ -20,6 +20,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The MathML reader finds embedded `<math>` elements in XML documents and
   fragments, including XHTML and SVG wrappers. It preserves surrounding text
   and reads multiple formulas in document order.
+- `Config::ignore_color` (`Config::with_ignore_color`, CLI `--ignore-color`)
+  discards every color of the input after it is read, whatever the reader:
+  `\color`, `\textcolor`, the backgrounds of `\colorbox`, `\fcolorbox` and
+  colortbl cells, MathML `mathcolor`, `mathbackground` and `color`, and OMML
+  and MTEF colors, so no writer or renderer sees one. What stays is what
+  LaTeX's `monochrome` color option keeps: a colored node is its content,
+  `\fcolorbox` keeps its frame uncolored, `\colorbox` keeps the `\fboxsep`
+  kerns beside its content (not the space above and below it), and a cell
+  background goes with the space it took. Nothing is reported about the
+  removed colors.
 - Fractions keep an explicit rule thickness (`ast::RuleThickness`, with
   `ast::LengthUnit`): `\genfrac`'s third argument, the dimension of
   `\above` and `\abovewithdelims` (both drawn at the default thickness with

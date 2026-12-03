@@ -153,6 +153,10 @@ pub struct ConvertArgs {
     #[arg(long)]
     pub lenient: bool,
 
+    /// Discard every color of the input.
+    #[arg(long)]
+    pub ignore_color: bool,
+
     /// Also print informational diagnostics to stderr (warnings are always shown)
     #[arg(long)]
     pub diagnostics: bool,
@@ -272,6 +276,10 @@ pub struct RenderArgs {
     #[arg(long)]
     pub lenient: bool,
 
+    /// Discard every color of the input.
+    #[arg(long)]
+    pub ignore_color: bool,
+
     /// Also print informational diagnostics to stderr (warnings are always shown)
     #[arg(long)]
     pub diagnostics: bool,
@@ -366,7 +374,7 @@ pub fn run() -> Result<(), CliError> {
 }
 
 fn run_convert(args: ConvertArgs) -> Result<(), CliError> {
-    let mut config = make_config(args.lenient);
+    let mut config = make_config(args.lenient).with_ignore_color(args.ignore_color);
     if let Some(Budget(limit)) = args.max_output_bytes {
         config = config.with_max_output_bytes(limit);
     }
@@ -697,7 +705,7 @@ fn print_diagnostics(source_name: &str, diagnostics: &[mathema::Diagnostic], inc
 
 #[cfg(feature = "render")]
 fn run_render(args: RenderArgs) -> Result<(), CliError> {
-    let mut config = make_config(args.lenient);
+    let mut config = make_config(args.lenient).with_ignore_color(args.ignore_color);
     if let Some(Budget(limit)) = args.max_output_bytes {
         config = config.with_max_output_bytes(limit);
     }

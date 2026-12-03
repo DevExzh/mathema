@@ -310,12 +310,7 @@ pub fn convert_with_config_and_location(
         )),
     }
     .map_err(|error| error.in_format(from))?;
-    crate::ast::validate_compact_depth_with(
-        &compact.expr.arena,
-        compact.expr.roots,
-        config.effective_max_depth(),
-    )
-    .map_err(|error| LocatedError::new(error, Some(from)))?;
+    check_depth(&mut compact, config).map_err(|error| LocatedError::new(error, Some(from)))?;
     normalize_for(&mut compact.expr, from, to)
         .map_err(|error| LocatedError::with_span(error, None, None))?;
     #[cfg(feature = "render")]
@@ -603,12 +598,8 @@ fn target_loss_record(diagnostic: Diagnostic) -> DiagnosticRecord {
 }
 
 fn parse_checked(input: &str, from: Format, config: &Config) -> Result<CompactParseResult> {
-    let parsed = parse_compact(input, from, config)?;
-    crate::ast::validate_compact_depth_with(
-        &parsed.expr.arena,
-        parsed.expr.roots,
-        config.effective_max_depth(),
-    )?;
+    let mut parsed = parse_compact(input, from, config)?;
+    check_depth(&mut parsed, config)?;
     Ok(parsed)
 }
 
@@ -1631,8 +1622,8 @@ pub fn from_latex(input: &str) -> Result<ConvertResult> {
 
 /// Parse LaTeX with custom configuration.
 pub fn from_latex_with(input: &str, config: &Config) -> Result<ConvertResult> {
-    let compact = LatexReader::parse_compact(input, config)?;
-    check_depth(&compact, config)?;
+    let mut compact = LatexReader::parse_compact(input, config)?;
+    check_depth(&mut compact, config)?;
     Ok(ConvertResult {
         #[cfg(feature = "render")]
         svg_source: OnceLock::from(SvgSource::latex(input)),
@@ -1669,9 +1660,9 @@ pub fn from_mathml_with_location(
     input: &str,
     config: &Config,
 ) -> std::result::Result<ConvertResult, LocatedError> {
-    let compact = MathmlReader::parse_compact_located(input, config)
+    let mut compact = MathmlReader::parse_compact_located(input, config)
         .map_err(|error| error.in_format(Format::MathML))?;
-    check_depth(&compact, config)
+    check_depth(&mut compact, config)
         .map_err(|error| LocatedError::new(error, Some(Format::MathML)))?;
     Ok(ConvertResult {
         #[cfg(feature = "render")]
@@ -1690,9 +1681,9 @@ pub fn from_unicode_math_with_location(
     input: &str,
     config: &Config,
 ) -> std::result::Result<ConvertResult, LocatedError> {
-    let compact = UnicodeMathReader::parse_compact_located(input, config)
+    let mut compact = UnicodeMathReader::parse_compact_located(input, config)
         .map_err(|error| error.in_format(Format::UnicodeMath))?;
-    check_depth(&compact, config)
+    check_depth(&mut compact, config)
         .map_err(|error| LocatedError::new(error, Some(Format::UnicodeMath)))?;
     Ok(ConvertResult {
         #[cfg(feature = "render")]
@@ -1730,9 +1721,10 @@ pub fn from_omml_with_location(
     input: &str,
     config: &Config,
 ) -> std::result::Result<ConvertResult, LocatedError> {
-    let compact = OmmlReader::parse_compact_located(input, config)
+    let mut compact = OmmlReader::parse_compact_located(input, config)
         .map_err(|error| error.in_format(Format::Omml))?;
-    check_depth(&compact, config).map_err(|error| LocatedError::new(error, Some(Format::Omml)))?;
+    check_depth(&mut compact, config)
+        .map_err(|error| LocatedError::new(error, Some(Format::Omml)))?;
     Ok(ConvertResult {
         #[cfg(feature = "render")]
         svg_source: OnceLock::new(),
@@ -1853,12 +1845,18 @@ pub fn from_mtef_bytes_with_control(
 }
 
 /// Refuse trees deeper than [`Config::max_depth`] before handing them out.
-fn check_depth(compact: &CompactParseResult, config: &Config) -> Result<()> {
+/// Check the depth of an expression that was just read, and apply the
+/// passes the configuration asks for: [`Config::ignore_color`].
+fn check_depth(compact: &mut CompactParseResult, config: &Config) -> Result<()> {
     crate::ast::validate_compact_depth_with(
         &compact.expr.arena,
         compact.expr.roots,
         config.effective_max_depth(),
-    )
+    )?;
+    if config.ignore_color {
+        crate::ast::strip_colors(&mut compact.expr)?;
+    }
+    Ok(())
 }
 
 /// Apply the checks and normalization [`convert_with`] applies.
@@ -1868,10 +1866,10 @@ fn finish_mtef(
     config: &Config,
     input_bytes: usize,
 ) -> Result<ConvertResult> {
-    check_depth(&compact, config)?;
+    check_depth(&mut compact, config)?;
     normalize_for(&mut compact.expr, Format::Mtef, Format::Mtef)?;
     // Builder writes reuse this check on the normalized expression held by the result.
-    check_depth(&compact, config)?;
+    check_depth(&mut compact, config)?;
     Ok(ConvertResult {
         #[cfg(feature = "render")]
         svg_source: OnceLock::new(),
