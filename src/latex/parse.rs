@@ -3094,6 +3094,22 @@ impl LatexCompactParser {
             ids.push(id);
             return true;
         }
+        // And over a number's first digit (`\not{12}`).
+        if let CompactNode::Number(sid) = *self.arena.node(id)
+            && let text = self.arena.str_val(sid)
+            && let Some(first) = text.chars().next()
+            && text.len() > first.len_utf8()
+        {
+            let (head, tail) = text.split_at(first.len_utf8());
+            let (head, tail) = (head.to_owned(), tail.to_owned());
+            let head = self.arena.push_str(&head);
+            let tail = self.arena.push_str(&tail);
+            *self.arena.node_mut_in_place(id) = CompactNode::Number(head);
+            ids.push(id);
+            ids.push(mark);
+            ids.push(self.arena.push_node(CompactNode::Number(tail)));
+            return true;
+        }
         ids.push(id);
         ids.push(mark);
         true

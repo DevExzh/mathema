@@ -247,10 +247,49 @@ fn write_escaped(buf: &mut LatexBuffer, ch: char, place: Place) -> bool {
             }
             write_char_code(buf, ch, " ");
         },
+        Spelling::Fixed(text)
+            if ch == '\u{0338}' && matches!(place, Place::Identifier | Place::Number) =>
+        {
+            write_not_over_previous(buf, text);
+        },
         Spelling::Fixed(text) => buf.push_str(text),
         Spelling::Dropped => return false,
     }
     true
+}
+
+/// `\not`'s solidus in a leaf's text (`<mi>p̸</mi>`) draws over the
+/// character written just before it: a letter, a digit or a control word
+/// (`\alpha`). That one is written again as `\not`'s operand (`\not{p}`),
+/// which TeX and KaTeX draw the same and which reads back as the same pair.
+/// With nothing such before it, the solidus is `fallback`.
+#[cold]
+#[inline(never)]
+fn write_not_over_previous(buf: &mut LatexBuffer, fallback: &str) {
+    let bytes = buf.as_bytes();
+    let end = bytes.len();
+    let letters = bytes
+        .iter()
+        .rev()
+        .take_while(|b| b.is_ascii_alphabetic())
+        .count();
+    let command = letters > 0
+        && end > letters
+        && bytes[end - letters - 1] == b'\\'
+        && (end == letters + 1 || bytes[end - letters - 2] != b'\\');
+    let start = if command {
+        end - letters - 1
+    } else if bytes.last().is_some_and(u8::is_ascii_alphanumeric) {
+        end - 1
+    } else {
+        buf.push_str(fallback);
+        return;
+    };
+    let base = buf[start..].to_owned();
+    buf.truncate_text(start);
+    buf.push_str("\\not{");
+    buf.push_str(&base);
+    buf.push('}');
 }
 
 /// pdfTeX's `\char` takes 8-bit codes only.

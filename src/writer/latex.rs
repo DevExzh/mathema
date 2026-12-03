@@ -506,6 +506,13 @@ fn write_sequence(
             && crate::ast::normalize::can_be_negated(arena, id)
         {
             let output_start = buf.len();
+            if i > 0
+                && (needs_space(arena, prev, id)
+                    || (ends_with_command && node_starts_with_ascii_letter(arena, id)))
+                && !buf.ends_with(' ')
+            {
+                buf.push(' ');
+            }
             write_negation(buf, arena, id);
             ends_with_command =
                 appended_ends_with_letter_command(buf, output_start, ends_with_command);
@@ -1795,6 +1802,21 @@ fn write_negation(buf: &mut LatexBuffer, arena: &AstArena, base: NodeId) {
         buf.command("not");
         buf.push('{');
         write_identifier_text(buf, last);
+        buf.push('}');
+        return;
+    }
+    // So do the digits of a number, which the reader joins again.
+    if let CompactNode::Number(sid) = *arena.node(base)
+        && let text = arena.str_val(sid)
+        && text.len() > 1
+        && text.ends_with(|ch: char| ch.is_ascii_digit())
+        && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'.' | b','))
+    {
+        let (before, last) = text.split_at(text.len() - 1);
+        buf.push_str(before);
+        buf.command("not");
+        buf.push('{');
+        buf.push_str(last);
         buf.push('}');
         return;
     }

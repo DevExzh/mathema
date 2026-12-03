@@ -494,6 +494,13 @@ fn combining_marks_are_not_written_bare() {
         (r"\centernot\intop", r"\not{\int}"),
         (r"{\not}", r"{\not}"),
         (r"\operatorname{x\not y}", r"\operatorname{x\not{y}}"),
+        // TeX slashes a number's first digit; a solidus over a number's last
+        // digit is written over that digit, and the reader joins the rest.
+        (r"\not{12}", r"\not{1}2"),
+        (r"\not 12", r"\not{1}2"),
+        (r"12\not{3}", r"12\not{3}"),
+        (r"1.5\not{3}", r"1.5\not{3}"),
+        (r"a=\not x", r"a= \not{x}"),
     ] {
         let out = stable_latex(input, Format::LaTeX);
         assert_eq!(out, latex, "{input}");
@@ -550,6 +557,14 @@ fn combining_marks_are_not_written_bare() {
             "<math><mn>1</mn><mn>&#x301;</mn><mn>2</mn></math>",
             r"1\char769 2",
         ),
+        // A solidus in a leaf's text draws over the character before it.
+        ("<math><mi>p&#x338;</mi></math>", r"\not{p}"),
+        ("<math><mi>q</mi><mi>p&#x338;</mi></math>", r"q\not{p}"),
+        ("<math><mo>=</mo><mi>p&#x338;</mi></math>", r"= \not{p}"),
+        ("<math><mi>&#x3B1;&#x338;</mi></math>", r"\not{\alpha}"),
+        ("<math><mi>xy&#x338;</mi></math>", r"x\not{y}"),
+        ("<math><mn>12&#x338;</mn></math>", r"1\not{2}"),
+        ("<math><mi>q</mi><mn>&#x338;</mn></math>", r"\not{q}"),
     ] {
         assert_eq!(stable_latex(mathml, Format::MathML), latex, "{mathml}");
     }
