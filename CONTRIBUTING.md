@@ -50,7 +50,7 @@ newer). Configure crates.io trusted publishing for both `mathema-fonts` and
 `mathema` with the release workflow and its `publish` environment. Cargo stages
 both crates for verification and publishes the generator before resolving its
 version for the renderer. To exercise the packaged consumer on Rust 1.88, run
-`scripts/verify_package.sh --msrv`. The native archive, both npm packages and
+`scripts/verify_package.sh --msrv`. The native archive, the npm package and
 the static site carry the source fonts and both notices.
 
 Fuzz targets live in `fuzz/`, one per reader (`cargo +nightly fuzz run

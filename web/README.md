@@ -29,7 +29,7 @@ compiled to `wasm32-unknown-unknown` and runs client-side.
 cd web
 bun install           # install JS deps
 
-# 1. Build the portable and SIMD WebAssembly packages.
+# 1. Build the WebAssembly npm package.
 #    Re-run this whenever the Rust crate changes.
 bun run wasm
 
@@ -41,14 +41,10 @@ bun run build
 bun run preview
 ```
 
-`bun run wasm` builds two web packages. The portable module is generated in
-`src/lib/wasm/` and the SIMD128 module in `src/lib/wasm-simd/`. The loader
-checks SIMD support before fetching the matching package. Each package carries the original 13 OTFs in `fonts/` and the licences and
-compiled-data notice at its root. The renderer reads compiled tables.
-`bun run dev`, `check` and `build` also stage the files under `static/notices/`.
-The production site serves the originals at `notices/fonts/`. CI checks the
-packed npm archives and verifies that the site contains the same two modules.
-Both output directories are Git-ignored.
+`bun run wasm` builds the publishable package in `../wasm/pkg/`. The site
+imports its ES module and the package loader selects the portable or SIMD128
+asset. The static build stages the licences and all 13 original OTFs under
+`notices/`. CI compares both deployed modules and the notices with the package.
 
 ## How it works
 

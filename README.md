@@ -361,7 +361,7 @@ demo selects a compatible module when it loads.
 
 ## WASM
 
-Pre-built bindings and an example page live in `wasm/`. See [`wasm/README.md`](wasm/README.md) for build instructions and usage.
+The `mathema` npm package includes TypeScript declarations and selects a portable or SIMD128 WebAssembly binary at runtime. [Build instructions and examples](wasm/README.md)
 
 ## Architecture
 
@@ -392,7 +392,7 @@ The named entities in `src/unicode/entities.rs` come from the W3C XML Entity
 Names through texmath. [Apache licence](LICENSE) · [Unicode licence](LICENSE-UNICODE)
 
 The renderer links compiled Latin Modern font tables. The 13 original fonts
-ship as separate files with the crate, npm packages, website and native release
+ship as separate files with the crate, npm package, website and native release
 archives. Their GUST licences refer to LPPL 1.3c. See the upstream notices and
 the description of the generated data. [Font notices](NOTICE-FONTS.txt) ·
 [Compiled font data](NOTICE-MATHEMA-FONT-DATA.txt) ·

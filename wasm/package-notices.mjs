@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const root = new URL('..', import.meta.url);
 const notices = [
@@ -55,7 +56,7 @@ async function checkBinary(path) {
   console.log(`${path}: 0 of ${fonts.size} original fonts linked`);
 }
 
-async function checkPackage(dir) {
+async function checkPackage(dir, output) {
   const scratch = await mkdtemp(join(tmpdir(), 'mathema-npm-'));
   try {
     execFileSync('npm', ['pack', '--silent', '--ignore-scripts', '--pack-destination', scratch], {
@@ -70,8 +71,14 @@ async function checkPackage(dir) {
     if (manifest.license !== 'Apache-2.0 AND Unicode-3.0') throw Error('Incorrect npm package license');
     await checkFiles(extracted);
     const modules = (await readdir(extracted, { recursive: true })).filter(path => path.endsWith('.wasm'));
-    if (!modules.length) throw Error(`Missing WebAssembly module in ${filename}`);
+    if (modules.sort().join(',') !== 'mathema_bg.wasm,mathema_simd128_bg.wasm') {
+      throw Error(`Expected the portable and SIMD128 modules in ${filename}`);
+    }
     for (const path of modules) await checkBinary(join(extracted, path));
+    execFileSync(process.execPath, [fileURLToPath(new URL('smoke.mjs', import.meta.url)), extracted], {
+      stdio: 'inherit',
+    });
+    if (output) await copyFile(join(scratch, filename), output);
     console.log(`Verified npm archive ${filename}`);
   } finally {
     await rm(scratch, { recursive: true, force: true });
@@ -86,14 +93,16 @@ async function checkSite(dir) {
     await checkBinary(join(dir, path));
     buffers.push(await readFile(join(dir, path)));
   }
-  for (const variant of ['wasm', 'wasm-simd']) {
-    const built = await readFile(new URL(`web/src/lib/${variant}/mathema_bg.wasm`, root));
-    if (!buffers.some(bytes => bytes.equals(built))) throw Error(`Static site omits ${variant}`);
+  for (const name of ['mathema_bg.wasm', 'mathema_simd128_bg.wasm']) {
+    const built = await readFile(new URL(`wasm/pkg/${name}`, root));
+    if (!buffers.some(bytes => bytes.equals(built))) throw Error(`Static site omits ${name}`);
   }
 }
 
 const [command, ...paths] = process.argv.slice(2);
-if (command === 'check-binaries' && paths.length) {
+if (command === 'check' && (paths.length === 1 || paths.length === 2)) {
+  await checkPackage(resolve(paths[0]), paths[1]);
+} else if (command === 'check-binaries' && paths.length) {
   for (const path of paths) await checkBinary(path);
 } else if (paths.length === 1) {
   const dir = resolve(paths[0]);
@@ -101,7 +110,6 @@ if (command === 'check-binaries' && paths.length) {
     case 'copy': await copyFiles(dir); break;
     case 'check-dir': await checkFiles(dir); break;
     case 'check-site': await checkSite(dir); break;
-    case 'check': await checkPackage(dir); break;
     case 'add': {
       await copyFiles(dir);
       const path = join(dir, 'package.json');
@@ -113,5 +121,5 @@ if (command === 'check-binaries' && paths.length) {
     default: throw Error(`Unknown command ${command}`);
   }
 } else {
-  throw Error('Usage: package-notices.mjs add|check|copy|check-dir|check-site DIR, or check-binaries FILE...');
+  throw Error('Usage: package-notices.mjs check DIR [OUTPUT.tgz], add|copy|check-dir|check-site DIR, or check-binaries FILE...');
 }

@@ -1,32 +1,13 @@
-// Thin loader/wrapper around the wasm-pack generated bindings.
-//
-// `wasm-pack build --target web` emits a default export that initialises the
-// `.wasm` module (`__wbg_init`) plus named exports for the bindings. We load
-// the module once (lazily, browser-only) and expose a small, typed surface to
-// the rest of the app.
+import * as wasm from '../../../wasm/pkg/mathema.js';
 
-import portableUrl from './wasm/mathema_bg.wasm?url';
-import simdUrl from './wasm-simd/mathema_bg.wasm?url';
-
-type Bindings = typeof import('./wasm/mathema.js') | typeof import('./wasm-simd/mathema.js');
-let wasm: Bindings;
 let readyPromise: Promise<void> | null = null;
-
-async function initialize(): Promise<void> {
-  // (module (func (drop (i8x16.splat (i32.const 0)))))
-  const simd = WebAssembly.validate(Uint8Array.of(
-    0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 3, 2, 1, 0,
-    10, 9, 1, 7, 0, 65, 0, 253, 15, 26, 11
-  ));
-  const bindings = simd ? await import('./wasm-simd/mathema.js') : await import('./wasm/mathema.js');
-  await bindings.default({ module_or_path: simd ? simdUrl : portableUrl });
-  bindings.init();
-  wasm = bindings;
-}
 
 /** Initialise the WebAssembly module exactly once. Safe to call repeatedly. */
 export function loadMathema(): Promise<void> {
-  return readyPromise ??= initialize();
+  return readyPromise ??= wasm.default().then(() => wasm.init()).catch((error) => {
+    readyPromise = null;
+    throw error;
+  });
 }
 
 export interface InputFormat {

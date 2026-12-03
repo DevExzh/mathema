@@ -2,53 +2,34 @@
 
 WebAssembly bindings for the mathema math format converter.
 
-## Build
+## Build the npm package
 
-```bash
-# Install the CI-tested wasm-pack release (one-time)
+From the repository root, build the publishable directory and check the tarball.
+
+```sh
+rustup target add wasm32-unknown-unknown
 cargo install wasm-pack --version 0.15.1 --locked
-
-# Build for browser (ES module)
-wasm-pack build --target web --no-default-features --features wasm
-
-# Build for Node.js
-wasm-pack build --target nodejs --no-default-features --features wasm
-
-# Build for bundler (webpack/vite/etc)
-wasm-pack build --target bundler --no-default-features --features wasm
+node wasm/build-npm.mjs
+node wasm/package-notices.mjs check wasm/pkg
+(cd wasm/pkg && npm pack --dry-run)
 ```
 
-Output goes to `pkg/`. Every npm package ships the 13 original Latin Modern
-OTFs in `fonts/`, alongside the licence files and both font notices. Stage the
-files before packing. The check opens an actual npm tarball, verifies the
-originals, and scans its linked WebAssembly modules for all 13 byte strings.
+The output is `wasm/pkg/`, or the directory passed to `build-npm.mjs`.
+One `mathema` package contains the ES module `mathema.js`, its TypeScript
+declarations, and two Wasm assets. The default initializer uses
+`WebAssembly.validate` to select `mathema_simd128_bg.wasm` on SIMD128
+engines and `mathema_bg.wasm` elsewhere. It fetches only the selected asset.
+Both binaries use the same wasm-bindgen glue. The build checks this before
+assembling the package.
 
-```sh
-node wasm/package-notices.mjs add pkg
-node wasm/package-notices.mjs check pkg
-```
-
-The web demo's `bun run wasm` does this for both of its packages. To build a SIMD128 variant with the same public API,
-enable the WebAssembly target feature and give it its own output directory.
-
-```sh
-RUSTFLAGS="-Ctarget-feature=+simd128" wasm-pack build --target web --out-dir pkg-simd \
-  -- --no-default-features --features wasm,render
-```
-
-This accelerates MTEF hexadecimal output and long XML scans. Load this module
-in engines that support SIMD128. The [web demo](../web/README.md) also builds a
-portable module and selects the appropriate variant before loading the bindings.
-
-Note: `wasm-opt` is disabled in `Cargo.toml` to avoid requiring the binary at
-build time. To produce an optimized (smaller) `.wasm` file, remove the
-`[package.metadata.wasm-pack.profile.release]` section and ensure `wasm-opt`
-is installed.
+The tarball includes the 13 original Latin Modern OTFs in `fonts/` and their
+licences and notices at its root. The package check compares these files with
+their sources, scans both binaries and exercises both variants from the archive.
 
 ## Usage
 
 ```javascript
-import wasmInit, { init, convert, convertSvg, MathemaConverter } from './pkg/mathema.js';
+import wasmInit, { init, convert, convertSvg, MathemaConverter } from 'mathema';
 
 // Initialize WASM module
 await wasmInit();
@@ -97,15 +78,20 @@ result.free();
 conv.free();
 ```
 
+Applications hosting a specific binary can pass its URL to
+`await wasmInit({ module_or_path: url })`. The same argument accepts bytes, a
+`Response` or a compiled `WebAssembly.Module`. For synchronous initialization,
+import `initSync` and call `initSync({ module: bytesOrModule })`.
+For tests, set `globalThis.MATHEMA_FORCE_SIMD` to `false` (portable) or `true`
+(SIMD128) before the first default initialization. A forced SIMD128 binary
+requires a SIMD-capable engine. Delete the override for automatic selection.
+
 ## Demo
 
-```bash
-# From the repo root, after building:
-wasm-pack build --target web --no-default-features --features wasm
-cd wasm
-python3 -m http.server 8080
-# Open http://localhost:8080/example/ for the live demo
-# Open http://localhost:8080/bench/ for benchmarks
+```sh
+node wasm/build-npm.mjs
+python3 -m http.server 8080 --directory wasm
+# Open http://localhost:8080/example/ or http://localhost:8080/bench/
 ```
 
 ## TypeScript
@@ -126,8 +112,8 @@ generated method signatures. `wasm/smoke.mjs` exercises the generated package.
 The same checks can be run locally with `node` after a build:
 
 ```bash
-node wasm/check-generated-types.mjs web/src/lib/wasm/mathema.d.ts
-node wasm/smoke.mjs web/src/lib/wasm
+node wasm/check-generated-types.mjs wasm/pkg/mathema.d.ts
+node wasm/smoke.mjs wasm/pkg
 ```
 
 toSvg() returns standalone embedded-outline SVG. toSvgText() explicitly

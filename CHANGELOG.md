@@ -669,9 +669,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The published crate builds its own tests: `tests/fixtures/` ships, and
   `scripts/verify_package.sh` builds every target of the extracted archive.
-- The npm packages built from the WASM bindings ship `NOTICE-FONTS.txt`, the
+- One `mathema` npm package selects the portable or SIMD128 binary at runtime.
+  Its wasm-bindgen entry and TypeScript declarations support both. It ships `NOTICE-FONTS.txt`, the
   Latin Modern and LPPL licences, the upstream manifests and `LICENSE-UNICODE`
-  (`wasm/package-notices.mjs`; CI checks `npm pack --dry-run`), and the static
+  (CI checks the packed tarball), and the static
   web site serves them under `notices/`.
 
 - MathML and SVG: a character XML 1.0 cannot carry (a C0 control other than tab, line

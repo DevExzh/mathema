@@ -1,6 +1,6 @@
 // mathema WASM Benchmark Suite
 //
-// Build: wasm-pack build --target web --no-default-features --features wasm
+// Build: node wasm/build-npm.mjs (from the repository root)
 // Serve: python3 -m http.server 8080 (from wasm/ directory)
 // Open:  http://localhost:8080/bench/
 //

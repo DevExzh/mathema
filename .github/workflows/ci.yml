@@ -29,23 +29,20 @@ jobs:
         working-directory: ./web
         run: bun run wasm
       - name: Check generated WASM declarations
-        run: node wasm/check-generated-types.mjs web/src/lib/wasm/mathema.d.ts
-      - name: Verify the packed npm archives and linked font data
-        run: |
-          node wasm/package-notices.mjs check web/src/lib/wasm
-          node wasm/package-notices.mjs check web/src/lib/wasm-simd
-      - name: Verify portable and SIMD128 WASM packages
+        run: node wasm/check-generated-types.mjs wasm/pkg/mathema.d.ts
+      - name: Check notices and smoke-test both paths in the packed npm archive
+        run: node wasm/package-notices.mjs check wasm/pkg
+      - name: Validate the portable and SIMD128 binaries
         run: |
           sudo apt-get update -qq
           sudo apt-get install --no-install-recommends -y wabt
-          wasm-validate --disable-simd web/src/lib/wasm/mathema_bg.wasm
-          wasm-validate web/src/lib/wasm-simd/mathema_bg.wasm
-          if wasm-validate --disable-simd web/src/lib/wasm-simd/mathema_bg.wasm 2>/dev/null; then
-            echo "::error::The SIMD package contains no SIMD instructions"
+          wasm-validate --disable-simd wasm/pkg/mathema_bg.wasm
+          wasm-validate wasm/pkg/mathema_simd128_bg.wasm
+          if wasm-validate --disable-simd wasm/pkg/mathema_simd128_bg.wasm 2>/dev/null; then
+            echo "::error::The SIMD128 binary contains no SIMD instructions"
             exit 1
           fi
-          node wasm/smoke.mjs web/src/lib/wasm web/src/lib/wasm-simd
-          node scripts/font-baseline/compare-wasm.mjs web/src/lib
+          node scripts/font-baseline/compare-wasm.mjs wasm/pkg
       - name: Install JS dependencies
         working-directory: ./web
         run: bun install --frozen-lockfile --registry https://registry.npmjs.org
