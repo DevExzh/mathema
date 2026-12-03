@@ -1457,9 +1457,11 @@ impl ConvertResult {
     }
 
     /// Render to PNG image bytes using custom [`RasterOptions`](crate::render::raster::RasterOptions).
+    /// It writes PNG whatever `options.format` says; `to_image_with_*` follows it.
     #[cfg(feature = "raster")]
     pub fn to_png_with(&self, options: &crate::render::raster::RasterOptions) -> Result<Vec<u8>> {
-        self.to_image_with_request_limits(options, &self.config.raster_request_limits(None))
+        let options = with_format(options, crate::ImageFormat::Png);
+        self.to_image_with_request_limits(&options, &self.config.raster_request_limits(None))
     }
 
     /// Render PNG bytes with custom options and report glyph and color diagnostics.
@@ -1469,7 +1471,7 @@ impl ConvertResult {
         options: &crate::render::raster::RasterOptions,
     ) -> Result<(Vec<u8>, Vec<crate::error::Diagnostic>)> {
         self.to_image_with_diagnostics_and_request_limits(
-            options,
+            &with_format(options, crate::ImageFormat::Png),
             &self.config.raster_request_limits(None),
         )
     }
@@ -1493,9 +1495,11 @@ impl ConvertResult {
     }
 
     /// Render to JPEG image bytes using custom [`RasterOptions`](crate::render::raster::RasterOptions).
+    /// It writes JPEG whatever `options.format` says; `to_image_with_*` follows it.
     #[cfg(feature = "raster")]
     pub fn to_jpeg_with(&self, options: &crate::render::raster::RasterOptions) -> Result<Vec<u8>> {
-        self.to_image_with_request_limits(options, &self.config.raster_request_limits(None))
+        let options = with_format(options, crate::ImageFormat::Jpeg);
+        self.to_image_with_request_limits(&options, &self.config.raster_request_limits(None))
     }
 
     /// Render JPEG bytes with custom options and report glyph and color diagnostics.
@@ -1505,7 +1509,7 @@ impl ConvertResult {
         options: &crate::render::raster::RasterOptions,
     ) -> Result<(Vec<u8>, Vec<crate::error::Diagnostic>)> {
         self.to_image_with_diagnostics_and_request_limits(
-            options,
+            &with_format(options, crate::ImageFormat::Jpeg),
             &self.config.raster_request_limits(None),
         )
     }
@@ -1894,6 +1898,22 @@ pub fn from_unicode_math_with_control(
     control: &RequestControl,
 ) -> Result<ConvertResult> {
     control.run(|| from_unicode_math_with(input, config))
+}
+
+/// `options` with the format a format-named method writes, whatever
+/// `options.format` says.
+#[cfg(feature = "raster")]
+fn with_format(
+    options: &crate::render::raster::RasterOptions,
+    format: crate::ImageFormat,
+) -> std::borrow::Cow<'_, crate::render::raster::RasterOptions> {
+    if options.format == format {
+        std::borrow::Cow::Borrowed(options)
+    } else {
+        let mut options = options.clone();
+        options.format = format;
+        std::borrow::Cow::Owned(options)
+    }
 }
 
 #[cfg(test)]

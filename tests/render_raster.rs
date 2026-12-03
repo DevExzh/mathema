@@ -1904,4 +1904,63 @@ fn png_compression_settings_keep_the_pixels() {
             .to_jpeg_with(&jpeg.clone().with_png_compression(invalid))
             .unwrap()
     );
+
+    // A method named for a format writes it, whatever the options say;
+    // only `to_image_with_*` follows `format`.
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
+    const JPEG: &[u8] = &[0xff, 0xd8, 0xff];
+    let png_options = RasterOptions::default();
+    for options in [&png_options, &jpeg] {
+        for invalid_png in [false, true] {
+            let options = if invalid_png {
+                options.clone().with_png_compression(invalid)
+            } else {
+                options.clone()
+            };
+            let what = format!("{:?} {invalid_png}", options.format);
+            let named = result.to_jpeg_with(&options).unwrap();
+            assert!(named.starts_with(JPEG), "{what}");
+            assert_eq!(named, result.to_jpeg_with(&jpeg).unwrap(), "{what}");
+            let (named, _) = result
+                .to_jpeg_with_options_and_diagnostics(&options)
+                .unwrap();
+            assert!(named.starts_with(JPEG), "{what}");
+            if invalid_png {
+                assert!(result.to_png_with(&options).is_err(), "{what}");
+                assert!(
+                    result
+                        .to_png_with_options_and_diagnostics(&options)
+                        .is_err(),
+                    "{what}"
+                );
+            } else {
+                assert_eq!(result.to_png_with(&options).unwrap(), default, "{what}");
+                let (named, _) = result
+                    .to_png_with_options_and_diagnostics(&options)
+                    .unwrap();
+                assert!(named.starts_with(PNG), "{what}");
+            }
+        }
+    }
+    assert!(result.to_jpeg().unwrap().starts_with(JPEG));
+    assert!(
+        result
+            .to_jpeg_with_diagnostics()
+            .unwrap()
+            .0
+            .starts_with(JPEG)
+    );
+    assert!(result.to_png_with_diagnostics().unwrap().0.starts_with(PNG));
+    assert!(
+        result
+            .to_image_with_limits(&jpeg, &RasterLimits::default())
+            .unwrap()
+            .starts_with(JPEG)
+    );
+    assert!(
+        result
+            .to_image_with_limits(&png_options, &RasterLimits::default())
+            .unwrap()
+            .starts_with(PNG)
+    );
 }

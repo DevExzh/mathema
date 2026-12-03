@@ -1064,6 +1064,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `ConvertResult::to_png_with`, `to_jpeg_with` and their
+  `_with_options_and_diagnostics` forms write the format they name whatever
+  `RasterOptions::format` says, as `PreparedRender::to_png` and `to_jpeg`
+  already did: `to_jpeg_with(&RasterOptions::default())` wrote PNG, and could
+  fail on a PNG compression setting. `to_image_with_*` still follows
+  `format`.
 - MathML resolves namespace bindings before interpreting element names.
   Foreign children keep their argument positions in fractions, scripts and
   Content MathML. Lenient recovery ignores an invalid binding and keeps
