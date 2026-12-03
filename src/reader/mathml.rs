@@ -1,6 +1,8 @@
 use quick_xml::Reader;
 use quick_xml::events::Event;
-use quick_xml::name::{Namespace, NamespaceError, NamespaceResolver, PrefixDeclaration};
+use quick_xml::name::{
+    Namespace, NamespaceError, NamespaceResolver, PrefixDeclaration, ResolveResult,
+};
 use smallvec::SmallVec;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -180,7 +182,7 @@ struct MathmlCompactParser<'a> {
     namespace_scopes: Vec<usize>,
     xml_depth: usize,
     empty_namespace_scope: bool,
-    nested_namespace_declarations: bool,
+    scoped_events: bool,
     source: &'a str,
     arena: AstArena,
     /// Byte offset of the XML event most recently read from the source.
@@ -296,7 +298,7 @@ impl<'a> MathmlCompactParser<'a> {
             namespace_scopes: Vec::new(),
             xml_depth: 0,
             empty_namespace_scope: false,
-            nested_namespace_declarations: false,
+            scoped_events: false,
             source: input,
             arena: AstArena::with_capacity_and_node_limit(
                 est_nodes,
@@ -377,13 +379,35 @@ impl<'a> MathmlCompactParser<'a> {
         };
         // Most documents declare just the MathML namespace on the root.
         // Only pay for tracking XML scopes when the rest of the fragment
-        // can actually contain another declaration.
+        // can actually contain another declaration or a qualified name.
         // The slice reader has just consumed a complete tag. Its remaining
         // input is a UTF-8 suffix, even when it stripped a leading BOM.
         let consumed = self.source.len() - self.reader.get_ref().len();
-        self.nested_namespace_declarations = self.source[consumed..].contains("xmlns");
+        use nom::FindSubstring;
+        let rest = &self.source[consumed..];
+        self.scoped_events = element.name().prefix().is_some()
+            || rest.as_bytes().find_substring("xmlns").is_some()
+            || has_prefixed_element(rest);
         self.enter_xml_element(&element, empty)?;
+        if !self.scoped_events
+            && let Some(resolver) = &self.namespaces
+        {
+            self.scoped_events = matches!(resolver.resolve_prefix(None, true),
+                ResolveResult::Bound(Namespace(uri)) if uri != "http://www.w3.org/1998/Math/MathML");
+        }
         let name = element.local_name().into_inner();
+        if !self.is_mathml_element(&element, false)? {
+            if !empty {
+                self.skip_foreign_element(name)?;
+            }
+            if name == "math" {
+                self.finish_document(name)?;
+                return Ok(SmallVec::new());
+            }
+            let rest = self.collect_remaining()?;
+            self.finish_document(name)?;
+            return Ok(rest);
+        }
         if name == "math" {
             let mut size = None;
             for attr in element.attributes().flatten() {
@@ -430,7 +454,7 @@ impl<'a> MathmlCompactParser<'a> {
             self.parse_element_by_name(name, &element)?
         };
         let mut nodes = smallvec::smallvec![id];
-        if !self.nested_namespace_declarations {
+        if !self.scoped_events {
             self.namespaces = None;
         }
         nodes.extend(self.collect_remaining()?);
@@ -946,7 +970,7 @@ impl<'a> MathmlCompactParser<'a> {
             let empty = matches!(event, Event::Empty(_));
             match event {
                 Event::Start(e) | Event::Empty(e) => {
-                    let name = e.local_name().into_inner();
+                    let name = self.local_name(e.name());
                     let child_style = script_modes
                         .and_then(|modes| modes.get(nodes.len()).copied())
                         .unwrap_or(ScriptChildMode::Script);
@@ -983,7 +1007,7 @@ impl<'a> MathmlCompactParser<'a> {
                     nodes.push(id);
                 },
                 Event::End(e) => {
-                    if e.local_name().into_inner() == parent_tag {
+                    if self.local_name(e.name()) == parent_tag {
                         break;
                     }
                 },
@@ -1105,10 +1129,18 @@ impl<'a> MathmlCompactParser<'a> {
     /// Read the next XML event, mapping reader errors to our error type.
     /// Shared by the Content MathML lowering in the `content` submodule.
     fn reader_read_event(&mut self) -> Result<Event<'a>> {
-        if self.nested_namespace_declarations {
+        if self.scoped_events {
             self.read_scoped_event()
         } else {
             self.read_xml_event()
+        }
+    }
+
+    fn local_name<'n>(&self, name: quick_xml::name::QName<'n>) -> &'n str {
+        if self.scoped_events {
+            name.local_name().into_inner()
+        } else {
+            name.into_inner()
         }
     }
 
@@ -1127,6 +1159,73 @@ impl<'a> MathmlCompactParser<'a> {
 
     #[inline(never)]
     fn read_scoped_event(&mut self) -> Result<Event<'a>> {
+        loop {
+            let event = self.read_scoped_xml_event()?;
+            match &event {
+                Event::Start(e) if !self.is_mathml_element(e, false)? => {
+                    self.skip_foreign_element(e.local_name().into_inner())?;
+                },
+                Event::Empty(e) if !self.is_mathml_element(e, false)? => {},
+                _ => return Ok(event),
+            }
+        }
+    }
+
+    /// Leave a foreign subtree out of all MathML child lists, including token
+    /// text and positional arguments. XML declarations still have their scope.
+    fn skip_foreign_element(&mut self, name: &str) -> Result<()> {
+        let depth = self.xml_depth;
+        loop {
+            match self.read_scoped_xml_event()? {
+                Event::End(_) if self.xml_depth < depth => return Ok(()),
+                Event::Start(e) | Event::Empty(e) if e.name().prefix().is_some() => {
+                    self.is_mathml_element(&e, true)?;
+                },
+                Event::Eof => {
+                    self.note_unclosed(name);
+                    return Ok(());
+                },
+                _ => {},
+            }
+        }
+    }
+
+    fn is_mathml_element(
+        &mut self,
+        element: &quick_xml::events::BytesStart<'_>,
+        inside_foreign: bool,
+    ) -> Result<bool> {
+        let name = element.name();
+        if self.namespaces.is_none() && name.prefix().is_none() {
+            return Ok(true);
+        }
+        let resolver = self.namespaces.get_or_insert_with(Default::default);
+        let message = match resolver.resolve_element(name).0 {
+            ResolveResult::Unbound
+            | ResolveResult::Bound(Namespace("http://www.w3.org/1998/Math/MathML")) => {
+                return Ok(true);
+            },
+            ResolveResult::Bound(_) if inside_foreign => return Ok(false),
+            ResolveResult::Bound(Namespace(uri)) => format!(
+                "element <{}> belongs to namespace {uri:?}",
+                name.into_inner()
+            ),
+            ResolveResult::Unknown(prefix) => {
+                let message = format!(
+                    "element <{}> has undeclared prefix {prefix:?}",
+                    name.into_inner()
+                );
+                if !self.lenient {
+                    return Err(Error::MathmlParse { message });
+                }
+                message
+            },
+        };
+        self.style_warning(format!("{message}; its subtree was skipped"));
+        Ok(false)
+    }
+
+    fn read_scoped_xml_event(&mut self) -> Result<Event<'a>> {
         let event = self.read_xml_event()?;
         if std::mem::take(&mut self.empty_namespace_scope) {
             self.pop_namespace_scope();
@@ -4524,6 +4623,23 @@ impl NodeSet {
 
 #[inline]
 /// Whether an element's children are a list, rather than arguments.
+/// A colon in character data or an attribute does not qualify an element
+/// name. Look back only over the potential prefix, even for repeated colons.
+fn has_prefixed_element(xml: &str) -> bool {
+    use nom::FindSubstring;
+    let mut bytes = xml.as_bytes();
+    while let Some(at) = bytes.find_substring(":") {
+        let delimiter = bytes[..at].iter().rev().find(|&&b| {
+            b.is_ascii_whitespace() || matches!(b, b'<' | b'>' | b'/' | b':' | b'=' | b'\'' | b'"')
+        });
+        if delimiter == Some(&b'<') {
+            return true;
+        }
+        bytes = &bytes[at + 1..];
+    }
+    false
+}
+
 fn is_list(tag: &str) -> bool {
     matches!(
         tag,
@@ -8058,13 +8174,13 @@ mod tests {
             let xml = format!("\u{feff}<math{root_attrs} alttext='数'><mi>数</mi></math>");
             let mut parser = MathmlCompactParser::new(&xml, DisplayStyle::Block).unwrap();
             parser.parse_root().unwrap();
-            assert!(!parser.nested_namespace_declarations);
+            assert!(!parser.scoped_events);
             assert_eq!(parser.namespaces.is_some(), !root_attrs.is_empty());
         }
         let xml = "\u{feff}<math alttext='数'><apply><p:plus xmlns:p='urn:local'/><ci>数</ci><cn>1</cn></apply></math>";
         let mut parser = MathmlCompactParser::new(xml, DisplayStyle::Block).unwrap();
         parser.parse_root().unwrap();
-        assert!(parser.nested_namespace_declarations);
+        assert!(parser.scoped_events);
         assert!(
             parser
                 .diagnostics
@@ -8488,8 +8604,8 @@ mod tests {
         assert_eq!(to_latex(empty_bvar), to_latex(paired_bvar));
         assert!(to_latex(empty_bvar).contains("tail"));
 
-        let prefixed = r#"<c:math xmlns:c="urn:content"><c:apply><c:plus/><c:lowlimit/><c:ci>a</c:ci><c:ci>b</c:ci></c:apply><c:mi>tail</c:mi></c:math>"#;
-        let prefixed_without_tail = r#"<c:math xmlns:c="urn:content"><c:apply><c:plus/><c:lowlimit/><c:ci>a</c:ci><c:ci>b</c:ci></c:apply></c:math>"#;
+        let prefixed = r#"<c:math xmlns:c="http://www.w3.org/1998/Math/MathML"><c:apply><c:plus/><c:lowlimit/><c:ci>a</c:ci><c:ci>b</c:ci></c:apply><c:mi>tail</c:mi></c:math>"#;
+        let prefixed_without_tail = r#"<c:math xmlns:c="http://www.w3.org/1998/Math/MathML"><c:apply><c:plus/><c:lowlimit/><c:ci>a</c:ci><c:ci>b</c:ci></c:apply></c:math>"#;
         assert!(to_latex(prefixed_without_tail).contains('a'));
         assert!(
             matches!(parse(prefixed).last(), Some(MathNode::Identifier(value)) if value == "tail")
@@ -8702,7 +8818,7 @@ mod tests {
                 "<mtext>ABC</mtext>",
             ),
             (
-                "<m:mn xmlns:m='urn:math'><![CDATA[2]]></m:mn>",
+                "<m:mn xmlns:m='http://www.w3.org/1998/Math/MathML'><![CDATA[2]]></m:mn>",
                 "<mn>2</mn>",
             ),
             (

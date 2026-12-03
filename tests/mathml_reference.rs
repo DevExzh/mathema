@@ -1737,3 +1737,54 @@ fn lenient_namespace_errors_preserve_content_and_valid_bindings() {
         "xy"
     );
 }
+
+#[test]
+fn foreign_elements_cannot_supply_mathml_tokens_or_arguments() {
+    let math = "http://www.w3.org/1998/Math/MathML";
+    let xml = format!(
+        r#"<m:math xmlns:m="{math}" xmlns:f="urn:foreign"><f:mi>y</f:mi><f:mrow><m:mi>z</m:mi></f:mrow><m:mfrac><f:mi/><m:mn>1</m:mn><m:mn>2</m:mn></m:mfrac></m:math>"#
+    );
+    let parsed = from_mathml(&xml).unwrap();
+    assert_eq!(parsed.to_latex().unwrap(), r"\frac{1}{2}");
+    assert!(
+        parsed
+            .diagnostics()
+            .iter()
+            .any(|d| d.message.contains("urn:foreign"))
+    );
+    for xml in [
+        "<math><f:mi>z</f:mi><mi>x</mi></math>",
+        "<f:mi/><mi>x</mi>",
+        "<math><mi xmlns:f='urn:temporary'/><f:mi/><mi>x</mi></math>",
+    ] {
+        assert!(
+            from_mathml(xml)
+                .unwrap_err()
+                .to_string()
+                .contains("undeclared prefix"),
+            "{xml}"
+        );
+        let config = mathema::Config::default().with_strictness(mathema::Strictness::Lenient);
+        let parsed = mathema::from_mathml_with(xml, &config).unwrap();
+        assert_eq!(parsed.to_latex().unwrap(), "x");
+        assert!(
+            parsed
+                .diagnostics()
+                .iter()
+                .any(|d| d.message.contains("undeclared prefix"))
+        );
+    }
+    let xml = format!(
+        r#"<math xmlns="{math}"><mrow xmlns="urn:foreign"><mi>y</mi></mrow><mi>x</mi></math>"#
+    );
+    assert_eq!(from_mathml(&xml).unwrap().to_latex().unwrap(), "x");
+    let xml = format!(r#"<m:math xmlns:m="{math}" xmlns="urn:foreign"><mi>y</mi></m:math>"#);
+    assert!(from_mathml(&xml).unwrap().to_latex().unwrap().is_empty());
+    assert!(
+        from_mathml("<math xmlns='urn:foreign'><mi>x</mi></math>")
+            .unwrap()
+            .to_latex()
+            .unwrap()
+            .is_empty()
+    );
+}

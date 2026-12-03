@@ -1632,29 +1632,6 @@ impl<'a> MathmlCompactParser<'a> {
         }
     }
 
-    fn report_operator_namespace(&mut self, element: &quick_xml::events::BytesStart<'_>) {
-        use quick_xml::name::{Namespace, ResolveResult};
-        let name = element.name();
-        if self.namespaces.is_none() {
-            if name.prefix().is_none() {
-                return;
-            }
-            self.namespaces = Some(Default::default());
-        }
-        let resolver = self.namespaces.as_ref().unwrap();
-        match resolver.resolve_element(name).0 {
-            ResolveResult::Bound(Namespace("http://www.w3.org/1998/Math/MathML")) | ResolveResult::Unbound => {},
-            ResolveResult::Bound(Namespace(uri)) => self.style_warning(format!(
-                "Content MathML operator <{}> belongs to namespace {uri:?}; only its local name was interpreted",
-                name.into_inner()
-            )),
-            ResolveResult::Unknown(prefix) => self.style_warning(format!(
-                "Content MathML operator <{}> has undeclared prefix {prefix:?}; only its local name was interpreted",
-                name.into_inner()
-            )),
-        }
-    }
-
     /// Read the head without losing its operator identity inside a transparent wrapper.
     fn read_content_operator(&mut self) -> Result<Option<COp>> {
         let (element, empty) = loop {
@@ -1672,7 +1649,6 @@ impl<'a> MathmlCompactParser<'a> {
             }
         };
         let name = element.local_name().into_inner();
-        self.report_operator_namespace(&element);
         if is_op_token(name) || (name == "lambda" && empty) {
             self.report_definition_url(name, &element);
             let variant = get_attr(&element, "type");

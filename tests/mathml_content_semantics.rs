@@ -1307,7 +1307,7 @@ fn operator_namespace_follows_declaration_scope() {
     assert_eq!(warnings.len(), 3, "{warnings:?}");
     for (operator, detail) in [
         ("<m:plus>", "urn:local"),
-        ("<plus>", "urn:outer"),
+        ("<mrow>", "urn:outer"),
         ("<undeclared:minus>", "undeclared prefix"),
     ] {
         assert!(
