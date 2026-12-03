@@ -23,8 +23,19 @@ pub(super) fn inline_limit_base(
         };
         base = child;
     }
+    let mut core = base;
+    loop {
+        match core {
+            MathNode::Color { content, .. } => core = content,
+            MathNode::Row(nodes) => {
+                let [child] = nodes.as_slice() else { break };
+                core = child;
+            },
+            _ => break,
+        }
+    }
     matches!(
-        base,
+        core,
         MathNode::Symbol(SymbolKind::LargeOp, _)
             | MathNode::Operator(OperatorAttr {
                 limit_style: LimitStyle::Default,
@@ -58,7 +69,7 @@ pub(super) fn inline_limit_base_c(
         base = child;
     }
     matches!(
-        *ast.node(base),
+        *ast.node(ast.operator_core(base)),
         CompactNode::Symbol(SymbolKind::LargeOp, _)
             | CompactNode::Operator {
                 limits: LimitStyle::Default,
@@ -309,10 +320,47 @@ pub(super) fn layout_op_limits_above_below_heap(
     }
 }
 
+/// A painted large operator uses the same glyph metrics and limit placement
+/// as an n-ary node. The colour applies to its sign only.
+pub(super) fn painted_nary(base: &MathNode, movable: bool) -> Option<(char, &str, LimitStyle)> {
+    let MathNode::Color { color, content } = base else {
+        return None;
+    };
+    let op = large_op_char(content)?;
+    Some((op, color, painted_nary_limits(op, movable)?))
+}
+
+pub(super) fn painted_nary_c(
+    ast: &AstArena,
+    base: NodeId,
+    movable: bool,
+) -> Option<(char, &str, LimitStyle)> {
+    let CompactNode::Color { color, content } = *ast.node(base) else {
+        return None;
+    };
+    if ast.attrs(base).is_some() || ast.attrs(content).is_some() {
+        return None;
+    }
+    let op = large_op_char_c(ast, content)?;
+    Some((op, ast.str_val(color), painted_nary_limits(op, movable)?))
+}
+
+fn painted_nary_limits(op: char, movable: bool) -> Option<LimitStyle> {
+    if !movable {
+        Some(LimitStyle::AboveBelow)
+    } else if is_integral_operator(op) {
+        // An explicitly movable integral uses the generic under/over layout.
+        None
+    } else {
+        Some(LimitStyle::Default)
+    }
+}
+
 pub(super) fn layout_nary(
     op: char,
-    sub: &Option<Box<MathNode>>,
-    sup: &Option<Box<MathNode>>,
+    color: Option<&str>,
+    sub: Option<&MathNode>,
+    sup: Option<&MathNode>,
     body: &MathNode,
     limits: LimitStyle,
     ctx: &LayoutCtx,
@@ -335,6 +383,11 @@ pub(super) fn layout_nary(
         (size, metrics::glyph_metrics(op), FontId::Math)
     };
     let op_box = LayoutBox::glyph_with_metrics(op, m, op_size, font);
+
+    let op_box = match color {
+        Some(color) => op_box.with_color(color),
+        None => op_box,
+    };
 
     // TeX: center the large operator on the math axis.
     // delta = axis_height - (height - depth) / 2
@@ -370,11 +423,11 @@ pub(super) fn layout_nary(
         let mut total_d = eff_op_d;
         let mut max_w = op_box.width;
 
-        let sup_box = sup.as_ref().map(|s| {
+        let sup_box = sup.map(|s| {
             let sup_ctx = ctx.with_style(ctx.style.sup());
             layout_node(s, &sup_ctx)
         });
-        let sub_box = sub.as_ref().map(|s| {
+        let sub_box = sub.map(|s| {
             let sub_ctx = ctx.with_style(ctx.style.sub());
             layout_node(s, &sub_ctx)
         });
@@ -1046,6 +1099,7 @@ pub(super) fn layout_op_limits_above_below_arena(
 pub(super) fn layout_nary_arena(
     ast: &AstArena,
     op: char,
+    color: Option<&str>,
     sub: NodeId,
     sup: NodeId,
     body: NodeId,
@@ -1056,9 +1110,13 @@ pub(super) fn layout_nary_arena(
     let p = &ctx.params;
     let size = ctx.size();
     // The space between the operator and its operand.
-    let thin_space = spacing::nary_body_atom_c(ast, body, ctx.branch_style()).map_or(0.0, |atom| {
-        spacing::inter_atom_space(AtomType::Op, atom, ctx.branch_style()) * size
-    });
+    let thin_space = body
+        .is_some()
+        .then(|| spacing::nary_body_atom_c(ast, body, ctx.branch_style()))
+        .flatten()
+        .map_or(0.0, |atom| {
+            spacing::inter_atom_space(AtomType::Op, atom, ctx.branch_style()) * size
+        });
 
     // Large op in display mode: use per-operator scale matching KaTeX Size2/Size1
     let (op_size, m, font) = if ctx.branch_style().is_display() {
@@ -1073,6 +1131,11 @@ pub(super) fn layout_nary_arena(
     let op_size = op_size * ctx.glyph_scale;
     let op_id = alloc_glyph_with_metrics(arena, op, m, op_size, font);
 
+    let op_id = match color {
+        Some(color) => layout_color_arena(color, op_id, arena),
+        None => op_id,
+    };
+
     // TeX: center the large operator on the math axis.
     let op_h_raw = arena.get(op_id).height;
     let op_d_raw = arena.get(op_id).depth;
@@ -1082,7 +1145,11 @@ pub(super) fn layout_nary_arena(
         0.0
     };
 
-    let body_id = layout_node_arena(ast, body, arena, ctx);
+    let body_id = if body.is_some() {
+        layout_node_arena(ast, body, arena, ctx)
+    } else {
+        arena.alloc(ArenaLayoutBox::kern(0.0))
+    };
     // Italic correction of the operator glyph (lost once it is wrapped in an
     // HBox), used to offset side-set scripts diagonally (e.g. integral limits).
     let op_ic = m.italic * op_size;

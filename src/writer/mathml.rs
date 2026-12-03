@@ -1658,11 +1658,11 @@ fn write_nary_head(
     display_style: MathStyle,
 ) -> Result<()> {
     let Some((tag, movable)) = nary_script_tag(op, limits, sub.is_some(), sup.is_some()) else {
-        return write_mo_char(w, op, None);
+        return write_mo_char(w, op, None, None);
     };
     w.write_event(Event::Start(BytesStart::new(tag)))
         .map_err(to_err)?;
-    write_mo_char(w, op, Some(movable))?;
+    write_mo_char(w, op, Some(movable), None)?;
     if let Some(lower) = sub {
         write_argument(w, lower, display_style.sub())?;
     }
@@ -1692,12 +1692,14 @@ fn write_nary_head_fast(
         return;
     };
     let Some((tag, movable)) = nary_script_tag(op, limits, sub.is_some(), sup.is_some()) else {
-        write_sign(buf, arena, id, |buf| write_mo_char_fast(buf, op, None));
+        write_sign(buf, arena, id, |buf| {
+            write_mo_char_fast(buf, op, None, None)
+        });
         return;
     };
     open_tag(buf, tag);
     write_sign(buf, arena, id, |buf| {
-        write_mo_char_fast(buf, op, Some(movable));
+        write_mo_char_fast(buf, op, Some(movable), None);
     });
     if sub.is_some() {
         write_argument_fast(buf, arena, sub, display_style.sub());
@@ -2898,10 +2900,18 @@ fn fenced_content_needs_stretch(content: &[FencedItem]) -> bool {
     })
 }
 
-fn write_mo_char(w: &mut XmlWriter, ch: char, movable: Option<bool>) -> Result<()> {
+fn write_mo_char(
+    w: &mut XmlWriter,
+    ch: char,
+    movable: Option<bool>,
+    color: Option<&str>,
+) -> Result<()> {
     let mut elem = BytesStart::new("mo");
     if !is_listed_large_operator(ch) {
         elem.push_attribute(("largeop", "true"));
+    }
+    if let Some(color) = color {
+        elem.push_attribute(("mathcolor", color));
     }
     if let Some(movable) = movable {
         elem.push_attribute(("movablelimits", if movable { "true" } else { "false" }));
@@ -2951,6 +2961,19 @@ fn write_limit_base(
     display_style: MathStyle,
 ) -> Result<()> {
     match node {
+        MathNode::Color { color, content } if crate::css_colors::paint::is_css_color(color) => {
+            if let MathNode::Symbol(SymbolKind::LargeOp, text) = &**content
+                && let Some(ch) = single_operator_char(text)
+            {
+                return write_mo_char(w, ch, Some(movable), Some(color));
+            }
+            let mut style = BytesStart::new("mstyle");
+            style.push_attribute(("mathcolor", color.as_str()));
+            w.write_event(Event::Start(style)).map_err(to_err)?;
+            write_limit_base(w, content, movable, display_style)?;
+            w.write_event(Event::End(BytesEnd::new("mstyle")))
+                .map_err(to_err)
+        },
         MathNode::Operator(attr) => write_named_operator(
             w,
             &attr.name,
@@ -2970,7 +2993,7 @@ fn write_limit_base(
         },
         MathNode::Symbol(SymbolKind::LargeOp, text) if movable => {
             if let Some(ch) = single_operator_char(text) {
-                write_mo_char(w, ch, Some(true))
+                write_mo_char(w, ch, Some(true), None)
             } else {
                 write_argument(w, node, display_style)
             }
@@ -4953,11 +4976,16 @@ fn write_mi_fast(buf: &mut XmlBuffer, s: &str) {
 }
 
 #[inline]
-fn write_mo_char_fast(buf: &mut XmlBuffer, ch: char, movable: Option<bool>) {
+fn write_mo_char_fast(buf: &mut XmlBuffer, ch: char, movable: Option<bool>, color: Option<&str>) {
     if !is_listed_large_operator(ch) {
         buf.push_str("<mo largeop=\"true\"");
     } else {
         buf.push_str("<mo");
+    }
+    if let Some(color) = color {
+        buf.push_str(" mathcolor=\"");
+        xml_escape_into(buf, color);
+        buf.push('"');
     }
     buf.push_str(match movable {
         Some(true) => " movablelimits=\"true\">",
@@ -5015,6 +5043,22 @@ fn write_bare_limit_base(
     display_style: MathStyle,
 ) {
     match *arena.node(id) {
+        CompactNode::Color { color, content }
+            if crate::css_colors::paint::is_css_color(arena.str_val(color)) =>
+        {
+            let color = arena.str_val(color);
+            if let CompactNode::Symbol(SymbolKind::LargeOp, sid) = *arena.node(content)
+                && arena.attrs(content).is_none()
+                && let Some(ch) = single_operator_char(arena.str_val(sid))
+            {
+                return write_mo_char_fast(buf, ch, Some(movable), Some(color));
+            }
+            buf.push_str("<mstyle mathcolor=\"");
+            xml_escape_into(buf, color);
+            buf.push_str("\">");
+            write_limit_base_fast(buf, arena, content, movable, display_style);
+            close_tag(buf, "mstyle");
+        },
         CompactNode::Operator { name, .. } => write_named_operator_fast(
             buf,
             arena.str_val(name),
@@ -5034,7 +5078,7 @@ fn write_bare_limit_base(
         },
         CompactNode::Symbol(SymbolKind::LargeOp, sid) if movable => {
             if let Some(ch) = single_operator_char(arena.str_val(sid)) {
-                write_mo_char_fast(buf, ch, Some(true));
+                write_mo_char_fast(buf, ch, Some(true), None);
             } else {
                 write_argument_fast(buf, arena, id, display_style);
             }

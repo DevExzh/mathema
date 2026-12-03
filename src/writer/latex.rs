@@ -1073,6 +1073,24 @@ fn write_compound_limits(
             }
         }
     };
+    if matches!(arena.node(base), CompactNode::Color { .. })
+        && matches!(
+            arena.node(arena.operator_core(base)),
+            CompactNode::Symbol(SymbolKind::LargeOp, _) | CompactNode::Operator { .. }
+        )
+    {
+        // Both profiles move the limits of a starred operator name with style.
+        if movable {
+            buf.push_str(r"\operatorname*{");
+            write_wrapped_content(buf, arena, base);
+            buf.push('}');
+        } else {
+            write_math_atom_op(buf, arena, base);
+            buf.push_str(r"\limits");
+        }
+        write_limits(buf);
+        return true;
+    }
     // The label of a horizontal brace is its limit. A script on the other
     // side is set beside the brace by KaTeX, so that one is stacked.
     if let Some(side) = crate::ast::brace_side(arena, base) {

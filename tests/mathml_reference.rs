@@ -1660,6 +1660,56 @@ fn token_and_row_paint_stays_with_its_content() {
 }
 
 #[test]
+fn painted_large_operators_keep_their_limits_and_geometry() {
+    for display in ["inline", "block"] {
+        for (attrs, movable) in [("", true), (" movablelimits='false'", false)] {
+            let plain = format!(
+                "<math display='{display}'><munderover><mo{attrs}>∑</mo><mi>i</mi><mi>n</mi></munderover><mi>x</mi></math>"
+            );
+            let painted = plain.replace("<mo", "<mo mathcolor='red'");
+            let result = from_mathml(&painted).unwrap();
+            let xml = result.to_mathml().unwrap();
+            let tree = roxmltree::Document::parse(&xml).unwrap();
+            let sign = tree.descendants().find(|el| el.has_tag_name("mo")).unwrap();
+            assert_eq!(sign.attribute("mathcolor"), Some("red"), "{xml}");
+            assert_eq!(
+                sign.attribute("movablelimits"),
+                Some(if movable { "true" } else { "false" })
+            );
+            assert!(sign.parent().unwrap().has_tag_name("munderover"));
+            let latex = result.to_latex().unwrap();
+            assert!(
+                latex.contains(r"\textcolor{red}{\sum}") && latex.ends_with("_i^nx"),
+                "{latex}"
+            );
+            #[cfg(feature = "render")]
+            {
+                let geometry = |source: &str| {
+                    let svg = from_mathml(source).unwrap().drawing();
+                    let tree = roxmltree::Document::parse(&svg).unwrap();
+                    let mut glyphs: Vec<_> = tree
+                        .descendants()
+                        .filter(|el| el.has_tag_name("use"))
+                        .map(|el| {
+                            (
+                                el.attribute("href").unwrap().to_owned(),
+                                el.attribute("transform").unwrap().to_owned(),
+                            )
+                        })
+                        .collect();
+                    glyphs.sort();
+                    (
+                        tree.root_element().attribute("viewBox").unwrap().to_owned(),
+                        glyphs,
+                    )
+                };
+                assert_eq!(geometry(&painted), geometry(&plain), "{painted}");
+            }
+        }
+    }
+}
+
+#[test]
 fn token_and_row_backgrounds_leave_math_geometry_unchanged() {
     for (tag, body, tex) in [
         ("mi", "x", "x"),

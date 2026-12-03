@@ -4380,6 +4380,26 @@ impl<'a> MathmlCompactParser<'a> {
             };
             base = core;
         }
+        // A colour belongs to the core sign alone. Folding it into an n-ary
+        // node would also colour the bounds, so retain the embellished base.
+        if stacked && matches!(self.arena.node(base), CompactNode::Color { .. }) {
+            let core = self.arena.operator_core(base);
+            let default = match *self.arena.node(core) {
+                CompactNode::Symbol(SymbolKind::LargeOp, sid) => {
+                    !crate::unicode::symbols::is_integral_operator(single_accent_char(
+                        self.arena.str_val(sid),
+                    )?)
+                },
+                CompactNode::Operator { .. } => false,
+                _ => return None,
+            };
+            let movable = self
+                .movable_limit_operators
+                .get(&core)
+                .copied()
+                .unwrap_or(default);
+            return Some(self.stacked_scripts(base, sub, sup, movable));
+        }
         match *self.arena.node(base) {
             CompactNode::Operator { name, .. } => {
                 let identifier = self.named_identifiers.contains(base);
@@ -4410,26 +4430,7 @@ impl<'a> MathmlCompactParser<'a> {
                 }
                 // Native MathML needs separate tags in compact and display
                 // styles when a compound base has no core <mo>.
-                let node = match (sub.is_some(), sup.is_some()) {
-                    (true, true) => CompactNode::UnderOver {
-                        base,
-                        under: sub,
-                        over: sup,
-                        movable_limits: movable,
-                    },
-                    (true, false) => CompactNode::Underscript {
-                        base,
-                        under: sub,
-                        movable_limits: movable,
-                    },
-                    (false, true) => CompactNode::Overscript {
-                        base,
-                        over: sup,
-                        movable_limits: movable,
-                    },
-                    (false, false) => return Some(base),
-                };
-                Some(self.arena.push_node(node))
+                Some(self.stacked_scripts(base, sub, sup, movable))
             },
             CompactNode::StructuredOperator { content, form } => {
                 let expected_stacked = match form.limit_style() {
@@ -4494,6 +4495,29 @@ impl<'a> MathmlCompactParser<'a> {
             },
             _ => None,
         }
+    }
+
+    fn stacked_scripts(&mut self, base: NodeId, sub: NodeId, sup: NodeId, movable: bool) -> NodeId {
+        let node = match (sub.is_some(), sup.is_some()) {
+            (true, true) => CompactNode::UnderOver {
+                base,
+                under: sub,
+                over: sup,
+                movable_limits: movable,
+            },
+            (true, false) => CompactNode::Underscript {
+                base,
+                under: sub,
+                movable_limits: movable,
+            },
+            (false, true) => CompactNode::Overscript {
+                base,
+                over: sup,
+                movable_limits: movable,
+            },
+            (false, false) => return base,
+        };
+        self.arena.push_node(node)
     }
 
     fn make_nary(&mut self, op: char, sub: NodeId, sup: NodeId, limits: LimitStyle) -> NodeId {

@@ -474,6 +474,22 @@ impl AstArena {
         &self.nodes[id.index()]
     }
 
+    /// Look through colour and singleton rows when inspecting an operator.
+    pub(crate) fn operator_core(&self, mut id: NodeId) -> NodeId {
+        loop {
+            match *self.node(id) {
+                CompactNode::Color { content, .. } => id = content,
+                CompactNode::Row(span) => {
+                    let &[child] = self.children(span) else {
+                        return id;
+                    };
+                    id = child;
+                },
+                _ => return id,
+            }
+        }
+    }
+
     /// Return a node when `id` is a valid handle for this arena.
     ///
     /// Handles are arena-local. An id copied from another arena can still be
