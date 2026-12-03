@@ -5,9 +5,7 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
-
-## [0.2.0]
+## [0.1.0] - Unreleased
 
 ### Added
 
@@ -71,6 +69,133 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   numerals keep their radix, polar complex numbers keep their angle, and
   authored table rows, cases, and stretch metadata remain available to native
   writers. Irreducible target losses remain explicit writer diagnostics.
+
+- Font sizes as typesetting attributes of nodes (`ast::NodeAttrs`,
+  `FontSize`, `MathNode::Attributed`, `AstArena::attrs`): the sizes MTEF
+  gives characters where a template does not imply them, MathML absolute
+  `mathsize` and OMML `w:sz`. `NodeAttrs::glyph_size` is the size of a node's
+  own sign, the operator of an n-ary node or the mark of an accent (MTEF,
+  MathML `<mo mathsize>`, OMML `m:ctrlPr`). The MathML, OMML
+  (`OmmlRunProperties::WordprocessingMl`) and MTEF writers write them and the
+  renderer draws them. The LaTeX writer writes the nearest size command
+  within 10 %, and in scripts only `\textstyle`, `\scriptstyle` or
+  `\scriptscriptstyle`; other sizes are dropped with an Info diagnostic, as
+  are those of signs and of operator names with scripts.
+  `Config::typesetting` (`TypesettingPolicy`) selects whether approximated
+  sizes, and in UnicodeMath dropped ones, are reported too. `MathExpr::meta`
+  holds the size of ordinary text. Not kept: the sizes of delimiters (MTEF
+  reports them), of other OMML objects' `m:ctrlPr`, DrawingML `sz`, MathML
+  `mathsize` on table rows and cells, and the symbol and
+  sub-symbol typesizes of MTEF characters (reported as Info; pictures of
+  documents do not settle them, and MTEF 3 does not record their size).
+- **Breaking (behavior):** `AstArena::node_mut` removes the typesetting
+  attributes of the node it returns, which may become another node.
+- **Breaking:** `MathExpr`, `CompactExpr` and `Config` have a new field each
+  (`meta`, `meta`, `typesetting`), and `MathNode` a new variant.
+- **Breaking (behavior):** MTEF runs of text, digits or function names are
+  split where their size changes; absolute MathML sizes are attributes instead
+  of being dropped with a warning (accent and operator signs included); OMML
+  `w:sz` is no longer a diagnostic and an invalid value is an error in
+  `Strictness::Strict`.
+- The MTEF reader reads MTEF 2 (Equation Editor 1.x and 2.x, MathType 3.0) and
+  MTEF 4 (MathType 3.5), which were errors before. New variants
+  `MtefVersion::V2` and `MtefVersion::V4` (the enum is `#[non_exhaustive]`, so
+  this is not a breaking change). The writer still writes only MTEF 3 and 5:
+  `MtefWriteOptions::from_info` maps an MTEF 2 or 4 equation to MTEF 3
+  (Equation Editor 3.0) when Equation Editor generated it, else to MTEF 5
+  (MathType 6). `docs/mtef-legacy.md` lists what the reading rests on.
+- The TeX primitives `\overwithdelims`, `\atopwithdelims` and
+  `\abovewithdelims` (supported by MathJax; KaTeX 0.16 rejects them):
+  `{a \overwithdelims() b}`, `{a \atopwithdelims[] b}` and
+  `{a \abovewithdelims\{\} 0pt b}` read as the equivalent `\genfrac`
+  (fences around a fraction with or without its rule; `.` is the null
+  delimiter). They were undefined commands.
+- The LaTeX `\displaylimits` placement modifier.
+- LaTeX macro definitions take effect in source order. Group-local and global
+  definitions, `\let`, `\futurelet`, expanded and protected definitions, and
+  delimited parameters preserve token meanings. Declared environments accept
+  opening arguments and an optional first default.
+- LaTeX branch selectors choose from unexpanded tokens. `\TextOrMath`
+  follows text arguments and their inline math, and `\@ifnextchar` can look
+  through a macro replacement into the caller's remaining input.
+- LaTeX `\@binrel` applies the first argument's binary, relation, or ordinary
+  spacing class to the second argument, including when the sample is a group.
+- **OMML paragraphs.** `OmmlReader::parse_paragraph` reads an `m:oMathPara`
+  as separate equations plus its `m:jc` justification (`OmmlParagraph`,
+  `OmmlJustification`); `OmmlWriter::write_paragraph` writes them back.
+- **OMML writer options.** `OmmlOptions` selects the host run-property
+  dialect (`OmmlRunProperties::None`, the default, `WordprocessingMl` or
+  `DrawingMl`) and an optional display block (`m:oMathPara` with `m:jc`).
+  Available through `OmmlWriter::write_with_options` and
+  `ConvertResult::to_omml_with_options`.
+
+- `Error::MtefWrite`: the MTEF writer refuses output its reader would not
+  read back (a writer defect) instead of returning it.
+- **Binary MTEF output:** `ConvertResult::to_mtef_bytes` /
+  `to_mtef_bytes_with_diagnostics` and `MtefWriter::write_bytes` write MTEF 5
+  (MathType, `Equation.DSMT4`) or MTEF 3 (Equation Editor 3.x,
+  `Equation.3`), optionally with the 28-byte OLE `EQNOLEFILEHDR`.
+  `MtefWriteOptions` selects the version and the header's product identity;
+  `MtefWriteOptions::from_info` keeps the kind of an equation read from MTEF.
+- **Binary MTEF input:** `from_mtef_bytes` / `from_mtef_bytes_with` read bare
+  MTEF data or an OLE `Equation Native` stream (the 28-byte `EQNOLEFILEHDR` is
+  detected and validated) and apply the same depth check and normalization as
+  `convert`. `ConvertResult::mtef_info` returns an `MtefInfo` with the MTEF
+  version, platform, product and version, MTEF 5 application key and inline
+  flag, and the OLE header.
+- **Resource limits:** `Config::max_nodes` (AST nodes, default 1 000 000) and
+  `Config::max_depth` (AST depth, default and ceiling 128), with
+  `Error::LimitExceeded` and `LimitKind` naming the limit that was hit
+  (`Nodes`, `Depth`, or `ListLength` for a node with more than 65 535
+  children). The LaTeX, MTEF and UnicodeMath readers enforce the node limit
+  while they build nodes. MTEF and UnicodeMath enforce the depth limit while
+  they build nodes, and the depth validators now report `LimitExceeded` instead
+  of `Unsupported`. LaTeX proof-tree, XY-diagram and `numcases` builders stop
+  promptly when the node limit is reached instead of recovering into more
+  nodes.
+- Actuarial angles (`\angl` and `\angln`) retain their top and right rules in
+  LaTeX, MathML, OMML, MTEF v5, UnicodeMath, and both SVG and raster rendering.
+  Text-box arguments preserve upright text and inline math.
+- LaTeX `\reflectbox` and `\mathreflectbox` preserve an explicit horizontal
+  reflection through the AST and SVG/raster renderers. MathML uses a
+  `data-mathema-reflect` marker with a CSS `scaleX(-1)` style so mathema can
+  read its own output back.
+
+- **Configurable input-size limit at all reader entry points.** `Config` gains
+  a `max_input_bytes` field (default 4 MiB, `None` to disable). Inputs larger
+  than the limit are rejected with `Error::InputTooLarge` before any
+  tokenization or parsing work is done.
+- **`Error::InputTooLarge` and `LatexParseError::ExpansionLimit`** error
+  variants.
+- **MSRV policy:** the crate now declares `rust-version = "1.88"` (required by
+  the `let`-chains it uses) in `Cargo.toml`.
+- **Lint gates:** a `[lints]` table plus a CI workflow that runs
+  `cargo fmt --check`, `cargo clippy --all-features -- -D warnings`, the test
+  suite, and a fuzz smoke job.
+- **Publish hygiene:** `Cargo.toml` now declares `repository`, `homepage`,
+  `readme`, `keywords`, and `categories`, plus an `exclude` list that drops the
+  multi-megabyte format specs, internal planning docs, demo web/WASM apps,
+  debug examples, and test fixtures from the published tarball (172 → 111
+  files).
+- **CI coverage for the library-only and docs paths:** new jobs run
+  `cargo build`/`cargo test --no-default-features` (the common
+  `default-features = false` consumer path) and
+  `cargo doc --no-deps --all-features` with `-D warnings`.
+- **Crate-level `//!` documentation** on `lib.rs` with a runnable quick-start
+  example and a feature-flag overview.
+- **`wasm32` and `cargo audit` CI jobs:** a new job builds
+  `--target wasm32-unknown-unknown --no-default-features --features wasm`, and
+  another runs `cargo audit` against the dependency tree.
+- **MTEF `tmBOX` and `tmSTRIKE` support (reader + writer).** The reader now maps
+  `tmBOX` → `Boxed` and `tmSTRIKE` → `Cancel` (with stroke direction from the
+  variation bits) instead of warning-and-flattening, and the writer emits both
+  templates for `Boxed`/`Cancel` nodes instead of silently dropping the box /
+  cross-out. Reader coverage is now 35 of 38 selectors.
+- **Idempotent round-trip proptests for OMML and MTEF**, plus a `fuzz_omml_roundtrip`
+  target; the proptest AST generator now covers all 30 `MathNode` variants and
+  all 14 text styles, so the "writers never panic" properties exercise the full
+  AST. (UnicodeMath remains a deliberately lossy linear format and is not
+  asserted idempotent — see the test note.)
 
 ### Changed
 
@@ -656,6 +781,150 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   size its glyph is chosen at), so exhaustive pattern matches on it must add
   `..` or the field.
 
+- An undefined LaTeX control sequence is kept as itself instead of becoming
+  identifier letters that merge with what follows (`\foo x` used to give
+  `foox`). It is the new `MathNode::UndefinedCommand` (and
+  `CompactNode::UndefinedCommand`), holding its spelling and the brace groups
+  written directly after it, which may be its arguments (`\foo{a}{}`).
+  Like KaTeX with `throwOnError: false` it renders upright in KaTeX's error
+  colour (`#cc0000`); LaTeX output spells it as inert text by default (see
+  below), MathML writes MathJax's
+  `<merror><mtext>\foo</mtext><mrow>a</mrow>…</merror>`, which the MathML
+  reader reads back, and OMML, UnicodeMath (arguments in parentheses) and
+  MTEF write it as text. Each
+  name is reported once as an `undefined control sequence \foo` warning, in
+  strict and lenient mode alike (the first 100 names, then one summary).
+  `\right`, `\end`, `\multicolumn`, `\cellcolor`, `\rowcolor` and
+  `\columncolor` outside their context are reported as misplaced and written
+  in braces. Text mode (`\text{\foo}`) is unchanged, and a builtin macro met
+  where the preprocessor did not run (inside some rewritten `\ce` text) keeps
+  its identifier spelling with a `control sequence \tr is not expanded here`
+  warning. `CompactNode` gains a variant, so code matching it exhaustively
+  needs an arm.
+- LaTeX output never contains an unknown command as live LaTeX by default.
+  With the default `Config::undefined_commands` (`UndefinedCommands::Escape`)
+  the LaTeX writer spells an undefined command as visible, inert text with
+  its groups as literal braces, `\mathord{\text{\textbackslash{}foo}\{a\}}`,
+  which reads back stably (before, it was the identifier letters `fooa`).
+  `Config::with_undefined_commands(UndefinedCommands::Keep)` writes it back
+  live (`\foo{a}`); that mode is best effort and not safe for untrusted
+  input compiled with file, Lua or shell access. In both modes, as defence
+  in depth only, a fixed list of dangerous primitives (`\input`,
+  `\write`, `\immediate`, `\catcode`, `\usepackage`, `\directlua`,
+  `\lstinputlisting`, the `\def`/`\let` family and others; see
+  `ast::undefined`) is never written live: it is spelled like the default
+  inert text in both modes (`\mathord{\text{\textbackslash{}input}\{x\}}`)
+  and reported with a `control sequence \input is not allowed and was kept
+  as text` warning. The MathML reader
+  reads `<merror><mtext>\foo</mtext>…` as an undefined command only for a
+  name the LaTeX reader itself keeps as undefined, and the writers write a
+  node built through the API or serde with any other name as text. The AST
+  node, diagnostics, MathML and rendering are the same in both modes.
+- A `#RRGGBB` colour in `\textcolor`/`\color` is stored in lower case, the way
+  its `\textcolor[HTML]{…}` spelling reads back, so it round-trips stably.
+
+- LaTeX script arguments reuse canonical token grouping for mapped Unicode
+  symbols, keeping preferred control words such as `\Re` stable across writes.
+
+- CLI parsing keeps LaTeX source whitespace intact, including a trailing `\ `
+  control-space command, while retaining trimming for other input formats.
+
+- SVG and raster rendering reject non-finite or non-positive `font_size_px`
+  values; raster rendering applies the same validation to its `scale` factor.
+
+- MTEF writer rewritten to follow `MTEFv5.md` and `MTEFv3.md` and the layout
+  MathType and Equation Editor write: header, MathType's default encoding,
+  font and EQN_PREFS definitions (MTEF 5), typesize records where the size
+  changes, script templates after their base, roots with the radicand before
+  the index, big operators with main, lower and upper slots, the 0x10 / 0x20
+  limit bits and their operator characters, fence, arrow and accent
+  characters after template slots, piles and matrices, embellishments, and
+  the final END. Leading scripts are written before their base, Far East
+  text in the Far East text style with its font, and MT Extra font
+  positions only where real files confirm them. Its output reads back in
+  Strict mode; `to_mtef` still returns MTEF 5 as hex.
+
+- **Breaking: list builders are fallible.** `AstArena::push_children`,
+  `CompactExpr::from_math_expr`, `CompactParseResult::from_parse_result` and
+  `normalize_compact_expr` return `Result` and refuse a node with more than
+  `AstArena::MAX_CHILDREN` (65 535) children with `LimitKind::ListLength`.
+  Parsers that cannot return an error where they build a list use
+  `AstArena::push_children_deferred` and report it through
+  `AstArena::check_limits`, which also reports `LimitKind::ArenaSize` when
+  nodes, child references or string bytes would outgrow 32-bit indices.
+- `from_latex_with`, `from_mathml_with`, `from_omml_with` and
+  `from_unicode_math_with` now check `Config::max_depth`.
+- **The OMML reader is strict.** In Strict mode malformed XML (mismatched or
+  missing end tags, unclosed comments, truncated input, undeclared entities,
+  duplicate attributes), unknown math elements, invalid property values and
+  duplicated arguments are errors naming the element. Lenient mode skips them
+  with a warning. Valid properties without an AST equivalent, including host
+  run properties such as `w:sz` or `a:latin`, are dropped with an `Info`
+  diagnostic naming them. Element nesting, child counts and matrix sizes are
+  bounded, and the padding of short matrix rows and declared columns beyond
+  the widest row are limited across the whole input in proportion to its
+  length.
+- **The OMML reader keeps more structure.** `m:eqArr` reads as an `Array`
+  with `add_jot`: `&` alignment points in its rows become right/left
+  alternating columns, rows without them a single centred column; `m:box` as a `MathAtom` (`Op` with `m:opEmu`);
+  `m:nor` runs as `Text` with their whitespace; `m:func` as
+  `Row[name, U+2061, argument]` (a plain `sin` run stays an operator);
+  explicit `m:sty="p"` as upright `Styled`; `w:color` and DrawingML
+  `a:solidFill` as color; math alphanumeric letters (as PowerPoint stores
+  them) as base letters with a style. On/off properties without a value now
+  mean "on", `m:phant` content is shown unless `m:show` is off (so Word's
+  `\smash` stays visible), an empty `m:nary` character is refused instead of
+  becoming an integral, and the `m:bar` and `m:d` defaults follow the schema.
+- **The OMML writer output follows the schema.** `m:scr` precedes `m:sty`,
+  `m:dPr` children are in schema order, required arguments are always
+  present, `m:eqArr` (with `&` alignment points for aligned columns) and
+  `m:box` are written back, `m:show` is written only to hide phantom content, operators are plain
+  upright runs, text keeps its whitespace (`xml:space="preserve"`), and
+  cancellations hide the box sides. Color is written only into the host run
+  properties and never into `m:rPr`; without a host dialect it is reported as
+  lost. Loss diagnostics now come from the writer itself.
+- **`#RRGGBB` colors reach LaTeX** as `\textcolor[HTML]{RRGGBB}` instead of
+  being dropped during normalization.
+- **UnicodeMath matrices no longer drop content silently.** In Strict mode a
+  `■(…)` matrix with content that is not an element (for example the `#` in
+  `■(a#b)` or an unclosed `(`) is not read as a matrix, so the input from
+  there on is kept as text, like other content the reader cannot parse.
+  Lenient mode still skips such content and reports it with one warning per
+  matrix (the number of skipped runs and their span), at most 32 warnings
+  plus a summary. Whitespace between cells is still ignored. Matrix cells
+  count towards `Config::max_nodes` as they are read, and a matrix whose
+  padded rows would exceed 65 535 cells is refused with
+  `LimitKind::ListLength`.
+- **Invisible operators** (U+2061–U+2064) are written as zero-width
+  `\\mathord{}` atoms in LaTeX and dropped in MTEF instead of being emitted
+  as raw characters.
+
+- `from_mtef` / `from_mtef_with` (hex input) now go through the binary path
+  above, so they also accept `Equation Native` streams, normalize the AST and
+  report `mtef_info`.
+- MTEF reader rewritten to follow `MTEFv3.md` and `MTEFv5.md`: MTEF 3 and
+  MTEF 5 template selectors are decoded with their own tables, script
+  templates attach to the preceding item, function names become one operator,
+  text and digit runs become one node, and fences, roots, big operators with
+  limits (stored main, lower, upper), limit templates, matrices, piles,
+  embellishments, arrows, braces, intervals, Dirac brackets, strikes and boxes
+  map onto the AST. Fonts, sizes, nudges, rulers and colours are read and not
+  kept.
+
+- **The SVG compact render path uses the arena layout engine.**
+  `render_to_svg_compact` (and therefore `convert(.., Svg)`) builds layout
+  through the arena `LayoutBuilder` (now over a pooled, reused arena — see
+  **Performance**). The `~1.25–1.77×` figure reported by the `layout` benchmark
+  is **layout-only**; because SVG emit dominates end-to-end render time, the
+  full-pipeline speedup is small regardless. Output is unchanged (guarded by a
+  byte-equality test against the heap path).
+- **Raster shares the SVG arena layout.** PNG/JPEG (`to_png()` / `to_jpeg()`,
+  `render_to_image_compact`) now lay out through the same compact arena
+  `LayoutBuilder` as SVG (see **Performance**), rather than a separate
+  compact→heap engine. The parse/convert pipeline's compact speedups (parse
+  `~1.88×`, writers `2.5–4.7×`) are unaffected and measured
+  separately.
+
 ### Deprecated
 
 - `render_to_svg` and its `_with_limits`, `_with_diagnostics`, `_compact`,
@@ -894,233 +1163,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `\\char` tokens, preserving C0, C1, and DEL symbols when the result is
   parsed and written again.
 
-### Added
-
-- Font sizes as typesetting attributes of nodes (`ast::NodeAttrs`,
-  `FontSize`, `MathNode::Attributed`, `AstArena::attrs`): the sizes MTEF
-  gives characters where a template does not imply them, MathML absolute
-  `mathsize` and OMML `w:sz`. `NodeAttrs::glyph_size` is the size of a node's
-  own sign, the operator of an n-ary node or the mark of an accent (MTEF,
-  MathML `<mo mathsize>`, OMML `m:ctrlPr`). The MathML, OMML
-  (`OmmlRunProperties::WordprocessingMl`) and MTEF writers write them and the
-  renderer draws them. The LaTeX writer writes the nearest size command
-  within 10 %, and in scripts only `\textstyle`, `\scriptstyle` or
-  `\scriptscriptstyle`; other sizes are dropped with an Info diagnostic, as
-  are those of signs and of operator names with scripts.
-  `Config::typesetting` (`TypesettingPolicy`) selects whether approximated
-  sizes, and in UnicodeMath dropped ones, are reported too. `MathExpr::meta`
-  holds the size of ordinary text. Not kept: the sizes of delimiters (MTEF
-  reports them), of other OMML objects' `m:ctrlPr`, DrawingML `sz`, MathML
-  `mathsize` on table rows and cells, and the symbol and
-  sub-symbol typesizes of MTEF characters (reported as Info; pictures of
-  documents do not settle them, and MTEF 3 does not record their size).
-- **Breaking (behavior):** `AstArena::node_mut` removes the typesetting
-  attributes of the node it returns, which may become another node.
-- **Breaking:** `MathExpr`, `CompactExpr` and `Config` have a new field each
-  (`meta`, `meta`, `typesetting`), and `MathNode` a new variant.
-- **Breaking (behavior):** MTEF runs of text, digits or function names are
-  split where their size changes; absolute MathML sizes are attributes instead
-  of being dropped with a warning (accent and operator signs included); OMML
-  `w:sz` is no longer a diagnostic and an invalid value is an error in
-  `Strictness::Strict`.
-- The MTEF reader reads MTEF 2 (Equation Editor 1.x and 2.x, MathType 3.0) and
-  MTEF 4 (MathType 3.5), which were errors before. New variants
-  `MtefVersion::V2` and `MtefVersion::V4` (the enum is `#[non_exhaustive]`, so
-  this is not a breaking change). The writer still writes only MTEF 3 and 5:
-  `MtefWriteOptions::from_info` maps an MTEF 2 or 4 equation to MTEF 3
-  (Equation Editor 3.0) when Equation Editor generated it, else to MTEF 5
-  (MathType 6). `docs/mtef-legacy.md` lists what the reading rests on.
-- The TeX primitives `\overwithdelims`, `\atopwithdelims` and
-  `\abovewithdelims` (supported by MathJax; KaTeX 0.16 rejects them):
-  `{a \overwithdelims() b}`, `{a \atopwithdelims[] b}` and
-  `{a \abovewithdelims\{\} 0pt b}` read as the equivalent `\genfrac`
-  (fences around a fraction with or without its rule; `.` is the null
-  delimiter). They were undefined commands.
-- The LaTeX `\displaylimits` placement modifier.
-- LaTeX macro definitions take effect in source order. Group-local and global
-  definitions, `\let`, `\futurelet`, expanded and protected definitions, and
-  delimited parameters preserve token meanings. Declared environments accept
-  opening arguments and an optional first default.
-- LaTeX branch selectors choose from unexpanded tokens. `\TextOrMath`
-  follows text arguments and their inline math, and `\@ifnextchar` can look
-  through a macro replacement into the caller's remaining input.
-- LaTeX `\@binrel` applies the first argument's binary, relation, or ordinary
-  spacing class to the second argument, including when the sample is a group.
-- **OMML paragraphs.** `OmmlReader::parse_paragraph` reads an `m:oMathPara`
-  as separate equations plus its `m:jc` justification (`OmmlParagraph`,
-  `OmmlJustification`); `OmmlWriter::write_paragraph` writes them back.
-- **OMML writer options.** `OmmlOptions` selects the host run-property
-  dialect (`OmmlRunProperties::None`, the default, `WordprocessingMl` or
-  `DrawingMl`) and an optional display block (`m:oMathPara` with `m:jc`).
-  Available through `OmmlWriter::write_with_options` and
-  `ConvertResult::to_omml_with_options`.
-
-- `Error::MtefWrite`: the MTEF writer refuses output its reader would not
-  read back (a writer defect) instead of returning it.
-- **Binary MTEF output:** `ConvertResult::to_mtef_bytes` /
-  `to_mtef_bytes_with_diagnostics` and `MtefWriter::write_bytes` write MTEF 5
-  (MathType, `Equation.DSMT4`) or MTEF 3 (Equation Editor 3.x,
-  `Equation.3`), optionally with the 28-byte OLE `EQNOLEFILEHDR`.
-  `MtefWriteOptions` selects the version and the header's product identity;
-  `MtefWriteOptions::from_info` keeps the kind of an equation read from MTEF.
-- **Binary MTEF input:** `from_mtef_bytes` / `from_mtef_bytes_with` read bare
-  MTEF data or an OLE `Equation Native` stream (the 28-byte `EQNOLEFILEHDR` is
-  detected and validated) and apply the same depth check and normalization as
-  `convert`. `ConvertResult::mtef_info` returns an `MtefInfo` with the MTEF
-  version, platform, product and version, MTEF 5 application key and inline
-  flag, and the OLE header.
-- **Resource limits:** `Config::max_nodes` (AST nodes, default 1 000 000) and
-  `Config::max_depth` (AST depth, default and ceiling 128), with
-  `Error::LimitExceeded` and `LimitKind` naming the limit that was hit
-  (`Nodes`, `Depth`, or `ListLength` for a node with more than 65 535
-  children). The LaTeX, MTEF and UnicodeMath readers enforce the node limit
-  while they build nodes. MTEF and UnicodeMath enforce the depth limit while
-  they build nodes, and the depth validators now report `LimitExceeded` instead
-  of `Unsupported`. LaTeX proof-tree, XY-diagram and `numcases` builders stop
-  promptly when the node limit is reached instead of recovering into more
-  nodes.
-- Actuarial angles (`\angl` and `\angln`) retain their top and right rules in
-  LaTeX, MathML, OMML, MTEF v5, UnicodeMath, and both SVG and raster rendering.
-  Text-box arguments preserve upright text and inline math.
-- LaTeX `\reflectbox` and `\mathreflectbox` preserve an explicit horizontal
-  reflection through the AST and SVG/raster renderers. MathML uses a
-  `data-mathema-reflect` marker with a CSS `scaleX(-1)` style so mathema can
-  read its own output back.
-
-### Changed
-
-- An undefined LaTeX control sequence is kept as itself instead of becoming
-  identifier letters that merge with what follows (`\foo x` used to give
-  `foox`). It is the new `MathNode::UndefinedCommand` (and
-  `CompactNode::UndefinedCommand`), holding its spelling and the brace groups
-  written directly after it, which may be its arguments (`\foo{a}{}`).
-  Like KaTeX with `throwOnError: false` it renders upright in KaTeX's error
-  colour (`#cc0000`); LaTeX output spells it as inert text by default (see
-  below), MathML writes MathJax's
-  `<merror><mtext>\foo</mtext><mrow>a</mrow>…</merror>`, which the MathML
-  reader reads back, and OMML, UnicodeMath (arguments in parentheses) and
-  MTEF write it as text. Each
-  name is reported once as an `undefined control sequence \foo` warning, in
-  strict and lenient mode alike (the first 100 names, then one summary).
-  `\right`, `\end`, `\multicolumn`, `\cellcolor`, `\rowcolor` and
-  `\columncolor` outside their context are reported as misplaced and written
-  in braces. Text mode (`\text{\foo}`) is unchanged, and a builtin macro met
-  where the preprocessor did not run (inside some rewritten `\ce` text) keeps
-  its identifier spelling with a `control sequence \tr is not expanded here`
-  warning. `CompactNode` gains a variant, so code matching it exhaustively
-  needs an arm.
-- LaTeX output never contains an unknown command as live LaTeX by default.
-  With the default `Config::undefined_commands` (`UndefinedCommands::Escape`)
-  the LaTeX writer spells an undefined command as visible, inert text with
-  its groups as literal braces, `\mathord{\text{\textbackslash{}foo}\{a\}}`,
-  which reads back stably (before, it was the identifier letters `fooa`).
-  `Config::with_undefined_commands(UndefinedCommands::Keep)` writes it back
-  live (`\foo{a}`); that mode is best effort and not safe for untrusted
-  input compiled with file, Lua or shell access. In both modes, as defence
-  in depth only, a fixed list of dangerous primitives (`\input`,
-  `\write`, `\immediate`, `\catcode`, `\usepackage`, `\directlua`,
-  `\lstinputlisting`, the `\def`/`\let` family and others; see
-  `ast::undefined`) is never written live: it is spelled like the default
-  inert text in both modes (`\mathord{\text{\textbackslash{}input}\{x\}}`)
-  and reported with a `control sequence \input is not allowed and was kept
-  as text` warning. The MathML reader
-  reads `<merror><mtext>\foo</mtext>…` as an undefined command only for a
-  name the LaTeX reader itself keeps as undefined, and the writers write a
-  node built through the API or serde with any other name as text. The AST
-  node, diagnostics, MathML and rendering are the same in both modes.
-- A `#RRGGBB` colour in `\textcolor`/`\color` is stored in lower case, the way
-  its `\textcolor[HTML]{…}` spelling reads back, so it round-trips stably.
-
-- LaTeX script arguments reuse canonical token grouping for mapped Unicode
-  symbols, keeping preferred control words such as `\Re` stable across writes.
-
-- CLI parsing keeps LaTeX source whitespace intact, including a trailing `\ `
-  control-space command, while retaining trimming for other input formats.
-
-- SVG and raster rendering reject non-finite or non-positive `font_size_px`
-  values; raster rendering applies the same validation to its `scale` factor.
-
-- MTEF writer rewritten to follow `MTEFv5.md` and `MTEFv3.md` and the layout
-  MathType and Equation Editor write: header, MathType's default encoding,
-  font and EQN_PREFS definitions (MTEF 5), typesize records where the size
-  changes, script templates after their base, roots with the radicand before
-  the index, big operators with main, lower and upper slots, the 0x10 / 0x20
-  limit bits and their operator characters, fence, arrow and accent
-  characters after template slots, piles and matrices, embellishments, and
-  the final END. Leading scripts are written before their base, Far East
-  text in the Far East text style with its font, and MT Extra font
-  positions only where real files confirm them. Its output reads back in
-  Strict mode; `to_mtef` still returns MTEF 5 as hex.
-
-- **Breaking: list builders are fallible.** `AstArena::push_children`,
-  `CompactExpr::from_math_expr`, `CompactParseResult::from_parse_result` and
-  `normalize_compact_expr` return `Result` and refuse a node with more than
-  `AstArena::MAX_CHILDREN` (65 535) children with `LimitKind::ListLength`.
-  Parsers that cannot return an error where they build a list use
-  `AstArena::push_children_deferred` and report it through
-  `AstArena::check_limits`, which also reports `LimitKind::ArenaSize` when
-  nodes, child references or string bytes would outgrow 32-bit indices.
-- `from_latex_with`, `from_mathml_with`, `from_omml_with` and
-  `from_unicode_math_with` now check `Config::max_depth`.
-- **The OMML reader is strict.** In Strict mode malformed XML (mismatched or
-  missing end tags, unclosed comments, truncated input, undeclared entities,
-  duplicate attributes), unknown math elements, invalid property values and
-  duplicated arguments are errors naming the element. Lenient mode skips them
-  with a warning. Valid properties without an AST equivalent, including host
-  run properties such as `w:sz` or `a:latin`, are dropped with an `Info`
-  diagnostic naming them. Element nesting, child counts and matrix sizes are
-  bounded, and the padding of short matrix rows and declared columns beyond
-  the widest row are limited across the whole input in proportion to its
-  length.
-- **The OMML reader keeps more structure.** `m:eqArr` reads as an `Array`
-  with `add_jot`: `&` alignment points in its rows become right/left
-  alternating columns, rows without them a single centred column; `m:box` as a `MathAtom` (`Op` with `m:opEmu`);
-  `m:nor` runs as `Text` with their whitespace; `m:func` as
-  `Row[name, U+2061, argument]` (a plain `sin` run stays an operator);
-  explicit `m:sty="p"` as upright `Styled`; `w:color` and DrawingML
-  `a:solidFill` as color; math alphanumeric letters (as PowerPoint stores
-  them) as base letters with a style. On/off properties without a value now
-  mean "on", `m:phant` content is shown unless `m:show` is off (so Word's
-  `\smash` stays visible), an empty `m:nary` character is refused instead of
-  becoming an integral, and the `m:bar` and `m:d` defaults follow the schema.
-- **The OMML writer output follows the schema.** `m:scr` precedes `m:sty`,
-  `m:dPr` children are in schema order, required arguments are always
-  present, `m:eqArr` (with `&` alignment points for aligned columns) and
-  `m:box` are written back, `m:show` is written only to hide phantom content, operators are plain
-  upright runs, text keeps its whitespace (`xml:space="preserve"`), and
-  cancellations hide the box sides. Color is written only into the host run
-  properties and never into `m:rPr`; without a host dialect it is reported as
-  lost. Loss diagnostics now come from the writer itself.
-- **`#RRGGBB` colors reach LaTeX** as `\textcolor[HTML]{RRGGBB}` instead of
-  being dropped during normalization.
-- **UnicodeMath matrices no longer drop content silently.** In Strict mode a
-  `■(…)` matrix with content that is not an element (for example the `#` in
-  `■(a#b)` or an unclosed `(`) is not read as a matrix, so the input from
-  there on is kept as text, like other content the reader cannot parse.
-  Lenient mode still skips such content and reports it with one warning per
-  matrix (the number of skipped runs and their span), at most 32 warnings
-  plus a summary. Whitespace between cells is still ignored. Matrix cells
-  count towards `Config::max_nodes` as they are read, and a matrix whose
-  padded rows would exceed 65 535 cells is refused with
-  `LimitKind::ListLength`.
-- **Invisible operators** (U+2061–U+2064) are written as zero-width
-  `\\mathord{}` atoms in LaTeX and dropped in MTEF instead of being emitted
-  as raw characters.
-
-- `from_mtef` / `from_mtef_with` (hex input) now go through the binary path
-  above, so they also accept `Equation Native` streams, normalize the AST and
-  report `mtef_info`.
-- MTEF reader rewritten to follow `MTEFv3.md` and `MTEFv5.md`: MTEF 3 and
-  MTEF 5 template selectors are decoded with their own tables, script
-  templates attach to the preceding item, function names become one operator,
-  text and digit runs become one node, and fences, roots, big operators with
-  limits (stored main, lower, upper), limit templates, matrices, piles,
-  embellishments, arrows, braces, intervals, Dirac brackets, strikes and boxes
-  map onto the AST. Fonts, sizes, nudges, rulers and colours are read and not
-  kept.
-
-### Fixed
-
 - MathML text preserves supported `mathvariant` values. Both writers encode
   significant leading, trailing, and repeated spaces using nonbreaking spaces.
   The reader collapses ordinary XML whitespace in tokens.
@@ -1205,147 +1247,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   skipping them; Lenient mode reports each recovery as a warning. The MTEF
   writer does not yet write the final END, so its output reads in Lenient
   mode only.
-
-### Security
-
-- A MATRIX record could make the MTEF reader allocate every declared cell
-  without reading input (a 128 KiB input used about 1.9 GB). Cells are now
-  only created for records that are present, and node count and nesting depth
-  are bounded by `Config`.
-- The UnicodeMath reader backtracked exponentially: an unclosed bracket under
-  a script, n-ary operator, radical or matrix was parsed again by every
-  fallback at every nesting level (an 830-byte input used 10 GB and nested
-  box operators could overflow the stack), and every enclosing unclosed
-  matrix re-read the rest of the input (126 nested `■(` before 2 MB took
-  18 s). It now parses in linear time and
-  enforces `Config::max_nodes` and `Config::max_depth`, failing with
-  `Error::LimitExceeded` in Strict and Lenient mode; nesting that used to fail
-  with `Error::UnicodeMathParse` now reports `LimitKind::Depth`.
-
-## [0.1.0] - 2026-06-19
-
-### Security
-
-- **Fixed a stack-overflow denial-of-service in the MTEF reader.** Deeply
-  nested MTEF input (PILE/template/line recursion) had no parse-depth limit and
-  could abort the process with a stack overflow before the post-parse
-  `validate_compact_depth` ran — a ~70 KB input (well inside the 4 MiB budget)
-  was enough. The reader now enforces `MAX_PARSE_DEPTH = 128` during parsing,
-  matching the other four readers, and rejects deeper input with an error.
-- **`MtefReader::parse_bytes` now honors `Config::max_input_bytes`.** The public
-  raw-bytes entry point previously bypassed the input-size limit; oversized byte
-  slices are now rejected with `Error::InputTooLarge`.
-- **Fixed a remotely-triggerable denial-of-service in macro expansion.**
-  `\newcommand`/`\def` bodies that expand to a self-replicating macro (e.g.
-  `\newcommand{\a}{\a\a}\a`) previously grew the working string exponentially —
-  the 64-iteration cap did not bound output size, so a ~30-byte input could
-  exhaust memory and CPU. Expansion output is now capped (per input, at least
-  1 MiB) and exceeding it returns a `LatexParse` error instead of hanging.
-
-### Added
-
-- **Configurable input-size limit at all reader entry points.** `Config` gains
-  a `max_input_bytes` field (default 4 MiB, `None` to disable). Inputs larger
-  than the limit are rejected with `Error::InputTooLarge` before any
-  tokenization or parsing work is done.
-- **`Error::InputTooLarge` and `LatexParseError::ExpansionLimit`** error
-  variants.
-- **MSRV policy:** the crate now declares `rust-version = "1.88"` (required by
-  the `let`-chains it uses) in `Cargo.toml`.
-- **Lint gates:** a `[lints]` table plus a CI workflow that runs
-  `cargo fmt --check`, `cargo clippy --all-features -- -D warnings`, the test
-  suite, and a fuzz smoke job.
-- **Publish hygiene:** `Cargo.toml` now declares `repository`, `homepage`,
-  `readme`, `keywords`, and `categories`, plus an `exclude` list that drops the
-  multi-megabyte format specs, internal planning docs, demo web/WASM apps,
-  debug examples, and test fixtures from the published tarball (172 → 111
-  files).
-- **CI coverage for the library-only and docs paths:** new jobs run
-  `cargo build`/`cargo test --no-default-features` (the common
-  `default-features = false` consumer path) and
-  `cargo doc --no-deps --all-features` with `-D warnings`.
-- **Crate-level `//!` documentation** on `lib.rs` with a runnable quick-start
-  example and a feature-flag overview.
-- **`wasm32` and `cargo audit` CI jobs:** a new job builds
-  `--target wasm32-unknown-unknown --no-default-features --features wasm`, and
-  another runs `cargo audit` against the dependency tree.
-- **MTEF `tmBOX` and `tmSTRIKE` support (reader + writer).** The reader now maps
-  `tmBOX` → `Boxed` and `tmSTRIKE` → `Cancel` (with stroke direction from the
-  variation bits) instead of warning-and-flattening, and the writer emits both
-  templates for `Boxed`/`Cancel` nodes instead of silently dropping the box /
-  cross-out. Reader coverage is now 35 of 38 selectors.
-- **Idempotent round-trip proptests for OMML and MTEF**, plus a `fuzz_omml_roundtrip`
-  target; the proptest AST generator now covers all 30 `MathNode` variants and
-  all 14 text styles, so the "writers never panic" properties exercise the full
-  AST. (UnicodeMath remains a deliberately lossy linear format and is not
-  asserted idempotent — see the test note.)
-
-### Performance
-
-- **The default compact SVG path now reuses a pooled layout arena.**
-  `render_to_svg_compact` / `render_to_svg_standalone_compact` (and therefore
-  `convert(.., Svg)`) borrow a per-thread `LayoutArena` instead of allocating a
-  fresh cold arena per call, so the default public API captures the
-  allocation-reuse benefit that previously required callers to manage their own
-  arena via `render_to_svg_compact_arena`. Output is byte-identical (guarded by
-  `render_to_svg_compact_arena_matches_heap`).
-- **PNG/JPEG rasterization now uses the arena layout engine.**
-  `render_to_image_compact` (and therefore `to_png()` / `to_jpeg()`) lays out
-  through the compact `LayoutBuilder` + `LayoutArena` and rasterizes directly
-  from the arena (`rasterize_layout_arena` / `emit_raster_box_arena`), instead
-  of the separate compact→heap `layout_expr_c` engine. Raster and SVG now share
-  a single layout pass, eliminating the SVG/raster layout-divergence risk; the
-  compact→heap layout engine is now production-dead (retained only for
-  `#[cfg(test)]` heap-vs-arena equality guards). Output is byte-identical to the
-  old heap raster path (guarded by `arena_raster_matches_heap_quadratic`).
-- **Discoverability of the zero-copy fast path.** `ConvertResult::expr()` /
-  `into_expr()` now document that they materialize a full legacy `MathExpr`
-  heap tree (~60% of a parse) and steer throughput-sensitive callers to
-  `compact_expr()` + the `*_compact` writers/renderers.
-- **Removed the dead compact→heap layout engine.** Now that raster lays out
-  through the arena, the compact→heap layout engine (`layout_expr_c` /
-  `layout_node_c` and ~30 `*_c` helpers) had no production callers, so it was
-  deleted — shrinking `src/render/layout.rs` from 13,035 to ~10,324 lines and
-  removing one of the three near-isomorphic layout families (a maintenance and
-  binary-size liability flagged by the assessment). The `#[cfg(test)]`
-  heap-vs-arena byte-equality guards now use the legacy `MathExpr→heap` engine
-  (`layout_expr`) as the reference, which is what real `&MathExpr` callers use.
-  No production layout/emit/raster behavior changed (test counts unchanged:
-  default 736, all-features 1532, no-default 711).
-- **Known render shortcomings (documented, not yet fixed):** end-to-end SVG is
-  *emit-bound* (SVG emit is ~73% of render time, so the arena layout win is
-  small end-to-end); and the compact UnicodeMath writer is ~30% slower than its
-  (trivial) legacy counterpart due to the fixed arena-indirection floor.
-  Profiling/optimizing SVG emit is tracked as a dedicated follow-up.
-- **Legacy and arena layout engines reconciled (retirement now unblocked).** A
-  new gate, `legacy_vs_arena_render_divergence_baseline` (`tests/render_svg.rs`),
-  renders every formula in the KaTeX + small corpora through both the legacy
-  `MathExpr→heap` engine and the arena engine (via `from_math_expr`). It began at
-  **28 of 135** diverging *complex* formulas (a pre-existing gap between the two
-  production engines, not introduced by the compact→heap removal); all 28 were
-  reconciled to **0** by the arena-engine fixes listed under **Fixed**. The two
-  engines now produce byte-identical SVG everywhere, so `render_to_svg`/
-  `render_to_svg_standalone` can be re-implemented on the arena engine and the
-  legacy `layout_node` engine retired (the remaining step toward a single layout
-  engine); the gate guards against any regression.
-
-### Changed
-
-- **The SVG compact render path uses the arena layout engine.**
-  `render_to_svg_compact` (and therefore `convert(.., Svg)`) builds layout
-  through the arena `LayoutBuilder` (now over a pooled, reused arena — see
-  **Performance**). The `~1.25–1.77×` figure reported by the `layout` benchmark
-  is **layout-only**; because SVG emit dominates end-to-end render time, the
-  full-pipeline speedup is small regardless. Output is unchanged (guarded by a
-  byte-equality test against the heap path).
-- **Raster shares the SVG arena layout.** PNG/JPEG (`to_png()` / `to_jpeg()`,
-  `render_to_image_compact`) now lay out through the same compact arena
-  `LayoutBuilder` as SVG (see **Performance**), rather than a separate
-  compact→heap engine. The parse/convert pipeline's compact speedups (parse
-  `~1.88×`, writers `2.5–4.7×`) are unaffected and measured
-  separately.
-
-### Fixed
 
 - **Silent corruption: unbraced infix `\over`/`\atop`/`\above`/`\choose` leaked
   a `__infix_*__` sentinel into output.** `check_infix_fraction` was only called
@@ -1435,3 +1336,84 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **UnicodeMath/MathML style round-trips recover all 13 text styles.**
   `unstyled_char` now reverses BoldItalic, Script, BoldScript, Fraktur,
   BoldFraktur, and every SansSerif variant in addition to the original four.
+
+### Performance
+
+- **The default compact SVG path now reuses a pooled layout arena.**
+  `render_to_svg_compact` / `render_to_svg_standalone_compact` (and therefore
+  `convert(.., Svg)`) borrow a per-thread `LayoutArena` instead of allocating a
+  fresh cold arena per call, so the default public API captures the
+  allocation-reuse benefit that previously required callers to manage their own
+  arena via `render_to_svg_compact_arena`. Output is byte-identical (guarded by
+  `render_to_svg_compact_arena_matches_heap`).
+- **PNG/JPEG rasterization now uses the arena layout engine.**
+  `render_to_image_compact` (and therefore `to_png()` / `to_jpeg()`) lays out
+  through the compact `LayoutBuilder` + `LayoutArena` and rasterizes directly
+  from the arena (`rasterize_layout_arena` / `emit_raster_box_arena`), instead
+  of the separate compact→heap `layout_expr_c` engine. Raster and SVG now share
+  a single layout pass, eliminating the SVG/raster layout-divergence risk; the
+  compact→heap layout engine is now production-dead (retained only for
+  `#[cfg(test)]` heap-vs-arena equality guards). Output is byte-identical to the
+  old heap raster path (guarded by `arena_raster_matches_heap_quadratic`).
+- **Discoverability of the zero-copy fast path.** `ConvertResult::expr()` /
+  `into_expr()` now document that they materialize a full legacy `MathExpr`
+  heap tree (~60% of a parse) and steer throughput-sensitive callers to
+  `compact_expr()` + the `*_compact` writers/renderers.
+- **Removed the dead compact→heap layout engine.** Now that raster lays out
+  through the arena, the compact→heap layout engine (`layout_expr_c` /
+  `layout_node_c` and ~30 `*_c` helpers) had no production callers, so it was
+  deleted — shrinking `src/render/layout.rs` from 13,035 to ~10,324 lines and
+  removing one of the three near-isomorphic layout families (a maintenance and
+  binary-size liability flagged by the assessment). The `#[cfg(test)]`
+  heap-vs-arena byte-equality guards now use the legacy `MathExpr→heap` engine
+  (`layout_expr`) as the reference, which is what real `&MathExpr` callers use.
+  No production layout/emit/raster behavior changed (test counts unchanged:
+  default 736, all-features 1532, no-default 711).
+- **Known render shortcomings (documented, not yet fixed):** end-to-end SVG is
+  *emit-bound* (SVG emit is ~73% of render time, so the arena layout win is
+  small end-to-end); and the compact UnicodeMath writer is ~30% slower than its
+  (trivial) legacy counterpart due to the fixed arena-indirection floor.
+  Profiling/optimizing SVG emit is tracked as a dedicated follow-up.
+- **Legacy and arena layout engines reconciled (retirement now unblocked).** A
+  new gate, `legacy_vs_arena_render_divergence_baseline` (`tests/render_svg.rs`),
+  renders every formula in the KaTeX + small corpora through both the legacy
+  `MathExpr→heap` engine and the arena engine (via `from_math_expr`). It began at
+  **28 of 135** diverging *complex* formulas (a pre-existing gap between the two
+  production engines, not introduced by the compact→heap removal); all 28 were
+  reconciled to **0** by the arena-engine fixes listed under **Fixed**. The two
+  engines now produce byte-identical SVG everywhere, so `render_to_svg`/
+  `render_to_svg_standalone` can be re-implemented on the arena engine and the
+  legacy `layout_node` engine retired (the remaining step toward a single layout
+  engine); the gate guards against any regression.
+
+### Security
+
+- A MATRIX record could make the MTEF reader allocate every declared cell
+  without reading input (a 128 KiB input used about 1.9 GB). Cells are now
+  only created for records that are present, and node count and nesting depth
+  are bounded by `Config`.
+- The UnicodeMath reader backtracked exponentially: an unclosed bracket under
+  a script, n-ary operator, radical or matrix was parsed again by every
+  fallback at every nesting level (an 830-byte input used 10 GB and nested
+  box operators could overflow the stack), and every enclosing unclosed
+  matrix re-read the rest of the input (126 nested `■(` before 2 MB took
+  18 s). It now parses in linear time and
+  enforces `Config::max_nodes` and `Config::max_depth`, failing with
+  `Error::LimitExceeded` in Strict and Lenient mode; nesting that used to fail
+  with `Error::UnicodeMathParse` now reports `LimitKind::Depth`.
+
+- **Fixed a stack-overflow denial-of-service in the MTEF reader.** Deeply
+  nested MTEF input (PILE/template/line recursion) had no parse-depth limit and
+  could abort the process with a stack overflow before the post-parse
+  `validate_compact_depth` ran — a ~70 KB input (well inside the 4 MiB budget)
+  was enough. The reader now enforces `MAX_PARSE_DEPTH = 128` during parsing,
+  matching the other four readers, and rejects deeper input with an error.
+- **`MtefReader::parse_bytes` now honors `Config::max_input_bytes`.** The public
+  raw-bytes entry point previously bypassed the input-size limit; oversized byte
+  slices are now rejected with `Error::InputTooLarge`.
+- **Fixed a remotely-triggerable denial-of-service in macro expansion.**
+  `\newcommand`/`\def` bodies that expand to a self-replicating macro (e.g.
+  `\newcommand{\a}{\a\a}\a`) previously grew the working string exponentially —
+  the 64-iteration cap did not bound output size, so a ~30-byte input could
+  exhaust memory and CPU. Expansion output is now capped (per input, at least
+  1 MiB) and exceeding it returns a `LatexParse` error instead of hanging.

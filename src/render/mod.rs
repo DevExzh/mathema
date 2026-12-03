@@ -1224,7 +1224,7 @@ pub fn render_to_svg_text_compact_arena(
 
 /// Former name of [`render_to_svg_text`], the client-font text backend.
 #[deprecated(
-    since = "0.2.0",
+    since = "0.1.0",
     note = "this is the client-font text backend: use `render_to_svg_text` for the same output, or `render_to_svg_standalone` for embedded outlines"
 )]
 pub fn render_to_svg(expr: &MathExpr, options: &RenderOptions) -> Result<String> {
@@ -1233,7 +1233,7 @@ pub fn render_to_svg(expr: &MathExpr, options: &RenderOptions) -> Result<String>
 
 /// Former name of [`render_to_svg_text_with_limits`].
 #[deprecated(
-    since = "0.2.0",
+    since = "0.1.0",
     note = "renamed to `render_to_svg_text_with_limits`; `render_to_svg_standalone_with_limits` embeds outlines"
 )]
 pub fn render_to_svg_with_limits(
@@ -1246,7 +1246,7 @@ pub fn render_to_svg_with_limits(
 
 /// Former name of [`render_to_svg_text_with_diagnostics`].
 #[deprecated(
-    since = "0.2.0",
+    since = "0.1.0",
     note = "renamed to `render_to_svg_text_with_diagnostics`; `render_to_svg_standalone_with_diagnostics` embeds outlines"
 )]
 pub fn render_to_svg_with_diagnostics(
@@ -1258,7 +1258,7 @@ pub fn render_to_svg_with_diagnostics(
 
 /// Former name of [`render_to_svg_text_compact`].
 #[deprecated(
-    since = "0.2.0",
+    since = "0.1.0",
     note = "renamed to `render_to_svg_text_compact`; `render_to_svg_standalone_compact` embeds outlines"
 )]
 pub fn render_to_svg_compact(expr: &CompactExpr, options: &RenderOptions) -> Result<String> {
@@ -1267,7 +1267,7 @@ pub fn render_to_svg_compact(expr: &CompactExpr, options: &RenderOptions) -> Res
 
 /// Former name of [`render_to_svg_text_compact_with_limits`].
 #[deprecated(
-    since = "0.2.0",
+    since = "0.1.0",
     note = "renamed to `render_to_svg_text_compact_with_limits`; `render_to_svg_standalone_compact_with_limits` embeds outlines"
 )]
 pub fn render_to_svg_compact_with_limits(
@@ -1280,7 +1280,7 @@ pub fn render_to_svg_compact_with_limits(
 
 /// Former name of [`render_to_svg_text_compact_with_diagnostics`].
 #[deprecated(
-    since = "0.2.0",
+    since = "0.1.0",
     note = "renamed to `render_to_svg_text_compact_with_diagnostics`; `render_to_svg_standalone_compact_with_diagnostics` embeds outlines"
 )]
 pub fn render_to_svg_compact_with_diagnostics(
@@ -1292,7 +1292,7 @@ pub fn render_to_svg_compact_with_diagnostics(
 
 /// Former name of [`render_to_svg_text_compact_arena`].
 #[deprecated(
-    since = "0.2.0",
+    since = "0.1.0",
     note = "renamed to `render_to_svg_text_compact_arena`; `render_to_svg_standalone_compact_arena` embeds outlines"
 )]
 pub fn render_to_svg_compact_arena(

@@ -6,7 +6,7 @@ resolver = "3"
 
 [package]
 name = "mathema"
-version = "0.2.0"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
 description = "Convert math formulas between LaTeX, MathML, OMML, MTEF, and UnicodeMath via a shared AST"
@@ -83,7 +83,7 @@ wasm-bindgen-futures = { version = "0.4", optional = true }
 js-sys = { version = "0.3", optional = true }
 
 # Rendering
-mathema-fonts = { version = "=0.2.0", path = "crates/mathema-fonts", optional = true }
+mathema-fonts = { version = "=0.1.0", path = "crates/mathema-fonts", optional = true }
 tiny-skia = { version = "0.12", optional = true }
 jpeg-encoder = { version = "0.7", optional = true }
 png = { version = "0.18", optional = true }

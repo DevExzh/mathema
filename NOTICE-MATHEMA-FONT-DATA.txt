@@ -1,7 +1,7 @@
 Mathema compiled font data
 ==========================
 
-Generator             mathema-fonts 0.2.0, include_fonts!
+Generator             mathema-fonts 0.1.0, include_fonts!
 Data identifier       MATHEMA_FONT_DATA, Mathema format v2
 Change date           2026-12-02
 Maintainer            The Mathema project

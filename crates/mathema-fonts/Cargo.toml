@@ -1,6 +1,6 @@
 [package]
 name = "mathema-fonts"
-version = "0.2.0"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
 description = "Compile Mathema's Latin Modern source fonts into immutable renderer tables"
