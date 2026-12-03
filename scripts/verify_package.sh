@@ -46,6 +46,7 @@ with tarfile.open(archive) as crate:
             sys.exit(f"Missing file in {archive}: {name}")
         return member.read()
 
+    assert tomllib.loads(contents("Cargo.toml").decode())["package"]["license"] == "Apache-2.0 AND Unicode-3.0"
     for path in notices:
         if contents(path) != Path(path).read_bytes():
             sys.exit(f"Packaged notice differs from source: {path}")
@@ -78,6 +79,7 @@ generator = next(p for p in meta["packages"] if p["name"] == "mathema-fonts")
 generator_prefix = f"{generator['name']}-{generator['version']}"
 generator_archive = target / "package" / (generator_prefix + ".crate")
 subprocess.run(["tar", "-xzf", generator_archive, "-C", scratch], check=True)
+assert tomllib.loads((scratch / generator_prefix / "Cargo.toml").read_text())["package"]["license"] == "Apache-2.0"
 for license_file in ("LICENSE", "LICENSE-UNICODE"):
     if (scratch / generator_prefix / license_file).read_bytes() != Path(license_file).read_bytes():
         sys.exit(f"Packaged generator license differs from the root: {license_file}")

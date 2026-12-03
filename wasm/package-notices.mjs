@@ -66,6 +66,8 @@ async function checkPackage(dir) {
     const [filename] = archives;
     execFileSync('tar', ['-xzf', join(scratch, filename), '-C', scratch], { stdio: 'inherit' });
     const extracted = join(scratch, 'package');
+    const manifest = JSON.parse(await readFile(join(extracted, 'package.json'), 'utf8'));
+    if (manifest.license !== 'Apache-2.0 AND Unicode-3.0') throw Error('Incorrect npm package license');
     await checkFiles(extracted);
     const modules = (await readdir(extracted, { recursive: true })).filter(path => path.endsWith('.wasm'));
     if (!modules.length) throw Error(`Missing WebAssembly module in ${filename}`);

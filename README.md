@@ -385,7 +385,11 @@ parts directly. The PNG and JPEG encoders consume the resulting pixels.
 
 ## License
 
-The Mathema source code is licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE) for details. `src/unicode/math_class.rs` is generated from Unicode data, used under the Unicode License V3; see [LICENSE-UNICODE](LICENSE-UNICODE).
+The `mathema` package declares `Apache-2.0 AND Unicode-3.0`. The source code
+uses Apache 2.0. The math-class table in `src/unicode/math_class.rs` comes
+from Unicode's MathClassEx revision 15 and ships under the Unicode License V3.
+The named entities in `src/unicode/entities.rs` come from the W3C XML Entity
+Names through texmath. [Apache licence](LICENSE) · [Unicode licence](LICENSE-UNICODE)
 
 The renderer links compiled Latin Modern font tables. The 13 original fonts
 ship as separate files with the crate, npm packages, website and native release
