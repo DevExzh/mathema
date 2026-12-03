@@ -344,8 +344,8 @@ pub struct RasterOptions {
     pub background: Option<[u8; 4]>,
     /// JPEG quality (1–100). Ignored for PNG.
     pub quality: u8,
-    /// PNG compression (default [`PngCompression::Balanced`]). Ignored for
-    /// JPEG.
+    /// PNG compression (default [`PngCompression::Balanced`], level 6
+    /// without a row filter). Ignored, and not validated, for JPEG.
     pub png_compression: PngCompression,
 }
 
@@ -355,30 +355,31 @@ pub struct RasterOptions {
 ///
 /// Measured on 1,582 rendered formulas (the repository's test formulas and a
 /// sample of the fuzz corpora) at 16px, transparent background, with the
-/// `png` 0.18 encoder; bytes and encode instructions (callgrind `Ir`, encoder
-/// only) are totals relative to [`Balanced`](Self::Balanced), which wrote
-/// 1,237,024 B in 5.59 G`Ir` at scale 1 and 2,748,740 B in 11.55 G`Ir` at
-/// scale 2:
+/// `png` 0.18 encoder. Bytes and encode instructions (callgrind `Ir`, encoder
+/// only) are totals relative to level 6 with adaptive filtering, the `png`
+/// crate's own default, which wrote 1,237,024 B in 5.59 G`Ir` at scale 1 and
+/// 2,748,740 B in 11.55 G`Ir` at scale 2:
 ///
 /// | setting | bytes, scale 1 | `Ir`, scale 1 | bytes, scale 2 | `Ir`, scale 2 |
 /// |---|---|---|---|---|
 /// | [`None`](Self::None) | 9.15 | 0.008 | 16.1 | 0.016 |
 /// | [`Fastest`](Self::Fastest) | 1.33 | 0.018 | 1.35 | 0.022 |
 /// | [`Fast`](Self::Fast) | 1.16 | 0.037 | 1.16 | 0.051 |
-/// | [`Balanced`](Self::Balanced) | 1 | 1 | 1 | 1 |
-/// | [`High`](Self::High) | 0.966 | 1.67 | 0.979 | 1.80 |
-/// | `Custom { level: 6, filter: PngFilter::None }` | 0.811 | 0.939 | 0.813 | 0.928 |
-/// | `Custom { level: 9, filter: PngFilter::None }` | 0.785 | 1.50 | 0.799 | 1.60 |
-/// | `Custom { level: 6, filter: PngFilter::MinEntropy }` | 0.967 | 1.19 | 0.980 | 1.18 |
+/// | level 6, adaptive filtering | 1 | 1 | 1 | 1 |
+/// | [`Balanced`](Self::Balanced): level 6, no filter | 0.811 | 0.939 | 0.813 | 0.928 |
+/// | level 9, adaptive filtering | 0.966 | 1.67 | 0.979 | 1.80 |
+/// | [`High`](Self::High): level 9, no filter | 0.785 | 1.50 | 0.799 | 1.60 |
+/// | level 6, minimum-entropy filtering | 0.967 | 1.19 | 0.980 | 1.18 |
 ///
 /// On a white background the unfiltered level 6 wrote 0.854 (scale 1) and
 /// 0.884 (scale 2) of the bytes in 0.965 and 0.960 of the instructions, and
-/// [`Fast`](Self::Fast) 1.55 and 1.67 of the bytes. Rendered math is mostly
-/// flat runs that DEFLATE matches well unfiltered, so
-/// `Custom { level: 6, filter: PngFilter::None }` was smaller and cheaper
-/// than the default on every measured set; the default stays
-/// [`Balanced`](Self::Balanced), the encoder's own, so that existing output
-/// does not change.
+/// [`Fast`](Self::Fast) 1.55 and 1.67 of the bytes. A second sample of 400
+/// formulas gave level 6 unfiltered 12–21% fewer bytes and 4–9% fewer
+/// encoder instructions than level 6 adaptive, smaller on every image.
+/// Rendered math is mostly flat runs that DEFLATE matches well unfiltered,
+/// so the default is [`Balanced`](Self::Balanced), level 6 without a filter.
+/// `PngCompression::custom(6, PngFilter::Adaptive)` is the `png` crate's
+/// default.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub enum PngCompression {
@@ -389,17 +390,19 @@ pub enum PngCompression {
     Fastest,
     /// The `fdeflate` ultra-fast compressor with adaptive filtering.
     Fast,
-    /// DEFLATE level 6 with adaptive filtering, the `png` crate's default.
+    /// DEFLATE level 6 without a row filter: the default.
     #[default]
     Balanced,
-    /// DEFLATE level 9 with adaptive filtering.
+    /// DEFLATE level 9 without a row filter.
     High,
-    /// A DEFLATE level from 1 (fastest) to 9 (smallest), or 0 for stored
-    /// blocks, with the given row filter.
+    /// A DEFLATE level from 1 (fastest) to 9 (smallest) with the given row
+    /// filter, or level 0, stored blocks, whose rows are never filtered.
+    /// Build it with [`PngCompression::custom`].
+    #[non_exhaustive]
     Custom {
         /// The DEFLATE level, 0 to 9.
         level: u8,
-        /// The row filter.
+        /// The row filter, unused at level 0.
         filter: PngFilter,
     },
 }
@@ -427,6 +430,13 @@ pub enum PngFilter {
 }
 
 impl PngCompression {
+    /// A DEFLATE level from 0 to 9 with a row filter. A level above 9 is an
+    /// error when a PNG is encoded; level 0 stores the rows unfiltered.
+    #[must_use]
+    pub const fn custom(level: u8, filter: PngFilter) -> Self {
+        Self::Custom { level, filter }
+    }
+
     /// The settings of the `png` encoder.
     fn encoder_settings(self) -> Result<(png::DeflateCompression, png::Filter)> {
         Ok(match self {
@@ -439,8 +449,8 @@ impl PngCompression {
                 png::DeflateCompression::FdeflateUltraFast,
                 png::Filter::Adaptive,
             ),
-            Self::Balanced => (png::DeflateCompression::Level(6), png::Filter::Adaptive),
-            Self::High => (png::DeflateCompression::Level(9), png::Filter::Adaptive),
+            Self::Balanced => (png::DeflateCompression::Level(6), png::Filter::NoFilter),
+            Self::High => (png::DeflateCompression::Level(9), png::Filter::NoFilter),
             Self::Custom { level, filter } => {
                 let deflate = match level {
                     0 => png::DeflateCompression::NoCompression,
@@ -531,7 +541,9 @@ impl RasterOptions {
                 message: "scale must be finite and greater than zero".into(),
             });
         }
-        self.png_compression.encoder_settings()?;
+        if self.format == ImageFormat::Png {
+            self.png_compression.encoder_settings()?;
+        }
         let effective_scale = self.render.font_size_px * self.scale;
         if !effective_scale.is_finite() || effective_scale <= 0.0 {
             return Err(crate::error::Error::Render {

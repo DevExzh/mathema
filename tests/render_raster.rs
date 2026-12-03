@@ -1800,8 +1800,10 @@ fn raster_canvas_matches_serialized_svg_at_fractional_pixel_boundaries() {
     }
 }
 
-/// Every PNG compression setting writes the same pixels; the default is
-/// [`PngCompression::Balanced`], and a level above 9 is an error.
+/// Every PNG compression setting writes the same pixels with the DEFLATE
+/// level and row filter it documents; the default is
+/// [`PngCompression::Balanced`], level 6 without a filter. A level above 9 is
+/// an error for PNG only, and level 0 stores the rows unfiltered.
 #[test]
 fn png_compression_settings_keep_the_pixels() {
     use mathema::{PngCompression, PngFilter};
@@ -1813,72 +1815,93 @@ fn png_compression_settings_keep_the_pixels() {
         buffer.truncate(info.buffer_size());
         (info.width, info.height, buffer)
     }
+    /// The image encoded again by the `png` crate with these settings.
+    fn encoded(
+        (width, height, data): &(u32, u32, Vec<u8>),
+        deflate: png::DeflateCompression,
+        filter: png::Filter,
+    ) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut encoder = png::Encoder::new(&mut out, *width, *height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_deflate_compression(deflate);
+        encoder.set_filter(filter);
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(data)
+            .unwrap();
+        out
+    }
     let result = from_latex(r"\frac{a+b}{\sqrt{x^2+1}} = \sum_{i=1}^n \alpha_i").unwrap();
     assert_eq!(
         RasterOptions::default().png_compression,
         PngCompression::Balanced
     );
     let default = result.to_png().unwrap();
-    let balanced = result
-        .to_png_with(&RasterOptions::default().with_png_compression(PngCompression::Balanced))
-        .unwrap();
-    assert_eq!(default, balanced);
-    let expected = pixels(&default);
-    let mut sizes = Vec::new();
-    for compression in [
-        PngCompression::None,
-        PngCompression::Fastest,
-        PngCompression::Fast,
-        PngCompression::High,
-        PngCompression::Custom {
-            level: 0,
-            filter: PngFilter::Paeth,
-        },
-        PngCompression::Custom {
-            level: 6,
-            filter: PngFilter::None,
-        },
-        PngCompression::Custom {
-            level: 9,
-            filter: PngFilter::MinEntropy,
-        },
-        PngCompression::Custom {
-            level: 1,
-            filter: PngFilter::Average,
-        },
-        PngCompression::Custom {
-            level: 3,
-            filter: PngFilter::Sub,
-        },
-        PngCompression::Custom {
-            level: 4,
-            filter: PngFilter::Up,
-        },
-        PngCompression::Custom {
-            level: 5,
-            filter: PngFilter::Adaptive,
-        },
-    ] {
+    let image = pixels(&default);
+    use png::{DeflateCompression as D, Filter as F};
+    let cases = [
+        (PngCompression::Balanced, D::Level(6), F::NoFilter),
+        (PngCompression::None, D::NoCompression, F::NoFilter),
+        (PngCompression::Fastest, D::FdeflateUltraFast, F::Up),
+        (PngCompression::Fast, D::FdeflateUltraFast, F::Adaptive),
+        (PngCompression::High, D::Level(9), F::NoFilter),
+        // Level 0 stores the rows; the filter is not used.
+        (
+            PngCompression::custom(0, PngFilter::Paeth),
+            D::NoCompression,
+            F::NoFilter,
+        ),
+        (
+            PngCompression::custom(6, PngFilter::Adaptive),
+            D::Level(6),
+            F::Adaptive,
+        ),
+        (
+            PngCompression::custom(9, PngFilter::MinEntropy),
+            D::Level(9),
+            F::MinEntropy,
+        ),
+        (
+            PngCompression::custom(1, PngFilter::Average),
+            D::Level(1),
+            F::Avg,
+        ),
+        (
+            PngCompression::custom(3, PngFilter::Sub),
+            D::Level(3),
+            F::Sub,
+        ),
+        (PngCompression::custom(4, PngFilter::Up), D::Level(4), F::Up),
+        (
+            PngCompression::custom(5, PngFilter::Paeth),
+            D::Level(5),
+            F::Paeth,
+        ),
+    ];
+    for (compression, deflate, filter) in cases {
         let options = RasterOptions::default().with_png_compression(compression);
         let png = result.to_png_with(&options).unwrap();
-        assert_eq!(pixels(&png), expected, "{compression:?}");
-        sizes.push((compression, png.len()));
+        assert_eq!(pixels(&png), image, "{compression:?}");
+        assert_eq!(png, encoded(&image, deflate, filter), "{compression:?}");
     }
-    // Stored blocks are the largest.
-    let stored = sizes[0].1;
-    assert!(sizes.iter().all(|&(_, size)| size <= stored), "{sizes:?}");
-    // JPEG ignores it.
+    assert_eq!(default, encoded(&image, D::Level(6), F::NoFilter));
+    // The unfiltered default is smaller than the png crate's adaptive one.
+    assert!(default.len() < encoded(&image, D::Level(6), F::Adaptive).len());
+
+    let invalid = PngCompression::custom(10, PngFilter::None);
+    let error = result
+        .to_png_with(&RasterOptions::default().with_png_compression(invalid))
+        .unwrap_err();
+    assert!(error.to_string().contains("level 10"), "{error}");
+    // JPEG neither uses nor validates it.
     let jpeg = RasterOptions::default().with_format(ImageFormat::Jpeg);
     assert_eq!(
         result.to_jpeg_with(&jpeg).unwrap(),
         result
-            .to_jpeg_with(&jpeg.clone().with_png_compression(PngCompression::None))
+            .to_jpeg_with(&jpeg.clone().with_png_compression(invalid))
             .unwrap()
     );
-    let invalid = RasterOptions::default().with_png_compression(PngCompression::Custom {
-        level: 10,
-        filter: PngFilter::None,
-    });
-    let error = result.to_png_with(&invalid).unwrap_err();
-    assert!(error.to_string().contains("level 10"), "{error}");
 }

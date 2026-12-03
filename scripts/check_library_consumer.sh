@@ -88,10 +88,7 @@ fn options() {
         .with_scale(2.0)
         .with_background([255, 255, 255, 255])
         .with_quality(90)
-        .with_png_compression(PngCompression::Custom {
-            level: 6,
-            filter: PngFilter::None,
-        });
+        .with_png_compression(PngCompression::custom(6, PngFilter::None));
     assert!(result.to_png_with(&raster).unwrap().starts_with(b"\x89PNG"));
     let _ = RasterLimits::default().with_max_width(4096);
     let _ = RasterRequestLimits::new().with_output_limits(OutputLimits::default());

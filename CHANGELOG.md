@@ -46,15 +46,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and reads multiple formulas in document order.
 - `RasterOptions::png_compression` (`PngCompression`, `PngFilter`,
   `RasterOptions::with_png_compression`, CLI `--png-compression`) selects the
-  PNG DEFLATE level and row filter: `None`, `Fastest`, `Fast`, `Balanced`
-  (the default, as before: level 6 with adaptive filtering), `High`, or
-  `Custom { level, filter }`. The pixels are the same at every setting. On
-  1,582 rendered formulas at 16px with a transparent background,
-  `Custom { level: 6, filter: PngFilter::None }` wrote 0.811 (scale 1) and
-  0.813 (scale 2) of the default's bytes in 0.939 and 0.928 of its encode
-  instructions; `Fast` wrote 1.16 of the bytes in 0.04-0.05 of the
-  instructions; `High` 0.966-0.979 of the bytes in 1.7-1.8 times the
-  instructions. The `PngCompression` documentation has the full table.
+  PNG DEFLATE level and row filter: `None`, `Fastest`, `Fast`, `Balanced`,
+  `High`, or `PngCompression::custom(level, filter)`. The pixels are the same
+  at every setting; level 0 stores the rows unfiltered, and a level above 9
+  is an error for PNG output only.
+- PNG output is smaller: the default, `Balanced`, is now DEFLATE level 6
+  without a row filter, instead of the `png` crate's level 6 with adaptive
+  filtering (still available as `PngCompression::custom(6,
+  PngFilter::Adaptive)`), and `High` is level 9 without a filter. The decoded
+  pixels are unchanged; the bytes differ. On 1,582 rendered formulas at 16px
+  with a transparent background, the new default wrote 0.811 (scale 1) and
+  0.813 (scale 2) of the old default's bytes in 0.939 and 0.928 of its
+  encoder instructions (0.854 and 0.884 of the bytes on white), and a second
+  sample of 400 formulas gave 12-21% fewer bytes and 4-9% fewer instructions,
+  smaller on every image. The `PngCompression` documentation has the full
+  table.
 - `Config::ignore_color` (`Config::with_ignore_color`, CLI `--ignore-color`)
   discards every color of the input after it is read, whatever the reader:
   `\color`, `\textcolor`, the backgrounds of `\colorbox`, `\fcolorbox` and

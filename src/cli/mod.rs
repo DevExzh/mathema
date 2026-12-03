@@ -248,9 +248,11 @@ pub struct RenderArgs {
     #[arg(long, default_value = "1")]
     pub scale: f64,
 
-    /// PNG compression: none, fastest, fast, balanced (default) or high, or
+    /// PNG compression: none, fastest, fast, balanced (default: level 6
+    /// without a row filter) or high (level 9 without a filter), or
     /// LEVEL:FILTER with a DEFLATE level 0-9 and a filter none, sub, up,
-    /// average, paeth, adaptive or min-entropy (e.g. 6:none).
+    /// average, paeth, adaptive or min-entropy (e.g. 6:adaptive, the png
+    /// crate's default). Level 0 stores the rows unfiltered.
     #[cfg(feature = "raster")]
     #[arg(long, default_value = "balanced", value_parser = parse_png_compression)]
     pub png_compression: mathema::PngCompression,
@@ -393,7 +395,7 @@ fn parse_png_compression(s: &str) -> Result<mathema::PngCompression, String> {
                 "min-entropy" | "minentropy" => PngFilter::MinEntropy,
                 _ => return Err(error()),
             };
-            PngCompression::Custom { level, filter }
+            PngCompression::custom(level, filter)
         },
     })
 }

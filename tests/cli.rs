@@ -1902,7 +1902,8 @@ fn render_png_compression_is_selectable() {
     let balanced = png("balanced");
     assert!(balanced.starts_with(b"\x89PNG"));
     assert!(png("none").len() > balanced.len());
-    assert_ne!(png("6:none"), balanced);
+    assert_eq!(png("6:none"), balanced);
+    assert_ne!(png("6:adaptive"), balanced);
     mathema()
         .args([
             "render",
