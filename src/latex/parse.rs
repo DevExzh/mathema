@@ -2418,6 +2418,9 @@ pub(crate) struct LatexCompactParser {
     /// A combining solidus (U+0338) read as itself, until it is put on the
     /// letter or number before it.
     raw_solidus: Option<NodeId>,
+    /// Whether `pending_not` or `raw_solidus` holds anything, so that a list
+    /// with neither reads no more than this.
+    solidus: bool,
     /// Recovery policy for the current parser buffer. Generated rewrites use
     /// strict syntax so their owner can issue a format-specific loss report.
     recovery_context: RecoveryContext,
@@ -2506,6 +2509,7 @@ impl LatexCompactParser {
             table_cells: 0,
             pending_not: SmallVec::new(),
             raw_solidus: None,
+            solidus: false,
             recovery_context: RecoveryContext::UserSource,
             color_at_middle: None,
             command_depth: 0,
@@ -2979,12 +2983,11 @@ impl LatexCompactParser {
         self.depth += 1;
         let fence_list = std::mem::replace(&mut self.fence_list, false);
         let break_ends_switch = std::mem::replace(&mut self.break_ends_switch, false);
-        let pending_not = std::mem::take(&mut self.pending_not);
+        let outer_not = self.solidus.then(|| std::mem::take(&mut self.pending_not));
         let mut result = self.parse_node_list_inner(input);
-        if !self.pending_not.is_empty() {
-            self.unnegated_not(&result);
+        if self.solidus || outer_not.is_some() {
+            self.close_not_scope(&result, outer_not);
         }
-        self.pending_not = pending_not;
         self.break_ends_switch = break_ends_switch;
         self.fence_list = fence_list;
         self.depth -= 1;
@@ -3043,13 +3046,7 @@ impl LatexCompactParser {
     /// the preceding atom, as in TeX white space does not separate them; an
     /// explicit empty group (`{}^2 L`) stays a base of its own.
     fn push_element(&mut self, ids: &mut SmallVec<[NodeId; 8]>, id: NodeId) {
-        if self.raw_solidus == Some(id) && self.attach_raw_solidus(ids) {
-            return;
-        }
-        if !self.pending_not.is_empty()
-            && !self.pending_not.contains(&id)
-            && self.negate_element(ids, id)
-        {
+        if self.solidus && self.push_after_solidus(ids, id) {
             return;
         }
         let implicit = self.implicit_base_script.take() == Some(id)
@@ -3083,13 +3080,7 @@ impl LatexCompactParser {
     /// solidus as [`Self::push_element`] does.
     #[inline]
     fn push_negatable(&mut self, ids: &mut SmallVec<[NodeId; 8]>, id: NodeId) {
-        if self.raw_solidus == Some(id) && self.attach_raw_solidus(ids) {
-            return;
-        }
-        if !self.pending_not.is_empty()
-            && !self.pending_not.contains(&id)
-            && self.negate_element(ids, id)
-        {
+        if self.solidus && self.push_after_solidus(ids, id) {
             return;
         }
         ids.push(id);
@@ -3102,13 +3093,46 @@ impl LatexCompactParser {
         &mut self,
         parse: impl FnOnce(&mut Self) -> IResult<&'a str, SmallVec<[NodeId; 8]>>,
     ) -> IResult<&'a str, SmallVec<[NodeId; 8]>> {
-        let pending_not = std::mem::take(&mut self.pending_not);
+        let outer_not = self.solidus.then(|| std::mem::take(&mut self.pending_not));
         let result = parse(self);
-        if !self.pending_not.is_empty() {
-            self.unnegated_not(&result);
+        if self.solidus || outer_not.is_some() {
+            self.close_not_scope(&result, outer_not);
         }
-        self.pending_not = pending_not;
         result
+    }
+
+    /// The end of a list with its own `\not` scope: a solidus pending at its
+    /// end has nothing to draw over, and the one pending outside it, if any,
+    /// is pending again.
+    #[cold]
+    #[inline(never)]
+    fn close_not_scope(
+        &mut self,
+        result: &IResult<&str, SmallVec<[NodeId; 8]>>,
+        outer_not: Option<SmallVec<[NodeId; 2]>>,
+    ) {
+        if !self.pending_not.is_empty() {
+            self.unnegated_not(result);
+        }
+        if let Some(outer_not) = outer_not {
+            self.pending_not = outer_not;
+        }
+        self.solidus = !self.pending_not.is_empty() || self.raw_solidus.is_some();
+    }
+
+    /// Push `id` after a solidus: put a solidus typed as itself on the leaf
+    /// before it, or `id` before the solidi of the `\not`s pending. Whether
+    /// it was pushed.
+    #[cold]
+    #[inline(never)]
+    fn push_after_solidus(&mut self, ids: &mut SmallVec<[NodeId; 8]>, id: NodeId) -> bool {
+        // A solidus typed as itself is pushed next, if at all.
+        let pushed = (self.raw_solidus.take() == Some(id) && self.attach_raw_solidus(ids))
+            || (!self.pending_not.is_empty()
+                && !self.pending_not.contains(&id)
+                && self.negate_element(ids, id));
+        self.solidus = !self.pending_not.is_empty() || self.raw_solidus.is_some();
+        pushed
     }
 
     /// Put the element after `\not`'s solidi before them, if it is an atom
@@ -4115,6 +4139,7 @@ impl LatexCompactParser {
                 let id = self.arena.push_node(node);
                 if ch == '\u{0338}' {
                     self.raw_solidus = Some(id);
+                    self.solidus = true;
                 }
                 Ok((&input[len..], id))
             },
@@ -6904,6 +6929,7 @@ impl LatexCompactParser {
             .arena
             .push_node(CompactNode::Symbol(SymbolKind::Ordinary, sid));
         self.pending_not.push(mark);
+        self.solidus = true;
         Ok((input, mark))
     }
 
