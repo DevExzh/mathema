@@ -8,6 +8,7 @@ import shutil
 import struct
 import subprocess
 import time
+import tomllib
 
 ROOT = Path(__file__).resolve().parents[2]
 GEN = ROOT / "crates/mathema-fonts"
@@ -138,7 +139,8 @@ def main(scratch):
     assert native(scratch/"target-second") == base
     graph = run(first, target, "wasm-tree", "tree", "--locked", "-p", "consumer", "--target",
                 "wasm32-unknown-unknown", "-e", "normal,build")
-    assert "mathema-fonts v0.1.0 (proc-macro)" in graph.stdout and "read-fonts v0.46.0" in graph.stdout
+    version = tomllib.loads((GEN / "Cargo.toml").read_text())["package"]["version"]
+    assert f"mathema-fonts v{version} (proc-macro)" in graph.stdout and "read-fonts v0.46.0" in graph.stdout
     target_graph = run(first, target, "wasm-target-tree", "tree", "--locked", "-p", "consumer",
                        "--target", "wasm32-unknown-unknown", "-e", "normal,build,no-proc-macro")
     assert "read-fonts" not in target_graph.stdout
