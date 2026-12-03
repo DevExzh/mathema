@@ -171,40 +171,47 @@ fn quote_bare_text(out: &mut OutputBuffer) {
     // Runs not yet followed by an opening quote.
     let mut pending: SmallVec<[(usize, usize); 4]> = SmallVec::new();
     let mut quoted = false;
-    let mut previous = None;
-    let mut chars = out[..=last_quote].char_indices();
-    while let Some((index, c)) = chars.next() {
-        if quoted {
-            match c {
-                '\\' => {
-                    chars.next();
-                },
-                '"' => quoted = false,
-                _ => {},
-            }
-            previous = Some(c);
+    // Whether the character before is a separator mark (`║`).
+    let mut after_mark = false;
+    let text: &str = out;
+    let bytes = &text.as_bytes()[..=last_quote];
+    let mut index = 0;
+    // Bytes, as most of the output is ASCII; a character of more only
+    // outside quotes, where it may start text.
+    while let Some(&byte) = bytes.get(index) {
+        if byte == b'\\' {
+            // Within quotes it escapes the next character, without them it
+            // makes it a literal.
+            let next = index + 1;
+            let len = bytes.get(next).map_or(0, |&lead| utf8_len(lead));
+            after_mark = !quoted && text.get(next..next + len) == Some("║");
+            index = next + len;
             continue;
         }
-        match c {
-            // The character after it is a literal.
-            '\\' => {
-                previous = chars.next().map(|(_, c)| c);
-                continue;
-            },
-            '"' => {
-                quoted = true;
+        if byte == b'"' {
+            if !quoted {
                 runs.append(&mut pending);
-            },
-            c if starts_bare_text(c, previous) => {
-                let end = index + c.len_utf8();
-                match pending.last_mut() {
-                    Some(run) if run.1 == index => run.1 = end,
-                    _ => pending.push((index, end)),
-                }
-            },
-            _ => {},
+            }
+            quoted = !quoted;
+            after_mark = false;
+            index += 1;
+            continue;
         }
-        previous = Some(c);
+        if byte.is_ascii() || quoted {
+            after_mark = false;
+            index += 1;
+            continue;
+        }
+        let len = utf8_len(byte);
+        let c = text[index..].chars().next().unwrap_or('\0');
+        if !after_mark && starts_bare_text(c) {
+            match pending.last_mut() {
+                Some(run) if run.1 == index => run.1 = index + len,
+                _ => pending.push((index, index + len)),
+            }
+        }
+        after_mark = c == '║';
+        index += len;
     }
     if runs.is_empty() {
         return;
@@ -221,15 +228,24 @@ fn quote_bare_text(out: &mut OutputBuffer) {
     out.push_str(&written[copied..]);
 }
 
-/// Whether `c`, written bare after `previous`, starts text the reader keeps
+/// The length of the UTF-8 character that starts with `lead`.
+fn utf8_len(lead: u8) -> usize {
+    match lead {
+        0..0xC0 => 1,
+        0xC0..0xE0 => 2,
+        0xE0..0xF0 => 3,
+        _ => 4,
+    }
+}
+
+/// Whether `c`, a character of more than one byte written bare and not
+/// after a separator mark, starts text the reader keeps
 /// to the end of its list (see [`quote_bare_text`]). Structure the writer
 /// writes is not: a fence side or separator (`┤`, `║`), an operator that
 /// takes what follows (`▒`, `¯`), an empty atom (U+200B), or a symbol of a
 /// pair of fixed size after its `║`.
-fn starts_bare_text(c: char, previous: Option<char>) -> bool {
-    !c.is_ascii()
-        && c != '\u{200B}'
-        && previous != Some('║')
+fn starts_bare_text(c: char) -> bool {
+    c != '\u{200B}'
         && !crate::reader::unicode_math::is_literal_operator(c)
         && starts_text(c)
         && crate::reader::unicode_math::recovers_quotes_after(c)
@@ -2079,10 +2095,8 @@ fn starts_text(c: char) -> bool {
     !c.is_ascii()
         && !is_literal_delimiter(c)
         && !is_explicit_delimiter(c)
-        && !matches!(
-            crate::unicode::symbols::glyph_class(c),
-            Some(SymbolKind::Open | SymbolKind::Close | SymbolKind::Fence)
-        )
+        // No symbol of the table is read as text.
+        && crate::unicode::symbols::glyph_class(c).is_none()
         && reads_as_text(c)
 }
 

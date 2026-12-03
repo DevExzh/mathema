@@ -4080,6 +4080,17 @@ mod tests {
         }
     }
 
+    /// A character of the symbol table is never read as text, which the
+    /// writer asks of it without reading it.
+    #[test]
+    fn symbols_of_the_table_are_not_text() {
+        for c in (0x80_u32..0x30000).filter_map(char::from_u32) {
+            if crate::unicode::symbols::glyph_class(c).is_some() {
+                assert_eq!(reads_as_text_uncached(c), Some(false), "{c:?}");
+            }
+        }
+    }
+
     use super::*;
 
     fn parse(input: &str) -> Vec<MathNode> {
