@@ -219,6 +219,14 @@ fn quote_bare_text(out: &mut OutputBuffer) {
                         }
                     }
                 }
+                // Empty atoms between bare text and the quote are text
+                // (`☃\u{200B}` of one text node): quoted with it.
+                if let Some(run) = runs.last_mut()
+                    && run.1 < index
+                    && text[run.1..index].chars().all(|c| c == '\u{200B}')
+                {
+                    run.1 = index;
+                }
             }
             quoted = !quoted;
             after_mark = false;

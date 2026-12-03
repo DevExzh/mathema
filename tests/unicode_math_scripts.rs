@@ -1236,8 +1236,8 @@ fn round_twelve_spellings_read_back_on_every_route() {
         (
             "\\mathrm{☃\u{200B}\\rm\\text{ln}}",
             Format::LaTeX,
-            "\"☃\"\u{200B}\"ln\"",
-            "<mtext>☃</mtext><mrow></mrow><mtext>ln</mtext>",
+            "\"☃\u{200B}\"\"ln\"",
+            "<mtext>☃\u{200B}ln</mtext>",
         ),
     ] {
         let unicode = written_on_every_route(input, from);
