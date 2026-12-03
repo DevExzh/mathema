@@ -234,19 +234,17 @@ h1 { color: #333; }
     let mut err_count = 0;
     let mut errors = Vec::new();
 
-    let options = RasterOptions {
-        render: RenderOptions {
-            font_size_px: 20.0,
-            display_mode: Some(true),
-            fg_color: "#000000".to_string(),
-            ..RenderOptions::default()
-        },
-        format: ImageFormat::Png,
-        scale: 2.0,
-        background: Some([255, 255, 255, 255]),
-        quality: 95,
-        png_compression: Default::default(),
-    };
+    let options = RasterOptions::default()
+        .with_render(
+            RenderOptions::default()
+                .with_font_size_px(20.0)
+                .with_display_mode(Some(true))
+                .with_fg_color("#000000".to_string()),
+        )
+        .with_format(ImageFormat::Png)
+        .with_scale(2.0)
+        .with_background(Some([255, 255, 255, 255]))
+        .with_quality(95);
 
     for (name, latex) in &formulas {
         let result = convert::from_latex(latex);

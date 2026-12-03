@@ -140,10 +140,8 @@ fn arb_math_node() -> impl Strategy<Value = MathNode> {
     let leaf = prop_oneof![
         arb_number().prop_map(MathNode::Number),
         arb_identifier().prop_map(MathNode::Identifier),
-        arb_operator_name().prop_map(|name| MathNode::Operator(OperatorAttr {
-            name,
-            limit_style: LimitStyle::Default,
-        })),
+        arb_operator_name()
+            .prop_map(|name| MathNode::Operator(OperatorAttr::new(name, LimitStyle::Default))),
         arb_symbol_char().prop_map(|s| MathNode::Symbol(SymbolKind::BinaryOp, s)),
         (arb_text_style(), arb_identifier()).prop_map(|(style, t)| MathNode::Text(style, t)),
         Just(MathNode::Space(Rational::new(1, 6))),
@@ -327,10 +325,8 @@ fn arb_roundtrip_node() -> impl Strategy<Value = MathNode> {
     let leaf = prop_oneof![
         arb_number().prop_map(MathNode::Number),
         arb_identifier().prop_map(MathNode::Identifier),
-        arb_operator_name().prop_map(|name| MathNode::Operator(OperatorAttr {
-            name,
-            limit_style: LimitStyle::Default,
-        })),
+        arb_operator_name()
+            .prop_map(|name| MathNode::Operator(OperatorAttr::new(name, LimitStyle::Default))),
         arb_symbol_char().prop_map(|s| MathNode::Symbol(SymbolKind::BinaryOp, s)),
     ];
 

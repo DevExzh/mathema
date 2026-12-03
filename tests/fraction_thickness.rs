@@ -393,10 +393,7 @@ fn serde_keeps_the_thickness_and_reads_old_documents() {
 #[test]
 fn layout_follows_rule_15_with_the_given_thickness() {
     fn extent(input: &str) -> (f64, f64) {
-        let options = mathema::RenderOptions {
-            font_size_px: 10.0,
-            ..Default::default()
-        };
+        let options = mathema::RenderOptions::default().with_font_size_px(10.0);
         let parsed = from_latex(input).unwrap();
         let geometry = mathema::prepare_render(&parsed.expr(), &options)
             .unwrap()

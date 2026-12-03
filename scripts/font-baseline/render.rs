@@ -44,11 +44,11 @@ fn font_baseline_public_renderer() {
         let parsed = mathema::from_latex(tex).unwrap();
         let heap = parsed.expr();
         let compact = parsed.compact_expr();
-        let web = RenderOptions {
-            display_mode: opts.display_mode,
-            font_size_px: opts.font_size_px,
-            ..Default::default()
-        };
+        // Field assignment builds the options both at revisions before
+        // `RenderOptions` became non-exhaustive and after.
+        let mut web = RenderOptions::default();
+        web.display_mode = opts.display_mode;
+        web.font_size_px = opts.font_size_px;
         fs::write(
             dir.join(format!("svg/{name}.web.standalone.svg")),
             parsed.to_svg_with(&web).unwrap(),
@@ -122,20 +122,16 @@ fn font_baseline_public_renderer() {
         fs::write(dir.join(format!("traces/{name}.txt")), trace).unwrap();
         for scale in [1., 2.] {
             for bg in ["transparent", "white"] {
-                let raster = raster::RasterOptions {
-                    render: opts.clone(),
-                    scale,
-                    background: (bg == "white").then_some([255; 4]),
-                    ..Default::default()
-                };
+                let mut raster = raster::RasterOptions::default();
+                raster.render = opts.clone();
+                raster.scale = scale;
+                raster.background = (bg == "white").then_some([255; 4]);
                 let image = parsed.to_png_with(&raster).unwrap();
                 assert_eq!(image, prepared.to_png(&raster).unwrap());
                 fs::write(dir.join(format!("images/{name}.{scale}.{bg}.png")), image).unwrap();
                 if name == "fixed" || name == "metadata" {
-                    let jpeg_opts = raster::RasterOptions {
-                        format: raster::ImageFormat::Jpeg,
-                        ..raster
-                    };
+                    let mut jpeg_opts = raster.clone();
+                    jpeg_opts.format = raster::ImageFormat::Jpeg;
                     let jpeg = parsed.to_jpeg_with(&jpeg_opts).unwrap();
                     assert_eq!(jpeg, prepared.to_jpeg(&jpeg_opts).unwrap());
                     fs::write(dir.join(format!("images/{name}.{scale}.{bg}.jpg")), jpeg).unwrap();

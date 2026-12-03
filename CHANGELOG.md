@@ -14,6 +14,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it (`None` for the default rule), and patterns that list every field need
   `thickness` or `..`. Serialized ASTs carry the field; documents without it
   still deserialize, as `None`.
+- More public types are `#[non_exhaustive]`, so later releases can add
+  variants and fields without breaking code. Outside the crate, a match on one
+  of these enums needs a wildcard arm, and these structs cannot be built with
+  a struct expression (or `..Default::default()`) or destructured without `..`:
+  - enums: `ast::DisplayStyle`, `ast::AccentPosition`, `ast::MathAtomType`,
+    `ast::LimitStyle`, `ast::FencedItem`, `ast::OperatorNameForm`,
+    `ast::style::MathStyle`, `Strictness`, `SvgMode`, `ImageFormat`,
+    `render::spacing::AtomType`, `OmmlJustification`; the new
+    `ast::LengthUnit`, `ast::RuleThickness`, `PngCompression` and `PngFilter`
+    are non-exhaustive from the start.
+  - structs: `RenderOptions` (build it with `RenderOptions::default()` and
+    the new `with_font_size_px`, `with_display_mode`, `with_fg_color` and
+    `with_font_family`), `RasterOptions` (`RasterOptions::default()` and the
+    new `with_render`, `with_format`, `with_scale`, `with_background`,
+    `with_quality` and `with_png_compression`), `ast::OperatorAttr` (the new
+    `OperatorAttr::new`), `Diagnostic` (the new `Diagnostic::new`),
+    `DiagnosticRecord`, `LocatedError` (`LocatedError::new` and
+    `LocatedError::with_span`) and `RenderGeometry`. Their fields stay public
+    to read and assign.
+  - The variants of `MathNode` and `CompactNode` are not themselves
+    `#[non_exhaustive]`, so a node can still be built with a struct
+    expression; data a future node needs goes in a new variant or in its
+    `NodeAttrs`. `Rational` and `Span` stay exhaustive: they are complete
+    values (a fraction in lowest terms, a byte range).
 
 ### Added
 

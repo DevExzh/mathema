@@ -54,16 +54,14 @@ fuzz_target!(|data: &[u8]| {
     // Vary display mode and colors while keeping the numeric settings in a
     // small, valid range. Invalid CSS colors are intentional because raster
     // diagnostics must make their black fallback observable.
-    let options = RenderOptions {
-        font_size_px: 8.0 + f64::from(data.first().copied().unwrap_or(0) % 25),
-        display_mode: Some(data.get(1).is_some_and(|byte| byte & 1 != 0)),
-        fg_color: if data.get(1).is_some_and(|byte| byte & 2 != 0) {
-            "not-a-raster-color".into()
+    let options = RenderOptions::default()
+        .with_font_size_px(8.0 + f64::from(data.first().copied().unwrap_or(0) % 25))
+        .with_display_mode(Some(data.get(1).is_some_and(|byte| byte & 1 != 0)))
+        .with_fg_color(if data.get(1).is_some_and(|byte| byte & 2 != 0) {
+            "not-a-raster-color"
         } else {
-            "#204060".into()
-        },
-        ..RenderOptions::default()
-    };
+            "#204060"
+        });
     let Ok(prepared) = prepare_render_compact(&parsed.expr, &options) else {
         return;
     };
@@ -137,22 +135,20 @@ fuzz_target!(|data: &[u8]| {
 
     // Exercise both PNG/JPEG output paths and ensure the prepared path shares
     // exactly the same raster bytes as direct compact rendering.
-    let raster_options = RasterOptions {
-        render: options,
-        format: if data.get(2).is_some_and(|byte| byte & 2 != 0) {
+    let raster_options = RasterOptions::default()
+        .with_render(options)
+        .with_format(if data.get(2).is_some_and(|byte| byte & 2 != 0) {
             ImageFormat::Jpeg
         } else {
             ImageFormat::Png
-        },
-        scale: 0.75 + f64::from(data.get(3).copied().unwrap_or(0) % 4) * 0.25,
-        background: if data.get(3).is_some_and(|byte| byte & 1 != 0) {
+        })
+        .with_scale(0.75 + f64::from(data.get(3).copied().unwrap_or(0) % 4) * 0.25)
+        .with_background(if data.get(3).is_some_and(|byte| byte & 1 != 0) {
             Some([240, 240, 240, 255])
         } else {
             None
-        },
-        quality: 70 + data.get(4).copied().unwrap_or(0) % 31,
-        png_compression: Default::default(),
-    };
+        })
+        .with_quality(70 + data.get(4).copied().unwrap_or(0) % 31);
     // Keep this deterministic and deliberately small so large accepted
     // formulas exercise the same bounded error path on both render routes.
     let limits = RasterLimits::with_max_pixels(1_000_000);

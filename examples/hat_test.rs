@@ -8,10 +8,7 @@ fn main() {
         ("hat_only", r"\hat{a}"),
     ];
 
-    let opts = RasterOptions {
-        scale: 10.0,
-        ..RasterOptions::default()
-    };
+    let opts = RasterOptions::default().with_scale(10.0);
 
     for (name, latex) in &cases {
         match from_latex(latex) {

@@ -18,10 +18,7 @@ fn main() {
         let category = f["category"].as_str().unwrap_or("unknown");
 
         let display = f["display"].as_bool().unwrap_or(false);
-        let opts = mathema::render::RenderOptions {
-            display_mode: Some(display),
-            ..Default::default()
-        };
+        let opts = mathema::render::RenderOptions::default().with_display_mode(Some(display));
         match mathema::from_latex(tex).and_then(|r| r.to_svg_with(&opts)) {
             Ok(svg) => {
                 let path = format!("{}/{}.svg", out_dir, name);

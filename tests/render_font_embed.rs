@@ -207,10 +207,7 @@ fn display_mode_fraction() {
     use mathema::reader::Reader;
     let config = mathema::Config::default();
     let result = mathema::reader::latex::LatexReader::parse("\\frac{1}{2}", &config).unwrap();
-    let options = RenderOptions {
-        display_mode: Some(true),
-        ..RenderOptions::default()
-    };
+    let options = RenderOptions::default().with_display_mode(Some(true));
     let svg = render_to_svg_standalone(&result.expr, &options).unwrap();
     assert!(svg.contains("<rect"), "display fraction should have bar");
     assert!(svg.contains("<defs>"));
@@ -221,10 +218,7 @@ fn custom_foreground_color() {
     use mathema::reader::Reader;
     let config = mathema::Config::default();
     let result = mathema::reader::latex::LatexReader::parse("x", &config).unwrap();
-    let options = RenderOptions {
-        fg_color: "blue".into(),
-        ..RenderOptions::default()
-    };
+    let options = RenderOptions::default().with_fg_color("blue");
     let svg = render_to_svg_standalone(&result.expr, &options).unwrap();
     assert!(svg.contains("fill=\"blue\""));
 }

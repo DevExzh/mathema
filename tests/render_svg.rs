@@ -65,10 +65,7 @@ fn bounded_text_svg_does_not_charge_unused_font_family() {
         height: Rational::new(1, 1),
         lift: Rational::zero(),
     }]);
-    let options = RenderOptions {
-        font_family: "unused-font-family ".repeat(10_000),
-        ..RenderOptions::default()
-    };
+    let options = RenderOptions::default().with_font_family("unused-font-family ".repeat(10_000));
     let svg =
         render_to_svg_text_with_limits(&rule, &options, &SvgLimits::with_max_bytes(1_000)).unwrap();
     assert!(svg.contains("<rect"), "{svg}");
@@ -77,11 +74,9 @@ fn bounded_text_svg_does_not_charge_unused_font_family() {
 #[test]
 fn bounded_text_svg_uses_the_exact_escaped_attribute_budget() {
     let expr = MathExpr::inline(vec![MathNode::Identifier("x".into())]);
-    let options = RenderOptions {
-        font_family: "A<&".into(),
-        fg_color: "B<&".into(),
-        ..RenderOptions::default()
-    };
+    let options = RenderOptions::default()
+        .with_font_family("A<&")
+        .with_fg_color("B<&");
     let unbounded = render_to_svg_text(&expr, &options).unwrap();
     assert!(
         render_to_svg_text_with_limits(
@@ -141,11 +136,9 @@ fn bounded_valid_svg_is_byte_identical_for_all_public_layout_paths() {
     let config = Config::default();
     let parsed = LatexReader::parse(r"\frac{a}{b}+\sqrt{x}", &config).unwrap();
     let compact = LatexReader::parse_compact(r"\frac{a}{b}+\sqrt{x}", &config).unwrap();
-    let options = RenderOptions {
-        font_family: "A&B <family>".into(),
-        fg_color: "red&blue".into(),
-        ..RenderOptions::default()
-    };
+    let options = RenderOptions::default()
+        .with_font_family("A&B <family>")
+        .with_fg_color("red&blue");
     let limits = SvgLimits::with_max_bytes(1_000_000);
     assert_eq!(
         render_to_svg_text(&parsed.expr, &options).unwrap(),
@@ -818,10 +811,7 @@ fn phantom() {
 fn custom_font_size() {
     let config = Config::default();
     let parsed = LatexReader::parse("x^2", &config).unwrap();
-    let options = RenderOptions {
-        font_size_px: 24.0,
-        ..RenderOptions::default()
-    };
+    let options = RenderOptions::default().with_font_size_px(24.0);
     let svg = render_to_svg_text(&parsed.expr, &options).unwrap();
     assert_valid_svg(&svg, "custom font size");
     // Font size should appear in the SVG
@@ -835,10 +825,7 @@ fn custom_font_size() {
 fn custom_color() {
     let config = Config::default();
     let parsed = LatexReader::parse("x", &config).unwrap();
-    let options = RenderOptions {
-        fg_color: "#ff0000".into(),
-        ..RenderOptions::default()
-    };
+    let options = RenderOptions::default().with_fg_color("#ff0000");
     let svg = render_to_svg_text(&parsed.expr, &options).unwrap();
     assert_valid_svg(&svg, "custom color");
     assert!(
@@ -2579,10 +2566,7 @@ fn svg_nested_colors_font_family() {
     let config = Config::default();
     let parsed =
         LatexReader::parse(r"{\color{red}x} + {\color{blue}{\color{green}y}}", &config).unwrap();
-    let options = RenderOptions {
-        font_family: "TestFont, serif".into(),
-        ..RenderOptions::default()
-    };
+    let options = RenderOptions::default().with_font_family("TestFont, serif");
     let svg = render_to_svg_text(&parsed.expr, &options).unwrap();
     assert_valid_svg(&svg, "nested colors");
     // Every text element should reference the custom font family
@@ -2599,10 +2583,7 @@ fn svg_nested_colors_font_family() {
 #[test]
 fn svg_nested_colors_escape_inherited_font_family_once() {
     let parsed = LatexReader::parse(r"{\color{red}x}", &Config::default()).unwrap();
-    let options = RenderOptions {
-        font_family: "Test<&Family".into(),
-        ..RenderOptions::default()
-    };
+    let options = RenderOptions::default().with_font_family("Test<&Family");
     let svg = render_to_svg_text(&parsed.expr, &options).unwrap();
     assert!(
         svg.contains(r#"font-family="Test&lt;&amp;Family""#),

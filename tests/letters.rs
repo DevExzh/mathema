@@ -98,10 +98,10 @@ fn letters_of_the_other_formats() {
     for style in ["", "p"] {
         assert_eq!(
             from_omml(&omml(&run("sin", style))).unwrap().expr().nodes,
-            [MathNode::Operator(OperatorAttr {
-                name: "sin".into(),
-                limit_style: LimitStyle::SubSup,
-            })]
+            [MathNode::Operator(OperatorAttr::new(
+                "sin",
+                LimitStyle::SubSup
+            ))]
         );
     }
 }

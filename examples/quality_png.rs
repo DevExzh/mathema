@@ -33,10 +33,7 @@ fn main() {
         ),
     ];
 
-    let options = RasterOptions {
-        scale: 3.0,
-        ..Default::default()
-    };
+    let options = RasterOptions::default().with_scale(3.0);
 
     std::fs::create_dir_all("test_matrix").ok();
 

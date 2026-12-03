@@ -201,24 +201,19 @@ fn svg_matches_png_on_corpus() {
     let mut worst = ("".to_string(), 0.0f64);
 
     for &(name, tex, display) in formulas {
-        let render = RenderOptions {
-            display_mode: Some(display),
-            ..RenderOptions::default()
-        };
+        let render = RenderOptions::default().with_display_mode(Some(display));
         let parsed = mathema::from_latex(tex).unwrap_or_else(|e| panic!("{name}: parse: {e}"));
 
         let svg = mathema::render::render_to_svg_standalone_compact(parsed.compact_expr(), &render)
             .unwrap();
         let svg_img = rasterize_svg(&svg, scale).expect("resvg should rasterize");
 
-        let ropts = RasterOptions {
-            render: render.clone(),
-            format: ImageFormat::Png,
-            scale: scale as f64,
-            background: Some([255, 255, 255, 255]),
-            quality: 90,
-            png_compression: Default::default(),
-        };
+        let ropts = RasterOptions::default()
+            .with_render(render.clone())
+            .with_format(ImageFormat::Png)
+            .with_scale(scale as f64)
+            .with_background(Some([255, 255, 255, 255]))
+            .with_quality(90);
         let png_img = decode_png(&parsed.to_png_with(&ropts).unwrap()).expect("decode png");
 
         assert_eq!(
@@ -301,14 +296,12 @@ fn script_designs_match_at_a_large_scale() {
         let svg = mathema::render::render_to_svg_standalone_compact(parsed.compact_expr(), &render)
             .unwrap();
         let svg_img = rasterize_svg(&svg, 4.0).expect("resvg should rasterize");
-        let ropts = RasterOptions {
-            render: render.clone(),
-            format: ImageFormat::Png,
-            scale: 4.0,
-            background: Some([255, 255, 255, 255]),
-            quality: 90,
-            png_compression: Default::default(),
-        };
+        let ropts = RasterOptions::default()
+            .with_render(render.clone())
+            .with_format(ImageFormat::Png)
+            .with_scale(4.0)
+            .with_background(Some([255, 255, 255, 255]))
+            .with_quality(90);
         let png_img = decode_png(&parsed.to_png_with(&ropts).unwrap()).expect("decode png");
         let diff = compare(&svg_img, &png_img);
         assert!(diff < limit, "{tex}: SVG vs PNG differ by {diff:.3}%");
@@ -341,18 +334,16 @@ fn script_designs_match_at_a_large_scale() {
 fn translucent_rule_has_the_same_composite_color_in_svg_and_png() {
     let equation = mathema::from_latex(r"\rule{2em}{1em}").unwrap();
     for css in ["rgba(255,0,0,0.5)", "#ff000080", "hsla(0,100%,50%,0.5)"] {
-        let render = RenderOptions {
-            font_size_px: 40.0,
-            fg_color: css.into(),
-            ..RenderOptions::default()
-        };
+        let render = RenderOptions::default()
+            .with_font_size_px(40.0)
+            .with_fg_color(css);
         let svg = equation.to_svg_with(&render).unwrap();
         let png = equation
-            .to_png_with(&RasterOptions {
-                render,
-                background: Some([255; 4]),
-                ..RasterOptions::default()
-            })
+            .to_png_with(
+                &RasterOptions::default()
+                    .with_render(render)
+                    .with_background(Some([255; 4])),
+            )
             .unwrap();
         for (w, h, pixels) in [rasterize_svg(&svg, 1.0).unwrap(), decode_png(&png).unwrap()] {
             let center = ((h / 2 * w + w / 2) * 4) as usize;
@@ -371,10 +362,7 @@ fn translucent_rule_has_the_same_composite_color_in_svg_and_png() {
 fn wide_accent_ink_spans_the_base_without_clipping() {
     use mathema::render::{layout::layout_expr, style::MathStyle};
 
-    let render = RenderOptions {
-        font_size_px: 64.0,
-        ..Default::default()
-    };
+    let render = RenderOptions::default().with_font_size_px(64.0);
     for (accent, base) in [
         ("widehat", "abc"),
         ("widecheck", "abc"),
@@ -400,10 +388,7 @@ fn wide_accent_ink_spans_the_base_without_clipping() {
         assert!((f64::from(bounds.width()) - width).abs() < 1.0);
 
         let png = parsed
-            .to_png_with(&RasterOptions {
-                render: render.clone(),
-                ..Default::default()
-            })
+            .to_png_with(&RasterOptions::default().with_render(render.clone()))
             .unwrap();
         let (w, _, pixels) = decode_png(&png).unwrap();
         let mut columns = (0..w as usize).filter(|&x| {
@@ -429,17 +414,11 @@ fn wide_accent_ink_spans_the_base_without_clipping() {
 fn large_font_keeps_a_margin_on_each_canvas() {
     let parsed = mathema::from_latex("x").unwrap();
     for size in [96.0, 200.0] {
-        let render = RenderOptions {
-            font_size_px: size,
-            ..Default::default()
-        };
+        let render = RenderOptions::default().with_font_size_px(size);
         let svg = rasterize_svg(&parsed.to_svg_with(&render).unwrap(), 1.0).unwrap();
         let png = decode_png(
             &parsed
-                .to_png_with(&RasterOptions {
-                    render,
-                    ..Default::default()
-                })
+                .to_png_with(&RasterOptions::default().with_render(render))
                 .unwrap(),
         )
         .unwrap();
@@ -462,15 +441,10 @@ fn ink(pixels: &[u8]) -> f64 {
 
 #[test]
 fn smashed_content_keeps_its_ink_on_the_canvas() {
-    let render = RenderOptions {
-        font_size_px: 40.0,
-        ..RenderOptions::default()
-    };
-    let raster = RasterOptions {
-        render: render.clone(),
-        background: Some([255; 4]),
-        ..RasterOptions::default()
-    };
+    let render = RenderOptions::default().with_font_size_px(40.0);
+    let raster = RasterOptions::default()
+        .with_render(render.clone())
+        .with_background(Some([255; 4]));
     let paint = |tex: &str| -> [f64; 2] {
         let parsed = mathema::from_latex(tex).unwrap_or_else(|e| panic!("{tex}: {e}"));
         let svg = parsed.to_svg_with(&render).unwrap();
@@ -521,16 +495,13 @@ fn zero_advance_accents_and_wide_cancellations_keep_their_painted_margins() {
         r"\bcancel{\boxed{x^2+y^2}}",
     ] {
         let parsed = mathema::from_latex(source).unwrap();
-        let render = mathema::RenderOptions {
-            font_size_px: 64.0,
-            ..Default::default()
-        };
+        let render = mathema::RenderOptions::default().with_font_size_px(64.0);
         let png = parsed
-            .to_png_with(&mathema::RasterOptions {
-                render,
-                background: None,
-                ..Default::default()
-            })
+            .to_png_with(
+                &mathema::RasterOptions::default()
+                    .with_render(render)
+                    .with_background(None),
+            )
             .unwrap();
         let mut reader = png::Decoder::new(std::io::Cursor::new(png))
             .read_info()

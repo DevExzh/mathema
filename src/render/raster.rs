@@ -194,6 +194,7 @@ static JPEG_CHANNEL_TABLE: LazyLock<[[u8; 256]; 256]> = LazyLock::new(|| {
 
 /// Supported raster image formats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ImageFormat {
     /// PNG (lossless, supports transparency).
     Png,
@@ -331,6 +332,7 @@ impl RasterRequestLimits {
 
 /// Options for rasterized image output.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct RasterOptions {
     /// SVG/layout rendering options (font size, display mode, colors).
     pub render: RenderOptions,
@@ -478,6 +480,42 @@ impl Default for RasterOptions {
 }
 
 impl RasterOptions {
+    /// Builder: set the layout rendering options.
+    #[must_use]
+    pub fn with_render(mut self, render: RenderOptions) -> Self {
+        self.render = render;
+        self
+    }
+
+    /// Builder: set the output image format.
+    #[must_use]
+    pub fn with_format(mut self, format: ImageFormat) -> Self {
+        self.format = format;
+        self
+    }
+
+    /// Builder: set the DPI scale factor (1.0 = 96 DPI).
+    #[must_use]
+    pub fn with_scale(mut self, scale: f64) -> Self {
+        self.scale = scale;
+        self
+    }
+
+    /// Builder: set the RGBA background, or `None` for the format's default
+    /// (transparent PNG, white JPEG).
+    #[must_use]
+    pub fn with_background(mut self, background: impl Into<Option<[u8; 4]>>) -> Self {
+        self.background = background.into();
+        self
+    }
+
+    /// Builder: set the JPEG quality (1–100).
+    #[must_use]
+    pub fn with_quality(mut self, quality: u8) -> Self {
+        self.quality = quality;
+        self
+    }
+
     /// Builder: set how a PNG is compressed.
     #[must_use]
     pub fn with_png_compression(mut self, png_compression: PngCompression) -> Self {

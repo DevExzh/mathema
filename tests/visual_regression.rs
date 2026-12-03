@@ -75,17 +75,12 @@ img { background: white; max-width: 100%; }
     let mut failures = Vec::new();
 
     for formula in &formulas {
-        let options = RasterOptions {
-            render: RenderOptions {
-                display_mode: Some(formula.display),
-                ..RenderOptions::default()
-            },
-            format: ImageFormat::Png,
-            scale: 2.0,
-            background: None,
-            quality: 90,
-            png_compression: Default::default(),
-        };
+        let options = RasterOptions::default()
+            .with_render(RenderOptions::default().with_display_mode(Some(formula.display)))
+            .with_format(ImageFormat::Png)
+            .with_scale(2.0)
+            .with_background(None)
+            .with_quality(90);
 
         match mathema::from_latex(&formula.tex).and_then(|result| result.to_png_with(&options)) {
             Ok(png) => {

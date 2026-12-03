@@ -176,6 +176,7 @@ impl Error {
 /// byte span. The wrapped [`Error`] remains available for callers that match
 /// the legacy error enum.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct LocatedError {
     /// The original structured error.
     pub error: Error,
@@ -582,6 +583,7 @@ impl DiagnosticCode {
 
 /// A diagnostic with a stable code and an explicit conversion phase.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DiagnosticRecord {
     /// Stable machine-readable category.
     pub code: DiagnosticCode,
@@ -629,6 +631,7 @@ impl DiagnosticRecord {
 
 /// A non-fatal message produced while parsing input.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct Diagnostic {
     /// Severity of the diagnostic.
     pub kind: DiagnosticKind,
@@ -636,6 +639,18 @@ pub struct Diagnostic {
     pub message: String,
     /// Source location the diagnostic refers to, when known.
     pub span: Option<Span>,
+}
+
+impl Diagnostic {
+    /// Construct a diagnostic.
+    #[must_use]
+    pub fn new(kind: DiagnosticKind, message: impl Into<String>, span: Option<Span>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+            span,
+        }
+    }
 }
 
 /// Result of parsing, containing the AST and any diagnostics.
@@ -835,6 +850,7 @@ impl CompactParseResult {
 
 /// Strictness mode for parsing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
 pub enum Strictness {
     /// Reject malformed input immediately with a detailed error.
     #[default]

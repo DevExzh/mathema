@@ -632,10 +632,7 @@ fn a_sized_operator_name_with_side_scripts_in_omml() {
         **base,
         sized(
             points(20, 1),
-            MathNode::Operator(mathema::ast::OperatorAttr {
-                name: "lim".into(),
-                limit_style: LimitStyle::SubSup,
-            })
+            MathNode::Operator(mathema::ast::OperatorAttr::new("lim", LimitStyle::SubSup))
         )
     );
 }

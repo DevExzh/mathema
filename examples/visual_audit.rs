@@ -147,19 +147,20 @@ fn main() {
                 use mathema::render::raster::{
                     ImageFormat, RasterOptions, render_to_image_compact,
                 };
-                let opts = RasterOptions {
-                    render: RenderOptions {
-                        font_size_px: 48.0,
-                        display_mode: Some(true),
-                        fg_color: "#000000".into(),
-                        font_family: "KaTeX_Main, Latin Modern Math, STIX Two Math, serif".into(),
-                    },
-                    format: ImageFormat::Png,
-                    scale: 2.0,
-                    background: Some([255, 255, 255, 255]),
-                    quality: 90,
-                    png_compression: Default::default(),
-                };
+                let opts = RasterOptions::default()
+                    .with_render(
+                        RenderOptions::default()
+                            .with_font_size_px(48.0)
+                            .with_display_mode(Some(true))
+                            .with_fg_color("#000000")
+                            .with_font_family(
+                                "KaTeX_Main, Latin Modern Math, STIX Two Math, serif",
+                            ),
+                    )
+                    .with_format(ImageFormat::Png)
+                    .with_scale(2.0)
+                    .with_background(Some([255, 255, 255, 255]))
+                    .with_quality(90);
                 match render_to_image_compact(&result.expr, &opts) {
                     Ok(png) => {
                         std::fs::write(format!("test_matrix/audit/{name}.png"), &png).unwrap();

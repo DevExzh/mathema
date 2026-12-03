@@ -120,6 +120,7 @@ pub fn clear_font_caches() {
 
 /// Options controlling SVG rendering output.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct RenderOptions {
     /// Base font size in pixels. Must be finite and positive (default: 16.0).
     pub font_size_px: f64,
@@ -148,6 +149,7 @@ pub struct SvgOptions {
 
 /// SVG rendering backend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum SvgMode {
     /// Embed covered glyph outlines in the document.
     #[default]
@@ -347,6 +349,7 @@ fn reject_if_cancelled(limits: &SvgLimits) -> Result<()> {
 /// from the baseline to the bottom padding. `view_box_x_px` is the left edge of
 /// the padded SVG view box.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct RenderGeometry {
     /// Output width in pixels at the requested font size.
     pub width_px: f64,
@@ -507,6 +510,35 @@ impl Default for RenderOptions {
 }
 
 impl RenderOptions {
+    /// Builder: set the base font size in pixels.
+    #[must_use]
+    pub fn with_font_size_px(mut self, font_size_px: f64) -> Self {
+        self.font_size_px = font_size_px;
+        self
+    }
+
+    /// Builder: render in display mode (`Some(true)`), in inline mode
+    /// (`Some(false)`), or as the expression says (`None`).
+    #[must_use]
+    pub fn with_display_mode(mut self, display_mode: impl Into<Option<bool>>) -> Self {
+        self.display_mode = display_mode.into();
+        self
+    }
+
+    /// Builder: set the foreground color for text and rules.
+    #[must_use]
+    pub fn with_fg_color(mut self, fg_color: impl Into<String>) -> Self {
+        self.fg_color = fg_color.into();
+        self
+    }
+
+    /// Builder: set the CSS font-family of text elements.
+    #[must_use]
+    pub fn with_font_family(mut self, font_family: impl Into<String>) -> Self {
+        self.font_family = font_family.into();
+        self
+    }
+
     /// Validate the numeric options used to turn layout units into pixels.
     ///
     /// Layout itself works in em units, so an invalid font size would only be

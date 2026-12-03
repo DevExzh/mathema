@@ -1809,11 +1809,9 @@ fn staged_batch_svgs_use_the_requested_scale_and_metadata() {
             .args(["--svg-mode", "text", "-o", "out", "a.mml", "b.mml"])
             .assert()
             .success();
-        let options = mathema::SvgOptions::new(mathema::RenderOptions {
-            font_size_px: size,
-            ..Default::default()
-        })
-        .with_source_metadata(annotate);
+        let options =
+            mathema::SvgOptions::new(mathema::RenderOptions::default().with_font_size_px(size))
+                .with_source_metadata(annotate);
         for (name, mathml) in formulas {
             let expected = mathema::from_mathml(mathml)
                 .unwrap()

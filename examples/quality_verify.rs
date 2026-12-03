@@ -133,11 +133,9 @@ const EM: f64 = 16.0;
 
 fn render_display(latex: &str) -> String {
     let result = from_latex(latex).unwrap_or_else(|e| panic!("Parse: `{latex}`: {e}"));
-    let opts = RenderOptions {
-        font_size_px: EM,
-        display_mode: Some(true),
-        ..RenderOptions::default()
-    };
+    let opts = RenderOptions::default()
+        .with_font_size_px(EM)
+        .with_display_mode(Some(true));
     result
         .to_svg_with(&opts)
         .unwrap_or_else(|e| panic!("SVG: `{latex}`: {e}"))
@@ -145,11 +143,9 @@ fn render_display(latex: &str) -> String {
 
 fn render_inline(latex: &str) -> String {
     let result = from_latex(latex).unwrap_or_else(|e| panic!("Parse: `{latex}`: {e}"));
-    let opts = RenderOptions {
-        font_size_px: EM,
-        display_mode: Some(false),
-        ..RenderOptions::default()
-    };
+    let opts = RenderOptions::default()
+        .with_font_size_px(EM)
+        .with_display_mode(Some(false));
     result
         .to_svg_with(&opts)
         .unwrap_or_else(|e| panic!("SVG: `{latex}`: {e}"))

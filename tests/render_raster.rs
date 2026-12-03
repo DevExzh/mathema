@@ -60,10 +60,7 @@ fn superscript_subscript_png() {
 #[test]
 fn builder_to_png_with_options() {
     let result = from_latex("x").unwrap();
-    let options = RasterOptions {
-        scale: 2.0,
-        ..RasterOptions::default()
-    };
+    let options = RasterOptions::default().with_scale(2.0);
     let png = result.to_png_with(&options).unwrap();
     assert_eq!(&png[..4], b"\x89PNG");
 }
@@ -80,10 +77,7 @@ fn render_to_image_api() {
 fn png_and_jpeg_output_limits_bound_the_encoder_sink() {
     let parsed = from_latex(r"\frac{a^2+b^2}{c^2+d^2}").unwrap();
     for format in [ImageFormat::Png, ImageFormat::Jpeg] {
-        let options = RasterOptions {
-            format,
-            ..RasterOptions::default()
-        };
+        let options = RasterOptions::default().with_format(format);
         let ordinary = mathema::render_to_image(&parsed.expr(), &options).unwrap();
         let exact = RasterRequestLimits::from(RasterLimits::default())
             .with_output_limits(OutputLimits::with_max_bytes(ordinary.len()));
@@ -217,16 +211,12 @@ fn raster_format_not_parseable() {
 #[test]
 fn jpeg_with_quality() {
     let result = from_latex("x").unwrap();
-    let low_q = RasterOptions {
-        format: ImageFormat::Jpeg,
-        quality: 10,
-        ..RasterOptions::default()
-    };
-    let high_q = RasterOptions {
-        format: ImageFormat::Jpeg,
-        quality: 95,
-        ..RasterOptions::default()
-    };
+    let low_q = RasterOptions::default()
+        .with_format(ImageFormat::Jpeg)
+        .with_quality(10);
+    let high_q = RasterOptions::default()
+        .with_format(ImageFormat::Jpeg)
+        .with_quality(95);
     let low = result.to_jpeg_with(&low_q).unwrap();
     let high = result.to_jpeg_with(&high_q).unwrap();
     // Higher quality should generally produce larger file
@@ -373,14 +363,9 @@ fn png_single_character() {
 #[test]
 fn png_display_mode_sum() {
     let result = from_latex(r"\sum_{i=0}^{\infty} a_i").unwrap();
-    let opts = RasterOptions {
-        render: mathema::RenderOptions {
-            display_mode: Some(true),
-            ..Default::default()
-        },
-        scale: 2.0,
-        ..Default::default()
-    };
+    let opts = RasterOptions::default()
+        .with_render(mathema::RenderOptions::default().with_display_mode(Some(true)))
+        .with_scale(2.0);
     let png = result.to_png_with(&opts).unwrap();
     assert_eq!(&png[..4], b"\x89PNG");
     assert!(png.len() > 500, "display sum should produce large image");
@@ -389,13 +374,8 @@ fn png_display_mode_sum() {
 #[test]
 fn png_text_mode_sum() {
     let result = from_latex(r"\sum_{i=0}^{n} a_i").unwrap();
-    let opts = RasterOptions {
-        render: mathema::RenderOptions {
-            display_mode: Some(false),
-            ..Default::default()
-        },
-        ..Default::default()
-    };
+    let opts = RasterOptions::default()
+        .with_render(mathema::RenderOptions::default().with_display_mode(Some(false)));
     let png = result.to_png_with(&opts).unwrap();
     assert_eq!(&png[..4], b"\x89PNG");
 }
@@ -473,10 +453,7 @@ fn png_multiple_roots() {
 #[test]
 fn png_high_scale_retina() {
     let result = from_latex(r"E = mc^2").unwrap();
-    let opts = RasterOptions {
-        scale: 4.0,
-        ..Default::default()
-    };
+    let opts = RasterOptions::default().with_scale(4.0);
     let png = result.to_png_with(&opts).unwrap();
     assert_eq!(&png[..4], b"\x89PNG");
     // At 4x scale, the image should be significantly larger
@@ -486,12 +463,10 @@ fn png_high_scale_retina() {
 #[test]
 fn png_white_background_jpeg() {
     let result = from_latex(r"a^2 + b^2 = c^2").unwrap();
-    let opts = RasterOptions {
-        format: ImageFormat::Jpeg,
-        quality: 95,
-        background: Some([255, 255, 255, 255]),
-        ..Default::default()
-    };
+    let opts = RasterOptions::default()
+        .with_format(ImageFormat::Jpeg)
+        .with_quality(95)
+        .with_background(Some([255, 255, 255, 255]));
     let jpg = result.to_jpeg_with(&opts).unwrap();
     assert_eq!(jpg[0], 0xFF);
     assert_eq!(jpg[1], 0xD8);
@@ -780,10 +755,7 @@ fn png_dimension_sanity() {
     ];
     for (name, tex) in formulas {
         let result = from_latex(tex).unwrap();
-        let opts = RasterOptions {
-            scale: 2.0,
-            ..Default::default()
-        };
+        let opts = RasterOptions::default().with_scale(2.0);
         let png = result.to_png_with(&opts).unwrap();
         assert!(png.len() > 24, "PNG too small for: {name}");
         let w = u32::from_be_bytes([png[16], png[17], png[18], png[19]]);
@@ -871,11 +843,9 @@ fn png_font_styles() {
 fn jpeg_quality_zero_clamped() {
     // Quality 0 should be clamped to 1 (valid JPEG range)
     let result = from_latex("x").unwrap();
-    let opts = RasterOptions {
-        format: ImageFormat::Jpeg,
-        quality: 0,
-        ..RasterOptions::default()
-    };
+    let opts = RasterOptions::default()
+        .with_format(ImageFormat::Jpeg)
+        .with_quality(0);
     let data = result.to_jpeg_with(&opts).unwrap();
     assert!(
         data.len() > 50,
@@ -887,11 +857,9 @@ fn jpeg_quality_zero_clamped() {
 fn jpeg_quality_max_clamped() {
     // Quality 255 should be clamped to 100
     let result = from_latex("x").unwrap();
-    let opts = RasterOptions {
-        format: ImageFormat::Jpeg,
-        quality: 255,
-        ..RasterOptions::default()
-    };
+    let opts = RasterOptions::default()
+        .with_format(ImageFormat::Jpeg)
+        .with_quality(255);
     let data = result.to_jpeg_with(&opts).unwrap();
     assert!(
         data.len() > 50,
@@ -944,10 +912,7 @@ fn png_boxed_integral() {
 #[test]
 fn png_retina_3x_scale() {
     let result = from_latex(r"\frac{x^2}{y^2}").unwrap();
-    let opts = RasterOptions {
-        scale: 3.0,
-        ..RasterOptions::default()
-    };
+    let opts = RasterOptions::default().with_scale(3.0);
     let png = result.to_png_with(&opts).unwrap();
     assert_eq!(&png[..4], b"\x89PNG");
     assert!(png.len() > 500, "3x retina PNG should be substantial");
@@ -1087,22 +1052,12 @@ fn png_color_nested() {
 #[test]
 fn png_css_rgb_color_matches_equivalent_hex() {
     let result = from_latex("x").unwrap();
-    let hex_options = RasterOptions {
-        render: mathema::RenderOptions {
-            fg_color: "#ff0000".into(),
-            ..Default::default()
-        },
-        background: Some([255, 255, 255, 255]),
-        ..Default::default()
-    };
-    let rgb_options = RasterOptions {
-        render: mathema::RenderOptions {
-            fg_color: "rgb(255, 0, 0)".into(),
-            ..Default::default()
-        },
-        background: Some([255, 255, 255, 255]),
-        ..Default::default()
-    };
+    let hex_options = RasterOptions::default()
+        .with_render(mathema::RenderOptions::default().with_fg_color("#ff0000"))
+        .with_background(Some([255, 255, 255, 255]));
+    let rgb_options = RasterOptions::default()
+        .with_render(mathema::RenderOptions::default().with_fg_color("rgb(255, 0, 0)"))
+        .with_background(Some([255, 255, 255, 255]));
 
     let hex_png = result.to_png_with(&hex_options).unwrap();
     let rgb_png = result.to_png_with(&rgb_options).unwrap();
@@ -1237,10 +1192,7 @@ fn png_smash_under_a_radical() {
         with < without,
         "smash[b] should raise the radical: {with} vs {without}"
     );
-    let opts = RasterOptions {
-        scale: 4.0,
-        ..Default::default()
-    };
+    let opts = RasterOptions::default().with_scale(4.0);
     let rows = |tex: &str| png_occupied_rows(&from_latex(tex).unwrap().to_png_with(&opts).unwrap());
     let (with, without) = (rows(r"\sqrt{\smash[b]{q}}"), rows(r"\sqrt{q}"));
     assert!(
@@ -1452,14 +1404,8 @@ fn png_leading_negative_space_keeps_trailing_layout_width() {
 #[test]
 fn png_scale_doubles_dimensions() {
     let result = from_latex("x^2").unwrap();
-    let opts_1x = RasterOptions {
-        scale: 1.0,
-        ..Default::default()
-    };
-    let opts_2x = RasterOptions {
-        scale: 2.0,
-        ..Default::default()
-    };
+    let opts_1x = RasterOptions::default().with_scale(1.0);
+    let opts_2x = RasterOptions::default().with_scale(2.0);
     let png_1x = result.to_png_with(&opts_1x).unwrap();
     let png_2x = result.to_png_with(&opts_2x).unwrap();
     let (w1, h1) = png_data_dimensions(&png_1x);
@@ -1579,10 +1525,7 @@ fn png_sum_wider_than_single_char() {
 fn png_image_has_reasonable_size() {
     // A moderately complex formula should produce an image between 100 bytes and 1MB
     let result = from_latex(r"E = mc^2").unwrap();
-    let opts = RasterOptions {
-        scale: 2.0,
-        ..Default::default()
-    };
+    let opts = RasterOptions::default().with_scale(2.0);
     let png = result.to_png_with(&opts).unwrap();
     assert!(png.len() > 100, "PNG should be > 100 bytes");
     assert!(
@@ -1925,10 +1868,7 @@ fn png_compression_settings_keep_the_pixels() {
     let stored = sizes[0].1;
     assert!(sizes.iter().all(|&(_, size)| size <= stored), "{sizes:?}");
     // JPEG ignores it.
-    let jpeg = RasterOptions {
-        format: ImageFormat::Jpeg,
-        ..Default::default()
-    };
+    let jpeg = RasterOptions::default().with_format(ImageFormat::Jpeg);
     assert_eq!(
         result.to_jpeg_with(&jpeg).unwrap(),
         result

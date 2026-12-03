@@ -163,10 +163,10 @@ impl Random {
                     .into(),
             ),
             5 => MathNode::Number(self.of(&["1", "", "2.5", "zq"]).into()),
-            6 => MathNode::Operator(OperatorAttr {
-                name: self.of(&["sin", "lim", "zqj", "", "@zq"]).into(),
-                limit_style: self.of(&limits),
-            }),
+            6 => MathNode::Operator(OperatorAttr::new(
+                self.of(&["sin", "lim", "zqj", "", "@zq"]),
+                self.of(&limits),
+            )),
             7 | 8 => MathNode::Symbol(self.of(&kinds), self.glyph()),
             9 => MathNode::Text(
                 self.of(&[TextStyle::Normal, TextStyle::Bold, TextStyle::Monospace]),
@@ -396,10 +396,7 @@ fn letters_after_nothing_after_a_command_are_not_part_of_it() {
             LimitStyle::AboveBelow,
             LimitStyle::SubSup,
         ] {
-            commands.push(MathNode::Operator(OperatorAttr {
-                name: name.into(),
-                limit_style,
-            }));
+            commands.push(MathNode::Operator(OperatorAttr::new(name, limit_style)));
         }
     }
     commands.extend(["α", "ℜ", "ı", "ℵ"].map(identifier));

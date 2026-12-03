@@ -71,6 +71,7 @@ pub(crate) const FUNCTION_APPLICATION: &str = "\u{2061}";
 /// assert_eq!(OmmlJustification::Left.as_omml(), "left");
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum OmmlJustification {
     /// Every equation is left-aligned.
     Left,

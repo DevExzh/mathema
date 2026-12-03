@@ -7,6 +7,7 @@ use crate::ast::{MathAtomType, MathNode, SymbolKind};
 
 /// TeX atom types for spacing classification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AtomType {
     /// Ordinary atom (e.g. a variable or number).
     Ord,

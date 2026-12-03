@@ -11,7 +11,7 @@ fn has_text(node: &MathNode) -> bool {
         MathNode::Row(children) | MathNode::Styled(_, children) => children.iter().any(has_text),
         MathNode::Fenced { content, .. } => content.iter().any(|item| match item {
             mathema::ast::FencedItem::Element(node) => has_text(node),
-            mathema::ast::FencedItem::Middle(_) => false,
+            _ => false,
         }),
         MathNode::Array { rows, .. }
         | MathNode::Matrix { rows, .. }

@@ -11,11 +11,9 @@ use mathema::render::{
 };
 
 fn png(expr: &MathExpr) -> tiny_skia::Pixmap {
-    let options = RasterOptions {
-        scale: 4.0,
-        background: Some([255, 255, 255, 255]),
-        ..RasterOptions::default()
-    };
+    let options = RasterOptions::default()
+        .with_scale(4.0)
+        .with_background(Some([255, 255, 255, 255]));
     let heap = render_to_image(expr, &options).unwrap();
     let compact = CompactExpr::from_math_expr(expr).unwrap();
     assert_eq!(heap, render_to_image_compact(&compact, &options).unwrap());

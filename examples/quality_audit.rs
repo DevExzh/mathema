@@ -178,10 +178,7 @@ fn main() {
         }
 
         // Generate PNG at 4x scale
-        let opts = RasterOptions {
-            scale: 4.0,
-            ..Default::default()
-        };
+        let opts = RasterOptions::default().with_scale(4.0);
         match result.to_png_with(&opts) {
             Ok(png) => {
                 std::fs::write(format!("test_matrix/audit/{name}.png"), &png).ok();

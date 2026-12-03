@@ -96,6 +96,7 @@ fn node_glyphs(node: &MathNode) -> String {
                 .map(|item| match item {
                     FencedItem::Element(node) => node_glyphs(node),
                     FencedItem::Middle(s) => s.clone(),
+                    other => panic!("unexpected fenced item {other:?}"),
                 })
                 .collect();
             format!("{open}{content}{close}")
@@ -299,10 +300,7 @@ fn numbers_and_identifiers_escape_syntax() {
     assert_eq!(write(vec![id("\"")]), r#"""#);
     assert_eq!(write(vec![sub(id("\""))]), r#"x_""#);
     assert_eq!(write(vec![sub(id(" "))]), r"x_{\char32 }");
-    let caret = MathNode::Operator(OperatorAttr {
-        name: "a^b".into(),
-        limit_style: LimitStyle::SubSup,
-    });
+    let caret = MathNode::Operator(OperatorAttr::new("a^b", LimitStyle::SubSup));
     assert_eq!(write(vec![caret]), r"\operatorname{a\char`\^b}");
     // Every character of a compound operator stays, and no large operator in
     // it takes the rest as its body.
@@ -412,10 +410,7 @@ fn every_character_survives_in_every_leaf() {
             LimitStyle::AboveBelow,
             LimitStyle::SubSup,
         ] {
-            leaves.push(MathNode::Operator(OperatorAttr {
-                name: s.clone(),
-                limit_style: limits,
-            }));
+            leaves.push(MathNode::Operator(OperatorAttr::new(s.clone(), limits)));
             leaves.push(nary(ch, None, None, limits));
             leaves.push(nary(ch, Some("i"), Some("a"), limits));
         }
@@ -639,10 +634,10 @@ fn text_is_inert() {
         r"\texttt{\char92{}input\char123{}a\char125{}}"
     );
     let name = |s: &str| {
-        write(vec![MathNode::Operator(OperatorAttr {
-            name: s.into(),
-            limit_style: LimitStyle::SubSup,
-        })])
+        write(vec![MathNode::Operator(OperatorAttr::new(
+            s,
+            LimitStyle::SubSup,
+        ))])
     };
     assert_eq!(name("a\n\n\x0C b\0\x1B"), r"\operatorname{a    b}");
     assert_eq!(name(r"\~"), r"\operatorname{\char`\\\char`\~}");
@@ -828,8 +823,9 @@ fn arb_node() -> impl Strategy<Value = MathNode> {
         arb_text().prop_map(MathNode::Number),
         arb_text().prop_map(MathNode::Identifier),
         arb_text().prop_map(|s| MathNode::Text(TextStyle::Normal, s)),
-        (arb_text(), limits.clone())
-            .prop_map(|(name, limit_style)| MathNode::Operator(OperatorAttr { name, limit_style })),
+        (arb_text(), limits.clone()).prop_map(|(name, limit_style)| MathNode::Operator(
+            OperatorAttr::new(name, limit_style)
+        )),
     ];
     leaf.prop_recursive(3, 24, 3, move |inner| {
         let opt = prop::option::of(inner.clone().prop_map(bx));
@@ -1271,10 +1267,7 @@ fn nested_dropped_colors_are_linear() {
 fn names_with_character_tokens_are_stable() {
     let name = |s: &str| {
         write(vec![
-            MathNode::Operator(OperatorAttr {
-                name: s.into(),
-                limit_style: LimitStyle::SubSup,
-            }),
+            MathNode::Operator(OperatorAttr::new(s, LimitStyle::SubSup)),
             id("z"),
         ])
     };
@@ -1352,14 +1345,11 @@ fn long_text_and_names_are_linear() {
         MathNode::Text(TextStyle::Monospace, "x\u{327}".repeat(n) + "\\"),
         MathNode::Text(TextStyle::Monospace, "x\u{327}".repeat(n)),
         MathNode::Text(TextStyle::Normal, "x\u{327}-\0".repeat(n)),
-        MathNode::Operator(OperatorAttr {
-            name: "a ".repeat(n) + "^",
-            limit_style: LimitStyle::SubSup,
-        }),
-        MathNode::Operator(OperatorAttr {
-            name: "a\0é1".repeat(n) + "^",
-            limit_style: LimitStyle::SubSup,
-        }),
+        MathNode::Operator(OperatorAttr::new("a ".repeat(n) + "^", LimitStyle::SubSup)),
+        MathNode::Operator(OperatorAttr::new(
+            "a\0é1".repeat(n) + "^",
+            LimitStyle::SubSup,
+        )),
         MathNode::Number("5'".repeat(n)),
         id(&"α\u{e9}".repeat(n)),
         fenced(&"'".repeat(n), &"\\".repeat(n)),
@@ -1507,10 +1497,7 @@ fn combining_mark_at_the_start_of_a_name() {
         ("\u{301}^", r"\operatorname{\char769 \char`\^}"),
         ("a\u{301}", "\\operatorname{a\u{301}}"),
     ] {
-        let op = MathNode::Operator(OperatorAttr {
-            name: name.into(),
-            limit_style: LimitStyle::SubSup,
-        });
+        let op = MathNode::Operator(OperatorAttr::new(name, LimitStyle::SubSup));
         assert_eq!(write(vec![op.clone()]), latex);
         let boxed = write(vec![MathNode::Actuarial {
             content: bx(op),

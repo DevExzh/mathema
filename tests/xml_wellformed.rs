@@ -210,11 +210,9 @@ fn svg_options_and_leaf_strings_repair_xml_controls_while_writing() {
     use mathema::render::RenderOptions;
 
     let parsed = mathema::from_latex(r#"\text{a\char"13 b}x"#).unwrap();
-    let options = RenderOptions {
-        fg_color: "red\u{13}&".into(),
-        font_family: "serif\u{FFFF}<".into(),
-        ..RenderOptions::default()
-    };
+    let options = RenderOptions::default()
+        .with_fg_color("red\u{13}&")
+        .with_font_family("serif\u{FFFF}<");
 
     let heap = parsed.expr();
     let compact = parsed.compact_expr();

@@ -29,10 +29,7 @@ fn main() {
         let tex = f["tex"].as_str().unwrap();
         let display = f["display"].as_bool().unwrap_or(false);
 
-        let render = RenderOptions {
-            display_mode: Some(display),
-            ..RenderOptions::default()
-        };
+        let render = RenderOptions::default().with_display_mode(Some(display));
 
         let parsed = match mathema::from_latex(tex) {
             Ok(p) => p,
@@ -52,14 +49,12 @@ fn main() {
         let svg_png = rasterize_svg(&svg, scale);
 
         // (b) raster PNG
-        let ropts = RasterOptions {
-            render: render.clone(),
-            format: ImageFormat::Png,
-            scale: scale as f64,
-            background: Some([255, 255, 255, 255]),
-            quality: 90,
-            png_compression: Default::default(),
-        };
+        let ropts = RasterOptions::default()
+            .with_render(render.clone())
+            .with_format(ImageFormat::Png)
+            .with_scale(scale as f64)
+            .with_background(Some([255, 255, 255, 255]))
+            .with_quality(90);
         let png_bytes = parsed.to_png_with(&ropts).unwrap();
         fs::write(out.join(format!("{name}_png.png")), &png_bytes).unwrap();
         let png_pix = decode_png(&png_bytes);

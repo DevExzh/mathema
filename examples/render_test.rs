@@ -35,10 +35,7 @@ fn main() {
 
     let svg_opts = RenderOptions::default();
     // High resolution for quality inspection
-    let png_opts = RasterOptions {
-        scale: 6.0,
-        ..RasterOptions::default()
-    };
+    let png_opts = RasterOptions::default().with_scale(6.0);
 
     for (name, latex) in &formulas {
         match from_latex(latex) {

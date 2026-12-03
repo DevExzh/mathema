@@ -767,11 +767,9 @@ fn run_render(args: RenderArgs) -> Result<(), CliError> {
             "scale must be finite and greater than zero".into(),
         ));
     }
-    let render_opts = mathema::RenderOptions {
-        font_size_px: args.font_size * args.scale,
-        fg_color: args.color.clone(),
-        ..mathema::RenderOptions::default()
-    };
+    let render_opts = mathema::RenderOptions::default()
+        .with_font_size_px(args.font_size * args.scale)
+        .with_fg_color(args.color.clone());
     let mut svg_opts = mathema::SvgOptions::new(render_opts.clone())
         .with_mode(args.svg_mode)
         .with_source_metadata(args.metadata.enabled());
@@ -1038,16 +1036,13 @@ fn render_raster(
     source: &str,
     include_info: bool,
 ) -> Result<Vec<u8>, CliError> {
-    let mut options = mathema::RasterOptions::default().with_png_compression(png_compression);
-    options.render = render.clone();
-    options.format = if format == Format::Jpeg {
-        mathema::ImageFormat::Jpeg
+    let options = mathema::RasterOptions::default()
+        .with_render(render.clone())
+        .with_png_compression(png_compression);
+    let (bytes, diagnostics) = if format == Format::Jpeg {
+        conv.to_jpeg_with_options_and_diagnostics(&options.with_format(mathema::ImageFormat::Jpeg))
     } else {
-        mathema::ImageFormat::Png
-    };
-    let (bytes, diagnostics) = match options.format {
-        mathema::ImageFormat::Jpeg => conv.to_jpeg_with_options_and_diagnostics(&options),
-        mathema::ImageFormat::Png => conv.to_png_with_options_and_diagnostics(&options),
+        conv.to_png_with_options_and_diagnostics(&options.with_format(mathema::ImageFormat::Png))
     }
     .map_err(CliError::from_render)?;
     print_diagnostics(source, &diagnostics, include_info);

@@ -3,6 +3,7 @@
 /// One of TeX's eight math styles (display/text/script/scriptscript, each with a
 /// cramped variant) that controls sizing and layout of sub-expressions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum MathStyle {
     /// Display style (`\displaystyle`), used for standalone equations.
     Display,

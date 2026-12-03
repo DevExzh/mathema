@@ -1160,10 +1160,10 @@ mod review {
         let nodes = vec![MathNode::Underscript {
             base: Box::new(sized(
                 points(18, 1),
-                MathNode::Operator(mathema::ast::OperatorAttr {
-                    name: "lim".into(),
-                    limit_style: mathema::ast::LimitStyle::AboveBelow,
-                }),
+                MathNode::Operator(mathema::ast::OperatorAttr::new(
+                    "lim",
+                    mathema::ast::LimitStyle::AboveBelow,
+                )),
             )),
             under: Box::new(id("n")),
             movable_limits: true,

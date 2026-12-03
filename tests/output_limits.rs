@@ -255,13 +255,8 @@ fn parsed_and_prepared_svg_apply_the_source_budget_and_honor_overrides() {
 #[cfg(feature = "raster")]
 #[test]
 fn raster_default_rejects_large_areas_before_encoding() {
-    let options = mathema::RasterOptions {
-        render: mathema::RenderOptions {
-            font_size_px: 1200.0,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
+    let options = mathema::RasterOptions::default()
+        .with_render(mathema::RenderOptions::default().with_font_size_px(1200.0));
     let parsed = from_latex(r"\begin{matrix}xxxx&xxxx\\xxxx&xxxx\\xxxx&xxxx\end{matrix}").unwrap();
     let error = parsed
         .to_png_with(&options)
@@ -297,14 +292,9 @@ fn ordinary_large_renders_fit_the_defaults() {
         .join(r"\\");
     let input = format!(r"f(x)=\begin{{cases}}{rows}\end{{cases}}");
     let parsed = from_latex(&input).unwrap();
-    let options = mathema::RasterOptions {
-        render: mathema::RenderOptions {
-            // Keep the encoded PNG above the text budget with either glyph rasterizer.
-            font_size_px: 125.0,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
+    // Keep the encoded PNG above the text budget with either glyph rasterizer.
+    let options = mathema::RasterOptions::default()
+        .with_render(mathema::RenderOptions::default().with_font_size_px(125.0));
     let png = parsed.to_png_with(&options).unwrap();
     assert!(
         png.len()

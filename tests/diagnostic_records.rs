@@ -240,11 +240,11 @@ fn legacy_diagnostic_edits_are_reflected_in_new_records() {
     let mut parsed = CompactParseResult::new(
         mathema::CompactExpr::from_math_expr(&MathExpr::inline(vec![])).unwrap(),
     );
-    parsed.diagnostics.push(Diagnostic {
-        kind: DiagnosticKind::Warning,
-        message: "edited diagnostic".into(),
-        span: None,
-    });
+    parsed.diagnostics.push(Diagnostic::new(
+        DiagnosticKind::Warning,
+        "edited diagnostic",
+        None,
+    ));
     let records = parsed.diagnostic_records();
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].message, "edited diagnostic");
@@ -260,11 +260,7 @@ fn reordering_legacy_diagnostics_does_not_reuse_an_old_code_slot() {
     );
     compact.diagnostics.insert(
         0,
-        Diagnostic {
-            kind: DiagnosticKind::Warning,
-            message: "newly inserted warning".into(),
-            span: None,
-        },
+        Diagnostic::new(DiagnosticKind::Warning, "newly inserted warning", None),
     );
     let records = compact.diagnostic_records();
     assert_eq!(records[0].code, DiagnosticCode::ReaderRecovery);

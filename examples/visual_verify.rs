@@ -2,11 +2,9 @@ use mathema::convert::from_latex;
 use mathema::render::raster::{ImageFormat, RasterOptions};
 
 fn main() {
-    let png_opts = RasterOptions {
-        scale: 3.0,
-        format: ImageFormat::Png,
-        ..RasterOptions::default()
-    };
+    let png_opts = RasterOptions::default()
+        .with_scale(3.0)
+        .with_format(ImageFormat::Png);
 
     let samples = vec![
         ("italic_fx", r"f(x) = ax^2 + bx + c"),

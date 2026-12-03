@@ -53,6 +53,7 @@ pub struct MathExpr {
 /// Render mode of a math expression.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum DisplayStyle {
     /// Displayed (block) math, centered on its own line with full-size operators.
     Block,
@@ -702,6 +703,7 @@ pub enum ColumnAlign {
 /// Placement of an accent relative to its base.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum AccentPosition {
     /// Accent drawn above the base (e.g. `\hat`, `\bar`).
     Above,
@@ -791,6 +793,7 @@ pub(crate) const BIG_DELIM_SIZES: [BigDelimSize; 4] = [
 /// TeX atom type for spacing classification (\mathord, \mathop, etc.).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum MathAtomType {
     /// Ordinary atom (`\mathord`): no extra spacing.
     Ord,
@@ -813,6 +816,7 @@ pub enum MathAtomType {
 /// Whether operator limits sit above/below or as sub/superscripts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum LimitStyle {
     /// Context-dependent (display vs inline)
     Default,
@@ -825,6 +829,7 @@ pub enum LimitStyle {
 /// One element inside a [`MathNode::Fenced`] group's content list.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum FencedItem {
     /// A normal content node.
     Element(MathNode),
@@ -835,6 +840,7 @@ pub enum FencedItem {
 /// A named math operator together with its limit-placement behavior.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct OperatorAttr {
     /// Operator name as it appears in the formula (e.g. `"sin"`, `"lim"`).
     #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::string"))]
@@ -843,9 +849,21 @@ pub struct OperatorAttr {
     pub limit_style: LimitStyle,
 }
 
+impl OperatorAttr {
+    /// Construct an operator name with its limit placement.
+    #[must_use]
+    pub fn new(name: impl Into<String>, limit_style: LimitStyle) -> Self {
+        Self {
+            name: name.into(),
+            limit_style,
+        }
+    }
+}
+
 /// Source form of a structured operator-name expression.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum OperatorNameForm {
     /// An unstarred operator name. Its scripts stay at the side.
     Unstarred,
