@@ -2876,7 +2876,8 @@ fn writes_bare_symbol(kind: SymbolKind, glyph: &str) -> bool {
 /// Whether a symbol of a list, between a pair of delimiters of fixed size,
 /// is written with its separator mark (`║+`), as [`write_symbol_c`] does.
 fn marks_in_pair(kind: SymbolKind, glyph: &str) -> bool {
-    (kind == SymbolKind::Ordinary || !writes_bare_symbol(kind, glyph))
+    // Not written as its glyph (see `writes_bare_symbol`) unless ordinary.
+    (kind == SymbolKind::Ordinary || is_literal_symbol(glyph) || quotes_name(glyph))
         && pair_middle(kind, glyph).is_some()
 }
 
