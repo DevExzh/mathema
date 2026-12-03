@@ -140,8 +140,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   MTEF and UnicodeMath have no thickness and report its loss. Rendering
   follows TeXBook Rule 15 for a TeX dimension: the rule is θ thick and clears
   the numerator and denominator by 3θ in display style and θ otherwise, as TeX
-  and KaTeX do; a MathML rule clears them by the font's gap minima, as MathML
-  Core does.
+  and KaTeX do; a MathML rule clears them by the font's gap minima at the
+  fraction's own size, also in scripts, as MathML Core does.
 - `Config::with_max_output_bytes` and `Config::with_max_pixels` select service
   budgets. The CLI accepts `--max-output-bytes` on `convert` and `render`
   and `--max-pixels` on raster `render`. Both flags accept `unlimited`.

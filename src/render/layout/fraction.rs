@@ -9,9 +9,21 @@ const CONTINUED_STRUT_DEPTH: f64 = 0.36;
 /// The rule of a fraction: TeX's θ, in ems.
 struct Rule {
     thickness: f64,
-    /// Whether the parts clear θ by Rule 15d's multiples of it (a TeX
-    /// dimension) rather than by the font's gaps (the default rule, MathML).
-    explicit: bool,
+    /// What the parts clear the rule by.
+    gaps: Gaps,
+}
+
+/// What the numerator and denominator clear a fraction rule by.
+#[derive(Clone, Copy, PartialEq)]
+enum Gaps {
+    /// The default rule: Rule 15d's multiples of the default thickness of
+    /// the TeX parameters.
+    Default,
+    /// A TeX dimension: Rule 15d's multiples of the rule itself.
+    Multiples,
+    /// A MathML rule: the font's gap minima at the fraction's size
+    /// (MathML Core).
+    Font,
 }
 
 impl Rule {
@@ -27,18 +39,16 @@ impl Rule {
         let no_rule = |given: RuleThickness| {
             given.is_zero() || (given.is_negative() && !given.clears_by_multiples())
         };
+        let none = Self {
+            thickness: 0.0,
+            gaps: Gaps::Default,
+        };
         match (kind, thickness) {
-            (FractionKind::NoBar, _) => Self {
-                thickness: 0.0,
-                explicit: false,
-            },
-            (kind, Some(given)) if kind != FractionKind::Skewed && no_rule(given) => Self {
-                thickness: 0.0,
-                explicit: false,
-            },
+            (FractionKind::NoBar, _) => none,
+            (kind, Some(given)) if kind != FractionKind::Skewed && no_rule(given) => none,
             (FractionKind::Skewed, _) | (_, None) => Self {
                 thickness: default,
-                explicit: false,
+                gaps: Gaps::Default,
             },
             (_, Some(given)) => {
                 let thickness = given.resolve_em(default, style, size_scale);
@@ -50,23 +60,40 @@ impl Rule {
                     } else {
                         default
                     },
-                    explicit: given.clears_by_multiples(),
+                    gaps: if given.clears_by_multiples() {
+                        Gaps::Multiples
+                    } else {
+                        Gaps::Font
+                    },
                 }
             },
         }
     }
 
-    /// Rule 15d's minimum clearance φ between the rule and either part:
-    /// 3θ in display style, θ otherwise. The default rule and a MathML one
-    /// take it from the font's gap constants, these multiples of the default
-    /// thickness (MathML Core's gap minima).
-    fn clearance(&self, display: bool, p: &TexParams, gap_size: f64) -> f64 {
-        let theta = if self.explicit {
-            self.thickness
-        } else {
-            p.rule_thickness * gap_size
+    /// The minimum clearance between the rule and the numerator and the
+    /// denominator. Rule 15d's φ is 3θ in display style and θ otherwise; the
+    /// default rule's θ is the TeX parameters' at `gap_size`. A MathML rule
+    /// takes the font's gap minima at the fraction's `size`.
+    fn clearance(&self, display: bool, p: &TexParams, gap_size: f64, size: f64) -> (f64, f64) {
+        let theta = match self.gaps {
+            Gaps::Multiples => self.thickness,
+            Gaps::Default => p.rule_thickness * gap_size,
+            Gaps::Font => {
+                if let Some(c) = math_table::math_constants() {
+                    return if display {
+                        (
+                            c.fraction_num_display_gap * size,
+                            c.fraction_denom_display_gap * size,
+                        )
+                    } else {
+                        (c.fraction_num_gap * size, c.fraction_denom_gap * size)
+                    };
+                }
+                p.rule_thickness * gap_size
+            },
         };
-        if display { 3.0 * theta } else { theta }
+        let phi = if display { 3.0 * theta } else { theta };
+        (phi, phi)
     }
 }
 
@@ -138,16 +165,17 @@ pub(super) fn layout_fraction(
     };
     if bar_thickness != 0.0 {
         // Clearance from bar: at least 3*bar_thickness in display, 1*bar_thickness otherwise
-        let min_clearance = rule.clearance(ctx.branch_style().is_display(), &p, gap_size);
+        let (num_min, den_min) =
+            rule.clearance(ctx.branch_style().is_display(), &p, gap_size, size);
 
         let num_clearance = (num_up - num_box.depth) - (axis + bar_thickness / 2.0);
-        if num_clearance < min_clearance {
-            num_up += min_clearance - num_clearance;
+        if num_clearance < num_min {
+            num_up += num_min - num_clearance;
         }
 
         let den_clearance = (axis - bar_thickness / 2.0) - (den_box.height - den_down);
-        if den_clearance < min_clearance {
-            den_down += min_clearance - den_clearance;
+        if den_clearance < den_min {
+            den_down += den_min - den_clearance;
         }
     } else {
         // No bar: ensure gap between num bottom and den top
@@ -273,16 +301,17 @@ pub(super) fn layout_fraction_arena(
         size
     };
     if bar_thickness != 0.0 {
-        let min_clearance = rule.clearance(ctx.branch_style().is_display(), &p, gap_size);
+        let (num_min, den_min) =
+            rule.clearance(ctx.branch_style().is_display(), &p, gap_size, size);
 
         let num_clearance = (num_up - num_d) - (axis + bar_thickness / 2.0);
-        if num_clearance < min_clearance {
-            num_up += min_clearance - num_clearance;
+        if num_clearance < num_min {
+            num_up += num_min - num_clearance;
         }
 
         let den_clearance = (axis - bar_thickness / 2.0) - (den_h - den_down);
-        if den_clearance < min_clearance {
-            den_down += min_clearance - den_clearance;
+        if den_clearance < den_min {
+            den_down += den_min - den_clearance;
         }
     } else {
         let min_gap = if ctx.branch_style().is_display() {

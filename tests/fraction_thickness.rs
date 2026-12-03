@@ -644,6 +644,69 @@ fn mathml_rules_clear_by_the_font_gaps() {
     // TeX clears 3bp by 9bp on each side; MathML by the 0.12em gap.
     assert!(tex > mathml + 1.0, "{tex} vs {mathml}");
     assert!(mathml >= default, "{mathml} vs {default}");
+
+    // The gaps are the font's at the fraction's own size, also in scripts:
+    // Latin Modern Math's FractionNumeratorGapMin and
+    // FractionDenominatorGapMin are 0.04em, 70% and 50% of it in a script
+    // and a scriptscript, and the display gaps 0.12em.
+    use mathema::render::layout::{BoxKind, LayoutBox, layout_expr};
+    /// The gaps above and below the first fraction rule, in ems.
+    fn gaps(layout: &LayoutBox) -> Option<(f64, f64)> {
+        let (BoxKind::HBox { children } | BoxKind::VBox { children }) = &layout.kind else {
+            return None;
+        };
+        if let BoxKind::VBox { .. } = layout.kind
+            && let [num, den, rule] = children.as_slice()
+            && let BoxKind::Rule { thickness } = rule.layout.kind
+        {
+            let above = num.dy - num.layout.depth - (rule.dy + thickness / 2.0);
+            let below = (rule.dy - thickness / 2.0) - (den.dy + den.layout.height);
+            return Some((above, below));
+        }
+        children.iter().find_map(|child| gaps(&child.layout))
+    }
+    let options = mathema::RenderOptions::default();
+    for (value, wrap, gap) in [
+        ("1em", "", 0.12),
+        ("1em", "msup", 0.04 * 0.7),
+        ("1em", "msupsup", 0.04 * 0.5),
+        ("100%", "msup", 0.04 * 0.7),
+        ("100%", "msupsup", 0.04 * 0.5),
+        ("1em", "mstyle", 0.12 * 0.7),
+        ("3px", "msup", 0.04 * 0.7),
+    ] {
+        let fraction = format!(r#"<mfrac linethickness="{value}"><mi>a</mi><mi>b</mi></mfrac>"#);
+        let body = match wrap {
+            "msup" => format!("<msup><mi>x</mi>{fraction}</msup>"),
+            "msupsup" => format!("<msup><mi>x</mi><msup><mi>y</mi>{fraction}</msup></msup>"),
+            // Display style at script size: the display gaps, scaled.
+            "mstyle" => {
+                format!(r#"<msup><mi>x</mi><mstyle displaystyle="true">{fraction}</mstyle></msup>"#)
+            },
+            _ => fraction,
+        };
+        let display = if wrap.is_empty() { "block" } else { "inline" };
+        let input = format!(r#"<math display="{display}">{body}</math>"#);
+        let expr = from_mathml(&input).unwrap().expr();
+        let style = if wrap.is_empty() {
+            mathema::ast::style::MathStyle::Display
+        } else {
+            mathema::ast::style::MathStyle::Text
+        };
+        let (above, below) = gaps(&layout_expr(&expr, style, &options)).unwrap();
+        // The parts clear the rule by at least the gap, and exactly by it
+        // when the rule is thick enough to push them.
+        for measured in [above, below] {
+            if value == "100%" {
+                assert!(measured >= gap - 1e-9, "{input}: {measured} vs {gap}");
+            } else {
+                assert!(
+                    (measured - gap).abs() < 1e-9,
+                    "{input}: {measured} vs {gap}"
+                );
+            }
+        }
+    }
 }
 
 /// OMML, MTEF and UnicodeMath have no rule thickness: each writes the
