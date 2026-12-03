@@ -3748,10 +3748,11 @@ pub(crate) fn reads_as_text_uncached(c: char) -> Option<bool> {
     }
 }
 
-/// Whether `c` is a letter, a blank or a combining mark, which the reader
-/// takes as math, never as text.
+/// Whether `c` is a symbol with a command, a letter, a blank or a
+/// combining mark, which the reader takes as math, never as text.
 fn known_not_text(c: char) -> bool {
-    c.is_alphabetic()
+    crate::unicode::symbols::mapped_symbol_kind(c).is_some()
+        || c.is_alphabetic()
         || c.is_whitespace()
         || matches!(c, '\u{300}'..='\u{36F}' | '\u{20D0}'..='\u{20FF}')
 }
@@ -4078,8 +4079,8 @@ mod tests {
         }
     }
 
-    /// A letter, a blank or a combining mark is never read as text, which
-    /// `reads_as_text` answers without reading it.
+    /// A symbol with a command, a letter, a blank or a combining mark is
+    /// never read as text, which `reads_as_text` answers without reading it.
     #[test]
     fn letters_blanks_and_marks_are_not_text() {
         let step = if cfg!(debug_assertions) { 7 } else { 1 };
