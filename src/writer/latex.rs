@@ -2152,6 +2152,16 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                             }
                         } else {
                             write_node(buf, arena, child_id);
+                            // As in a row: an empty symbol keeps two numbers
+                            // apart.
+                            if buf.len() == output_start
+                                && is_empty_symbol(arena, child_id)
+                                && content_ids
+                                    .get(index + 1)
+                                    .is_some_and(|&after| would_join_number(buf, arena, after))
+                            {
+                                buf.push_str("\\mathord{}");
+                            }
                         }
                         // A large operator with an empty body must keep an
                         // explicit empty group before the next fenced item.

@@ -55,6 +55,11 @@ fn empty_symbol_writes_no_placeholder_glyph() {
         ),
         ("<math><mi>sin</mi><mo/><mi>x</mi></math>", r"\sin x"),
         ("<math><mo>(</mo><mo/><mo>)</mo></math>", "()"),
+        // In a fence too.
+        (
+            "<math><mfenced separators=\"\"><mn>1</mn><mo/><mn>2</mn></mfenced></math>",
+            r"\left( 1\mathord{}2 \right)",
+        ),
     ] {
         let (out, diagnostics) = convert_with_config_and_diagnostics(
             mathml,
