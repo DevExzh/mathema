@@ -22,6 +22,8 @@ use crate::writer::mathml::{KERN_ATTRIBUTE, LOGICAL_SIZES, SIZE_ATTRIBUTE, size_
 /// Nodes the parser marks while it reads.
 type NodeHashSet = HashSet<NodeId, crate::ast::compact::NodeIdBuildHasher>;
 
+const MATHML_NS: &str = "http://www.w3.org/1998/Math/MathML";
+
 mod content;
 
 pub struct MathmlReader;
@@ -177,6 +179,9 @@ enum ScriptChildMode {
 struct MathmlCompactParser<'a> {
     reader: Reader<&'a [u8]>,
     namespaces: Option<NamespaceResolver>,
+    /// A document rooted at <math> with a mistyped namespace is recovered
+    /// consistently for elements bound to that same URI.
+    assumed_math_namespace: Option<String>,
     /// XML depth of each element that declared a namespace. The resolver
     /// only needs a scope for those elements.
     namespace_scopes: Vec<usize>,
@@ -295,6 +300,7 @@ impl<'a> MathmlCompactParser<'a> {
         Ok(Self {
             reader,
             namespaces: None,
+            assumed_math_namespace: None,
             namespace_scopes: Vec::new(),
             xml_depth: 0,
             empty_namespace_scope: false,
@@ -393,20 +399,31 @@ impl<'a> MathmlCompactParser<'a> {
             && let Some(resolver) = &self.namespaces
         {
             self.scoped_events = matches!(resolver.resolve_prefix(None, true),
-                ResolveResult::Bound(Namespace(uri)) if uri != "http://www.w3.org/1998/Math/MathML");
+                ResolveResult::Bound(Namespace(uri)) if uri != MATHML_NS);
         }
         let name = element.local_name().into_inner();
-        if !self.is_mathml_element(&element, false)? {
+        if let Some(resolver) = &self.namespaces
+            && let ResolveResult::Bound(Namespace(uri)) = resolver.resolve_element(element.name()).0
+            && uri != MATHML_NS
+        {
+            if name == "math" {
+                self.assumed_math_namespace = Some(uri.to_owned());
+                self.style_warning(format!(
+                    "root <math> uses namespace {uri:?}; it was interpreted as MathML"
+                ));
+            } else {
+                let mut nodes = self.read_host_content(name, empty)?;
+                nodes.extend(self.collect_remaining()?);
+                self.finish_document(name)?;
+                return Ok(nodes);
+            }
+        } else if !self.is_mathml_element(&element, false)? {
             if !empty {
                 self.skip_foreign_element(name)?;
             }
-            if name == "math" {
-                self.finish_document(name)?;
-                return Ok(SmallVec::new());
-            }
-            let rest = self.collect_remaining()?;
+            let nodes = self.collect_remaining()?;
             self.finish_document(name)?;
-            return Ok(rest);
+            return Ok(nodes);
         }
         if name == "math" {
             let mut size = None;
@@ -593,6 +610,53 @@ impl<'a> MathmlCompactParser<'a> {
                         continue;
                     };
                     if !text.trim().is_empty() {
+                        nodes.push(self.classify_text_compact(&text));
+                    }
+                },
+            }
+        }
+        Ok(nodes)
+    }
+
+    /// Read host markup iteratively. Only explicitly namespaced math islands
+    /// enter the MathML dispatcher. Keep surrounding character data in order,
+    /// as for a fragment inside an unqualified wrapper.
+    fn read_host_content(&mut self, root: &str, empty: bool) -> Result<SmallVec<[NodeId; 8]>> {
+        let mut nodes = SmallVec::new();
+        if empty {
+            return Ok(nodes);
+        }
+        let depth = self.xml_depth;
+        loop {
+            let event = self.read_scoped_xml_event()?;
+            let empty = matches!(event, Event::Empty(_));
+            match event {
+                Event::Start(e) | Event::Empty(e) => {
+                    let (ns, name) = self.namespaces.as_ref().unwrap().resolve_element(e.name());
+                    match ns {
+                        ResolveResult::Bound(Namespace(MATHML_NS))
+                            if name.into_inner() == "math" && !empty =>
+                        {
+                            nodes.push(self.parse_element_by_name("math", &e)?);
+                        },
+                        ResolveResult::Unknown(_) => {
+                            self.is_mathml_element(&e, true)?;
+                            if !empty {
+                                self.skip_foreign_element(name.into_inner())?;
+                            }
+                        },
+                        _ => {},
+                    }
+                },
+                Event::End(_) if self.xml_depth < depth => break,
+                Event::Eof => {
+                    self.note_unclosed(root);
+                    break;
+                },
+                event => {
+                    if let Some(text) = character_data(event)
+                        && !text.trim().is_empty()
+                    {
                         nodes.push(self.classify_text_compact(&text));
                     }
                 },
@@ -959,7 +1023,7 @@ impl<'a> MathmlCompactParser<'a> {
             crate::error::request_checkpoint(1)?;
             self.arena.check_limits()?;
             let event = self
-                .reader_read_event()
+                .child_event(parent_tag)
                 .map_err(|e| event_error(parent_tag, e))?;
             if nodes.len() >= max_children {
                 if self.at_child_list_end(parent_tag, event)? {
@@ -1129,8 +1193,12 @@ impl<'a> MathmlCompactParser<'a> {
     /// Read the next XML event, mapping reader errors to our error type.
     /// Shared by the Content MathML lowering in the `content` submodule.
     fn reader_read_event(&mut self) -> Result<Event<'a>> {
+        self.child_event("")
+    }
+
+    fn child_event(&mut self, parent_tag: &str) -> Result<Event<'a>> {
         if self.scoped_events {
-            self.read_scoped_event()
+            self.read_scoped_event(parent_tag)
         } else {
             self.read_xml_event()
         }
@@ -1158,7 +1226,7 @@ impl<'a> MathmlCompactParser<'a> {
     }
 
     #[inline(never)]
-    fn read_scoped_event(&mut self) -> Result<Event<'a>> {
+    fn read_scoped_event(&mut self, parent_tag: &str) -> Result<Event<'a>> {
         loop {
             let event = self.read_scoped_xml_event()?;
             match &event {
@@ -1168,11 +1236,28 @@ impl<'a> MathmlCompactParser<'a> {
                 Event::Empty(e) if !self.is_mathml_element(e, false)? => {},
                 _ => return Ok(event),
             }
+            // These elements address children by index. A foreign element
+            // consumes exactly one position, regardless of its subtree.
+            if matches!(
+                parent_tag,
+                "mfrac"
+                    | "mroot"
+                    | "msub"
+                    | "msup"
+                    | "msubsup"
+                    | "munder"
+                    | "mover"
+                    | "munderover"
+                    | "mmultiscripts"
+                    | "mfenced"
+                    | "maction"
+            ) {
+                return Ok(Event::Empty(quick_xml::events::BytesStart::new("mrow")));
+            }
         }
     }
 
-    /// Leave a foreign subtree out of all MathML child lists, including token
-    /// text and positional arguments. XML declarations still have their scope.
+    /// Consume a foreign subtree without interpreting its contents.
     fn skip_foreign_element(&mut self, name: &str) -> Result<()> {
         let depth = self.xml_depth;
         loop {
@@ -1201,8 +1286,12 @@ impl<'a> MathmlCompactParser<'a> {
         }
         let resolver = self.namespaces.get_or_insert_with(Default::default);
         let message = match resolver.resolve_element(name).0 {
-            ResolveResult::Unbound
-            | ResolveResult::Bound(Namespace("http://www.w3.org/1998/Math/MathML")) => {
+            ResolveResult::Unbound | ResolveResult::Bound(Namespace(MATHML_NS)) => {
+                return Ok(true);
+            },
+            ResolveResult::Bound(Namespace(uri))
+                if self.assumed_math_namespace.as_deref() == Some(uri) =>
+            {
                 return Ok(true);
             },
             ResolveResult::Bound(_) if inside_foreign => return Ok(false),
@@ -4507,7 +4596,7 @@ impl<'a> MathmlCompactParser<'a> {
         loop {
             crate::error::request_checkpoint(1)?;
             self.arena.check_limits()?;
-            match self.reader_read_event() {
+            match self.child_event(parent_tag) {
                 Ok(Event::Start(e)) => {
                     let name = e.local_name().into_inner();
                     if name == "mprescripts" {

@@ -1745,7 +1745,7 @@ fn foreign_elements_cannot_supply_mathml_tokens_or_arguments() {
         r#"<m:math xmlns:m="{math}" xmlns:f="urn:foreign"><f:mi>y</f:mi><f:mrow><m:mi>z</m:mi></f:mrow><m:mfrac><f:mi/><m:mn>1</m:mn><m:mn>2</m:mn></m:mfrac></m:math>"#
     );
     let parsed = from_mathml(&xml).unwrap();
-    assert_eq!(parsed.to_latex().unwrap(), r"\frac{1}{2}");
+    assert_eq!(parsed.to_latex().unwrap(), r"\frac{}{1}");
     assert!(
         parsed
             .diagnostics()
@@ -1780,13 +1780,56 @@ fn foreign_elements_cannot_supply_mathml_tokens_or_arguments() {
     assert_eq!(from_mathml(&xml).unwrap().to_latex().unwrap(), "x");
     let xml = format!(r#"<m:math xmlns:m="{math}" xmlns="urn:foreign"><mi>y</mi></m:math>"#);
     assert!(from_mathml(&xml).unwrap().to_latex().unwrap().is_empty());
-    assert!(
-        from_mathml("<math xmlns='urn:foreign'><mi>x</mi></math>")
-            .unwrap()
-            .to_latex()
-            .unwrap()
-            .is_empty()
-    );
+}
+
+#[test]
+fn foreign_children_keep_their_argument_positions() {
+    for foreign in ["<x:a xmlns:x='urn:x'/>", "<a xmlns='urn:x'><mi>z</mi></a>"] {
+        for (xml, expected) in [
+            (format!("<mfrac>{foreign}<mi>b</mi></mfrac>"), r"\frac{}{b}"),
+            (format!("<msup><mi>x</mi>{foreign}<mn>2</mn></msup>"), "x"),
+            (format!("<mroot>{foreign}<mn>3</mn></mroot>"), r"\sqrt[3]{}"),
+            (
+                format!("<mmultiscripts><mi>x</mi>{foreign}<mn>2</mn></mmultiscripts>"),
+                "x^{2}",
+            ),
+        ] {
+            assert_eq!(read(&xml, LaTeX), expected, "{xml}");
+        }
+    }
+}
+
+#[test]
+fn embedded_math_and_host_text_survive_foreign_wrappers() {
+    let math = "http://www.w3.org/1998/Math/MathML";
+    for (xml, expected) in [
+        (
+            format!(
+                "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>t <math xmlns='{math}'><mi>x</mi></math></p></body></html>"
+            ),
+            "tx",
+        ),
+        (
+            format!(
+                "<svg xmlns='http://www.w3.org/2000/svg' xmlns:m='{math}'><foreignObject><m:math><m:mn>2</m:mn></m:math></foreignObject></svg>"
+            ),
+            "2",
+        ),
+        (
+            format!(
+                "<host xmlns='urn:h'><math xmlns='{math}'><mi>a</mi></math>+<p><math xmlns='{math}'><mi>b</mi></math></p></host>"
+            ),
+            r"a\text{+}b",
+        ),
+    ] {
+        assert_eq!(from_mathml(&xml).unwrap().to_latex().unwrap(), expected);
+    }
+    for uri in ["urn:wrong", &format!("{math}/")] {
+        let xml = format!("<math xmlns='{uri}'><mi>x</mi><mi xmlns='urn:other'>y</mi></math>");
+        let parsed = from_mathml(&xml).unwrap();
+        assert_eq!(parsed.to_latex().unwrap(), "x");
+        assert!(parsed.diagnostics().iter().any(|d| d.message.contains(uri)));
+    }
 }
 
 #[test]
