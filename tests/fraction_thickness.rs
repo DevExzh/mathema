@@ -355,17 +355,23 @@ fn every_spelling_keeps_the_effective_width() {
         r"x^{a\above 0.2em b}",
         r"x^{\genfrac{}{}{18mu}{}{a}{b}}",
         r"x^{y^{\genfrac{}{}{9mu}{}{a}{b}}}",
+        // A forced style is the rule's style too.
+        r"x^{\genfrac{}{}{18mu}{0}{a}{b}}",
+        r"x^{\genfrac{}{}{18mu}{1}{a}{b}}",
+        r"\genfrac{}{}{18mu}{1}{a}{b}",
         r"\genfrac{}{}{1pc}{}{a}{b}",
         r"\genfrac{}{}{3sp}{}{a}{b}",
     ] {
         let parsed = from_latex(input).unwrap();
         let expected = extent(&parsed);
         let mathml = parsed.to_mathml().unwrap();
-        same(
-            &format!("{input} via MathML"),
-            extent(&from_mathml(&mathml).unwrap()),
-            expected,
-        );
+        let reread = from_mathml(&mathml).unwrap();
+        assert_eq!(rule(&reread), rule(&parsed), "{input} via {mathml}");
+        // MathML spells a forced style as an `mstyle`, which the renderer
+        // shifts as a script a little differently, rule or not.
+        if !input.contains("}{0}") && !input.contains("}{1}") {
+            same(&format!("{input} via MathML"), extent(&reread), expected);
+        }
         let standard = parsed
             .to_mathml_with_options(&mathema::MathmlOptions::standard())
             .unwrap();
@@ -404,6 +410,44 @@ fn every_spelling_keeps_the_effective_width() {
         let latex = parsed.to_latex().unwrap();
         let back = from_latex(&latex).unwrap();
         assert_eq!(rule(&back), rule(&parsed), "{value}: {latex}");
+    }
+    // A positive MathML rule too thin to see stays a rule in TeX, whose
+    // dimension scanning would make a short decimal zero.
+    // The thinnest TeX rule stays one in MathML without the private TeX
+    // length.
+    let one_sp = from_latex(r"\genfrac{}{}{1sp}{}{a}{b}").unwrap();
+    let standard = one_sp
+        .to_mathml_with_options(&mathema::MathmlOptions::standard())
+        .unwrap();
+    let (kind, thickness) = fraction(&from_mathml(&standard).unwrap().expr().nodes).unwrap();
+    assert_ne!(kind, FractionKind::NoBar, "{standard}");
+    assert!(
+        thickness.is_some_and(RuleThickness::draws_rule),
+        "{standard}"
+    );
+    for value in ["0.000004em", "0.002%", "0.00002px", "0.00001pt"] {
+        let parsed = from_mathml(&mfrac(value)).unwrap();
+        let (kind, thickness) = fraction(&parsed.expr().nodes).unwrap();
+        assert_ne!(kind, FractionKind::NoBar, "{value}");
+        assert!(thickness.is_some_and(RuleThickness::draws_rule), "{value}");
+        for config in [Config::default(), pdf] {
+            let (latex, diagnostics) = mathema::write_expr_with_diagnostics(
+                &parsed.expr(),
+                mathema::Format::LaTeX,
+                &config,
+            )
+            .unwrap();
+            assert!(
+                diagnostics.iter().any(|d| d.message.contains("1sp")) == latex.contains("1sp"),
+                "{value}: {latex} {diagnostics:?}"
+            );
+            let (kind, thickness) = latex_fraction(&latex);
+            assert_ne!(kind, FractionKind::NoBar, "{value}: {latex}");
+            assert!(
+                thickness.is_some_and(RuleThickness::draws_rule),
+                "{value}: {latex}"
+            );
+        }
     }
 }
 

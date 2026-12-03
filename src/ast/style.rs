@@ -281,8 +281,10 @@ pub(crate) fn fraction_styles(
                 push_row(&mut stack, arena.children(span), style);
             },
             CompactNode::Fraction { kind, num, den, .. } => {
-                styles.insert(id, style);
+                // A forced style (`\genfrac`'s fourth argument) applies to
+                // the rule as well as the parts.
                 let style = kind.forced_style().unwrap_or(style);
+                styles.insert(id, style);
                 stack.push((den, style.fracden()));
                 stack.push((num, style.fracnum()));
             },

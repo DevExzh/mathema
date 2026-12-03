@@ -4112,6 +4112,19 @@ fn write_rule_thickness(buf: &mut LatexBuffer, thickness: crate::ast::RuleThickn
             },
             _ => in_em(&mut text),
         }
+        // TeX scans a decimal fraction to 2^-16 of its unit: a rule thinner
+        // than that would be none.
+        if thickness.draws_rule()
+            && RuleThickness::parse_tex_length(&text).is_some_and(RuleThickness::is_zero)
+        {
+            buf.report.add(|| {
+                format!(
+                    "a fraction rule of {text} is thinner than TeX reads; it was written as 1sp"
+                )
+            });
+            text.clear();
+            text.push_str("1sp");
+        }
     }
     buf.push_str(&text);
 }

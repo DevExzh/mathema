@@ -133,7 +133,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shifts, as in TeX; MathML keeps it beside `linethickness="0"`, and OMML,
   MTEF and UnicodeMath write the fraction without a rule and report it. A
   negative MathML length is no rule (MathML Core). The LaTeX writer spells a
-  thickness as `\genfrac{…}{…}{<dimen>}{…}`; MathML writes `linethickness`
+  thickness as `\genfrac{…}{…}{<dimen>}{…}` in the fraction's own style, also a style `\genfrac` forces, and writes
+  a positive rule thinner than TeX scans (`linethickness="0.000004em"`) as
+  `1sp` with a note; MathML writes `linethickness`
   with the TeX dimension in `data-mathema-linethickness` for the reader. OMML,
   MTEF and UnicodeMath have no thickness and report its loss. Rendering
   follows TeXBook Rule 15 for a TeX dimension: the rule is θ thick and clears

@@ -394,9 +394,19 @@ fn split_number(text: &str) -> (&str, &str) {
     text.split_at(end)
 }
 
-/// Append `value` rounded to five decimals, without trailing zeros.
+/// Append `value` rounded to five decimals, without trailing zeros; a value
+/// that would round to zero keeps its first significant digits instead.
 pub(crate) fn push_decimal(buf: &mut String, value: f64) {
     let scaled = (value * 100_000.0).round();
+    if scaled == 0.0 && value != 0.0 && value.is_finite() {
+        // At most 15 decimals: nothing smaller is a length.
+        let text = format!("{value:.15}");
+        let digits = text.trim_end_matches('0');
+        if digits.bytes().any(|byte| matches!(byte, b'1'..=b'9')) {
+            buf.push_str(digits);
+            return;
+        }
+    }
     if !scaled.is_finite() || scaled.abs() >= 9.0e15 {
         let _ = std::fmt::Write::write_fmt(buf, format_args!("{value}"));
         return;
@@ -668,7 +678,10 @@ mod tests {
             (0.996_264, "0.99626"),
             (1.0, "1"),
             (-0.05, "-0.05"),
-            (0.000_001, "0"),
+            // What would round to zero keeps its significant digits.
+            (0.000_001, "0.000001"),
+            (-0.000_004_2, "-0.0000042"),
+            (0.0, "0"),
         ] {
             let mut buf = String::new();
             push_decimal(&mut buf, value);
