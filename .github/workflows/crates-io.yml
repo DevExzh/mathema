@@ -1,87 +1,189 @@
-name: Publish to crates.io
+name: Publish Mathema
 
 on:
   push:
-    tags: ['v*']  # Triggers when pushing tags starting with 'v'
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag (for example v0.1.0)
+        type: string
+        required: true
+      dry_run:
+        description: Verify packages without uploading them
+        type: boolean
+        default: true
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
 
 env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
   CARGO_TERM_COLOR: always
   RUSTFLAGS: "-D warnings"
   NODE_OPTIONS: --no-deprecation
 
 jobs:
   verify:
-    name: Pre-publish verification
+    name: Verify the tagged source and packages
     runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.tag.outputs.commit }}
+      npm: ${{ steps.tag.outputs.npm }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify the tag, main ancestry and package versions
+        id: tag
+        env:
+          REAL_DISPATCH: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry_run }}
+        run: |
+          commit=$(git rev-parse HEAD)
+          test "$(git rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}")" = "$commit"
+          git merge-base --is-ancestor "$commit" refs/remotes/origin/main || {
+            echo "::error::The release commit must be on main"
+            exit 1
+          }
+          python3 - <<'PY'
+          import os, pathlib, tomllib
+          for manifest in ("Cargo.toml", "crates/mathema-fonts/Cargo.toml"):
+              version = tomllib.loads(pathlib.Path(manifest).read_text())["package"]["version"]
+              if os.environ["RELEASE_TAG"] != f"v{version}":
+                  raise SystemExit(f"{manifest} version {version} differs from {os.environ['RELEASE_TAG']}")
+          PY
+          npm=false
+          if [[ -f wasm/build-npm.mjs ]]; then
+            npm=true
+            # npm provenance identifies the workflow event's source commit.
+            if [[ "$REAL_DISPATCH" == true && "$(git rev-parse "$GITHUB_SHA^{commit}")" != "$commit" ]]; then
+              echo "::error::Select the release tag as the workflow ref for npm provenance"
+              exit 1
+            fi
+          fi
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "npm=$npm" >> "$GITHUB_OUTPUT"
+
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-
-      - name: Verify tag matches Cargo.toml version
+      - name: Format, lint and test
         run: |
-          tag="${GITHUB_REF#refs/tags/v}"
-          cargo_version=$(grep -m1 '^version' Cargo.toml | sed -E 's/version *= *"([^"]+)"/\1/')
-          if [ "$tag" != "$cargo_version" ]; then
-            echo "Tag v$tag does not match Cargo.toml version $cargo_version" >&2
-            exit 1
-          fi
-
-      - name: Format
-        run: cargo fmt --all -- --check
-
-      - name: Clippy (default features)
-        run: cargo clippy --all-targets --locked -- -D warnings
-
-      - name: Clippy (library-only, no default features)
-        run: cargo clippy --no-default-features --all-targets --locked -- -D warnings
-
-      - name: Clippy (command-line tool)
-        run: cargo clippy --features cli --all-targets --locked -- -D warnings
-
-      - name: Test
-        run: cargo test --locked
-
-      - name: Test (command-line tool)
-        run: cargo test --features cli --locked
-
-      - name: Library-only consumer
-        run: scripts/check_library_consumer.sh
-
+          cargo fmt --all -- --check
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo clippy --no-default-features --all-targets --locked -- -D warnings
+          cargo clippy --features cli --all-targets --locked -- -D warnings
+          cargo clippy --workspace --all-features --all-targets --locked -- -D warnings
+          cargo test --locked
+          cargo test --features cli --locked
+          scripts/check_library_consumer.sh
       - name: Build docs
         env:
           RUSTDOCFLAGS: "-D warnings"
         run: cargo doc --no-deps --all-features --locked
-
-      - name: Verify packaged crates and their MSRV
+      - name: Verify packaged crates and rehearse publication in dependency order
         run: |
           rustup toolchain install 1.88 --profile minimal
           scripts/verify_package.sh --msrv
+          cargo publish --dry-run --locked -p mathema-fonts
+          cargo publish --dry-run --locked --workspace
 
-      - name: Package (dry-run)
-        run: cargo publish --workspace --dry-run --locked
+      - name: Build and verify the npm release tarball
+        if: steps.tag.outputs.npm == 'true'
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo install wasm-pack --version 0.15.1 --locked
+          node wasm/build-npm.mjs
+          test "$(node -p "const p = require('./wasm/pkg/package.json'); p.name + '@v' + p.version")" = "mathema@$RELEASE_TAG"
+          node wasm/check-generated-types.mjs wasm/pkg/mathema.d.ts
+          node wasm/package-notices.mjs check wasm/pkg "$RUNNER_TEMP/mathema.tgz"
+          npm publish --dry-run --ignore-scripts --access public "$RUNNER_TEMP/mathema.tgz"
+      - name: Save the verified npm tarball
+        if: steps.tag.outputs.npm == 'true' && (github.event_name == 'push' || !inputs.dry_run)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: mathema-npm
+          path: ${{ runner.temp }}/mathema.tgz
+          if-no-files-found: error
 
-  publish:
+      - name: Build and verify the native release archive
+        if: github.event_name == 'push'
+        run: scripts/package_release.sh "$RUNNER_TEMP/release"
+      - name: Save the native archive
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: mathema-native
+          path: ${{ runner.temp }}/release/*.tar.gz
+          if-no-files-found: error
+
+  publish-crates:
     needs: verify
+    if: github.event_name == 'push' || !inputs.dry_run
     runs-on: ubuntu-latest
     environment: publish
     permissions:
-      contents: write
+      contents: read
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.verify.outputs.commit }}
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-      - name: Build and verify the native release archive
-        run: scripts/package_release.sh "$RUNNER_TEMP/release"
       - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
         id: auth
-      - name: Publish the macro before its renderer using Cargo workspace ordering
+      - name: Publish mathema-fonts, wait for indexing, then publish mathema
         run: cargo publish --workspace --locked
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
-      - name: Create GitHub Release
+
+  publish-npm:
+    needs: [verify, publish-crates]
+    if: needs.verify.outputs.npm == 'true'
+    runs-on: ubuntu-latest
+    environment: publish
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: mathema-npm
+          path: ${{ runner.temp }}/npm-release
+      - name: Publish the verified tarball with provenance
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_CONFIG_USERCONFIG: ${{ runner.temp }}/publish.npmrc
+        run: |
+          cat > "$NPM_CONFIG_USERCONFIG" <<'NPMRC'
+          //registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}
+          NPMRC
+          npm publish --provenance --access public --ignore-scripts "$RUNNER_TEMP/npm-release/mathema.tgz"
+
+  github-release:
+    needs: [verify, publish-crates, publish-npm]
+    if: >-
+      !cancelled() && github.event_name == 'push' && needs.publish-crates.result == 'success' &&
+      (needs.verify.outputs.npm == 'false' || needs.publish-npm.result == 'success')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: mathema-native
+          path: ${{ runner.temp }}/release
+      - name: Attach the native binary to the existing tag
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${{ github.ref_name }}" "$RUNNER_TEMP"/release/*.tar.gz --generate-notes
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$RELEASE_TAG" "$RUNNER_TEMP"/release/*.tar.gz --verify-tag --generate-notes

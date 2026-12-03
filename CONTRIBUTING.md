@@ -45,17 +45,51 @@ cargo deny check                   # licences, bans, sources and advisories (den
 a dependency. The licence list in `deny.toml` matches the current dependency
 tree, so a dependency with a new licence needs a deliberate addition there.
 
-The tagged release workflow uses Cargo workspace publishing (Cargo 1.90 or
-newer). Configure crates.io trusted publishing for both `mathema-fonts` and
-`mathema` with the release workflow and its `publish` environment. Cargo stages
-both crates for verification and publishes the generator before resolving its
-version for the renderer. To exercise the packaged consumer on Rust 1.88, run
-`scripts/verify_package.sh --msrv`. The native archive, the npm package and
-the static site carry the source fonts and both notices.
-
 Fuzz targets live in `fuzz/`, one per reader (`cargo +nightly fuzz run
 fuzz_latex`). A crash or slow input found by fuzzing becomes a fixture under
 `tests/fixtures/` with a regression test.
+
+## Publishing a release
+
+The `Publish Mathema` workflow in `.github/workflows/crates-io.yml` handles
+`v*` tag pushes and manual runs. The tag must point to a commit on `main`,
+and both crate versions must match the tag. Verification and packaging run
+against that commit. For a tagged push, verification also builds the native
+archive attached to the GitHub Release.
+
+Configure crates.io trusted publishing for both `mathema-fonts` and `mathema`
+with this workflow and the `publish` environment. Cargo 1.90 or newer stages
+both crates for the workspace dry-run. During publication Cargo uploads
+`mathema-fonts`, waits for the registry index, then uploads the renderer.
+The renderer alone requires the exact generator version in the index even for
+a dry-run. To exercise the extracted archives locally, run
+`scripts/verify_package.sh --msrv`.
+
+For tags with `wasm/build-npm.mjs`, verification builds and tests the npm
+tarball from that tree. After the crates publish, npm uploads the verified
+tarball with public access and provenance. Set the `NPM_TOKEN` secret in the
+`publish` environment to an npm granular access token with publishing access
+to `mathema` and permission to bypass 2FA for automated publishing. GitHub's
+OIDC token signs the provenance statement.
+
+### Publishing the historical 0.1.0 crates
+
+Use `v0.1.0` at the last intended 0.1.0 commit on `main`. Pushing that tag
+can also start the publication workflow stored in the historical commit.
+To rehearse first, protect the `publish` environment with required approval
+before pushing the tag and cancel the historical push run while it awaits
+approval. Select the workflow from `main` for the manual rehearsal.
+
+```sh
+gh workflow run crates-io.yml --ref main -f tag=v0.1.0 -f dry_run=true
+```
+
+Manual runs default to a dry-run. Set `dry_run=false` to publish the checked
+tag. The 0.1.0 tree publishes the two Rust crates. For a real manual npm
+release select the release tag itself as the workflow ref so npm provenance
+identifies the source commit. For example, use `--ref v0.2.0 -f tag=v0.2.0`.
+The native archive, npm tarball and static site each carry the original fonts
+and their notices.
 
 ## Pull requests
 
