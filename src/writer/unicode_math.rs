@@ -839,25 +839,25 @@ impl UnicodeMathLossVisitor {
             if self.error.is_some() {
                 return;
             }
-            // A symbol between a pair of fixed size written with its
-            // separator mark (`├0(x║+║́┤0)`) is read back in its class.
-            if let CompactNode::Symbol(kind, sid) = *arena.node(id) {
-                let glyph = arena.str_val(sid);
-                if opened
-                    && marks_in_pair(kind, glyph)
-                    && within_pair(
-                        arena,
-                        ids,
-                        paired.get_or_insert_with(|| fixed_pairs_c(arena, ids)),
-                        index,
-                    )
-                {
-                    continue;
-                }
-                opened |= matches!(glyph.as_bytes(), [b'(' | b'[' | b'{']);
-            }
             match *arena.node(id) {
                 CompactNode::Middle(sid) if fence && writes_middle(arena.str_val(sid)) => continue,
+                // A symbol between a pair of fixed size written with its
+                // separator mark (`├0(x║+║́┤0)`) is read back in its class.
+                CompactNode::Symbol(kind, sid) => {
+                    let glyph = arena.str_val(sid);
+                    if opened
+                        && marks_in_pair(kind, glyph)
+                        && within_pair(
+                            arena,
+                            ids,
+                            paired.get_or_insert_with(|| fixed_pairs_c(arena, ids)),
+                            index,
+                        )
+                    {
+                        continue;
+                    }
+                    opened |= matches!(glyph.as_bytes(), [b'(' | b'[' | b'{']);
+                },
                 CompactNode::MathAtom { content, .. }
                     if paired
                         .as_ref()
