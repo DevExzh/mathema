@@ -1242,6 +1242,7 @@ impl<'a> MathmlCompactParser<'a> {
                 "style" => &mut attrs.style,
                 "linebreak" => &mut attrs.linebreak,
                 KERN_ATTRIBUTE => &mut attrs.kern,
+                "mathcolor" => &mut attrs.color,
                 "height" => &mut attrs.height,
                 "depth" => &mut attrs.depth,
                 "mathbackground" => &mut attrs.background,
@@ -1256,7 +1257,15 @@ impl<'a> MathmlCompactParser<'a> {
             return self.arena.push_node(CompactNode::Newline);
         }
         if let Some(rule) = self.rule(&attrs) {
-            return rule;
+            return if attrs
+                .background
+                .as_deref()
+                .is_some_and(|bg| bg.trim().eq_ignore_ascii_case("currentcolor"))
+            {
+                self.apply_paint(rule, attrs.color.as_deref(), None)
+            } else {
+                rule
+            };
         }
         let Some(width) = attrs.width.as_deref() else {
             return self.arena.push_node(CompactNode::Space(Rational::zero()));
@@ -2203,12 +2212,8 @@ impl<'a> MathmlCompactParser<'a> {
         if let Some(size) = font_size {
             self.give_size(content, size);
         }
-        let content = if let Some(color) = attrs.color.filter(|color| !color.trim().is_empty()) {
-            let color = self.arena.push_str(color.trim());
-            self.arena.push_node(CompactNode::Color { color, content })
-        } else {
-            content
-        };
+        let content =
+            self.apply_paint(content, attrs.color.as_deref(), attrs.background.as_deref());
         if let Some(style) = variant {
             // The style's own group scopes a size, as `\mathbf{\large x}`.
             let span = match *self.arena.node(content) {
@@ -2792,16 +2797,59 @@ impl<'a> MathmlCompactParser<'a> {
             ),
             _ => {},
         }
-        // Elements without attributes, most of them, stop at the length.
-        if start.len() != name.len()
-            && name != "mo"
-            && !std::mem::take(&mut self.size_checked)
+        if start.len() == name.len() || (name != "mo" && std::mem::take(&mut self.size_checked)) {
+            return self.parse_element_body(name, start);
+        }
+        let id = if name != "mo"
             && start.attributes_raw().contains('z')
             && let Some(mathsize) = element_mathsize(name, start)
         {
-            return self.parse_sized_element(name, start, &mathsize);
+            self.parse_sized_element(name, start, &mathsize)?
+        } else {
+            self.parse_element_body(name, start)?
+        };
+        Ok(self.token_or_row_paint(name, start, id))
+    }
+
+    fn token_or_row_paint(
+        &mut self,
+        name: &str,
+        start: &quick_xml::events::BytesStart<'_>,
+        content: NodeId,
+    ) -> NodeId {
+        let raw = start.attributes_raw();
+        if matches!(
+            name,
+            "mi" | "mn" | "mo" | "ms" | "mtext" | "mglyph" | "mrow"
+        ) && (raw.contains("mathcolor") || raw.contains("mathbackground"))
+            && !self.is_empty_style_subtree(content)
+        {
+            let attrs = MstyleAttributes::read(start);
+            return self.apply_paint(content, attrs.color.as_deref(), attrs.background.as_deref());
         }
-        self.parse_element_body(name, start)
+        content
+    }
+
+    fn apply_paint(
+        &mut self,
+        mut content: NodeId,
+        color: Option<&str>,
+        background: Option<&str>,
+    ) -> NodeId {
+        if let Some(bg) = background.map(str::trim).filter(|v| !v.is_empty()) {
+            let bg_color = self.arena.push_str(bg);
+            let border_color = self.arena.push_str("");
+            content = self.arena.push_node(CompactNode::Boxed {
+                content,
+                bg_color,
+                border_color,
+            });
+        }
+        if let Some(color) = color.map(str::trim).filter(|v| !v.is_empty()) {
+            let color = self.arena.push_str(color);
+            content = self.arena.push_node(CompactNode::Color { color, content });
+        }
+        content
     }
 
     // Sized elements can re-enter the dispatcher. Keep its preamble and the
@@ -2994,8 +3042,9 @@ impl<'a> MathmlCompactParser<'a> {
         let enclosing = self.fence_depth;
         self.fence_depth = start
             .attributes()
-            .next()
-            .is_none()
+            .all(|attribute| {
+                attribute.is_ok_and(|a| matches!(a.key.as_ref(), "mathcolor" | "mathbackground"))
+            })
             .then_some(self.depth + 1);
         let previous_variant = self.mathvariant_style;
         if attrs.atom_type == Some(MathAtomType::Op) && attrs.structured_operator.is_some() {
@@ -3425,7 +3474,10 @@ impl<'a> MathmlCompactParser<'a> {
                     empty
                 })
             },
-            "mo" => Ok(self.operator_token("", start)),
+            "mo" => {
+                let id = self.operator_token("", start);
+                Ok(self.token_or_row_paint(name, start, id))
+            },
             "mspace" => Ok(self.mspace(start)),
             "mprescripts" => Ok(self.empty_row()),
             "none" => Ok(self.empty_row()),
@@ -3433,9 +3485,10 @@ impl<'a> MathmlCompactParser<'a> {
             "mglyph" => {
                 let alt = get_attr(start, "alt").unwrap_or_default();
                 let sid = self.arena.push_str(&alt);
-                Ok(self
+                let id = self
                     .arena
-                    .push_node(CompactNode::Text(TextStyle::Normal, sid)))
+                    .push_node(CompactNode::Text(TextStyle::Normal, sid));
+                Ok(self.token_or_row_paint(name, start, id))
             },
             _ => {
                 if content::is_content_element(name) {
@@ -5219,6 +5272,7 @@ struct MspaceAttributes<'a> {
     style: Option<Cow<'a, str>>,
     linebreak: Option<Cow<'a, str>>,
     kern: Option<Cow<'a, str>>,
+    color: Option<Cow<'a, str>>,
     height: Option<Cow<'a, str>>,
     depth: Option<Cow<'a, str>>,
     background: Option<Cow<'a, str>>,
@@ -5272,6 +5326,7 @@ struct MstyleAttributes<'a> {
     level: Option<Cow<'a, str>>,
     variant: Option<Cow<'a, str>>,
     color: Option<Cow<'a, str>>,
+    background: Option<Cow<'a, str>>,
     size: Option<Cow<'a, str>>,
     logical: Option<Cow<'a, str>>,
 }
@@ -5286,6 +5341,7 @@ impl<'a> MstyleAttributes<'a> {
                 "scriptlevel" => &mut attrs.level,
                 "mathvariant" => &mut attrs.variant,
                 "mathcolor" => &mut attrs.color,
+                "mathbackground" => &mut attrs.background,
                 "mathsize" => &mut attrs.size,
                 SIZE_ATTRIBUTE => &mut attrs.logical,
                 _ => continue,

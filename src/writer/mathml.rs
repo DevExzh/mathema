@@ -2227,6 +2227,16 @@ fn write_node_in(
             bg_color,
             border_color,
         } => {
+            if let Some(bg) = bg_color
+                && border_color.is_none()
+            {
+                let mut style = BytesStart::new("mstyle");
+                let background: &str = bg;
+                style.push_attribute(("mathbackground", background));
+                w.write_event(Event::Start(style)).map_err(to_err)?;
+                write_node(w, inner, display_style)?;
+                return w.close("mstyle");
+            }
             let mut elem = BytesStart::new("menclose");
             elem.push_attribute(("notation", "box"));
             if let Some(bg) = bg_color {
@@ -4110,6 +4120,13 @@ fn write_bare_node_fast(
         } => {
             let bg = arena.str_val(bg_color);
             let border = arena.str_val(border_color);
+            if !bg.is_empty() && border.is_empty() {
+                buf.push_str("<mstyle mathbackground=\"");
+                xml_escape_into(buf, bg);
+                buf.push_str("\">");
+                write_node_fast(buf, arena, inner, display_style);
+                return close_tag(buf, "mstyle");
+            }
             if !bg.is_empty() || !border.is_empty() {
                 buf.push_str("<menclose notation=\"box\" style=\"");
                 if !border.is_empty() {

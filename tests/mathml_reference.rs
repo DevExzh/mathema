@@ -1604,3 +1604,68 @@ fn a_sign_only_a_package_names_keeps_its_class() {
     assert!(mathml.contains("<mo>\u{2254}</mo>"), "{mathml}");
     assert_eq!(read(source, LaTeX), r"a\coloneqq b");
 }
+
+#[test]
+fn token_and_row_paint_stays_with_its_content() {
+    for (name, body) in [
+        ("mi", "x"),
+        ("mn", "23"),
+        ("mo", "+"),
+        ("mtext", "label"),
+        ("ms", "s"),
+        ("mrow", "<mi>x</mi><mo>+</mo><mi>y</mi>"),
+    ] {
+        let painted = format!(r#"<{name} mathcolor=" red ">{body}</{name}><mi>z</mi>"#);
+        let scoped =
+            format!(r#"<mstyle mathcolor="red"><{name}>{body}</{name}></mstyle><mi>z</mi>"#);
+        assert_eq!(read(&painted, MathML), read(&scoped, MathML), "{name}");
+    }
+    assert_eq!(
+        read(r#"<mi mathcolor="red">x</mi>"#, LaTeX),
+        r"\textcolor{red}{x}"
+    );
+    let painted =
+        r#"<math><mrow mathbackground="yellow"><mi mathcolor="red">x</mi></mrow><mi>z</mi></math>"#;
+    assert!(
+        from_mathml(painted)
+            .unwrap()
+            .to_mathml()
+            .unwrap()
+            .contains(r#"<mstyle mathbackground="yellow">"#)
+    );
+    let fenced = r#"<mo fence="true" stretchy="true">(</mo><mi>x</mi><mo fence="true" stretchy="true">)</mo>"#;
+    assert_eq!(
+        read(&format!(r#"<mrow mathcolor="red">{fenced}</mrow>"#), LaTeX),
+        read(
+            &format!(r#"<mstyle mathcolor="red"><mrow>{fenced}</mrow></mstyle>"#),
+            LaTeX
+        )
+    );
+    let canonical = r"\colorbox{yellow}{\textcolor{red}{x}}z";
+    let result = from_mathml(painted).unwrap();
+    assert_eq!(result.to_latex().unwrap(), canonical);
+    for (target, recovered, losses) in [
+        (MathML, canonical, 0),
+        (LaTeX, canonical, 0),
+        (Omml, r"\boxed{x}z", 2),
+        (
+            mathema::Format::Mtef,
+            r"\boxed{\textcolor[HTML]{ff0000}{x}}z",
+            1,
+        ),
+        (UnicodeMath, r"\boxed{x}z", 2),
+    ] {
+        let (out, diagnostics) =
+            mathema::convert_with_diagnostics(painted, MathML, target).unwrap();
+        assert_eq!(diagnostics.len(), losses, "{target}: {diagnostics:?}");
+        assert_eq!(convert(&out, target, LaTeX).unwrap(), recovered, "{target}");
+    }
+    #[cfg(feature = "render")]
+    assert_eq!(result.drawing(), from_latex(canonical).unwrap().drawing());
+    #[cfg(feature = "raster")]
+    {
+        let expected = from_latex(canonical).unwrap();
+        assert_eq!(result.to_png().unwrap(), expected.to_png().unwrap());
+        assert_eq!(result.to_jpeg().unwrap(), expected.to_jpeg().unwrap());
+    }
+}

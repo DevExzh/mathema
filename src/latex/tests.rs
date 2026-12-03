@@ -3906,7 +3906,7 @@ fn colorbox_optional_model_resolves() {
         .to_mathml()
         .unwrap();
     assert!(
-        mathml.contains("background-color: #ff0000"),
+        mathml.contains("mathbackground=\"#ff0000"),
         "expected red background from rgb model, got:\n{mathml}"
     );
     // \fcolorbox[RGB]{0,0,255}{255,255,0}{z} — both specs use the model.
@@ -3926,13 +3926,10 @@ fn empheq_colorbox_sets_background() {
     let src = r"\begin{empheq}[box=\colorbox{yellow}]{align} a &= b \end{empheq}";
     let mathml = from_latex(src).unwrap().to_mathml().unwrap();
     assert!(
-        mathml.contains("menclose notation=\"box\""),
-        "expected boxed menclose, got:\n{mathml}"
+        mathml.contains(r#"<mstyle mathbackground="yellow">"#),
+        "{mathml}"
     );
-    assert!(
-        mathml.contains("background-color"),
-        "expected background color, got:\n{mathml}"
-    );
+    assert!(!mathml.contains("<menclose"), "{mathml}");
 }
 
 #[test]
@@ -3991,14 +3988,11 @@ fn colortbl_rowcolor_and_cellcolor_set_backgrounds() {
     let mathml = res.to_mathml().unwrap();
     // \rowcolor colors both cells of row 1; \cellcolor colors one cell of row 2.
     assert_eq!(
-        mathml.matches("background-color").count(),
+        mathml.matches("mathbackground=").count(),
         3,
         "expected 3 colored cells, got:\n{mathml}"
     );
-    assert!(
-        mathml.contains("menclose notation=\"box\""),
-        "expected boxed menclose, got:\n{mathml}"
-    );
+    assert!(!mathml.contains("<menclose"), "{mathml}");
     // Cell contents survive the Boxed wrapping.
     assert!(
         mathml.contains(">a<") && mathml.contains(">d<"),
@@ -4015,7 +4009,7 @@ fn colortbl_cellcolor_renders_filled_rect_in_svg() {
     let mathml = res.to_mathml().unwrap();
     // `red!30` is a computed xcolor mix, so it resolves to a #rrggbb value.
     assert!(
-        mathml.contains("background-color: #"),
+        mathml.contains("mathbackground=\"#"),
         "expected resolved hex background, got:\n{mathml}"
     );
     let svg = res.to_svg().unwrap();
@@ -4033,7 +4027,7 @@ fn colortbl_inline_columncolor_colors_its_cell() {
     let src = r"\begin{array}{cc} \columncolor{blue} p & q \end{array}";
     let mathml = from_latex(src).unwrap().to_mathml().unwrap();
     assert_eq!(
-        mathml.matches("background-color").count(),
+        mathml.matches("mathbackground=").count(),
         1,
         "expected the columncolor cell to be filled, got:\n{mathml}"
     );
@@ -4046,12 +4040,12 @@ fn colortbl_rowcolors_alternates_rows() {
     let src = r"\rowcolors{1}{red}{blue}\begin{array}{cc} a & b \\ c & d \\ e & f \end{array}";
     let mathml = from_latex(src).unwrap().to_mathml().unwrap();
     assert_eq!(
-        mathml.matches("background-color: red").count(),
+        mathml.matches("mathbackground=\"red").count(),
         4,
         "rows 1 and 3 (4 cells) should be red, got:\n{mathml}"
     );
     assert_eq!(
-        mathml.matches("background-color: blue").count(),
+        mathml.matches("mathbackground=\"blue").count(),
         2,
         "row 2 (2 cells) should be blue, got:\n{mathml}"
     );
@@ -4063,9 +4057,9 @@ fn colortbl_rowcolors_respects_cellcolor_override() {
     let src =
         r"\rowcolors{1}{red}{blue}\begin{array}{cc} \cellcolor{yellow} a & b \\ c & d \end{array}";
     let mathml = from_latex(src).unwrap().to_mathml().unwrap();
-    assert_eq!(mathml.matches("background-color: yellow").count(), 1);
-    assert_eq!(mathml.matches("background-color: red").count(), 1);
-    assert_eq!(mathml.matches("background-color: blue").count(), 2);
+    assert_eq!(mathml.matches("mathbackground=\"yellow").count(), 1);
+    assert_eq!(mathml.matches("mathbackground=\"red").count(), 1);
+    assert_eq!(mathml.matches("mathbackground=\"blue").count(), 2);
 }
 
 #[test]
@@ -4075,7 +4069,7 @@ fn colortbl_columncolor_spec_colors_whole_column() {
     let src = r"\begin{array}{>{\columncolor{green}}c c} a & b \\ c & d \end{array}";
     let mathml = from_latex(src).unwrap().to_mathml().unwrap();
     assert_eq!(
-        mathml.matches("background-color: green").count(),
+        mathml.matches("mathbackground=\"green").count(),
         2,
         "both first-column cells should be green, got:\n{mathml}"
     );
@@ -4088,7 +4082,7 @@ fn colortbl_arrayrulecolor_is_accepted_but_ignored() {
     let mathml = from_latex(src).unwrap().to_mathml().unwrap();
     // Deferred: no background is produced for rule colors.
     assert!(
-        !mathml.contains("background-color"),
+        !mathml.contains("mathbackground="),
         "arrayrulecolor should not produce a cell background, got:\n{mathml}"
     );
     assert!(
@@ -4103,7 +4097,7 @@ fn colortbl_overhang_args_are_ignored() {
     let src = r"\begin{array}{cc} \rowcolor{gray}[2pt][3pt] a & b \end{array}";
     let mathml = from_latex(src).unwrap().to_mathml().unwrap();
     assert_eq!(
-        mathml.matches("background-color").count(),
+        mathml.matches("mathbackground=").count(),
         2,
         "expected overhang args ignored and row colored, got:\n{mathml}"
     );
