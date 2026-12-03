@@ -200,16 +200,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   AST. (UnicodeMath remains a deliberately lossy linear format and is not
   asserted idempotent — see the test note.)
 
-<details>
-<summary>Archive contents in the early packaging trial</summary>
-
-- **Publish hygiene:** `Cargo.toml` now declares `repository`, `homepage`,
-  `readme`, `keywords`, and `categories`, plus an `exclude` list that drops the
-  multi-megabyte format specs, internal planning docs, demo web/WASM apps,
-  debug examples, and test fixtures from the published tarball (172 → 111
-  files).
-
-</details>
 
 ### Changed
 
@@ -979,18 +969,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (CI checks the packed tarball), and the static
   web site serves them under `notices/`.
 
-<details>
-<summary>Earlier crate and npm packaging checks, superseded before release</summary>
 
-- The published crate builds its own tests: `tests/fixtures/` ships, and
-  `scripts/verify_package.sh` builds every target of the extracted archive.
-- The npm packages built from the WASM bindings ship `NOTICE-FONTS.txt`, the
-  Latin Modern and LPPL licences, the upstream manifests and `LICENSE-UNICODE`
-  (`wasm/package-notices.mjs`; CI checks `npm pack --dry-run`), and the static
-  web site serves them under `notices/`.
-
-</details>
-
+- Colour boxes keep their meaning across targets: a fully transparent fill is
+  omitted when the target can only draw a frame, an unfilled xcolor frame keeps
+  the surrounding ink on reread, and MathML writes uniform colour-box padding
+  as CSS `padding` on `<mpadded>`.
 - MathML and SVG: a character XML 1.0 cannot carry (a C0 control other than tab, line
   feed and carriage return, or U+FFFE/U+FFFF; from `\char'23` for one) is written as
   U+FFFD, with a diagnostic in MathML; the output was not well-formed XML. OMML
