@@ -3624,22 +3624,16 @@ pub(crate) fn breaks_naryand(c: char) -> bool {
 /// recovered as text and a space after it would be drawn. An operator, a
 /// script or an accent there is read (`x/x`, `x²x`, `x̂x`).
 pub(crate) fn reads_as_text(c: char) -> bool {
-    use std::sync::atomic::{AtomicU8, Ordering};
-    // The answers for ASCII, found once each: 0 unknown, 1 no, 2 yes.
-    static ASCII: [AtomicU8; 128] = [const { AtomicU8::new(0) }; 128];
-    let Some(slot) = ASCII.get(c as usize) else {
-        return reads_as_text_uncached(c);
-    };
-    match slot.load(Ordering::Relaxed) {
-        1 => false,
-        2 => true,
-        _ => {
-            let text = reads_as_text_uncached(c);
-            slot.store(if text { 2 } else { 1 }, Ordering::Relaxed);
-            text
-        },
+    match u32::from(c) {
+        byte @ 0..128 => ASCII_TEXT >> byte & 1 == 1,
+        _ => reads_as_text_uncached(c),
     }
 }
+
+/// The ASCII characters [`reads_as_text`] holds, by code point (checked
+/// against the reader by a test): control characters, `$`, `%`, `&`, `@`,
+/// `` ` ``, `~`, a quote, a backslash and a lone bracket.
+const ASCII_TEXT: u128 = 0xe800_0001_3800_0001_0000_0374_ffff_c1ff;
 
 fn reads_as_text_uncached(c: char) -> bool {
     let mut buf = [0_u8; 6];
@@ -3967,6 +3961,19 @@ fn classify_unicode_symbol(ch: char) -> SymbolKind {
 
 #[cfg(test)]
 mod tests {
+    /// The ASCII answers of `reads_as_text` are the reader's own.
+    #[test]
+    fn ascii_text_mask_is_what_the_reader_reads() {
+        for byte in 0_u8..128 {
+            let c = char::from(byte);
+            assert_eq!(
+                ASCII_TEXT >> byte & 1 == 1,
+                reads_as_text_uncached(c),
+                "{c:?}"
+            );
+        }
+    }
+
     use super::*;
 
     fn parse(input: &str) -> Vec<MathNode> {

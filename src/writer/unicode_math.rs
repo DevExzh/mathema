@@ -1404,10 +1404,16 @@ fn write_middle(out: &mut dyn UnicodeSink, delim: &str) {
 /// The glyph of a separator a pair of delimiters of fixed size holds
 /// (`├0(║0┤0)`): the reader takes it as an ordinary symbol, which written
 /// bare would read back as a letter or number.
+#[inline]
 fn fixed_middle(kind: SymbolKind, glyph: &str) -> Option<char> {
     if kind != SymbolKind::Ordinary {
         return None;
     }
+    ordinary_middle(glyph)
+}
+
+#[inline(never)]
+fn ordinary_middle(glyph: &str) -> Option<char> {
     single_char(glyph).filter(|&c| match c {
         c if c.is_ascii() => c.is_ascii_alphanumeric(),
         // Punctuation, arrows, operators, technical signs, shapes: no
@@ -1789,7 +1795,13 @@ fn write_styled_children(
                     _ => None,
                 });
             let written = write_styled_run(out, texts, text_style, run.quoted);
-            separate_after_script(out, start, previous_operator, takes_prime, styled_null);
+            separate_after_script(
+                out,
+                start,
+                previous_operator,
+                || takes_prime,
+                || styled_null,
+            );
             previous_operator = false;
             if written {
                 takes_prime = run.quoted || run.takes_prime;
@@ -1812,7 +1824,13 @@ fn write_styled_children(
             },
             _ => write_node(out, child, current_style),
         }
-        separate_after_script(out, start, previous_operator, takes_prime, styled_null);
+        separate_after_script(
+            out,
+            start,
+            previous_operator,
+            || takes_prime,
+            || styled_null,
+        );
         previous_operator = terminates;
         if out.len() > start {
             takes_prime = match child {
@@ -1968,6 +1986,83 @@ fn lead_kind_c(arena: &AstArena, id: NodeId) -> LeadKind {
 /// (`{\tiny{}^m}a`), so it is grouped when what follows is written as
 /// something it would lead (`〖〖〗^m〗 a`). That group would in turn be led
 /// by a script on nothing before it, which is then grouped too.
+/// Whether `id` may be a script on nothing to group (see
+/// [`groups_script_c`]): a script on an empty base, or a group that starts
+/// with a switch.
+#[inline]
+fn may_group_script_c(arena: &AstArena, id: NodeId) -> bool {
+    match *arena.node(id) {
+        CompactNode::Subscript { base, .. }
+        | CompactNode::Superscript { base, .. }
+        | CompactNode::SubSup { base, .. } => {
+            matches!(*arena.node(base), CompactNode::Row(span) if span.is_empty())
+        },
+        CompactNode::Row(span) => arena.children(span).first().is_some_and(|&first| {
+            matches!(
+                *arena.node(first),
+                CompactNode::StyleSwitch(_) | CompactNode::SizeScale(_)
+            )
+        }),
+        _ => false,
+    }
+}
+
+/// Whether the node `id` at `index` of `children` is a script on nothing
+/// written in a group of its own (see [`grouped_scripts`]), found for the
+/// whole list (`grouped`) when the first is asked about.
+#[inline(never)]
+fn groups_script_c(
+    arena: &AstArena,
+    children: &[NodeId],
+    id: NodeId,
+    index: usize,
+    grouped: &mut Option<SmallVec<[usize; 2]>>,
+) -> bool {
+    matches!(
+        lead_kind_c(arena, id),
+        LeadKind::Script | LeadKind::Switched
+    ) && grouped
+        .get_or_insert_with(|| {
+            let kinds: SmallVec<[LeadKind; 8]> =
+                children.iter().map(|&id| lead_kind_c(arena, id)).collect();
+            grouped_scripts(&kinds)
+        })
+        .contains(&index)
+}
+
+/// Whether a symbol of a list is written as its glyph: not a literal
+/// (`\/`), a name to quote or a separator glyph (see [`fixed_middle`]).
+#[inline]
+fn writes_bare_symbol(kind: SymbolKind, glyph: &str) -> bool {
+    !is_literal_symbol(glyph)
+        && (kind != SymbolKind::Ordinary || fixed_middle(kind, glyph).is_none())
+        && !quotes_name(glyph)
+}
+
+/// Write a symbol of a list that is not written as its glyph: in a pair of
+/// delimiters of fixed size (`within`) a separator glyph with its mark
+/// (`║0`), which is reported, and otherwise as [`write_node_c`] does.
+#[cold]
+#[inline(never)]
+fn write_symbol_c(
+    out: &mut dyn UnicodeSink,
+    arena: &AstArena,
+    id: NodeId,
+    style: MathStyle,
+    within: bool,
+) -> bool {
+    if within
+        && let CompactNode::Symbol(kind, sid) = *arena.node(id)
+        && let Some(glyph) = fixed_middle(kind, arena.str_val(sid))
+    {
+        out.push('║');
+        out.push(glyph);
+        return true;
+    }
+    write_node_c(out, arena, id, style);
+    false
+}
+
 #[cold]
 #[inline(never)]
 fn grouped_scripts(kinds: &[LeadKind]) -> SmallVec<[usize; 2]> {
@@ -3329,6 +3424,15 @@ fn takes_prime_after_name(name: &str) -> bool {
 /// bare: one it reads nothing from (`☃`), or a bracket the name does not
 /// pair (`x(`, but not `x(x)`). Syntax (`^`, `/`) is not text there.
 fn recovers_text(name: &str) -> bool {
+    // Most names are letters and digits.
+    if name.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+        return false;
+    }
+    recovers_mixed_text(name)
+}
+
+#[inline(never)]
+fn recovers_mixed_text(name: &str) -> bool {
     use crate::reader::unicode_math::{is_literal_delimiter, is_literal_operator};
     let mut open = Vec::new();
     let mut chars = name.chars();
@@ -3994,8 +4098,10 @@ fn push_word(out: &mut dyn UnicodeSink, word: &str) {
 /// after it a literal (`\┤`).
 #[inline]
 fn quotes_name(name: &str) -> bool {
-    // Most names are letters and digits.
-    name.len() > 1
+    // Most names are one character, or letters and digits.
+    let mut chars = name.chars();
+    chars.next();
+    !chars.as_str().is_empty()
         && !name.bytes().all(|byte| byte.is_ascii_alphanumeric())
         && quotes_mixed_name(name)
 }
@@ -4003,10 +4109,8 @@ fn quotes_name(name: &str) -> bool {
 #[cold]
 #[inline(never)]
 fn quotes_mixed_name(name: &str) -> bool {
-    name.chars().nth(1).is_some()
-        && name
-            .chars()
-            .any(crate::reader::unicode_math::is_literal_operator)
+    name.chars()
+        .any(crate::reader::unicode_math::is_literal_operator)
 }
 
 /// Write a word, broken by a space where it would read as a function name
@@ -4868,15 +4972,15 @@ fn separate_after_script(
     out: &mut dyn UnicodeSink,
     start: usize,
     previous_operator: bool,
-    takes_prime: bool,
-    null_side: bool,
+    takes_prime: impl FnOnce() -> bool,
+    null_side: impl FnOnce() -> bool,
 ) {
     separate_following_operand(
         out,
         start,
         || previous_operator,
-        || takes_prime,
-        || null_side,
+        takes_prime,
+        null_side,
         OperandEdge::Break,
         OperandEdge::Break,
     );
@@ -5570,6 +5674,14 @@ fn has_forced_operator_limits_c(arena: &AstArena, id: NodeId, style: MathStyle) 
     }
 }
 
+/// What a styled run wrote last (see [`write_styled_children_c`]).
+#[derive(Clone, Copy)]
+enum StyledLast {
+    Nothing,
+    Run(bool),
+    Node(NodeId, MathStyle),
+}
+
 fn write_styled_children_c(
     out: &mut dyn UnicodeSink,
     arena: &AstArena,
@@ -5579,8 +5691,22 @@ fn write_styled_children_c(
 ) {
     let mut current_style = style;
     let mut previous_operator = false;
-    let mut takes_prime = false;
-    let mut styled_null = false;
+    // What was written last, asked about only where a prime or a blank
+    // follows: nothing, a run of text that takes a prime after it or not,
+    // or a node at its style.
+    let mut last = StyledLast::Nothing;
+    let takes_prime = |last: StyledLast| match last {
+        StyledLast::Nothing => false,
+        StyledLast::Run(takes) => takes,
+        StyledLast::Node(id, _) => match *arena.node(id) {
+            CompactNode::Text(_, sid) => text_takes_prime(arena.str_val(sid)),
+            _ => takes_prime_after_styled_c(arena, id),
+        },
+    };
+    let styled_null = |last: StyledLast| match last {
+        StyledLast::Node(id, style) => ends_in_null_side_c(arena, id, false, style),
+        _ => false,
+    };
     let mut index = 0;
     while let Some(&child_id) = children.get(index) {
         let child = *arena.node(child_id);
@@ -5602,17 +5728,41 @@ fn write_styled_children_c(
             },
             _ => None,
         };
-        let run = styled_text_run(&children[index..], leaf);
+        // A name of letters and digits starts no run of text.
+        let plain = match child {
+            CompactNode::Identifier(sid)
+            | CompactNode::Number(sid)
+            | CompactNode::Symbol(_, sid) => arena
+                .str_val(sid)
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric()),
+            CompactNode::Text(..) => false,
+            _ => true,
+        };
+        let run = if plain {
+            StyledTextRun {
+                len: 1,
+                quoted: false,
+                takes_prime: true,
+            }
+        } else {
+            styled_text_run(&children[index..], leaf)
+        };
         if run.len > 1 || run.quoted {
             let texts = children[index..index + run.len]
                 .iter()
                 .filter_map(|id| leaf(id).map(|(_, text)| text));
             let written = write_styled_run(out, texts, text_style, run.quoted);
-            separate_after_script(out, start, previous_operator, takes_prime, styled_null);
+            separate_after_script(
+                out,
+                start,
+                previous_operator,
+                || takes_prime(last),
+                || styled_null(last),
+            );
             previous_operator = false;
             if written {
-                takes_prime = run.quoted || run.takes_prime;
-                styled_null = false;
+                last = StyledLast::Run(run.quoted || run.takes_prime);
             }
             index += run.len;
             continue;
@@ -5637,14 +5787,16 @@ fn write_styled_children_c(
             ),
             _ => write_node_c(out, arena, child_id, current_style),
         }
-        separate_after_script(out, start, previous_operator, takes_prime, styled_null);
+        separate_after_script(
+            out,
+            start,
+            previous_operator,
+            || takes_prime(last),
+            || styled_null(last),
+        );
         previous_operator = terminates;
         if out.len() > start {
-            takes_prime = match child {
-                CompactNode::Text(_, sid) => text_takes_prime(arena.str_val(sid)),
-                _ => takes_prime_after_styled_c(arena, child_id),
-            };
-            styled_null = ends_in_null_side_c(arena, child_id, false, current_style);
+            last = StyledLast::Node(child_id, current_style);
         }
         index += 1;
     }
@@ -7051,39 +7203,19 @@ fn write_nodes_c_tracking(
             } else {
                 within = within.saturating_sub(1);
             }
-        } else if within > 0
-            && let CompactNode::Symbol(kind, sid) = node
-            && let Some(glyph) = fixed_middle(kind, arena.str_val(sid))
-        {
-            middle = true;
-            out.push('║');
-            out.push(glyph);
-        } else if matches!(
-            node,
-            CompactNode::Row(_)
-                | CompactNode::Subscript { .. }
-                | CompactNode::Superscript { .. }
-                | CompactNode::SubSup { .. }
-        ) && matches!(
-            lead_kind_c(arena, id),
-            LeadKind::Script | LeadKind::Switched
-        ) && grouped_at
-            .get_or_insert_with(|| {
-                let kinds: SmallVec<[LeadKind; 8]> =
-                    children.iter().map(|&id| lead_kind_c(arena, id)).collect();
-                grouped_scripts(&kinds)
-            })
-            .contains(&index)
+        } else if let CompactNode::Symbol(kind, sid) = node {
+            let glyph = arena.str_val(sid);
+            if writes_bare_symbol(kind, glyph) {
+                out.push_str(glyph);
+            } else {
+                middle = write_symbol_c(out, arena, selected, current_style, within > 0);
+            }
+        } else if may_group_script_c(arena, id)
+            && groups_script_c(arena, children, id, index, &mut grouped_at)
         {
             out.push('〖');
             write_node_c(out, arena, selected, current_style);
             out.push('〗');
-        } else if let CompactNode::Symbol(kind, sid) = node
-            && !is_literal_symbol(arena.str_val(sid))
-            && !quotes_name(arena.str_val(sid))
-            && fixed_middle(kind, arena.str_val(sid)).is_none()
-        {
-            out.push_str(arena.str_val(sid));
         } else if identifier {
             write_word_c(out, arena, selected);
         } else if grouped {
