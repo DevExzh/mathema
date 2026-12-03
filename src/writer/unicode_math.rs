@@ -1076,6 +1076,13 @@ fn unicode_space_remainder(units: u32) -> Option<SmallVec<[char; 8]>> {
     if target > 71 {
         return None;
     }
+    // Nothing, or one space of the width: the fewest spaces.
+    if target == 0 {
+        return Some(SmallVec::new());
+    }
+    if let Some(&(_, glyph)) = WIDTHS.iter().find(|&&(width, _)| width == target) {
+        return Some(smallvec::smallvec![glyph]);
+    }
     let mut best = [u8::MAX; 72];
     let mut predecessor = [u8::MAX; 72];
     best[0] = 0;
