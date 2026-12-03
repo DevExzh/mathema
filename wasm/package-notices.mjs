@@ -12,6 +12,7 @@ const notices = [
   'LICENSE',
   'NOTICE',
   'LICENSE-UNICODE',
+  'LICENSE-W3C',
   'LICENSE-LATIN-MODERN.txt',
   'LICENSE-LATIN-MODERN-MATH.txt',
   'LICENSE-LPPL-1.3c.txt',
@@ -70,7 +71,9 @@ async function checkPackage(dir, output) {
     const extracted = join(scratch, 'package');
     const manifest = JSON.parse(await readFile(join(extracted, 'package.json'), 'utf8'));
     if (manifest.name !== '@devexzh/mathema') throw Error('Incorrect npm package name');
-    if (manifest.license !== 'Apache-2.0 AND Unicode-3.0') throw Error('Incorrect npm package license');
+    if (manifest.license !== 'Apache-2.0 AND Unicode-3.0 AND LPPL-1.3c AND W3C-20150513') {
+      throw Error('Incorrect npm package license');
+    }
     await checkFiles(extracted);
     const modules = (await readdir(extracted, { recursive: true })).filter(path => path.endsWith('.wasm'));
     if (modules.sort().join(',') !== 'mathema_bg.wasm,mathema_simd128_bg.wasm') {

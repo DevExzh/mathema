@@ -385,11 +385,19 @@ parts directly. The PNG and JPEG encoders consume the resulting pixels.
 
 ## License
 
-The `mathema` package declares `Apache-2.0 AND Unicode-3.0`. The source code
-uses Apache 2.0. The math-class table in `src/unicode/math_class.rs` comes
-from Unicode's MathClassEx revision 15 and ships under the Unicode License V3.
-The named entities in `src/unicode/entities.rs` come from the W3C XML Entity
-Names through texmath. [Apache licence](LICENSE) · [Unicode licence](LICENSE-UNICODE)
+The Rust crate and npm package declare
+`Apache-2.0 AND Unicode-3.0 AND LPPL-1.3c AND W3C-20150513`.
+The source code uses Apache 2.0, including the adaptation of the MathJax
+mhchem parser. The math-class table comes from Unicode's MathClassEx revision
+15. [Apache licence](LICENSE) · [mhchem attribution](NOTICE) · [Unicode licence](LICENSE-UNICODE)
+
+`scripts/gen_entities.py` generates the MathML named references from W3C's
+expanded HTML MathML entity set. W3C made this data available under its 2015
+Software and Document License. MathML follows the W3C mappings for
+`&epsilon;` (U+03B5) and `&varepsilon;` (U+03F5).
+[W3C entity definitions, Appendix A.1](https://www.w3.org/TR/xml-entity-names/#epsilon) ·
+[W3C relicensing announcement](https://www.w3.org/news/2015/w3c-adopts-new-software-and-document-license/) ·
+[W3C licence](LICENSE-W3C)
 
 The renderer links compiled Latin Modern font tables. The 13 original fonts
 ship as separate files with the crate, npm package, website and native release

@@ -667,11 +667,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- MathML resolves `&NewLine;` and `&Tab;` to line feed and tab, and
+  `&epsilon;` and `&varepsilon;` to U+03B5 and U+03F5, as defined by W3C.
 - The published crate builds its own tests: `tests/fixtures/` ships, and
   `scripts/verify_package.sh` builds every target of the extracted archive.
 - The `@devexzh/mathema` npm package selects the portable or SIMD128 binary at runtime.
   Its wasm-bindgen entry and TypeScript declarations support both. It ships `NOTICE-FONTS.txt`, the
-  Latin Modern and LPPL licences, the upstream manifests and `LICENSE-UNICODE`
+  Latin Modern and LPPL licences, the upstream manifests, `LICENSE-UNICODE`,
+  `LICENSE-W3C` and the mhchem `NOTICE`
   (CI checks the packed tarball), and the static
   web site serves them under `notices/`.
 

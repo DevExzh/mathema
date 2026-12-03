@@ -34,7 +34,7 @@ prefix = f"{package['name']}-{package['version']}"
 target = Path(meta["target_directory"])
 archive = target / "package" / (prefix + ".crate")
 notices = (
-    "LICENSE", "NOTICE", "LICENSE-UNICODE", "LICENSE-LATIN-MODERN.txt",
+    "LICENSE", "NOTICE", "LICENSE-UNICODE", "LICENSE-W3C", "LICENSE-LATIN-MODERN.txt",
     "LICENSE-LATIN-MODERN-MATH.txt", "LICENSE-LPPL-1.3c.txt",
     "MANIFEST-Latin-Modern.txt", "MANIFEST-Latin-Modern-Math.txt", "NOTICE-FONTS.txt",
     "NOTICE-MATHEMA-FONT-DATA.txt",
@@ -53,7 +53,8 @@ with tarfile.open(archive) as crate:
             sys.exit(f"Missing file in {archive}: {name}")
         return member.read()
 
-    assert tomllib.loads(contents("Cargo.toml").decode())["package"]["license"] == "Apache-2.0 AND Unicode-3.0"
+    assert tomllib.loads(contents("Cargo.toml").decode())["package"]["license"] == (
+        "Apache-2.0 AND Unicode-3.0 AND LPPL-1.3c AND W3C-20150513")
     for path in notices:
         if contents(path) != Path(path).read_bytes():
             sys.exit(f"Packaged notice differs from source: {path}")

@@ -8813,6 +8813,13 @@ mod tests {
     }
 
     #[test]
+    fn w3c_named_entities_match_numeric_references() {
+        let named = "<math><mtext>a&Tab;b&NewLine;c</mtext><mi>&epsilon;</mi><mi>&varepsilon;</mi><mo>&nvlt;</mo></math>";
+        let numeric = "<math><mtext>a&#9;b&#10;c</mtext><mi>&#x3B5;</mi><mi>&#x3F5;</mi><mo>&#60;&#x20D2;</mo></math>";
+        assert_eq!(parse(named), parse(numeric));
+    }
+
+    #[test]
     fn named_entities_resolve_in_operators_and_attrs() {
         // &InvisibleTimes; and a numeric reference both resolve.
         let nodes = parse("<math><mo>&InvisibleTimes;</mo><mn>&#x32;</mn></math>");
