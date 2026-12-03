@@ -86,7 +86,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   side (also in a table cell; LaTeX output spells it
   `\colorbox{transparent}`, or `\fbox` with no rule for pdfLaTeX), and a
   colortbl cell background goes with the space it took. Nothing is reported
-  about the removed colors. Every reader applies it, also when called
+  about the removed colors, including the MathML reader's warnings about
+  backgrounds it cannot draw and unsupported color values. Every reader applies it, also when called
   directly (`LatexReader`, `MathmlReader`, `OmmlReader` including
   `parse_paragraph`, and `MtefReader` for hex text, bytes and OLE
   equations).
@@ -99,8 +100,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   colortbl backgrounds are cell backgrounds, so a `\colorbox` that is all of
   a cell keeps its padding instead of being read as `\cellcolor`. LaTeX
   writes a cell background as `\cellcolor` (inside `\multicolumn`, where it
-  is now read, too), MathML marks the boxes that are not framed with
-  `data-mathema-box`, and OMML, MTEF and UnicodeMath report a box they can
+  is now read, too). MathML writes an unframed box with a background as the
+  padded `mpadded` background it reads as `\colorbox`, and marks the other
+  boxes that are not framed with `data-mathema-box`; OMML, MTEF and UnicodeMath report a box they can
   only write framed. A cell background in a `\multicolumn` is drawn as one
   (0.1em past its content), not padded like `\colorbox`.
 - Fractions keep an explicit rule thickness (`ast::RuleThickness`, with
@@ -131,7 +133,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the numerator and denominator by 3θ in display style and θ otherwise, as TeX
   and KaTeX do; a MathML rule clears them by the font's gap minima, as MathML
   Core does.
-
 - `Config::with_max_output_bytes` and `Config::with_max_pixels` select service
   budgets. The CLI accepts `--max-output-bytes` on `convert` and `render`
   and `--max-pixels` on raster `render`. Both flags accept `unlimited`.

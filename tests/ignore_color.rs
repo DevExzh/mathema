@@ -180,6 +180,17 @@ fn rendering_keeps_the_box_geometry() {
         let framed = latex(r"a\boxed{x}", &Config::default());
         assert_same_extent(input, plain, framed);
     }
+    // MathML's padded background is `\colorbox`, and so is its geometry.
+    let colorbox = latex(r"a\colorbox{red}{x}", &Config::default());
+    for input in [
+        r#"<math><mi>a</mi><mpadded style="padding: 0.3em" mathbackground="red"><mi>x</mi></mpadded></math>"#,
+        r#"<math><mi>a</mi><mpadded style="padding: 0.3em" mathbackground="rgb(255 0 0 / 50%)"><mi>x</mi></mpadded></math>"#,
+    ] {
+        let colored = extent(&from_mathml_with(input, &Config::default()).unwrap());
+        let plain = extent(&from_mathml_with(input, &ignoring()).unwrap());
+        assert_same_extent(input, colored, plain);
+        assert_same_extent(input, plain, colorbox);
+    }
     // A cell background takes no space in LaTeX; the renderer draws a
     // colored one 0.1em past the content.
     for (input, plain) in [
@@ -254,6 +265,62 @@ fn mathml_colors_are_removed() {
         ),
     ];
     for (input, expected) in cases {
+        let result = from_mathml_with(input, &ignoring()).unwrap();
+        assert_eq!(result.to_latex().unwrap(), expected, "{input}");
+        assert_uncolored(input, &result);
+    }
+}
+
+/// The MathML color forms: CSS values, tokens and rows, `mstyle`, padded
+/// backgrounds, rules, namespaces and formulas embedded in a document.
+#[test]
+fn mathml_css_and_style_colors_are_removed() {
+    let cases = [
+        (
+            r#"<math><mi mathcolor="rgb(255 0 0)">x</mi><mo>+</mo><mn mathcolor="hsl(120deg 100% 25% / 50%)">1</mn></math>"#,
+            "x+ 1",
+        ),
+        (
+            r##"<math><mrow mathcolor="#0000ff80"><mi>x</mi><mo>+</mo><mi>y</mi></mrow></math>"##,
+            "{x+ y}",
+        ),
+        (
+            r#"<math><mi mathbackground="rebeccapurple" mathcolor="currentcolor">x</mi></math>"#,
+            "x",
+        ),
+        (
+            r#"<math><mstyle mathbackground="yellow" mathcolor="color-mix(in srgb, red, blue)"><mi>x</mi></mstyle></math>"#,
+            "x",
+        ),
+        (
+            r#"<math><mtext mathcolor="var(--ink)">a</mtext></math>"#,
+            r"\text{a}",
+        ),
+        // The MathML spelling of `\colorbox` keeps its padding.
+        (
+            r#"<math><mpadded style="padding: 0.3em" mathbackground="rgb(255,255,0)"><mi>x</mi></mpadded></math>"#,
+            r"\colorbox{transparent}{$x$}",
+        ),
+        (
+            r#"<math><menclose notation="box" style="border-color: rgb(0 0 255); background-color: hsl(60 100% 50%)"><mi>x</mi></menclose></math>"#,
+            r"\boxed{x}",
+        ),
+        (
+            r#"<m:math xmlns:m="http://www.w3.org/1998/Math/MathML"><m:mi mathcolor="red">x</m:mi><m:mrow mathbackground="blue"><m:mn>2</m:mn></m:mrow></m:math>"#,
+            "x2",
+        ),
+        (
+            r#"<html xmlns="http://www.w3.org/1999/xhtml"><body><p>a <math xmlns="http://www.w3.org/1998/Math/MathML"><mi mathcolor="red">x</mi></math> b <math xmlns="http://www.w3.org/1998/Math/MathML"><mpadded style="padding: 0.3em" mathbackground="blue"><mi>y</mi></mpadded></math></p></body></html>"#,
+            r"axb\colorbox{transparent}{$y$}",
+        ),
+    ];
+    for (input, expected) in cases {
+        let colored = from_mathml_with(input, &Config::default()).unwrap();
+        let (latex, diagnostics) = colored.to_latex_with_diagnostics().unwrap();
+        assert!(
+            latex.contains("color") || !diagnostics.is_empty() || !colored.diagnostics().is_empty(),
+            "{input} has no color to remove: {latex}"
+        );
         let result = from_mathml_with(input, &ignoring()).unwrap();
         assert_eq!(result.to_latex().unwrap(), expected, "{input}");
         assert_uncolored(input, &result);
@@ -411,4 +478,57 @@ fn readers_apply_it_directly() {
         read(&Config::default()),
         read(&ignoring()),
     );
+}
+
+/// MathML keeps the shape of every box, on the heap and compact writers: an
+/// unframed background is the padded `mpadded` that reads as `\colorbox`,
+/// marked when it is not that, and a color MathML cannot carry leaves the
+/// shape it implied.
+#[test]
+fn mathml_keeps_every_box_shape() {
+    use mathema::ast::compact::CompactExpr;
+    use mathema::ast::{BoxShape, MathExpr, MathNode};
+    let shapes = [
+        BoxShape::Auto,
+        BoxShape::Framed,
+        BoxShape::Padded,
+        BoxShape::CellBackground,
+    ];
+    let colors: [(Option<&str>, Option<&str>); 5] = [
+        (None, None),
+        (Some("red"), None),
+        (None, Some("blue")),
+        (Some("red"), Some("blue")),
+        (Some("cyan!50"), None),
+    ];
+    for shape in shapes {
+        for (bg, border) in colors {
+            let expr = MathExpr::inline(vec![MathNode::boxed(
+                MathNode::Identifier("x".into()),
+                bg.map(Into::into),
+                border.map(Into::into),
+                shape,
+            )]);
+            // What the colors imply when MathML drops a color it cannot
+            // carry.
+            let expected = if bg == Some("cyan!50") && shape == BoxShape::Auto {
+                BoxShape::CellBackground
+            } else {
+                shape
+            };
+            let compact = CompactExpr::from_math_expr(&expr).unwrap();
+            let heap = mathema::write_expr(&expr, Format::MathML, &Config::default()).unwrap();
+            let fast =
+                mathema::write_compact_expr(&compact, Format::MathML, &Config::default()).unwrap();
+            assert_eq!(heap, fast, "{shape:?} {bg:?} {border:?}");
+            let reread = mathema::from_mathml(&heap).unwrap().expr();
+            let [MathNode::Boxed { shape: read, .. }] = reread.nodes.as_slice() else {
+                panic!("{heap}: {reread:?}");
+            };
+            assert_eq!(*read, expected, "{shape:?} {bg:?} {border:?}: {heap}");
+            if bg == Some("red") && border.is_none() && !shape.is_framed(true, false) {
+                assert!(heap.contains("<mpadded"), "{heap}");
+            }
+        }
+    }
 }
