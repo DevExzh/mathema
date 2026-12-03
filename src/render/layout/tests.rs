@@ -1572,6 +1572,7 @@ fn layout_boxed_adds_padding() {
         content: Box::new(content.clone()),
         bg_color: None,
         border_color: None,
+        shape: crate::ast::BoxShape::Auto,
     }]);
     let root = layout_expr(&expr, MathStyle::Text, &default_options());
     // Boxed should be wider than inner due to padding

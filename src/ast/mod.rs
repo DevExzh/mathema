@@ -420,6 +420,10 @@ pub enum MathNode {
         /// Optional border color (`\fcolorbox`).
         #[cfg_attr(feature = "serde", serde(default, deserialize_with = "serde_limits::optional_string"))]
         border_color: Option<String>,
+        /// Whether the box is framed, padded or a table cell's background;
+        /// [`BoxShape::Auto`] (the default) infers it from the colors.
+        #[cfg_attr(feature = "serde", serde(default))]
+        shape: BoxShape,
     },
     /// Actuarial angle enclosure with a top and right rule.
     Actuarial {
@@ -698,6 +702,53 @@ pub enum ColumnAlign {
     Center,
     /// Right-aligned (`r`).
     Right,
+}
+
+/// What a [`MathNode::Boxed`] is: how much space it takes and whether it has
+/// a frame. Its colors only paint it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub enum BoxShape {
+    /// What the colors imply, as documents without a shape mean: a frame
+    /// padded by `\fboxsep` (`\boxed`, `\fcolorbox`) unless the box has
+    /// only a background, which pads it without a frame (`\colorbox`); a
+    /// box of only a background that is all of a table cell is the cell's
+    /// background.
+    #[default]
+    Auto,
+    /// A frame padded by `\fboxsep`, drawn in the border color or the text's
+    /// (`\boxed`, `\fbox`, `\fcolorbox`, MathML `menclose notation="box"`).
+    Framed,
+    /// Padded by `\fboxsep` on every side without a frame (`\colorbox`, also
+    /// when its background is not drawn).
+    Padded,
+    /// The background of a table cell (colortbl's `\cellcolor`,
+    /// `\rowcolor`, `\columncolor`), which takes no space of its own.
+    /// Anywhere but as all of a cell it is [`Padded`](Self::Padded).
+    CellBackground,
+}
+
+impl BoxShape {
+    /// Whether a box of this shape with these colors has a frame.
+    #[must_use]
+    pub fn is_framed(self, background: bool, border: bool) -> bool {
+        match self {
+            Self::Framed => true,
+            Self::Padded | Self::CellBackground => false,
+            Self::Auto => border || !background,
+        }
+    }
+
+    /// Whether a box of this shape with these colors, as all of a table
+    /// cell, is the cell's background.
+    pub(crate) fn is_cell_background(self, background: bool, border: bool) -> bool {
+        match self {
+            Self::CellBackground => true,
+            Self::Auto => background && !border,
+            Self::Framed | Self::Padded => false,
+        }
+    }
 }
 
 /// Placement of an accent relative to its base.
@@ -2062,6 +2113,7 @@ mod tests {
                 content: Box::new(MathNode::Number("1".into())),
                 bg_color: None,
                 border_color: None,
+                shape: crate::ast::BoxShape::Auto,
             },
             MathNode::Cancel {
                 stroke: StrokeKind::Forward,

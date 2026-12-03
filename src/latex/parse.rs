@@ -3833,19 +3833,21 @@ impl LatexCompactParser {
         let (input, ids) = self.parse_node_list(input)?;
         let (input, _) = ws(input)?;
         let (input, _) = char('}')(input)?;
+        Ok((input, self.finish_braced_group(ids)))
+    }
 
+    /// The node a group of `ids` stands for.
+    fn finish_braced_group(&mut self, ids: SmallVec<[NodeId; 8]>) -> NodeId {
         let ids = self.resolve_infix_fraction(ids);
-        let content =
-            if ids.len() == 1 && matches!(*self.arena.node(ids[0]), CompactNode::StyleSwitch(_)) {
-                // Keep an empty declaration group scoped. Flattening
-                // `{"\scriptstyle"}` to a bare marker would make the declaration
-                // affect the following sibling.
-                let span = self.arena.push_children_deferred(&ids);
-                self.arena.push_node(CompactNode::Row(span))
-            } else {
-                self.flatten_single(&ids)
-            };
-        Ok((input, content))
+        if ids.len() == 1 && matches!(*self.arena.node(ids[0]), CompactNode::StyleSwitch(_)) {
+            // Keep an empty declaration group scoped. Flattening
+            // `{"\scriptstyle"}` to a bare marker would make the declaration
+            // affect the following sibling.
+            let span = self.arena.push_children_deferred(&ids);
+            self.arena.push_node(CompactNode::Row(span))
+        } else {
+            self.flatten_single(&ids)
+        }
     }
 
     /// Parse a bracket group `[ ... ]` for optional arguments.
@@ -4251,6 +4253,7 @@ impl LatexCompactParser {
                         content: arg_id,
                         bg_color: empty_sid,
                         border_color: empty_sid,
+                        shape: BoxShape::Framed,
                     }),
                 ))
             },
@@ -6307,6 +6310,7 @@ impl LatexCompactParser {
             SmallVec<[crate::ast::SpanBoundary; 4]>,
             SmallVec<[crate::ast::SpanBoundary; 4]>,
             NodeId,
+            Option<String>,
         ),
     > {
         let (input, _) = ws(input)?;
@@ -6381,10 +6385,32 @@ impl LatexCompactParser {
                 )));
             },
         };
-        let (input, content) = self.parse_required_group(input)?;
+        // colortbl's `\cellcolor` comes first in the spanned text.
+        let (input, _) = ws(input)?;
+        let mut cell_bg = None;
+        let (input, content) = if let Some(body) = input.strip_prefix('{')
+            && let Ok((body, _)) = ws(body)
+            && let Some(after) = strip_control_word(body, "cellcolor")
+            && let Ok((body, color)) = self.parse_colortbl_color(after)
+        {
+            cell_bg = Some(color);
+            let (input, ids) = self.parse_node_list(body)?;
+            let (input, _) = ws(input)?;
+            let (input, _) = char('}')(input)?;
+            (input, self.finish_braced_group(ids))
+        } else {
+            self.parse_required_group(input)?
+        };
         Ok((
             input,
-            (span, alignment, left_boundaries, right_boundaries, content),
+            (
+                span,
+                alignment,
+                left_boundaries,
+                right_boundaries,
+                content,
+                cell_bg,
+            ),
         ))
     }
 
@@ -7229,6 +7255,7 @@ impl LatexCompactParser {
                     content,
                     bg_color: StrId::EMPTY,
                     border_color,
+                    shape: BoxShape::Framed,
                 }),
             ));
         }
@@ -7648,6 +7675,7 @@ impl LatexCompactParser {
                 content: content_id,
                 bg_color: bg_sid,
                 border_color: border_sid,
+                shape: BoxShape::Padded,
             }),
         ))
     }
@@ -7677,6 +7705,7 @@ impl LatexCompactParser {
                 content: content_id,
                 bg_color: bg_sid,
                 border_color: border_sid,
+                shape: BoxShape::Framed,
             }),
         ))
     }
@@ -9367,12 +9396,19 @@ impl LatexCompactParser {
             // \fbox, \boxed, \widefbox, or unknown → plain box.
             (String::new(), String::new())
         };
+        // A box of only a background pads without a frame, as `\colorbox`.
+        let shape = if border.is_empty() && !bg.is_empty() {
+            BoxShape::Padded
+        } else {
+            BoxShape::Framed
+        };
         let bg_color = self.arena.push_str(&bg);
         let border_color = self.arena.push_str(&border);
         self.arena.push_node(CompactNode::Boxed {
             content,
             bg_color,
             border_color,
+            shape,
         })
     }
 
@@ -9772,6 +9808,7 @@ impl LatexCompactParser {
                 content,
                 bg_color,
                 border_color,
+                shape: BoxShape::CellBackground,
             });
             nodes.clear();
             nodes.push(boxed);
@@ -9831,8 +9868,11 @@ impl LatexCompactParser {
             // An alignment override belongs to a cell template. Recognizing
             // it here keeps it out of unrelated math lists and nested groups.
             self.ensure_node_budget(rest)?;
-            let (after, (span, alignment, left_boundaries, right_boundaries, content)) =
+            let (after, (span, alignment, left_boundaries, right_boundaries, content, cell_bg)) =
                 self.parse_multicolumn(after, remaining_columns)?;
+            if cell_bg.is_some() {
+                cc.cell_bg = cell_bg;
+            }
             let (rest, mut trailing) = self.parse_table_cell(after)?;
             if trailing.is_empty() {
                 let has_boundaries = !left_boundaries.is_empty() || !right_boundaries.is_empty();

@@ -1358,6 +1358,7 @@ impl<'a> Encoder<'a> {
                 content,
                 bg_color,
                 border_color,
+                shape,
             } => {
                 if crate::css_colors::paint::omit_transparent_box(
                     self.arena.str_val(bg_color),
@@ -1366,10 +1367,13 @@ impl<'a> Encoder<'a> {
                     self.lose("MTEF cannot paint this box without adding a visible frame; only the content was written");
                     return self.node(content, size);
                 }
-                if !self.arena.str_val(bg_color).is_empty()
-                    || !self.arena.str_val(border_color).is_empty()
-                {
+                let background = !self.arena.str_val(bg_color).is_empty();
+                let border = !self.arena.str_val(border_color).is_empty();
+                if background || border {
                     self.lose("MTEF cannot represent box colours; the box was kept without them");
+                }
+                if !shape.is_framed(background, border) {
+                    self.lose("MTEF has no box without a frame; it was written framed");
                 }
                 if self.v5 {
                     // tmBOX with all four sides (tvBX_LEFT | RIGHT | TOP | BOTTOM).

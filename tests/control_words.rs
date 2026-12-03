@@ -290,6 +290,7 @@ impl Random {
                 content: self.boxed(d),
                 bg_color: (self.below(2) == 0).then(|| "red".into()),
                 border_color: (self.below(2) == 0).then(|| "blue".into()),
+                shape: mathema::ast::BoxShape::Auto,
             },
             21 => MathNode::Cancel {
                 stroke: self.of(&[StrokeKind::Forward, StrokeKind::Cross]),

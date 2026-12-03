@@ -1966,6 +1966,7 @@ impl CompactParser {
                 content,
                 bg_color: empty,
                 border_color: empty,
+                shape: crate::ast::BoxShape::Framed,
             }
         };
         Ok((rest, self.push_node(node)))

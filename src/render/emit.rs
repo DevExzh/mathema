@@ -893,9 +893,10 @@ fn emit_box(
             padding: _,
             bg_color,
             border_color,
+            framed,
         } => {
             let extent = (layout.width, layout.height, layout.depth);
-            let colors = (bg_color.as_deref(), border_color.as_deref());
+            let colors = (bg_color.as_deref(), border_color.as_deref(), *framed);
             push_box(svg, (x, y), extent, em, colors, attrs.fg_color);
 
             // Content
@@ -1274,9 +1275,10 @@ fn emit_box_arena(
             padding,
             bg_color,
             border_color,
+            framed,
         } => {
             let extent = (layout.width, layout.height, layout.depth);
-            let colors = (bg_color.as_deref(), border_color.as_deref());
+            let colors = (bg_color.as_deref(), border_color.as_deref(), *framed);
             push_box(svg, (x, y), extent, em, colors, attrs.fg_color);
 
             // Content — arena version stores child without position offset,
@@ -1298,10 +1300,12 @@ pub(super) fn push_box(
     (x, y): (f64, f64),
     (width, height, depth): (f64, f64, f64),
     em: f64,
-    (background, border): (Option<&str>, Option<&str>),
+    (background, border, framed): (Option<&str>, Option<&str>, bool),
     fg_color: &str,
 ) {
-    let framed = super::layout::is_framed(background.is_some(), border.is_some());
+    if !framed && background.is_none() {
+        return;
+    }
     let stroke = super::layout::BOX_RULE_EM * em;
     let inset = if framed { stroke / 2.0 } else { 0.0 };
     svg.push_str(r#"<rect x=""#);
@@ -1527,6 +1531,7 @@ mod tests {
             content: Box::new(MathNode::Identifier("x".into())),
             bg_color: None,
             border_color: None,
+            shape: crate::ast::BoxShape::Auto,
         }]);
         assert!(
             svg.contains("stroke="),
@@ -1546,6 +1551,7 @@ mod tests {
             content: Box::new(MathNode::Identifier("B".into())),
             bg_color: Some("teal".into()),
             border_color: None,
+            shape: crate::ast::BoxShape::Auto,
         }]);
         assert!(
             svg.contains("<rect"),
@@ -1563,6 +1569,7 @@ mod tests {
             content: Box::new(MathNode::Identifier("C".into())),
             bg_color: Some("red".into()),
             border_color: Some("blue".into()),
+            shape: crate::ast::BoxShape::Auto,
         }]);
         assert!(
             svg.contains("<rect"),

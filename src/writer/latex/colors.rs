@@ -125,11 +125,13 @@ fn uncolored_content(arena: &AstArena, node: &CompactNode) -> Option<NodeId> {
             content,
             bg_color,
             border_color,
+            shape,
         } => {
             let background = arena.str_val(bg_color);
             (!background.is_empty()
                 && !writable(background, false)
-                && arena.str_val(border_color).is_empty())
+                && arena.str_val(border_color).is_empty()
+                && !shape.is_framed(true, false))
             .then_some(content)
         },
         _ => None,

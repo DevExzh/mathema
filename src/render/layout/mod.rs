@@ -33,8 +33,8 @@ use limits::*;
 use radical::*;
 use scripts::*;
 use stretchy::*;
+pub(super) use styled::BOX_RULE_EM;
 use styled::*;
-pub(super) use styled::{BOX_RULE_EM, is_framed};
 
 /// A positioned layout box in the rendering tree.
 #[derive(Debug, Clone)]
@@ -92,6 +92,8 @@ pub enum BoxKind {
         padding: f64,
         bg_color: Option<String>,
         border_color: Option<String>,
+        /// Whether a frame is drawn inside the box's edge.
+        framed: bool,
     },
     /// Child reflected horizontally around its centerline.
     Reflected { child: Box<PositionedBox> },
@@ -1037,7 +1039,14 @@ fn layout_node(node: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
             content,
             bg_color,
             border_color,
-        } => layout_boxed(content, bg_color.as_deref(), border_color.as_deref(), ctx),
+            shape,
+        } => layout_boxed(
+            content,
+            bg_color.as_deref(),
+            border_color.as_deref(),
+            *shape,
+            ctx,
+        ),
         MathNode::Actuarial { content, text_mode } => layout_actuarial(content, *text_mode, ctx),
         MathNode::Cancel { stroke, content } => layout_cancel(*stroke, content, ctx),
         MathNode::Scaled { factor, content } => layout_scaled(*factor, content, ctx),
@@ -1390,6 +1399,7 @@ fn scale_box_kind(kind: BoxKind, f: f64) -> BoxKind {
             padding,
             bg_color,
             border_color,
+            framed,
         } => BoxKind::Boxed {
             child: Box::new(PositionedBox::new(
                 child.dx * f,
@@ -1404,6 +1414,7 @@ fn scale_box_kind(kind: BoxKind, f: f64) -> BoxKind {
             padding: padding * f,
             bg_color,
             border_color,
+            framed,
         },
         BoxKind::Glyph {
             ch,
@@ -2382,6 +2393,7 @@ fn layout_node_arena(
             content: inner,
             bg_color,
             border_color,
+            shape,
         } => {
             let bg = {
                 let s = ast.str_val(bg_color);
@@ -2399,7 +2411,7 @@ fn layout_node_arena(
                     Some(s.to_owned())
                 }
             };
-            layout_boxed_arena(ast, inner, bg, border, arena, ctx)
+            layout_boxed_arena(ast, inner, bg, border, shape, arena, ctx)
         },
         CompactNode::Actuarial {
             content: inner,

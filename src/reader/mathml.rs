@@ -66,6 +66,7 @@ impl MathmlReader {
         let mut parser = match parser_result {
             Ok(mut p) => {
                 p.lenient = config.strictness == Strictness::Lenient;
+                p.ignore_color = config.ignore_color;
                 p
             },
             Err(e) => {
@@ -253,6 +254,8 @@ struct MathmlCompactParser<'a> {
     sized_rows: NodeHashSet,
     /// Whether to recover lengths that are not valid MathML.
     lenient: bool,
+    /// Colors are discarded, so what they would lose is not reported.
+    ignore_color: bool,
     /// Rows read from an `mstyle` that only sets a size, to be spliced into
     /// the row around them (see [`Self::splice_size_runs`]).
     size_runs: SmallVec<[NodeId; 2]>,
@@ -343,6 +346,7 @@ impl<'a> MathmlCompactParser<'a> {
             size_checked: false,
             sized_rows: NodeHashSet::default(),
             lenient: false,
+            ignore_color: false,
             size_runs: SmallVec::new(),
             style_warnings: SmallVec::new(),
             suppressed_warnings: Vec::new(),
@@ -1688,6 +1692,13 @@ impl<'a> MathmlCompactParser<'a> {
                 content,
                 bg_color,
                 border_color: StrId::EMPTY,
+                // The padding is what it says unless this crate's writer
+                // marked the box otherwise.
+                shape: match borrowed_attr(start, "data-mathema-box").as_deref() {
+                    Some("cell") => BoxShape::CellBackground,
+                    Some("auto") => BoxShape::Auto,
+                    _ => BoxShape::Padded,
+                },
             });
         }
         if let CompactNode::Rule {
@@ -2031,10 +2042,19 @@ impl<'a> MathmlCompactParser<'a> {
                 .or_else(|| borrowed_attr(start, "mathbackground"));
             let bg = self.mathml_paint("background-color", background.as_deref());
             let border = self.mathml_paint("border-color", style_property(&style, "border-color"));
+            // `notation="box"` is a frame; this crate's writer marks the
+            // boxes that are not.
+            let shape = match borrowed_attr(start, "data-mathema-box").as_deref() {
+                Some("padded") => BoxShape::Padded,
+                Some("cell") => BoxShape::CellBackground,
+                Some("auto") => BoxShape::Auto,
+                _ => BoxShape::Framed,
+            };
             let boxed = CompactNode::Boxed {
                 content: id,
                 bg_color: bg.map_or(StrId::EMPTY, |color| self.arena.push_str(color)),
                 border_color: border.map_or(StrId::EMPTY, |color| self.arena.push_str(color)),
+                shape,
             };
             id = if bg.is_some() || border.is_some() {
                 self.arena.push_css_paint(boxed)
@@ -3198,9 +3218,10 @@ impl<'a> MathmlCompactParser<'a> {
     ) -> NodeId {
         // A background on a style, row or token paints its existing bounds.
         // The AST's color box adds space around the content.
-        if self
-            .mathml_paint("mathbackground", attrs.background.as_deref())
-            .is_some()
+        if !self.ignore_color
+            && self
+                .mathml_paint("mathbackground", attrs.background.as_deref())
+                .is_some()
         {
             self.style_warning(format!(
                 "mathbackground on <{name}> was omitted to preserve its layout"
@@ -3224,7 +3245,9 @@ impl<'a> MathmlCompactParser<'a> {
         if crate::css_colors::paint::is_css_color(value) {
             return Some(value);
         }
-        self.style_warning(format!("unsupported {attribute} {value:?} was ignored"));
+        if !self.ignore_color {
+            self.style_warning(format!("unsupported {attribute} {value:?} was ignored"));
+        }
         None
     }
 
@@ -8732,6 +8755,7 @@ mod tests {
                 content: Box::new(MathNode::Identifier("x".into())),
                 bg_color: Some("#ff0000".into()),
                 border_color: Some("#0000ff".into()),
+                shape: crate::ast::BoxShape::Framed,
             }
         );
         let output = crate::from_mathml(input).unwrap().to_mathml().unwrap();
@@ -8752,6 +8776,7 @@ mod tests {
                 content: Box::new(MathNode::Identifier("x".into())),
                 bg_color: Some("red".into()),
                 border_color: Some("white".into()),
+                shape: crate::ast::BoxShape::Framed,
             }
         );
     }

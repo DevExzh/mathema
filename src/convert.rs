@@ -1980,7 +1980,8 @@ mod tests {
         );
 
         let (_, unicode_losses) =
-            convert_with_diagnostics(r"\boxed{x}", Format::LaTeX, Format::UnicodeMath).unwrap();
+            convert_with_diagnostics(r"\colorbox{red}{x}", Format::LaTeX, Format::UnicodeMath)
+                .unwrap();
         assert_eq!(
             unicode_losses
                 .iter()

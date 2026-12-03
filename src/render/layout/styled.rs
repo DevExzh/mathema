@@ -50,18 +50,9 @@ pub(super) fn layout_phantom(content: &MathNode, kind: PhantomKind, ctx: &Layout
 const BOX_SEP_EM: f64 = 0.3;
 pub(in crate::render) const BOX_RULE_EM: f64 = 0.04;
 
-/// Whether a box has a frame: `\boxed` and `\fcolorbox`, not `\colorbox`.
-pub(in crate::render) fn is_framed(background: bool, border: bool) -> bool {
-    border || !background
-}
-
 /// The space between the edge of a box and its content.
-fn box_padding(background: bool, border: bool, size: f64) -> f64 {
-    let rule = if is_framed(background, border) {
-        BOX_RULE_EM
-    } else {
-        0.0
-    };
+fn box_padding(framed: bool, size: f64) -> f64 {
+    let rule = if framed { BOX_RULE_EM } else { 0.0 };
     BOX_SEP_EM * size + rule
 }
 
@@ -78,12 +69,15 @@ pub(super) fn layout_table_cell(
     if let [
         MathNode::Boxed {
             content,
-            bg_color: Some(bg),
-            border_color: None,
+            bg_color,
+            border_color,
+            shape,
         },
-    ] = cell
+    ] = crate::ast::table_cell_parts(cell).1
+        && shape.is_cell_background(bg_color.is_some(), border_color.is_some())
     {
-        return boxed(content, Some(bg), None, CELL_COLOR_SEP_EM * ctx.size(), ctx);
+        let colors = (bg_color.as_deref(), border_color.as_deref());
+        return boxed(content, colors, false, CELL_COLOR_SEP_EM * ctx.size(), ctx);
     }
     layout_row_after(before, crate::ast::table_cell_parts(cell).1, ctx)
 }
@@ -92,17 +86,19 @@ pub(super) fn layout_boxed(
     content: &MathNode,
     bg_color: Option<&str>,
     border_color: Option<&str>,
+    shape: BoxShape,
     ctx: &LayoutCtx,
 ) -> LayoutBox {
     let some = |color: Option<&str>| color.is_some_and(|color| !color.is_empty());
-    let padding = box_padding(some(bg_color), some(border_color), ctx.size());
-    boxed(content, bg_color, border_color, padding, ctx)
+    let framed = shape.is_framed(some(bg_color), some(border_color));
+    let padding = box_padding(framed, ctx.size());
+    boxed(content, (bg_color, border_color), framed, padding, ctx)
 }
 
 fn boxed(
     content: &MathNode,
-    bg_color: Option<&str>,
-    border_color: Option<&str>,
+    (bg_color, border_color): (Option<&str>, Option<&str>),
+    framed: bool,
     padding: f64,
     ctx: &LayoutCtx,
 ) -> LayoutBox {
@@ -117,6 +113,7 @@ fn boxed(
             padding,
             bg_color: bg_color.filter(|s| !s.is_empty()).map(|s| s.to_owned()),
             border_color: border_color.filter(|s| !s.is_empty()).map(|s| s.to_owned()),
+            framed,
         },
     }
 }
@@ -592,11 +589,21 @@ pub(super) fn layout_boxed_arena(
     content: NodeId,
     bg_color: Option<String>,
     border_color: Option<String>,
+    shape: BoxShape,
     arena: &mut LayoutArena,
     ctx: &ArenaLayoutCtx,
 ) -> LayoutBoxId {
-    let padding = box_padding(bg_color.is_some(), border_color.is_some(), ctx.size());
-    boxed_arena(ast, content, (bg_color, border_color), padding, arena, ctx)
+    let framed = shape.is_framed(bg_color.is_some(), border_color.is_some());
+    let padding = box_padding(framed, ctx.size());
+    boxed_arena(
+        ast,
+        content,
+        (bg_color, border_color),
+        framed,
+        padding,
+        arena,
+        ctx,
+    )
 }
 
 /// Arena counterpart of [`layout_table_cell`].
@@ -608,26 +615,53 @@ pub(super) fn layout_table_cell_arena(
     ctx: &ArenaLayoutCtx,
 ) -> LayoutBoxId {
     if let [only] = *ast.children(span)
-        && let CompactNode::Boxed {
-            content,
-            bg_color,
-            border_color,
-        } = *ast.node(only)
-        && !ast.str_val(bg_color).is_empty()
-        && ast.str_val(border_color).is_empty()
-        && ast.attrs(only).is_none()
+        && let Some(cell) = layout_cell_background_arena(ast, only, arena, ctx)
     {
-        let colors = (Some(ast.str_val(bg_color).to_owned()), None);
-        let padding = CELL_COLOR_SEP_EM * ctx.size();
-        return boxed_arena(ast, content, colors, padding, arena, ctx);
+        return cell;
     }
     layout_row_after_arena(before, ast, span, arena, ctx)
+}
+
+/// The node that is all of a cell, if it is the cell's background.
+pub(super) fn layout_cell_background_arena(
+    ast: &AstArena,
+    only: NodeId,
+    arena: &mut LayoutArena,
+    ctx: &ArenaLayoutCtx,
+) -> Option<LayoutBoxId> {
+    let CompactNode::Boxed {
+        content,
+        bg_color,
+        border_color,
+        shape,
+    } = *ast.node(only)
+    else {
+        return None;
+    };
+    if !shape.is_cell_background(
+        !ast.str_val(bg_color).is_empty(),
+        !ast.str_val(border_color).is_empty(),
+    ) || ast.attrs(only).is_some()
+    {
+        return None;
+    }
+    let color = |id| {
+        Some(ast.str_val(id))
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    let colors = (color(bg_color), color(border_color));
+    let padding = CELL_COLOR_SEP_EM * ctx.size();
+    Some(boxed_arena(
+        ast, content, colors, false, padding, arena, ctx,
+    ))
 }
 
 fn boxed_arena(
     ast: &AstArena,
     content: NodeId,
     (bg_color, border_color): (Option<String>, Option<String>),
+    framed: bool,
     padding: f64,
     arena: &mut LayoutArena,
     ctx: &ArenaLayoutCtx,
@@ -646,6 +680,7 @@ fn boxed_arena(
             padding,
             bg_color,
             border_color,
+            framed,
         },
     })
 }

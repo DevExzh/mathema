@@ -1758,6 +1758,37 @@ fn scalar_negation_command(arena: &AstArena, children: &[NodeId]) -> Option<&'st
     }
 }
 
+/// A cell that is all a cell background: the box, its background color and
+/// what it holds.
+fn cell_background<'a>(arena: &'a AstArena, nodes: &[NodeId]) -> Option<(NodeId, &'a str, NodeId)> {
+    let mut nodes = nodes;
+    if let [only] = nodes
+        && let CompactNode::Row(span) = *arena.node(*only)
+        && let [inner] = arena.children(span)
+    {
+        nodes = std::slice::from_ref(inner);
+    }
+    let [only] = nodes else { return None };
+    let CompactNode::Boxed {
+        content,
+        bg_color,
+        border_color,
+        shape,
+    } = *arena.node(*only)
+    else {
+        return None;
+    };
+    let background = arena.str_val(bg_color);
+    if background.is_empty()
+        || !arena.str_val(border_color).is_empty()
+        || !shape.is_cell_background(true, false)
+        || arena.attrs(*only).is_some()
+    {
+        return None;
+    }
+    Some((*only, background, content))
+}
+
 fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
     if buf.stopped() {
         return;
@@ -2584,9 +2615,35 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                         "aligned" | "gathered" => Some(0),
                         _ => None,
                     };
-                    let nodes = marker
+                    let mut nodes = marker
                         .and_then(|value| super::cell_after_style(arena, cell_id, value))
                         .unwrap_or(nodes);
+                    // colortbl's cell background comes first in the cell (in
+                    // the text of a `\multicolumn`).
+                    let content;
+                    if let Some((cell, background, boxed)) = cell_background(arena, nodes) {
+                        // A background that cannot be written leaves the
+                        // cell as it is without one.
+                        let portable = buf.latex_profile == LatexProfile::PdfLaTeX;
+                        if let Some((model, color)) = colors::argument(
+                            background,
+                            colors::ColorArgument::Box,
+                            buf.latex_profile,
+                            portable && arena.has_css_paint(cell),
+                            &mut buf.report,
+                        ) {
+                            buf.push_str("\\cellcolor");
+                            buf.push_str(model);
+                            buf.push('{');
+                            buf.push_str(&color);
+                            buf.push_str("} ");
+                        }
+                        content = boxed;
+                        nodes = match *arena.node(content) {
+                            CompactNode::Row(span) => arena.children(span),
+                            _ => std::slice::from_ref(&content),
+                        };
+                    }
                     let contains_break = nodes
                         .iter()
                         .any(|&node| matches!(arena.node(node), CompactNode::Newline));
@@ -2658,12 +2715,17 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
             content: inner,
             bg_color,
             border_color,
+            shape,
         } => {
             // A spec that would not read back as the same braced argument
             // is dropped, so the box keeps whichever color still reads back.
             let portable = buf.latex_profile == LatexProfile::PdfLaTeX;
             let css = portable && arena.has_css_paint(id);
-            let [bg_spec, border_spec] = [bg_color, border_color].map(|spec| {
+            let framed = shape.is_framed(
+                !arena.str_val(bg_color).is_empty(),
+                !arena.str_val(border_color).is_empty(),
+            );
+            let [bg_spec, mut border_spec] = [bg_color, border_color].map(|spec| {
                 let spec = arena.str_val(spec);
                 colors::argument(
                     spec,
@@ -2673,6 +2735,13 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                     &mut buf.report,
                 )
             });
+            if framed && bg_spec.is_some() && arena.str_val(border_color).is_empty() {
+                // A frame in the text's color around a background (MathML's
+                // `menclose notation="box"` with `mathbackground`).
+                buf.report
+                    .add(|| "a box frame in the text's color was written in black".to_owned());
+                border_spec = Some(("", Cow::Borrowed("black")));
+            }
             if let (Some((bg_model, bg)), Some((border_model, border))) =
                 (bg_spec.as_ref(), border_spec.as_ref())
             {
@@ -2770,6 +2839,15 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                 })
             {
                 write_wrapped_content(buf, arena, inner);
+            } else if !framed && portable {
+                // A padded box without a frame or a color.
+                buf.push_str("{\\setlength{\\fboxrule}{0pt}\\fbox{");
+                write_box_content(buf, arena, inner);
+                buf.push_str("}}");
+            } else if !framed {
+                buf.push_str("\\colorbox{transparent}{");
+                write_box_content(buf, arena, inner);
+                buf.push('}');
             } else {
                 buf.push_str("\\boxed{");
                 write_wrapped_content(buf, arena, inner);
@@ -5076,6 +5154,7 @@ mod tests {
                     content: Box::new(MathNode::Identifier("x".into())),
                     bg_color: bg.map(Into::into),
                     border_color: border.map(Into::into),
+                    shape: crate::ast::BoxShape::Auto,
                 }],
                 DisplayStyle::Inline,
             );

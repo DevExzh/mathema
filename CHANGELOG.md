@@ -72,10 +72,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   colortbl cells, MathML `mathcolor`, `mathbackground` and `color`, and OMML
   and MTEF colors, so no writer or renderer sees one. What stays is what
   LaTeX's `monochrome` color option keeps: a colored node is its content,
-  `\fcolorbox` keeps its frame uncolored, `\colorbox` keeps the `\fboxsep`
-  kerns beside its content (not the space above and below it), and a cell
-  background goes with the space it took. Nothing is reported about the
-  removed colors.
+  `\fcolorbox` and a framed MathML box keep their frames uncolored,
+  `\colorbox` stays a box as large as before, padded by `\fboxsep` on every
+  side (also in a table cell; LaTeX output spells it
+  `\colorbox{transparent}`, or `\fbox` with no rule for pdfLaTeX), and a
+  colortbl cell background goes with the space it took. Nothing is reported
+  about the removed colors.
+- `MathNode::Boxed` and `CompactNode::Boxed` have a `shape`
+  (`ast::BoxShape`: `Framed`, `Padded`, `CellBackground`, or `Auto`, the
+  default for older documents, which infers it from the colors as before).
+  Readers set it: `\boxed`, `\fbox`, `\fcolorbox` and every MathML
+  `menclose notation="box"` are framed (a MathML box with only a background
+  is no longer drawn without its frame), `\colorbox` is padded, and
+  colortbl backgrounds are cell backgrounds, so a `\colorbox` that is all of
+  a cell keeps its padding instead of being read as `\cellcolor`. LaTeX
+  writes a cell background as `\cellcolor` (inside `\multicolumn`, where it
+  is now read, too), MathML marks the boxes that are not framed with
+  `data-mathema-box`, and OMML, MTEF and UnicodeMath report a box they can
+  only write framed. A cell background in a `\multicolumn` is drawn as one
+  (0.1em past its content), not padded like `\colorbox`.
 - Fractions keep an explicit rule thickness (`ast::RuleThickness`, with
   `ast::LengthUnit`): `\genfrac`'s third argument, the dimension of
   `\above` and `\abovewithdelims` (both drawn at the default thickness with

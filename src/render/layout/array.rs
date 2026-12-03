@@ -665,7 +665,14 @@ pub(super) fn layout_array_arena(
                 ));
             },
             _ => {
-                cell_layout_ids.push(layout_node_arena(ast, cell_id, arena, &cell_ctx));
+                // A `\multicolumn` holding a cell background.
+                let background = match ast.table_cell_parts(&cell_id).1 {
+                    [only] => styled::layout_cell_background_arena(ast, *only, arena, &cell_ctx),
+                    _ => None,
+                };
+                cell_layout_ids.push(
+                    background.unwrap_or_else(|| layout_node_arena(ast, cell_id, arena, &cell_ctx)),
+                );
             },
         }
     }

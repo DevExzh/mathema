@@ -39,6 +39,7 @@ macro_rules! trace_node {
                 padding,
                 bg_color,
                 border_color,
+                ..
             } => {
                 writeln!(
                     $out,

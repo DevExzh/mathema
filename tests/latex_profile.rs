@@ -8,7 +8,9 @@ use std::process::Command;
 fn katex_color_boxes_keep_their_math_body_on_reread() {
     let tex = mathema::from_latex(r"\colorbox{yellow}{$\frac ab$}").unwrap();
     let xml = mathema::from_mathml(
-        "<menclose notation='box' mathbackground='yellow'><mfrac><mi>a</mi><mi>b</mi></mfrac></menclose>",
+        // `menclose notation="box"` is a frame; a padded background is the
+        // MathML spelling of `\colorbox`.
+        "<mpadded style='padding: 0.3em' mathbackground='yellow'><mfrac><mi>a</mi><mi>b</mi></mfrac></mpadded>",
     )
     .unwrap();
     for parsed in [tex, xml] {

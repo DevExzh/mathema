@@ -125,6 +125,7 @@ fn standard_profile_validates_box_style_colors() {
         content: Box::new(MathNode::Identifier("x".into())),
         bg_color: Some("url(#fill)".into()),
         border_color: Some("var(--line, black)".into()),
+        shape: mathema::ast::BoxShape::Auto,
     }]);
     let compact = mathema::CompactExpr::from_math_expr(&expr).unwrap();
     let standard =

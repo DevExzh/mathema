@@ -362,6 +362,8 @@ pub enum CompactNode {
         bg_color: StrId,
         /// Interned border color (empty string for none).
         border_color: StrId,
+        /// Whether the box is framed, padded or a table cell's background.
+        shape: super::BoxShape,
     },
     /// Actuarial angle enclosure with a top and right rule.
     Actuarial {
@@ -925,6 +927,7 @@ fn push_math_node(arena: &mut AstArena, node: &MathNode) -> NodeId {
             content,
             bg_color,
             border_color,
+            shape,
         } => {
             let inner_id = push_math_node(arena, content);
             let bg_sid = arena.push_str(bg_color.as_deref().unwrap_or(""));
@@ -933,6 +936,7 @@ fn push_math_node(arena: &mut AstArena, node: &MathNode) -> NodeId {
                 content: inner_id,
                 bg_color: bg_sid,
                 border_color: border_sid,
+                shape: *shape,
             })
         },
         MathNode::Actuarial { content, text_mode } => {
@@ -1454,6 +1458,7 @@ fn reconstruct_bare_node(arena: &AstArena, id: NodeId) -> MathNode {
             content,
             bg_color,
             border_color,
+            shape,
         } => {
             let bg = {
                 let s = arena.str_val(bg_color);
@@ -1475,6 +1480,7 @@ fn reconstruct_bare_node(arena: &AstArena, id: NodeId) -> MathNode {
                 content: Box::new(reconstruct_node(arena, content)),
                 bg_color: bg,
                 border_color: border,
+                shape,
             }
         },
         CompactNode::Actuarial { content, text_mode } => MathNode::Actuarial {
@@ -1961,6 +1967,7 @@ mod tests {
                 content: id,
                 bg_color: s,
                 border_color: s,
+                shape: crate::ast::BoxShape::Auto,
             },
             CompactNode::Cancel {
                 stroke: StrokeKind::Forward,
@@ -2162,6 +2169,7 @@ mod tests {
                 content: Box::new(MathNode::Number("1".into())),
                 bg_color: None,
                 border_color: None,
+                shape: crate::ast::BoxShape::Auto,
             },
             MathNode::Cancel {
                 stroke: StrokeKind::Forward,

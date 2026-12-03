@@ -1577,9 +1577,10 @@ fn emit_raster_box(
             padding: _,
             bg_color,
             border_color,
+            framed,
         } => {
             let extent = (layout.width, layout.height, layout.depth);
-            let colors = (bg_color.as_deref(), border_color.as_deref());
+            let colors = (bg_color.as_deref(), border_color.as_deref(), *framed);
             draw_box(pixmap, (x, y), extent, em, colors, fg, xform);
 
             // Content
@@ -1602,11 +1603,13 @@ fn draw_box(
     (x, y): (f64, f64),
     (width, height, depth): (f64, f64, f64),
     em: f64,
-    (background, border): (Option<&str>, Option<&str>),
+    (background, border, framed): (Option<&str>, Option<&str>, bool),
     fg: Color,
     xform: HorizontalTransform,
 ) {
-    let framed = super::layout::is_framed(background.is_some(), border.is_some());
+    if !framed && background.is_none() {
+        return;
+    }
     let stroke = super::layout::BOX_RULE_EM * em;
     let inset = if framed { stroke / 2.0 } else { 0.0 };
     let Some(rect) = Rect::from_xywh(
@@ -1886,9 +1889,10 @@ fn emit_raster_box_arena(
             padding,
             bg_color,
             border_color,
+            framed,
         } => {
             let extent = (layout.width, layout.height, layout.depth);
-            let colors = (bg_color.as_deref(), border_color.as_deref());
+            let colors = (bg_color.as_deref(), border_color.as_deref(), *framed);
             draw_box(pixmap, (x, y), extent, em, colors, fg, xform);
 
             // Content — arena stores the child without a position offset, so we

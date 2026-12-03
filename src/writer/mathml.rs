@@ -2288,17 +2288,31 @@ fn write_node_in(
             content: inner,
             bg_color,
             border_color,
+            shape,
         } => {
-            let bg_color = bg_color
+            let written_bg = bg_color
                 .as_deref()
                 .filter(|v| crate::css_colors::paint::is_css_color(v));
-            let border_color = border_color
+            let written_border = border_color
                 .as_deref()
                 .filter(|v| crate::css_colors::paint::is_css_color(v));
+            let shape = &written_box_shape(
+                *shape,
+                [
+                    bg_color.as_deref().unwrap_or(""),
+                    border_color.as_deref().unwrap_or(""),
+                ],
+                [written_bg.unwrap_or(""), written_border.unwrap_or("")],
+            );
+            let (bg_color, border_color) = (written_bg, written_border);
             if let Some(bg) = bg_color
                 && border_color.is_none()
+                && !shape.is_framed(true, false)
             {
                 let mut padded = BytesStart::new("mpadded");
+                if let Some(shape) = padded_shape_attr(*shape) {
+                    padded.push_attribute(("data-mathema-box", shape));
+                }
                 padded.push_attribute(("style", COLORBOX_PADDING));
                 padded.push_attribute(("mathbackground", bg));
                 w.write_event(Event::Start(padded)).map_err(to_err)?;
@@ -2307,6 +2321,9 @@ fn write_node_in(
             }
             let mut elem = BytesStart::new("menclose");
             elem.push_attribute(("notation", "box"));
+            if let Some(shape) = box_shape_attr(*shape) {
+                elem.push_attribute(("data-mathema-box", shape));
+            }
             if let Some(bg) = bg_color {
                 let mut style = String::new();
                 if let Some(bc) = border_color {
@@ -4237,6 +4254,7 @@ fn write_bare_node_fast(
             content: inner,
             bg_color,
             border_color,
+            shape,
         } => {
             let [bg, border] = [bg_color, border_color].map(|id| {
                 let value = arena.str_val(id);
@@ -4246,8 +4264,19 @@ fn write_bare_node_fast(
                     ""
                 }
             });
-            if !bg.is_empty() && border.is_empty() {
-                buf.push_str("<mpadded style=\"");
+            let shape = written_box_shape(
+                shape,
+                [arena.str_val(bg_color), arena.str_val(border_color)],
+                [bg, border],
+            );
+            if !bg.is_empty() && border.is_empty() && !shape.is_framed(true, false) {
+                buf.push_str("<mpadded");
+                if let Some(shape) = padded_shape_attr(shape) {
+                    buf.push_str(" data-mathema-box=\"");
+                    buf.push_str(shape);
+                    buf.push('"');
+                }
+                buf.push_str(" style=\"");
                 buf.push_str(COLORBOX_PADDING);
                 buf.push_str("\" mathbackground=\"");
                 xml_escape_into(buf, bg);
@@ -4255,8 +4284,14 @@ fn write_bare_node_fast(
                 write_node_fast(buf, arena, inner, display_style);
                 return close_tag(buf, "mpadded");
             }
+            buf.push_str("<menclose notation=\"box\"");
+            if let Some(shape) = box_shape_attr(shape) {
+                buf.push_str(" data-mathema-box=\"");
+                buf.push_str(shape);
+                buf.push('"');
+            }
             if !bg.is_empty() || !border.is_empty() {
-                buf.push_str("<menclose notation=\"box\" style=\"");
+                buf.push_str(" style=\"");
                 if !border.is_empty() {
                     buf.push_str("border-color: ");
                     xml_escape_into(buf, border);
@@ -4266,10 +4301,9 @@ fn write_bare_node_fast(
                     buf.push_str("background-color: ");
                     xml_escape_into(buf, bg);
                 }
-                buf.push_str("\">");
-            } else {
-                buf.push_str("<menclose notation=\"box\">");
+                buf.push('"');
             }
+            buf.push('>');
             write_node_fast(buf, arena, inner, display_style);
             buf.push_str("</menclose>");
         },
@@ -5396,6 +5430,43 @@ fn write_mo_symbol_marked_fast(
     buf.push_str("</mo>");
 }
 
+/// The `data-mathema-box` value of a box that is not the framed box
+/// `menclose notation="box"` means by itself.
+/// The shape to write for a box whose colors MathML cannot carry are
+/// dropped: what the colors implied, so the box keeps its geometry.
+fn written_box_shape(shape: BoxShape, colors: [&str; 2], written: [&str; 2]) -> BoxShape {
+    if shape != BoxShape::Auto || colors == written {
+        return shape;
+    }
+    let [bg, border] = colors.map(|c| !c.is_empty());
+    if shape.is_cell_background(bg, border) {
+        BoxShape::CellBackground
+    } else if shape.is_framed(bg, border) {
+        BoxShape::Framed
+    } else {
+        BoxShape::Padded
+    }
+}
+
+/// The shape of an unframed box written as a padded background, which
+/// reads back as [`BoxShape::Padded`] unless marked.
+fn padded_shape_attr(shape: BoxShape) -> Option<&'static str> {
+    match shape {
+        BoxShape::CellBackground => Some("cell"),
+        BoxShape::Auto => Some("auto"),
+        _ => None,
+    }
+}
+
+fn box_shape_attr(shape: BoxShape) -> Option<&'static str> {
+    match shape {
+        BoxShape::Framed => None,
+        BoxShape::Padded => Some("padded"),
+        BoxShape::CellBackground => Some("cell"),
+        _ => Some("auto"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -5952,6 +6023,7 @@ mod tests {
             content: Box::new(MathNode::Number("1".into())),
             bg_color: None,
             border_color: None,
+            shape: crate::ast::BoxShape::Auto,
         });
         assert!(output.contains("<menclose"));
         assert!(output.contains("notation=\"box\""));
@@ -6622,6 +6694,7 @@ mod tests {
             }),
             bg_color: Some("attr(fill)".into()),
             border_color: Some("var(--line, blue)".into()),
+            shape: crate::ast::BoxShape::Auto,
         }]);
         let compact = CompactExpr::from_math_expr(&expr).unwrap();
         let config = Config::default();

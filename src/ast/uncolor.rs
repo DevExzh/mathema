@@ -4,18 +4,15 @@
 //!
 //! What stays is what LaTeX keeps when it draws no color (the `monochrome`
 //! option of the `color` package): a colored node is its content, a
-//! `\fcolorbox` its uncolored frame, a `\colorbox` the `\fboxsep` kerns
-//! beside its content, and a background that is all of a table cell
-//! (colortbl, which takes no space) nothing.
+//! `\fcolorbox` or a framed MathML box its uncolored frame, a `\colorbox` an
+//! uncolored box as large, padded by `\fboxsep` on every side, and a
+//! background that is all of a table cell (colortbl, which takes no space)
+//! nothing.
 
-use super::Rational;
+use super::BoxShape;
 use super::arena::AstArena;
 use super::compact::{CompactExpr, CompactNode, NodeId, StrId};
 use crate::error::Result;
-
-/// The `\fboxsep` a `\colorbox` keeps on each side of its content, in ems of
-/// the current size, as the renderer pads it.
-const BOX_SEP: Rational = Rational { num: 3, den: 10 };
 
 /// Remove every color of `expr`.
 pub(crate) fn strip_colors(expr: &mut CompactExpr) -> Result<()> {
@@ -43,13 +40,18 @@ pub(crate) fn strip_colors(expr: &mut CompactExpr) -> Result<()> {
                 {
                     cell = only;
                 }
+                // The test the renderer makes.
                 if let CompactNode::Boxed {
                     content,
                     bg_color,
                     border_color,
+                    shape,
                 } = *arena.node(cell)
-                    && !arena.str_val(bg_color).is_empty()
-                    && arena.str_val(border_color).is_empty()
+                    && shape.is_cell_background(
+                        !arena.str_val(bg_color).is_empty(),
+                        !arena.str_val(border_color).is_empty(),
+                    )
+                    && arena.attrs(cell).is_none()
                 {
                     unwrap(arena, cell, content);
                 }
@@ -64,24 +66,27 @@ pub(crate) fn strip_colors(expr: &mut CompactExpr) -> Result<()> {
             content,
             bg_color,
             border_color,
+            shape,
         } = *arena.node(id)
         else {
             continue;
         };
-        if !arena.str_val(border_color).is_empty() {
-            // `\fcolorbox`: the frame stays, in the text's color.
-            *arena.node_mut_in_place(id) = CompactNode::Boxed {
-                content,
-                bg_color: StrId::EMPTY,
-                border_color: StrId::EMPTY,
-            };
-        } else if !arena.str_val(bg_color).is_empty() {
-            // `\colorbox`: the kerns of `\fboxsep` stay beside the content.
-            let before = arena.push_node(CompactNode::Space(BOX_SEP));
-            let after = arena.push_node(CompactNode::Space(BOX_SEP));
-            let row = arena.push_children(&[before, content, after])?;
-            *arena.node_mut_in_place(id) = CompactNode::Row(row);
-        }
+        // A frame stays, in the text's color; a box without one keeps its
+        // padding.
+        let framed = shape.is_framed(
+            !arena.str_val(bg_color).is_empty(),
+            !arena.str_val(border_color).is_empty(),
+        );
+        *arena.node_mut_in_place(id) = CompactNode::Boxed {
+            content,
+            bg_color: StrId::EMPTY,
+            border_color: StrId::EMPTY,
+            shape: if framed {
+                BoxShape::Framed
+            } else {
+                BoxShape::Padded
+            },
+        };
     }
     for index in 0..count {
         let id = NodeId::new(index);

@@ -108,9 +108,28 @@ fn unicode_math_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
         CompactNode::Boxed { bg_color, border_color, .. }
             if crate::css_colors::paint::omit_transparent_box(arena.str_val(*bg_color), arena.str_val(*border_color)) =>
             Some("UnicodeMath cannot paint this box without adding a visible frame; only the content was written".into()),
-        CompactNode::Boxed { .. } => Some(
-            "UnicodeMath box (▭) round-trips structurally but drops background/border color".into(),
-        ),
+        CompactNode::Boxed {
+            bg_color,
+            border_color,
+            shape,
+            ..
+        } => {
+            let background = !arena.str_val(*bg_color).is_empty();
+            let border = !arena.str_val(*border_color).is_empty();
+            if background || border {
+                Some(
+                    "UnicodeMath box (▭) round-trips structurally but drops background/border color"
+                        .into(),
+                )
+            } else if !shape.is_framed(false, false) {
+                Some("UnicodeMath has no box without a frame; it was written framed".into())
+            } else {
+                Some(
+                    "UnicodeMath box (▭) round-trips structurally; its frame and padding are the reader's"
+                        .into(),
+                )
+            }
+        },
         CompactNode::Actuarial { .. } => Some(
             "UnicodeMath writes an actuarial enclosure as a masked box; the actuarial node kind is not preserved".into(),
         ),
@@ -1019,6 +1038,7 @@ fn write_node(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
             content,
             bg_color,
             border_color,
+            ..
         } if crate::css_colors::paint::omit_transparent_box(
             bg_color.as_deref().unwrap_or(""),
             border_color.as_deref().unwrap_or(""),
@@ -3994,6 +4014,7 @@ fn write_node_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
             content,
             bg_color,
             border_color,
+            ..
         } if crate::css_colors::paint::omit_transparent_box(
             arena.str_val(bg_color),
             arena.str_val(border_color),

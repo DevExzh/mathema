@@ -117,6 +117,8 @@ pub enum ArenaBoxKind {
         padding: f64,
         bg_color: Option<String>,
         border_color: Option<String>,
+        /// Whether a frame is drawn inside the box's edge.
+        framed: bool,
     },
     /// Child reflected horizontally around its centerline.
     Reflected { child: LayoutBoxId },

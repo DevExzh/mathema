@@ -614,9 +614,10 @@ fn emit_box_embedded(
             padding: _,
             bg_color,
             border_color,
+            framed,
         } => {
             let extent = (layout.width, layout.height, layout.depth);
-            let colors = (bg_color.as_deref(), border_color.as_deref());
+            let colors = (bg_color.as_deref(), border_color.as_deref(), *framed);
             super::emit::push_box(svg, (x, y), extent, em, colors, color);
             let cx = x + child.dx * em;
             let cy = y - child.dy * em;
@@ -1005,9 +1006,10 @@ fn emit_box_arena_embedded(
             padding,
             bg_color,
             border_color,
+            framed,
         } => {
             let extent = (layout.width, layout.height, layout.depth);
-            let colors = (bg_color.as_deref(), border_color.as_deref());
+            let colors = (bg_color.as_deref(), border_color.as_deref(), *framed);
             super::emit::push_box(svg, (x, y), extent, em, colors, color);
             emit_box_arena_embedded(
                 svg,

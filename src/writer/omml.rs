@@ -1510,6 +1510,7 @@ impl<'a> Emitter<'a> {
                 content,
                 bg_color,
                 border_color,
+                shape,
             } => {
                 if crate::css_colors::paint::omit_transparent_box(
                     self.arena.str_val(bg_color),
@@ -1518,10 +1519,13 @@ impl<'a> Emitter<'a> {
                     self.loss("OMML cannot paint this box without adding a visible frame; only the content was written");
                     return self.node(content, fmt);
                 }
-                if !self.arena.str_val(bg_color).is_empty()
-                    || !self.arena.str_val(border_color).is_empty()
-                {
+                let background = !self.arena.str_val(bg_color).is_empty();
+                let border = !self.arena.str_val(border_color).is_empty();
+                if background || border {
                     self.loss("OMML boxes have no background or border color; colors dropped");
+                }
+                if !shape.is_framed(background, border) {
+                    self.loss("OMML has no padded box without a frame; it was written framed");
                 }
                 // A visible box around a cancellation is one m:borderBox.
                 let (strikes, inner) = self.strike_chain(content);

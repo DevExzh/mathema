@@ -426,6 +426,7 @@ fn boxed_cancel_is_one_border_box() {
         }),
         bg_color: None,
         border_color: None,
+        shape: crate::ast::BoxShape::Framed,
     };
     let out = write(node.clone());
     assert_eq!(out.matches("<m:borderBox>").count(), 1, "{out}");

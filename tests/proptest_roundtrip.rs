@@ -257,6 +257,7 @@ fn arb_math_node() -> impl Strategy<Value = MathNode> {
                 content: Box::new(inner),
                 bg_color: None,
                 border_color: None,
+                shape: mathema::ast::BoxShape::Auto,
             }),
             // Cancel
             1 => (arb_stroke_kind(), inner.clone())

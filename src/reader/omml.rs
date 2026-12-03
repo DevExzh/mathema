@@ -2406,6 +2406,7 @@ impl<'i> Parser<'i> {
                 content: node,
                 bg_color: empty,
                 border_color: empty,
+                shape: crate::ast::BoxShape::Framed,
             });
         }
         Ok(node)

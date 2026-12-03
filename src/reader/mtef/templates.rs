@@ -1054,6 +1054,7 @@ impl Decoder<'_> {
                         content,
                         bg_color: none,
                         border_color: none,
+                        shape: crate::ast::BoxShape::Framed,
                     })?)
                 }
             },

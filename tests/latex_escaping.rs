@@ -487,6 +487,7 @@ fn color_arguments_are_inert() {
             content: bx(id("x")),
             bg_color: Some(bg.into()),
             border_color: border.map(String::from),
+            shape: mathema::ast::BoxShape::Auto,
         };
         // A background alone draws no frame.
         assert_eq!(write(vec![boxed(spec, None)]), "x");
@@ -836,7 +837,8 @@ fn arb_node() -> impl Strategy<Value = MathNode> {
                 |(bg, border, x)| MathNode::Boxed {
                     content: bx(x),
                     bg_color: Some(bg),
-                    border_color: border
+                    border_color: border,
+                    shape: mathema::ast::BoxShape::Auto,
                 }
             ),
             (
@@ -1120,6 +1122,7 @@ fn colors_stay_in_the_other_formats() {
                 content: bx(id("x")),
                 bg_color: Some(color.into()),
                 border_color: None,
+                shape: mathema::ast::BoxShape::Auto,
             },
         ] {
             let mut normal = expr(vec![MathNode::Row(vec![id("α"), node.clone()])]);
@@ -1200,6 +1203,7 @@ fn dropped_colors_in_built_expressions() {
         content: bx(node),
         bg_color: Some("a&".into()),
         border_color: None,
+        shape: mathema::ast::BoxShape::Auto,
     };
     for wrap in [&colored as &dyn Fn(MathNode) -> MathNode, &boxed] {
         for node in [

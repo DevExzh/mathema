@@ -28,8 +28,12 @@ fn outputs(result: &mathema::ConvertResult) -> Vec<String> {
     all
 }
 
+/// How the LaTeX writer spells a `\colorbox` without its color: the box
+/// that keeps its padding, painted in no color.
+const PADDED: &str = r"\colorbox{transparent}";
+
 fn assert_uncolored(what: &str, result: &mathema::ConvertResult) {
-    let latex = result.to_latex().unwrap();
+    let latex = result.to_latex().unwrap().replace(PADDED, "");
     for command in [
         r"\color",
         r"\textcolor",
@@ -84,9 +88,12 @@ fn latex_colors_are_removed() {
         (r"a\textcolor{red}{+}b", "a+ b"),
         (r"\textcolor{blue}{\frac{a}{b}}", r"\frac{a}{b}"),
         (r"{\color{red} a \over b}", r"\frac{a}{b}"),
-        // `\colorbox` keeps its `\fboxsep` kerns, as LaTeX's monochrome
-        // option does.
-        (r"\colorbox{red}{x}", r"{\hspace{0.3em}x\hspace{0.3em}}"),
+        // `\colorbox` keeps its padding, as LaTeX's monochrome option does.
+        (r"\colorbox{red}{x}", r"\colorbox{transparent}{$x$}"),
+        (
+            r"\begin{array}{c}\colorbox{red}{x}\end{array}",
+            r"\begin{array}{c} \colorbox{transparent}{$x$} \end{array}",
+        ),
         // `\fcolorbox` keeps its frame.
         (r"\fcolorbox{blue}{red}{x}", r"\boxed{x}"),
         // colortbl's backgrounds take no space.
@@ -108,30 +115,100 @@ fn latex_colors_are_removed() {
     }
 }
 
+/// Width, height and depth in ems.
+#[cfg(feature = "render")]
+fn extent(result: &mathema::ConvertResult) -> [f64; 3] {
+    let options = mathema::RenderOptions::default().with_font_size_px(10.0);
+    let geometry = mathema::prepare_render(&result.expr(), &options)
+        .unwrap()
+        .geometry(&options)
+        .unwrap();
+    [
+        geometry.width_px / 10.0,
+        geometry.baseline_px / 10.0,
+        geometry.depth_px / 10.0,
+    ]
+}
+
+#[cfg(feature = "render")]
+fn assert_same_extent(what: &str, colored: [f64; 3], plain: [f64; 3]) {
+    for (colored, plain) in colored.into_iter().zip(plain) {
+        assert!(
+            (colored - plain).abs() < 1e-9,
+            "{what}: {colored} vs {plain}"
+        );
+    }
+}
+
 /// The renderer draws what LaTeX's monochrome option draws: a `\colorbox`
-/// is as wide as it was, without a background.
+/// is as large as it was (padded by `\fboxsep` on every side, also in a
+/// table cell), an `\fcolorbox` and a framed MathML box keep their frames,
+/// and only a background that is all of a cell (colortbl) takes no space.
 #[cfg(feature = "render")]
 #[test]
 fn rendering_keeps_the_box_geometry() {
-    let options = mathema::RenderOptions::default();
-    let width = |input: &str, config: &Config| {
-        let result = from_latex_with(input, config).unwrap();
-        mathema::prepare_render(&result.expr(), &options)
-            .unwrap()
-            .geometry(&options)
-            .unwrap()
-            .width_px
-    };
+    let latex = |input: &str, config: &Config| extent(&from_latex_with(input, config).unwrap());
     for input in [
         r"a+\colorbox{red}{x}+b",
+        r"a+\colorbox{red}{x}",
         r"a+\fcolorbox{blue}{red}{x}+b",
         r"a+\textcolor{red}{x}+b",
+        r"\begin{array}{c}\colorbox{red}{x}\end{array}",
     ] {
-        let colored = width(input, &Config::default());
-        let plain = width(input, &ignoring());
+        assert_same_extent(
+            input,
+            latex(input, &Config::default()),
+            latex(input, &ignoring()),
+        );
+    }
+    for input in [
+        r#"<math><mi>a</mi><menclose notation="box" mathbackground="red"><mi>x</mi></menclose></math>"#,
+        r#"<math><mi>a</mi><menclose notation="box" style="background-color: red"><mi>x</mi></menclose></math>"#,
+    ] {
+        let colored = extent(&from_mathml_with(input, &Config::default()).unwrap());
+        let plain = extent(&from_mathml_with(input, &ignoring()).unwrap());
+        assert_same_extent(input, colored, plain);
+        // The frame takes its rule beside the padding.
+        let framed = latex(r"a\boxed{x}", &Config::default());
+        assert_same_extent(input, plain, framed);
+    }
+    // A cell background takes no space in LaTeX; the renderer draws a
+    // colored one 0.1em past the content.
+    for (input, plain) in [
+        (
+            r"\begin{array}{c}\cellcolor{red}x\end{array}",
+            r"\begin{array}{c}x\end{array}",
+        ),
+        (
+            r"\begin{array}{cc}\multicolumn{2}{c}{\cellcolor{red}x}\end{array}",
+            r"\begin{array}{cc}\multicolumn{2}{c}{x}\end{array}",
+        ),
+        (
+            r"\begin{array}{c}\rowcolor{red}x\end{array}",
+            r"\begin{array}{c}x\end{array}",
+        ),
+    ] {
+        let uncolored = latex(plain, &Config::default());
+        assert_same_extent(input, latex(input, &ignoring()), uncolored);
+        let colored = latex(input, &Config::default());
+        assert_same_extent(
+            input,
+            colored,
+            [uncolored[0] + 0.2, uncolored[1], uncolored[2]],
+        );
+    }
+    // `\colorbox` pads by 0.3em on every side, also in a cell. In the
+    // one-column array LaTeX makes `\colorbox{red}{$x$}` 21.715pt wide and
+    // `\cellcolor{red}x` 15.715pt with or without color.
+    for (config, cell_padding) in [(Config::default(), 0.1), (ignoring(), 0.0)] {
+        let x = latex("x", &config);
+        let boxed = latex(r"\colorbox{red}{x}", &config);
+        assert_same_extent("colorbox", boxed, [x[0] + 0.6, x[1] + 0.3, x[2] + 0.3]);
+        let in_cell = latex(r"\begin{array}{c}\colorbox{red}{x}\end{array}", &config);
+        let cell = latex(r"\begin{array}{c}\cellcolor{red}x\end{array}", &config);
         assert!(
-            (colored - plain).abs() < 1e-9,
-            "{input}: {colored} vs {plain}"
+            (in_cell[0] - cell[0] - 0.6 + 2.0 * cell_padding).abs() < 1e-9,
+            "{in_cell:?} vs {cell:?}"
         );
     }
 }
@@ -145,9 +222,19 @@ fn mathml_colors_are_removed() {
         ),
         (r##"<math><mi mathcolor="#00ff00">x</mi></math>"##, "x"),
         (r#"<math><mi color="blue">x</mi></math>"#, "x"),
+        // `notation="box"` is a frame, whatever its background.
         (
             r#"<math><menclose notation="box" style="background-color: red"><mi>x</mi></menclose></math>"#,
-            r"{\hspace{0.3em}x\hspace{0.3em}}",
+            r"\boxed{x}",
+        ),
+        (
+            r#"<math><menclose notation="box" mathbackground="red"><mi>x</mi></menclose></math>"#,
+            r"\boxed{x}",
+        ),
+        // This crate's writer marks a `\colorbox`, which has none.
+        (
+            r#"<math><menclose notation="box" data-mathema-box="padded" style="background-color: red"><mi>x</mi></menclose></math>"#,
+            r"\colorbox{transparent}{$x$}",
         ),
         (
             r#"<math><menclose notation="box" style="border-color: blue; background-color: red"><mi>x</mi></menclose></math>"#,
@@ -160,12 +247,7 @@ fn mathml_colors_are_removed() {
     ];
     for (input, expected) in cases {
         let result = from_mathml_with(input, &ignoring()).unwrap();
-        let latex = result.to_latex().unwrap();
-        // A background without padding in MathML may be read as a box.
-        assert!(
-            latex == expected || latex == r"{\hspace{0.3em}x\hspace{0.3em}}",
-            "{input}: {latex}"
-        );
+        assert_eq!(result.to_latex().unwrap(), expected, "{input}");
         assert_uncolored(input, &result);
     }
 }
@@ -233,12 +315,15 @@ fn convert_applies_it_without_diagnostics() {
             "{to}: {diagnostics:?}"
         );
         assert!(
-            !output.to_ascii_lowercase().contains("color"),
+            !output
+                .replace(PADDED, "")
+                .to_ascii_lowercase()
+                .contains("color"),
             "{to}: {output}"
         );
     }
     assert_eq!(
         mathema::convert_with(input, Format::LaTeX, Format::LaTeX, &ignoring()).unwrap(),
-        r"x+\hspace{0.3em}y\hspace{0.3em}"
+        r"x+ \colorbox{transparent}{$y$}"
     );
 }
