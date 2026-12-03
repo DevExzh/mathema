@@ -1219,6 +1219,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Latin Modern and LPPL licences, the upstream manifests, `LICENSE-UNICODE`,
   `LICENSE-W3C` and the mhchem `NOTICE`
   (CI checks the packed tarball), and the static
+- LaTeX: an empty symbol (`<mo/>`) is written as nothing, or `{}` where a
+  slot needs one, instead of `?`.
+- LaTeX: an old-style font declaration (`\bf`) or a `\color` switch stays
+  in force after a line break, as in KaTeX (`{\bf a \\ b}` bolds both
+  lines). A row separator still ends it with its table cell.
+- LaTeX: an undefined command in text mode (`\text{a\foo b}`) is reported and
+  kept like one in math mode, instead of being dropped without a word.
+- LaTeX: a line break in a `\sideset` group is dropped with a warning (TeX
+  draws nothing for it) instead of breaking the formula.
+- LaTeX: a `\color` switch or a line break as an unbraced script argument
+  (`x^\color{red}a b`, `x^\\`) is an error in Strict mode, as in KaTeX; Lenient
+  mode warns, colours the one argument after it and keeps the line break in
+  the list.
+- LaTeX: a large operator is no `\genfrac` delimiter (`\genfrac\intop{}{}{}{a}{b}`
+  is `\frac{a}{b}`, with a warning), so the output reads back the same.
+- LaTeX: a combining mark standing alone is no longer written bare:
+  `\not x` is `\not\relax x`, `\centernot x` is `\centernot{x}`, and
+  another mark is its character code (`\char779`).
+- The published crate builds its own tests: `tests/fixtures/` ships, and
+  `scripts/verify_package.sh` builds every target of the extracted archive.
+- The npm packages built from the WASM bindings ship `NOTICE-FONTS.txt`, the
+  Latin Modern and LPPL licences, the upstream manifests and `LICENSE-UNICODE`
+  (`wasm/package-notices.mjs`; CI checks `npm pack --dry-run`), and the static
   web site serves them under `notices/`.
 - Colour boxes keep their meaning across targets: a fully transparent fill is
   omitted when the target can only draw a frame, an unfilled xcolor frame keeps
