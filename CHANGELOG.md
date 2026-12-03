@@ -200,7 +200,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   AST. (UnicodeMath remains a deliberately lossy linear format and is not
   asserted idempotent — see the test note.)
 
-
 ### Changed
 
 - MathML color conversion accepts CSS names, hex, RGB and HSL. Writers report
@@ -968,8 +967,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `LICENSE-W3C` and the mhchem `NOTICE`
   (CI checks the packed tarball), and the static
   web site serves them under `notices/`.
-
-
 - Colour boxes keep their meaning across targets: a fully transparent fill is
   omitted when the target can only draw a frame, an unfilled xcolor frame keeps
   the surrounding ink on reread, and MathML writes uniform colour-box padding
