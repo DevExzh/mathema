@@ -193,7 +193,11 @@ fn heap_and_compact_writers_agree_on_normalized_trees() {
 fn scripted_group_bases_read_back() {
     for (input, written) in [
         (r"m{V_b}^2", "m〖V_b〗^2"),
-        (r"\frac{{\iff_2^x}_x}{x}x", "〖⟺_2^x〗_x/x x"),
+        // `\iff` is `\;\Longleftrightarrow\;`: its scripts are on the space.
+        (
+            r"\frac{{\iff_2^x}_x}{x}x",
+            "〖\u{2005}⟺〖\u{2005}〗_2^x〗_x/x x",
+        ),
         (r"\frac{{x_1}^2}{y}", "〖x_1〗^2/y"),
     ] {
         assert_eq!(rereads(input, Format::LaTeX), written, "{input}");
