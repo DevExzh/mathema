@@ -290,11 +290,22 @@ fn bare_text_uncached(c: char) -> Option<bool> {
         || reader::is_literal_operator(c)
         || reader::is_literal_delimiter(c)
         || reader::is_explicit_delimiter(c)
+        || STRUCTURE_PREFIXES.contains(&c)
         // No symbol of the table is read as text.
         || crate::unicode::symbols::glyph_class(c).is_some()
     {
         return Some(false);
     }
+    bare_text_read(c)
+}
+
+/// Operators the reader takes before a bracketed operand (`■(…)`, `✎(…)`),
+/// which start no bare text (see `bare_text_read`, which reads them so).
+const STRUCTURE_PREFIXES: [char; 9] = ['▭', '■', '█', '✎', '√', '∛', '∜', '┬', '┴'];
+
+/// The reader's answer for [`starts_bare_text`].
+fn bare_text_read(c: char) -> Option<bool> {
+    use crate::reader::unicode_math as reader;
     Some(reader::reads_as_text_uncached(c)? && reader::recovers_quotes_after_uncached(c)?)
 }
 
@@ -8561,6 +8572,15 @@ fn needs_space_before_c_with_style(arena: &AstArena, id: NodeId, style: MathStyl
 
 #[cfg(test)]
 mod tests {
+    /// The operators `starts_bare_text` answers without the reader are
+    /// those the reader reads as starting no bare text.
+    #[test]
+    fn structure_prefixes_start_no_bare_text() {
+        for c in super::STRUCTURE_PREFIXES {
+            assert_eq!(super::bare_text_read(c), Some(false), "{c:?}");
+        }
+    }
+
     #[test]
     fn separator_glyphs_are_the_letters_and_digits() {
         for c in (0..=0x2FFF_u32).filter_map(char::from_u32) {
