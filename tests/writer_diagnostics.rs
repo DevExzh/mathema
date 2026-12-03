@@ -34,12 +34,11 @@ fn mathml_reports_mathchoice_loss() {
 
 #[test]
 fn mathml_preserves_skewed_fraction_presentation() {
-    let expr = mathema::CompactExpr::from_math_expr(&MathExpr::inline(vec![MathNode::Fraction {
-        kind: FractionKind::Skewed,
-        num: Box::new(MathNode::Identifier("a".into())),
-        den: Box::new(MathNode::Identifier("b".into())),
-        thickness: None,
-    }]))
+    let expr = mathema::CompactExpr::from_math_expr(&MathExpr::inline(vec![MathNode::fraction(
+        FractionKind::Skewed,
+        MathNode::Identifier("a".into()),
+        MathNode::Identifier("b".into()),
+    )]))
     .unwrap();
     let (output, diags) =
         MathmlWriter::write_compact_with_diagnostics(&expr, &Config::default()).unwrap();

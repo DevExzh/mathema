@@ -325,6 +325,7 @@ pub enum MathNode {
 
     // === Fractions and roots ===
     /// Fraction: num/den with configurable style
+    #[non_exhaustive]
     Fraction {
         /// Fraction style (bar visibility and sizing).
         kind: FractionKind,
@@ -411,6 +412,7 @@ pub enum MathNode {
         lift: Rational,
     },
     /// Bordered box around content (with optional background/border colors for \colorbox/\fcolorbox)
+    #[non_exhaustive]
     Boxed {
         /// Boxed expression.
         content: Box<MathNode>,
@@ -702,6 +704,53 @@ pub enum ColumnAlign {
     Center,
     /// Right-aligned (`r`).
     Right,
+}
+
+impl MathNode {
+    /// A fraction of `kind` with the font's default rule.
+    #[must_use]
+    pub fn fraction(kind: FractionKind, num: MathNode, den: MathNode) -> Self {
+        Self::Fraction {
+            kind,
+            num: Box::new(num),
+            den: Box::new(den),
+            thickness: None,
+        }
+    }
+
+    /// A fraction of `kind` with an explicit rule thickness.
+    #[must_use]
+    pub fn fraction_with_thickness(
+        kind: FractionKind,
+        num: MathNode,
+        den: MathNode,
+        thickness: RuleThickness,
+    ) -> Self {
+        Self::Fraction {
+            kind,
+            num: Box::new(num),
+            den: Box::new(den),
+            thickness: Some(thickness),
+        }
+    }
+
+    /// A box around `content`: `\boxed` with [`BoxShape::Framed`] and no
+    /// colors, `\colorbox` with [`BoxShape::Padded`] and a background, and
+    /// so on.
+    #[must_use]
+    pub fn boxed(
+        content: MathNode,
+        bg_color: Option<String>,
+        border_color: Option<String>,
+        shape: BoxShape,
+    ) -> Self {
+        Self::Boxed {
+            content: Box::new(content),
+            bg_color,
+            border_color,
+            shape,
+        }
+    }
 }
 
 /// What a [`MathNode::Boxed`] is: how much space it takes and whether it has

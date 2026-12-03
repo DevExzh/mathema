@@ -159,12 +159,7 @@ fn arb_math_node() -> impl Strategy<Value = MathNode> {
         prop_oneof![
             // Fraction
             2 => (arb_fraction_kind(), inner.clone(), inner.clone())
-                .prop_map(|(kind, num, den)| MathNode::Fraction {
-                    kind,
-                    num: Box::new(num),
-                    den: Box::new(den),
-                    thickness: None,
-                }),
+                .prop_map(|(kind, num, den)| MathNode::fraction(kind, num, den)),
             // Superscript
             2 => (inner.clone(), inner.clone())
                 .prop_map(|(base, sup)| MathNode::Superscript {
@@ -253,12 +248,7 @@ fn arb_math_node() -> impl Strategy<Value = MathNode> {
             1 => (inner.clone(), arb_phantom_kind())
                 .prop_map(|(inner, kind)| MathNode::Phantom(Box::new(inner), kind)),
             // Boxed
-            1 => inner.clone().prop_map(|inner| MathNode::Boxed {
-                content: Box::new(inner),
-                bg_color: None,
-                border_color: None,
-                shape: mathema::ast::BoxShape::Auto,
-            }),
+            1 => inner.clone().prop_map(|inner| MathNode::boxed(inner, None, None, mathema::ast::BoxShape::Auto)),
             // Cancel
             1 => (arb_stroke_kind(), inner.clone())
                 .prop_map(|(stroke, content)| MathNode::Cancel {
@@ -334,12 +324,7 @@ fn arb_roundtrip_node() -> impl Strategy<Value = MathNode> {
     leaf.prop_recursive(3, 15, 3, |inner| {
         prop_oneof![
             2 => (arb_fraction_kind(), inner.clone(), inner.clone())
-                .prop_map(|(kind, num, den)| MathNode::Fraction {
-                    kind,
-                    num: Box::new(num),
-                    den: Box::new(den),
-                    thickness: None,
-                }),
+                .prop_map(|(kind, num, den)| MathNode::fraction(kind, num, den)),
             2 => (inner.clone(), inner.clone())
                 .prop_map(|(base, sup)| MathNode::Superscript {
                     base: Box::new(base),

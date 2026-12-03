@@ -121,12 +121,12 @@ fn standard_profile_escapes_text_once() {
 
 #[test]
 fn standard_profile_validates_box_style_colors() {
-    let expr = MathExpr::inline(vec![MathNode::Boxed {
-        content: Box::new(MathNode::Identifier("x".into())),
-        bg_color: Some("url(#fill)".into()),
-        border_color: Some("var(--line, black)".into()),
-        shape: mathema::ast::BoxShape::Auto,
-    }]);
+    let expr = MathExpr::inline(vec![MathNode::boxed(
+        MathNode::Identifier("x".into()),
+        Some("url(#fill)".into()),
+        Some("var(--line, black)".into()),
+        mathema::ast::BoxShape::Auto,
+    )]);
     let compact = mathema::CompactExpr::from_math_expr(&expr).unwrap();
     let standard =
         MathmlWriter::write_with_options(&compact, &Default::default(), &MathmlOptions::standard())

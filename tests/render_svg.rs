@@ -243,12 +243,11 @@ fn structured_operator_inherits_roman_face_through_composite_boxes() {
             wide: false,
         },
     ]));
-    let fraction = structured(MathNode::Fraction {
-        kind: FractionKind::Normal,
-        num: Box::new(MathNode::Identifier("a".into())),
-        den: Box::new(MathNode::Identifier("b".into())),
-        thickness: None,
-    });
+    let fraction = structured(MathNode::fraction(
+        FractionKind::Normal,
+        MathNode::Identifier("a".into()),
+        MathNode::Identifier("b".into()),
+    ));
     let options = RenderOptions::default();
     for (label, expr) in [
         ("accent", accent),

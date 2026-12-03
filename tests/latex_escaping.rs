@@ -433,12 +433,11 @@ fn every_character_survives_in_every_leaf() {
                     base: bx(leaf.clone()),
                     sup: bx(id("z")),
                 }],
-                vec![MathNode::Fraction {
-                    kind: FractionKind::Normal,
-                    num: bx(leaf.clone()),
-                    den: bx(id("d")),
-                    thickness: None,
-                }],
+                vec![MathNode::fraction(
+                    FractionKind::Normal,
+                    leaf.clone(),
+                    id("d"),
+                )],
                 vec![MathNode::Root {
                     index: bx(leaf.clone()),
                     radicand: bx(id("r")),
@@ -483,11 +482,13 @@ fn color_arguments_are_inert() {
         "~",
         "$x$",
     ] {
-        let boxed = |bg: &str, border: Option<&str>| MathNode::Boxed {
-            content: bx(id("x")),
-            bg_color: Some(bg.into()),
-            border_color: border.map(String::from),
-            shape: mathema::ast::BoxShape::Auto,
+        let boxed = |bg: &str, border: Option<&str>| {
+            MathNode::boxed(
+                id("x"),
+                Some(bg.into()),
+                border.map(String::from),
+                mathema::ast::BoxShape::Auto,
+            )
         };
         // A background alone draws no frame.
         assert_eq!(write(vec![boxed(spec, None)]), "x");
@@ -834,12 +835,12 @@ fn arb_node() -> impl Strategy<Value = MathNode> {
         prop_oneof![
             prop::collection::vec(inner.clone(), 0..4).prop_map(MathNode::Row),
             (arb_text(), prop::option::of(arb_text()), inner.clone()).prop_map(
-                |(bg, border, x)| MathNode::Boxed {
-                    content: bx(x),
-                    bg_color: Some(bg),
-                    border_color: border,
-                    shape: mathema::ast::BoxShape::Auto,
-                }
+                |(bg, border, x)| MathNode::boxed(
+                    x,
+                    Some(bg),
+                    border,
+                    mathema::ast::BoxShape::Auto
+                )
             ),
             (
                 first.clone(),
@@ -896,12 +897,11 @@ fn arb_node() -> impl Strategy<Value = MathNode> {
                     content: bx(sym(kind, &s)),
                 }
             }),
-            (inner.clone(), inner.clone()).prop_map(|(num, den)| MathNode::Fraction {
-                kind: FractionKind::Normal,
-                num: bx(num),
-                den: bx(den),
-                thickness: None,
-            }),
+            (inner.clone(), inner.clone()).prop_map(|(num, den)| MathNode::fraction(
+                FractionKind::Normal,
+                num,
+                den
+            )),
             (inner.clone(), inner).prop_map(|(index, radicand)| MathNode::Root {
                 index: bx(index),
                 radicand: bx(radicand)
@@ -1118,12 +1118,12 @@ fn colors_stay_in_the_other_formats() {
                 color: color.into(),
                 content: bx(id("x")),
             },
-            MathNode::Boxed {
-                content: bx(id("x")),
-                bg_color: Some(color.into()),
-                border_color: None,
-                shape: mathema::ast::BoxShape::Auto,
-            },
+            MathNode::boxed(
+                id("x"),
+                Some(color.into()),
+                None,
+                mathema::ast::BoxShape::Auto,
+            ),
         ] {
             let mut normal = expr(vec![MathNode::Row(vec![id("α"), node.clone()])]);
             normalize_expr(&mut normal);
@@ -1199,11 +1199,8 @@ fn dropped_colors_in_built_expressions() {
         color: "a&".into(),
         content: bx(node),
     };
-    let boxed = |node: MathNode| MathNode::Boxed {
-        content: bx(node),
-        bg_color: Some("a&".into()),
-        border_color: None,
-        shape: mathema::ast::BoxShape::Auto,
+    let boxed = |node: MathNode| {
+        MathNode::boxed(node, Some("a&".into()), None, mathema::ast::BoxShape::Auto)
     };
     for wrap in [&colored as &dyn Fn(MathNode) -> MathNode, &boxed] {
         for node in [

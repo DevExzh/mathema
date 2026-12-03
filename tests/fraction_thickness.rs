@@ -139,12 +139,12 @@ fn zero_thickness_is_a_barless_fraction() {
         RuleThickness::Relative(Rational::new(-2, 1)),
     ] {
         let (num, den) = ab();
-        let expr = mathema::MathExpr::block(vec![MathNode::Fraction {
-            kind: FractionKind::Normal,
-            num,
-            den,
-            thickness: Some(thickness),
-        }]);
+        let expr = mathema::MathExpr::block(vec![MathNode::fraction_with_thickness(
+            FractionKind::Normal,
+            *num,
+            *den,
+            thickness,
+        )]);
         let config = Config::default();
         let mathml = mathema::writer::mathml::MathmlWriter::write(&expr, &config).unwrap();
         assert!(mathml.contains(r#"<mfrac linethickness="0">"#), "{mathml}");

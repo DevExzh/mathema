@@ -742,12 +742,11 @@ mod review {
             .expr()
             .nodes
             .remove(0);
-        let frac = MathNode::Fraction {
-            kind: mathema::ast::FractionKind::Normal,
-            num: Box::new(sized(points(18, 1), pile.clone())),
-            den: Box::new(id("d")),
-            thickness: None,
-        };
+        let frac = MathNode::fraction(
+            mathema::ast::FractionKind::Normal,
+            sized(points(18, 1), pile.clone()),
+            id("d"),
+        );
         for nodes in [vec![sized(points(18, 1), pile)], vec![frac]] {
             for version in [MtefVersion::V3, MtefVersion::V5] {
                 let text = format!("{:?}", through_mtef(&nodes, version).0);
@@ -983,12 +982,7 @@ mod review {
     #[test]
     fn omml_sizes_in_cells() {
         let x = || sized(points(20, 1), id("x"));
-        let fraction = |num| MathNode::Fraction {
-            kind: mathema::ast::FractionKind::Normal,
-            num: Box::new(num),
-            den: Box::new(id("y")),
-            thickness: None,
-        };
+        let fraction = |num| MathNode::fraction(mathema::ast::FractionKind::Normal, num, id("y"));
         for content in [x(), fraction(x()), fraction(fraction(x()))] {
             let table = |content| MathNode::Array {
                 columns: vec![mathema::ast::ColumnAlign::Center],
@@ -1266,12 +1260,11 @@ mod review {
                     return self.leaf();
                 }
                 let node = match self.below(5) {
-                    0 => MathNode::Fraction {
-                        kind: mathema::ast::FractionKind::Normal,
-                        num: self.row(depth - 1),
-                        den: self.row(depth - 1),
-                        thickness: None,
-                    },
+                    0 => MathNode::fraction(
+                        mathema::ast::FractionKind::Normal,
+                        *self.row(depth - 1),
+                        *self.row(depth - 1),
+                    ),
                     1 => MathNode::Superscript {
                         base: Box::new(self.leaf()),
                         sup: self.row(depth - 1),

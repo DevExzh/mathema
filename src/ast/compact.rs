@@ -248,6 +248,7 @@ pub enum CompactNode {
 
     // ── Fractions/roots ────────────────────────────────────────────
     /// A fraction with numerator and denominator.
+    #[non_exhaustive]
     Fraction {
         /// The fraction's visual kind (normal, binomial, line thickness, etc.).
         kind: FractionKind,
@@ -355,6 +356,7 @@ pub enum CompactNode {
         text_mode: bool,
     },
     /// Boxed content, optionally with background and border colors.
+    #[non_exhaustive]
     Boxed {
         /// The boxed inner expression.
         content: NodeId,
@@ -475,6 +477,41 @@ pub enum CompactNode {
         /// The brace groups written directly after it, each a `Row` node.
         arguments: NodeSpan,
     },
+}
+
+impl CompactNode {
+    /// A fraction of `kind`, with the font's default rule when `thickness`
+    /// is `None`.
+    #[must_use]
+    pub const fn fraction(
+        kind: FractionKind,
+        num: NodeId,
+        den: NodeId,
+        thickness: Option<RuleThickness>,
+    ) -> Self {
+        Self::Fraction {
+            kind,
+            num,
+            den,
+            thickness,
+        }
+    }
+
+    /// A box around `content`; [`StrId::EMPTY`] is no color.
+    #[must_use]
+    pub const fn boxed(
+        content: NodeId,
+        bg_color: StrId,
+        border_color: StrId,
+        shape: super::BoxShape,
+    ) -> Self {
+        Self::Boxed {
+            content,
+            bg_color,
+            border_color,
+            shape,
+        }
+    }
 }
 
 // Compile-time size check: CompactNode must fit in 32 bytes.

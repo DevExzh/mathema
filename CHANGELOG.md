@@ -10,10 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### API changes
 
 - `MathNode::Fraction` and `CompactNode::Fraction` have a new field,
-  `thickness: Option<RuleThickness>`. Code that builds a fraction must set
-  it (`None` for the default rule), and patterns that list every field need
-  `thickness` or `..`. Serialized ASTs carry the field; documents without it
-  still deserialize, as `None`.
+  `thickness: Option<RuleThickness>`, and `MathNode::Boxed` and
+  `CompactNode::Boxed` a new field, `shape: BoxShape`. These four variants are
+  `#[non_exhaustive]`: outside the crate build them with the new
+  `MathNode::fraction`, `MathNode::fraction_with_thickness`,
+  `MathNode::boxed`, `CompactNode::fraction` and `CompactNode::boxed`, and
+  match them with `..`. Serialized ASTs carry the fields; documents without
+  them still deserialize, as `None` and `BoxShape::Auto`. The other
+  struct-like variants are not marked yet.
 - `ast::Rational` keeps its invariant: its fields are private (read them
   with `Rational::num` and `Rational::den`, build it with `Rational::new` or
   the new `Rational::checked_new`), and deserialization refuses a zero
@@ -38,6 +42,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `DiagnosticRecord`, `LocatedError` (`LocatedError::new` and
     `LocatedError::with_span`) and `RenderGeometry`. Their fields stay public
     to read and assign.
+  - the layout tree: `render::layout::BoxKind`, `render::arena::ArenaBoxKind`,
+    `render::layout::LayoutBox`, `render::arena::ArenaLayoutBox`,
+    `render::layout::PositionedBox` (`PositionedBox::new`),
+    `render::arena::ArenaPositionedBox` (the new `ArenaPositionedBox::new`),
+    and `unicode::operators::OperatorEntry`.
   - The variants of `MathNode` and `CompactNode` are not themselves
     `#[non_exhaustive]`, so a node can still be built with a struct
     expression; data a future node needs goes in a new variant or in its

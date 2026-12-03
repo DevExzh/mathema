@@ -14,6 +14,7 @@ pub enum OperatorForm {
 
 /// A single entry in the operator dictionary.
 #[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
 pub struct OperatorEntry {
     pub character: char,
     pub form: OperatorForm,

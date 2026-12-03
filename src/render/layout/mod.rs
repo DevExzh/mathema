@@ -38,6 +38,7 @@ use styled::*;
 
 /// A positioned layout box in the rendering tree.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct LayoutBox {
     pub width: f64,
     pub height: f64, // above baseline
@@ -47,6 +48,7 @@ pub struct LayoutBox {
 
 /// The content of a layout box.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum BoxKind {
     /// A single glyph character. `font` selects the embedded face it is drawn
     /// from (`FontId::Math` for ordinary math; a Latin Modern text face for
@@ -108,6 +110,7 @@ pub enum BoxKind {
 
 /// A box with an offset from its parent's reference point.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct PositionedBox {
     pub dx: f64,
     pub dy: f64, // positive = up from baseline

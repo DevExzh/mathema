@@ -46,6 +46,7 @@ impl LayoutSpan {
 
 /// Arena-allocated layout box. No heap pointers except `SvgPath` and `Color`.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct ArenaLayoutBox {
     pub width: f64,
     pub height: f64,
@@ -77,6 +78,7 @@ impl ArenaLayoutBox {
 
 /// BoxKind variants using arena indices instead of Vec/Box.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub enum ArenaBoxKind {
     /// A single glyph character drawn from the embedded face `font`.
     Glyph {
@@ -133,10 +135,19 @@ pub enum ArenaBoxKind {
 
 /// Positioned child reference stored in `LayoutArena::children`.
 #[derive(Copy, Clone, Debug)]
+#[non_exhaustive]
 pub struct ArenaPositionedBox {
     pub dx: f64,
     pub dy: f64,
     pub id: LayoutBoxId,
+}
+
+impl ArenaPositionedBox {
+    /// The box `id` placed at `(dx, dy)` ems from its parent's origin.
+    #[must_use]
+    pub const fn new(dx: f64, dy: f64, id: LayoutBoxId) -> Self {
+        Self { dx, dy, id }
+    }
 }
 
 // ── Arena ─────────────────────────────────────────────────────────────

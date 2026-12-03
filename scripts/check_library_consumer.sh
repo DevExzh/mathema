@@ -35,7 +35,7 @@ fn main() {
 
 #[cfg(feature = "options")]
 fn options() {
-    use mathema::ast::{FractionKind, LengthUnit, LimitStyle, OperatorAttr, Rational, RuleThickness};
+    use mathema::ast::{BoxShape, FractionKind, LengthUnit, LimitStyle, OperatorAttr, Rational, RuleThickness};
     use mathema::{
         Config, Diagnostic, DiagnosticKind, ImageFormat, LatexProfile, MathExpr, MathNode,
         MathmlOptions, MathmlProfile, MtefWriteOptions, MtefVersion, OmmlOptions,
@@ -94,15 +94,17 @@ fn options() {
     let _ = RasterRequestLimits::new().with_output_limits(OutputLimits::default());
 
     // AST values a user builds by hand.
-    let fraction = MathNode::Fraction {
-        kind: FractionKind::Normal,
-        num: Box::new(MathNode::Identifier("a".into())),
-        den: Box::new(MathNode::Operator(OperatorAttr::new("sin", LimitStyle::Default))),
-        thickness: Some(RuleThickness::length(Rational::new(2, 1), LengthUnit::Pt)),
-    };
-    let expr = MathExpr::inline(vec![fraction]);
+    let fraction = MathNode::fraction_with_thickness(
+        FractionKind::Normal,
+        MathNode::Identifier("a".into()),
+        MathNode::Operator(OperatorAttr::new("sin", LimitStyle::Default)),
+        RuleThickness::length(Rational::new(2, 1), LengthUnit::Pt),
+    );
+    let boxed = MathNode::boxed(MathNode::fraction(FractionKind::Normal, MathNode::Identifier("c".into()), MathNode::Identifier("d".into())), Some("red".into()), None, BoxShape::Padded);
+    let expr = MathExpr::inline(vec![fraction, boxed]);
     let latex = mathema::write_expr(&expr, mathema::Format::LaTeX, &Config::default()).unwrap();
-    assert!(latex.contains("genfrac"), "{latex}");
+    assert!(latex.contains("genfrac") && latex.contains("colorbox"), "{latex}");
+    let _ = mathema::render::arena::ArenaPositionedBox::new;
     let _ = Diagnostic::new(DiagnosticKind::Warning, "w", None);
 }
 RS

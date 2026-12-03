@@ -253,17 +253,16 @@ impl Random {
                 over: self.boxed(d),
                 movable_limits: self.below(2) == 0,
             },
-            12 => MathNode::Fraction {
-                kind: self.of(&[
+            12 => MathNode::fraction(
+                self.of(&[
                     FractionKind::Normal,
                     FractionKind::Inline,
                     FractionKind::NoBar,
                     FractionKind::Skewed,
                 ]),
-                num: self.boxed(d),
-                den: self.boxed(d),
-                thickness: None,
-            },
+                *self.boxed(d),
+                *self.boxed(d),
+            ),
             13 => MathNode::Sqrt(self.boxed(d)),
             14 => MathNode::Root {
                 index: self.boxed(d),
@@ -286,12 +285,12 @@ impl Random {
                 self.boxed(d),
                 self.of(&[PhantomKind::Full, PhantomKind::SmashBoth]),
             ),
-            20 => MathNode::Boxed {
-                content: self.boxed(d),
-                bg_color: (self.below(2) == 0).then(|| "red".into()),
-                border_color: (self.below(2) == 0).then(|| "blue".into()),
-                shape: mathema::ast::BoxShape::Auto,
-            },
+            20 => MathNode::boxed(
+                *self.boxed(d),
+                (self.below(2) == 0).then(|| "red".into()),
+                (self.below(2) == 0).then(|| "blue".into()),
+                mathema::ast::BoxShape::Auto,
+            ),
             21 => MathNode::Cancel {
                 stroke: self.of(&[StrokeKind::Forward, StrokeKind::Cross]),
                 content: self.boxed(d),
