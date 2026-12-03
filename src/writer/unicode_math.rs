@@ -861,8 +861,47 @@ impl MathWriter for UnicodeMathWriter {
 fn write_compact_limited_validated(expr: &CompactExpr, limits: &OutputLimits) -> Result<String> {
     let mut out = OutputBuffer::new(256, limits.clone());
     let arena = &expr.arena;
+    let outer = WRITTEN_ROOTS.replace((Some(expr.roots), None));
     write_nodes_c_with_style(&mut out, arena, expr.roots, MathStyle::from(expr.display));
+    WRITTEN_ROOTS.set(outer);
     out.finish()
+}
+
+thread_local! {
+    /// The roots of the compact expression being written, and whether it
+    /// leaves room for the base of two empty atoms of a script on nothing
+    /// (see [`grouped_base_fits`]), found when first asked.
+    static WRITTEN_ROOTS: std::cell::Cell<(Option<crate::ast::compact::NodeSpan>, Option<bool>)> =
+        const { std::cell::Cell::new((None, None)) };
+}
+
+/// Whether the expression being written is shallow enough that a script on
+/// nothing may take a base of two empty atoms (see [`write_grouped_script`]),
+/// which the reader nests two levels deeper than an empty base: output of an
+/// expression within the depth limit reads back. Otherwise the script is
+/// written as it is.
+#[cold]
+#[inline(never)]
+fn grouped_base_fits(arena: &AstArena) -> bool {
+    fn within(arena: &AstArena, id: NodeId, depth: usize, limit: usize) -> bool {
+        depth <= limit
+            && crate::ast::compact_children(arena, arena.node(id))
+                .into_iter()
+                .all(|child| within(arena, child, depth + 1, limit))
+    }
+    let (roots, fits) = WRITTEN_ROOTS.get();
+    if let Some(fits) = fits {
+        return fits;
+    }
+    let limit = crate::error::DEFAULT_MAX_DEPTH.saturating_sub(2);
+    let fits = roots.is_none_or(|roots| {
+        arena
+            .children(roots)
+            .iter()
+            .all(|&id| within(arena, id, 0, limit))
+    });
+    WRITTEN_ROOTS.set((roots, Some(fits)));
+    fits
 }
 
 fn table_loss(arena: &AstArena, table: &CompactNode) -> Option<String> {
@@ -7515,6 +7554,7 @@ fn write_nodes_c_tracking(
             }
         } else if may_group_script_c(arena, id)
             && groups_script_c(arena, children, index, &mut grouped_at)
+            && grouped_base_fits(arena)
         {
             script_grouped = write_grouped_script(out, start, &mut |out| {
                 write_node_c(out, arena, selected, current_style);

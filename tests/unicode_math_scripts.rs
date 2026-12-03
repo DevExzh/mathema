@@ -977,21 +977,36 @@ fn round_eleven_spellings_read_back_on_every_route() {
     }
 }
 
-/// Output of an input at the depth limit reads back: the base of a script on
-/// nothing and primes after an n-ary operator nest no deeper than the source.
+/// Output of an input at the depth limit reads back: primes after an n-ary
+/// operator nest no deeper than the source, and the base of a script on
+/// nothing, two levels deeper, is written only where there is room.
 #[test]
 fn round_eleven_output_at_the_depth_limit_reads_back() {
-    let nested = format!("{}i{}", "(".repeat(63), ")".repeat(63));
-    for input in [
-        format!(r"z^{{\sum+\prime_{{{nested}}}}}"),
-        format!(r"z^{{{{}}^{{{nested}}}{{}}^j{{\tiny{{}}^m}}a}}"),
-    ] {
-        let unicode = written_on_every_route(&input, Format::LaTeX);
-        assert!(
-            convert(&unicode, Format::UnicodeMath, Format::MathML).is_ok(),
-            "{input}: {unicode}"
-        );
-    }
+    // Inputs this deep need more than a test thread's stack in debug builds.
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(|| {
+            let nested = format!("{}i{}", "(".repeat(63), ")".repeat(63));
+            for input in [
+                format!(r"z^{{\sum+\prime_{{{nested}}}}}"),
+                format!(r"z^{{{{}}^{{{nested}}}{{}}^j{{\tiny{{}}^m}}a}}"),
+                // At the limit a script on nothing is written as it is.
+                format!(
+                    r"{}{{{{}}^m\tiny}}a{}",
+                    r"\sqrt{".repeat(125),
+                    "}".repeat(125)
+                ),
+            ] {
+                let unicode = written_on_every_route(&input, Format::LaTeX);
+                assert!(
+                    convert(&unicode, Format::UnicodeMath, Format::MathML).is_ok(),
+                    "{input}: {unicode}"
+                );
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }
 
 /// A long chain of scripts on nothing before a dropped size is written in
