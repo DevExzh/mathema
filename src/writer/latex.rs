@@ -1841,8 +1841,21 @@ fn write_negation(buf: &mut LatexBuffer, arena: &AstArena, base: NodeId) {
         buf.push('}');
         return;
     }
+    if matches!(
+        *arena.node(base),
+        CompactNode::Symbol(SymbolKind::LargeOp, _)
+    ) || is_empty_body_nary(arena, base)
+    {
+        // A large operator with no body: `\not{\int}` alone would read as
+        // an ordinary atom once anything follows (`\not{\int}\cdots`); in
+        // a group the pair keeps it an operator.
+        buf.push_str("{\\not{");
+        write_node(buf, arena, base);
+        buf.push_str("}}");
+        return;
+    }
     buf.command("not");
-    if matches!(*arena.node(base), CompactNode::Symbol(kind, _) if kind != SymbolKind::LargeOp) {
+    if matches!(*arena.node(base), CompactNode::Symbol(..)) {
         buf.command("relax");
         write_node(buf, arena, base);
     } else {
@@ -2039,7 +2052,14 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                         {
                             buf.push(' ');
                         }
-                        if content_ids[index..]
+                        if let Some(&mark) = content_ids.get(index + 1)
+                            && is_not_solidus(arena, mark)
+                            && crate::ast::normalize::can_be_negated(arena, child_id)
+                        {
+                            // As in a row: the atom and the solidus after it.
+                            write_negation(buf, arena, child_id);
+                            next = index + 2;
+                        } else if content_ids[index..]
                             .get(..3)
                             .is_some_and(|ids| is_idotsint_triple(arena, ids))
                         {
@@ -2067,7 +2087,8 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                         // explicit empty group before the next fenced item.
                         // The normal row writer adds this boundary, while the
                         // fenced loop writes children directly.
-                        if (literal_close || index + 1 < content_ids.len())
+                        if (literal_close || next < content_ids.len())
+                            && next == index + 1
                             && ends_with_empty_body_nary(arena, child_id)
                         {
                             buf.push_str("{}");

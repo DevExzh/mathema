@@ -3062,6 +3062,33 @@ impl LatexCompactParser {
         ids.push(id);
     }
 
+    /// Push `id` to a list that takes no scripts or splices of its own (a
+    /// fence's or a table cell's), putting it before a pending `\not`'s
+    /// solidus as [`Self::push_element`] does.
+    #[inline]
+    fn push_negatable(&mut self, ids: &mut SmallVec<[NodeId; 8]>, id: NodeId) {
+        if self.pending_not.is_some_and(|mark| mark != id) && self.negate_element(ids, id) {
+            return;
+        }
+        ids.push(id);
+    }
+
+    /// Read a list with its own `\not` scope, as `parse_node_list` does: a
+    /// solidus pending outside it is not the list's, and one left at its end
+    /// is reported.
+    fn with_not_scope<'a>(
+        &mut self,
+        parse: impl FnOnce(&mut Self) -> IResult<&'a str, SmallVec<[NodeId; 8]>>,
+    ) -> IResult<&'a str, SmallVec<[NodeId; 8]>> {
+        let pending_not = self.pending_not.take();
+        let result = parse(self);
+        if self.pending_not.is_some() {
+            self.unnegated_not(&result);
+        }
+        self.pending_not = pending_not;
+        result
+    }
+
     /// Put the element after `\not`'s solidus before it, if it is an atom
     /// for the solidus to draw over: TeX's `\not x` slashes x.
     #[cold]
@@ -6190,7 +6217,7 @@ impl LatexCompactParser {
     fn parse_until_right<'a>(&mut self, input: &'a str) -> IResult<&'a str, SmallVec<[NodeId; 8]>> {
         let fence_list = std::mem::replace(&mut self.fence_list, true);
         let break_ends_switch = std::mem::replace(&mut self.break_ends_switch, false);
-        let result = self.parse_until_right_inner(input);
+        let result = self.with_not_scope(|this| this.parse_until_right_inner(input));
         self.break_ends_switch = break_ends_switch;
         self.fence_list = fence_list;
         result
@@ -6254,7 +6281,7 @@ impl LatexCompactParser {
                 // The lines of a switch in force across a line break.
                 self.splice_row(&mut ids, id);
             } else {
-                ids.push(id);
+                self.push_negatable(&mut ids, id);
             }
             rest = r;
             color = self.take_color_at_middle(rest);
@@ -9930,7 +9957,7 @@ impl LatexCompactParser {
             rest = r;
             match self.parse_cell_element(rest) {
                 Ok((r, id)) => {
-                    ids.push(id);
+                    self.push_negatable(&mut ids, id);
                     rest = r;
                 },
                 Err(nom::Err::Failure(e)) => return Err(nom::Err::Failure(e)),
@@ -10272,7 +10299,7 @@ impl LatexCompactParser {
 
     fn parse_table_cell<'a>(&mut self, input: &'a str) -> IResult<&'a str, SmallVec<[NodeId; 8]>> {
         self.table_cells += 1;
-        let result = self.parse_table_cell_inner(input);
+        let result = self.with_not_scope(|this| this.parse_table_cell_inner(input));
         self.table_cells -= 1;
         result
     }
@@ -10289,7 +10316,7 @@ impl LatexCompactParser {
             rest = r;
             match self.parse_cell_element(rest) {
                 Ok((r, id)) => {
-                    ids.push(id);
+                    self.push_negatable(&mut ids, id);
                     rest = r;
                 },
                 Err(nom::Err::Failure(e)) => return Err(nom::Err::Failure(e)),

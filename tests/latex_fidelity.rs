@@ -491,7 +491,7 @@ fn combining_marks_are_not_written_bare() {
         (r"\centernot x", r"\not{x}"),
         (r"\centernot{x}y", r"\not{x}y"),
         (r"a\centernot{\frac ab}", r"a\not{\frac{a}{b}}"),
-        (r"\centernot\intop", r"\not{\int}"),
+        (r"\centernot\intop", r"{\not{\int}}"),
         (r"{\not}", r"{\not}"),
         (r"\operatorname{x\not y}", r"\operatorname{x\not{y}}"),
         // TeX slashes a number's first digit; a solidus over a number's last
@@ -504,6 +504,24 @@ fn combining_marks_are_not_written_bare() {
         // On the atom that takes the scripts before it.
         (r"{}^n\not x", r"{{}^{n}\not{x}}"),
         (r"\sideset{^n \not x}{}\sum", r"{{}^{n}\not{x}}\sum"),
+        // In a table cell and a fence too.
+        (
+            r"\begin{matrix}x\not y\end{matrix}",
+            r"\begin{matrix} x\not{y} \end{matrix}",
+        ),
+        (
+            r"\begin{aligned}x\not y&=1\end{aligned}",
+            r"\begin{aligned} x\not{y} & = 1 \end{aligned}",
+        ),
+        (
+            r"\begin{array}{c}{x}_t\not\relax!e\end{array}",
+            r"\begin{array}{c} x_t\not\relax!e \end{array}",
+        ),
+        (r"\left(x\not y\right)", r"\left( x\not{y} \right)"),
+        (r"\left(\not\int\right)", r"\left( {\not{\int}} \right)"),
+        // A large operator with no body stays one.
+        (r"\not\idotsint", r"{\not{\int}}\cdots\int"),
+        (r"\not{\bigsqcup\nolimits}x", r"{\not{\bigsqcup\nolimits}}x"),
     ] {
         let out = stable_latex(input, Format::LaTeX);
         assert_eq!(out, latex, "{input}");
