@@ -62,9 +62,21 @@ fn empty_symbol_writes_no_placeholder_glyph() {
         ),
         ("<math><mi>sin</mi><mo/><mi>x</mi></math>", r"\sin x"),
         ("<math><mo>(</mo><mo/><mo>)</mo></math>", "()"),
+        // Nor a number and a letter or symbol written as digits.
+        ("<math><mn>1</mn><mo/><mi>2</mi></math>", r"1\mathord{}2"),
+        (
+            "<math><mn>1</mn><mo/><mrow><mi>2</mi></mrow></math>",
+            r"1\mathord{}2",
+        ),
+        ("<math><mn>1</mn><mo/><mo>.</mo></math>", r"1\mathord{}."),
+        ("<math><mn>1</mn><mo/><mi>x</mi></math>", "1x"),
         // In a fence too.
         (
             "<math><mfenced separators=\"\"><mn>1</mn><mo/><mn>2</mn></mfenced></math>",
+            r"\left( 1\mathord{}2 \right)",
+        ),
+        (
+            "<math><mfenced separators=\"\"><mn>1</mn><mo/><mi>2</mi></mfenced></math>",
             r"\left( 1\mathord{}2 \right)",
         ),
     ] {
@@ -78,11 +90,16 @@ fn empty_symbol_writes_no_placeholder_glyph() {
         assert_eq!(out, latex, "{mathml}");
         assert!(diagnostics.is_empty(), "{mathml}: {diagnostics:?}");
         assert!(!stable_latex(mathml, Format::MathML).contains('?'));
-        // The numbers stay apart.
+        // The tokens with digits stay apart: as many as before.
         let numbers = |text: &str, from| {
-            convert_with(text, from, Format::MathML, &Config::default())
-                .unwrap()
-                .matches("<mn>")
+            let mathml = convert_with(text, from, Format::MathML, &Config::default()).unwrap();
+            mathml
+                .split('<')
+                .filter(|tag| {
+                    tag.split_once('>').is_some_and(|(_, text)| {
+                        !tag.starts_with('/') && text.contains(|ch: char| ch.is_ascii_digit())
+                    })
+                })
                 .count()
         };
         assert_eq!(
@@ -169,10 +186,9 @@ fn undefined_command_in_text_is_reported_and_kept() {
         (r"\text{a\textbraceright b}", r"\text{a\}b}"),
         (r"\text{a\textunderscore b}", r"\text{a\_b}"),
         (r"\text{a\textbardbl b}", "\\text{a\u{2016}b}"),
-        // A circle pdfLaTeX and KaTeX draw: `\textcircled`, not the combining
-        // mark.
-        (r"\text{a\textcircled{x} b}", r"\text{a\textcircled{x} b}"),
-        (r"\text{a\textcircled{} b}", r"\text{a\textcircled{} b}"),
+        // Drawn without its circle, as before, and not reported.
+        (r"\text{a\textcircled{x} b}", r"\text{ax b}"),
+        (r"\text{a\textcircled{} b}", r"\text{a b}"),
         (r"\text{a\dotsx b}", "\\text{a\u{2026}\u{2009}b}"),
         (r"\text{a\sixptsize b}", r"\text{ab}"),
         (r"\text{a\kaBlue b}", r"\text{ab}"),
@@ -541,74 +557,5 @@ fn negations_read_back_the_same() {
     stable_latex(
         "<math><mi>\u{3b1}\u{3b2}</mi><mo>\u{338}</mo></math>",
         Format::MathML,
-    );
-}
-
-// `\textcircled` keeps its circle around one character, circled once or more
-// and in any text style. Around anything else the circle is dropped, as
-// before, and reported.
-#[test]
-fn text_circles_are_kept_or_reported() {
-    for (input, latex) in [
-        (
-            r"\text{\textcircled{\textcircled{x}}}",
-            r"\text{\textcircled{\textcircled{x}}}",
-        ),
-        (r"\texttt{\textcircled{x}}", r"\texttt{\textcircled{x}}"),
-        (r"\textbf{\textcircled{x}}", r"\textbf{\textcircled{x}}"),
-        (r"\text{\textcircled{\%}}", r"\text{\textcircled{\%}}"),
-        (
-            "<math><mtext>x\u{20dd}\u{20dd}</mtext></math>",
-            r"\text{\textcircled{\textcircled{x}}}",
-        ),
-        (
-            "<math><mtext mathvariant=\"monospace\">x\u{20dd}</mtext></math>",
-            r"\texttt{\textcircled{x}}",
-        ),
-    ] {
-        let from = if input.starts_with('<') {
-            Format::MathML
-        } else {
-            Format::LaTeX
-        };
-        let (out, diagnostics) =
-            convert_with_config_and_diagnostics(input, from, Format::LaTeX, &Config::default())
-                .unwrap();
-        assert_eq!(out, latex, "{input}");
-        assert!(diagnostics.is_empty(), "{input}: {diagnostics:?}");
-        assert_eq!(stable_latex(input, from), latex, "{input}");
-    }
-    for (input, latex) in [
-        (r"\text{\textcircled{xy}}", r"\text{xy}"),
-        (r"\text{\textcircled{$x$}}", "x"),
-        (r"\text{\textcircled{\textcircled{xy}}}", r"\text{xy}"),
-    ] {
-        let (out, diagnostics) = convert_with_config_and_diagnostics(
-            input,
-            Format::LaTeX,
-            Format::LaTeX,
-            &Config::default(),
-        )
-        .unwrap();
-        assert_eq!(out, latex, "{input}");
-        assert!(
-            diagnostics
-                .iter()
-                .any(|d| d.message.contains("textcircled")),
-            "{input}: {diagnostics:?}"
-        );
-    }
-    // A circle with nothing before it is written as itself, reported.
-    let (out, diagnostics) = convert_with_config_and_diagnostics(
-        "<math><mtext>\u{20dd}</mtext></math>",
-        Format::MathML,
-        Format::LaTeX,
-        &Config::default(),
-    )
-    .unwrap();
-    assert_eq!(out, "\\text{\u{20dd}}");
-    assert!(
-        diagnostics.iter().any(|d| d.message.contains("U+20DD")),
-        "{diagnostics:?}"
     );
 }

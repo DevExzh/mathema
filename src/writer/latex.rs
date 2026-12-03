@@ -4795,63 +4795,6 @@ fn write_styled_text(buf: &mut LatexBuffer, style: TextStyle, text: &str) {
 
 /// Write decoded text so that text-mode syntax and ligatures cannot change it.
 fn write_text_content(buf: &mut LatexBuffer, text: &str, monospace: bool) {
-    if text.contains(['\u{20DD}', '\u{25EF}']) {
-        write_circled_text(buf, text, monospace);
-    } else {
-        write_text_run(buf, text, monospace);
-    }
-}
-
-/// Text with a character in a circle, which the reader takes `\textcircled`
-/// for: a combining enclosing circle on it, or a large circle (`◯`) on
-/// nothing. They are written as `\textcircled`, which pdfLaTeX and KaTeX
-/// draw, unlike the characters.
-/// Text with circles: a character followed by U+20DD, as often as it is
-/// circled, is written `\textcircled{c}` (nested), and U+25EF
-/// `\textcircled{}`. A circle with no character before it is written as
-/// itself, as before, and reported.
-#[cold]
-#[inline(never)]
-fn write_circled_text(buf: &mut LatexBuffer, text: &str, monospace: bool) {
-    let mut rest = text;
-    while let Some(at) = rest.find(['\u{20DD}', '\u{25EF}']) {
-        let (before, after) = rest.split_at(at);
-        if let Some(after) = after.strip_prefix('\u{25EF}') {
-            write_text_run(buf, before, monospace);
-            buf.push_str("\\textcircled{}");
-            rest = after;
-            continue;
-        }
-        let circled = after.strip_prefix('\u{20DD}').unwrap_or(after);
-        let tail = circled.trim_start_matches('\u{20DD}');
-        let circles = 1 + (circled.len() - tail.len()) / '\u{20DD}'.len_utf8();
-        rest = tail;
-        match before.chars().next_back() {
-            Some(base) if !is_combining_mark(base) => {
-                write_text_run(buf, &before[..before.len() - base.len_utf8()], monospace);
-                for _ in 0..circles {
-                    buf.push_str("\\textcircled{");
-                }
-                write_text_run(buf, base.encode_utf8(&mut [0; 4]), monospace);
-                for _ in 0..circles {
-                    buf.push('}');
-                }
-            },
-            _ => {
-                write_text_run(buf, before, monospace);
-                for _ in 0..circles {
-                    buf.push('\u{20DD}');
-                }
-                buf.report.add(|| {
-                    "a circle (U+20DD) with no character before it is written as itself".to_owned()
-                });
-            },
-        }
-    }
-    write_text_run(buf, rest, monospace);
-}
-
-fn write_text_run(buf: &mut LatexBuffer, text: &str, monospace: bool) {
     let place = if monospace {
         Place::Monospace
     } else {
@@ -5110,10 +5053,15 @@ fn would_join_number(buf: &str, arena: &AstArena, id: NodeId) -> bool {
     if !buf.ends_with(|ch: char| ch.is_ascii_digit() || ch == '.' || ch == ',') {
         return false;
     }
+    // The leaf written first after the empty symbol: a number, or a letter
+    // or symbol whose text is written as it is and starts with a digit
+    // (`<mi>2</mi>`), reads as part of the number before.
     let mut id = id;
     loop {
         match *arena.node(id) {
-            CompactNode::Number(sid) => {
+            CompactNode::Number(sid)
+            | CompactNode::Identifier(sid)
+            | CompactNode::Symbol(_, sid) => {
                 return arena
                     .str_val(sid)
                     .starts_with(|ch: char| ch.is_ascii_digit() || ch == '.' || ch == ',');
@@ -5121,6 +5069,10 @@ fn would_join_number(buf: &str, arena: &AstArena, id: NodeId) -> bool {
             CompactNode::Subscript { base, .. }
             | CompactNode::Superscript { base, .. }
             | CompactNode::SubSup { base, .. } => id = base,
+            CompactNode::Row(span) => match arena.children(span).first() {
+                Some(&first) => id = first,
+                None => return false,
+            },
             _ => return false,
         }
     }

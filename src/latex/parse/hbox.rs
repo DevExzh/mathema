@@ -273,57 +273,12 @@ impl LatexCompactParser {
     }
 
     fn push_hbox_text(&mut self, raw: &str, style: TextStyle, nodes: &mut SmallVec<[NodeId; 8]>) {
-        if raw.contains("\\textcircled") {
-            self.report_lost_circles(raw);
-        }
         if !raw.is_empty() {
             let text = clean_text_content(raw);
             if !text.is_empty() {
                 let sid = self.arena.push_str(&text);
                 let node = self.arena.push_node(CompactNode::Text(style, sid));
                 nodes.push(node);
-            }
-        }
-    }
-
-    /// A `\textcircled` the text decoder draws no circle for: one around
-    /// more than one character, or whose argument is not in this run (it
-    /// holds inline math). Its argument is kept without the circle.
-    #[cold]
-    #[inline(never)]
-    fn report_lost_circles(&mut self, raw: &str) {
-        let pairs = text_brace_pairs(raw);
-        let bytes = raw.as_bytes();
-        for (at, word) in raw.match_indices("\\textcircled") {
-            let escaped = bytes[..at]
-                .iter()
-                .rev()
-                .take_while(|&&b| b == b'\\')
-                .count()
-                % 2
-                == 1;
-            let after = &raw[at + word.len()..];
-            if escaped || after.starts_with(|ch: char| ch.is_ascii_alphabetic()) {
-                continue;
-            }
-            let i = raw.len() - after.trim_start().len();
-            let kept = match bytes.get(i) {
-                Some(b'{') => pairs
-                    .binary_search_by_key(&i, |&(open, _)| open)
-                    .ok()
-                    .is_some_and(|index| {
-                        let mut base = String::new();
-                        push_text_content(&mut base, &raw[i + 1..pairs[index].1], 1);
-                        base.is_empty() || text_accent::circles_one_character(&base)
-                    }),
-                Some(b'}') | None => false,
-                Some(_) => true,
-            };
-            if !kept {
-                self.warn_with_code(
-                    "\\textcircled draws its circle around one character only here; the circle is dropped",
-                    DiagnosticCode::ReaderInterpretation,
-                );
             }
         }
     }

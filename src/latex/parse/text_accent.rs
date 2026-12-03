@@ -25,8 +25,6 @@ pub(super) fn accent_mark(name: &str) -> Option<char> {
         "k" => '\u{0328}',
         "d" => '\u{0323}',
         "b" => '\u{0331}',
-        // KaTeX draws `\textcircled{a}` as a circle around its argument.
-        "textcircled" => '\u{20DD}',
         _ => return None,
     })
 }
@@ -71,7 +69,9 @@ pub(super) fn text_symbol(name: &str) -> Option<&'static str> {
 /// stays text. Dropped without a report, as before such reports existed.
 pub(super) fn text_ignored(name: &str) -> bool {
     match name {
-        "sixptsize" | "kaBlue" | "kaGreen" => true,
+        // `\textcircled` draws no circle in text runs (yet): its argument
+        // stays text, as before.
+        "sixptsize" | "kaBlue" | "kaGreen" | "textcircled" => true,
         _ => {
             let (hue, shade) = name.split_at(name.len().saturating_sub(1));
             let shades = match hue {
@@ -83,23 +83,6 @@ pub(super) fn text_ignored(name: &str) -> bool {
             shades.contains(shade)
         },
     }
-}
-
-/// Whether `\textcircled` keeps its circle around `base`: one character,
-/// itself perhaps circled already (`\textcircled{\textcircled{x}}`).
-pub(super) fn circles_one_character(base: &str) -> bool {
-    let mut chars = base.trim_end_matches('\u{20DD}').chars();
-    matches!(
-        (chars.next(), chars.next()),
-        (Some(ch), None) if !matches!(
-            ch,
-            '\u{0300}'..='\u{036F}'
-                | '\u{1AB0}'..='\u{1AFF}'
-                | '\u{1DC0}'..='\u{1DFF}'
-                | '\u{20D0}'..='\u{20FF}'
-                | '\u{FE20}'..='\u{FE2F}'
-        )
-    )
 }
 
 /// `(combining mark, bases, precomposed)`: the n-th char of `bases` combined

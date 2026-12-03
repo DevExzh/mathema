@@ -478,18 +478,7 @@ fn push_text_accent(
             let mut base = String::new();
             push_text_content(&mut base, &raw[i + 1..close], depth + 1);
             if base.is_empty() {
-                // `\textcircled{}` is a circle around nothing.
-                if mark == '\u{20DD}' {
-                    out.push('\u{25EF}');
-                    return Some(close + 1);
-                }
                 return None;
-            }
-            // A circle around more than one character has no spelling here:
-            // the argument alone, as before, reported by the text run.
-            if mark == '\u{20DD}' && !text_accent::circles_one_character(&base) {
-                out.push_str(&base);
-                return Some(close + 1);
             }
             text_accent::push_accented(out, &base, mark);
             Some(close + 1)

@@ -1221,8 +1221,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (CI checks the packed tarball), and the static
   web site serves them under `notices/`.
 - LaTeX: an empty symbol (`<mo/>`) is written as nothing instead of `?`;
-  between two numbers that would join (`1<mo/>2`), in a row or a fence, it
-  is `\mathord{}`, and as a script base `{\mathord{}}`, which no reader
+  between a number and what would join it as one number (`1<mo/>2`,
+  `1<mo/><mi>2</mi>`), in a row or a fence, it is `\mathord{}`, and as a script base `{\mathord{}}`, which no reader
   takes for an empty base.
 - LaTeX: an old-style font declaration (`\bf`) or a `\color` switch stays
   in force after a line break, as in KaTeX (`{\bf a \\ b}` bolds both
@@ -1234,11 +1234,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   kept like one in math mode, instead of being dropped without a word. The
   text controls KaTeX defines are no such command: `\textbraceleft`,
   `\textbraceright`, `\textunderscore`, `\textbardbl` and `\dotsx` are their
-  characters, `\textcircled` a circle around one character (in any text
-  style, nested too, written `\textcircled` again; around anything else the
-  circle is dropped, as before, with a warning), and `\sixptsize` and the
-  colour macros (`\blueA` … `\grayI`, `\kaBlue`, `\kaGreen`) are dropped
-  silently, their argument kept as text.
+  characters, and `\textcircled` (still drawn without its circle),
+  `\sixptsize` and the colour macros (`\blueA` … `\grayI`, `\kaBlue`,
+  `\kaGreen`) are dropped silently, their argument kept as text.
 - LaTeX: a line break (`\\`, `\newline`, `\cr`) anywhere in a `\sideset`
   group, a script or fraction in it included, is dropped with a warning (TeX
   draws nothing for it) instead of breaking the formula. Strict mode rejects
