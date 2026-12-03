@@ -4823,7 +4823,20 @@ fn breaks_word(name: &str) -> bool {
 
 /// Push a letter or a word of a list; a bracket or an operator character as
 /// a letter (`<mi>(</mi>`) is a literal, or the reader would build with it.
+#[inline]
 fn push_word(out: &mut dyn UnicodeSink, word: &str) {
+    // Most words are a letter or a digit.
+    if let [byte] = word.as_bytes()
+        && byte.is_ascii_alphanumeric()
+    {
+        out.push(char::from(*byte));
+    } else {
+        push_longer_word(out, word);
+    }
+}
+
+#[inline(never)]
+fn push_longer_word(out: &mut dyn UnicodeSink, word: &str) {
     if quotes_name(word) {
         write_quoted_text(out, word);
         return;
