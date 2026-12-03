@@ -3738,6 +3738,9 @@ fn recovers_quotes_after_uncached(c: char) -> Option<bool> {
 const ASCII_TEXT: u128 = 0xe800_0001_3800_0001_0000_0374_ffff_c1ff;
 
 fn reads_as_text_uncached(c: char) -> Option<bool> {
+    if known_not_text(c) {
+        return Some(false);
+    }
     let mut buf = [0_u8; 6];
     buf[0] = b'x';
     let len = 1 + c.encode_utf8(&mut buf[1..5]).len();
@@ -3756,6 +3759,14 @@ fn reads_as_text_uncached(c: char) -> Option<bool> {
         Err(error) if stopped_early(&error) => None,
         Err(_) => Some(false),
     }
+}
+
+/// Whether `c` is a letter, a blank or a combining mark, which the reader
+/// takes as math, never as text.
+fn known_not_text(c: char) -> bool {
+    c.is_alphabetic()
+        || c.is_whitespace()
+        || matches!(c, '\u{300}'..='\u{36F}' | '\u{20D0}'..='\u{20FF}')
 }
 
 /// Whether the symbol `c` ends an operand: the rule for numerators, n-aryands
@@ -4077,6 +4088,36 @@ mod tests {
                 reads_as_text_uncached(c).unwrap(),
                 "{c:?}"
             );
+        }
+    }
+
+    /// A letter, a blank or a combining mark is never read as text, which
+    /// `reads_as_text` answers without reading it.
+    #[test]
+    fn letters_blanks_and_marks_are_not_text() {
+        let step = if cfg!(debug_assertions) { 7 } else { 1 };
+        let read = |c: char| {
+            let mut buf = [0_u8; 6];
+            buf[0] = b'x';
+            let len = 1 + c.encode_utf8(&mut buf[1..5]).len();
+            buf[len] = b'x';
+            let source = std::str::from_utf8(&buf[..=len]).unwrap();
+            UnicodeMathReader::parse_compact_located(source, &Config::default()).is_ok_and(
+                |result| {
+                    let expr = &result.expr;
+                    expr.arena
+                        .children(expr.roots)
+                        .iter()
+                        .any(|&id| matches!(*expr.arena.node(id), CompactNode::Text(..)))
+                },
+            )
+        };
+        for code in (0x80_u32..0x3000).chain((0x3000..0x30000).step_by(step)) {
+            if let Some(c) = char::from_u32(code)
+                && known_not_text(c)
+            {
+                assert!(!read(c), "{c:?}");
+            }
         }
     }
 
