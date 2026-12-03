@@ -3,7 +3,7 @@
 use libfuzzer_sys::fuzz_target;
 use mathema::{Format, convert};
 
-#[path = "../support/unicode_math_roundtrip.rs"]
+#[path = "../../tests/support/unicode_math_roundtrip.rs"]
 mod support;
 
 fuzz_target!(|data: &[u8]| {

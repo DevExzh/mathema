@@ -1187,13 +1187,17 @@ fn scripted_close(base: &MathNode) -> Option<&str> {
 }
 
 /// Write the closing bracket of a pair with its scripts (`┤0)^2`): what is
-/// written for it as a script base is the literal `\)`.
+/// written for it as a script base is the literal `\)`, whose backslash the
+/// size digit takes the place of. The output never grows past its final
+/// length, so an output limit of exactly that length holds.
 fn write_scripted_close(out: &mut dyn UnicodeSink, write: impl FnOnce(&mut dyn UnicodeSink)) {
-    out.push_str("┤0");
+    out.push('┤');
     let start = out.len();
     write(out);
     if out[start..].starts_with('\\') {
-        out.replace_range(start..start + 1, "");
+        out.replace_range(start..start + 1, "0");
+    } else {
+        out.insert(start, '0');
     }
 }
 
@@ -1997,10 +2001,13 @@ fn write_node(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
             out.push(')');
         },
 
-        MathNode::Scaled { .. } if let Some(delimiter) = fixed_delimiter(node) => {
-            delimiter.write(out, true);
+        // A delimiter of a TeX size is written `├1(┤ `; any other scaled
+        // content is written at its own size.
+        MathNode::Scaled { content, .. } => match fixed_delimiter(node) {
+            Some(delimiter) => delimiter.write(out, true),
+            None => write_node(out, content, style),
         },
-        MathNode::Scaled { content, .. } | MathNode::RaiseBox { content, .. } => {
+        MathNode::RaiseBox { content, .. } => {
             write_node(out, content, style);
         },
 
@@ -5227,11 +5234,9 @@ fn write_node_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
             out.push(')');
         },
 
-        CompactNode::Scaled { .. } if let Some(delimiter) = fixed_delimiter_c(arena, id) => {
-            delimiter.write(out, true);
-        },
-        CompactNode::Scaled { content, .. } => {
-            write_node_c(out, arena, content, style);
+        CompactNode::Scaled { content, .. } => match fixed_delimiter_c(arena, id) {
+            Some(delimiter) => delimiter.write(out, true),
+            None => write_node_c(out, arena, content, style),
         },
         CompactNode::RaiseBox { content, .. } => {
             write_node_c(out, arena, content, style);

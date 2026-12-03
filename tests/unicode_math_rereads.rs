@@ -7,7 +7,7 @@ use mathema::writer::Writer;
 use mathema::writer::unicode_math::UnicodeMathWriter;
 use mathema::{Config, Format, from_latex, from_unicode_math};
 
-#[path = "../fuzz/support/unicode_math_roundtrip.rs"]
+#[path = "support/unicode_math_roundtrip.rs"]
 #[allow(dead_code)]
 mod support;
 

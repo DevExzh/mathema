@@ -322,3 +322,38 @@ fn unsized_glyph_atoms_report_their_class() {
         );
     }
 }
+
+/// The closing bracket of a pair with scripts (`┤0}_Y`) fits an output limit
+/// of exactly its final length: its literal backslash is replaced by the size
+/// digit in place, so the output never grows past that length. Minimised
+/// from `fuzz_controlled_convert` artifacts, from LaTeX and from MTEF.
+#[test]
+fn scripted_closing_brackets_fit_an_exact_output_limit() {
+    use mathema::{
+        Config, OutputLimits, RequestControl, convert, convert_with_config_and_control_and_limits,
+    };
+
+    for latex in [r"(a\}_Y", r"(1m\}_Y", r"[a\}^2", r"m_\\Y(1m\}_Y"] {
+        let mtef = convert(latex, Format::LaTeX, Format::Mtef).unwrap();
+        for (input, from) in [(latex, Format::LaTeX), (mtef.as_str(), Format::Mtef)] {
+            let (plain, diagnostics) =
+                convert_with_diagnostics(input, from, Format::UnicodeMath).unwrap();
+            assert!(plain.contains("┤0}"), "{latex}: {plain}");
+            let (exact, exact_diagnostics) = convert_with_config_and_control_and_limits(
+                input,
+                from,
+                Format::UnicodeMath,
+                &Config::default(),
+                &RequestControl::new(),
+                &OutputLimits::with_max_bytes(plain.len()),
+            )
+            .unwrap_or_else(|error| panic!("{latex} from {from:?}: {error}"));
+            assert_eq!(exact, plain, "{latex} from {from:?}");
+            assert_eq!(
+                exact_diagnostics.len(),
+                diagnostics.len(),
+                "{latex} from {from:?}"
+            );
+        }
+    }
+}

@@ -1,11 +1,11 @@
 //! Generated input of `fuzz_unicode_math_roundtrip`: LaTeX, MathML and
-//! UnicodeMath, of the grammars of `fuzz/support/unicode_math_roundtrip.rs`,
+//! UnicodeMath, of the grammars of `tests/support/unicode_math_roundtrip.rs`,
 //! go through UnicodeMath and back with nothing but grouping changed, and the
 //! UnicodeMath settles.
 
 use mathema::{Format, convert};
 
-#[path = "../fuzz/support/unicode_math_roundtrip.rs"]
+#[path = "support/unicode_math_roundtrip.rs"]
 #[allow(dead_code)]
 mod support;
 
