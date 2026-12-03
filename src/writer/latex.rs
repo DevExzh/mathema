@@ -1749,6 +1749,7 @@ fn write_number_chars(buf: &mut LatexBuffer, s: &str) {
 #[inline]
 fn is_not_solidus(arena: &AstArena, id: NodeId) -> bool {
     matches!(*arena.node(id), CompactNode::Symbol(SymbolKind::Ordinary, sid)
+        | CompactNode::Number(sid) | CompactNode::Identifier(sid)
         if arena.str_val(sid) == "\u{0338}")
 }
 
@@ -1802,6 +1803,27 @@ fn write_negation(buf: &mut LatexBuffer, arena: &AstArena, base: NodeId) {
         buf.command("not");
         buf.push('{');
         write_identifier_text(buf, last);
+        buf.push('}');
+        return;
+    }
+    // Scripts before an atom are on an empty base the reader gives to the
+    // atom after it: the solidus goes on that atom (`{{}^{n}\not{x}}`).
+    if let CompactNode::PreScripts {
+        base: inner,
+        pre_sub,
+        pre_sup,
+    } = *arena.node(base)
+        && has_visible_prescripts(arena, base)
+        && crate::ast::normalize::can_be_negated(arena, inner)
+    {
+        buf.push_str("{{}");
+        for (mark, script) in [('_', pre_sub), ('^', pre_sup)] {
+            if script.is_some() && !is_effectively_empty_arg(arena, script) {
+                buf.push(mark);
+                write_script_arg(buf, arena, script, ScriptArgGroup::Always);
+            }
+        }
+        write_negation(buf, arena, inner);
         buf.push('}');
         return;
     }

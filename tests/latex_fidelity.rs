@@ -501,6 +501,9 @@ fn combining_marks_are_not_written_bare() {
         (r"12\not{3}", r"12\not{3}"),
         (r"1.5\not{3}", r"1.5\not{3}"),
         (r"a=\not x", r"a= \not{x}"),
+        // On the atom that takes the scripts before it.
+        (r"{}^n\not x", r"{{}^{n}\not{x}}"),
+        (r"\sideset{^n \not x}{}\sum", r"{{}^{n}\not{x}}\sum"),
     ] {
         let out = stable_latex(input, Format::LaTeX);
         assert_eq!(out, latex, "{input}");
@@ -565,6 +568,7 @@ fn combining_marks_are_not_written_bare() {
         ("<math><mi>xy&#x338;</mi></math>", r"x\not{y}"),
         ("<math><mn>12&#x338;</mn></math>", r"1\not{2}"),
         ("<math><mi>q</mi><mn>&#x338;</mn></math>", r"\not{q}"),
+        ("<math><mo>=</mo><mn>&#x338;</mn></math>", r"\not\relax="),
     ] {
         assert_eq!(stable_latex(mathml, Format::MathML), latex, "{mathml}");
     }
