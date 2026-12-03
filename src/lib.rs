@@ -54,12 +54,21 @@
 //! enforce [`Config::max_depth`] while constructing trees.
 //! `convert_with` and the `from_*` functions validate the configured depth on
 //! every parsed tree. Limit failures use [`Error::LimitExceeded`].
+//! `Config::with_source_ranges` enables conservative source byte ranges on
+//! compact nodes for editing clients.
 //!
 //! Rendering uses embedded-outline SVG by default when the `render` feature is
-//! enabled. Choose the client-font text backend with [`SvgMode::Text`] through
-//! [`SvgOptions`]. `Config::with_source_ranges` enables conservative source
-//! byte ranges on compact nodes for editing clients.
-
+//! enabled.
+// The render types exist only with `render`; link them only when they do, so
+// `cargo doc` works for every feature set.
+#![cfg_attr(
+    feature = "render",
+    doc = " Choose the client-font text backend with [`SvgMode::Text`] through [`SvgOptions`]."
+)]
+#![cfg_attr(
+    not(feature = "render"),
+    doc = " Its `SvgMode` and `SvgOptions` choose between outline and client-font text SVG."
+)]
 #![deny(missing_docs)]
 
 pub mod ast;
