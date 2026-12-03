@@ -105,6 +105,15 @@ fn zero_thickness_is_a_barless_fraction() {
         r"{a \above 0.000007pc b}",
         r"\genfrac{}{}{0.000007ex}{}{a}{b}",
         r"{a \above -0.000005em b}",
+        // Decided from the digits as written, not after reducing them to a
+        // bounded fraction: just below one scaled point in `sp`, and just
+        // below half of one in `pt` and `in`.
+        r"{a \above 0.9999999999sp b}",
+        r"{a \above 0.9999999998sp b}",
+        r"{a \above -0.9999999999sp b}",
+        r"{a \above 0.0000076293945312pt b}",
+        r"{a \above 0.000007629394531pt b}",
+        r"{a \above 0.0000076293945312in b}",
     ] {
         let parsed = from_latex(input).unwrap();
         assert_eq!(
@@ -127,6 +136,10 @@ fn zero_thickness_is_a_barless_fraction() {
         r"{a \above 0.00001pt b}",
         r"{a \above 0.000008in b}",
         r"\genfrac{}{}{0.00002em}{}{a}{b}",
+        // The other side of the same boundaries.
+        r"{a \above 1sp b}",
+        r"{a \above 1.9999999999sp b}",
+        r"{a \above 0.0000076293945313pt b}",
     ] {
         let (kind, thickness) = latex_fraction(input);
         assert_eq!(kind, FractionKind::Normal, "{input}");

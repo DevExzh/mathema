@@ -137,12 +137,20 @@ pub(super) fn thickness(
         || nom::Err::Failure(nom::error::Error::new(input, nom::error::ErrorKind::Verify));
     let (decimal, negative, _) = coefficient(input).ok_or_else(too_large)?;
     let sign = Rational::new(if negative { -1 } else { 1 }, 1);
-    let value = Rational::from_scaled_decimal(decimal, sign).ok_or_else(too_large)?;
+    let mut value = Rational::from_scaled_decimal(decimal, sign).ok_or_else(too_large)?;
     let unit = match dimension.unit {
         None => LengthUnit::Pt,
         Some("px") => LengthUnit::Bp,
         Some(name) => LengthUnit::from_name(name).ok_or_else(too_large)?,
     };
+    // A long decimal reduced to the bounded fraction can land on the other
+    // side of a rounding boundary (`0.9999999999sp` became 1sp, where TeX
+    // reads 0sp): keep what TeX scans from the digits as written.
+    if let Some(scanned) = tex_scanned(decimal, negative, unit)
+        && crate::ast::length::tex_sp(value, unit) != crate::ast::length::tex_sp(scanned, unit)
+    {
+        value = scanned;
+    }
     Ok((
         rest,
         (
@@ -151,4 +159,30 @@ pub(super) fn thickness(
             dimension.unit,
         ),
     ))
+}
+
+/// The coefficient TeX keeps from `decimal` before the unit multiplies it
+/// (TeX: The Program, §452): the fraction rounded to 2^-16 from at most
+/// seventeen digits, or, in `sp`, the integer part alone.
+fn tex_scanned(decimal: &str, negative: bool, unit: crate::ast::LengthUnit) -> Option<Rational> {
+    const UNITY: i64 = 0x10000;
+    let (whole, fraction) = decimal.split_once('.').unwrap_or((decimal, ""));
+    let whole: i64 = if whole.is_empty() {
+        0
+    } else {
+        whole.parse().ok()?
+    };
+    let fraction = if unit == crate::ast::LengthUnit::Sp {
+        0
+    } else {
+        // round_decimals
+        let mut a: i64 = 0;
+        for digit in fraction.bytes().take(17).rev() {
+            a = (a + i64::from(digit - b'0') * 2 * UNITY) / 10;
+        }
+        (a + 1) / 2
+    };
+    let scaled = whole.checked_mul(UNITY)?.checked_add(fraction)?;
+    let scaled = i32::try_from(if negative { -scaled } else { scaled }).ok()?;
+    Some(Rational::new(scaled, UNITY as u32))
 }
