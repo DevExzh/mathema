@@ -122,8 +122,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   style: a TeX `2pt` is `1.99253pt` in MathML and stays physical under a size
   change, `18mu` in a script is `0.8197em` for pdfLaTeX, and MathML's `200%`
   in a script is `0.0686em` in LaTeX. One rule decides whether there is a
-  rule: a thickness that rounds to zero scaled points at the nominal ten-point
-  size, as pdfTeX rounds it (`\above 0.000001pt`, `0.5sp`), is none, and
+  rule: a thickness that is zero scaled points at the nominal ten-point
+  size is none. A TeX dimension is scanned as pdfTeX and XeTeX scan it,
+  rounding its decimal fraction to 2^-16 before the unit multiplies it
+  (`\above 0.000001pt`, `0.000001in`, `0.000005em` and `0.5sp` are 0sp);
+  any other thickness rounds to the nearest scaled point. Such a rule is none, and
   readers make the fraction barless (`FractionKind::NoBar`); writers and the
   renderer treat a hand-built ruled fraction with such a thickness the same
   way. A negative TeX dimension draws no rule but keeps a ruled fraction's

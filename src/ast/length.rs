@@ -207,17 +207,14 @@ impl RuleThickness {
         }
     }
 
-    /// Whether the thickness rounds to zero scaled points at the nominal
-    /// ten-point text size, so that there is no rule: TeX rounds a dimension
-    /// to the nearest scaled point and drops the fraction of one given in
-    /// `sp`.
+    /// Whether the thickness is zero scaled points at the nominal ten-point
+    /// text size, so that there is no rule. A TeX dimension is scanned as
+    /// TeX scans it ([`tex_sp`]); any other thickness rounds to the nearest
+    /// scaled point.
     #[must_use]
     pub fn is_zero(self) -> bool {
         match self {
-            Self::Length {
-                value,
-                unit: LengthUnit::Sp,
-            } => value.num().unsigned_abs() < value.den(),
+            Self::Length { value, unit } => tex_sp(value, unit) == 0,
             other => other.nominal_sp().abs() < 0.5,
         }
     }
@@ -333,6 +330,48 @@ impl LengthUnit {
             _ => super::SpaceBasis::Physical,
         }
     }
+}
+
+/// A TeX dimension in scaled points at the nominal ten-point text size, as
+/// TeX's `scan_dimen` makes it (TeX: The Program, §448-§458): the decimal
+/// fraction is first rounded to a multiple of 2^-16, which a unit then
+/// multiplies with truncation, so `0.000001in` and `0.000005em` are 0sp; a
+/// fraction of a scaled point given in `sp` is dropped.
+pub(crate) fn tex_sp(value: Rational, unit: LengthUnit) -> i64 {
+    const UNITY: i128 = 0x10000;
+    let magnitude = i128::from(value.num()).abs();
+    let den = i128::from(value.den());
+    let whole = magnitude / den;
+    // round_decimals: the fraction to the nearest 2^-16.
+    let fraction = (2 * (magnitude % den) * UNITY + den) / (2 * den);
+    // The ratio of a physical unit to the point.
+    let physical = |num: i128, denom: i128| {
+        let product = whole * num;
+        product / denom * UNITY + (num * fraction + UNITY * (product % denom)) / denom
+    };
+    // A font dimension of `quad` scaled points per unit.
+    let font = |quad: i128| whole * quad + quad * fraction / UNITY;
+    let sp = match unit {
+        LengthUnit::Sp => whole,
+        LengthUnit::Pt => whole * UNITY + fraction,
+        LengthUnit::Pc => physical(12, 1),
+        LengthUnit::In => physical(7227, 100),
+        LengthUnit::Bp => physical(7227, 7200),
+        LengthUnit::Cm => physical(7227, 254),
+        LengthUnit::Mm => physical(7227, 2540),
+        LengthUnit::Dd => physical(1238, 1157),
+        LengthUnit::Cc => physical(14856, 1157),
+        LengthUnit::Nd => physical(685, 642),
+        LengthUnit::Nc => physical(1370, 107),
+        LengthUnit::Px => physical(7227, 9600),
+        LengthUnit::Em => font(10 * UNITY),
+        // KaTeX's x-height, 0.431 em.
+        LengthUnit::Ex => font(282_460),
+        // An eighteenth of the math quad.
+        LengthUnit::Mu => (whole * UNITY + fraction) * 10 / 18,
+    };
+    let sp = i64::try_from(sp).unwrap_or(i64::MAX);
+    if value.num() < 0 { -sp } else { sp }
 }
 
 /// The quad of the math font in `style`, in ems of that style's size.
@@ -634,6 +673,34 @@ mod tests {
             let mut buf = String::new();
             push_decimal(&mut buf, value);
             assert_eq!(buf, text);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tex_scan_tests {
+    use super::{LengthUnit, Rational, tex_sp};
+
+    /// The values TeX gives, from `\showthe\dimexpr`.
+    #[test]
+    fn dimensions_scan_as_in_tex() {
+        let cases = [
+            (Rational::new(1, 1), LengthUnit::In, 4_736_286),
+            (Rational::new(1, 1), LengthUnit::Cm, 1_864_679),
+            (Rational::new(1, 1), LengthUnit::Mm, 186_467),
+            (Rational::new(1, 1), LengthUnit::Bp, 65_781),
+            (Rational::new(1, 1), LengthUnit::Pc, 786_432),
+            (Rational::new(1, 1), LengthUnit::Dd, 70_124),
+            (Rational::new(1, 1), LengthUnit::Cc, 841_489),
+            (Rational::new(4, 10), LengthUnit::Pt, 26_214),
+            (Rational::new(-3, 2), LengthUnit::Pt, -98_304),
+            (Rational::new(9, 10), LengthUnit::Sp, 0),
+            (Rational::new(1, 1_000_000), LengthUnit::In, 0),
+            (Rational::new(5, 1_000_000), LengthUnit::Em, 0),
+            (Rational::new(1, 100_000), LengthUnit::Pt, 1),
+        ];
+        for (value, unit, sp) in cases {
+            assert_eq!(tex_sp(value, unit), sp, "{value:?} {unit:?}");
         }
     }
 }

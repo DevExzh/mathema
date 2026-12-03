@@ -94,16 +94,43 @@ fn zero_thickness_is_a_barless_fraction() {
         r"{a \above 0.0000000001in b}",
         r"\genfrac{}{}{0.5sp}{}{a}{b}",
         r"\genfrac{}{}{-0.9sp}{}{a}{b}",
+        // TeX rounds the decimal fraction to 2^-16 before the unit
+        // multiplies it: these are 0sp in pdfTeX and XeTeX.
+        r"{a \above 0.000001in b}",
+        r"\genfrac{}{}{0.000005em}{}{a}{b}",
+        r"{a \above 0.000007bp b}",
+        r"{a \above 0.000007cm b}",
+        r"{a \above 0.000007mm b}",
+        r"{a \above 0.000007dd b}",
+        r"{a \above 0.000007pc b}",
+        r"\genfrac{}{}{0.000007ex}{}{a}{b}",
+        r"{a \above -0.000005em b}",
     ] {
+        let parsed = from_latex(input).unwrap();
         assert_eq!(
-            latex_fraction(input),
-            (FractionKind::NoBar, None),
+            fraction(&parsed.expr().nodes),
+            Some((FractionKind::NoBar, None)),
             "{input}"
         );
-        assert!(
-            from_latex(input).unwrap().diagnostics().is_empty(),
-            "{input}"
-        );
+        assert!(parsed.diagnostics().is_empty(), "{input}");
+        // Every other format reads back a barless fraction.
+        let omml = parsed.to_omml().unwrap();
+        assert!(omml.contains("noBar"), "{input}: {omml}");
+        let unicode = parsed.to_unicode_math().unwrap();
+        assert!(unicode.contains('¦'), "{input}: {unicode}");
+        let mtef = mathema::convert(input, mathema::Format::LaTeX, mathema::Format::Mtef).unwrap();
+        let back = mathema::convert(&mtef, mathema::Format::Mtef, mathema::Format::LaTeX).unwrap();
+        assert!(!back.contains("frac"), "{input}: {back}");
+    }
+    // One scaled point is a rule: 0.00001pt is 1sp, 0.000008in 72sp.
+    for input in [
+        r"{a \above 0.00001pt b}",
+        r"{a \above 0.000008in b}",
+        r"\genfrac{}{}{0.00002em}{}{a}{b}",
+    ] {
+        let (kind, thickness) = latex_fraction(input);
+        assert_eq!(kind, FractionKind::Normal, "{input}");
+        assert!(thickness.is_some_and(RuleThickness::draws_rule), "{input}");
     }
     // Natively, a negative MathML length is no rule too (MathML Core).
     for value in [
