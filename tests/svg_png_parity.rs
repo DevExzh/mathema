@@ -309,7 +309,7 @@ fn script_designs_match_at_a_large_scale() {
         fn fonts(b: &LayoutBox, out: &mut Vec<String>) {
             match &b.kind {
                 BoxKind::Glyph { font, .. } => out.push(format!("{font:?}")),
-                BoxKind::HBox { children } | BoxKind::VBox { children } => {
+                BoxKind::HBox { children, .. } | BoxKind::VBox { children, .. } => {
                     for child in children {
                         fonts(&child.layout, out);
                     }

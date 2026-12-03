@@ -23,8 +23,7 @@ fn assert_node_limit<T>(result: mathema::Result<T>, limit: usize) {
         &result,
         Err(Error::LimitExceeded {
             kind: LimitKind::Nodes,
-            limit: actual,
-        }) if *actual == limit
+            limit: actual, .. }) if *actual == limit
     );
     assert!(ok, "expected node limit {limit}, got {}", describe(&result));
 }
@@ -43,8 +42,7 @@ fn is_depth_limit<T>(result: &mathema::Result<T>, limit: usize) -> bool {
         result,
         Err(Error::LimitExceeded {
             kind: LimitKind::Depth,
-            limit: actual,
-        }) if *actual == limit
+            limit: actual, .. }) if *actual == limit
     )
 }
 

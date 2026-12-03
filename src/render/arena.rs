@@ -81,6 +81,7 @@ impl ArenaLayoutBox {
 #[non_exhaustive]
 pub enum ArenaBoxKind {
     /// A single glyph character drawn from the embedded face `font`.
+    #[non_exhaustive]
     Glyph {
         ch: char,
         size: f64,
@@ -88,10 +89,13 @@ pub enum ArenaBoxKind {
         font: FontId,
     },
     /// Horizontal box: children laid out left to right.
+    #[non_exhaustive]
     HBox { children: LayoutSpan },
     /// Vertical box: children stacked top to bottom.
+    #[non_exhaustive]
     VBox { children: LayoutSpan },
     /// A horizontal rule (fraction bar, vinculum).
+    #[non_exhaustive]
     Rule { thickness: f64 },
     /// Invisible spacing.
     Kern,
@@ -102,6 +106,7 @@ pub enum ArenaBoxKind {
     /// `target_height / scale` em and draw it `scale` times larger. It is 1
     /// for `\left`/`\right` delimiters and radicals; a `\big` delimiter at
     /// `\Huge` keeps the variant it has at normal size.
+    #[non_exhaustive]
     Delimiter {
         ch: char,
         target_height: f64,
@@ -110,10 +115,12 @@ pub enum ArenaBoxKind {
     /// SVG path data (radical signs, cancel lines).
     SvgPath(String),
     /// Color wrapper.
+    #[non_exhaustive]
     Color { color: String, child: LayoutBoxId },
     /// Invisible placeholder (takes space but doesn't render).
     Phantom,
     /// Box with border.
+    #[non_exhaustive]
     Boxed {
         child: LayoutBoxId,
         padding: f64,
@@ -123,14 +130,98 @@ pub enum ArenaBoxKind {
         framed: bool,
     },
     /// Child reflected horizontally around its centerline.
+    #[non_exhaustive]
     Reflected { child: LayoutBoxId },
     /// A run of text characters rendered as a single `<text>` element.
+    #[non_exhaustive]
     TextRun {
         text: String,
         size: f64,
         italic: bool,
         text_style: Option<TextStyle>,
     },
+}
+
+impl ArenaBoxKind {
+    /// A [`ArenaBoxKind::Glyph`] with these fields.
+    #[must_use]
+    pub fn glyph(ch: char, size: f64, italic: bool, font: FontId) -> Self {
+        Self::Glyph {
+            ch,
+            size,
+            italic,
+            font,
+        }
+    }
+
+    /// A [`ArenaBoxKind::HBox`] with these fields.
+    #[must_use]
+    pub fn h_box(children: LayoutSpan) -> Self {
+        Self::HBox { children }
+    }
+
+    /// A [`ArenaBoxKind::VBox`] with these fields.
+    #[must_use]
+    pub fn v_box(children: LayoutSpan) -> Self {
+        Self::VBox { children }
+    }
+
+    /// A [`ArenaBoxKind::Rule`] with these fields.
+    #[must_use]
+    pub fn rule(thickness: f64) -> Self {
+        Self::Rule { thickness }
+    }
+
+    /// A [`ArenaBoxKind::Delimiter`] with these fields.
+    #[must_use]
+    pub fn delimiter(ch: char, target_height: f64, scale: f64) -> Self {
+        Self::Delimiter {
+            ch,
+            target_height,
+            scale,
+        }
+    }
+
+    /// A [`ArenaBoxKind::Color`] with these fields.
+    #[must_use]
+    pub fn color(color: String, child: LayoutBoxId) -> Self {
+        Self::Color { color, child }
+    }
+
+    /// A [`ArenaBoxKind::Boxed`] with these fields.
+    #[must_use]
+    pub fn boxed(
+        child: LayoutBoxId,
+        padding: f64,
+        bg_color: Option<String>,
+        border_color: Option<String>,
+        framed: bool,
+    ) -> Self {
+        Self::Boxed {
+            child,
+            padding,
+            bg_color,
+            border_color,
+            framed,
+        }
+    }
+
+    /// A [`ArenaBoxKind::Reflected`] with these fields.
+    #[must_use]
+    pub fn reflected(child: LayoutBoxId) -> Self {
+        Self::Reflected { child }
+    }
+
+    /// A [`ArenaBoxKind::TextRun`] with these fields.
+    #[must_use]
+    pub fn text_run(text: String, size: f64, italic: bool, text_style: Option<TextStyle>) -> Self {
+        Self::TextRun {
+            text,
+            size,
+            italic,
+            text_style,
+        }
+    }
 }
 
 /// Positioned child reference stored in `LayoutArena::children`.

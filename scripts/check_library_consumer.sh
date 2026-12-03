@@ -105,6 +105,12 @@ fn options() {
     // Every struct-like variant is matched with `..`.
     assert!(matches!(&root, MathNode::Root { index, .. } if **index == MathNode::Number("3".into())));
     let _ = mathema::ast::compact::CompactNode::subscript;
+    // Error and layout payloads too: built with constructors, matched with `..`.
+    let error = mathema::Error::mathml_parse("bad".into());
+    assert!(matches!(&error, mathema::Error::MathmlParse { message, .. } if message == "bad"));
+    let _ = mathema::ast::FontSize::logical;
+    let _ = mathema::render::layout::BoxKind::rule;
+    let _ = mathema::render::arena::ArenaBoxKind::rule;
     let expr = MathExpr::inline(vec![fraction, boxed, root]);
     let latex = mathema::write_expr(&expr, mathema::Format::LaTeX, &Config::default()).unwrap();
     assert!(latex.contains("genfrac") && latex.contains("colorbox") && latex.contains(r"\sqrt[3]"), "{latex}");

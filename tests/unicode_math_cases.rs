@@ -310,7 +310,8 @@ fn cases_keep_resource_limits_as_hard_errors() {
                 from_unicode_math_with(&input, &config),
                 Err(Error::LimitExceeded {
                     kind: LimitKind::Nodes,
-                    limit: 32
+                    limit: 32,
+                    ..
                 })
             ),
             "{strictness:?}"

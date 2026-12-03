@@ -63,7 +63,8 @@ fn node_limit_is_enforced() {
                 UnicodeMathReader::parse(&input, &config),
                 Err(Error::LimitExceeded {
                     kind: LimitKind::Nodes,
-                    limit: 50
+                    limit: 50,
+                    ..
                 })
             ),
             "{strictness:?}"
@@ -87,7 +88,8 @@ fn nodes_of_failed_alternatives_count_towards_the_node_limit() {
         UnicodeMathReader::parse(&input, &config),
         Err(Error::LimitExceeded {
             kind: LimitKind::Nodes,
-            limit: 10_000
+            limit: 10_000,
+            ..
         })
     ));
 }
@@ -105,7 +107,8 @@ fn depth_limit_follows_the_config() {
             UnicodeMathReader::parse(&nested_parens(11), &config.with_strictness(strictness)),
             Err(Error::LimitExceeded {
                 kind: LimitKind::Depth,
-                limit: 10
+                limit: 10,
+                ..
             })
         ));
     }

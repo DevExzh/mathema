@@ -178,7 +178,7 @@ fn unknown_record_types_in_real_equations_are_refused() {
     assert_eq!(&corrupted[end..], &[0, 0]);
     corrupted[end] = 42;
     match from_mtef_bytes(&corrupted) {
-        Err(Error::MtefParse { message }) => {
+        Err(Error::MtefParse { message, .. }) => {
             assert!(message.contains("record type 42"), "{message}")
         },
         other => panic!(

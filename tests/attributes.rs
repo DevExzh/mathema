@@ -16,10 +16,7 @@ fn points(num: i32, den: u32) -> NodeAttrs {
 }
 
 fn logical(level: TypeSize) -> NodeAttrs {
-    NodeAttrs::with_size(FontSize::Logical {
-        level,
-        delta_pt: Rational::zero(),
-    })
+    NodeAttrs::with_size(FontSize::logical(level, Rational::zero()))
 }
 
 fn sized(attrs: NodeAttrs, content: MathNode) -> MathNode {

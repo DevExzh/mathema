@@ -180,7 +180,7 @@ fn source_scaled_budget_has_a_floor_a_ceiling_and_an_explicit_override() {
         assert!(
             matches!(
                 mathema::convert_with("x", Format::LaTeX, target, &limited),
-                Err(mathema::Error::OutputLimit { limit: 0 })
+                Err(mathema::Error::OutputLimit { limit: 0, .. })
             ),
             "{target}"
         );
@@ -212,7 +212,10 @@ fn default_svg_budget_rejects_983_kb_of_brace_groups() {
     );
     assert!(matches!(
         result,
-        Err(mathema::Error::OutputLimit { limit: 8_388_608 })
+        Err(mathema::Error::OutputLimit {
+            limit: 8_388_608,
+            ..
+        })
     ));
     // Check the actual allocation requests, including String growth.
     let largest = LARGEST.get();
@@ -237,7 +240,7 @@ fn parsed_and_prepared_svg_apply_the_source_budget_and_honor_overrides() {
     ] {
         assert!(matches!(
             output,
-            Err(mathema::Error::OutputLimit { limit: 262_144 })
+            Err(mathema::Error::OutputLimit { limit: 262_144, .. })
         ));
     }
     assert!(
@@ -318,7 +321,7 @@ fn pixel_only_overrides_preserve_explicit_encoded_byte_limits() {
     ] {
         assert!(matches!(
             result,
-            Err(mathema::Error::OutputLimit { limit: 1 })
+            Err(mathema::Error::OutputLimit { limit: 1, .. })
         ));
     }
     let unlimited = RasterLimits::unlimited();

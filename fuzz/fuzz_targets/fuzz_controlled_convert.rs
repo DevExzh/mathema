@@ -29,7 +29,7 @@ fn diagnostics_equal(controlled: &[Diagnostic], ordinary: &[Diagnostic]) {
 }
 
 fn is_output_limit(error: &Error, limit: usize) -> bool {
-    matches!(error, Error::OutputLimit { limit: actual } if *actual == limit)
+    matches!(error, Error::OutputLimit { limit: actual, .. } if *actual == limit)
 }
 
 fn is_work_limit(error: &Error, limit: usize) -> bool {
@@ -38,6 +38,7 @@ fn is_work_limit(error: &Error, limit: usize) -> bool {
         Error::LimitExceeded {
             kind: LimitKind::Work,
             limit: actual,
+            ..
         } if *actual == limit
     )
 }

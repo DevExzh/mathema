@@ -10,6 +10,7 @@ fn is_list_limit<T>(result: &mathema::Result<T>) -> bool {
         Err(Error::LimitExceeded {
             kind: LimitKind::ListLength,
             limit: AstArena::MAX_CHILDREN,
+            ..
         })
     )
 }

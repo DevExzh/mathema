@@ -53,6 +53,7 @@ pub enum BoxKind {
     /// A single glyph character. `font` selects the embedded face it is drawn
     /// from (`FontId::Math` for ordinary math; a Latin Modern text face for
     /// `\mathrm`/`\mathbf`/`\mathsf`/`\mathtt` style glyphs).
+    #[non_exhaustive]
     Glyph {
         ch: char,
         size: f64,
@@ -60,10 +61,13 @@ pub enum BoxKind {
         font: FontId,
     },
     /// Horizontal box: children laid out left to right.
+    #[non_exhaustive]
     HBox { children: Vec<PositionedBox> },
     /// Vertical box: children stacked top to bottom.
+    #[non_exhaustive]
     VBox { children: Vec<PositionedBox> },
     /// A horizontal rule (fraction bar, vinculum).
+    #[non_exhaustive]
     Rule { thickness: f64 },
     /// Invisible spacing.
     Kern,
@@ -74,6 +78,7 @@ pub enum BoxKind {
     /// `target_height / scale` em and draw it `scale` times larger. It is 1
     /// for `\left`/`\right` delimiters and radicals; a `\big` delimiter at
     /// `\Huge` keeps the variant it has at normal size.
+    #[non_exhaustive]
     Delimiter {
         ch: char,
         target_height: f64,
@@ -82,6 +87,7 @@ pub enum BoxKind {
     /// SVG path data (radical signs, cancel lines).
     SvgPath(String),
     /// Color wrapper.
+    #[non_exhaustive]
     Color {
         color: String,
         child: Box<PositionedBox>,
@@ -89,6 +95,7 @@ pub enum BoxKind {
     /// Invisible placeholder (takes space but doesn't render).
     Phantom,
     /// Box with border.
+    #[non_exhaustive]
     Boxed {
         child: Box<PositionedBox>,
         padding: f64,
@@ -98,14 +105,98 @@ pub enum BoxKind {
         framed: bool,
     },
     /// Child reflected horizontally around its centerline.
+    #[non_exhaustive]
     Reflected { child: Box<PositionedBox> },
     /// A run of text characters rendered as a single `<text>` element.
+    #[non_exhaustive]
     TextRun {
         text: String,
         size: f64,
         italic: bool,
         text_style: Option<TextStyle>,
     },
+}
+
+impl BoxKind {
+    /// A [`BoxKind::Glyph`] with these fields.
+    #[must_use]
+    pub fn glyph(ch: char, size: f64, italic: bool, font: FontId) -> Self {
+        Self::Glyph {
+            ch,
+            size,
+            italic,
+            font,
+        }
+    }
+
+    /// A [`BoxKind::HBox`] with these fields.
+    #[must_use]
+    pub fn h_box(children: Vec<PositionedBox>) -> Self {
+        Self::HBox { children }
+    }
+
+    /// A [`BoxKind::VBox`] with these fields.
+    #[must_use]
+    pub fn v_box(children: Vec<PositionedBox>) -> Self {
+        Self::VBox { children }
+    }
+
+    /// A [`BoxKind::Rule`] with these fields.
+    #[must_use]
+    pub fn rule(thickness: f64) -> Self {
+        Self::Rule { thickness }
+    }
+
+    /// A [`BoxKind::Delimiter`] with these fields.
+    #[must_use]
+    pub fn delimiter(ch: char, target_height: f64, scale: f64) -> Self {
+        Self::Delimiter {
+            ch,
+            target_height,
+            scale,
+        }
+    }
+
+    /// A [`BoxKind::Color`] with these fields.
+    #[must_use]
+    pub fn color(color: String, child: Box<PositionedBox>) -> Self {
+        Self::Color { color, child }
+    }
+
+    /// A [`BoxKind::Boxed`] with these fields.
+    #[must_use]
+    pub fn boxed(
+        child: Box<PositionedBox>,
+        padding: f64,
+        bg_color: Option<String>,
+        border_color: Option<String>,
+        framed: bool,
+    ) -> Self {
+        Self::Boxed {
+            child,
+            padding,
+            bg_color,
+            border_color,
+            framed,
+        }
+    }
+
+    /// A [`BoxKind::Reflected`] with these fields.
+    #[must_use]
+    pub fn reflected(child: Box<PositionedBox>) -> Self {
+        Self::Reflected { child }
+    }
+
+    /// A [`BoxKind::TextRun`] with these fields.
+    #[must_use]
+    pub fn text_run(text: String, size: f64, italic: bool, text_style: Option<TextStyle>) -> Self {
+        Self::TextRun {
+            text,
+            size,
+            italic,
+            text_style,
+        }
+    }
 }
 
 /// A box with an offset from its parent's reference point.

@@ -799,10 +799,10 @@ mod review {
             let mathml = MathmlWriter::write(&expr, &Config::default()).unwrap();
             assert!(!mathml.contains("mathsize"), "{mathml}");
         }
-        let delta = NodeAttrs::with_size(FontSize::Logical {
-            level: TypeSize::Full,
-            delta_pt: Rational::new(i32::MAX, 1),
-        });
+        let delta = NodeAttrs::with_size(FontSize::logical(
+            TypeSize::Full,
+            Rational::new(i32::MAX, 1),
+        ));
         let expr = mathema::MathExpr::block(vec![sized(delta, id("x"))]);
         let mathml = MathmlWriter::write(&expr, &Config::default()).unwrap();
         assert!(
@@ -1095,16 +1095,10 @@ mod review {
     #[test]
     fn a_typesize_and_difference_on_a_structure() {
         let script = MathNode::superscript(id("x"), MathNode::Number("2".into()));
-        let size = NodeAttrs::with_size(FontSize::Logical {
-            level: TypeSize::Sub2,
-            delta_pt: Rational::new(2, 1),
-        });
+        let size = NodeAttrs::with_size(FontSize::logical(TypeSize::Sub2, Rational::new(2, 1)));
         let nodes = [sized(size, script)];
         // That of a character in a root's index is kept as it is.
-        let sub = NodeAttrs::with_size(FontSize::Logical {
-            level: TypeSize::Sub,
-            delta_pt: Rational::new(3, 1),
-        });
+        let sub = NodeAttrs::with_size(FontSize::logical(TypeSize::Sub, Rational::new(3, 1)));
         let root = MathNode::root(sized(sub, MathNode::Number("4".into())), id("x"));
         let root = [root];
         assert_eq!(through_mtef(&root, MtefVersion::V5).0, root);

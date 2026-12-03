@@ -27,8 +27,7 @@ fn depth_error(result: mathema::Result<String>, limit: usize) {
             result,
             Err(Error::LimitExceeded {
                 kind: LimitKind::Depth,
-                limit: actual,
-            }) if actual == limit
+                limit: actual, .. }) if actual == limit
         ),
         "expected a depth error, got {result:?}"
     );
@@ -54,6 +53,7 @@ fn public_heap_to_compact_bridge_checks_the_hard_depth_cap() {
         Err(Error::LimitExceeded {
             kind: LimitKind::Depth,
             limit: MAX_AST_DEPTH,
+            ..
         })
     ));
 }
@@ -104,6 +104,7 @@ fn shared_compact_subtrees_are_checked_for_each_root_order() {
                 Err(Error::LimitExceeded {
                     kind: LimitKind::Depth,
                     limit: 1,
+                    ..
                 })
             ),
             "root order {nested_first} bypassed shared-subtree depth: {result:?}"

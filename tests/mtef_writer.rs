@@ -324,7 +324,7 @@ fn mtef_binary_and_hex_limits_count_their_own_output_units() {
             &options,
             &OutputLimits::with_max_bytes(bytes.len() - 1),
         ),
-        Err(Error::OutputLimit { limit }) if limit == bytes.len() - 1
+        Err(Error::OutputLimit { limit, .. }) if limit == bytes.len() - 1
     ));
 
     let exact_hex = MtefWriter::write_compact_with_limits(
@@ -342,7 +342,7 @@ fn mtef_binary_and_hex_limits_count_their_own_output_units() {
             &options,
             &OutputLimits::with_max_bytes(hex.len() - 1),
         ),
-        Err(Error::OutputLimit { limit }) if limit == hex.len() - 1
+        Err(Error::OutputLimit { limit, .. }) if limit == hex.len() - 1
     ));
 
     assert_eq!(
@@ -396,7 +396,7 @@ fn every_mtef_byte_ceiling_is_a_typed_limit_or_exact_output() {
         for cap in 0..bytes.len() {
             let error = write(&OutputLimits::with_max_bytes(cap)).unwrap_err();
             assert!(
-                matches!(error, Error::OutputLimit { limit } if limit == cap),
+                matches!(error, Error::OutputLimit { limit, .. } if limit == cap),
                 "expected a {cap}-byte output limit, got {error}"
             );
         }
@@ -457,7 +457,8 @@ fn mtef_request_control_cancels_before_encoding_and_at_node_checkpoints() {
         ),
         Err(Error::LimitExceeded {
             kind: mathema::LimitKind::Work,
-            limit: 0
+            limit: 0,
+            ..
         })
     ));
 
@@ -480,7 +481,7 @@ fn tiny_mtef_budget_stops_a_single_large_text_run_early() {
         &OutputLimits::with_max_bytes(16),
     )
     .expect_err("a large text run cannot fit a tiny MTEF budget");
-    assert!(matches!(error, Error::OutputLimit { limit: 16 }));
+    assert!(matches!(error, Error::OutputLimit { limit: 16, .. }));
 }
 
 #[test]
@@ -500,7 +501,8 @@ fn request_work_budget_stops_inside_a_large_text_run() {
         error,
         Error::LimitExceeded {
             kind: mathema::LimitKind::Work,
-            limit: 2
+            limit: 2,
+            ..
         }
     ));
 }

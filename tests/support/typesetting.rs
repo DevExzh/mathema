@@ -10,10 +10,7 @@ pub(crate) fn points(num: i32, den: u32) -> NodeAttrs {
 }
 
 pub(crate) fn logical(level: TypeSize) -> NodeAttrs {
-    NodeAttrs::with_size(FontSize::Logical {
-        level,
-        delta_pt: Rational::zero(),
-    })
+    NodeAttrs::with_size(FontSize::logical(level, Rational::zero()))
 }
 
 pub(crate) fn sized(attrs: NodeAttrs, content: MathNode) -> MathNode {

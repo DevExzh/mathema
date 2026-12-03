@@ -24,13 +24,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `MathNode::fraction_with_thickness` and `MathNode::boxed`; match one with
   `..`. `RuleThickness::Length` and `RuleThickness::Css` are marked the same
   way (build them with `RuleThickness::length` and `RuleThickness::css`).
-  These payloads are deliberately frozen, as tuple variants holding one
-  complete value: `Number`, `Identifier`, `Operator`, `Symbol`, `Text`,
-  `Space`, `Row`, `Sqrt`, `Phantom`, `Styled`, `StyleSwitch`, `SizeSwitch`,
-  `LineBreak` and, in `CompactNode`, `Newline`, `Middle`, `ColAlign` and
-  `SizeScale`, and `RuleThickness::Relative`. Data such a node needs later
-  goes in a new variant or in `NodeAttrs` (`MathNode::Attributed`), and
-  `OperatorAttr`, the payload of `Operator`, is itself non-exhaustive.
+  These variants are deliberately frozen. In both enums: `Number`,
+  `Identifier`, `Space`, `Row`, `Sqrt` and `StyleSwitch` (one value each),
+  and `Symbol`, `Text`, `Phantom` and `Styled` (a kind or style and its
+  content). In `MathNode` also `Operator` and `SizeSwitch` (one value each)
+  and the unit variant `LineBreak`; in `CompactNode` also `Middle`,
+  `ColAlign` and `SizeScale` (one value each) and the unit variant
+  `Newline`; and `RuleThickness::Relative`. Each payload is complete as it
+  is; data such a node needs later goes in a new variant or in `NodeAttrs`
+  (`MathNode::Attributed`), and `OperatorAttr`, the payload of `Operator`,
+  is itself non-exhaustive.
+- The named-field variants of `Error` (`LatexParse`, `MathmlParse`, …,
+  `PixelLimit`), of the layout trees `render::layout::BoxKind` and
+  `render::arena::ArenaBoxKind` (`Glyph`, `HBox`, `VBox`, `Rule`,
+  `Delimiter`, `Color`, `Boxed`, `Reflected`, `TextRun`) and
+  `ast::FontSize::Logical` are `#[non_exhaustive]` too, with a constructor
+  each named after the variant (`Error::mathml_parse(message)`,
+  `BoxKind::rule(thickness)`, `FontSize::logical(level, delta_pt)`): match
+  them with `..`. Their tuple and unit variants (`Error::Unsupported`,
+  `Error::Io`, `Error::RequestCancelled`, `BoxKind::Kern`,
+  `BoxKind::SvgPath`, `BoxKind::Phantom`, `FontSize::Points`) hold complete
+  values and stay as they are.
 - `ast::Rational` keeps its invariant: its fields are private (read them
   with `Rational::num` and `Rational::den`, build it with `Rational::new` or
   the new `Rational::checked_new`), and deserialization refuses a zero

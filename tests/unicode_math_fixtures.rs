@@ -54,7 +54,8 @@ fn fuzzer_inputs_parse_quickly_with_a_typed_result() {
                         result,
                         Err(Error::LimitExceeded {
                             kind: LimitKind::Depth,
-                            limit: 128
+                            limit: 128,
+                            ..
                         })
                     ),
                     "{name} ({strictness:?}): {result:?}"

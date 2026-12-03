@@ -49,6 +49,7 @@ pub enum Error {
 
     /// A LaTeX source string could not be parsed.
     #[error("LaTeX parse error: {message}")]
+    #[non_exhaustive]
     LatexParse {
         /// Human-readable description of the failure.
         message: String,
@@ -58,6 +59,7 @@ pub enum Error {
 
     /// A MathML document could not be parsed.
     #[error("MathML parse error: {message}")]
+    #[non_exhaustive]
     MathmlParse {
         /// Human-readable description of the failure.
         message: String,
@@ -65,6 +67,7 @@ pub enum Error {
 
     /// An OMML (Office MathML) document could not be parsed.
     #[error("OMML parse error: {message}")]
+    #[non_exhaustive]
     OmmlParse {
         /// Human-readable description of the failure.
         message: String,
@@ -72,6 +75,7 @@ pub enum Error {
 
     /// An MTEF (MathType) binary stream could not be parsed.
     #[error("MTEF parse error: {message}")]
+    #[non_exhaustive]
     MtefParse {
         /// Human-readable description of the failure.
         message: String,
@@ -83,6 +87,7 @@ pub enum Error {
     /// (Output that only exceeds the caller's depth or node limits is
     /// [`Error::LimitExceeded`] instead.)
     #[error("MTEF write error: {message}")]
+    #[non_exhaustive]
     MtefWrite {
         /// Human-readable description, including the reader's error.
         message: String,
@@ -90,6 +95,7 @@ pub enum Error {
 
     /// A UnicodeMath string could not be parsed.
     #[error("UnicodeMath parse error: {message}")]
+    #[non_exhaustive]
     UnicodeMathParse {
         /// Human-readable description of the failure.
         message: String,
@@ -97,6 +103,7 @@ pub enum Error {
 
     /// The XML backing a MathML/OMML document was malformed.
     #[error("XML error: {message}")]
+    #[non_exhaustive]
     Xml {
         /// Human-readable description of the XML failure.
         message: String,
@@ -104,6 +111,7 @@ pub enum Error {
 
     /// The render/layout pipeline failed to produce output.
     #[error("render error: {message}")]
+    #[non_exhaustive]
     Render {
         /// Human-readable description of the render failure.
         message: String,
@@ -121,6 +129,7 @@ pub enum Error {
     #[error(
         "input size {size} bytes exceeds configured limit of {limit} bytes (set Config::with_max_input_bytes to override)"
     )]
+    #[non_exhaustive]
     InputTooLarge {
         /// Size of the rejected input, in bytes.
         size: usize,
@@ -131,6 +140,7 @@ pub enum Error {
     /// Parsing stopped because the input needed more of a bounded resource
     /// than the [`Config`] allows (see [`LimitKind`]).
     #[error("{kind} limit of {limit} exceeded{hint}", hint = kind.override_hint(*limit))]
+    #[non_exhaustive]
     LimitExceeded {
         /// Which configured limit was exceeded.
         kind: LimitKind,
@@ -142,6 +152,7 @@ pub enum Error {
     #[error(
         "output byte limit of {limit} exceeded (set Config::with_max_output_bytes to override)"
     )]
+    #[non_exhaustive]
     OutputLimit {
         /// The configured maximum number of output bytes.
         limit: usize,
@@ -151,12 +162,87 @@ pub enum Error {
     #[error(
         "image pixel count {pixels} exceeds configured maximum of {limit} (set Config::with_max_pixels to override)"
     )]
+    #[non_exhaustive]
     PixelLimit {
         /// Area required by the requested image.
         pixels: usize,
         /// Maximum permitted pixel area.
         limit: usize,
     },
+}
+
+impl Error {
+    /// A [`Error::LatexParse`] with these fields.
+    #[must_use]
+    pub fn latex_parse(message: String, span: Option<Span>) -> Self {
+        Self::LatexParse { message, span }
+    }
+
+    /// A [`Error::MathmlParse`] with these fields.
+    #[must_use]
+    pub fn mathml_parse(message: String) -> Self {
+        Self::MathmlParse { message }
+    }
+
+    /// An [`Error::OmmlParse`] with these fields.
+    #[must_use]
+    pub fn omml_parse(message: String) -> Self {
+        Self::OmmlParse { message }
+    }
+
+    /// A [`Error::MtefParse`] with these fields.
+    #[must_use]
+    pub fn mtef_parse(message: String) -> Self {
+        Self::MtefParse { message }
+    }
+
+    /// A [`Error::MtefWrite`] with these fields.
+    #[must_use]
+    pub fn mtef_write(message: String) -> Self {
+        Self::MtefWrite { message }
+    }
+
+    /// An [`Error::UnicodeMathParse`] with these fields.
+    #[must_use]
+    pub fn unicode_math_parse(message: String) -> Self {
+        Self::UnicodeMathParse { message }
+    }
+
+    /// A [`Error::Xml`] with these fields.
+    #[must_use]
+    pub fn xml(message: String) -> Self {
+        Self::Xml { message }
+    }
+
+    /// A [`Error::Render`] with these fields.
+    #[must_use]
+    pub fn render(message: String) -> Self {
+        Self::Render { message }
+    }
+
+    /// An [`Error::InputTooLarge`] with these fields.
+    #[must_use]
+    pub fn input_too_large(size: usize, limit: usize) -> Self {
+        Self::InputTooLarge { size, limit }
+    }
+
+    /// A [`Error::LimitExceeded`] with these fields.
+    #[must_use]
+    pub fn limit_exceeded(kind: LimitKind, limit: usize) -> Self {
+        Self::LimitExceeded { kind, limit }
+    }
+
+    /// An [`Error::OutputLimit`] with these fields.
+    #[must_use]
+    pub fn output_limit(limit: usize) -> Self {
+        Self::OutputLimit { limit }
+    }
+
+    /// A [`Error::PixelLimit`] with these fields.
+    #[must_use]
+    pub fn pixel_limit(pixels: usize, limit: usize) -> Self {
+        Self::PixelLimit { pixels, limit }
+    }
 }
 
 impl Error {

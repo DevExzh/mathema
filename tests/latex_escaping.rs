@@ -2680,6 +2680,7 @@ fn empheq_sides_are_math() {
             Err(mathema::Error::LimitExceeded {
                 kind: mathema::LimitKind::Depth,
                 limit: mathema::ast::MAX_AST_DEPTH,
+                ..
             })
         ));
     }

@@ -105,12 +105,21 @@ pub enum FontSize {
     /// A size in points (1/72 inch).
     Points(Rational),
     /// A MathType logical size, plus an amount in points.
+    #[non_exhaustive]
     Logical {
         /// The logical size.
         level: TypeSize,
         /// Points added to it, usually zero.
         delta_pt: Rational,
     },
+}
+
+impl FontSize {
+    /// A [`FontSize::Logical`] with these fields.
+    #[must_use]
+    pub fn logical(level: TypeSize, delta_pt: Rational) -> Self {
+        Self::Logical { level, delta_pt }
+    }
 }
 
 /// A MathType logical size ("typesize").

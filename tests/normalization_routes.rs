@@ -155,7 +155,8 @@ fn attaching_a_script_honors_the_requested_writer_depth() {
             write(&compact, &config),
             Err(Error::LimitExceeded {
                 kind: LimitKind::Depth,
-                limit: 1
+                limit: 1,
+                ..
             })
         ));
     }

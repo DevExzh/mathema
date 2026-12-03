@@ -190,7 +190,8 @@ fn malformed_scoped_recovery_stays_within_node_budget() {
         guarded,
         Err(Error::LimitExceeded {
             kind: LimitKind::Nodes,
-            limit: 13
+            limit: 13,
+            ..
         })
     ));
 

@@ -1698,7 +1698,8 @@ fn wide_fit_obeys_rounded_area_readability_and_encoded_bytes() {
         prepared.to_image_with_limits(&options, &pixels(1_249)),
         Err(mathema::Error::PixelLimit {
             pixels: 1_250,
-            limit: 1_249
+            limit: 1_249,
+            ..
         })
     ));
     for format in [ImageFormat::Png, ImageFormat::Jpeg] {
@@ -1711,7 +1712,7 @@ fn wide_fit_obeys_rounded_area_readability_and_encoded_bytes() {
         ] {
             assert!(matches!(
                 encoded,
-                Err(mathema::Error::OutputLimit { limit: 1 })
+                Err(mathema::Error::OutputLimit { limit: 1, .. })
             ));
         }
         assert!(

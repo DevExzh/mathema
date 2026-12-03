@@ -724,12 +724,12 @@ fn mathml_rules_clear_by_the_font_gaps() {
     /// The gaps above and below the first fraction rule, and the rule, in
     /// ems.
     fn gaps(layout: &LayoutBox) -> Option<(f64, f64, f64)> {
-        let (BoxKind::HBox { children } | BoxKind::VBox { children }) = &layout.kind else {
+        let (BoxKind::HBox { children, .. } | BoxKind::VBox { children, .. }) = &layout.kind else {
             return None;
         };
         if let BoxKind::VBox { .. } = layout.kind
             && let [num, den, rule] = children.as_slice()
-            && let BoxKind::Rule { thickness } = rule.layout.kind
+            && let BoxKind::Rule { thickness, .. } = rule.layout.kind
         {
             let above = num.dy - num.layout.depth - (rule.dy + thickness / 2.0);
             let below = (rule.dy - thickness / 2.0) - (den.dy + den.layout.height);

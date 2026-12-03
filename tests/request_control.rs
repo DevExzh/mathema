@@ -66,7 +66,8 @@ fn a_zero_work_budget_stops_each_reader_at_a_checkpoint() {
         result,
         Err(Error::LimitExceeded {
             kind: mathema::LimitKind::Work,
-            limit: 0
+            limit: 0,
+            ..
         })
     ));
 }
@@ -100,7 +101,8 @@ fn compact_normalization_consumes_controlled_work() {
         result,
         Err(Error::LimitExceeded {
             kind: mathema::LimitKind::Work,
-            limit: 0
+            limit: 0,
+            ..
         })
     ));
 }
@@ -113,7 +115,8 @@ fn mathml_charges_xml_events_inside_foreign_wrappers() {
         control.scope(|| mathema::from_mathml(&xml)),
         Err(Error::LimitExceeded {
             kind: mathema::LimitKind::Work,
-            limit: 40
+            limit: 40,
+            ..
         })
     ));
     assert!(mathema::from_mathml(&xml).is_ok());
@@ -175,6 +178,7 @@ fn parsed_text_writers_charge_emission_and_observe_cancellation() {
             Err(Error::LimitExceeded {
                 kind: mathema::LimitKind::Work,
                 limit: 1,
+                ..
             })
         ));
         let cancelled = control.scope(|| {
@@ -205,6 +209,7 @@ fn controlled_text_writers_charge_work_during_emission() {
                 Err(Error::LimitExceeded {
                     kind: mathema::LimitKind::Work,
                     limit: 5_000,
+                    ..
                 })
             ),
             "{target:?} completed without charging emission work: {result:?}"
@@ -227,6 +232,7 @@ fn controlled_direct_writer_charges_compact_validation() {
         Err(Error::LimitExceeded {
             kind: mathema::LimitKind::Work,
             limit: 0,
+            ..
         })
     ));
 }
@@ -243,7 +249,7 @@ fn one_shot_control_carries_cancellation_and_output_limits_through_emission() {
         &OutputLimits::with_max_bytes(32),
     )
     .unwrap_err();
-    assert!(matches!(error, Error::OutputLimit { limit: 32 }));
+    assert!(matches!(error, Error::OutputLimit { limit: 32, .. }));
 
     let cancelled = RequestControl::new();
     cancelled.cancel();
@@ -279,7 +285,7 @@ fn one_shot_control_carries_cancellation_and_output_limits_through_emission() {
         &OutputLimits::with_max_bytes(1),
     )
     .unwrap_err();
-    assert!(matches!(error, Error::OutputLimit { limit: 1 }));
+    assert!(matches!(error, Error::OutputLimit { limit: 1, .. }));
 
     #[cfg(feature = "render")]
     {
@@ -292,7 +298,7 @@ fn one_shot_control_carries_cancellation_and_output_limits_through_emission() {
             &OutputLimits::with_max_bytes(1),
         )
         .unwrap_err();
-        assert!(matches!(error, Error::OutputLimit { limit: 1 }));
+        assert!(matches!(error, Error::OutputLimit { limit: 1, .. }));
     }
 }
 
@@ -464,7 +470,7 @@ fn every_latex_script_budget_short_circuits_without_panicking() {
                     assert!(output.len() <= cap);
                     assert_eq!(output, expected, "{input} at {cap}");
                 },
-                Err(Error::OutputLimit { limit }) => assert_eq!(limit, cap),
+                Err(Error::OutputLimit { limit, .. }) => assert_eq!(limit, cap),
                 Err(error) => panic!("unexpected {error:?} for {input} at {cap}"),
             }
         }
@@ -616,6 +622,7 @@ fn clones_share_work_and_cancellation_while_forks_start_fresh() {
         Err(Error::LimitExceeded {
             kind: mathema::LimitKind::Work,
             limit: 3,
+            ..
         })
     ));
     assert_eq!(control.work(), 2);
@@ -637,6 +644,7 @@ fn concurrent_charges_share_one_work_limit() {
                             Err(Error::LimitExceeded {
                                 kind: mathema::LimitKind::Work,
                                 limit: 101,
+                                ..
                             }) => return successes,
                             Err(error) => panic!("unexpected checkpoint error: {error}"),
                         }
@@ -758,7 +766,8 @@ fn controlled_svg_charges_layout_work_for_direct_and_prepared_outputs() {
         direct,
         Err(Error::LimitExceeded {
             kind: mathema::LimitKind::Work,
-            limit: 0
+            limit: 0,
+            ..
         })
     ));
 
@@ -779,7 +788,8 @@ fn controlled_svg_charges_layout_work_for_direct_and_prepared_outputs() {
         prepared_result,
         Err(Error::LimitExceeded {
             kind: mathema::LimitKind::Work,
-            limit: 0
+            limit: 0,
+            ..
         })
     ));
 }
@@ -797,7 +807,7 @@ fn bounded_svg_limits_cover_flat_and_nested_prepared_equations() {
                 &mathema::SvgLimits::with_max_bytes(1),
             )
             .unwrap_err();
-        assert!(matches!(error, Error::OutputLimit { limit: 1 }));
+        assert!(matches!(error, Error::OutputLimit { limit: 1, .. }));
 
         let cancelled = Arc::new(AtomicBool::new(true));
         let limits = mathema::SvgLimits::default().with_cancellation(cancelled.clone());

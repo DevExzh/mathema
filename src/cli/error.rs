@@ -71,10 +71,10 @@ pub enum CliError {
 impl CliError {
     fn limit_message(err: &mathema::Error) -> Option<String> {
         match err {
-            mathema::Error::OutputLimit { limit } => Some(format!(
+            mathema::Error::OutputLimit { limit, .. } => Some(format!(
                 "output byte limit of {limit} exceeded (set --max-output-bytes to override)"
             )),
-            mathema::Error::PixelLimit { pixels, limit } => Some(format!(
+            mathema::Error::PixelLimit { pixels, limit, .. } => Some(format!(
                 "image pixel count {pixels} exceeds configured maximum of {limit} (set --max-pixels to override)"
             )),
             _ => None,
@@ -108,6 +108,7 @@ impl CliError {
             mathema::Error::LatexParse {
                 message,
                 span: Some(span),
+                ..
             } => CliError::ParseWithSource {
                 message,
                 src: miette::NamedSource::new(origin, source.to_owned()),
@@ -116,16 +117,17 @@ impl CliError {
             mathema::Error::LatexParse {
                 message,
                 span: None,
+                ..
             } => CliError::Conversion(message),
-            mathema::Error::MathmlParse { message } => CliError::Conversion(message),
-            mathema::Error::OmmlParse { message } => CliError::Conversion(message),
-            mathema::Error::MtefParse { message } => CliError::Conversion(message),
-            mathema::Error::MtefWrite { message } => CliError::Conversion(message),
-            mathema::Error::UnicodeMathParse { message } => CliError::Conversion(message),
-            mathema::Error::Xml { message } => CliError::Conversion(message),
-            mathema::Error::Render { message } => CliError::Render(message),
+            mathema::Error::MathmlParse { message, .. } => CliError::Conversion(message),
+            mathema::Error::OmmlParse { message, .. } => CliError::Conversion(message),
+            mathema::Error::MtefParse { message, .. } => CliError::Conversion(message),
+            mathema::Error::MtefWrite { message, .. } => CliError::Conversion(message),
+            mathema::Error::UnicodeMathParse { message, .. } => CliError::Conversion(message),
+            mathema::Error::Xml { message, .. } => CliError::Conversion(message),
+            mathema::Error::Render { message, .. } => CliError::Render(message),
             mathema::Error::Unsupported(msg) => CliError::Unsupported(msg),
-            mathema::Error::InputTooLarge { size, limit } => CliError::Conversion(format!(
+            mathema::Error::InputTooLarge { size, limit, .. } => CliError::Conversion(format!(
                 "input size {size} bytes exceeds configured limit of {limit} bytes"
             )),
             mathema::Error::Io(e) => CliError::Io(e.to_string()),
@@ -194,10 +196,10 @@ mod tests {
 
     #[test]
     fn from_mathema_latex_with_span() {
-        let err = mathema::Error::LatexParse {
-            message: "unexpected token".into(),
-            span: Some(mathema::error::Span::new(2, 5)),
-        };
+        let err = mathema::Error::latex_parse(
+            "unexpected token".into(),
+            Some(mathema::error::Span::new(2, 5)),
+        );
         let cli_err = CliError::from_mathema(err, "x + y", "<stdin>");
         match cli_err {
             CliError::ParseWithSource { message, .. } => {
