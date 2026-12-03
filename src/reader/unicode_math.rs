@@ -3624,6 +3624,24 @@ pub(crate) fn breaks_naryand(c: char) -> bool {
 /// recovered as text and a space after it would be drawn. An operator, a
 /// script or an accent there is read (`x/x`, `x²x`, `x̂x`).
 pub(crate) fn reads_as_text(c: char) -> bool {
+    use std::sync::atomic::{AtomicU8, Ordering};
+    // The answers for ASCII, found once each: 0 unknown, 1 no, 2 yes.
+    static ASCII: [AtomicU8; 128] = [const { AtomicU8::new(0) }; 128];
+    let Some(slot) = ASCII.get(c as usize) else {
+        return reads_as_text_uncached(c);
+    };
+    match slot.load(Ordering::Relaxed) {
+        1 => false,
+        2 => true,
+        _ => {
+            let text = reads_as_text_uncached(c);
+            slot.store(if text { 2 } else { 1 }, Ordering::Relaxed);
+            text
+        },
+    }
+}
+
+fn reads_as_text_uncached(c: char) -> bool {
     let mut buf = [0_u8; 6];
     buf[0] = b'x';
     let len = 1 + c.encode_utf8(&mut buf[1..5]).len();

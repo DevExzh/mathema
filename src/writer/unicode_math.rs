@@ -1405,11 +1405,22 @@ fn write_middle(out: &mut dyn UnicodeSink, delim: &str) {
 /// (`├0(║0┤0)`): the reader takes it as an ordinary symbol, which written
 /// bare would read back as a letter or number.
 fn fixed_middle(kind: SymbolKind, glyph: &str) -> Option<char> {
-    single_char(glyph).filter(|c| kind == SymbolKind::Ordinary && c.is_alphanumeric())
+    if kind != SymbolKind::Ordinary {
+        return None;
+    }
+    single_char(glyph).filter(|&c| match c {
+        c if c.is_ascii() => c.is_ascii_alphanumeric(),
+        // Punctuation, arrows, operators, technical signs, shapes: no
+        // letter or digit, and most ordinary symbols (a quick answer).
+        '\u{2000}'..='\u{206F}' | '\u{2190}'..='\u{245F}' | '\u{2500}'..='\u{2BFF}' => false,
+        c => c.is_alphanumeric(),
+    })
 }
 
 /// Write a separator of glyph `glyph` (see [`fixed_middle`]) outside a pair:
 /// between null sides of fixed size, which the reader drops (`├0 ║0┤0 `).
+#[cold]
+#[inline(never)]
 fn write_lone_middle(out: &mut dyn UnicodeSink, glyph: &str) {
     out.push_str("├0 ║");
     out.push_str(glyph);
@@ -1957,6 +1968,8 @@ fn lead_kind_c(arena: &AstArena, id: NodeId) -> LeadKind {
 /// (`{\tiny{}^m}a`), so it is grouped when what follows is written as
 /// something it would lead (`〖〖〗^m〗 a`). That group would in turn be led
 /// by a script on nothing before it, which is then grouped too.
+#[cold]
+#[inline(never)]
 fn grouped_scripts(kinds: &[LeadKind]) -> SmallVec<[usize; 2]> {
     let mut grouped = SmallVec::new();
     // Whether what follows, as written, takes a leading script, and whether
@@ -1985,40 +1998,42 @@ fn grouped_scripts(kinds: &[LeadKind]) -> SmallVec<[usize; 2]> {
 /// grouped (`〖〖〗^m〗a`), and not before another script on nothing, which
 /// it stays apart from (`〖〗^m〖〗^n`).
 fn switched_empty_base_script(children: &[MathNode]) -> bool {
-    let mut written = children
-        .iter()
-        .filter(|child| !matches!(child, MathNode::StyleSwitch(_) | MathNode::SizeSwitch(_)));
-    written.clone().count() < children.len()
-        && matches!(
-            (written.next(), written.next()),
-            (Some(
-                MathNode::Subscript { base, .. }
-                | MathNode::Superscript { base, .. }
-                | MathNode::SubSup { base, .. }
-            ), None) if matches!(&**base, MathNode::Row(c) if c.is_empty())
-        )
+    let mut switched = false;
+    let mut written = None;
+    for child in children {
+        match child {
+            MathNode::StyleSwitch(_) | MathNode::SizeSwitch(_) => switched = true,
+            _ if written.is_some() => return false,
+            child => written = Some(child),
+        }
+    }
+    switched
+        && matches!(written, Some(
+            MathNode::Subscript { base, .. }
+            | MathNode::Superscript { base, .. }
+            | MathNode::SubSup { base, .. }
+        ) if matches!(&**base, MathNode::Row(c) if c.is_empty()))
 }
 
 fn switched_empty_base_script_c(arena: &AstArena, span: crate::NodeSpan) -> bool {
-    let children = arena.children(span);
-    let mut written = children.iter().filter(|&&child| {
-        !matches!(
-            *arena.node(child),
-            CompactNode::StyleSwitch(_) | CompactNode::SizeScale(_)
-        )
-    });
-    written.clone().count() < children.len()
-        && match (written.next(), written.next()) {
-            (Some(&id), None) => match *arena.node(id) {
-                CompactNode::Subscript { base, .. }
-                | CompactNode::Superscript { base, .. }
-                | CompactNode::SubSup { base, .. } => {
-                    matches!(*arena.node(base), CompactNode::Row(span) if span.is_empty())
-                },
-                _ => false,
+    let mut switched = false;
+    let mut written = None;
+    for &child in arena.children(span) {
+        match *arena.node(child) {
+            CompactNode::StyleSwitch(_) | CompactNode::SizeScale(_) => switched = true,
+            _ if written.is_some() => return false,
+            _ => written = Some(child),
+        }
+    }
+    switched
+        && written.is_some_and(|id| match *arena.node(id) {
+            CompactNode::Subscript { base, .. }
+            | CompactNode::Superscript { base, .. }
+            | CompactNode::SubSup { base, .. } => {
+                matches!(*arena.node(base), CompactNode::Row(span) if span.is_empty())
             },
             _ => false,
-        }
+        })
 }
 
 fn write_node(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
@@ -3977,7 +3992,17 @@ fn push_word(out: &mut dyn UnicodeSink, word: &str) {
 /// (`"`, `\`, `^`, `├`, …) is quoted: written bare, the operator would
 /// build with what is around it (`x_1`, `├1(x┤1`) or make the character
 /// after it a literal (`\┤`).
+#[inline]
 fn quotes_name(name: &str) -> bool {
+    // Most names are letters and digits.
+    name.len() > 1
+        && !name.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        && quotes_mixed_name(name)
+}
+
+#[cold]
+#[inline(never)]
+fn quotes_mixed_name(name: &str) -> bool {
     name.chars().nth(1).is_some()
         && name
             .chars()
@@ -4416,18 +4441,9 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
     let mut struck = false;
     // How many pairs of delimiters of fixed size are open.
     let mut within = 0_usize;
-    // Scripts on nothing written in a group of their own; only a list with a
-    // group of switches around one has any.
-    let grouped_at = if nodes
-        .iter()
-        .any(|node| lead_kind(node.borrow()) == LeadKind::Switched)
-    {
-        let kinds: SmallVec<[LeadKind; 8]> =
-            nodes.iter().map(|node| lead_kind(node.borrow())).collect();
-        grouped_scripts(&kinds)
-    } else {
-        SmallVec::new()
-    };
+    // Scripts on nothing written in a group of their own, found when the
+    // first script on nothing is written: most lists have none.
+    let mut grouped_at: Option<SmallVec<[usize; 2]>> = None;
     let paired = fixed_pairs(nodes, |node, pending| match node.borrow() {
         node @ (MathNode::Symbol(SymbolKind::Open, _)
         | MathNode::Scaled { .. }
@@ -4517,7 +4533,21 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
             middle = true;
             out.push('║');
             out.push(glyph);
-        } else if !grouped_at.is_empty() && grouped_at.contains(&index) {
+        } else if matches!(
+            node,
+            MathNode::Row(_)
+                | MathNode::Subscript { .. }
+                | MathNode::Superscript { .. }
+                | MathNode::SubSup { .. }
+        ) && matches!(lead_kind(node), LeadKind::Script | LeadKind::Switched)
+            && grouped_at
+                .get_or_insert_with(|| {
+                    let kinds: SmallVec<[LeadKind; 8]> =
+                        nodes.iter().map(|node| lead_kind(node.borrow())).collect();
+                    grouped_scripts(&kinds)
+                })
+                .contains(&index)
+        {
             out.push('〖');
             write_node(out, selected, current_style);
             out.push('〗');
@@ -6912,16 +6942,7 @@ fn write_nodes_c_tracking(
     // As in `write_nodes_tracking`: the pairs open, and the scripts on
     // nothing grouped.
     let mut within = 0_usize;
-    let grouped_at = if children.iter().any(|&id| {
-        matches!(*arena.node(id), CompactNode::Row(_))
-            && lead_kind_c(arena, id) == LeadKind::Switched
-    }) {
-        let kinds: SmallVec<[LeadKind; 8]> =
-            children.iter().map(|&id| lead_kind_c(arena, id)).collect();
-        grouped_scripts(&kinds)
-    } else {
-        SmallVec::new()
-    };
+    let mut grouped_at: Option<SmallVec<[usize; 2]>> = None;
     for (index, &id) in children.iter().enumerate() {
         if let CompactNode::StyleSwitch(value) = *arena.node(id) {
             current_style = MathStyle::branch_from_switch(value);
@@ -7037,7 +7058,23 @@ fn write_nodes_c_tracking(
             middle = true;
             out.push('║');
             out.push(glyph);
-        } else if !grouped_at.is_empty() && grouped_at.contains(&index) {
+        } else if matches!(
+            node,
+            CompactNode::Row(_)
+                | CompactNode::Subscript { .. }
+                | CompactNode::Superscript { .. }
+                | CompactNode::SubSup { .. }
+        ) && matches!(
+            lead_kind_c(arena, id),
+            LeadKind::Script | LeadKind::Switched
+        ) && grouped_at
+            .get_or_insert_with(|| {
+                let kinds: SmallVec<[LeadKind; 8]> =
+                    children.iter().map(|&id| lead_kind_c(arena, id)).collect();
+                grouped_scripts(&kinds)
+            })
+            .contains(&index)
+        {
             out.push('〖');
             write_node_c(out, arena, selected, current_style);
             out.push('〗');
