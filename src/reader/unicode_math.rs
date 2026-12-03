@@ -3641,8 +3641,8 @@ pub(crate) fn reads_as_text(c: char) -> bool {
 #[inline(never)]
 fn reads_as_text_cached(c: char) -> bool {
     thread_local! {
-        static ANSWERS: [std::cell::Cell<u32>; 64] =
-            const { [const { std::cell::Cell::new(0) }; 64] };
+        static ANSWERS: [std::cell::Cell<u32>; 256] =
+            const { [const { std::cell::Cell::new(0) }; 256] };
     }
     ANSWERS
         .try_with(|answers| classify_cached(answers, c, reads_as_text_uncached))
@@ -3655,8 +3655,8 @@ fn reads_as_text_cached(c: char) -> bool {
 /// that takes the quoted text as an operand (`▒"x"`, `¯"x"`) does not.
 pub(crate) fn recovers_quotes_after(c: char) -> bool {
     thread_local! {
-        static ANSWERS: [std::cell::Cell<u32>; 32] =
-            const { [const { std::cell::Cell::new(0) }; 32] };
+        static ANSWERS: [std::cell::Cell<u32>; 128] =
+            const { [const { std::cell::Cell::new(0) }; 128] };
     }
     if c.is_ascii() {
         return false;
