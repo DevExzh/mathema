@@ -609,6 +609,10 @@ struct Parser<'i> {
     diags: Vec<Diagnostic>,
     seen: HashSet<String>,
     last_error_offset: Option<usize>,
+    /// Whether a request control was installed when parsing began. Without
+    /// one every checkpoint is a no-op, so `next_item` skips the call. A
+    /// control is installed for a whole call, never in the middle of a parse.
+    controlled: bool,
 }
 
 fn warning(message: String) -> Diagnostic {
@@ -701,6 +705,7 @@ impl<'i> Parser<'i> {
             diags: Vec::new(),
             seen: HashSet::new(),
             last_error_offset: None,
+            controlled: crate::error::request_control_active(),
         }
     }
 
@@ -763,7 +768,9 @@ impl<'i> Parser<'i> {
     }
 
     fn next_item(&mut self) -> Result<Item<'i>> {
-        crate::error::request_checkpoint(1)?;
+        if self.controlled {
+            crate::error::request_checkpoint(1)?;
+        }
         self.arena.check_limits()?;
         loop {
             self.event_start = self.reader.buffer_position() as usize;

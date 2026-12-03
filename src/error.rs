@@ -487,8 +487,8 @@ pub(crate) fn active_request_control() -> Option<RequestControl> {
 }
 
 /// Whether the current thread is inside a controlled request. This lets
-/// optional work accounting avoid adding a tree walk to ordinary rendering.
-#[cfg(feature = "render")]
+/// optional work accounting avoid adding a tree walk to ordinary rendering,
+/// and lets a reader skip its per-token checkpoints when nothing counts them.
 pub(crate) fn request_control_active() -> bool {
     ACTIVE_CONTROL.with(|slot| slot.borrow().is_some())
 }

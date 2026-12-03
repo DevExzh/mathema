@@ -856,3 +856,43 @@ fn mtef_decoder_reservations_follow_available_input_and_request_limits() {
     control.checkpoint(65_535).unwrap();
     check_allocations(|| mathema::from_mtef_bytes_with_control(&input, &config, &control));
 }
+
+/// A thread-local destructor that runs a controlled OMML read must still find
+/// the request control alive. The control's storage is first touched by the
+/// uncontrolled read, so it is destroyed after the hook registered later.
+#[test]
+fn controlled_omml_read_works_in_a_later_thread_local_destructor() {
+    use mathema::reader::{Reader, omml::OmmlReader};
+    use std::cell::Cell;
+    use std::sync::atomic::{AtomicU8, Ordering};
+
+    fn read() -> mathema::Result<()> {
+        OmmlReader::parse_compact("<m:oMath/>", &Config::default()).map(drop)
+    }
+    static OUTCOME: AtomicU8 = AtomicU8::new(0);
+    struct AtExit(Cell<bool>);
+    impl Drop for AtExit {
+        fn drop(&mut self) {
+            if self.0.get() {
+                let done = catch_unwind(|| RequestControl::with_max_work(16).scope(read));
+                let outcome = match done {
+                    Ok(Ok(())) => 1,
+                    Ok(Err(_)) => 3,
+                    Err(_) => 2,
+                };
+                OUTCOME.store(outcome, Ordering::SeqCst);
+            }
+        }
+    }
+    thread_local! {
+        static HOOK: AtExit = const { AtExit(Cell::new(false)) };
+    }
+    thread::spawn(|| {
+        read().unwrap();
+        HOOK.with(|hook| hook.0.set(true));
+        RequestControl::new().scope(read).unwrap();
+    })
+    .join()
+    .unwrap();
+    assert_eq!(OUTCOME.load(Ordering::SeqCst), 1);
+}
