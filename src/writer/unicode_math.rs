@@ -861,89 +861,132 @@ impl MathWriter for UnicodeMathWriter {
 fn write_compact_limited_validated(expr: &CompactExpr, limits: OutputLimits) -> Result<String> {
     let mut out = OutputBuffer::new(256, limits);
     let arena = &expr.arena;
-    GROUPED_BASE_FITS.set(None);
+    WRITTEN_ROOTS.set(Some(expr.roots));
     write_nodes_c_with_style(&mut out, arena, expr.roots, MathStyle::from(expr.display));
     out.finish()
 }
 
-/// Whether the expression being written is shallow enough that a script on
-/// nothing may take a base of two empty atoms (see [`group_script`]), which
-/// the reader nests two levels deeper than an empty base: output of an
-/// expression within the depth limit reads back. Otherwise the script is
-/// written as it is. The height of every node of the arena is found once
-/// (an arena of fewer nodes than the limit cannot be that deep); a cycle
-/// or a node too high anywhere in it counts as no room.
+/// Whether the script on nothing `id` lies shallow enough in the expression
+/// being written that it may take a base of two empty atoms (see
+/// [`group_script`]), which the reader nests [`GROUPED_BASE_ROOM`] levels
+/// below the script: output of an expression within the depth limit reads
+/// back. Otherwise the script is written as it is. The depth of every node is
+/// found once per write, and only for an arena that could be that deep.
 #[cold]
 #[inline(never)]
-fn grouped_base_fits(arena: &AstArena) -> bool {
-    let limit = crate::error::DEFAULT_MAX_DEPTH.saturating_sub(2);
+fn grouped_base_room(arena: &AstArena, id: NodeId) -> usize {
+    let limit = crate::error::DEFAULT_MAX_DEPTH;
     let count = arena.nodes().len();
-    if count <= limit {
-        return true;
+    if count + GROUPED_BASE_ROOM <= limit {
+        return GROUPED_BASE_ROOM;
     }
-    // Found once for the expression being written, not once per script.
-    match GROUPED_BASE_FITS.get() {
-        Some(fits) => fits,
-        None => {
-            let fits = arena_height_within(arena, limit);
-            GROUPED_BASE_FITS.set(Some(fits));
-            fits
-        },
+    // Found once for the arena being written (a write starts by naming its
+    // roots), and looked up only when some node is deep.
+    if let Some(roots) = WRITTEN_ROOTS.take() {
+        let deepest =
+            NODE_DEPTHS.with_borrow_mut(|depths| node_depths(arena, roots, limit, depths));
+        ALL_HAVE_ROOM.set(usize::from(deepest) + GROUPED_BASE_ROOM <= limit);
     }
+    if ALL_HAVE_ROOM.get() {
+        return GROUPED_BASE_ROOM;
+    }
+    NODE_DEPTHS.with_borrow(|depths| match depths.get(id.index()) {
+        Some(&depth) if depths.len() == count => limit.saturating_sub(usize::from(depth)),
+        _ => 0,
+    })
 }
+
+/// Levels the reader nests the base of two empty atoms below its script.
+const GROUPED_BASE_ROOM: usize = 2;
 
 thread_local! {
-    /// Whether the expression being written leaves room for the base of two
-    /// empty atoms (see [`grouped_base_fits`]); unknown when its writing
-    /// starts.
-    static GROUPED_BASE_FITS: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    /// The roots of the expression being written, until the depths of its
+    /// nodes are found (see [`grouped_base_room`]).
+    static WRITTEN_ROOTS: std::cell::Cell<Option<crate::ast::compact::NodeSpan>> =
+        const { std::cell::Cell::new(None) };
+    /// Whether every node of the expression being written has room.
+    static ALL_HAVE_ROOM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The depth of each node of the expression being written, if found.
+    static NODE_DEPTHS: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// Whether no node of `arena` is higher than `limit` (see
-/// [`grouped_base_fits`]), with no cycle.
-fn arena_height_within(arena: &AstArena, limit: usize) -> bool {
-    const UNKNOWN: u8 = u8::MAX;
-    const VISITING: u8 = u8::MAX - 1;
-    let count = arena.nodes().len();
-    let mut height = vec![UNKNOWN; count];
-    let mut stack: Vec<(NodeId, bool)> = Vec::new();
-    for start in 0..count {
-        let Ok(raw) = u32::try_from(start) else {
-            return false;
+/// The deepest each node of `arena` lies below `roots` (a root at 1), into
+/// `depths`; past `limit` (or unreached) a node counts as too deep. A node is
+/// visited again only when found deeper, so a cycle ends at the limit.
+/// Returns the deepest of all.
+fn node_depths(
+    arena: &AstArena,
+    roots: crate::ast::compact::NodeSpan,
+    limit: usize,
+    depths: &mut Vec<u8>,
+) -> u8 {
+    const TOO_DEEP: u8 = u8::MAX;
+    const UNREACHED: u8 = 0;
+    // Depths past the limit are not told apart.
+    let limit = u8::try_from(limit)
+        .unwrap_or(TOO_DEEP - 1)
+        .min(TOO_DEEP - 1);
+    depths.clear();
+    depths.resize(arena.nodes().len(), UNREACHED);
+    let mut stack: Vec<(NodeId, u8)> = Vec::new();
+    // A leaf (or empty row) is found where it is met, and any other node
+    // pushed.
+    let meet = |depths: &mut Vec<u8>, stack: &mut Vec<(NodeId, u8)>, id: NodeId, depth: u8| {
+        let leaf = match arena.try_node(id) {
+            None => return,
+            Some(CompactNode::Identifier(_) | CompactNode::Number(_) | CompactNode::Symbol(..)) => {
+                true
+            },
+            Some(CompactNode::Row(span)) => span.is_empty(),
+            Some(_) => false,
         };
-        if height[start] != UNKNOWN {
+        if leaf && depth <= limit {
+            let slot = &mut depths[id.index()];
+            *slot = (*slot).max(depth);
+        } else {
+            stack.push((id, depth));
+        }
+    };
+    for &id in arena.children(roots) {
+        meet(depths, &mut stack, id, 1);
+    }
+    while let Some((id, depth)) = stack.pop() {
+        let slot = &mut depths[id.index()];
+        if depth > limit {
+            *slot = TOO_DEEP;
             continue;
         }
-        stack.push((NodeId::new(raw), false));
-        while let Some((id, done)) = stack.pop() {
-            // A node pushed by two parents is found once.
-            if !done && height[id.index()] != UNKNOWN {
-                continue;
-            }
-            let children = crate::ast::compact_children(arena, arena.node(id));
-            if done {
-                let mut tallest = 0_usize;
-                for child in children {
-                    tallest = tallest.max(usize::from(height[child.index()]) + 1);
+        if *slot != UNREACHED && *slot >= depth {
+            continue;
+        }
+        *slot = depth;
+        let below = depth + 1;
+        match *arena.node(id) {
+            CompactNode::Row(span) => {
+                for &child in arena.children(span) {
+                    meet(depths, &mut stack, child, below);
                 }
-                if tallest > limit {
-                    return false;
+            },
+            CompactNode::Subscript { base, sub: script }
+            | CompactNode::Superscript { base, sup: script } => {
+                meet(depths, &mut stack, base, below);
+                meet(depths, &mut stack, script, below);
+            },
+            ref node => {
+                for child in crate::ast::compact_children(arena, node) {
+                    meet(depths, &mut stack, child, below);
                 }
-                height[id.index()] = u8::try_from(tallest).unwrap_or(VISITING);
-                continue;
-            }
-            height[id.index()] = VISITING;
-            stack.push((id, true));
-            for child in children {
-                match height[child.index()] {
-                    VISITING => return false,
-                    UNKNOWN => stack.push((child, false)),
-                    _ => {},
-                }
-            }
+            },
         }
     }
-    true
+    let mut deepest = 0;
+    for depth in depths.iter_mut() {
+        deepest = deepest.max(*depth);
+        if *depth == UNREACHED {
+            *depth = TOO_DEEP;
+        }
+    }
+    deepest
 }
 
 fn table_loss(arena: &AstArena, table: &CompactNode) -> Option<String> {
@@ -2275,8 +2318,8 @@ fn next_grouped(grouped: &mut SmallVec<[usize; 2]>, index: usize) -> bool {
 /// script deeper. Returns whether the script was so written, not grouped.
 #[cold]
 #[inline(never)]
-fn group_script(out: &mut dyn UnicodeSink, start: usize) -> bool {
-    if out[start..].starts_with("〖〗") {
+fn group_script(out: &mut dyn UnicodeSink, start: usize, base: bool) -> bool {
+    if base && out[start..].starts_with("〖〗") {
         out.insert_str(start + '〖'.len_utf8(), "\u{200B}\u{200B}");
         true
     } else {
@@ -5061,7 +5104,7 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
             )
         {
             write_node(out, selected, current_style);
-            script_grouped = group_script(out, start);
+            script_grouped = group_script(out, start, true);
         } else if grouped {
             write_nary(out, node, current_style, true);
         } else {
@@ -7647,10 +7690,11 @@ fn write_nodes_c_tracking(
             }
         } else if may_group_script_c(arena, id)
             && groups_script_c(arena, children, index, &mut grouped_at)
-            && grouped_base_fits(arena)
+            && let room = grouped_base_room(arena, id)
+            && room > 0
         {
             write_node_c(out, arena, selected, current_style);
-            script_grouped = group_script(out, start);
+            script_grouped = group_script(out, start, room >= GROUPED_BASE_ROOM);
         } else if identifier {
             write_word_c(out, arena, selected);
         } else if grouped {

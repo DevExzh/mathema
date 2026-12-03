@@ -990,18 +990,30 @@ fn round_eleven_output_at_the_depth_limit_reads_back() {
             for input in [
                 format!(r"z^{{\sum+\prime_{{{nested}}}}}"),
                 format!(r"z^{{{{}}^{{{nested}}}{{}}^j{{\tiny{{}}^m}}a}}"),
-                // At the limit a script on nothing is written as it is.
-                format!(
-                    r"{}{{{{}}^m\tiny}}a{}",
-                    r"\sqrt{".repeat(125),
-                    "}".repeat(125)
-                ),
             ] {
                 let unicode = written_on_every_route(&input, Format::LaTeX);
                 assert!(
                     convert(&unicode, Format::UnicodeMath, Format::MathML).is_ok(),
                     "{input}: {unicode}"
                 );
+            }
+            // Near the limit a script on nothing takes the base of two empty
+            // atoms while it has room, then a group, which nests it one
+            // level less; it never takes the letter after it.
+            for (depth, spelling) in [(124, "〖\u{200B}\u{200B}〗^m a"), (125, "〖〖〗^m〗a")]
+            {
+                for wrap in [r"\sqrt{", r"x^{", r"\frac{"] {
+                    let close = if wrap == r"\frac{" { "}{b}" } else { "}" };
+                    let input = format!(
+                        r"{}{{{{}}^m\tiny}}a{}",
+                        wrap.repeat(depth),
+                        close.repeat(depth)
+                    );
+                    let unicode = written_on_every_route(&input, Format::LaTeX);
+                    assert!(unicode.contains(spelling), "{depth} {wrap}: {unicode}");
+                    let reread = convert(&unicode, Format::UnicodeMath, Format::MathML);
+                    assert!(reread.is_ok(), "{depth} {wrap}: {unicode}");
+                }
             }
         })
         .unwrap()
