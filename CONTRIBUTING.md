@@ -84,10 +84,12 @@ support. It uploads the verified tarball with `--access public --provenance`.
 The first release includes the W3C-generated MathML entities, their licence,
 the Latin Modern notices and the scoped npm package. When preparing the tag,
 replace `Unreleased` on the `[0.1.0]` changelog heading with the release date.
-Land that release commit on `main`, then tag its exact SHA and push the tag.
+Land that release commit on `main`, check it out locally and confirm its SHA
+before tagging it.
 
 ```sh
-git tag -a v0.1.0 <release-commit> -m "Mathema 0.1.0"
+git show -s --oneline HEAD
+git tag -a v0.1.0 -m "Mathema 0.1.0" HEAD
 git push origin refs/tags/v0.1.0
 ```
 
