@@ -416,7 +416,7 @@ fn function_names_are_identifiers() {
             r"\lim_n",
         ),
         // Not a function's name.
-        (r#"<mi mathvariant="normal">sin</mi>"#, "sin"),
+        (r#"<mi mathvariant="normal">sin</mi>"#, r"\mathrm{sin}"),
     ] {
         let theirs = format!(r#"<math display="block">{theirs}</math>"#);
         assert_eq!(
@@ -1668,4 +1668,14 @@ fn token_and_row_paint_stays_with_its_content() {
         assert_eq!(result.to_png().unwrap(), expected.to_png().unwrap());
         assert_eq!(result.to_jpeg().unwrap(), expected.to_jpeg().unwrap());
     }
+}
+
+#[test]
+fn explicitly_upright_words_remain_one_identifier() {
+    for word in ["ab", "sin", "résumé"] {
+        let tokens = format!(r#"<mi mathvariant="normal">{word}</mi><mi>x</mi>"#);
+        assert_eq!(read(&tokens, LaTeX), format!(r"\mathrm{{{word}}}x"));
+        assert_eq!(inner(&read(&tokens, MathML)), tokens);
+    }
+    assert_eq!(read("<mi>sin</mi><mi>x</mi>", LaTeX), r"\sin x");
 }

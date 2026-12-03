@@ -2363,11 +2363,12 @@ impl<'a> MathmlCompactParser<'a> {
 
     /// Read the name an U+2061 follows, or that of its scripts, as a function.
     fn mark_applied_function(&mut self, id: NodeId, alone: bool) {
-        // One letter is a function name where it is upright.
+        // An upright identifier followed by ApplyFunction names the function.
         if let CompactNode::Styled(TextStyle::Normal, span) = *self.arena.node(id)
             && let &[letter] = self.arena.children(span)
             && let CompactNode::Identifier(name) = *self.arena.node(letter)
-            && single_accent_char(self.arena.str_val(name)).is_some_and(char::is_alphabetic)
+            && !self.arena.str_val(name).is_empty()
+            && single_accent_char(self.arena.str_val(name)).is_none_or(char::is_alphabetic)
         {
             if let Some(attrs) = self.arena.attrs(letter).cloned() {
                 self.arena.add_attrs(id, &attrs);
@@ -2761,18 +2762,13 @@ impl<'a> MathmlCompactParser<'a> {
         if let Some(variant) = mathvariant
             && let Some(style) = mathvariant_to_style(&variant)
             && self.mathvariant_style != Some(style)
-            // `normal` only undoes the italics of a lone letter.
+            // Preserve the explicit upright font on a word as well as a variable.
             && (style != TextStyle::Normal
                 || self.mathvariant_style.is_some()
-                || single_accent_char(&text).is_none_or(has_math_italic))
+                || !text.is_empty() && single_accent_char(&text).is_none_or(has_math_italic))
             && (style != TextStyle::Italic
                 || self.mathvariant_style.is_some()
                 || text.chars().count() > 1)
-            && !(style == TextStyle::Normal
-                && text.chars().count() > 1
-                && self
-                    .mathvariant_style
-                    .is_none_or(|inherited| inherited == TextStyle::Normal))
         {
             let inner = self.arena.push_node(CompactNode::Identifier(sid));
             let span = self.arena.push_children_deferred(&[inner]);
@@ -6226,7 +6222,7 @@ mod tests {
             ),
             (
                 r#"<math><mi mathvariant="normal">lim</mi></math>"#,
-                MathNode::Identifier("lim".into()),
+                MathNode::Styled(TextStyle::Normal, vec![MathNode::Identifier("lim".into())]),
             ),
         ] {
             assert_eq!(parse_one(xml), node);

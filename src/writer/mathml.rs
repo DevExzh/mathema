@@ -2316,7 +2316,7 @@ fn write_node_in(
 
         MathNode::Styled(style, children)
             if w.plain_font()
-                && matches!(&children[..], [MathNode::Identifier(s)] if is_upright_letter(*style, s)) =>
+                && matches!(&children[..], [MathNode::Identifier(s)] if is_upright_identifier(*style, s)) =>
         {
             let [MathNode::Identifier(letter)] = &children[..] else {
                 return Ok(());
@@ -2763,8 +2763,11 @@ fn is_lone_letter(text: &str) -> bool {
 
 /// Whether `\mathrm` of one letter is an upright `<mi>`. A Greek capital is
 /// upright without.
-fn is_upright_letter(style: TextStyle, text: &str) -> bool {
-    style == TextStyle::Normal && is_lone_letter(text) && !is_lone_greek_capital(text)
+fn is_upright_identifier(style: TextStyle, text: &str) -> bool {
+    style == TextStyle::Normal
+        && !text.is_empty()
+        && !is_lone_greek_capital(text)
+        && single_operator_char(text).is_none_or(has_math_italic)
 }
 
 fn write_mi(w: &mut XmlWriter, s: &str) -> Result<()> {
@@ -4192,7 +4195,7 @@ fn write_bare_node_fast(
             if buf.plain_font()
                 && let &[only] = arena.children(span)
                 && let CompactNode::Identifier(sid) = *arena.node(only)
-                && is_upright_letter(style, arena.str_val(sid))
+                && is_upright_identifier(style, arena.str_val(sid))
                 && arena.attrs(only).is_none()
             {
                 buf.push_str(UPRIGHT);
