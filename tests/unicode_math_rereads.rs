@@ -198,6 +198,7 @@ fn scripted_group_bases_read_back() {
             r"\frac{{\iff_2^x}_x}{x}x",
             "〖\u{2005}⟺〖\u{2005}〗_2^x〗_x/x x",
         ),
+        (r"\frac{{\Longleftrightarrow_2^x}_x}{x}x", "〖⟺_2^x〗_x/x x"),
         (r"\frac{{x_1}^2}{y}", "〖x_1〗^2/y"),
     ] {
         assert_eq!(rereads(input, Format::LaTeX), written, "{input}");

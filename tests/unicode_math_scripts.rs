@@ -389,3 +389,39 @@ fn a_prime_after_an_angle_bracket_stays_a_prime() {
         );
     }
 }
+
+/// A prime after a bracket that opens no group keeps its space: an escaped
+/// literal bracket (`\〖`, `\(`) or the glyph of an explicit fence side
+/// (`├(x┤(`, whose `(` closes the fence) would take the prime as its
+/// superscript without it. A real opener still drops it (`\pod'+1` is
+/// `(′)`), and a lone `⟨` keeps it.
+#[test]
+fn a_prime_after_a_literal_or_fence_bracket_stays_a_prime() {
+    for (input, written) in [
+        ("\\〖 ′", "\\〖 ′"),
+        ("∑\\( ′", "∑ \\( ′"),
+        ("├(x┤( ′", "├(x┤( ′"),
+        ("├0(x┤0( ′", "├0(x┤0( ′"),
+        ("∑_i⟨ ′", "∑_i ⟨ ′"),
+    ] {
+        assert_eq!(unicode_math(input), written, "{input}");
+        assert_eq!(unicode_math(written), written, "{input}");
+        let mathml = convert(written, Format::UnicodeMath, Format::MathML).unwrap();
+        assert!(!mathml.contains("<msup"), "{input}: {mathml}");
+        // The prime is an operator of its own, not a script on the bracket
+        // or the fence.
+        assert!(mathml.contains("<mo>′</mo>"), "{input}: {mathml}");
+    }
+    // From MathML, where the bracket is a plain operator.
+    let mathml = "<math><mo>∑</mo><mo>(</mo><mo>′</mo></math>";
+    let written = convert(mathml, Format::MathML, Format::UnicodeMath).unwrap();
+    assert!(
+        !convert(&written, Format::UnicodeMath, Format::MathML)
+            .unwrap()
+            .contains("<msup"),
+        "{written}"
+    );
+    let pod = convert(r"\pod'+1", Format::LaTeX, Format::UnicodeMath).unwrap();
+    // `\pod` writes a fixed-size pair, whose opening side opens a group.
+    assert!(pod.contains("(′┤"), "{pod}");
+}

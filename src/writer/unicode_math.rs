@@ -4707,8 +4707,20 @@ fn after_opening(out: &str) -> bool {
 /// group, so that a space after it is dropped and a prime there stays a
 /// prime. After `⟨`, which the reader may also take as an operator, the
 /// space keeps a prime from being a script on what is before.
+///
+/// A bracket escaped as a literal (`\(`, `\〖`) or that is the glyph of a
+/// closing fence side (`┤(`, `┤0(`) opens no group: the space keeps a prime
+/// after it from being a script on it. An opening side (`├0(′┤0)`) does.
 fn opens_group(out: &str) -> bool {
-    out.ends_with(['(', '[', '{', '〖'])
+    let Some(before) = out.strip_suffix(['(', '[', '{', '〖']) else {
+        return false;
+    };
+    let escaped = before.len() - before.trim_end_matches('\\').len();
+    let closing_side = before
+        .strip_suffix(['0', '1', '2', '3', '4'])
+        .unwrap_or(before)
+        .ends_with('┤');
+    escaped % 2 == 0 && !closing_side
 }
 
 fn needs_space_before_with_style(node: &MathNode, style: MathStyle) -> bool {
