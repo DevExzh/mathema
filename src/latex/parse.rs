@@ -7585,7 +7585,7 @@ impl LatexCompactParser {
         let (input, model) = parse_optional_model(input)?;
         let (input, _) = ws(input)?;
         let (input, color) = braced_text(input)?;
-        let (input, content_id) = self.parse_required_group(input)?;
+        let (input, content_id) = self.parse_colorbox_body(input)?;
         let content_id = self.color_content(content_id, color);
         let bg_color = self.resolve_box_color(model.as_deref(), color);
         let bg_sid = self.arena.push_str(&bg_color);
@@ -7613,7 +7613,7 @@ impl LatexCompactParser {
         let (input, bg_model) = parse_optional_model(input)?;
         let (input, _) = ws(input)?;
         let (input, bg_color) = braced_text(input)?;
-        let (input, content_id) = self.parse_required_group(input)?;
+        let (input, content_id) = self.parse_colorbox_body(input)?;
         let content_id = self.color_content(content_id, bg_color);
         let bg = self.resolve_box_color(bg_model.as_deref().or(frame_model.as_deref()), bg_color);
         let frame = self.resolve_box_color(frame_model.as_deref(), frame_color);

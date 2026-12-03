@@ -1999,15 +1999,18 @@ fn latex_color_profiles_preserve_names_and_transparent_frames() {
         from_mathml(css).unwrap().to_latex_with(&pdf).unwrap(),
         r"\textcolor[HTML]{228b22}{x}"
     );
-    for input in [
-        r"\textcolor{transparent}{x}",
-        r"\colorbox{transparent}{x}",
-        r"\fcolorbox{red}{transparent}{x}",
-        r"\colorbox{#ff00}{x}",
-        r"\textcolor{#12345680}{x}",
+    for (input, katex) in [
+        (r"\textcolor{transparent}{x}", r"\textcolor{transparent}{x}"),
+        (r"\colorbox{transparent}{x}", r"\colorbox{transparent}{$x$}"),
+        (
+            r"\fcolorbox{red}{transparent}{x}",
+            r"\fcolorbox{red}{transparent}{$x$}",
+        ),
+        (r"\colorbox{#ff00}{x}", r"\colorbox{#ff00}{$x$}"),
+        (r"\textcolor{#12345680}{x}", r"\textcolor{#12345680}{x}"),
     ] {
         let (output, ds) = mathema::convert_with_diagnostics(input, LaTeX, LaTeX).unwrap();
-        assert_eq!(output, input);
+        assert_eq!(output, katex);
         assert!(ds.is_empty(), "{ds:?}");
         let (output, ds) =
             mathema::convert_with_config_and_diagnostics(input, LaTeX, LaTeX, &pdf).unwrap();

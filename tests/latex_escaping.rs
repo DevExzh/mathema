@@ -519,7 +519,10 @@ fn color_arguments_are_inert() {
         };
         // A background alone draws no frame.
         assert_eq!(write(vec![boxed(spec, None)]), "x");
-        assert_eq!(write(vec![boxed("red", Some(spec))]), r"\colorbox{red}{x}");
+        assert_eq!(
+            write(vec![boxed("red", Some(spec))]),
+            r"\colorbox{red}{$x$}"
+        );
         assert_eq!(write(vec![boxed(spec, Some("red"))]), r"\boxed{x}");
         let color = MathNode::Color {
             color: spec.into(),
@@ -551,7 +554,7 @@ fn color_arguments_are_inert() {
         .unwrap()
         .to_latex_with_diagnostics()
         .unwrap();
-    assert_eq!(latex, r"\fcolorbox{red}{#ff0000}{x}");
+    assert_eq!(latex, r"\fcolorbox{red}{#ff0000}{$x$}");
     assert!(lost.is_empty());
 }
 
@@ -580,12 +583,12 @@ fn dropped_colors_leave_a_stable_expression() {
             r"\begin{array}{c}\cellcolor{a=b}x\end{array}",
             r"\begin{array}{c} x \end{array}",
         ),
-        (r"\colorbox{my_c}{x}", r"\colorbox{my_c}{x}"),
+        (r"\colorbox{my_c}{x}", r"\colorbox{my_c}{$x$}"),
         (
             r"\textcolor{red!30!ForestGreen}{x}",
             r"\textcolor{red!30!ForestGreen}{x}",
         ),
-        (r"\colorbox{red!!+}{x}", r"\colorbox{red!!+}{x}"),
+        (r"\colorbox{red!!+}{x}", r"\colorbox{red!!+}{$x$}"),
     ] {
         let read = mathema::from_latex(input).unwrap();
         assert_eq!(read.to_latex().unwrap(), latex, "{input}");

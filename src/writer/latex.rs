@@ -4286,7 +4286,9 @@ fn write_box_content(buf: &mut LatexBuffer, arena: &AstArena, content: NodeId) {
     if buf.latex_profile == LatexProfile::PdfLaTeX {
         write_math_wrapped_content(buf, arena, content);
     } else {
+        buf.push('$');
         write_wrapped_content(buf, arena, content);
+        buf.push('$');
     }
 }
 
@@ -5009,24 +5011,24 @@ mod tests {
             (Some(r"a\ "), None, "x"),
             (Some(r"a\%"), None, "x"),
             (Some("{red}"), None, "x"),
-            (Some("red"), Some(r"b\"), r"\colorbox{red}{x}"),
+            (Some("red"), Some(r"b\"), r"\colorbox{red}{$x$}"),
             (Some(r"r\"), Some("blue"), r"\boxed{x}"),
-            (Some("red"), Some("blue"), r"\fcolorbox{blue}{red}{x}"),
+            (Some("red"), Some("blue"), r"\fcolorbox{blue}{red}{$x$}"),
             (
                 Some("#ff0000"),
                 Some("red!50!blue"),
-                r"\fcolorbox{red!50!blue}{#ff0000}{x}",
+                r"\fcolorbox{red!50!blue}{#ff0000}{$x$}",
             ),
-            (Some("rgb(1, 2, 3)"), None, r"\colorbox{#010203}{x}"),
+            (Some("rgb(1, 2, 3)"), None, r"\colorbox{#010203}{$x$}"),
             (Some(r"\input{pwn}"), Some("red"), r"\boxed{x}"),
-            (Some("red"), Some(r"\write18{ls}"), r"\colorbox{red}{x}"),
+            (Some("red"), Some(r"\write18{ls}"), r"\colorbox{red}{$x$}"),
             (Some("^^5cinput"), None, "x"),
             (Some("#1"), None, "x"),
             (Some("red\n\nblue"), None, "x"),
             (Some(r"\def\ "), None, "x"),
             (Some(r"\newcommand\left"), None, "x"),
             (Some(r"\verb|%"), Some("red"), r"\boxed{x}"),
-            (Some("red"), Some(r"\verb|%"), r"\colorbox{red}{x}"),
+            (Some("red"), Some(r"\verb|%"), r"\colorbox{red}{$x$}"),
             (Some(r"\global"), None, "x"),
             (Some("\\\u{e9}"), None, "x"),
             (Some("a\\\u{e9}\\"), None, "x"),
@@ -6341,12 +6343,12 @@ mod tests {
 
     #[test]
     fn colorbox_roundtrip() {
-        assert_eq!(roundtrip("\\colorbox{teal}{B}"), r"\colorbox{teal}{B}");
+        assert_eq!(roundtrip("\\colorbox{teal}{B}"), r"\colorbox{teal}{$B$}");
         assert_eq!(
             roundtrip("\\colorbox{#ff0000}{B}"),
-            r"\colorbox{#ff0000}{B}"
+            r"\colorbox{#ff0000}{$B$}"
         );
-        assert_eq!(roundtrip(r"\colorbox{#f00}{B}"), r"\colorbox{#f00}{B}");
+        assert_eq!(roundtrip(r"\colorbox{#f00}{B}"), r"\colorbox{#f00}{$B$}");
         assert_eq!(
             portable_roundtrip(r"\colorbox{#ff0000}{B}"),
             r"\colorbox[HTML]{ff0000}{\ensuremath{B}}"
@@ -6357,16 +6359,16 @@ mod tests {
     fn fcolorbox_roundtrip() {
         assert_eq!(
             roundtrip("\\fcolorbox{blue}{red}{C}"),
-            r"\fcolorbox{blue}{red}{C}"
+            r"\fcolorbox{blue}{red}{$C$}"
         );
         for (input, expected) in [
             (
                 r"\fcolorbox{red}{#ff0000}{C}",
-                r"\fcolorbox{red}{#ff0000}{C}",
+                r"\fcolorbox{red}{#ff0000}{$C$}",
             ),
             (
                 r"\fcolorbox{#ff0000}{red}{C}",
-                r"\fcolorbox{#ff0000}{red}{C}",
+                r"\fcolorbox{#ff0000}{red}{$C$}",
             ),
         ] {
             let first = roundtrip(input);

@@ -5,6 +5,29 @@ use std::fs;
 use std::process::Command;
 
 #[test]
+fn katex_color_boxes_keep_their_math_body_on_reread() {
+    let tex = mathema::from_latex(r"\colorbox{yellow}{$\frac ab$}").unwrap();
+    let xml = mathema::from_mathml(
+        "<menclose notation='box' mathbackground='yellow'><mfrac><mi>a</mi><mi>b</mi></mfrac></menclose>",
+    )
+    .unwrap();
+    for parsed in [tex, xml] {
+        let latex = parsed.to_latex().unwrap();
+        assert_eq!(latex, r"\colorbox{yellow}{$\frac{a}{b}$}");
+        let reread = mathema::from_latex(&latex).unwrap();
+        assert_eq!(reread.expr(), parsed.expr());
+        assert_eq!(reread.to_latex().unwrap(), latex);
+    }
+    let nested = mathema::from_latex(r"\fcolorbox{blue}{red}{\colorbox{yellow}{x^2}}").unwrap();
+    let latex = nested.to_latex().unwrap();
+    assert_eq!(
+        latex,
+        r"\fcolorbox{blue}{red}{$\colorbox{yellow}{$x^{2}$}$}"
+    );
+    assert_eq!(mathema::from_latex(&latex).unwrap().expr(), nested.expr());
+}
+
+#[test]
 fn portable_symbols_keep_their_atom_class_and_report_unmapped_text() {
     use mathema::ast::{MathExpr, MathNode, SymbolKind};
     use mathema::writer::{Writer, latex::LatexWriter};

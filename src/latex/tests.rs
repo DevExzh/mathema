@@ -5146,7 +5146,7 @@ fn color_spec_ending_in_control_space_round_trips() {
         ),
         (
             r"\rowcolors{1}{a\ }{blue}\begin{array}{c}b\\c\end{array}",
-            r"\begin{array}{c} \mathord{b} \\ \colorbox{blue}{c} \end{array}",
+            r"\begin{array}{c} \mathord{b} \\ \colorbox{blue}{$c$} \end{array}",
         ),
         ("\\colorbox{x\\colorbox{Zb%:\r\n[\u{c}1\\rm\t}*J\\\t}J", "J"),
     ] {
@@ -5169,19 +5169,19 @@ fn color_names_with_a_control_space_are_defined_and_looked_up_alike() {
     for (input, expected) in [
         (
             r"\definecolor{a\ }{rgb}{1,0,0}\colorbox{a\ }{J}",
-            r"\colorbox{#ff0000}{J}",
+            r"\colorbox{#ff0000}{$J$}",
         ),
         (
             r"\colorlet{c\ }{red}\colorbox{c\ }{J}",
-            r"\colorbox{#ff0000}{J}",
+            r"\colorbox{#ff0000}{$J$}",
         ),
         (
             r"\colorlet{c\ }{red}\colorbox{c\ !50}{J}",
-            r"\colorbox{#ff8080}{J}",
+            r"\colorbox{#ff8080}{$J$}",
         ),
         (
             r"\definecolor{q}{rgb}{1,0,0}\colorbox{ q }{J}",
-            r"\colorbox{#ff0000}{J}",
+            r"\colorbox{#ff0000}{$J$}",
         ),
     ] {
         let out = crate::convert(input, crate::Format::LaTeX, crate::Format::LaTeX).unwrap();

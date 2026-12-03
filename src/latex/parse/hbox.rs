@@ -107,6 +107,22 @@ fn nested_text_style(outer: TextStyle, name: &str, requested: TextStyle) -> Text
 }
 
 impl LatexCompactParser {
+    /// The color-box writer encloses a math body in inline math delimiters.
+    /// Keep the enclosed list as the box's content, including nested boxes.
+    pub(super) fn parse_colorbox_body<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
+        if let Some(math) = input.trim_start().strip_prefix("{$")
+            && let Ok((after, body)) = math_end(math, "$")
+            && let Some(rest) = after.strip_prefix('}')
+        {
+            let (left, nodes) = self.parse_math_list(body)?;
+            if !left.trim().is_empty() {
+                return Err(invalid(left));
+            }
+            return Ok((rest, self.flatten_single(&nodes)));
+        }
+        self.parse_required_group(input)
+    }
+
     pub(super) fn parse_hbox_argument<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
         let (rest, raw) = argument(input)?;
         let mut nodes = SmallVec::new();
