@@ -249,10 +249,32 @@ fn utf8_len(lead: u8) -> usize {
 /// takes what follows (`▒`, `¯`), an empty atom (U+200B), or a symbol of a
 /// pair of fixed size after its `║`.
 fn starts_bare_text(c: char) -> bool {
-    c != '\u{200B}'
-        && !crate::reader::unicode_math::is_literal_operator(c)
-        && starts_text(c)
-        && crate::reader::unicode_math::recovers_quotes_after(c)
+    use crate::reader::unicode_math::{classify, classify_cached};
+    thread_local! {
+        static ANSWERS: [std::cell::Cell<u32>; 256] =
+            const { [const { std::cell::Cell::new(0) }; 256] };
+    }
+    ANSWERS
+        .try_with(|answers| classify_cached(answers, c, bare_text_uncached))
+        .unwrap_or_else(|_| classify(c, bare_text_uncached))
+}
+
+/// [`starts_bare_text`], asking the reader; `None` if it gave no answer.
+#[cold]
+#[inline(never)]
+fn bare_text_uncached(c: char) -> Option<bool> {
+    use crate::reader::unicode_math as reader;
+    if c == '\u{200B}'
+        || c.is_ascii()
+        || reader::is_literal_operator(c)
+        || reader::is_literal_delimiter(c)
+        || reader::is_explicit_delimiter(c)
+        // No symbol of the table is read as text.
+        || crate::unicode::symbols::glyph_class(c).is_some()
+    {
+        return Some(false);
+    }
+    Some(reader::reads_as_text_uncached(c)? && reader::recovers_quotes_after_uncached(c)?)
 }
 
 impl UnicodeSink for OutputBuffer {
@@ -769,11 +791,14 @@ impl UnicodeMathLossVisitor {
         // back as an opening and a closing atom.
         // A symbol between a pair of fixed size that is written between
         // separators (`├0(x║+║́┤0)`) is read back in its class.
-        let paired = if ids.iter().any(|&id| match *arena.node(id) {
-            CompactNode::MathAtom { .. } => true,
-            CompactNode::Symbol(kind, sid) => pair_middle(kind, arena.str_val(sid)).is_some(),
+        let marked = |id: NodeId| match *arena.node(id) {
+            CompactNode::Symbol(kind, sid) => marks_in_pair(kind, arena.str_val(sid)),
             _ => false,
-        }) {
+        };
+        let paired = if ids
+            .iter()
+            .any(|&id| matches!(*arena.node(id), CompactNode::MathAtom { .. }) || marked(id))
+        {
             fixed_pairs_c(arena, ids)
         } else {
             Pairs::new()
@@ -795,11 +820,7 @@ impl UnicodeMathLossVisitor {
             }
             match *arena.node(id) {
                 CompactNode::Middle(sid) if fence && writes_middle(arena.str_val(sid)) => continue,
-                CompactNode::Symbol(kind, sid)
-                    if within > 0 && pair_middle(kind, arena.str_val(sid)).is_some() =>
-                {
-                    continue;
-                },
+                CompactNode::Symbol(..) if within > 0 && marked(id) => continue,
                 CompactNode::MathAtom { content, .. }
                     if !paired.is_empty() && paired.binary_search(&index).is_ok() =>
                 {
@@ -2850,6 +2871,13 @@ fn writes_bare_symbol(kind: SymbolKind, glyph: &str) -> bool {
     !is_literal_symbol(glyph)
         && (kind != SymbolKind::Ordinary || fixed_middle(kind, glyph).is_none())
         && !quotes_name(glyph)
+}
+
+/// Whether a symbol of a list, between a pair of delimiters of fixed size,
+/// is written with its separator mark (`║+`), as [`write_symbol_c`] does.
+fn marks_in_pair(kind: SymbolKind, glyph: &str) -> bool {
+    (kind == SymbolKind::Ordinary || !writes_bare_symbol(kind, glyph))
+        && pair_middle(kind, glyph).is_some()
 }
 
 /// Write a symbol of a list that is not written as its glyph: in a pair of

@@ -3649,27 +3649,10 @@ fn reads_as_text_cached(c: char) -> bool {
         .unwrap_or_else(|_| classify(c, reads_as_text_uncached))
 }
 
-/// Whether the reader, given `c` written bare and then quoted text, perhaps
-/// after a space (`☃"ln"`, `☃ "ln"`), keeps the quotes as text: it recovers
-/// the input from `c` on as text, so the quoted text is lost. A character
-/// that takes the quoted text as an operand (`▒"x"`, `¯"x"`) does not.
-pub(crate) fn recovers_quotes_after(c: char) -> bool {
-    thread_local! {
-        static ANSWERS: [std::cell::Cell<u32>; 128] =
-            const { [const { std::cell::Cell::new(0) }; 128] };
-    }
-    if c.is_ascii() {
-        return false;
-    }
-    ANSWERS
-        .try_with(|answers| classify_cached(answers, c, recovers_quotes_after_uncached))
-        .unwrap_or_else(|_| classify(c, recovers_quotes_after_uncached))
-}
-
 /// `classify(c)`, kept in `answers` by code point: each slot holds a code
 /// point past ASCII shifted left by one and the answer in the low bit (zero
 /// is empty). Only an answer the reader gave is kept.
-fn classify_cached(
+pub(crate) fn classify_cached(
     answers: &[std::cell::Cell<u32>],
     c: char,
     read: fn(char) -> Option<bool>,
@@ -3691,7 +3674,7 @@ fn classify_cached(
 
 /// `read(c)` without a cache; `true` (the cautious answer: quote it) if the
 /// reader gave none.
-fn classify(c: char, read: fn(char) -> Option<bool>) -> bool {
+pub(crate) fn classify(c: char, read: fn(char) -> Option<bool>) -> bool {
     crate::error::unmetered(|| read(c)).unwrap_or(true)
 }
 
@@ -3704,9 +3687,13 @@ fn stopped_early(error: &crate::error::LocatedError) -> bool {
     )
 }
 
+/// Whether the reader, given `c` written bare and then quoted text, perhaps
+/// after a space (`☃"ln"`, `☃ "ln"`), keeps the quotes as text: it recovers
+/// the input from `c` on as text, so the quoted text is lost. A character
+/// that takes the quoted text as an operand (`▒"x"`, `¯"x"`) does not.
 #[cold]
 #[inline(never)]
-fn recovers_quotes_after_uncached(c: char) -> Option<bool> {
+pub(crate) fn recovers_quotes_after_uncached(c: char) -> Option<bool> {
     // Recovered text that holds what follows `c`, a sign that is not
     // `c`'s own (a quote, a bracket).
     let recovers = |follows: &str, sign: char| -> Option<bool> {
@@ -3737,7 +3724,7 @@ fn recovers_quotes_after_uncached(c: char) -> Option<bool> {
 /// `` ` ``, `~`, a quote, a backslash and a lone bracket.
 const ASCII_TEXT: u128 = 0xe800_0001_3800_0001_0000_0374_ffff_c1ff;
 
-fn reads_as_text_uncached(c: char) -> Option<bool> {
+pub(crate) fn reads_as_text_uncached(c: char) -> Option<bool> {
     if known_not_text(c) {
         return Some(false);
     }
