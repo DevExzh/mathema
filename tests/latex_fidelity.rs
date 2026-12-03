@@ -569,6 +569,18 @@ fn combining_marks_are_not_written_bare() {
         ("<math><mn>12&#x338;</mn></math>", r"1\not{2}"),
         ("<math><mi>q</mi><mn>&#x338;</mn></math>", r"\not{q}"),
         ("<math><mo>=</mo><mn>&#x338;</mn></math>", r"\not\relax="),
+        (
+            "<math><mo>&#x2264;</mo><mi>&#x338;</mi></math>",
+            r"\not\relax\leq",
+        ),
+        (
+            "<math><mi>&#x3B1;</mi><mi>&#x338;</mi></math>",
+            r"\not{\alpha}",
+        ),
+        (
+            "<math><mi>x</mi><mo>+</mo><mi>&#x338;</mi><mi>y</mi></math>",
+            r"x\not\relax+ y",
+        ),
     ] {
         assert_eq!(stable_latex(mathml, Format::MathML), latex, "{mathml}");
     }

@@ -258,38 +258,62 @@ fn write_escaped(buf: &mut LatexBuffer, ch: char, place: Place) -> bool {
     true
 }
 
-/// `\not`'s solidus in a leaf's text (`<mi>p̸</mi>`) draws over the
-/// character written just before it: a letter, a digit or a control word
-/// (`\alpha`). That one is written again as `\not`'s operand (`\not{p}`),
-/// which TeX and KaTeX draw the same and which reads back as the same pair.
-/// With nothing such before it, the solidus is `fallback`.
+/// `\not`'s solidus in a leaf's text (`<mi>p̸</mi>`), or a leaf of its own,
+/// draws over the character written just before it: a letter, a digit, a
+/// control word (`\alpha`) or an ASCII operator (`=`). That one is written
+/// again as `\not`'s operand as the pair would be (`\not{p}`,
+/// `\not\relax=`), which TeX and KaTeX draw the same and which reads back
+/// as the same pair. With nothing such before it, the solidus is `fallback`.
 #[cold]
 #[inline(never)]
 fn write_not_over_previous(buf: &mut LatexBuffer, fallback: &str) {
     let bytes = buf.as_bytes();
-    let end = bytes.len();
+    // A separator the sequence put after the atom.
+    let end = bytes.len() - usize::from(bytes.last() == Some(&b' '));
+    let bytes = &bytes[..end];
     let letters = bytes
         .iter()
         .rev()
         .take_while(|b| b.is_ascii_alphabetic())
         .count();
-    let command = letters > 0
-        && end > letters
-        && bytes[end - letters - 1] == b'\\'
-        && (end == letters + 1 || bytes[end - letters - 2] != b'\\');
-    let start = if command {
-        end - letters - 1
+    let escaped = |at: usize| at > 0 && bytes[at - 1] == b'\\';
+    let (start, relax) = if letters > 0 && end > letters && bytes[end - letters - 1] == b'\\' {
+        let start = end - letters - 1;
+        if escaped(start) {
+            buf.push_str(fallback);
+            return;
+        }
+        // A symbol command reads back as a symbol, which `\not\relax`
+        // negates; a letter (`\alpha`) as an identifier, braced.
+        let name = &buf[start + 1..end];
+        let relax = crate::unicode::symbols::lookup_command(name).is_some_and(|(_, kind)| {
+            !matches!(
+                kind,
+                crate::ast::SymbolKind::Alphabetic | crate::ast::SymbolKind::LargeOp
+            )
+        });
+        (start, relax)
     } else if bytes.last().is_some_and(u8::is_ascii_alphanumeric) {
-        end - 1
+        (end - 1, false)
+    } else if let Some(&op) = bytes.last()
+        && matches!(op, b'=' | b'<' | b'>' | b'+' | b'*' | b'/' | b'|' | b':')
+        && !escaped(end - 1)
+    {
+        (end - 1, true)
     } else {
         buf.push_str(fallback);
         return;
     };
-    let base = buf[start..].to_owned();
+    let base = buf[start..end].to_owned();
     buf.truncate_text(start);
-    buf.push_str("\\not{");
-    buf.push_str(&base);
-    buf.push('}');
+    if relax {
+        buf.push_str("\\not\\relax");
+        buf.push_str(&base);
+    } else {
+        buf.push_str("\\not{");
+        buf.push_str(&base);
+        buf.push('}');
+    }
 }
 
 /// pdfTeX's `\char` takes 8-bit codes only.
