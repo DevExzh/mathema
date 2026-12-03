@@ -109,7 +109,7 @@ fn unquoted_chars(source: &str) -> impl Iterator<Item = (usize, char)> + '_ {
 }
 
 /// Whether `style` is a face of text (bold, italic, monospace, sans-serif),
-/// the styles quoted text takes from math alphanumerics.
+/// the styles of text the writer spells with math alphanumerics.
 pub(crate) fn is_text_face(style: TextStyle) -> bool {
     matches!(
         style,
@@ -122,41 +122,6 @@ pub(crate) fn is_text_face(style: TextStyle) -> bool {
             | TextStyle::SansSerifItalic
             | TextStyle::SansSerifBoldItalic
     )
-}
-
-/// The face quoted `text` is read in: the one text face (see
-/// [`is_text_face`]) every character but white space is a math alphanumeric
-/// of, if there is at least one such character. Any other character (`!`,
-/// a plain letter, a letter of another style) keeps the text as it is, so
-/// `"𝐀!"` is the text 𝐀!.
-pub(crate) fn text_face(text: &str) -> Option<TextStyle> {
-    use crate::unicode::fonts::unstyled_char;
-    let mut face = None;
-    for c in text.chars() {
-        if c.is_whitespace() {
-            continue;
-        }
-        let (_, style) = unstyled_char(c)?;
-        match face {
-            None if is_text_face(style) => face = Some(style),
-            Some(found) if found == style => {},
-            _ => return None,
-        }
-    }
-    face
-}
-
-/// The style and plain characters of quoted text written in one face of
-/// math alphanumerics (`"𝐛𝐨𝐥𝐝"`, as the writer writes `\textbf{bold}`;
-/// see [`text_face`]), or `None`: `"ℝ"` is the letter ℝ.
-fn styled_text(text: &str) -> Option<(TextStyle, String)> {
-    use crate::unicode::fonts::unstyled_char;
-    let style = text_face(text)?;
-    let plain = text
-        .chars()
-        .map(|c| unstyled_char(c).map_or(c, |(base, _)| base))
-        .collect();
-    Some((style, plain))
 }
 
 /// Opening offsets and exclusive ends of matched delimiters, ordered by opening.
@@ -3098,12 +3063,10 @@ impl CompactParser {
             .ok_or_else(|| parse_error(body, nom::error::ErrorKind::Char))?;
         self.tick(end);
         let rest = &body[end + 1..];
-        let (style, text) = match styled_text(&text) {
-            Some(styled) => styled,
-            None => (TextStyle::Normal, text),
-        };
+        // UTN #28 section 3.15: quoted characters are the text as they are,
+        // math alphanumerics included (`"𝐀"`).
         let sid = self.arena.push_str(&text);
-        let id = self.push_node(CompactNode::Text(style, sid));
+        let id = self.push_node(CompactNode::Text(TextStyle::Normal, sid));
         Ok((rest, id))
     }
 

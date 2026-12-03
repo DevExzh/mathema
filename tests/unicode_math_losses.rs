@@ -43,9 +43,8 @@ const LOSSES: &[(&str, &str)] = &[
     (r"\textit{it 2}", r"\textit"),
     (r"\textbf{A!}", r"\textbf"),
     (r"\textbf{a𝑧}", r"\textbf"),
-    (r"a\textbf{ }b", r"\textbf"),
-    // Plain text of bold math letters reads back as bold text.
-    (r"\text{𝐀𝐁}", r"\textbf"),
+    (r"\textbf{bold}", r"\textbf"),
+    (r"\texttt{ab1}", r"\texttt"),
 ];
 
 fn names(messages: impl IntoIterator<Item = String>, word: &str) -> bool {
@@ -112,10 +111,12 @@ fn losses_are_reported_on_every_route() {
     }
 }
 
-/// Text in a text face is written in math alphanumerics, quoted, and read
-/// back as text of that face; nothing is reported.
+/// UnicodeMath has no text faces (UTN #28 section 3.15): text in one is
+/// written in its math alphanumerics, quoted, and reported; quoted
+/// characters read back as they are, so the text reads back as those
+/// characters, without the face.
 #[test]
-fn text_styles_are_written_and_read_back() {
+fn text_styles_are_written_as_math_alphanumerics_and_reported() {
     for (latex, written) in [
         (r"\textbf{bold}", "\"𝐛𝐨𝐥𝐝\""),
         (r"\textit{it}", "\"𝑖𝑡\""),
@@ -125,23 +126,48 @@ fn text_styles_are_written_and_read_back() {
         let read = from_latex(latex).unwrap();
         let (unicode, diagnostics) = read.to_unicode_math_with_diagnostics().unwrap();
         assert_eq!(unicode, written, "{latex}");
-        assert!(diagnostics.is_empty(), "{latex}: {diagnostics:?}");
+        assert!(
+            names(
+                diagnostics.into_iter().map(|d| d.message),
+                "math alphanumerics"
+            ),
+            "{latex}"
+        );
         let back = from_unicode_math(&unicode).unwrap();
-        assert_eq!(back.to_latex().unwrap(), latex, "{latex}");
+        let text = &written[1..written.len() - 1];
+        assert_eq!(
+            back.to_latex().unwrap(),
+            format!(r"\text{{{text}}}"),
+            "{latex}"
+        );
         assert_eq!(
             convert(&unicode, Format::UnicodeMath, Format::UnicodeMath).unwrap(),
             unicode
         );
     }
-    // Plain text and letters of other alphabets are not a text style.
-    for unicode in ["\"ℝ\"", "\"x𝐛\"", "\"𝐛𝑥\""] {
+    // Quoted math alphanumerics are those characters, and plain text of them
+    // is written so with nothing to report.
+    for unicode in ["\"𝐀\"", "\"𝐀𝐁\"", "\"ℝ\"", "\"x𝐛\"", "\"𝐛𝑥\""] {
         let read = from_unicode_math(unicode).unwrap();
-        assert!(
-            read.to_latex().unwrap().starts_with(r"\text{"),
-            "{unicode}: {}",
-            read.to_latex().unwrap()
+        let text = &unicode[1..unicode.len() - 1];
+        assert_eq!(
+            read.to_latex().unwrap(),
+            format!(r"\text{{{text}}}"),
+            "{unicode}"
         );
+        let (again, diagnostics) = read.to_unicode_math_with_diagnostics().unwrap();
+        assert_eq!(again, unicode);
+        assert!(diagnostics.is_empty(), "{unicode}: {diagnostics:?}");
     }
+    let plain = from_latex(r"\text{𝐀𝐁}").unwrap();
+    let (unicode, diagnostics) = plain.to_unicode_math_with_diagnostics().unwrap();
+    assert_eq!(unicode, "\"𝐀𝐁\"");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    assert!(
+        convert(&unicode, Format::UnicodeMath, Format::MathML)
+            .unwrap()
+            .ends_with("<mtext>𝐀𝐁</mtext></math>")
+    );
 }
 
 /// What UnicodeMath can spell reads back as it was: movable limits beside a

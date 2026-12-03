@@ -1143,6 +1143,9 @@ fn fixed_delimiter(node: &MathNode) -> Option<FixedDelimiter<'_>> {
 /// pair found there), ends in the blank of a null fence side.
 fn ends_in_null_side(node: &MathNode, paired: bool, style: MathStyle) -> bool {
     match node {
+        // A separator glyph written alone (`├0 ║0┤0 `); in a pair it is
+        // written so (`║0`) and taken as `paired`.
+        MathNode::Symbol(kind, glyph) => !paired && fixed_middle(*kind, glyph).is_some(),
         MathNode::Scaled { .. } | MathNode::MathAtom { .. } if paired => {
             fixed_delimiter(node).is_some_and(|delimiter| delimiter.ends_blank(false))
         },
@@ -1204,6 +1207,9 @@ fn ends_in_null_side_list(children: &[MathNode], style: MathStyle) -> bool {
 /// Compact counterpart of [`ends_in_null_side`].
 fn ends_in_null_side_c(arena: &AstArena, id: NodeId, paired: bool, style: MathStyle) -> bool {
     match *arena.node(id) {
+        CompactNode::Symbol(kind, sid) => {
+            !paired && fixed_middle(kind, arena.str_val(sid)).is_some()
+        },
         CompactNode::Scaled { .. } | CompactNode::MathAtom { .. } if paired => {
             fixed_delimiter_c(arena, id).is_some_and(|delimiter| delimiter.ends_blank(false))
         },
@@ -1393,6 +1399,21 @@ fn write_middle(out: &mut dyn UnicodeSink, delim: &str) {
         },
         _ => {},
     }
+}
+
+/// The glyph of a separator a pair of delimiters of fixed size holds
+/// (`├0(║0┤0)`): the reader takes it as an ordinary symbol, which written
+/// bare would read back as a letter or number.
+fn fixed_middle(kind: SymbolKind, glyph: &str) -> Option<char> {
+    single_char(glyph).filter(|c| kind == SymbolKind::Ordinary && c.is_alphanumeric())
+}
+
+/// Write a separator of glyph `glyph` (see [`fixed_middle`]) outside a pair:
+/// between null sides of fixed size, which the reader drops (`├0 ║0┤0 `).
+fn write_lone_middle(out: &mut dyn UnicodeSink, glyph: &str) {
+    out.push_str("├0 ║");
+    out.push_str(glyph);
+    out.push_str("┤0 ");
 }
 
 fn writes_middle(delim: &str) -> bool {
@@ -1599,41 +1620,26 @@ fn write_quoted_text(out: &mut dyn UnicodeSink, style: TextStyle, text: &str) {
     out.push('"');
 }
 
-/// The loss of writing text of `style` as [`write_quoted_text`] does. The
-/// reader reads quoted text in a text face only if every character but
-/// white space is a math alphanumeric of that face
-/// ([`text_face`](crate::reader::unicode_math::text_face)), so text in a
-/// face reads back only if each of those characters has a form of it, and
-/// plain text made of such forms reads back in the face. In the other
-/// styles each letter or digit without a form of the style loses it.
+/// The loss of writing text of `style` as [`write_quoted_text`] does.
+/// UnicodeMath has no text faces (UTN #28 section 3.15): the reader keeps
+/// quoted characters as they are, so plain text reads back, and text in any
+/// other style is written with the math alphanumerics of the style its
+/// letters and digits have and read back as those characters, without the
+/// style.
 fn text_style_loss(style: TextStyle, text: &str) -> Option<String> {
-    use crate::reader::unicode_math::{is_text_face, text_face};
-    use crate::unicode::fonts::{styled_char, unstyled_char};
-    let has_form = |c: char| styled_char(c, style).is_some_and(|form| form != c);
-    if style == TextStyle::Normal {
-        return text_face(text).map(|face| {
-            format!(
-                "UnicodeMath reads quoted math alphanumerics of one face back as {} text; the characters of this text were read back as letters of that face",
-                text_style_name(face)
-            )
-        });
+    use crate::unicode::fonts::styled_char;
+    if style == TextStyle::Normal || text.chars().all(char::is_whitespace) {
+        return None;
     }
-    let lost = if is_text_face(style) {
-        // Each character the reader would see: white space, or the form of
-        // a character that reads back to that character in this style.
-        let reads_back = |c: char| {
-            c.is_whitespace()
-                || styled_char(c, style)
-                    .is_some_and(|form| form != c && unstyled_char(form) == Some((c, style)))
-        };
-        !text.is_empty()
-            && !(text.chars().all(reads_back) && text.chars().any(|c| !c.is_whitespace()))
-    } else {
-        text.chars().any(|c| c.is_alphanumeric() && !has_form(c))
-    };
-    lost.then(|| {
+    let has_form = |c: char| styled_char(c, style).is_some_and(|form| form != c);
+    Some(if text.chars().any(has_form) {
         format!(
-            "UnicodeMath has no {} form of some characters of the text; they were written upright and the text is read back without the face",
+            "UnicodeMath has no {} text; its letters and digits were written as math alphanumerics of that style and the text is read back as those characters, without the style",
+            text_style_name(style)
+        )
+    } else {
+        format!(
+            "UnicodeMath has no {} form of the characters of the text; they were written upright and the text is read back without the style",
             text_style_name(style)
         )
     })
@@ -1887,6 +1893,134 @@ fn write_styled_run<'a>(
     out.len() > start
 }
 
+/// How a node of a list meets a script on nothing before it: the reader
+/// makes such a script a leading script of the node after it, unless that
+/// node is itself a script on nothing, has leading scripts, closes, or is a
+/// space (see `can_be_led_math` in normalization).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LeadKind {
+    /// A group of switches and a script on nothing (see
+    /// [`switched_empty_base_script`]).
+    Switched,
+    /// A script on nothing.
+    Script,
+    /// Written as nothing.
+    Switch,
+    /// Takes no leading script.
+    Apart,
+    /// Takes a leading script.
+    Led,
+}
+
+fn lead_kind(node: &MathNode) -> LeadKind {
+    match node {
+        MathNode::Subscript { base, .. }
+        | MathNode::Superscript { base, .. }
+        | MathNode::SubSup { base, .. }
+            if matches!(&**base, MathNode::Row(c) if c.is_empty()) =>
+        {
+            LeadKind::Script
+        },
+        MathNode::Row(children) if switched_empty_base_script(children) => LeadKind::Switched,
+        MathNode::StyleSwitch(_) | MathNode::SizeSwitch(_) => LeadKind::Switch,
+        MathNode::PreScripts { .. }
+        | MathNode::Symbol(SymbolKind::Close, _)
+        | MathNode::Space(_)
+        | MathNode::ExplicitSpace { .. }
+        | MathNode::LineBreak => LeadKind::Apart,
+        _ => LeadKind::Led,
+    }
+}
+
+fn lead_kind_c(arena: &AstArena, id: NodeId) -> LeadKind {
+    match *arena.node(id) {
+        CompactNode::Subscript { base, .. }
+        | CompactNode::Superscript { base, .. }
+        | CompactNode::SubSup { base, .. }
+            if matches!(*arena.node(base), CompactNode::Row(span) if span.is_empty()) =>
+        {
+            LeadKind::Script
+        },
+        CompactNode::Row(span) if switched_empty_base_script_c(arena, span) => LeadKind::Switched,
+        CompactNode::StyleSwitch(_) | CompactNode::SizeScale(_) => LeadKind::Switch,
+        CompactNode::PreScripts { .. }
+        | CompactNode::Symbol(SymbolKind::Close, _)
+        | CompactNode::Space(_)
+        | CompactNode::Newline => LeadKind::Apart,
+        _ => LeadKind::Led,
+    }
+}
+
+/// The indices of the scripts on nothing of a list (`kinds`) to write in a
+/// group of their own. A group of dropped switches around one (`{\tiny{}^m}`)
+/// is written as the script alone, which would lead what follows
+/// (`{\tiny{}^m}a`), so it is grouped when what follows is written as
+/// something it would lead (`〖〖〗^m〗 a`). That group would in turn be led
+/// by a script on nothing before it, which is then grouped too.
+fn grouped_scripts(kinds: &[LeadKind]) -> SmallVec<[usize; 2]> {
+    let mut grouped = SmallVec::new();
+    // Whether what follows, as written, takes a leading script, and whether
+    // it is a group written for a switched script.
+    let mut led = false;
+    let mut wrapped_next = false;
+    for (index, &kind) in kinds.iter().enumerate().rev() {
+        let wrap = match kind {
+            LeadKind::Switch => continue,
+            LeadKind::Switched => led,
+            LeadKind::Script => wrapped_next,
+            LeadKind::Apart | LeadKind::Led => false,
+        };
+        if wrap {
+            grouped.push(index);
+        }
+        led = wrap || kind == LeadKind::Led;
+        wrapped_next = wrap && kind == LeadKind::Switched;
+    }
+    grouped
+}
+
+/// Whether `children` are style or size switches, which are not written,
+/// and one script on an empty base: written alone in a list it is the
+/// prescript of the operand that follows (`{\tiny{}^m}a`), so there it is
+/// grouped (`〖〖〗^m〗a`), and not before another script on nothing, which
+/// it stays apart from (`〖〗^m〖〗^n`).
+fn switched_empty_base_script(children: &[MathNode]) -> bool {
+    let mut written = children
+        .iter()
+        .filter(|child| !matches!(child, MathNode::StyleSwitch(_) | MathNode::SizeSwitch(_)));
+    written.clone().count() < children.len()
+        && matches!(
+            (written.next(), written.next()),
+            (Some(
+                MathNode::Subscript { base, .. }
+                | MathNode::Superscript { base, .. }
+                | MathNode::SubSup { base, .. }
+            ), None) if matches!(&**base, MathNode::Row(c) if c.is_empty())
+        )
+}
+
+fn switched_empty_base_script_c(arena: &AstArena, span: crate::NodeSpan) -> bool {
+    let children = arena.children(span);
+    let mut written = children.iter().filter(|&&child| {
+        !matches!(
+            *arena.node(child),
+            CompactNode::StyleSwitch(_) | CompactNode::SizeScale(_)
+        )
+    });
+    written.clone().count() < children.len()
+        && match (written.next(), written.next()) {
+            (Some(&id), None) => match *arena.node(id) {
+                CompactNode::Subscript { base, .. }
+                | CompactNode::Superscript { base, .. }
+                | CompactNode::SubSup { base, .. } => {
+                    matches!(*arena.node(base), CompactNode::Row(span) if span.is_empty())
+                },
+                _ => false,
+            },
+            _ => false,
+        }
+}
+
 fn write_node(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
     if out.stopped() {
         return;
@@ -1900,6 +2034,7 @@ fn write_node(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
         MathNode::Symbol(_, s) if is_literal_symbol(s) => write_literal(out, s),
         // As a name (`′\┤0`).
         MathNode::Symbol(_, s) if quotes_name(s) => write_quoted_text(out, TextStyle::Normal, s),
+        MathNode::Symbol(kind, s) if fixed_middle(*kind, s).is_some() => write_lone_middle(out, s),
         MathNode::Symbol(_, s) => out.push_str(s),
         MathNode::Text(text_style, s) => write_quoted_text(out, *text_style, s),
         MathNode::StyleSwitch(_) | MathNode::SizeSwitch(_) | MathNode::LineBreak => {},
@@ -4279,6 +4414,20 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
     // Start of the letters of the identifiers written last.
     let mut word = None;
     let mut struck = false;
+    // How many pairs of delimiters of fixed size are open.
+    let mut within = 0_usize;
+    // Scripts on nothing written in a group of their own; only a list with a
+    // group of switches around one has any.
+    let grouped_at = if nodes
+        .iter()
+        .any(|node| lead_kind(node.borrow()) == LeadKind::Switched)
+    {
+        let kinds: SmallVec<[LeadKind; 8]> =
+            nodes.iter().map(|node| lead_kind(node.borrow())).collect();
+        grouped_scripts(&kinds)
+    } else {
+        SmallVec::new()
+    };
     let paired = fixed_pairs(nodes, |node, pending| match node.borrow() {
         node @ (MathNode::Symbol(SymbolKind::Open, _)
         | MathNode::Scaled { .. }
@@ -4343,6 +4492,8 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
         // the first of its content, written with no space (`├0(′┤0)`).
         let mut opened = false;
         let paired_here = !paired.is_empty() && paired.binary_search(&index).is_ok();
+        // A separator glyph written in a pair (`║0`), which ends in no blank.
+        let mut middle = false;
         // Within a list a word is broken once what follows it is written.
         if identifier {
             write_word(out, selected);
@@ -4354,6 +4505,22 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
                 },
                 None => write_scripted_close(out, |out| write_node(out, node, current_style)),
             }
+            if opened {
+                within += 1;
+            } else {
+                within = within.saturating_sub(1);
+            }
+        } else if within > 0
+            && let MathNode::Symbol(kind, glyph) = selected
+            && let Some(glyph) = fixed_middle(*kind, glyph)
+        {
+            middle = true;
+            out.push('║');
+            out.push(glyph);
+        } else if !grouped_at.is_empty() && grouped_at.contains(&index) {
+            out.push('〖');
+            write_node(out, selected, current_style);
+            out.push('〗');
         } else if grouped {
             write_nary(out, node, current_style, true);
         } else {
@@ -4413,7 +4580,7 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
         }
         previous = Some((node, current_style));
         takes_prime = !opened;
-        last = Some((node, paired_here, current_style));
+        last = Some((node, paired_here || middle, current_style));
         function = applied.is_some() && is_function_head(selected);
         edge = current;
         wrote_node = true;
@@ -4531,10 +4698,12 @@ fn separate_following_operand(
     // as the writer recorded: another ends the operand, so that what follows
     // is not joined to the fence (`├1(┤  a/b` is not `├1(┤ a` over `b`) and
     // a prime is not its script (`├1 ┤1  ′`). After a closing side of a pair
-    // an operand reads apart already (`├1(x┤1 a/b`).
+    // an operand reads apart already (`├1(x┤1 a/b`), but not after a
+    // separator between sides of no size, which the reader drops
+    // (`├0 ║0┤0  a/b`).
     if out[..start].ends_with(' ')
         && !first.is_whitespace()
-        && (is_prime_char(first) || out[..start].ends_with("┤ "))
+        && (is_prime_char(first) || out[..start].ends_with("┤ ") || out[..start].ends_with("┤0 "))
         && null_side()
     {
         out.insert(start, ' ');
@@ -5466,6 +5635,9 @@ fn write_node_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
         },
         CompactNode::Symbol(_, sid) if quotes_name(arena.str_val(sid)) => {
             write_quoted_text(out, TextStyle::Normal, arena.str_val(sid));
+        },
+        CompactNode::Symbol(kind, sid) if fixed_middle(kind, arena.str_val(sid)).is_some() => {
+            write_lone_middle(out, arena.str_val(sid));
         },
         CompactNode::Symbol(_, sid) => out.push_str(arena.str_val(sid)),
         CompactNode::Text(text_style, sid) => {
@@ -6737,6 +6909,19 @@ fn write_nodes_c_tracking(
     // The paired brackets, found when the first node that may be one is
     // written: most lists have none.
     let mut paired: Option<Vec<usize>> = None;
+    // As in `write_nodes_tracking`: the pairs open, and the scripts on
+    // nothing grouped.
+    let mut within = 0_usize;
+    let grouped_at = if children.iter().any(|&id| {
+        matches!(*arena.node(id), CompactNode::Row(_))
+            && lead_kind_c(arena, id) == LeadKind::Switched
+    }) {
+        let kinds: SmallVec<[LeadKind; 8]> =
+            children.iter().map(|&id| lead_kind_c(arena, id)).collect();
+        grouped_scripts(&kinds)
+    } else {
+        SmallVec::new()
+    };
     for (index, &id) in children.iter().enumerate() {
         if let CompactNode::StyleSwitch(value) = *arena.node(id) {
             current_style = MathStyle::branch_from_switch(value);
@@ -6816,8 +7001,10 @@ fn write_nodes_c_tracking(
             && ends_in_function_c(arena, selected, current_style);
         let grouped =
             open && next().is_some_and(|&next| splits_naryand_c(arena, next, current_style));
-        // As in `write_nodes_tracking`: the opening side of a pair.
+        // As in `write_nodes_tracking`: the opening side of a pair, and a
+        // separator glyph in one.
         let mut opened = false;
+        let mut middle = false;
         let identifier_like = matches!(node, CompactNode::Identifier(_) | CompactNode::Number(_));
         let paired_here = !identifier_like
             && may_pair_c(arena, id)
@@ -6838,9 +7025,26 @@ fn write_nodes_c_tracking(
                     write_node_c(out, arena, selected, current_style);
                 }),
             }
-        } else if let CompactNode::Symbol(_, sid) = node
+            if opened {
+                within += 1;
+            } else {
+                within = within.saturating_sub(1);
+            }
+        } else if within > 0
+            && let CompactNode::Symbol(kind, sid) = node
+            && let Some(glyph) = fixed_middle(kind, arena.str_val(sid))
+        {
+            middle = true;
+            out.push('║');
+            out.push(glyph);
+        } else if !grouped_at.is_empty() && grouped_at.contains(&index) {
+            out.push('〖');
+            write_node_c(out, arena, selected, current_style);
+            out.push('〗');
+        } else if let CompactNode::Symbol(kind, sid) = node
             && !is_literal_symbol(arena.str_val(sid))
             && !quotes_name(arena.str_val(sid))
+            && fixed_middle(kind, arena.str_val(sid)).is_none()
         {
             out.push_str(arena.str_val(sid));
         } else if identifier {
@@ -6919,7 +7123,7 @@ fn write_nodes_c_tracking(
         }
         previous = (!atom).then_some((selected, current_style));
         takes_prime = !opened;
-        last = Some((selected, id, paired_here, current_style));
+        last = Some((selected, id, paired_here || middle, current_style));
         function = applied.is_some() && !atom && is_function_head_c(arena, selected);
         edge = current;
         wrote_node = true;

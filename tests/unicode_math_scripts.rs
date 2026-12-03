@@ -541,7 +541,10 @@ fn a_sibling_prime_after_any_token_reads_back_a_sibling() {
     // On the one-shot and the builder route.
     let reread = |latex: &str, builder: bool| {
         let unicode = if builder {
-            mathema::from_latex(latex).unwrap().to_unicode_math().unwrap()
+            mathema::from_latex(latex)
+                .unwrap()
+                .to_unicode_math()
+                .unwrap()
         } else {
             convert(latex, Format::LaTeX, Format::UnicodeMath).unwrap()
         };
@@ -663,16 +666,15 @@ fn primes_keep_their_place_on_every_route() {
 }
 
 /// Round 9 of review: the glyph of a separator `║` is its own (a backslash
-/// there escapes nothing), the branch of `\mathchoice` written decides
-/// whether a null fence side ends what comes before, and a name ending in a
-/// symbol the reader reads (`x!`) keeps its prime a sibling.
+/// there escapes nothing) and is written with its mark between delimiters
+/// of fixed size, the branch of `\mathchoice` written decides whether a
+/// null fence side ends what comes before, a name ending in a symbol the
+/// reader reads (`x!`) keeps its prime a sibling, and a script on nothing
+/// keeps its group when the size of the group is dropped.
 #[test]
 fn separator_glyphs_mathchoice_null_sides_and_punctuated_names_read_back() {
     for (input, wanted) in [
-        (
-            "√(├(║\\┤)&a)",
-            "mroot(mi(a) mrow(mo(() mo(\\) mo())))",
-        ),
+        ("√(├(║\\┤)&a)", "mroot(mi(a) mrow(mo(() mo(\\) mo())))"),
         (
             "■(√(├(║\\┤)&a)&b)",
             "mtable(mtr(mtd(mroot(mi(a) mrow(mo(() mo(\\) mo())))) mtd(mi(b))))",
@@ -707,6 +709,38 @@ fn separator_glyphs_mathchoice_null_sides_and_punctuated_names_read_back() {
                 Format::MathML => assert_eq!(found, "mi(x) mo(!) mo(′)", "{unicode}"),
                 _ => assert_eq!(found, support::structure(&source), "{input}: {unicode}"),
             }
+        }
+    }
+    // A separator between delimiters of fixed size keeps its mark, and a
+    // script on nothing in a group of a dropped size stays in its group.
+    for (input, from, written) in [
+        ("├0(║0┤0)", Format::UnicodeMath, "├0(║0┤0)"),
+        ("├0(║0| ′┤0)", Format::UnicodeMath, "├0(║0| ′┤0)"),
+        ("├4[║4| ⁗┤0)", Format::UnicodeMath, "├4[║4| ⁗┤0)"),
+        (r"\sum(){\tiny{}^m}a", Format::LaTeX, "∑ \\(\\)〖〖〗^m〗 a"),
+        (
+            r"{\small \text{t}\sum(a)x{\Large{}^{m}}\text{t}}",
+            Format::LaTeX,
+            "\"t\"∑ \\(a\\)x〖〖〗^m〗 \"t\"",
+        ),
+    ] {
+        let source = convert(input, from, Format::MathML).unwrap();
+        let parsed = match from {
+            Format::LaTeX => mathema::from_latex(input),
+            _ => mathema::from_unicode_math(input),
+        }
+        .unwrap();
+        for unicode in [
+            convert(input, from, Format::UnicodeMath).unwrap(),
+            parsed.to_unicode_math().unwrap(),
+        ] {
+            assert_eq!(unicode, written, "{input}");
+            let reread = convert(&unicode, Format::UnicodeMath, Format::MathML).unwrap();
+            assert_eq!(
+                support::structure(&reread),
+                support::structure(&source),
+                "{input}"
+            );
         }
     }
     // A name ending in a bracket the reader keeps as text takes the prime
