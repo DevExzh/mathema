@@ -168,8 +168,9 @@ fn quote_bare_text(out: &mut OutputBuffer) {
         return;
     }
     let mut runs: SmallVec<[(usize, usize); 4]> = SmallVec::new();
-    // Runs not yet followed by an opening quote.
-    let mut pending: SmallVec<[(usize, usize); 4]> = SmallVec::new();
+    // Characters that may start bare text, not yet followed by an opening
+    // quote: asked about only once one is.
+    let mut pending: SmallVec<[(usize, char); 4]> = SmallVec::new();
     let mut quoted = false;
     // Whether the character before is a separator mark (`║`).
     let mut after_mark = false;
@@ -209,7 +210,15 @@ fn quote_bare_text(out: &mut OutputBuffer) {
         }
         if byte == b'"' {
             if !quoted {
-                runs.append(&mut pending);
+                for (start, c) in pending.drain(..) {
+                    if starts_bare_text(c) {
+                        let end = start + c.len_utf8();
+                        match runs.last_mut() {
+                            Some(run) if run.1 == start => run.1 = end,
+                            _ => runs.push((start, end)),
+                        }
+                    }
+                }
             }
             quoted = !quoted;
             after_mark = false;
@@ -223,11 +232,8 @@ fn quote_bare_text(out: &mut OutputBuffer) {
         }
         let len = utf8_len(byte);
         let c = text[index..].chars().next().unwrap_or('\0');
-        if !after_mark && starts_bare_text(c) {
-            match pending.last_mut() {
-                Some(run) if run.1 == index => run.1 = index + len,
-                _ => pending.push((index, index + len)),
-            }
+        if !after_mark {
+            pending.push((index, c));
         }
         after_mark = c == '║';
         index += len;
