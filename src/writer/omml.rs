@@ -1514,6 +1514,7 @@ impl<'a> Emitter<'a> {
                 if crate::css_colors::paint::omit_transparent_box(
                     self.arena.str_val(bg_color),
                     self.arena.str_val(border_color),
+                    shape,
                 ) {
                     self.loss("OMML cannot paint this box without adding a visible frame; only the content was written");
                     return self.node(content, fmt);

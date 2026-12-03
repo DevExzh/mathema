@@ -250,6 +250,10 @@ fn mathml_colors_are_removed() {
             r#"<math><menclose notation="box" mathbackground="red"><mi>x</mi></menclose></math>"#,
             r"\boxed{x}",
         ),
+        (
+            r#"<math><menclose notation="box" mathbackground="transparent"><mi>x</mi></menclose></math>"#,
+            r"\boxed{x}",
+        ),
         // This crate's writer marks a `\colorbox`, which has none.
         (
             r#"<math><menclose notation="box" data-mathema-box="padded" style="background-color: red"><mi>x</mi></menclose></math>"#,

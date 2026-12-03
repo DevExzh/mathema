@@ -1066,6 +1066,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A framed box with a fully transparent fill and no border color keeps its
+  frame, drawn in the text's color, in pdfLaTeX, OMML, MTEF and UnicodeMath
+  output (`<menclose notation="box" mathbackground="transparent">` was
+  written as its bare content); only an explicitly transparent border makes
+  a frame invisible. pdfLaTeX writes an invisible `\colorbox` as an
+  `\fbox` without a rule, keeping its padding.
 - `ConvertResult::to_png_with`, `to_jpeg_with` and their
   `_with_options_and_diagnostics` forms write the format they name whatever
   `RasterOptions::format` says, as `PreparedRender::to_png` and `to_jpeg`

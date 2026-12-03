@@ -140,14 +140,22 @@ pub(crate) fn is_css_color(value: &str) -> bool {
 }
 
 /// Whether a target without box colours would invent a visible border.
-/// With no explicit frame, only a fully transparent fill loses the whole box.
-pub(crate) fn omit_transparent_box(background: &str, border: &str) -> bool {
-    let paint = if border.is_empty() {
-        background
+/// A frame is invisible only in an explicit fully transparent border color:
+/// without one it is drawn in the text's color, whatever the fill. A box
+/// without a frame is invisible when its fill is fully transparent.
+pub(crate) fn omit_transparent_box(
+    background: &str,
+    border: &str,
+    shape: crate::ast::BoxShape,
+) -> bool {
+    let framed = shape.is_framed(!background.is_empty(), !border.is_empty());
+    let clear =
+        |paint: &str| !paint.is_empty() && concrete(paint).is_some_and(|color| color.alpha == 0);
+    if framed {
+        clear(border)
     } else {
-        border
-    };
-    !paint.is_empty() && concrete(paint).is_some_and(|color| color.alpha == 0)
+        clear(background)
+    }
 }
 
 pub(crate) fn concrete(value: &str) -> Option<Srgba> {

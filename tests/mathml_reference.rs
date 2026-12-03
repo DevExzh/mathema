@@ -2022,6 +2022,9 @@ fn latex_color_profiles_preserve_names_and_transparent_frames() {
             );
         } else if input.contains("80") {
             assert_eq!(output, r"\textcolor[HTML]{123456}{x}");
+        } else if input.contains("colorbox") {
+            // An invisible `\colorbox` keeps its padding.
+            assert_eq!(output, r"{\setlength{\fboxrule}{0pt}\fbox{\ensuremath{x}}}");
         } else {
             assert_eq!(output, "x");
         }
@@ -2058,6 +2061,35 @@ fn rule_backgrounds_validate_paint_and_preserve_transparent_dimensions() {
             result.to_latex().unwrap(),
             format!(r"\phantom{{{}}}", rule.to_latex().unwrap())
         );
+    }
+}
+
+/// A frame without a border color is drawn in the text's color: a
+/// transparent fill leaves it, and every target keeps it.
+#[test]
+fn transparent_fill_keeps_an_implicit_frame() {
+    for fill in ["transparent", "#ff00", "rgba(1, 2, 3, 0)"] {
+        let xml = format!(
+            r#"<math><menclose notation="box" mathbackground="{fill}"><mi>x</mi></menclose></math>"#
+        );
+        let result = from_mathml(&xml).unwrap();
+        for target in [Omml, mathema::Format::Mtef, UnicodeMath] {
+            let output = mathema::convert(&xml, mathema::Format::MathML, target).unwrap();
+            assert_eq!(
+                convert(&output, target, LaTeX).unwrap(),
+                r"\boxed{x}",
+                "{fill} {target}"
+            );
+        }
+        let pdf = mathema::Config::default().with_latex_profile(mathema::LatexProfile::PdfLaTeX);
+        let latex = mathema::write_expr(&result.expr(), LaTeX, &pdf).unwrap();
+        assert_eq!(latex, r"\boxed{x}", "{fill}");
+    }
+    // An explicit transparent border is an invisible frame.
+    let xml = r#"<math><menclose notation="box" style="border-color: transparent"><mi>x</mi></menclose></math>"#;
+    for target in [Omml, mathema::Format::Mtef, UnicodeMath] {
+        let output = mathema::convert(xml, mathema::Format::MathML, target).unwrap();
+        assert_eq!(convert(&output, target, LaTeX).unwrap(), "x", "{target}");
     }
 }
 

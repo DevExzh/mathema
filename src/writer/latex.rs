@@ -2846,11 +2846,15 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                 write_box_content(buf, arena, inner);
                 buf.push_str("}}}");
             } else if portable
-                && [bg_color, border_color].iter().any(|&id| {
-                    crate::css_colors::paint::concrete(arena.str_val(id))
-                        .is_some_and(|c| c.alpha == 0)
-                })
+                && framed
+                && crate::css_colors::paint::omit_transparent_box(
+                    arena.str_val(bg_color),
+                    arena.str_val(border_color),
+                    shape,
+                )
             {
+                // An invisible frame; a box without one keeps its padding
+                // below.
                 write_wrapped_content(buf, arena, inner);
             } else if !framed && portable {
                 // A padded box without a frame or a color.
