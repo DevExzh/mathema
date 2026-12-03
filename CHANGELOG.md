@@ -669,7 +669,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The published crate builds its own tests: `tests/fixtures/` ships, and
   `scripts/verify_package.sh` builds every target of the extracted archive.
-- One `mathema` npm package selects the portable or SIMD128 binary at runtime.
+- The `@devexzh/mathema` npm package selects the portable or SIMD128 binary at runtime.
   Its wasm-bindgen entry and TypeScript declarations support both. It ships `NOTICE-FONTS.txt`, the
   Latin Modern and LPPL licences, the upstream manifests and `LICENSE-UNICODE`
   (CI checks the packed tarball), and the static

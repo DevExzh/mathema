@@ -103,7 +103,7 @@ jobs:
           rustup target add wasm32-unknown-unknown
           cargo install wasm-pack --version 0.15.1 --locked
           node wasm/build-npm.mjs
-          test "$(node -p "const p = require('./wasm/pkg/package.json'); p.name + '@v' + p.version")" = "mathema@$RELEASE_TAG"
+          test "$(node -p "const p = require('./wasm/pkg/package.json'); p.name + '@v' + p.version")" = "@devexzh/mathema@$RELEASE_TAG"
           node wasm/check-generated-types.mjs wasm/pkg/mathema.d.ts
           node wasm/package-notices.mjs check wasm/pkg "$RUNNER_TEMP/mathema.tgz"
           npm publish --dry-run --ignore-scripts --access public "$RUNNER_TEMP/mathema.tgz"

@@ -47,6 +47,7 @@ try {
   await copyFile(join(simd, 'mathema_bg.wasm'), join(portable, 'mathema_simd128_bg.wasm'));
   await copyFile(new URL('./README.md', import.meta.url), join(portable, 'README.md'));
   const manifest = JSON.parse(await readFile(join(portable, 'package.json'), 'utf8'));
+  manifest.name = '@devexzh/mathema';
   manifest.files.push('mathema_simd128_bg.wasm');
   await writeFile(join(portable, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
   execFileSync(process.execPath, ['wasm/package-notices.mjs', 'add', portable], { cwd: root, stdio: 'inherit' });

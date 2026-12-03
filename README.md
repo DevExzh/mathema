@@ -5,7 +5,7 @@ Convert math formulas between **LaTeX**, **MathML**, **OMML**, **MTEF**, and **U
 ## Quick start
 
 ```sh
-cargo add mathema@0.2.0
+cargo add mathema
 ```
 
 ```rust
@@ -147,7 +147,7 @@ The command-line tool is behind the `cli` feature, so library users do not
 build its dependencies:
 
 ```sh
-cargo install mathema --version 0.2.0 --locked --features cli,raster   # or --features cli,render for SVG only
+cargo install mathema --locked --features cli,raster   # or --features cli,render for SVG only
 cargo build --release --features cli,raster   # from a checkout
 
 # Convert between text formats
@@ -361,7 +361,7 @@ demo selects a compatible module when it loads.
 
 ## WASM
 
-The `mathema` npm package includes TypeScript declarations and selects a portable or SIMD128 WebAssembly binary at runtime. [Build instructions and examples](wasm/README.md)
+Install the WebAssembly package with `npm install @devexzh/mathema`. It includes TypeScript declarations and selects a portable or SIMD128 binary at runtime. [Build instructions and examples](wasm/README.md)
 
 ## Architecture
 

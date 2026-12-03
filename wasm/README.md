@@ -15,7 +15,7 @@ node wasm/package-notices.mjs check wasm/pkg
 ```
 
 The output is `wasm/pkg/`, or the directory passed to `build-npm.mjs`.
-One `mathema` package contains the ES module `mathema.js`, its TypeScript
+The `@devexzh/mathema` package contains the ES module `mathema.js`, its TypeScript
 declarations, and two Wasm assets. The default initializer uses
 `WebAssembly.validate` to select `mathema_simd128_bg.wasm` on SIMD128
 engines and `mathema_bg.wasm` elsewhere. It fetches only the selected asset.
@@ -29,7 +29,7 @@ their sources, scans both binaries and exercises both variants from the archive.
 ## Usage
 
 ```javascript
-import wasmInit, { init, convert, convertSvg, MathemaConverter } from 'mathema';
+import wasmInit, { init, convert, convertSvg, MathemaConverter } from '@devexzh/mathema';
 
 // Initialize WASM module
 await wasmInit();
@@ -86,6 +86,18 @@ For tests, set `globalThis.MATHEMA_FORCE_SIMD` to `false` (portable) or `true`
 (SIMD128) before the first default initialization. A forced SIMD128 binary
 requires a SIMD-capable engine. Delete the override for automatic selection.
 
+In Node.js, read the installed portable module and pass its bytes to the
+default initializer.
+
+```javascript
+import { readFile } from 'node:fs/promises';
+import init, { convert } from '@devexzh/mathema';
+
+const bytes = await readFile(new URL(import.meta.resolve('@devexzh/mathema/mathema_bg.wasm')));
+await init({ module_or_path: bytes });
+console.log(convert('x^2', 'latex', 'mathml'));
+```
+
 ## Demo
 
 ```sh
@@ -99,7 +111,8 @@ python3 -m http.server 8080 --directory wasm
 wasm-pack generates `pkg/mathema.d.ts` with types for all exported functions
 and classes. For AST object shapes (returned by `toAst()`), diagnostic and
 span types, see `mathema.d.ts` in this directory. The generated declaration
-types `parseAsync()` as `Promise<ParsedMath>`.
+types `parseAsync()` as `Promise<ParsedMath>`. Include `"ESNext"` and `"DOM"`
+in `compilerOptions.lib` for the generated disposal, fetch and WebAssembly types.
 
 `parseAsync()` wraps synchronous parsing for Promise-based callers. It does
 not move work off the WebAssembly thread. Use a Web Worker when parsing must
