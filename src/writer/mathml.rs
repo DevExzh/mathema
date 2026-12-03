@@ -2875,9 +2875,17 @@ fn write_mo_char(w: &mut XmlWriter, ch: char, movable: Option<bool>) -> Result<(
     Ok(())
 }
 
+fn accent_stretchy(ch: char, wide: bool) -> &'static str {
+    if wide || crate::unicode::symbols::is_arrow_accent(ch) {
+        "true"
+    } else {
+        "false"
+    }
+}
+
 fn write_accent_char(w: &mut XmlWriter, ch: char, wide: bool) -> Result<()> {
     let mut elem = BytesStart::new("mo");
-    elem.push_attribute(("stretchy", if wide { "true" } else { "false" }));
+    elem.push_attribute(("stretchy", accent_stretchy(ch, wide)));
     let mut glyph = [0; 4];
     w.write_event(Event::Start(elem)).map_err(to_err)?;
     w.write_event(Event::Text(BytesText::new(ch.encode_utf8(&mut glyph))))
@@ -3905,7 +3913,7 @@ fn write_bare_node_fast(
             let glyph = mathml_accent_glyph(accent);
             write_sign(buf, arena, id, |buf| {
                 buf.push_str("<mo stretchy=\"");
-                buf.push_str(if wide { "true" } else { "false" });
+                buf.push_str(accent_stretchy(glyph, wide));
                 buf.push_str("\">");
                 write_inline_glyph(buf, glyph);
                 buf.push_str("</mo>");

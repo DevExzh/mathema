@@ -4095,7 +4095,9 @@ impl<'a> MathmlCompactParser<'a> {
             base,
             accent: ch,
             position,
-            wide: self.wide_accents.contains(&script),
+            // Arrow commands already stretch. Only other marks need the wide variant.
+            wide: self.wide_accents.contains(&script)
+                && !crate::unicode::symbols::is_arrow_accent(ch),
         });
         if let Some(size) = mark {
             self.arena.add_attrs(id, &NodeAttrs::with_glyph_size(size));

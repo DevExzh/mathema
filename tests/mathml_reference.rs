@@ -1679,3 +1679,32 @@ fn explicitly_upright_words_remain_one_identifier() {
     }
     assert_eq!(read("<mi>sin</mi><mi>x</mi>", LaTeX), r"\sin x");
 }
+
+#[test]
+fn arrow_accents_stretch_and_recover_the_same_command() {
+    for (command, glyph) in [
+        ("overrightarrow", '→'),
+        ("overleftarrow", '←'),
+        ("overleftrightarrow", '↔'),
+        ("overleftharpoon", '↼'),
+        ("overrightharpoon", '⇀'),
+        ("Overrightarrow", '⇒'),
+        ("underleftarrow", '←'),
+        ("underrightarrow", '→'),
+        ("underleftrightarrow", '↔'),
+    ] {
+        let latex = format!(r"\{command}{{abc}}");
+        let parsed = from_latex(&latex).unwrap();
+        let xml = parsed.to_mathml().unwrap();
+        assert!(
+            xml.contains(&format!(r#"<mo stretchy="true">{glyph}</mo>"#)),
+            "{xml}"
+        );
+        let recovered = from_mathml(&xml).unwrap();
+        assert_eq!(recovered.to_latex().unwrap(), latex);
+        assert_eq!(recovered.expr(), parsed.expr());
+        #[cfg(feature = "render")]
+        assert_eq!(recovered.drawing(), parsed.drawing());
+    }
+    assert!(mathml(r"\vec{abc}").contains(r#"<mo stretchy="false">⃗</mo>"#));
+}

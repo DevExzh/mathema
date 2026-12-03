@@ -1247,6 +1247,11 @@ pub(crate) fn is_latex_nary(ch: char) -> bool {
     ch == UNNAMED_NARY || nary_op_to_latex(ch).is_some()
 }
 
+/// Horizontal arrows whose accent command stretches over or under its base.
+pub(crate) fn is_arrow_accent(ch: char) -> bool {
+    matches!(ch, '←' | '→' | '↔' | '↼' | '⇀' | '⇒')
+}
+
 /// Identify fixed line and brace decorations whose presentation markup
 /// otherwise looks identical to a general accent.
 pub(crate) fn fixed_script_decoration(
