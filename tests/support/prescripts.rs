@@ -23,11 +23,12 @@ fn prescript_bases(nodes: &[MathNode], out: &mut Vec<String>) {
                     }
                 }
             },
-            MathNode::Subscript { base, sub: s } | MathNode::Superscript { base, sup: s } => {
+            MathNode::Subscript { base, sub: s, .. }
+            | MathNode::Superscript { base, sup: s, .. } => {
                 prescript_bases(std::slice::from_ref(base), out);
                 prescript_bases(std::slice::from_ref(s), out);
             },
-            MathNode::SubSup { base, sub, sup } => {
+            MathNode::SubSup { base, sub, sup, .. } => {
                 for n in [base, sub, sup] {
                     prescript_bases(std::slice::from_ref(n), out);
                 }

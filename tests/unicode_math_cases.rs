@@ -37,7 +37,7 @@ fn latex_cases_use_readable_cases_operator_and_round_trip_as_structure() {
     .expect("cases should parse");
     assert!(matches!(
         reparsed.expr().nodes.as_slice(),
-        [MathNode::Fenced { open, close, content }]
+        [MathNode::Fenced { open, close, content, .. }]
             if open == "{" && close.is_empty() && content.len() == 1
     ));
     assert!(!has_text(&reparsed.expr().nodes[0]));

@@ -60,11 +60,11 @@ fn bounded_svg_stops_before_retaining_an_unbounded_output() {
 
 #[test]
 fn bounded_text_svg_does_not_charge_unused_font_family() {
-    let rule = MathExpr::inline(vec![MathNode::Rule {
-        width: Rational::new(1, 1),
-        height: Rational::new(1, 1),
-        lift: Rational::zero(),
-    }]);
+    let rule = MathExpr::inline(vec![MathNode::rule(
+        Rational::new(1, 1),
+        Rational::new(1, 1),
+        Rational::zero(),
+    )]);
     let options = RenderOptions::default().with_font_family("unused-font-family ".repeat(10_000));
     let svg =
         render_to_svg_text_with_limits(&rule, &options, &SvgLimits::with_max_bytes(1_000)).unwrap();
@@ -209,10 +209,10 @@ fn svg_height(svg: &str) -> f64 {
 }
 
 fn structured(content: MathNode) -> MathExpr {
-    MathExpr::inline(vec![MathNode::StructuredOperator {
-        content: Box::new(content),
-        form: OperatorNameForm::Unstarred,
-    }])
+    MathExpr::inline(vec![MathNode::structured_operator(
+        content,
+        OperatorNameForm::Unstarred,
+    )])
 }
 
 #[test]
@@ -228,20 +228,20 @@ fn invisible_operator_latex_boundary_is_zero_width() {
 
 #[test]
 fn structured_operator_inherits_roman_face_through_composite_boxes() {
-    let accent = structured(MathNode::Accent {
-        base: Box::new(MathNode::Identifier("x".into())),
-        accent: '\u{0304}',
-        position: AccentPosition::Above,
-        wide: false,
-    });
+    let accent = structured(MathNode::accent(
+        MathNode::Identifier("x".into()),
+        '\u{0304}',
+        AccentPosition::Above,
+        false,
+    ));
     let styled_accent = structured(MathNode::Row(vec![
         MathNode::Styled(TextStyle::Bold, vec![MathNode::Identifier("R".into())]),
-        MathNode::Accent {
-            base: Box::new(MathNode::Identifier("x".into())),
-            accent: '\u{0304}',
-            position: AccentPosition::Above,
-            wide: false,
-        },
+        MathNode::accent(
+            MathNode::Identifier("x".into()),
+            '\u{0304}',
+            AccentPosition::Above,
+            false,
+        ),
     ]));
     let fraction = structured(MathNode::fraction(
         FractionKind::Normal,

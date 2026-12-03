@@ -99,8 +99,8 @@ fn mtef_ranges_use_original_record_offsets_when_enabled() {
     assert!(!roots.is_empty());
     let root = roots[0];
     let children = match *parsed.compact_expr().arena.node(root) {
-        mathema::CompactNode::Superscript { base, sup }
-        | mathema::CompactNode::Subscript { base, sub: sup } => [base, sup],
+        mathema::CompactNode::Superscript { base, sup, .. }
+        | mathema::CompactNode::Subscript { base, sub: sup, .. } => [base, sup],
         _ => [root, root],
     };
     assert!(children.iter().any(|&id| {

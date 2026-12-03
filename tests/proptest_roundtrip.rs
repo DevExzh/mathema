@@ -145,11 +145,11 @@ fn arb_math_node() -> impl Strategy<Value = MathNode> {
         arb_symbol_char().prop_map(|s| MathNode::Symbol(SymbolKind::BinaryOp, s)),
         (arb_text_style(), arb_identifier()).prop_map(|(style, t)| MathNode::Text(style, t)),
         Just(MathNode::Space(Rational::new(1, 6))),
-        Just(MathNode::Rule {
-            width: Rational::new(1, 2),
-            height: Rational::new(2, 1),
-            lift: Rational::new(0, 1),
-        }),
+        Just(MathNode::rule(
+            Rational::new(1, 2),
+            Rational::new(2, 1),
+            Rational::new(0, 1)
+        )),
         (0u8..=9).prop_map(MathNode::SizeSwitch),
         Just(MathNode::LineBreak),
     ];
@@ -162,85 +162,43 @@ fn arb_math_node() -> impl Strategy<Value = MathNode> {
                 .prop_map(|(kind, num, den)| MathNode::fraction(kind, num, den)),
             // Superscript
             2 => (inner.clone(), inner.clone())
-                .prop_map(|(base, sup)| MathNode::Superscript {
-                    base: Box::new(base),
-                    sup: Box::new(sup),
-                }),
+                .prop_map(|(base, sup)| MathNode::superscript(base, sup)),
             // Subscript
             2 => (inner.clone(), inner.clone())
-                .prop_map(|(base, sub)| MathNode::Subscript {
-                    base: Box::new(base),
-                    sub: Box::new(sub),
-                }),
+                .prop_map(|(base, sub)| MathNode::subscript(base, sub)),
             // SubSup
             1 => (inner.clone(), inner.clone(), inner.clone())
-                .prop_map(|(base, sub, sup)| MathNode::SubSup {
-                    base: Box::new(base),
-                    sub: Box::new(sub),
-                    sup: Box::new(sup),
-                }),
+                .prop_map(|(base, sub, sup)| MathNode::sub_sup(base, sub, sup)),
             // PreScripts
             1 => (inner.clone(), inner.clone(), inner.clone())
-                .prop_map(|(base, sub, sup)| MathNode::PreScripts {
-                    base: Box::new(base),
-                    pre_sub: Some(Box::new(sub)),
-                    pre_sup: Some(Box::new(sup)),
-                }),
+                .prop_map(|(base, sub, sup)| MathNode::pre_scripts(base, Some(sub), Some(sup))),
             // Sqrt
             2 => inner.clone().prop_map(|inner| MathNode::Sqrt(Box::new(inner))),
             // Root
             1 => (inner.clone(), inner.clone())
-                .prop_map(|(index, radicand)| MathNode::Root {
-                    index: Box::new(index),
-                    radicand: Box::new(radicand),
-                }),
+                .prop_map(|(index, radicand)| MathNode::root(index, radicand)),
             // Fenced
-            1 => inner.clone().prop_map(|inner| MathNode::Fenced {
-                open: "(".to_string(),
-                close: ")".to_string(),
-                content: vec![FencedItem::Element(inner)],
-            }),
+            1 => inner.clone().prop_map(|inner| MathNode::fenced("(".to_string(), ")".to_string(), vec![FencedItem::Element(inner)])),
             // Nary
             1 => (arb_nary_op(), arb_limit_style(), inner.clone(), inner.clone(), inner.clone())
-                .prop_map(|(op, limits, sub, sup, body)| MathNode::Nary {
-                    op,
-                    sub: Some(Box::new(sub)),
-                    sup: Some(Box::new(sup)),
-                    body: Box::new(body),
-                    limits,
-                }),
+                .prop_map(|(op, limits, sub, sup, body)| MathNode::nary(op, Some(sub), Some(sup), body, limits)),
             // Row
             1 => prop::collection::vec(inner.clone(), 1..=3)
                 .prop_map(MathNode::Row),
             // Accent
-            1 => inner.clone().prop_map(|base| MathNode::Accent {
-                base: Box::new(base),
-                accent: '\u{0302}', // hat
-                position: AccentPosition::Above,
-                wide: false,
+            1 => inner.clone().prop_map(|base| {
+                // A hat.
+                MathNode::accent(base, '\u{0302}', AccentPosition::Above, false)
             }),
             // Overscript
             1 => (inner.clone(), inner.clone())
-                .prop_map(|(base, over)| MathNode::Overscript {
-                    base: Box::new(base),
-                    over: Box::new(over),
-                    movable_limits: false,
-                }),
+                .prop_map(|(base, over)| MathNode::overscript(base, over, false)),
             // Underscript
             1 => (inner.clone(), inner.clone())
-                .prop_map(|(base, under)| MathNode::Underscript {
-                    base: Box::new(base),
-                    under: Box::new(under),
-                    movable_limits: false,
-                }),
+                .prop_map(|(base, under)| MathNode::underscript(base, under, false)),
             // UnderOver
             1 => (inner.clone(), inner.clone(), inner.clone())
-                .prop_map(|(base, under, over)| MathNode::UnderOver {
-                    base: Box::new(base),
-                    under: Box::new(under),
-                    over: Box::new(over),
-                    movable_limits: false,
-                }),
+                .prop_map(|(base, under, over)| MathNode::under_over(base, under, over, false)),
             // Styled
             1 => (arb_text_style(), inner.clone())
                 .prop_map(|(style, inner)| MathNode::Styled(style, vec![inner])),
@@ -251,54 +209,27 @@ fn arb_math_node() -> impl Strategy<Value = MathNode> {
             1 => inner.clone().prop_map(|inner| MathNode::boxed(inner, None, None, mathema::ast::BoxShape::Auto)),
             // Cancel
             1 => (arb_stroke_kind(), inner.clone())
-                .prop_map(|(stroke, content)| MathNode::Cancel {
-                    stroke,
-                    content: Box::new(content),
-                }),
+                .prop_map(|(stroke, content)| MathNode::cancel(stroke, content)),
             // Scaled
-            1 => inner.clone().prop_map(|inner| MathNode::Scaled {
-                factor: Rational::new(3, 2),
-                content: Box::new(inner),
-            }),
+            1 => inner.clone().prop_map(|inner| MathNode::scaled(Rational::new(3, 2), inner)),
             // RaiseBox
-            1 => inner.clone().prop_map(|inner| MathNode::RaiseBox {
-                shift: Rational::new(1, 4),
-                height: None,
-                depth: None,
-                content: Box::new(inner),
-            }),
+            1 => inner.clone().prop_map(|inner| MathNode::raise_box(Rational::new(1, 4), None, None, inner)),
             // MathChoice
             1 => (inner.clone(), inner.clone(), inner.clone(), inner.clone())
-                .prop_map(|(display, text, script, script_script)| MathNode::MathChoice {
-                    display: Box::new(display),
-                    text: Box::new(text),
-                    script: Box::new(script),
-                    script_script: Box::new(script_script),
-                }),
+                .prop_map(|(display, text, script, script_script)| MathNode::math_choice(display, text, script, script_script)),
             // MathAtom
             1 => (arb_atom_type(), inner.clone())
-                .prop_map(|(atom_type, content)| MathNode::MathAtom {
-                    atom_type,
-                    content: Box::new(content),
-                }),
+                .prop_map(|(atom_type, content)| MathNode::math_atom(atom_type, content)),
             // Attributed: on a node of its own, not on a list or a declaration
             1 => (inner.clone(), 1..=40i32).prop_map(|(n, points)| match n {
                 MathNode::Row(_)
                 | MathNode::Attributed { .. }
                 | MathNode::SizeSwitch(_)
                 | MathNode::LineBreak => n,
-                n => MathNode::Attributed {
-                    attrs: NodeAttrs::with_size(FontSize::Points(Rational::new(points, 1))),
-                    content: Box::new(n),
-                },
+                n => MathNode::attributed(NodeAttrs::with_size(FontSize::Points(Rational::new(points, 1))), n),
             }),
             // Array (single cell, keeps the generator bounded)
-            1 => inner.clone().prop_map(|n| MathNode::Array {
-                columns: vec![ColumnAlign::Center],
-                rows: vec![vec![vec![n]]],
-                arraystretch: None,
-                add_jot: false,
-            }),
+            1 => inner.clone().prop_map(|n| MathNode::array(vec![ColumnAlign::Center], vec![vec![vec![n]]], None, false)),
         ]
     })
 }
@@ -326,40 +257,17 @@ fn arb_roundtrip_node() -> impl Strategy<Value = MathNode> {
             2 => (arb_fraction_kind(), inner.clone(), inner.clone())
                 .prop_map(|(kind, num, den)| MathNode::fraction(kind, num, den)),
             2 => (inner.clone(), inner.clone())
-                .prop_map(|(base, sup)| MathNode::Superscript {
-                    base: Box::new(base),
-                    sup: Box::new(sup),
-                }),
+                .prop_map(|(base, sup)| MathNode::superscript(base, sup)),
             2 => (inner.clone(), inner.clone())
-                .prop_map(|(base, sub)| MathNode::Subscript {
-                    base: Box::new(base),
-                    sub: Box::new(sub),
-                }),
+                .prop_map(|(base, sub)| MathNode::subscript(base, sub)),
             1 => (inner.clone(), inner.clone(), inner.clone())
-                .prop_map(|(base, sub, sup)| MathNode::SubSup {
-                    base: Box::new(base),
-                    sub: Box::new(sub),
-                    sup: Box::new(sup),
-                }),
+                .prop_map(|(base, sub, sup)| MathNode::sub_sup(base, sub, sup)),
             2 => inner.clone().prop_map(|inner| MathNode::Sqrt(Box::new(inner))),
             1 => (inner.clone(), inner.clone())
-                .prop_map(|(index, radicand)| MathNode::Root {
-                    index: Box::new(index),
-                    radicand: Box::new(radicand),
-                }),
-            1 => inner.clone().prop_map(|inner| MathNode::Fenced {
-                open: "(".to_string(),
-                close: ")".to_string(),
-                content: vec![FencedItem::Element(inner)],
-            }),
+                .prop_map(|(index, radicand)| MathNode::root(index, radicand)),
+            1 => inner.clone().prop_map(|inner| MathNode::fenced("(".to_string(), ")".to_string(), vec![FencedItem::Element(inner)])),
             1 => (arb_nary_op(), arb_limit_style(), inner.clone(), inner.clone(), inner.clone())
-                .prop_map(|(op, limits, sub, sup, body)| MathNode::Nary {
-                    op,
-                    sub: Some(Box::new(sub)),
-                    sup: Some(Box::new(sup)),
-                    body: Box::new(body),
-                    limits,
-                }),
+                .prop_map(|(op, limits, sub, sup, body)| MathNode::nary(op, Some(sub), Some(sup), body, limits)),
             1 => prop::collection::vec(inner.clone(), 1..=3)
                 .prop_map(MathNode::Row),
         ]
@@ -418,7 +326,7 @@ fn dump(expr: &mathema::CompactExpr) -> String {
             CompactNode::Row(span) => list("row", arena.children(span)),
             CompactNode::Styled(style, span) => list(&format!("{style:?}"), arena.children(span)),
             CompactNode::Fraction { num, den, .. } => list("frac", &[num, den]),
-            CompactNode::Superscript { base, sup } => list("sup", &[base, sup]),
+            CompactNode::Superscript { base, sup, .. } => list("sup", &[base, sup]),
             CompactNode::Sqrt(inner) => list("sqrt", &[inner]),
             CompactNode::Identifier(s) => out.push_str(arena.str_val(s)),
             leaf @ (CompactNode::SizeScale(_)

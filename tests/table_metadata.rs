@@ -6,9 +6,9 @@ use mathema::writer::latex::LatexWriter;
 use mathema::writer::mathml::MathmlWriter;
 
 fn ragged_table(arraystretch: Option<f64>) -> MathExpr {
-    MathExpr::inline(vec![MathNode::Array {
-        columns: vec![ColumnAlign::Center, ColumnAlign::Center],
-        rows: vec![
+    MathExpr::inline(vec![MathNode::array(
+        vec![ColumnAlign::Center, ColumnAlign::Center],
+        vec![
             vec![vec![MathNode::Identifier("a".into())]],
             vec![
                 vec![MathNode::Identifier("b".into())],
@@ -16,8 +16,8 @@ fn ragged_table(arraystretch: Option<f64>) -> MathExpr {
             ],
         ],
         arraystretch,
-        add_jot: false,
-    }])
+        false,
+    )])
 }
 
 #[test]
@@ -43,12 +43,12 @@ fn compact_round_trip_preserves_authored_ragged_rows_and_exact_stretch() {
 
 #[test]
 fn zero_column_empty_rows_and_table_edits_are_safe() {
-    let empty = MathExpr::inline(vec![MathNode::Array {
-        columns: Vec::new(),
-        rows: vec![Vec::new(), Vec::new()],
-        arraystretch: None,
-        add_jot: false,
-    }]);
+    let empty = MathExpr::inline(vec![MathNode::array(
+        Vec::new(),
+        vec![Vec::new(), Vec::new()],
+        None,
+        false,
+    )]);
     let compact = CompactExpr::from_math_expr(&empty).unwrap();
     let rebuilt = compact.to_math_expr();
     let MathNode::Array { rows, .. } = &rebuilt.nodes[0] else {

@@ -1008,10 +1008,7 @@ fn heap_and_compact_normalize_declarations_alike() {
     };
     for node in [MathNode::LineBreak, MathNode::SizeSwitch(5)] {
         check(MathExpr::inline(vec![
-            MathNode::Superscript {
-                base: Box::new(MathNode::Row(vec![])),
-                sup: Box::new(MathNode::Number("2".into())),
-            },
+            MathNode::superscript(MathNode::Row(vec![]), MathNode::Number("2".into())),
             node,
             MathNode::Identifier("x".into()),
         ]));

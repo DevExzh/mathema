@@ -101,9 +101,13 @@ fn options() {
         RuleThickness::length(Rational::new(2, 1), LengthUnit::Pt),
     );
     let boxed = MathNode::boxed(MathNode::fraction(FractionKind::Normal, MathNode::Identifier("c".into()), MathNode::Identifier("d".into())), Some("red".into()), None, BoxShape::Padded);
-    let expr = MathExpr::inline(vec![fraction, boxed]);
+    let root = MathNode::root(MathNode::Number("3".into()), MathNode::subscript(MathNode::Identifier("x".into()), MathNode::Number("1".into())));
+    // Every struct-like variant is matched with `..`.
+    assert!(matches!(&root, MathNode::Root { index, .. } if **index == MathNode::Number("3".into())));
+    let _ = mathema::ast::compact::CompactNode::subscript;
+    let expr = MathExpr::inline(vec![fraction, boxed, root]);
     let latex = mathema::write_expr(&expr, mathema::Format::LaTeX, &Config::default()).unwrap();
-    assert!(latex.contains("genfrac") && latex.contains("colorbox"), "{latex}");
+    assert!(latex.contains("genfrac") && latex.contains("colorbox") && latex.contains(r"\sqrt[3]"), "{latex}");
     let _ = mathema::render::arena::ArenaPositionedBox::new;
     let _ = Diagnostic::new(DiagnosticKind::Warning, "w", None);
 }

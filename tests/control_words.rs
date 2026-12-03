@@ -173,10 +173,10 @@ impl Random {
                 self.of(&["", "zq", "\\zq", " zq", "~^zq"]).into(),
             ),
             10 => MathNode::Space(self.rational()),
-            11 => MathNode::ExplicitSpace {
-                width: self.rational(),
-                basis: self.of(&[SpaceBasis::TextEm, SpaceBasis::MathMu, SpaceBasis::Physical]),
-            },
+            11 => MathNode::explicit_space(
+                self.rational(),
+                self.of(&[SpaceBasis::TextEm, SpaceBasis::MathMu, SpaceBasis::Physical]),
+            ),
             _ => MathNode::Symbol(self.of(&kinds), self.payload()),
         }
     }
@@ -210,49 +210,31 @@ impl Random {
         ];
         match self.below(32) {
             0 | 1 => MathNode::Row(self.list(d)),
-            2 => MathNode::Fenced {
-                open: self.glyph(),
-                close: self.glyph(),
-                content: vec![
+            2 => MathNode::fenced(
+                self.glyph(),
+                self.glyph(),
+                vec![
                     FencedItem::Element(self.node(d)),
                     FencedItem::Middle(self.glyph()),
                     FencedItem::Element(self.node(d)),
                 ],
-            },
-            3 => MathNode::Subscript {
-                base: self.boxed(d),
-                sub: self.boxed(d),
-            },
-            4 => MathNode::Superscript {
-                base: self.boxed(d),
-                sup: self.boxed(d),
-            },
-            5 => MathNode::SubSup {
-                base: self.boxed(d),
-                sub: self.boxed(d),
-                sup: self.boxed(d),
-            },
-            6..=8 => MathNode::PreScripts {
-                base: self.boxed(d),
-                pre_sub: self.option(d),
-                pre_sup: self.option(d),
-            },
-            9 => MathNode::Overscript {
-                base: self.boxed(d),
-                over: self.boxed(d),
-                movable_limits: self.below(2) == 0,
-            },
-            10 => MathNode::Underscript {
-                base: self.boxed(d),
-                under: self.boxed(d),
-                movable_limits: self.below(2) == 0,
-            },
-            11 => MathNode::UnderOver {
-                base: self.boxed(d),
-                under: self.boxed(d),
-                over: self.boxed(d),
-                movable_limits: self.below(2) == 0,
-            },
+            ),
+            3 => MathNode::subscript(*self.boxed(d), *self.boxed(d)),
+            4 => MathNode::superscript(*self.boxed(d), *self.boxed(d)),
+            5 => MathNode::sub_sup(*self.boxed(d), *self.boxed(d), *self.boxed(d)),
+            6..=8 => MathNode::pre_scripts(
+                *self.boxed(d),
+                self.option(d).map(|b| *b),
+                self.option(d).map(|b| *b),
+            ),
+            9 => MathNode::overscript(*self.boxed(d), *self.boxed(d), self.below(2) == 0),
+            10 => MathNode::underscript(*self.boxed(d), *self.boxed(d), self.below(2) == 0),
+            11 => MathNode::under_over(
+                *self.boxed(d),
+                *self.boxed(d),
+                *self.boxed(d),
+                self.below(2) == 0,
+            ),
             12 => MathNode::fraction(
                 self.of(&[
                     FractionKind::Normal,
@@ -264,23 +246,20 @@ impl Random {
                 *self.boxed(d),
             ),
             13 => MathNode::Sqrt(self.boxed(d)),
-            14 => MathNode::Root {
-                index: self.boxed(d),
-                radicand: self.boxed(d),
-            },
-            15..=17 => MathNode::Nary {
-                op: self.of(&['\u{222B}', '\u{2211}', '\u{2A0C}', '\u{22C3}', '\u{2A0B}']),
-                sub: self.option(d),
-                sup: self.option(d),
-                body: self.boxed(d),
-                limits: self.of(&limits),
-            },
-            18 => MathNode::Accent {
-                base: self.boxed(d),
-                accent: self.of(&['\u{302}', '\u{20D7}', '\u{30B}', '\u{23DE}']),
-                position: self.of(&[AccentPosition::Above, AccentPosition::Below]),
-                wide: self.below(2) == 0,
-            },
+            14 => MathNode::root(*self.boxed(d), *self.boxed(d)),
+            15..=17 => MathNode::nary(
+                self.of(&['\u{222B}', '\u{2211}', '\u{2A0C}', '\u{22C3}', '\u{2A0B}']),
+                self.option(d).map(|b| *b),
+                self.option(d).map(|b| *b),
+                *self.boxed(d),
+                self.of(&limits),
+            ),
+            18 => MathNode::accent(
+                *self.boxed(d),
+                self.of(&['\u{302}', '\u{20D7}', '\u{30B}', '\u{23DE}']),
+                self.of(&[AccentPosition::Above, AccentPosition::Below]),
+                self.below(2) == 0,
+            ),
             19 => MathNode::Phantom(
                 self.boxed(d),
                 self.of(&[PhantomKind::Full, PhantomKind::SmashBoth]),
@@ -291,48 +270,42 @@ impl Random {
                 (self.below(2) == 0).then(|| "blue".into()),
                 mathema::ast::BoxShape::Auto,
             ),
-            21 => MathNode::Cancel {
-                stroke: self.of(&[StrokeKind::Forward, StrokeKind::Cross]),
-                content: self.boxed(d),
-            },
-            22 => MathNode::Scaled {
-                factor: self.of(&[
+            21 => MathNode::cancel(
+                self.of(&[StrokeKind::Forward, StrokeKind::Cross]),
+                *self.boxed(d),
+            ),
+            22 => MathNode::scaled(
+                self.of(&[
                     Rational::new(6, 5),
                     Rational::new(9, 5),
                     Rational::new(12, 5),
                     Rational::new(3, 1),
                 ]),
-                content: self.boxed(d),
-            },
+                *self.boxed(d),
+            ),
             23 => MathNode::Styled(self.of(&styles), self.list(d)),
             24 => MathNode::StyleSwitch(self.below(5) as u8),
             25 => MathNode::SizeSwitch(self.below(11) as u8),
-            26 | 27 => MathNode::MathAtom {
-                atom_type: self.of(&classes),
-                content: self.boxed(d),
-            },
-            28 => MathNode::Color {
-                color: self.of(&["red", "zq", "#f00"]).into(),
-                content: self.boxed(d),
-            },
-            29 => MathNode::StructuredOperator {
-                content: self.boxed(d),
-                form: self.of(&[
+            26 | 27 => MathNode::math_atom(self.of(&classes), *self.boxed(d)),
+            28 => MathNode::color(self.of(&["red", "zq", "#f00"]).into(), *self.boxed(d)),
+            29 => MathNode::structured_operator(
+                *self.boxed(d),
+                self.of(&[
                     OperatorNameForm::Unstarred,
                     OperatorNameForm::Starred(LimitStyle::AboveBelow),
                     OperatorNameForm::Starred(LimitStyle::SubSup),
                 ]),
-            },
-            30 => MathNode::UndefinedCommand {
-                name: self.of(&["\\undefinedname", "\\input", "zq"]).into(),
-                arguments: (0..self.below(3)).map(|_| self.list(d)).collect(),
-            },
-            _ => MathNode::Array {
-                columns: vec![ColumnAlign::Center],
-                rows: vec![vec![self.list(d)], vec![self.list(d)]],
-                arraystretch: None,
-                add_jot: false,
-            },
+            ),
+            30 => MathNode::undefined_command(
+                self.of(&["\\undefinedname", "\\input", "zq"]).into(),
+                (0..self.below(3)).map(|_| self.list(d)).collect(),
+            ),
+            _ => MathNode::array(
+                vec![ColumnAlign::Center],
+                vec![vec![self.list(d)], vec![self.list(d)]],
+                None,
+                false,
+            ),
         }
     }
 }
@@ -363,13 +336,13 @@ fn letters_after_nothing_after_a_command_are_not_part_of_it() {
             LimitStyle::AboveBelow,
             LimitStyle::SubSup,
         ] {
-            commands.push(MathNode::Nary {
+            commands.push(MathNode::nary(
                 op,
-                sub: None,
-                sup: None,
-                body: Box::new(MathNode::Row(vec![])),
+                None,
+                None,
+                MathNode::Row(vec![]),
                 limits,
-            });
+            ));
         }
     }
     for (kind, glyph) in [
@@ -385,10 +358,10 @@ fn letters_after_nothing_after_a_command_are_not_part_of_it() {
         (SymbolKind::Ordinary, "\u{2032}"),
     ] {
         commands.push(MathNode::Symbol(kind, glyph.into()));
-        commands.push(MathNode::Scaled {
-            factor: Rational::new(6, 5),
-            content: Box::new(MathNode::Symbol(kind, glyph.into())),
-        });
+        commands.push(MathNode::scaled(
+            Rational::new(6, 5),
+            MathNode::Symbol(kind, glyph.into()),
+        ));
     }
     for name in ["sin", "lim", "max", "argmax"] {
         for limit_style in [
@@ -406,18 +379,15 @@ fn letters_after_nothing_after_a_command_are_not_part_of_it() {
     );
     commands.extend((0..4).map(MathNode::StyleSwitch));
     commands.extend((0..10).map(MathNode::SizeSwitch));
-    commands.push(MathNode::UndefinedCommand {
-        name: "\\undefinedname".into(),
-        arguments: vec![],
-    });
+    commands.push(MathNode::undefined_command(
+        "\\undefinedname".into(),
+        vec![],
+    ));
 
     let nothings = [
         MathNode::Row(vec![]),
         MathNode::Space(Rational::zero()),
-        MathNode::ExplicitSpace {
-            width: Rational::zero(),
-            basis: SpaceBasis::TextEm,
-        },
+        MathNode::explicit_space(Rational::zero(), SpaceBasis::TextEm),
         MathNode::Text(TextStyle::Normal, String::new()),
         identifier(""),
         MathNode::Number(String::new()),
@@ -432,29 +402,11 @@ fn letters_after_nothing_after_a_command_are_not_part_of_it() {
                 let check_all = |nodes: &[MathNode]| check_all(nodes, routes);
                 let letters = identifier(payload);
                 let scripted = [
-                    MathNode::Superscript {
-                        base: boxed(command),
-                        sup: boxed(nothing),
-                    },
-                    MathNode::Subscript {
-                        base: boxed(command),
-                        sub: boxed(nothing),
-                    },
-                    MathNode::SubSup {
-                        base: boxed(command),
-                        sub: boxed(nothing),
-                        sup: boxed(nothing),
-                    },
-                    MathNode::Overscript {
-                        base: boxed(command),
-                        over: boxed(nothing),
-                        movable_limits: true,
-                    },
-                    MathNode::PreScripts {
-                        base: boxed(command),
-                        pre_sub: Some(boxed(nothing)),
-                        pre_sup: None,
-                    },
+                    MathNode::superscript(*boxed(command), *boxed(nothing)),
+                    MathNode::subscript(*boxed(command), *boxed(nothing)),
+                    MathNode::sub_sup(*boxed(command), *boxed(nothing), *boxed(nothing)),
+                    MathNode::overscript(*boxed(command), *boxed(nothing), true),
+                    MathNode::pre_scripts(*boxed(command), Some(*boxed(nothing)), None),
                 ];
                 check_all(&[command.clone(), letters.clone()]);
                 check_all(&[command.clone(), nothing.clone(), letters.clone()]);
@@ -462,17 +414,14 @@ fn letters_after_nothing_after_a_command_are_not_part_of_it() {
                     check_all(&[first.clone(), letters.clone()]);
                     // The base of a leading script, and everything before it.
                     for base in [
-                        MathNode::Superscript {
-                            base: boxed(&letters),
-                            sup: boxed(nothing),
-                        },
+                        MathNode::superscript(*boxed(&letters), *boxed(nothing)),
                         letters.clone(),
                     ] {
-                        check_all(&[MathNode::PreScripts {
-                            base: boxed(&base),
-                            pre_sub: Some(boxed(command)),
-                            pre_sup: Some(boxed(&first)),
-                        }]);
+                        check_all(&[MathNode::pre_scripts(
+                            *boxed(&base),
+                            Some(*boxed(command)),
+                            Some(*boxed(&first)),
+                        )]);
                         check_all(&[MathNode::Row(vec![first.clone(), base])]);
                     }
                 }

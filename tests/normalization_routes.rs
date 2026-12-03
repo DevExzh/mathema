@@ -126,10 +126,7 @@ fn unreachable_invalid_script_records_do_not_break_public_compact_writes() {
     let x_text = arena.push_str("x");
     let x = arena.push_node(CompactNode::Identifier(x_text));
     let roots = arena.push_children(&[x]).unwrap();
-    let _garbage = arena.push_node(CompactNode::Superscript {
-        base: NodeId::NONE,
-        sup: x,
-    });
+    let _garbage = arena.push_node(CompactNode::superscript(NodeId::NONE, x));
     let expr = CompactExpr::new(arena, roots, DisplayStyle::Block);
     for write in [
         mathema::writer::mathml::MathmlWriter::write_compact,
@@ -144,10 +141,7 @@ fn unreachable_invalid_script_records_do_not_break_public_compact_writes() {
 fn attaching_a_script_honors_the_requested_writer_depth() {
     use mathema::{Config, Error, LimitKind, MathExpr, MathNode};
     let heap = MathExpr::inline(vec![
-        MathNode::Superscript {
-            base: Box::new(MathNode::Row(vec![])),
-            sup: Box::new(MathNode::Identifier("a".into())),
-        },
+        MathNode::superscript(MathNode::Row(vec![]), MathNode::Identifier("a".into())),
         MathNode::Sqrt(Box::new(MathNode::Identifier("x".into()))),
     ]);
     let compact = CompactExpr::from_math_expr(&heap).unwrap();

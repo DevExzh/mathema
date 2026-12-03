@@ -451,24 +451,21 @@ fn where_letters_are_not_joined() {
     let source = r"\begin{aligned}&\operatorname*{\underline{lim}}\end{aligned}";
     let written = convert(source, Format::LaTeX, Format::MathML).unwrap();
     assert!(written.contains(">lim<"), "{written}");
-    let name = MathNode::StructuredOperator {
-        content: Box::new(MathNode::Row(
+    let name = MathNode::structured_operator(
+        MathNode::Row(
             ["l", "i", "m"]
                 .map(|l| MathNode::Identifier(l.into()))
                 .to_vec(),
-        )),
-        form: mathema::ast::OperatorNameForm::Unstarred,
-    };
-    let cell = MathNode::AlignedCell {
-        alignment: mathema::ast::ColumnAlign::Left,
-        content: Box::new(name),
-    };
-    let table = MathNode::Array {
-        columns: vec![mathema::ast::ColumnAlign::Center],
-        rows: vec![vec![vec![cell]]],
-        arraystretch: None,
-        add_jot: false,
-    };
+        ),
+        mathema::ast::OperatorNameForm::Unstarred,
+    );
+    let cell = MathNode::aligned_cell(mathema::ast::ColumnAlign::Left, name);
+    let table = MathNode::array(
+        vec![mathema::ast::ColumnAlign::Center],
+        vec![vec![vec![cell]]],
+        None,
+        false,
+    );
     let mut expr =
         mathema::ast::compact::CompactExpr::from_math_expr(&mathema::MathExpr::block(vec![table]))
             .unwrap();
@@ -476,15 +473,13 @@ fn where_letters_are_not_joined() {
     let nodes = format!("{:?}", expr.to_math_expr());
     assert!(nodes.contains(r#"Identifier("lim")"#), "{nodes}");
     // But letters that are no name are apart, in a cell of one node too.
-    let atom = MathNode::AlignedCell {
-        alignment: mathema::ast::ColumnAlign::Left,
-        content: Box::new(MathNode::MathAtom {
-            atom_type: mathema::ast::MathAtomType::Ord,
-            content: Box::new(MathNode::Row(
-                ["a", "b"].map(|l| MathNode::Identifier(l.into())).to_vec(),
-            )),
-        }),
-    };
+    let atom = MathNode::aligned_cell(
+        mathema::ast::ColumnAlign::Left,
+        MathNode::math_atom(
+            mathema::ast::MathAtomType::Ord,
+            MathNode::Row(["a", "b"].map(|l| MathNode::Identifier(l.into())).to_vec()),
+        ),
+    );
     let mut expr =
         mathema::ast::compact::CompactExpr::from_math_expr(&mathema::MathExpr::block(vec![atom]))
             .unwrap();
@@ -649,10 +644,12 @@ fn arguments_of_functions_in_trees() {
         ]
     };
     let mut tree = mathema::from_latex("x").unwrap().expr();
-    let fence = |nodes: Vec<MathNode>| MathNode::Fenced {
-        open: "(".into(),
-        close: ")".into(),
-        content: nodes.into_iter().map(FencedItem::Element).collect(),
+    let fence = |nodes: Vec<MathNode>| {
+        MathNode::fenced(
+            "(".into(),
+            ")".into(),
+            nodes.into_iter().map(FencedItem::Element).collect(),
+        )
     };
     tree.nodes = vec![fence(nodes())];
     normalize_expr(&mut tree);

@@ -11,13 +11,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `MathNode::Fraction` and `CompactNode::Fraction` have a new field,
   `thickness: Option<RuleThickness>`, and `MathNode::Boxed` and
-  `CompactNode::Boxed` a new field, `shape: BoxShape`. These four variants are
-  `#[non_exhaustive]`: outside the crate build them with the new
-  `MathNode::fraction`, `MathNode::fraction_with_thickness`,
-  `MathNode::boxed`, `CompactNode::fraction` and `CompactNode::boxed`, and
-  match them with `..`. Serialized ASTs carry the fields; documents without
-  them still deserialize, as `None` and `BoxShape::Auto`. The other
-  struct-like variants are not marked yet.
+  `CompactNode::Boxed` a new field, `shape: BoxShape`. Serialized ASTs carry
+  the fields; documents without them still deserialize, as `None` and
+  `BoxShape::Auto`.
+- Every struct-like variant of `MathNode` and `CompactNode` is
+  `#[non_exhaustive]`, so a later release can add a field without breaking
+  code. Outside the crate, build one with its constructor, named after the
+  variant in snake case with the fields in declaration order
+  (`MathNode::subscript(base, sub)`, `MathNode::nary(op, sub, sup, body,
+  limits)`, `CompactNode::root(index, radicand)`; `MathNode` constructors
+  take nodes by value and box them), plus `MathNode::fraction`,
+  `MathNode::fraction_with_thickness` and `MathNode::boxed`; match one with
+  `..`. `RuleThickness::Length` and `RuleThickness::Css` are marked the same
+  way (build them with `RuleThickness::length` and `RuleThickness::css`).
+  These payloads are deliberately frozen, as tuple variants holding one
+  complete value: `Number`, `Identifier`, `Operator`, `Symbol`, `Text`,
+  `Space`, `Row`, `Sqrt`, `Phantom`, `Styled`, `StyleSwitch`, `SizeSwitch`,
+  `LineBreak` and, in `CompactNode`, `Newline`, `Middle`, `ColAlign` and
+  `SizeScale`, and `RuleThickness::Relative`. Data such a node needs later
+  goes in a new variant or in `NodeAttrs` (`MathNode::Attributed`), and
+  `OperatorAttr`, the payload of `Operator`, is itself non-exhaustive.
 - `ast::Rational` keeps its invariant: its fields are private (read them
   with `Rational::num` and `Rational::den`, build it with `Rational::new` or
   the new `Rational::checked_new`), and deserialization refuses a zero
@@ -47,11 +60,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `render::layout::PositionedBox` (`PositionedBox::new`),
     `render::arena::ArenaPositionedBox` (the new `ArenaPositionedBox::new`),
     and `unicode::operators::OperatorEntry`.
-  - The variants of `MathNode` and `CompactNode` are not themselves
-    `#[non_exhaustive]`, so a node can still be built with a struct
-    expression; data a future node needs goes in a new variant or in its
-    `NodeAttrs`. `Rational` and `Span` stay exhaustive: they are complete
-    values (a fraction in lowest terms, a byte range).
+  - `Rational` and `Span` stay exhaustive: they are complete values (a
+    fraction in lowest terms, a byte range).
 
 ### Added
 
@@ -122,22 +132,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   style: a TeX `2pt` is `1.99253pt` in MathML and stays physical under a size
   change, `18mu` in a script is `0.8197em` for pdfLaTeX, and MathML's `200%`
   in a script is `0.0686em` in LaTeX. One rule decides whether there is a
-  rule: a thickness that is zero scaled points at the nominal ten-point
-  size is none. A TeX dimension is scanned as pdfTeX and XeTeX scan it,
-  rounding its decimal fraction to 2^-16 before the unit multiplies it
-  (`\above 0.000001pt`, `0.000001in`, `0.000005em` and `0.5sp` are 0sp);
-  any other thickness rounds to the nearest scaled point. Such a rule is none, and
-  readers make the fraction barless (`FractionKind::NoBar`); writers and the
+  rule: a thickness of zero scaled points is none. A TeX dimension is
+  scanned as pdfTeX and XeTeX scan it, rounding its decimal fraction to
+  2^-16 before the unit multiplies it, so `\above 0.000001pt`, `0.000001in`,
+  `0.000005em` and `0.5sp` are all 0sp; any other thickness is rounded to
+  the nearest scaled point at the nominal ten-point size. Readers make a
+  fraction with no rule barless (`FractionKind::NoBar`), and writers and the
   renderer treat a hand-built ruled fraction with such a thickness the same
   way. A negative TeX dimension draws no rule but keeps a ruled fraction's
   shifts, as in TeX; MathML keeps it beside `linethickness="0"`, and OMML,
   MTEF and UnicodeMath write the fraction without a rule and report it. A
   negative MathML length is no rule (MathML Core). The LaTeX writer spells a
-  thickness as `\genfrac{…}{…}{<dimen>}{…}` in the fraction's own style, also a style `\genfrac` forces, and writes
-  a positive rule thinner than TeX scans (`linethickness="0.000004em"`) as
-  `1sp` with a note; MathML writes `linethickness`
-  with the TeX dimension in `data-mathema-linethickness` for the reader. OMML,
-  MTEF and UnicodeMath have no thickness and report its loss. Rendering
+  thickness as `\genfrac{…}{…}{<dimen>}{…}` in the fraction's own style
+  (also a style `\genfrac` forces), and writes a positive rule that TeX would
+  scan as zero (`linethickness="0.000004em"`) as `1sp` with a note. MathML writes
+  `linethickness` with the TeX dimension in `data-mathema-linethickness` for
+  the reader. OMML, MTEF and UnicodeMath have no thickness and report its
+  loss. Rendering
   follows TeXBook Rule 15 for a TeX dimension: the rule is θ thick and clears
   the numerator and denominator by 3θ in display style and θ otherwise, as TeX
   and KaTeX do; a MathML rule clears them by the font's gap minima at the

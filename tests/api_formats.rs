@@ -55,10 +55,7 @@ fn concrete_writer_trait_remains_usable_for_checked_heap_values() {
 fn render_writer_entrypoints_honor_configured_depth() {
     let mut node = MathNode::Identifier("x".into());
     for _ in 0..8 {
-        node = MathNode::Superscript {
-            base: Box::new(node),
-            sup: Box::new(MathNode::Identifier("1".into())),
-        };
+        node = MathNode::superscript(node, MathNode::Identifier("1".into()));
     }
     let heap = MathExpr::inline(vec![node]);
     let compact = CompactExpr::from_math_expr(&heap).unwrap();

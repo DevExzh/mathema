@@ -26,28 +26,25 @@ fn sym(kind: SymbolKind, s: &str) -> MathNode {
 }
 
 fn nary(op: char, sub: Option<&str>, body: Option<&str>, limits: LimitStyle) -> MathNode {
-    MathNode::Nary {
+    MathNode::nary(
         op,
-        sub: sub.map(|s| bx(id(s))),
-        sup: None,
-        body: bx(body.map_or(MathNode::Row(Vec::new()), id)),
+        sub.map(id),
+        None,
+        body.map_or(MathNode::Row(Vec::new()), id),
         limits,
-    }
+    )
 }
 
 fn fenced(open: &str, close: &str) -> MathNode {
-    MathNode::Fenced {
-        open: open.into(),
-        close: close.into(),
-        content: vec![FencedItem::Element(id("x"))],
-    }
+    MathNode::fenced(
+        open.into(),
+        close.into(),
+        vec![FencedItem::Element(id("x"))],
+    )
 }
 
 fn sub(node: MathNode) -> MathNode {
-    MathNode::Subscript {
-        base: bx(id("x")),
-        sub: bx(node),
-    }
+    MathNode::subscript(id("x"), node)
 }
 
 fn expr(nodes: Vec<MathNode>) -> MathExpr {
@@ -74,8 +71,8 @@ fn node_glyphs(node: &MathNode) -> String {
         MathNode::MathAtom { content, .. } | MathNode::StructuredOperator { content, .. } => {
             node_glyphs(content)
         },
-        MathNode::Subscript { base, sub } => node_glyphs(base) + &node_glyphs(sub),
-        MathNode::Superscript { base, sup } => node_glyphs(base) + &node_glyphs(sup),
+        MathNode::Subscript { base, sub, .. } => node_glyphs(base) + &node_glyphs(sub),
+        MathNode::Superscript { base, sup, .. } => node_glyphs(base) + &node_glyphs(sup),
         MathNode::Underscript { base, under, .. } => node_glyphs(base) + &node_glyphs(under),
         MathNode::Overscript { base, over, .. } => node_glyphs(base) + &node_glyphs(over),
         MathNode::Accent { base, accent, .. } => format!("{}{accent}", node_glyphs(base)),
@@ -90,6 +87,7 @@ fn node_glyphs(node: &MathNode) -> String {
             open,
             close,
             content,
+            ..
         } => {
             let content: String = content
                 .iter()
@@ -239,10 +237,7 @@ fn unnamed_large_operator_keeps_its_neighbours_apart() {
         *body = bx(nary('∑', None, None, LimitStyle::Default));
     }
     assert_eq!(write(vec![nested, id("y")]), r"\mathop{8}\sum{}y");
-    let power = MathNode::Superscript {
-        base: bx(nary('8', None, None, LimitStyle::Default)),
-        sup: bx(id("y")),
-    };
+    let power = MathNode::superscript(nary('8', None, None, LimitStyle::Default), id("y"));
     assert_eq!(write(vec![power]), r"{\mathord{\mathop{8}}}^y");
 }
 
@@ -309,12 +304,7 @@ fn numbers_and_identifiers_escape_syntax() {
         r"\mathord{\mathord{\sum}\mathord{\int}}"
     );
     // An accent glyph is not a prime.
-    let quote = MathNode::Accent {
-        base: bx(id("x")),
-        accent: '\'',
-        position: AccentPosition::Above,
-        wide: false,
-    };
+    let quote = MathNode::accent(id("x"), '\'', AccentPosition::Above, false);
     assert_eq!(write(vec![quote]), r"\overset{\char`'}{x}");
 }
 
@@ -357,15 +347,15 @@ fn only_delimiters_follow_left_and_right() {
         assert_eq!(write(vec![fenced(open, close)]), latex);
         reread(latex);
     }
-    let middle = MathNode::Fenced {
-        open: "(".into(),
-        close: ")".into(),
-        content: vec![
+    let middle = MathNode::fenced(
+        "(".into(),
+        ")".into(),
+        vec![
             FencedItem::Element(nary('∑', None, None, LimitStyle::Default)),
             FencedItem::Middle("a}".into()),
             FencedItem::Element(id("y")),
         ],
-    };
+    );
     assert_eq!(
         write(vec![middle]),
         r"\left( \sum{} \middle. \mathord{a\}}y \right)"
@@ -377,10 +367,7 @@ fn only_delimiters_follow_left_and_right() {
         ("a", "a"),
         ("}{", r"\operatorname{\}\{}"),
     ] {
-        let big = MathNode::Scaled {
-            factor: Rational::new(6, 5),
-            content: bx(sym(SymbolKind::Open, delim)),
-        };
+        let big = MathNode::scaled(Rational::new(6, 5), sym(SymbolKind::Open, delim));
         let got = write(vec![big]);
         reread(&got);
         if delim != "}{" {
@@ -391,10 +378,7 @@ fn only_delimiters_follow_left_and_right() {
 
 #[test]
 fn dropped_color_does_not_join_the_command_before() {
-    let colored = MathNode::Color {
-        color: "}{".into(),
-        content: bx(id("x")),
-    };
+    let colored = MathNode::color("}{".into(), id("x"));
     assert_eq!(write(vec![id("α"), colored]), r"\alpha\mathord{x}");
 }
 
@@ -415,12 +399,7 @@ fn every_character_survives_in_every_leaf() {
             leaves.push(nary(ch, Some("i"), Some("a"), limits));
         }
         for position in [AccentPosition::Above, AccentPosition::Below] {
-            leaves.push(MathNode::Accent {
-                base: bx(id("x")),
-                accent: ch,
-                position,
-                wide: false,
-            });
+            leaves.push(MathNode::accent(id("x"), ch, position, false));
         }
         leaves.push(fenced(&s, ")"));
         leaves.push(fenced("(", &s));
@@ -429,19 +408,13 @@ fn every_character_survives_in_every_leaf() {
                 vec![leaf.clone()],
                 vec![id("α"), leaf.clone(), id("y")],
                 vec![sub(leaf.clone())],
-                vec![MathNode::Superscript {
-                    base: bx(leaf.clone()),
-                    sup: bx(id("z")),
-                }],
+                vec![MathNode::superscript(leaf.clone(), id("z"))],
                 vec![MathNode::fraction(
                     FractionKind::Normal,
                     leaf.clone(),
                     id("d"),
                 )],
-                vec![MathNode::Root {
-                    index: bx(leaf.clone()),
-                    radicand: bx(id("r")),
-                }],
+                vec![MathNode::root(leaf.clone(), id("r"))],
             ] {
                 let latex = write(nodes.clone());
                 let read = reread(&latex);
@@ -497,10 +470,7 @@ fn color_arguments_are_inert() {
             r"\colorbox{red}{$x$}"
         );
         assert_eq!(write(vec![boxed(spec, Some("red"))]), r"\boxed{x}");
-        let color = MathNode::Color {
-            color: spec.into(),
-            content: bx(id("x")),
-        };
+        let color = MathNode::color(spec.into(), id("x"));
         assert_eq!(write(vec![color]), "x");
     }
     for input in [
@@ -572,10 +542,7 @@ fn dropped_colors_leave_a_stable_expression() {
 #[test]
 fn loss_reports_are_bounded() {
     let colors = (0..1000)
-        .map(|i| MathNode::Color {
-            color: format!("={i}{}", "x".repeat(500)),
-            content: bx(id("x")),
-        })
+        .map(|i| MathNode::color(format!("={i}{}", "x".repeat(500)), id("x")))
         .collect();
     let compact = mathema::CompactExpr::from_math_expr(&expr(colors)).unwrap();
     let (latex, lost) =
@@ -849,63 +816,47 @@ fn arb_node() -> impl Strategy<Value = MathNode> {
                 inner.clone(),
                 limits.clone()
             )
-                .prop_map(|(op, sub, sup, body, limits)| MathNode::Nary {
+                .prop_map(|(op, sub, sup, body, limits)| MathNode::nary(
                     op,
-                    sub,
-                    sup,
-                    body: bx(body),
+                    sub.map(|b| *b),
+                    sup.map(|b| *b),
+                    body,
                     limits
-                }),
-            (inner.clone(), inner.clone()).prop_map(|(base, sub)| MathNode::Subscript {
-                base: bx(base),
-                sub: bx(sub)
-            }),
-            (inner.clone(), inner.clone()).prop_map(|(base, sup)| MathNode::Superscript {
-                base: bx(base),
-                sup: bx(sup)
-            }),
+                )),
+            (inner.clone(), inner.clone()).prop_map(|(base, sub)| MathNode::subscript(base, sub)),
+            (inner.clone(), inner.clone()).prop_map(|(base, sup)| MathNode::superscript(base, sup)),
             (inner.clone(), first, any::<bool>()).prop_map(|(base, accent, above)| {
-                MathNode::Accent {
-                    base: bx(base),
+                MathNode::accent(
+                    base,
                     accent,
-                    position: if above {
+                    if above {
                         AccentPosition::Above
                     } else {
                         AccentPosition::Below
                     },
-                    wide: false,
-                }
+                    false,
+                )
             }),
             (arb_text(), arb_text(), arb_text(), inner.clone()).prop_map(
-                |(open, close, middle, x)| MathNode::Fenced {
+                |(open, close, middle, x)| MathNode::fenced(
                     open,
                     close,
-                    content: vec![
+                    vec![
                         FencedItem::Element(x.clone()),
                         FencedItem::Middle(middle),
                         FencedItem::Element(x)
-                    ],
-                }
+                    ]
+                )
             ),
-            (arb_text(), inner.clone()).prop_map(|(color, x)| MathNode::Color {
-                color,
-                content: bx(x)
-            }),
-            (prop::sample::select(KINDS.to_vec()), arb_text()).prop_map(|(kind, s)| {
-                MathNode::Scaled {
-                    factor: Rational::new(6, 5),
-                    content: bx(sym(kind, &s)),
-                }
-            }),
+            (arb_text(), inner.clone()).prop_map(|(color, x)| MathNode::color(color, x)),
+            (prop::sample::select(KINDS.to_vec()), arb_text())
+                .prop_map(|(kind, s)| { MathNode::scaled(Rational::new(6, 5), sym(kind, &s)) }),
             (inner.clone(), inner.clone()).prop_map(|(num, den)| MathNode::fraction(
                 FractionKind::Normal,
                 num,
                 den
             )),
-            (inner.clone(), inner).prop_map(|(index, radicand)| MathNode::Root {
-                index: bx(index),
-                radicand: bx(radicand)
-            }),
+            (inner.clone(), inner).prop_map(|(index, radicand)| MathNode::root(index, radicand)),
         ]
     })
 }
@@ -1114,10 +1065,7 @@ fn colors_stay_in_the_other_formats() {
             mathema::convert(&mathml, MathML, format).unwrap();
         }
         for node in [
-            MathNode::Color {
-                color: color.into(),
-                content: bx(id("x")),
-            },
+            MathNode::color(color.into(), id("x")),
             MathNode::boxed(
                 id("x"),
                 Some(color.into()),
@@ -1195,10 +1143,7 @@ fn large_dropped_colors_are_written_or_refused() {
 /// leaks out of it, however it is written.
 #[test]
 fn dropped_colors_in_built_expressions() {
-    let colored = |node: MathNode| MathNode::Color {
-        color: "a&".into(),
-        content: bx(node),
-    };
+    let colored = |node: MathNode| MathNode::color("a&".into(), node);
     let boxed = |node: MathNode| {
         MathNode::boxed(node, Some("a&".into()), None, mathema::ast::BoxShape::Auto)
     };
@@ -1215,19 +1160,13 @@ fn dropped_colors_in_built_expressions() {
             for nodes in [
                 vec![wrap(node.clone()), id("x")],
                 vec![id("y"), wrap(wrap(node.clone())), id("x")],
-                vec![MathNode::PreScripts {
-                    base: bx(wrap(node.clone())),
-                    pre_sub: Some(bx(id("p"))),
-                    pre_sup: None,
-                }],
+                vec![MathNode::pre_scripts(
+                    wrap(node.clone()),
+                    Some(id("p")),
+                    None,
+                )],
                 vec![sub(wrap(node.clone()))],
-                vec![
-                    MathNode::Subscript {
-                        base: bx(wrap(node.clone())),
-                        sub: bx(id("s")),
-                    },
-                    id("x"),
-                ],
+                vec![MathNode::subscript(wrap(node.clone()), id("s")), id("x")],
             ] {
                 let mut normal = expr(nodes.clone());
                 normalize_expr(&mut normal);
@@ -1251,10 +1190,10 @@ fn dropped_colors_in_built_expressions() {
 fn nested_dropped_colors_are_linear() {
     let mut node = id("x");
     for depth in 0..60 {
-        node = MathNode::Color {
-            color: if depth % 2 == 0 { "a&" } else { "red" }.into(),
-            content: bx(MathNode::Row(vec![node, id("y")])),
-        };
+        node = MathNode::color(
+            if depth % 2 == 0 { "a&" } else { "red" }.into(),
+            MathNode::Row(vec![node, id("y")]),
+        );
     }
     let latex = write(vec![node]);
     assert_eq!(latex.matches(r"\textcolor{red}").count(), 30);
@@ -1500,10 +1439,7 @@ fn combining_mark_at_the_start_of_a_name() {
     ] {
         let op = MathNode::Operator(OperatorAttr::new(name, LimitStyle::SubSup));
         assert_eq!(write(vec![op.clone()]), latex);
-        let boxed = write(vec![MathNode::Actuarial {
-            content: bx(op),
-            text_mode: true,
-        }]);
+        let boxed = write(vec![MathNode::actuarial(op, true)]);
         assert_eq!(boxed, format!(r"\angl{{${latex}$}}"));
         for latex in [latex, &boxed] {
             assert_eq!(reread(latex).to_latex().unwrap(), latex);
@@ -1944,9 +1880,11 @@ fn heap_drops_zero_spaces_and_leads_kept_groups() {
 #[test]
 fn sized_nodes_normalize_like_the_compact_ones() {
     use mathema::ast::{FontSize, NodeAttrs};
-    let sized = |node| MathNode::Attributed {
-        attrs: NodeAttrs::with_size(FontSize::Points(Rational::new(20, 1))),
-        content: Box::new(node),
+    let sized = |node| {
+        MathNode::attributed(
+            NodeAttrs::with_size(FontSize::Points(Rational::new(20, 1))),
+            node,
+        )
     };
     let mut deep = MathNode::Row(vec![
         MathNode::Number("1".into()),
@@ -2113,19 +2051,20 @@ fn heap_trees_normalize_and_write_like_compact_ones() {
     use mathema::ast::normalize::normalize_compact_expr;
     use mathema::ast::{FontSize, NodeAttrs};
     use mathema::writer::unicode_math::UnicodeMathWriter;
-    let sized = |node| MathNode::Attributed {
-        attrs: NodeAttrs::with_size(FontSize::Points(Rational::new(20, 1))),
-        content: Box::new(node),
+    let sized = |node| {
+        MathNode::attributed(
+            NodeAttrs::with_size(FontSize::Points(Rational::new(20, 1))),
+            node,
+        )
     };
     let symbol = |kind, text: &str| MathNode::Symbol(kind, text.into());
-    let leading = || MathNode::Superscript {
-        base: Box::new(MathNode::Row(vec![])),
-        sup: Box::new(MathNode::Number("2".into())),
-    };
-    let fenced = |content: Vec<MathNode>| MathNode::Fenced {
-        open: "(".into(),
-        close: ")".into(),
-        content: content.into_iter().map(FencedItem::Element).collect(),
+    let leading = || MathNode::superscript(MathNode::Row(vec![]), MathNode::Number("2".into()));
+    let fenced = |content: Vec<MathNode>| {
+        MathNode::fenced(
+            "(".into(),
+            ")".into(),
+            content.into_iter().map(FencedItem::Element).collect(),
+        )
     };
     let dots = |first| {
         MathNode::Row(vec![
@@ -2134,12 +2073,7 @@ fn heap_trees_normalize_and_write_like_compact_ones() {
             symbol(SymbolKind::LargeOp, "\u{222B}"),
         ])
     };
-    let cell = |nodes| MathNode::Array {
-        columns: vec![ColumnAlign::Center],
-        rows: vec![vec![nodes]],
-        arraystretch: None,
-        add_jot: false,
-    };
+    let cell = |nodes| MathNode::array(vec![ColumnAlign::Center], vec![vec![nodes]], None, false);
     for node in [
         // A zero-width space, also a sized one, and an emptied sized group.
         fenced(vec![
@@ -2150,10 +2084,10 @@ fn heap_trees_normalize_and_write_like_compact_ones() {
         ]),
         fenced(vec![
             symbol(SymbolKind::BinaryOp, "+"),
-            sized(MathNode::Subscript {
-                base: Box::new(MathNode::Row(vec![])),
-                sub: Box::new(MathNode::Space(Rational::zero())),
-            }),
+            sized(MathNode::subscript(
+                MathNode::Row(vec![]),
+                MathNode::Space(Rational::zero()),
+            )),
         ]),
         // A leading script leads the first node of a group kept for its break.
         cell(vec![
@@ -2177,12 +2111,7 @@ fn heap_trees_normalize_and_write_like_compact_ones() {
         normalize_compact_expr(&mut compact).unwrap();
         assert_eq!(heap, compact.to_math_expr());
     }
-    let bracket = |base| MathNode::Accent {
-        base: Box::new(base),
-        accent: '\u{23B4}',
-        position: AccentPosition::Above,
-        wide: true,
-    };
+    let bracket = |base| MathNode::accent(base, '\u{23B4}', AccentPosition::Above, true);
     let x = || MathNode::Identifier("x".into());
     for node in [bracket(bracket(x())), bracket(sized(bracket(x())))] {
         let expr = MathExpr::inline(vec![node]);

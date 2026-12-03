@@ -19,12 +19,7 @@ fn canonical(node: &mut MathNode) {
     } = node
     {
         let columns = vec![*alignment; rows.iter().map(Vec::len).max().unwrap_or(0)];
-        *node = MathNode::Array {
-            columns,
-            rows: std::mem::take(rows),
-            arraystretch: None,
-            add_jot: false,
-        };
+        *node = MathNode::array(columns, std::mem::take(rows), None, false);
     }
     // An unruled MATRIX or PILE carries no TeX outer padding setting.
     if let MathNode::NativeArray {
@@ -38,12 +33,12 @@ fn canonical(node: &mut MathNode) {
         ..
     } = node
     {
-        *node = MathNode::Array {
-            columns: std::mem::take(columns),
-            rows: std::mem::take(rows),
-            arraystretch: *arraystretch,
-            add_jot: *add_jot,
-        };
+        *node = MathNode::array(
+            std::mem::take(columns),
+            std::mem::take(rows),
+            *arraystretch,
+            *add_jot,
+        );
     }
     match node {
         MathNode::Operator(attr) => attr.limit_style = LimitStyle::Default,
@@ -53,6 +48,7 @@ fn canonical(node: &mut MathNode) {
             sup,
             body,
             limits,
+            ..
         } => {
             if *limits == LimitStyle::Default {
                 *limits = if matches!(op, '\u{222B}'..='\u{2233}') {
@@ -86,8 +82,12 @@ fn canonical(node: &mut MathNode) {
                 }
             }
         },
-        MathNode::Subscript { base, sub: script }
-        | MathNode::Superscript { base, sup: script }
+        MathNode::Subscript {
+            base, sub: script, ..
+        }
+        | MathNode::Superscript {
+            base, sup: script, ..
+        }
         | MathNode::Overscript {
             base, over: script, ..
         }
@@ -99,7 +99,7 @@ fn canonical(node: &mut MathNode) {
             canonical(base);
             canonical(script);
         },
-        MathNode::SubSup { base, sub, sup }
+        MathNode::SubSup { base, sub, sup, .. }
         | MathNode::UnderOver {
             base,
             under: sub,
@@ -114,7 +114,9 @@ fn canonical(node: &mut MathNode) {
             canonical(num);
             canonical(den);
         },
-        MathNode::Root { index, radicand } => {
+        MathNode::Root {
+            index, radicand, ..
+        } => {
             canonical(index);
             canonical(radicand);
         },

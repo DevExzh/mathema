@@ -71,10 +71,7 @@ fn a_full_size_script_keeps_its_size_in_mtef() {
     let mathml = r#"<math><msup><mi>x</mi><mstyle scriptlevel="0" data-mathema-size="full"><mn>2</mn></mstyle></msup></math>"#;
     let read = from_mathml(mathml).unwrap();
     let full = sized(logical(TypeSize::Full), MathNode::Number("2".into()));
-    let expected = MathNode::Superscript {
-        base: Box::new(id("x")),
-        sup: Box::new(full),
-    };
+    let expected = MathNode::superscript(id("x"), full);
     assert_eq!(read.expr().nodes, [expected]);
     for version in [MtefVersion::V3, MtefVersion::V5] {
         let bytes = read.to_mtef_bytes(&MtefWriteOptions::new(version)).unwrap();
@@ -555,10 +552,7 @@ mod dropped_colors {
     use mathema::{ConvertResult, Format, convert};
 
     fn color(content: MathNode) -> MathNode {
-        MathNode::Color {
-            color: "var(--ink)".into(),
-            content: Box::new(content),
-        }
+        MathNode::color("var(--ink)".into(), content)
     }
 
     fn at(points_: i32, content: MathNode) -> MathNode {
@@ -650,10 +644,7 @@ mod dropped_colors {
     #[test]
     fn a_sized_operator_in_one_keeps_its_limits() {
         let max = from_latex(r"\max").unwrap().expr().nodes.remove(0);
-        let latex = direct(vec![MathNode::Subscript {
-            base: Box::new(at(18, color(max))),
-            sub: Box::new(id("x")),
-        }]);
+        let latex = direct(vec![MathNode::subscript(at(18, color(max)), id("x"))]);
         // Under a script, the group of an operator is an ordinary atom, sized
         // or not.
         assert!(latex.contains(r"\max"), "{latex}");
@@ -696,12 +687,7 @@ mod review {
             )
         };
         let hat = |base: MathNode, mark: Option<i32>| {
-            let accent = MathNode::Accent {
-                base: Box::new(base),
-                accent: '\u{0302}',
-                position: AccentPosition::Above,
-                wide: false,
-            };
+            let accent = MathNode::accent(base, '\u{0302}', AccentPosition::Above, false);
             match mark {
                 Some(size) => sized(
                     NodeAttrs::with_glyph_size(FontSize::Points(Rational::new(size, 1))),
@@ -844,10 +830,10 @@ mod review {
     #[test]
     fn typesizes_in_root_indices_and_around_scripts_keep_their_size() {
         // An index is at half size in the AST: `Sub` is larger.
-        let root = MathNode::Root {
-            index: Box::new(sized(logical(TypeSize::Sub), MathNode::Number("3".into()))),
-            radicand: Box::new(id("x")),
-        };
+        let root = MathNode::root(
+            sized(logical(TypeSize::Sub), MathNode::Number("3".into())),
+            id("x"),
+        );
         // 0.7 of 12 pt, in 32nds of a point.
         for version in [MtefVersion::V3, MtefVersion::V5] {
             let text = format!("{:?}", through_mtef(std::slice::from_ref(&root), version).0);
@@ -856,10 +842,7 @@ mod review {
                 "{text}"
             );
             // Scripts of a structure at `Sub2` shrink from it: 0.5 and 0.35.
-            let script = MathNode::Superscript {
-                base: Box::new(id("x")),
-                sup: Box::new(MathNode::Number("2".into())),
-            };
+            let script = MathNode::superscript(id("x"), MathNode::Number("2".into()));
             let nodes = [sized(logical(TypeSize::Sub2), script)];
             let text = format!("{:?}", through_mtef(&nodes, version).0);
             assert!(
@@ -984,23 +967,19 @@ mod review {
         let x = || sized(points(20, 1), id("x"));
         let fraction = |num| MathNode::fraction(mathema::ast::FractionKind::Normal, num, id("y"));
         for content in [x(), fraction(x()), fraction(fraction(x()))] {
-            let table = |content| MathNode::Array {
-                columns: vec![mathema::ast::ColumnAlign::Center],
-                rows: vec![vec![vec![content]]],
-                arraystretch: None,
-                add_jot: false,
+            let table = |content| {
+                MathNode::array(
+                    vec![mathema::ast::ColumnAlign::Center],
+                    vec![vec![vec![content]]],
+                    None,
+                    false,
+                )
             };
             let table = table(content);
             for node in [
                 table.clone(),
-                MathNode::Subscript {
-                    base: Box::new(id("z")),
-                    sub: Box::new(table.clone()),
-                },
-                MathNode::Superscript {
-                    base: Box::new(id("z")),
-                    sup: Box::new(table.clone()),
-                },
+                MathNode::subscript(id("z"), table.clone()),
+                MathNode::superscript(id("z"), table.clone()),
                 fraction(table),
             ] {
                 let nodes = vec![node, id("w")];
@@ -1096,11 +1075,11 @@ mod review {
     #[test]
     fn a_sized_mark_keeps_its_size_in_omml() {
         let mark = MathNode::Symbol(mathema::ast::SymbolKind::Relation, "\u{2193}".into());
-        let nodes = vec![MathNode::Underscript {
-            base: Box::new(id("B")),
-            under: Box::new(sized(points(12, 1), mark)),
-            movable_limits: false,
-        }];
+        let nodes = vec![MathNode::underscript(
+            id("B"),
+            sized(points(12, 1), mark),
+            false,
+        )];
         let expr = CompactExpr::from_math_expr(&mathema::MathExpr::block(nodes)).unwrap();
         let written = mathema::writer::omml::OmmlWriter::write_with_options(
             &expr,
@@ -1115,10 +1094,7 @@ mod review {
     /// The scripts of a structure shrink from its size, with a difference too.
     #[test]
     fn a_typesize_and_difference_on_a_structure() {
-        let script = MathNode::Superscript {
-            base: Box::new(id("x")),
-            sup: Box::new(MathNode::Number("2".into())),
-        };
+        let script = MathNode::superscript(id("x"), MathNode::Number("2".into()));
         let size = NodeAttrs::with_size(FontSize::Logical {
             level: TypeSize::Sub2,
             delta_pt: Rational::new(2, 1),
@@ -1129,10 +1105,7 @@ mod review {
             level: TypeSize::Sub,
             delta_pt: Rational::new(3, 1),
         });
-        let root = MathNode::Root {
-            index: Box::new(sized(sub, MathNode::Number("4".into()))),
-            radicand: Box::new(id("x")),
-        };
+        let root = MathNode::root(sized(sub, MathNode::Number("4".into())), id("x"));
         let root = [root];
         assert_eq!(through_mtef(&root, MtefVersion::V5).0, root);
         for version in [MtefVersion::V3, MtefVersion::V5] {
@@ -1148,17 +1121,17 @@ mod review {
     /// The base of a limit with a size is one element, not a list of one.
     #[test]
     fn a_sized_limit_base_survives_mathml() {
-        let nodes = vec![MathNode::Underscript {
-            base: Box::new(sized(
+        let nodes = vec![MathNode::underscript(
+            sized(
                 points(18, 1),
                 MathNode::Operator(mathema::ast::OperatorAttr::new(
                     "lim",
                     mathema::ast::LimitStyle::AboveBelow,
                 )),
-            )),
-            under: Box::new(id("n")),
-            movable_limits: true,
-        }];
+            ),
+            id("n"),
+            true,
+        )];
         let expr = CompactExpr::from_math_expr(&mathema::MathExpr::block(nodes)).unwrap();
         let write = |expr: &CompactExpr| {
             <mathema::writer::mathml::MathmlWriter as Writer>::write_compact(
@@ -1183,16 +1156,13 @@ mod review {
     #[test]
     fn a_sized_table_in_a_script() {
         use mathema::render::{RenderOptions, render_to_svg_text_compact};
-        let table = MathNode::Array {
-            columns: vec![mathema::ast::ColumnAlign::Center],
-            rows: vec![vec![vec![MathNode::Number("7".into())]]],
-            arraystretch: None,
-            add_jot: false,
-        };
-        let node = MathNode::Superscript {
-            base: Box::new(MathNode::Number("8".into())),
-            sup: Box::new(sized(points(12, 1), table)),
-        };
+        let table = MathNode::array(
+            vec![mathema::ast::ColumnAlign::Center],
+            vec![vec![vec![MathNode::Number("7".into())]]],
+            None,
+            false,
+        );
+        let node = MathNode::superscript(MathNode::Number("8".into()), sized(points(12, 1), table));
         let expr = CompactExpr::from_math_expr(&mathema::MathExpr::block(vec![node])).unwrap();
         let svg = render_to_svg_text_compact(&expr, &RenderOptions::default()).unwrap();
         let size = |text: &str| -> f64 {
@@ -1265,10 +1235,7 @@ mod review {
                         *self.row(depth - 1),
                         *self.row(depth - 1),
                     ),
-                    1 => MathNode::Superscript {
-                        base: Box::new(self.leaf()),
-                        sup: self.row(depth - 1),
-                    },
+                    1 => MathNode::superscript(self.leaf(), *self.row(depth - 1)),
                     2 => MathNode::Sqrt(self.row(depth - 1)),
                     3 => MathNode::Row(self.list(depth - 1)),
                     _ => MathNode::Styled(TextStyle::Bold, vec![id("z")]),
@@ -1374,18 +1341,14 @@ mod review {
     #[test]
     fn a_lone_full_size_in_a_smaller_slot() {
         let full = || sized(logical(TypeSize::Full), id("n"));
-        let pile = MathNode::Array {
-            columns: vec![mathema::ast::ColumnAlign::Center],
-            rows: vec![vec![vec![full()]], vec![vec![full()]]],
-            arraystretch: None,
-            add_jot: false,
-        };
+        let pile = MathNode::array(
+            vec![mathema::ast::ColumnAlign::Center],
+            vec![vec![vec![full()]], vec![vec![full()]]],
+            None,
+            false,
+        );
         for script in [full(), pile] {
-            let nodes = [MathNode::Underscript {
-                base: Box::new(id("B")),
-                under: Box::new(script),
-                movable_limits: false,
-            }];
+            let nodes = [MathNode::underscript(id("B"), script, false)];
             for version in [MtefVersion::V3, MtefVersion::V5] {
                 let (back, diagnostics) = through_mtef(&nodes, version);
                 assert_eq!(back, nodes, "{version:?} {diagnostics:?}");
@@ -1400,10 +1363,7 @@ mod review {
         // `\tfrac` in a script: its size is that of its text style, the parts
         // are 0.7 of it.
         let frac = from_latex(r"\tfrac{1}{2}").unwrap().expr().nodes.remove(0);
-        let node = MathNode::Superscript {
-            base: Box::new(id("x")),
-            sup: Box::new(sized(points(18, 1), frac)),
-        };
+        let node = MathNode::superscript(id("x"), sized(points(18, 1), frac));
         let expr = CompactExpr::from_math_expr(&mathema::MathExpr::block(vec![node])).unwrap();
         let svg = render_to_svg_text_compact(&expr, &RenderOptions::default()).unwrap();
         let one = svg.split("<text ").find(|t| t.contains(">1<")).unwrap();

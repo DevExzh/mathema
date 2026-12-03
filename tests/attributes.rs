@@ -23,10 +23,7 @@ fn logical(level: TypeSize) -> NodeAttrs {
 }
 
 fn sized(attrs: NodeAttrs, content: MathNode) -> MathNode {
-    MathNode::Attributed {
-        attrs,
-        content: Box::new(content),
-    }
+    MathNode::attributed(attrs, content)
 }
 
 fn id(name: &str) -> MathNode {
@@ -38,10 +35,7 @@ fn row(nodes: Vec<MathNode>) -> Box<MathNode> {
 }
 
 fn sub(base: MathNode, sub: MathNode) -> MathNode {
-    MathNode::Subscript {
-        base: Box::new(base),
-        sub: Box::new(sub),
-    }
+    MathNode::subscript(base, sub)
 }
 
 fn compact(nodes: Vec<MathNode>) -> CompactExpr {
@@ -236,7 +230,7 @@ fn a_sized_sign_in_an_operator_slot() {
     ]
     .concat();
     let nodes = nodes(&mtef3(&content));
-    let [MathNode::Attributed { attrs, content }] = &nodes[..] else {
+    let [MathNode::Attributed { attrs, content, .. }] = &nodes[..] else {
         panic!("{nodes:?}");
     };
     assert!(matches!(**content, MathNode::Nary { .. }), "{nodes:?}");
@@ -290,10 +284,10 @@ fn a_node_that_takes_the_place_of_another_takes_its_size() {
     let node = sized(points(20, 1), inner.clone());
     assert_eq!(normalized(vec![node]), [inner]);
     // A list that stays of a scaled one has no size: its nodes have.
-    let list = MathNode::Scaled {
-        factor: Rational::new(2, 1),
-        content: row(vec![id("\u{3b1}"), id("\u{3b2}")]),
-    };
+    let list = MathNode::scaled(
+        Rational::new(2, 1),
+        *row(vec![id("\u{3b1}"), id("\u{3b2}")]),
+    );
     let mut expr = compact(vec![sized(points(20, 1), list), id("x")]);
     normalize_compact_expr(&mut expr).unwrap();
     assert!(format!("{:?}", expr.to_math_expr()).contains("Attributed"));
@@ -367,16 +361,13 @@ fn what_a_size_around_a_list_is_given_to() {
             sized(points(20, 1), id("x"))
         ])]
     );
-    let cell = MathNode::AlignedCell {
-        alignment: ColumnAlign::Left,
-        content: Box::new(id("x")),
-    };
-    let table = MathNode::Array {
-        columns: vec![ColumnAlign::Center],
-        rows: vec![vec![vec![sized(points(20, 1), cell)]]],
-        arraystretch: None,
-        add_jot: false,
-    };
+    let cell = MathNode::aligned_cell(ColumnAlign::Left, id("x"));
+    let table = MathNode::array(
+        vec![ColumnAlign::Center],
+        vec![vec![vec![sized(points(20, 1), cell)]]],
+        None,
+        false,
+    );
     let given = compact(vec![table]).to_math_expr().nodes;
     let MathNode::Array { rows, .. } = &given[0] else {
         panic!("{given:?}");

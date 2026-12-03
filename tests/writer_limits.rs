@@ -176,14 +176,11 @@ fn malformed_compact_handles_are_errors_not_panics() {
     // writers inspect them. A cycle there must still be rejected before that
     // all-slot scan can loop forever.
     let mut arena = AstArena::new();
-    let cycle = arena.push_node(CompactNode::Color {
-        color: mathema::StrId::EMPTY,
-        content: mathema::NodeId::NONE,
-    });
-    *arena.node_mut(cycle) = CompactNode::Color {
-        color: mathema::StrId::EMPTY,
-        content: cycle,
-    };
+    let cycle = arena.push_node(CompactNode::color(
+        mathema::StrId::EMPTY,
+        mathema::NodeId::NONE,
+    ));
+    *arena.node_mut(cycle) = CompactNode::color(mathema::StrId::EMPTY, cycle);
     let sid = arena.push_str("x");
     let live = arena.push_node(CompactNode::Identifier(sid));
     let roots = arena.push_children(&[live]).unwrap();

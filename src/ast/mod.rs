@@ -11,6 +11,7 @@ pub mod arena;
 pub mod attrs;
 /// Compact, `Copy`-able arena-indexed AST node representation.
 pub mod compact;
+mod constructors;
 mod dangerous;
 mod decimal;
 /// Explicit lengths: the rule thickness of a fraction.
@@ -235,6 +236,7 @@ pub enum MathNode {
     /// This additive variant is used for parsed `\kern`, `\hskip`, `\mkern`,
     /// and `\mskip` nodes. Existing callers constructing [`MathNode::Space`]
     /// retain their historical current-em behavior.
+    #[non_exhaustive]
     ExplicitSpace {
         /// Width expressed in the selected basis.
         width: Rational,
@@ -246,6 +248,7 @@ pub enum MathNode {
     /// Group acting as a unit (`{...}` in TeX, `<mrow>` in MathML)
     Row(#[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::sequence"))] Vec<MathNode>),
     /// Delimited group with open/close and optional mid-separators
+    #[non_exhaustive]
     Fenced {
         /// Opening delimiter (e.g. `(`, `[`, `\{`); empty string for none.
         #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::string"))]
@@ -260,6 +263,7 @@ pub enum MathNode {
 
     // === Scripts ===
     /// Subscript: base_sub
+    #[non_exhaustive]
     Subscript {
         /// Expression the subscript attaches to.
         base: Box<MathNode>,
@@ -267,6 +271,7 @@ pub enum MathNode {
         sub: Box<MathNode>,
     },
     /// Superscript: base^sup
+    #[non_exhaustive]
     Superscript {
         /// Expression the superscript attaches to.
         base: Box<MathNode>,
@@ -274,6 +279,7 @@ pub enum MathNode {
         sup: Box<MathNode>,
     },
     /// Combined sub+superscript: base_sub^sup
+    #[non_exhaustive]
     SubSup {
         /// Expression the scripts attach to.
         base: Box<MathNode>,
@@ -283,6 +289,7 @@ pub enum MathNode {
         sup: Box<MathNode>,
     },
     /// Pre-scripts (isotope notation): _{pre_sub}^{pre_sup}base
+    #[non_exhaustive]
     PreScripts {
         /// Expression the pre-scripts attach to.
         base: Box<MathNode>,
@@ -294,6 +301,7 @@ pub enum MathNode {
 
     // === Over/Under ===
     /// Content placed over base
+    #[non_exhaustive]
     Overscript {
         /// Expression the overscript sits above.
         base: Box<MathNode>,
@@ -303,6 +311,7 @@ pub enum MathNode {
         movable_limits: bool,
     },
     /// Content placed under base
+    #[non_exhaustive]
     Underscript {
         /// Expression the underscript sits below.
         base: Box<MathNode>,
@@ -312,6 +321,7 @@ pub enum MathNode {
         movable_limits: bool,
     },
     /// Content placed both over and under base
+    #[non_exhaustive]
     UnderOver {
         /// Expression the scripts sit above and below.
         base: Box<MathNode>,
@@ -341,6 +351,7 @@ pub enum MathNode {
     /// Square root
     Sqrt(Box<MathNode>),
     /// Nth root with explicit index
+    #[non_exhaustive]
     Root {
         /// Root index (the small number in the radical's notch).
         index: Box<MathNode>,
@@ -350,6 +361,7 @@ pub enum MathNode {
 
     // === N-ary operations ===
     /// N-ary operator: summation, integral, product, etc.
+    #[non_exhaustive]
     Nary {
         /// Operator character (e.g. `∑`, `∫`, `∏`).
         op: char,
@@ -365,6 +377,7 @@ pub enum MathNode {
 
     // === Accent ===
     /// Accent mark above or below base
+    #[non_exhaustive]
     Accent {
         /// Expression the accent decorates.
         base: Box<MathNode>,
@@ -380,6 +393,7 @@ pub enum MathNode {
 
     // === Tables/Arrays ===
     /// Matrix, equation array, cases, etc.
+    #[non_exhaustive]
     Array {
         /// Per-column horizontal alignments.
         #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::sequence"))]
@@ -396,6 +410,7 @@ pub enum MathNode {
     /// Invisible but occupies space (kind controls which dimensions to keep)
     Phantom(Box<MathNode>, PhantomKind),
     /// Content reflected horizontally around its vertical centerline.
+    #[non_exhaustive]
     Reflect {
         /// Reflected content.
         content: Box<MathNode>,
@@ -403,6 +418,7 @@ pub enum MathNode {
         text_mode: bool,
     },
     /// Visible filled rectangle: `\rule[lift]{width}{height}`.
+    #[non_exhaustive]
     Rule {
         /// Rectangle width.
         width: Rational,
@@ -428,6 +444,7 @@ pub enum MathNode {
         shape: BoxShape,
     },
     /// Actuarial angle enclosure with a top and right rule.
+    #[non_exhaustive]
     Actuarial {
         /// Enclosed content.
         content: Box<MathNode>,
@@ -435,6 +452,7 @@ pub enum MathNode {
         text_mode: bool,
     },
     /// Strikethrough/cancellation
+    #[non_exhaustive]
     Cancel {
         /// Direction/shape of the cancellation stroke.
         stroke: StrokeKind,
@@ -442,6 +460,7 @@ pub enum MathNode {
         content: Box<MathNode>,
     },
     /// Scaled to a factor of normal size
+    #[non_exhaustive]
     Scaled {
         /// Scale factor relative to normal size.
         factor: Rational,
@@ -449,6 +468,7 @@ pub enum MathNode {
         content: Box<MathNode>,
     },
     /// Vertically shifted box: `\raisebox{shift}[height][depth]{content}`.
+    #[non_exhaustive]
     RaiseBox {
         /// Vertical shift (positive raises, negative lowers).
         shift: Rational,
@@ -462,6 +482,7 @@ pub enum MathNode {
     /// Applies a text/font style to children
     Styled(TextStyle, #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::sequence"))] Vec<MathNode>),
     /// Style-dependent content: \mathchoice{D}{T}{S}{SS}
+    #[non_exhaustive]
     MathChoice {
         /// Variant used in display style.
         display: Box<MathNode>,
@@ -478,6 +499,7 @@ pub enum MathNode {
     /// 4 and 5 are reserved for MathML's display style at script optical sizes.
     StyleSwitch(u8),
     /// Explicit atom-type override: \mathop, \mathrel, \mathbin, etc.
+    #[non_exhaustive]
     MathAtom {
         /// TeX atom type controlling spacing.
         atom_type: MathAtomType,
@@ -488,6 +510,7 @@ pub enum MathNode {
     ///
     /// This is additive to the compact arena's color wrapper and preserves
     /// foreground color when callers materialize the heap AST.
+    #[non_exhaustive]
     Color {
         /// CSS/TeX color name or value.
         #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::string"))]
@@ -500,6 +523,7 @@ pub enum MathNode {
     /// so ordinal serializers retain every released discriminant. Existing
     /// `Array` values remain the representation for generic arrays and legacy
     /// callers.
+    #[non_exhaustive]
     Matrix {
         /// Matrix source environment.
         kind: MatrixKind,
@@ -511,6 +535,7 @@ pub enum MathNode {
     },
     /// A structured operatorname/operatorname-star whose content remains an
     /// expression, preserving decorations, spaces, and limit placement.
+    #[non_exhaustive]
     StructuredOperator {
         /// Parsed operator content.
         content: Box<MathNode>,
@@ -521,6 +546,7 @@ pub enum MathNode {
     /// Horizontal alignment of a whole array or matrix cell. Place this
     /// wrapper as the cell’s sole node. In other positions, its content is
     /// typeset with the surrounding expression.
+    #[non_exhaustive]
     AlignedCell {
         /// Authored cell alignment.
         alignment: ColumnAlign,
@@ -534,6 +560,7 @@ pub enum MathNode {
     /// trimmed outer edges, and for MathML tables carrying rule geometry. Existing
     /// user-constructed [`MathNode::Array`] values keep their original shape
     /// and default layout semantics.
+    #[non_exhaustive]
     NativeArray {
         /// Per-column horizontal alignments.
         #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::sequence"))]
@@ -561,6 +588,7 @@ pub enum MathNode {
         dashed_row_seps: u32,
     },
     /// A native table cell occupying multiple logical columns.
+    #[non_exhaustive]
     SpannedCell {
         /// Authored alignment of the complete span.
         alignment: ColumnAlign,
@@ -578,6 +606,7 @@ pub enum MathNode {
     /// A LaTeX control sequence that no table, package or macro defines,
     /// kept as written (KaTeX's `throwOnError: false` rendering) instead of
     /// being turned into identifier letters. See [`undefined`].
+    #[non_exhaustive]
     UndefinedCommand {
         /// The command as written, backslash included (`\foo`).
         #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::string"))]
@@ -602,6 +631,7 @@ pub enum MathNode {
     /// keeps beside its nodes ([`AstArena::attrs`](crate::AstArena::attrs)). Attributes of a
     /// `Row` are those of its children there, so converting to the compact
     /// representation and back moves them to each child.
+    #[non_exhaustive]
     Attributed {
         /// The attributes.
         attrs: NodeAttrs,

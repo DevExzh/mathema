@@ -122,10 +122,10 @@ fn the_ast_holds_the_command_and_its_groups() {
     let expr = from_latex(r"\foo{a}{}x").unwrap().expr();
     assert_eq!(
         expr.nodes[0],
-        MathNode::UndefinedCommand {
-            name: r"\foo".into(),
-            arguments: vec![vec![MathNode::Identifier("a".into())], vec![]],
-        }
+        MathNode::undefined_command(
+            r"\foo".into(),
+            vec![vec![MathNode::Identifier("a".into())], vec![]]
+        )
     );
     assert_eq!(expr.nodes[0].as_undefined_command(), Some(r"\foo"));
 }
@@ -501,10 +501,10 @@ fn a_group_after_a_nested_command_is_set_apart() {
 fn with_name(name: &str) -> mathema::MathExpr {
     mathema::MathExpr::new(
         vec![
-            MathNode::UndefinedCommand {
-                name: name.into(),
-                arguments: vec![vec![MathNode::Identifier("a".into())], vec![]],
-            },
+            MathNode::undefined_command(
+                name.into(),
+                vec![vec![MathNode::Identifier("a".into())], vec![]],
+            ),
             MathNode::Identifier("b".into()),
         ],
         mathema::ast::DisplayStyle::Block,

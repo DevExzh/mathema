@@ -27,17 +27,17 @@ fn trees(chars: &[char]) -> Vec<MathExpr> {
             MathNode::Text(TextStyle::Normal, text.clone()),
             MathNode::Number(text.clone()),
             MathNode::Symbol(SymbolKind::Relation, first.clone()),
-            MathNode::Superscript {
-                base: Box::new(MathNode::Identifier(first.clone())),
-                sup: Box::new(MathNode::Text(TextStyle::Monospace, text.clone())),
-            },
-            MathNode::Fenced {
-                open: first.clone(),
-                close: first.clone(),
-                content: vec![mathema::ast::FencedItem::Element(MathNode::Identifier(
+            MathNode::superscript(
+                MathNode::Identifier(first.clone()),
+                MathNode::Text(TextStyle::Monospace, text.clone()),
+            ),
+            MathNode::fenced(
+                first.clone(),
+                first.clone(),
+                vec![mathema::ast::FencedItem::Element(MathNode::Identifier(
                     first.clone(),
                 ))],
-            },
+            ),
         ]),
     ]
 }
@@ -146,19 +146,8 @@ fn inline_operator_and_accent_chars_are_repaired_without_invalid_interned_text()
 
     let operand = || Box::new(MathNode::Identifier("x".into()));
     for node in [
-        MathNode::Nary {
-            op: '\u{13}',
-            sub: None,
-            sup: None,
-            body: operand(),
-            limits: LimitStyle::Default,
-        },
-        MathNode::Accent {
-            base: operand(),
-            accent: '\u{FFFF}',
-            position: AccentPosition::Above,
-            wide: false,
-        },
+        MathNode::nary('\u{13}', None, None, *operand(), LimitStyle::Default),
+        MathNode::accent(*operand(), '\u{FFFF}', AccentPosition::Above, false),
     ] {
         let heap = MathExpr::inline(vec![node]);
         let compact = CompactExpr::from_math_expr(&heap).unwrap();

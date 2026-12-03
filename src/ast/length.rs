@@ -150,6 +150,7 @@ pub enum RuleThickness {
     /// A TeX dimension, such as `0.8pt` or `.1em`: an `em` or `ex` is the
     /// text font's at the current size, also in a script, and `mu` is the
     /// math font's in the current style.
+    #[non_exhaustive]
     Length {
         /// The number of units.
         value: Rational,
@@ -159,6 +160,7 @@ pub enum RuleThickness {
     /// A MathML (CSS) length, such as `2px`, `1pt` (read as
     /// [`LengthUnit::Bp`]) or `0.1em`: an `em` or `ex` is the fraction's own
     /// font's, which is smaller in a script.
+    #[non_exhaustive]
     Css {
         /// The number of units.
         value: Rational,
@@ -209,8 +211,8 @@ impl RuleThickness {
 
     /// Whether the thickness is zero scaled points at the nominal ten-point
     /// text size, so that there is no rule. A TeX dimension is scanned as
-    /// TeX scans it ([`tex_sp`]); any other thickness rounds to the nearest
-    /// scaled point.
+    /// TeX scans it, rounding its decimal fraction to 2^-16 first; any other
+    /// thickness rounds to the nearest scaled point.
     #[must_use]
     pub fn is_zero(self) -> bool {
         match self {

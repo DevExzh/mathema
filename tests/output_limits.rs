@@ -130,10 +130,7 @@ fn public_bounded_writers_validate_caller_compact_arenas() {
     let mut arena = AstArena::new();
     let root = arena.push_node(CompactNode::Identifier(StrId::EMPTY));
     let roots = arena.push_children(&[root]).unwrap();
-    let _invalid = arena.push_node(CompactNode::Superscript {
-        base: NodeId::NONE,
-        sup: root,
-    });
+    let _invalid = arena.push_node(CompactNode::superscript(NodeId::NONE, root));
     let expr = CompactExpr::new(arena, roots, DisplayStyle::Inline);
     let config = Config::default();
     let limits = OutputLimits::with_max_bytes(10_000);

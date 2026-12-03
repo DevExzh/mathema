@@ -17,10 +17,7 @@ pub(crate) fn logical(level: TypeSize) -> NodeAttrs {
 }
 
 pub(crate) fn sized(attrs: NodeAttrs, content: MathNode) -> MathNode {
-    MathNode::Attributed {
-        attrs,
-        content: Box::new(content),
-    }
+    MathNode::attributed(attrs, content)
 }
 
 pub(crate) fn id(name: &str) -> MathNode {

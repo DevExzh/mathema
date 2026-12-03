@@ -80,9 +80,9 @@ fn find<'a>(node: &'a MathNode, pred: &dyn Fn(&MathNode) -> bool) -> Option<&'a 
                 _ => None,
             })
             .collect(),
-        MathNode::Subscript { base, sub } => vec![base, sub],
-        MathNode::Superscript { base, sup } => vec![base, sup],
-        MathNode::SubSup { base, sub, sup } => vec![base, sub, sup],
+        MathNode::Subscript { base, sub, .. } => vec![base, sub],
+        MathNode::Superscript { base, sup, .. } => vec![base, sup],
+        MathNode::SubSup { base, sub, sup, .. } => vec![base, sub, sup],
         MathNode::Underscript { base, under, .. } => vec![base, under],
         MathNode::Overscript { base, over, .. } => vec![base, over],
         MathNode::Fraction { num, den, .. } => vec![num, den],

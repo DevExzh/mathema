@@ -337,20 +337,22 @@ fn count_arena_nodes(expr: &CompactExpr) -> usize {
         match *arena.node(id) {
             CompactNode::Row(span) | CompactNode::Styled(_, span) => n += count_span(arena, span),
             CompactNode::Fenced { content, .. } => n += count_span(arena, content),
-            CompactNode::Subscript { base, sub } => {
+            CompactNode::Subscript { base, sub, .. } => {
                 n += count_node(arena, base) + count_node(arena, sub);
             },
-            CompactNode::Superscript { base, sup } => {
+            CompactNode::Superscript { base, sup, .. } => {
                 n += count_node(arena, base) + count_node(arena, sup);
             },
-            CompactNode::SubSup { base, sub, sup } => {
+            CompactNode::SubSup { base, sub, sup, .. } => {
                 n += count_node(arena, base) + count_node(arena, sub) + count_node(arena, sup);
             },
             CompactNode::Fraction { num, den, .. } => {
                 n += count_node(arena, num) + count_node(arena, den);
             },
             CompactNode::Sqrt(inner) => n += count_node(arena, inner),
-            CompactNode::Root { index, radicand } => {
+            CompactNode::Root {
+                index, radicand, ..
+            } => {
                 n += count_node(arena, index) + count_node(arena, radicand);
             },
             CompactNode::Nary { sub, sup, body, .. } => {
@@ -372,6 +374,7 @@ fn count_arena_nodes(expr: &CompactExpr) -> usize {
                 base,
                 pre_sub,
                 pre_sup,
+                ..
             } => {
                 n += count_node(arena, base)
                     + count_node(arena, pre_sub)

@@ -99,7 +99,7 @@ fn scalar(node: &MathNode) -> Option<&str> {
 fn has_power(node: &MathNode, base: &str, exponent: &str) -> bool {
     let mut found = false;
     visit_expr(&MathExpr::inline(vec![node.clone()]), |child| {
-        if let MathNode::Superscript { base: b, sup } = child {
+        if let MathNode::Superscript { base: b, sup, .. } = child {
             found |= scalar(b) == Some(base) && scalar(sup) == Some(exponent);
         }
     });
@@ -113,6 +113,7 @@ fn has_parenthesized_operator(expr: &MathExpr, operator: &str) -> bool {
             open,
             close,
             content,
+            ..
         } = node
             && open == "("
             && close == ")"

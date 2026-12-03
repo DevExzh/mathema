@@ -152,6 +152,7 @@ pub enum CompactNode {
     /// An identifier (variable/function name); the string is interned.
     Identifier(StrId),
     /// An operator such as `+`, `=`, or `\sin`.
+    #[non_exhaustive]
     Operator {
         /// Interned operator name/glyph.
         name: StrId,
@@ -172,6 +173,7 @@ pub enum CompactNode {
     /// A horizontal sequence of child nodes (a group/row).
     Row(NodeSpan),
     /// Delimited content wrapped by opening and closing fences.
+    #[non_exhaustive]
     Fenced {
         /// Interned opening delimiter glyph (empty string for none).
         open: StrId,
@@ -183,6 +185,7 @@ pub enum CompactNode {
 
     // ── Scripts ────────────────────────────────────────────────────
     /// Subscript: `base_sub`.
+    #[non_exhaustive]
     Subscript {
         /// The base expression.
         base: NodeId,
@@ -190,6 +193,7 @@ pub enum CompactNode {
         sub: NodeId,
     },
     /// Superscript: `base^sup`.
+    #[non_exhaustive]
     Superscript {
         /// The base expression.
         base: NodeId,
@@ -197,6 +201,7 @@ pub enum CompactNode {
         sup: NodeId,
     },
     /// Combined sub- and superscript: `base_sub^sup`.
+    #[non_exhaustive]
     SubSup {
         /// The base expression.
         base: NodeId,
@@ -206,6 +211,7 @@ pub enum CompactNode {
         sup: NodeId,
     },
     /// Prescripts attached before the base (`\sideset`/`{}_sub^sup base`).
+    #[non_exhaustive]
     PreScripts {
         /// The base expression.
         base: NodeId,
@@ -217,6 +223,7 @@ pub enum CompactNode {
 
     // ── Over/Under ─────────────────────────────────────────────────
     /// An expression with content placed above it.
+    #[non_exhaustive]
     Overscript {
         /// The base expression.
         base: NodeId,
@@ -226,6 +233,7 @@ pub enum CompactNode {
         movable_limits: bool,
     },
     /// An expression with content placed below it.
+    #[non_exhaustive]
     Underscript {
         /// The base expression.
         base: NodeId,
@@ -235,6 +243,7 @@ pub enum CompactNode {
         movable_limits: bool,
     },
     /// An expression with content both above and below it.
+    #[non_exhaustive]
     UnderOver {
         /// The base expression.
         base: NodeId,
@@ -262,6 +271,7 @@ pub enum CompactNode {
     /// A square root of its single child expression.
     Sqrt(NodeId),
     /// An nth root with an explicit index.
+    #[non_exhaustive]
     Root {
         /// The root index (the small superscript degree).
         index: NodeId,
@@ -271,6 +281,7 @@ pub enum CompactNode {
 
     // ── N-ary ──────────────────────────────────────────────────────
     /// A large n-ary operator (sum, integral, product, …) with optional bounds.
+    #[non_exhaustive]
     Nary {
         /// The operator character (e.g. `∑`, `∫`, `∏`).
         op: char,
@@ -286,6 +297,7 @@ pub enum CompactNode {
 
     // ── Accent ─────────────────────────────────────────────────────
     /// An accent (hat, bar, tilde, arrow, …) placed over or under the base.
+    #[non_exhaustive]
     Accent {
         /// The accented base expression.
         base: NodeId,
@@ -300,6 +312,7 @@ pub enum CompactNode {
     // ── Array ──────────────────────────────────────────────────────
     /// Cells stored flat: `cells[row * num_cols + col]` gives the Row node for each cell.
     /// Column alignments stored as `ColAlign` nodes in the `col_aligns` span.
+    #[non_exhaustive]
     Array {
         /// Span of `ColAlign` nodes giving each column's alignment.
         col_aligns: NodeSpan,
@@ -325,6 +338,7 @@ pub enum CompactNode {
         row_seps: u32,
     },
     /// A table cell with an authored alignment override.
+    #[non_exhaustive]
     AlignedCell {
         /// Authored cell alignment.
         alignment: ColumnAlign,
@@ -332,6 +346,7 @@ pub enum CompactNode {
         content: NodeId,
     },
     /// A native table cell occupying multiple logical columns.
+    #[non_exhaustive]
     SpannedCell {
         /// Authored alignment of the complete span.
         alignment: ColumnAlign,
@@ -349,6 +364,7 @@ pub enum CompactNode {
     /// Invisible (phantom) content occupying space per the given `PhantomKind`.
     Phantom(NodeId, PhantomKind),
     /// Content reflected horizontally around its vertical centerline.
+    #[non_exhaustive]
     Reflect {
         /// Reflected content.
         content: NodeId,
@@ -368,6 +384,7 @@ pub enum CompactNode {
         shape: super::BoxShape,
     },
     /// Actuarial angle enclosure with a top and right rule.
+    #[non_exhaustive]
     Actuarial {
         /// Enclosed content.
         content: NodeId,
@@ -375,6 +392,7 @@ pub enum CompactNode {
         text_mode: bool,
     },
     /// Content struck through with a cancellation line.
+    #[non_exhaustive]
     Cancel {
         /// The cancellation stroke direction/style.
         stroke: StrokeKind,
@@ -382,6 +400,7 @@ pub enum CompactNode {
         content: NodeId,
     },
     /// Content scaled by a rational factor.
+    #[non_exhaustive]
     Scaled {
         /// The scale factor applied to the content.
         factor: Rational,
@@ -389,6 +408,7 @@ pub enum CompactNode {
         content: NodeId,
     },
     /// Content raised/lowered with optional overridden height and depth.
+    #[non_exhaustive]
     RaiseBox {
         /// Vertical shift (positive raises, negative lowers).
         shift: Rational,
@@ -406,6 +426,7 @@ pub enum CompactNode {
 
     // ── MathChoice ─────────────────────────────────────────────────
     /// Style-dependent content: \mathchoice{D}{T}{S}{SS}
+    #[non_exhaustive]
     MathChoice {
         /// Variant used in display style.
         display: NodeId,
@@ -419,6 +440,7 @@ pub enum CompactNode {
 
     // ── Color ───────────────────────────────────────────────────────
     /// Color wrapper: applies a named color to its content.
+    #[non_exhaustive]
     Color {
         /// Interned color name/value.
         color: StrId,
@@ -427,6 +449,7 @@ pub enum CompactNode {
     },
 
     /// Explicit atom-type override: \mathop, \mathrel, \mathbin, etc.
+    #[non_exhaustive]
     MathAtom {
         /// The math atom class to apply (op, rel, bin, …).
         atom_type: MathAtomType,
@@ -441,6 +464,7 @@ pub enum CompactNode {
     ColAlign(ColumnAlign),
 
     /// `\rule[lift]{width}{height}` — visible filled rectangle.
+    #[non_exhaustive]
     Rule {
         /// Rectangle width.
         width: Rational,
@@ -461,6 +485,7 @@ pub enum CompactNode {
 
     /// A structured operatorname/operatorname-star whose content remains an
     /// expression instead of being flattened into a string.
+    #[non_exhaustive]
     StructuredOperator {
         /// Parsed operator content, including accents and explicit spaces.
         content: NodeId,
@@ -471,6 +496,7 @@ pub enum CompactNode {
 
     /// An undefined LaTeX control sequence kept as written; see
     /// [`MathNode::UndefinedCommand`].
+    #[non_exhaustive]
     UndefinedCommand {
         /// Interned spelling, backslash included (`\foo`).
         name: StrId,
