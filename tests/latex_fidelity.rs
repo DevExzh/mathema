@@ -601,6 +601,14 @@ fn negation_follows_its_operand() {
         ("\\int x\u{338}", "\\int {x\u{338}}"),
         // A negated body is braced, or `\not` would be the body.
         (r"\not\idotsint\not x", r"{\not{\int}}\cdots\int {\not{x}}"),
+        // After an empty atom, as before (`\mathord{}` reads back as one).
+        ("c\u{2063}\u{338}a", "c\\mathord{}\u{338}a"),
+        (r"\not\mathord{}a", "\\mathord{}\u{338}a"),
+        // First in an undefined command's group, it is the escaped brace's.
+        (
+            "\\foo{\u{338}a}",
+            r"\mathord{\text{\textbackslash{}foo}\not\relax\{a\}}",
+        ),
     ] {
         assert_eq!(stable_latex(input, Format::LaTeX), latex, "{input}");
     }

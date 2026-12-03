@@ -735,11 +735,21 @@ fn write_escaped_undefined_command(
     buf.push_str("\\mathord{");
     write_styled_text(buf, TextStyle::Normal, name);
     for &group in groups {
-        buf.push_str("\\{");
         let mut children: &[NodeId] = match *arena.node(group) {
             CompactNode::Row(span) => arena.children(span),
             _ => std::slice::from_ref(&group),
         };
+        // A solidus first in the group follows the `\{` on the next read,
+        // and is that brace's: write it so already.
+        let marks = solidus_run(arena, children);
+        if marks > 0 {
+            for _ in 0..marks {
+                buf.push_str("\\not");
+            }
+            buf.push_str("\\relax");
+            children = &children[marks..];
+        }
+        buf.push_str("\\{");
         // A leading script without a base (one that did not become the next
         // node's leading script) is written as the sequence writer writes it
         // after an escaped brace: as the markers alone.
@@ -1838,7 +1848,19 @@ fn cell_background<'a>(arena: &'a AstArena, nodes: &[NodeId]) -> Option<(NodeId,
 /// no `\not` draws over a whole group.
 fn is_negation_operand(arena: &AstArena, id: NodeId) -> bool {
     crate::ast::normalize::can_be_negated(arena, id)
-        && !matches!(*arena.node(id), CompactNode::Row(span) if arena.children(span).len() > 1)
+        && match *arena.node(id) {
+            CompactNode::Row(span) => arena.children(span).len() <= 1,
+            // An empty atom, and an invisible operator written as one
+            // (`\mathord{}`), keep a solidus written as itself after them.
+            CompactNode::Symbol(_, sid) => !matches!(
+                arena.str_val(sid),
+                "" | "\u{2061}" | "\u{2062}" | "\u{2063}" | "\u{2064}"
+            ),
+            CompactNode::MathAtom { content, .. } => {
+                !matches!(*arena.node(content), CompactNode::Row(span) if span.is_empty())
+            },
+            _ => true,
+        }
 }
 
 /// How many solidi begin `ids` (`\not\not x`).
