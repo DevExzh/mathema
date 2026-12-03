@@ -1845,18 +1845,13 @@ pub fn from_mtef_bytes_with_control(
 }
 
 /// Refuse trees deeper than [`Config::max_depth`] before handing them out.
-/// Check the depth of an expression that was just read, and apply the
-/// passes the configuration asks for: [`Config::ignore_color`].
+/// (Every reader has applied [`Config::ignore_color`].)
 fn check_depth(compact: &mut CompactParseResult, config: &Config) -> Result<()> {
     crate::ast::validate_compact_depth_with(
         &compact.expr.arena,
         compact.expr.roots,
         config.effective_max_depth(),
-    )?;
-    if config.ignore_color {
-        crate::ast::strip_colors(&mut compact.expr)?;
-    }
-    Ok(())
+    )
 }
 
 /// Apply the checks and normalization [`convert_with`] applies.

@@ -1974,6 +1974,13 @@ fn text_regions(input: &str) -> Vec<(usize, usize)> {
 /// directly on `&str` slices and builds into an arena, avoiding per-node
 /// heap allocations on the hot path.
 pub fn parse_compact(input: &str, config: &Config) -> Result<CompactParseResult> {
+    let mut result = parse_compact_colored(input, config)?;
+    crate::ast::apply_ignore_color(&mut result.expr, config)?;
+    Ok(result)
+}
+
+/// [`parse_compact`] before [`Config::ignore_color`] applies.
+fn parse_compact_colored(input: &str, config: &Config) -> Result<CompactParseResult> {
     let trimmed = trim_latex_input(input);
     if trimmed.is_empty() {
         return Ok(CompactParseResult::new(CompactExpr::new(

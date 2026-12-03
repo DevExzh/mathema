@@ -77,7 +77,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   side (also in a table cell; LaTeX output spells it
   `\colorbox{transparent}`, or `\fbox` with no rule for pdfLaTeX), and a
   colortbl cell background goes with the space it took. Nothing is reported
-  about the removed colors.
+  about the removed colors. Every reader applies it, also when called
+  directly (`LatexReader`, `MathmlReader`, `OmmlReader` including
+  `parse_paragraph`, and `MtefReader` for hex text, bytes and OLE
+  equations).
 - `MathNode::Boxed` and `CompactNode::Boxed` have a `shape`
   (`ast::BoxShape`: `Framed`, `Padded`, `CellBackground`, or `Auto`, the
   default for older documents, which infers it from the colors as before).

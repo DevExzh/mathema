@@ -113,6 +113,14 @@ fn latex_colors_are_removed() {
         let colored = mathema::from_latex(input).unwrap();
         assert_ne!(colored.to_latex().unwrap(), expected, "{input}");
     }
+    // pdfLaTeX has no transparent color: an `\fbox` without a rule is as
+    // large.
+    let config = ignoring().with_latex_profile(mathema::LatexProfile::PdfLaTeX);
+    let result = from_latex_with(r"\colorbox{red}{x}", &config).unwrap();
+    assert_eq!(
+        result.to_latex().unwrap(),
+        r"{\setlength{\fboxrule}{0pt}\fbox{\ensuremath{x}}}"
+    );
 }
 
 /// Width, height and depth in ems.
@@ -325,5 +333,82 @@ fn convert_applies_it_without_diagnostics() {
     assert_eq!(
         mathema::convert_with(input, Format::LaTeX, Format::LaTeX, &ignoring()).unwrap(),
         r"x+ \colorbox{transparent}{$y$}"
+    );
+}
+
+/// Each reader applies it, also when it is called directly.
+#[test]
+fn readers_apply_it_directly() {
+    use mathema::reader::Reader;
+    use mathema::reader::latex::LatexReader;
+    use mathema::reader::mathml::MathmlReader;
+    use mathema::reader::mtef::MtefReader;
+    use mathema::reader::omml::OmmlReader;
+    use mathema::writer::Writer;
+    use mathema::writer::latex::LatexWriter;
+
+    let latex_of =
+        |expr: &mathema::CompactExpr| LatexWriter::write_compact(expr, &Config::default()).unwrap();
+    let check = |what: &str, colored: String, plain: String| {
+        assert!(colored.contains("color"), "{what}: {colored}");
+        assert!(
+            !plain.replace(PADDED, "").contains("color"),
+            "{what}: {plain}"
+        );
+    };
+    let latex = r"\textcolor{red}{x}+\colorbox{blue}{y}";
+    let read = |config: &Config| latex_of(&LatexReader::parse_compact(latex, config).unwrap().expr);
+    check("LaTeX compact", read(&Config::default()), read(&ignoring()));
+    let read = |config: &Config| {
+        let heap = LatexReader::parse(latex, config).unwrap().expr;
+        LatexWriter::write(&heap, &Config::default()).unwrap()
+    };
+    check("LaTeX", read(&Config::default()), read(&ignoring()));
+
+    let mathml = r#"<math><mi mathcolor="red">x</mi><mo>+</mo><menclose notation="box" mathbackground="blue"><mi>y</mi></menclose></math>"#;
+    let read =
+        |config: &Config| latex_of(&MathmlReader::parse_compact(mathml, config).unwrap().expr);
+    check("MathML", read(&Config::default()), read(&ignoring()));
+
+    let omml = r#"<m:oMathPara xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><m:oMath><m:r><w:rPr><w:color w:val="FF0000"/></w:rPr><m:t>x</m:t></m:r></m:oMath></m:oMathPara>"#;
+    let read = |config: &Config| latex_of(&OmmlReader::parse_compact(omml, config).unwrap().expr);
+    check("OMML", read(&Config::default()), read(&ignoring()));
+    let read = |config: &Config| {
+        let paragraph = OmmlReader::parse_paragraph(omml, config).unwrap();
+        assert_eq!(paragraph.equations.len(), 1);
+        latex_of(&paragraph.equations[0])
+    };
+    check(
+        "OMML paragraph",
+        read(&Config::default()),
+        read(&ignoring()),
+    );
+
+    let hex = mathema::from_latex(latex).unwrap().to_mtef().unwrap();
+    let read = |config: &Config| latex_of(&MtefReader::parse_compact(&hex, config).unwrap().expr);
+    check("MTEF hex", read(&Config::default()), read(&ignoring()));
+    let bytes: Vec<u8> = hex
+        .split_ascii_whitespace()
+        .collect::<String>()
+        .as_bytes()
+        .chunks(2)
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+        .collect();
+    let read = |config: &Config| {
+        latex_of(
+            &MtefReader::parse_bytes_compact(&bytes, config)
+                .unwrap()
+                .expr,
+        )
+    };
+    check("MTEF bytes", read(&Config::default()), read(&ignoring()));
+    let read = |config: &Config| {
+        let heap = MtefReader::parse_bytes(&bytes, config).unwrap().expr;
+        LatexWriter::write(&heap, &Config::default()).unwrap()
+    };
+    check(
+        "MTEF heap bytes",
+        read(&Config::default()),
+        read(&ignoring()),
     );
 }

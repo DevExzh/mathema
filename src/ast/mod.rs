@@ -22,7 +22,7 @@ mod serde_limits;
 /// TeX math styles and their transitions inside expressions.
 pub mod style;
 mod uncolor;
-pub(crate) use uncolor::strip_colors;
+pub(crate) use uncolor::apply as apply_ignore_color;
 /// Undefined LaTeX control sequences kept in the AST.
 pub mod undefined;
 /// Traversal helpers for walking the AST.

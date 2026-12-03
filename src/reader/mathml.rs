@@ -46,6 +46,17 @@ impl MathmlReader {
         input: &str,
         config: &Config,
     ) -> std::result::Result<CompactParseResult, LocatedError> {
+        let mut result = Self::parse_compact_located_colored(input, config)?;
+        crate::ast::apply_ignore_color(&mut result.expr, config)?;
+        Ok(result)
+    }
+
+    /// [`Self::parse_compact_located`] before
+    /// [`Config::ignore_color`](crate::Config::ignore_color) applies.
+    fn parse_compact_located_colored(
+        input: &str,
+        config: &Config,
+    ) -> std::result::Result<CompactParseResult, LocatedError> {
         config.check_input_size(input)?;
         let trimmed = input.trim();
         let source_lead = input.len() - input.trim_start().len();

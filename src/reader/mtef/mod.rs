@@ -369,6 +369,18 @@ impl MtefReader {
         config: &Config,
         ole1_buffer: bool,
     ) -> std::result::Result<(CompactParseResult, Option<MtefInfo>), LocatedError> {
+        let (mut result, info) = Self::decode_colored(bytes, config, ole1_buffer)?;
+        crate::ast::apply_ignore_color(&mut result.expr, config)?;
+        Ok((result, info))
+    }
+
+    /// [`Self::decode`] before
+    /// [`Config::ignore_color`](crate::Config::ignore_color) applies.
+    fn decode_colored(
+        bytes: &[u8],
+        config: &Config,
+        ole1_buffer: bool,
+    ) -> std::result::Result<(CompactParseResult, Option<MtefInfo>), LocatedError> {
         if bytes.is_empty() {
             return Ok((empty_result(DisplayStyle::Inline, Vec::new()), None));
         }

@@ -179,6 +179,17 @@ impl OmmlReader {
         input: &str,
         config: &Config,
     ) -> std::result::Result<CompactParseResult, LocatedError> {
+        let mut result = Self::parse_compact_located_colored(input, config)?;
+        crate::ast::apply_ignore_color(&mut result.expr, config)?;
+        Ok(result)
+    }
+
+    /// [`Self::parse_compact_located`] before
+    /// [`Config::ignore_color`](crate::Config::ignore_color) applies.
+    fn parse_compact_located_colored(
+        input: &str,
+        config: &Config,
+    ) -> std::result::Result<CompactParseResult, LocatedError> {
         config.check_input_size(input)?;
         let stripped = strip_bom(input);
         let source_lead = input.len() - stripped.len();
@@ -259,6 +270,7 @@ impl OmmlReader {
                     let mut expr = CompactExpr::new(arena, roots, display);
                     expr.drop_unreachable_attrs();
                     expr.set_base_size(base);
+                    crate::ast::apply_ignore_color(&mut expr, config)?;
                     equations.push(expr);
                 }
                 Ok(OmmlParagraph {

@@ -14,6 +14,15 @@ use super::arena::AstArena;
 use super::compact::{CompactExpr, CompactNode, NodeId, StrId};
 use crate::error::Result;
 
+/// Remove every color of `expr` if `config` ignores color: what every reader
+/// does to what it read.
+pub(crate) fn apply(expr: &mut CompactExpr, config: &crate::Config) -> Result<()> {
+    if config.ignore_color {
+        strip_colors(expr)?;
+    }
+    Ok(())
+}
+
 /// Remove every color of `expr`.
 pub(crate) fn strip_colors(expr: &mut CompactExpr) -> Result<()> {
     let arena = &mut expr.arena;
