@@ -7,7 +7,7 @@ use mathema::writer::{
     unicode_math::UnicodeMathWriter,
 };
 use mathema::{CompactExpr, CompactNode, NodeId, StrId};
-use mathema::{Config, OutputLimits, RequestControl, from_latex};
+use mathema::{Config, Format, OutputLimits, RequestControl, from_latex};
 
 #[test]
 fn bounded_writer_output_matches_unlimited_for_each_text_target() {
@@ -437,8 +437,15 @@ fn quoted_names_after_letters_stop_at_every_limit() {
     for source in [
         "<math><mi>a</mi><mi>ln^</mi></math>",
         "<math><mi>ab</mi><mi>sin\"</mi><mi>f</mi></math>",
+        // Letters that break into a name: the sink stops before their end.
+        "plim",
     ] {
-        let parsed = mathema::from_mathml(source).unwrap();
+        let parsed = if source.starts_with('<') {
+            mathema::from_mathml(source)
+        } else {
+            mathema::from_latex(source)
+        }
+        .unwrap();
         let expr = parsed.compact_expr();
         let full = UnicodeMathWriter::write_compact(expr, &config).unwrap();
         for max in 0..full.len() {
@@ -455,5 +462,32 @@ fn quoted_names_after_letters_stop_at_every_limit() {
             &OutputLimits::with_max_bytes(full.len()),
         );
         assert_eq!(result.unwrap(), full);
+    }
+}
+
+#[test]
+fn broken_names_stop_at_every_limit_of_a_request() {
+    for source in [
+        "plim",
+        "xsinh",
+        // Found by fuzzing: names broken after a stopped sink.
+        "C\\\\\t'\tu\t\\br{a:\t'\t\\b\t\\\\\\\\\\\\\\:}\\b\t\tch",
+        "C\t\\verbehalg\\olive\t=\t\\braehalg\\olive\t/rn\\poi\\olimitscesg\\A\t1L\t\tch",
+    ] {
+        let full = mathema::convert(source, Format::LaTeX, Format::UnicodeMath).unwrap();
+        for max in 0..full.len() {
+            let result = mathema::convert_with_control_and_limits(
+                source,
+                Format::LaTeX,
+                Format::UnicodeMath,
+                &Config::default(),
+                &mathema::RequestControl::new(),
+                &OutputLimits::with_max_bytes(max),
+            );
+            assert!(
+                matches!(result, Err(mathema::Error::OutputLimit { limit }) if limit == max),
+                "{source} at {max}: {result:?}"
+            );
+        }
     }
 }
