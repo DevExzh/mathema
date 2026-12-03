@@ -381,6 +381,16 @@ fn clean_text_content(raw: &str) -> String {
     out
 }
 
+/// Whether the text decoder ([`push_text_content`]) drops control word
+/// `name` (letters only) without a trace: it is no accent, special letter,
+/// logo, symbol or `\relax`.
+pub(super) fn text_drops_control_word(name: &str) -> bool {
+    text_accent::accent_mark(name).is_none()
+        && !matches!(name, "KaTeX" | "LaTeX" | "TeX" | "relax" | "char")
+        && text_control_word_char(name).is_none()
+        && super::packages::lookup_package_symbol(name).is_none()
+}
+
 /// Single character produced by a text-mode control word used as an accent
 /// base (`\'\i`, `\"\o`).
 fn text_control_word_char(name: &str) -> Option<char> {

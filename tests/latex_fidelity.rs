@@ -1,8 +1,12 @@
 //! LaTeX reading and writing that follows TeX and KaTeX: what they accept,
 //! what they reject, and what a written formula reads back as.
 
-use mathema::error::Config;
+use mathema::error::{Config, Strictness};
 use mathema::{Format, convert_with, convert_with_config_and_diagnostics};
+
+fn lenient() -> Config {
+    Config::default().with_strictness(Strictness::Lenient)
+}
 
 /// Write `input` as LaTeX, then check that the output reads back to itself.
 fn stable_latex(input: &str, from: Format) -> String {
@@ -72,4 +76,67 @@ fn genfrac_large_operator_is_no_delimiter() {
         "\\genfrac\\frac\\ijt\\s\n\\intop\\olive[:m\t\t\nijt",
         Format::LaTeX,
     );
+}
+
+// An undefined command in text mode is reported and kept, as in math mode
+// (KaTeX: "Undefined control sequence"), not silently dropped.
+#[test]
+fn undefined_command_in_text_is_reported_and_kept() {
+    for config in [Config::default(), lenient()] {
+        let (latex, diagnostics) = convert_with_config_and_diagnostics(
+            r"\text{a\foo b}",
+            Format::LaTeX,
+            Format::LaTeX,
+            &config,
+        )
+        .unwrap();
+        assert_eq!(
+            latex,
+            r"\text{a}\mathord{\text{\textbackslash{}foo}}\text{b}"
+        );
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.message == r"undefined control sequence \foo"),
+            "{diagnostics:?}"
+        );
+        let mathml = convert_with(
+            r"\textbf{a\foo{x} b}",
+            Format::LaTeX,
+            Format::MathML,
+            &config,
+        )
+        .unwrap();
+        assert!(
+            mathml.contains(
+                r#"<mtext mathvariant="bold">a</mtext><merror><mtext>\foo</mtext></merror><mtext mathvariant="bold">x b</mtext>"#
+            ),
+            "{mathml}"
+        );
+    }
+    stable_latex(r"\text{a\foo b}", Format::LaTeX);
+    // A dangerous command is kept as inert text with its own warning.
+    let (latex, diagnostics) = convert_with_config_and_diagnostics(
+        r"\text{a\input b}",
+        Format::LaTeX,
+        Format::LaTeX,
+        &Config::default(),
+    )
+    .unwrap();
+    assert!(latex.contains(r"\textbackslash{}input"), "{latex}");
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.message.contains("not allowed"))
+    );
+    // A command math mode knows is not reported here.
+    let (latex, diagnostics) = convert_with_config_and_diagnostics(
+        r"\text{a\quad b}",
+        Format::LaTeX,
+        Format::LaTeX,
+        &Config::default(),
+    )
+    .unwrap();
+    assert_eq!(latex, r"\text{ab}");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
 }

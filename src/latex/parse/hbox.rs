@@ -197,6 +197,18 @@ impl LatexCompactParser {
                 {
                     return Err(invalid(rest));
                 }
+                if let Some(name) = name
+                    && let Some(node) = self.undefined_in_text(name)
+                {
+                    // Kept as the command it is, as in math mode, between
+                    // the text runs around it.
+                    self.push_hbox_text(&literal[..literal.len() - rest.len()], style, nodes);
+                    nodes.push(node);
+                    rest = skip_control_word_space(token, after);
+                    literal = rest;
+                    self.ensure_node_budget(rest)?;
+                    continue;
+                }
                 rest = skip_control_word_space(token, after);
                 continue;
             }
@@ -233,6 +245,31 @@ impl LatexCompactParser {
         }
         self.push_hbox_text(literal, style, nodes);
         self.ensure_node_budget(rest)
+    }
+
+    /// A control word the text decoder would drop that math mode keeps as an
+    /// undefined command (`\text{a\foo b}`): reported once by name and kept
+    /// as that command, without arguments, since a group after it is text.
+    /// `None` for any command text or math mode knows.
+    fn undefined_in_text(&mut self, name: &str) -> Option<NodeId> {
+        if name.is_empty()
+            || !name.bytes().all(|b| b.is_ascii_alphabetic())
+            || !super::text_drops_control_word(name)
+        {
+            return None;
+        }
+        let spelling = format!("\\{name}");
+        let dangerous = crate::ast::undefined::is_dangerous_command(&spelling)
+            && !crate::ast::undefined::is_context_command(&spelling);
+        if !dangerous && !super::reads_as_undefined_command(&spelling) {
+            return None;
+        }
+        self.classify_undefined(name, &spelling);
+        let name = self.arena.push_str(&spelling);
+        Some(self.arena.push_node(CompactNode::UndefinedCommand {
+            name,
+            arguments: NodeSpan::EMPTY,
+        }))
     }
 
     fn push_hbox_text(&mut self, raw: &str, style: TextStyle, nodes: &mut SmallVec<[NodeId; 8]>) {
