@@ -1436,11 +1436,7 @@ fn ordinary_middle(glyph: &str) -> Option<char> {
 #[cold]
 #[inline(never)]
 fn write_lone_middle(out: &mut dyn UnicodeSink, glyph: &str) {
-    if out
-        .chars()
-        .next_back()
-        .is_some_and(|c| !c.is_ascii() && crate::reader::unicode_math::reads_as_text(c))
-    {
+    if out.chars().next_back().is_some_and(starts_text) {
         out.push_str(glyph);
         return;
     }
@@ -1463,11 +1459,22 @@ fn pair_middle(kind: SymbolKind, glyph: &str) -> Option<char> {
 /// character the reader keeps as text written bare (`☃`). ASCII ones are
 /// written as literals (`\@`).
 fn text_middle(kind: SymbolKind, glyph: &str) -> Option<char> {
-    single_char(glyph).filter(|&c| {
-        kind == SymbolKind::Ordinary
-            && !c.is_ascii()
-            && crate::reader::unicode_math::reads_as_text(c)
-    })
+    single_char(glyph).filter(|&c| kind == SymbolKind::Ordinary && starts_text(c))
+}
+
+/// Whether the reader keeps a non-ASCII character as text written bare
+/// (`☃`), the input from it on with it. A bracket is text only where it is
+/// unpaired, which a writer's bracket is not.
+fn starts_text(c: char) -> bool {
+    use crate::reader::unicode_math::{is_explicit_delimiter, is_literal_delimiter, reads_as_text};
+    !c.is_ascii()
+        && !is_literal_delimiter(c)
+        && !is_explicit_delimiter(c)
+        && !matches!(
+            crate::unicode::symbols::glyph_class(c),
+            Some(SymbolKind::Open | SymbolKind::Close | SymbolKind::Fence)
+        )
+        && reads_as_text(c)
 }
 
 fn writes_middle(delim: &str) -> bool {
