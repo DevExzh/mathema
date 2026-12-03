@@ -720,11 +720,15 @@ fn separator_glyphs_mathchoice_null_sides_and_punctuated_names_read_back() {
         ("├0(║0┤0)", Format::UnicodeMath, "├0(║0┤0)"),
         ("├0(║0| ′┤0)", Format::UnicodeMath, "├0(║0| ′┤0)"),
         ("├4[║4| ⁗┤0)", Format::UnicodeMath, "├4[║4| ⁗┤0)"),
-        (r"\sum(){\tiny{}^m}a", Format::LaTeX, "∑ \\(\\)〖〖〗^m〗 a"),
+        (
+            r"\sum(){\tiny{}^m}a",
+            Format::LaTeX,
+            "∑ \\(\\)〖\u{200B}\u{200B}〗^m a",
+        ),
         (
             r"{\small \text{t}\sum(a)x{\Large{}^{m}}\text{t}}",
             Format::LaTeX,
-            "\"t\"∑ \\(a\\)x〖〖〗^m〗 \"t\"",
+            "\"t\"∑ \\(a\\)x〖\u{200B}\u{200B}〗^m \"t\"",
         ),
     ] {
         let source = convert(input, from, Format::MathML).unwrap();
@@ -764,9 +768,10 @@ fn separator_glyphs_mathchoice_null_sides_and_punctuated_names_read_back() {
 /// structure: a name with a backslash after a letter is quoted, text in a
 /// nested styled scope joins the quoted text before it, a chain of scripts
 /// on nothing before a dropped size is grouped only where a script would
-/// lead what follows, a dingbat digit or a symbol the reader keeps as text
-/// is a separator glyph, primes after an n-ary operator with an operator
-/// n-aryand are grouped, and a brace after its base reads as before it.
+/// lead what follows (its base two empty atoms), a dingbat digit or a symbol
+/// the reader keeps as text is a separator glyph, primes after an n-ary
+/// operator with an operator n-aryand are between null sides, and a brace
+/// after its base reads as before it.
 #[test]
 fn round_ten_spellings_read_back_on_every_route() {
     use mathema::{Config, write_compact_expr, write_expr};
@@ -794,19 +799,27 @@ fn round_ten_spellings_read_back_on_every_route() {
         (
             Format::LaTeX,
             r"{}^i{}^j{\tiny{}^m}a",
-            "〖〖〗^i〗〖〖〗^j〗〖〖〗^m〗 a",
+            "〖\u{200B}\u{200B}〗^i〖\u{200B}\u{200B}〗^j〖\u{200B}\u{200B}〗^m a",
         ),
-        (Format::LaTeX, r"{{}^m\tiny}a", "〖〖〗^m〗a"),
+        (Format::LaTeX, r"{{}^m\tiny}a", "〖\u{200B}\u{200B}〗^m a"),
         (Format::UnicodeMath, "├0(║❶┤0)", "├0(║❶┤0)"),
         (Format::UnicodeMath, "■(├0(║❶┤0)&b)", "■(├0(║❶┤0)&b)"),
         (Format::UnicodeMath, "├3[├2(║➓┤2)┤3]", "├3[├2(║➓┤2)┤3]"),
         (Format::UnicodeMath, "├0(x║☃y┤0)", "├0(x║☃y┤0)"),
-        (Format::LaTeX, r"\bigl(\sum+\prime\bigr.", "├1(∑ +〖′〗┤1 "),
-        (Format::LaTeX, r"\bigl(\sum=″_a\bigr.", "├1(∑ =〖″_a〗┤1 "),
+        (
+            Format::LaTeX,
+            r"\bigl(\sum+\prime\bigr.",
+            "├1(∑ +├0 ║′┤0  ┤1 ",
+        ),
+        (
+            Format::LaTeX,
+            r"\bigl(\sum=″_a\bigr.",
+            "├1(∑ =├0 ║″┤0 _a┤1 ",
+        ),
         (
             Format::LaTeX,
             r"\bigl({\sum+}\prime\prime^n\bigr.",
-            "├1(∑ +〖′〗〖′^n〗┤1 ",
+            "├1(∑ +├0 ║′┤0  ├0 ║′┤0 ^n┤1 ",
         ),
         (Format::UnicodeMath, "x⏞", "⏞x"),
         (Format::UnicodeMath, "x⏞+y", "⏞x+y"),
@@ -847,4 +860,177 @@ fn round_ten_spellings_read_back_on_every_route() {
         convert("├0║☃║0┤", Format::UnicodeMath, Format::UnicodeMath).unwrap(),
         "☃0"
     );
+}
+
+/// Writes `input` on every route (one-shot, builder, heap and compact
+/// writer), checks that each writes the same, and returns that.
+fn written_on_every_route(input: &str, from: Format) -> String {
+    use mathema::{Config, write_compact_expr, write_expr};
+    let parsed = match from {
+        Format::LaTeX => mathema::from_latex(input),
+        Format::MathML => mathema::from_mathml(input),
+        _ => mathema::from_unicode_math(input),
+    }
+    .unwrap();
+    let config = Config::default();
+    let one_shot = convert(input, from, Format::UnicodeMath).unwrap();
+    for unicode in [
+        parsed.to_unicode_math().unwrap(),
+        write_expr(&parsed.expr(), Format::UnicodeMath, &config).unwrap(),
+        write_compact_expr(parsed.compact_expr(), Format::UnicodeMath, &config).unwrap(),
+    ] {
+        assert_eq!(unicode, one_shot, "{input}");
+    }
+    one_shot
+}
+
+/// Round 11 of review: a script on nothing written apart has a base of two
+/// empty atoms (`〖\u{200B}\u{200B}〗^m`), and primes after an n-ary operator
+/// with an operator n-aryand are between null sides (`├0 ║′┤0 `): both are
+/// spaced as ordinary atoms and nest no deeper than the source, so output at
+/// the depth limit reads back. A quoted name is not broken as a function
+/// name, a mark the reader would put on a separator's glyph is a separator
+/// glyph of its own, and text in nested scopes is quoted with the text
+/// before it.
+#[test]
+fn round_eleven_spellings_read_back_on_every_route() {
+    let cases = [
+        (
+            Format::LaTeX,
+            r"{{}^m\tiny}\text{t}",
+            "〖\u{200B}\u{200B}〗^m \"t\"",
+        ),
+        (
+            Format::LaTeX,
+            r"{}^i{}^j{{}^m\tiny}\text{t}",
+            "〖\u{200B}\u{200B}〗^i〖\u{200B}\u{200B}〗^j〖\u{200B}\u{200B}〗^m \"t\"",
+        ),
+        (
+            Format::LaTeX,
+            r"+{{}^m\Large}a",
+            "+〖\u{200B}\u{200B}〗^m a",
+        ),
+        (Format::LaTeX, r"{{}_m\tiny}1", "〖\u{200B}\u{200B}〗_m 1"),
+        (Format::LaTeX, r"\sqrt{\sum+\prime}", "√(∑ +├0 ║′┤0 )"),
+        (Format::LaTeX, r"\sum+\prime_a", "∑ +├0 ║′┤0 _a"),
+        (Format::LaTeX, r"\sum+\prime\frac{a}{b}", "∑ +├0 ║′┤0  a/b"),
+        (Format::LaTeX, r"\sum+{\tiny}\prime", "∑ +├0 ║′┤0 "),
+        (Format::LaTeX, r"\sum+{}\prime", "∑ +├0 ║′┤0 "),
+        (
+            Format::MathML,
+            "<math><mi>a</mi><mi>ln^</mi></math>",
+            "a\"ln^\"",
+        ),
+        (
+            Format::MathML,
+            "<math><mi>a</mi><mi>ln☃^</mi></math>",
+            "a\"ln☃^\"",
+        ),
+        (Format::LaTeX, "(║\u{301})", "├0(║║║\u{301}┤0)"),
+        (
+            Format::LaTeX,
+            "\\begin{matrix}(║\u{301})&x\\end{matrix}",
+            "■(├0(║║║\u{301}┤0)&x)",
+        ),
+        (Format::UnicodeMath, "├0(║⁺┤0)", "├0(║⁺┤0)"),
+        (
+            Format::LaTeX,
+            r"\mathrm{\text{(}\mathrm{\mathrm{\text{sin}}}}",
+            "\"(sin\"",
+        ),
+        (
+            Format::LaTeX,
+            r"\mathrm{\text{(}\textcolor{red}{\mathrm{\text{sin}}}}",
+            "\"(\"✎(red&\"sin\")",
+        ),
+    ];
+    for (from, input, written) in cases {
+        let unicode = written_on_every_route(input, from);
+        assert_eq!(unicode, written, "{input}");
+        let source = convert(input, from, Format::MathML).unwrap();
+        let reread = convert(&unicode, Format::UnicodeMath, Format::MathML).unwrap();
+        let expected = match from {
+            // A name reads back as text, and the text as one.
+            Format::MathML => {
+                let name = input.strip_prefix("<math><mi>a</mi><mi>").unwrap();
+                format!(
+                    "mi(a) mtext({})",
+                    name.strip_suffix("</mi></math>").unwrap()
+                )
+            },
+            _ if input.contains(r"\mathrm{\mathrm") => "mtext((sin)".to_owned(),
+            // The source's prescript of what follows is the script on
+            // nothing it was written as.
+            _ if input.contains(r"\tiny}\text") => support::structure(&source).replace(
+                "mmultiscripts(mtext(t) mprescripts() none() mi(m))",
+                "msup(mrow() mi(m)) mtext(t)",
+            ),
+            _ => support::structure(&source),
+        };
+        if !input.contains(r"\tiny}1") && !input.contains(r"\Large}a") {
+            assert_eq!(support::structure(&reread), expected, "{input}: {unicode}");
+        }
+        // The name read back as text is written apart from the letter.
+        if from != Format::MathML {
+            assert_eq!(unicode_math(&unicode), unicode, "{input}: saved again");
+        }
+    }
+}
+
+/// Output of an input at the depth limit reads back: the base of a script on
+/// nothing and primes after an n-ary operator nest no deeper than the source.
+#[test]
+fn round_eleven_output_at_the_depth_limit_reads_back() {
+    let nested = format!("{}i{}", "(".repeat(63), ")".repeat(63));
+    for input in [
+        format!(r"z^{{\sum+\prime_{{{nested}}}}}"),
+        format!(r"z^{{{{}}^{{{nested}}}{{}}^j{{\tiny{{}}^m}}a}}"),
+    ] {
+        let unicode = written_on_every_route(&input, Format::LaTeX);
+        assert!(
+            convert(&unicode, Format::UnicodeMath, Format::MathML).is_ok(),
+            "{input}: {unicode}"
+        );
+    }
+}
+
+/// A long chain of scripts on nothing before a dropped size is written in
+/// linear time: each is grouped, and each reads back on its own base.
+#[test]
+fn round_eleven_long_script_chains_read_back() {
+    let count = 4096;
+    let input = format!(r"{}{{\tiny{{}}^m}}a", "{}^i".repeat(count));
+    let unicode = written_on_every_route(&input, Format::LaTeX);
+    assert_eq!(unicode.matches("〖\u{200B}\u{200B}〗^").count(), count + 1);
+    let reread = convert(&unicode, Format::UnicodeMath, Format::MathML).unwrap();
+    assert_eq!(reread.matches("<msup>").count(), count + 1);
+    assert!(!reread.contains("mprescripts"));
+}
+
+/// The spellings of round 11 draw as their sources do: ordinary atoms, not
+/// inner ones set apart by a thin space.
+#[cfg(feature = "render")]
+#[test]
+fn round_eleven_spellings_keep_ordinary_spacing() {
+    let width = |mathml: &str| {
+        let svg = convert(mathml, Format::MathML, Format::Svg).unwrap();
+        let start = svg.find("width=\"").unwrap() + 7;
+        svg[start..start + svg[start..].find('"').unwrap()].to_owned()
+    };
+    for input in [
+        r"{{}^m\tiny}\text{t}",
+        r"{}^i{}^j{{}^m\tiny}\text{t}",
+        r"\sqrt{\sum+\prime}",
+        r"\sqrt{\sum+\prime\prime\prime}",
+        r"\sum+\prime_a",
+        r"\sum+\prime\prime^n",
+        r"\sum+{\tiny}\prime",
+    ] {
+        let source = convert(input, Format::LaTeX, Format::MathML)
+            .unwrap()
+            .replace("display=\"block\"", "display=\"inline\"");
+        let unicode = convert(input, Format::LaTeX, Format::UnicodeMath).unwrap();
+        let reread = convert(&unicode, Format::UnicodeMath, Format::MathML).unwrap();
+        assert_eq!(width(&reread), width(&source), "{input}: {unicode}");
+    }
 }

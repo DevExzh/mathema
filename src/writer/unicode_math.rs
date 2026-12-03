@@ -1202,6 +1202,8 @@ fn ends_in_null_side_list(children: &[MathNode], style: MathStyle) -> bool {
         }
     }
     last.is_some_and(|(last, style)| ends_in_null_side(last, false, style))
+        || (matches!(last, Some((MathNode::Symbol(_, glyph), _)) if is_prime_run(glyph))
+            && ends_in_fenced_primes(children))
 }
 
 /// Compact counterpart of [`ends_in_null_side`].
@@ -1268,6 +1270,9 @@ fn ends_in_null_side_list_c(arena: &AstArena, children: &[NodeId], style: MathSt
         }
     }
     last.is_some_and(|(last, style)| ends_in_null_side_c(arena, last, false, style))
+        || (last.is_some_and(|(last, _)| {
+            matches!(*arena.node(last), CompactNode::Symbol(_, sid) if is_prime_run(arena.str_val(sid)))
+        }) && ends_in_fenced_primes_c(arena, children))
 }
 
 /// The positions of the delimiters of fixed size in `nodes` that pair
@@ -1458,9 +1463,23 @@ fn pair_middle(kind: SymbolKind, glyph: &str) -> Option<char> {
 /// A symbol of a pair of delimiters of fixed size written as a separator
 /// glyph ([`pair_middle`]) though not a letter or digit: one non-ASCII
 /// character the reader keeps as text written bare (`☃`). ASCII ones are
-/// written as literals (`\@`).
+/// written as literals (`\@`). So is a mark the reader would put on what
+/// comes before it, an accent or a script sign (`║║║́` is the glyphs `║`
+/// and U+0301, where `║║́` would put the accent on the first).
 fn text_middle(kind: SymbolKind, glyph: &str) -> Option<char> {
-    single_char(glyph).filter(|&c| kind == SymbolKind::Ordinary && starts_text(c))
+    single_char(glyph).filter(|&c| {
+        kind == SymbolKind::Ordinary && !c.is_ascii() && (marks_previous(c) || starts_text(c))
+    })
+}
+
+/// Whether the reader puts `c` on what comes before it: a combining accent
+/// or bracket (UTN #28 section 3.10), or a superscript or subscript sign.
+fn marks_previous(c: char) -> bool {
+    matches!(
+        c,
+        '\u{0300}'..='\u{036F}' | '\u{20D0}'..='\u{20FF}' | '\u{23B4}' | '\u{23B5}' | '\u{23DE}' | '\u{23DF}'
+    ) || crate::unicode::symbols::is_mark_below(c)
+        || crate::reader::unicode_math::script_character(c).is_some()
 }
 
 /// Whether the reader keeps a non-ASCII character as text written bare
@@ -1908,7 +1927,8 @@ fn styled_text_run<'a, T: 'a>(
             break;
         }
         has_text |= is_text;
-        run.quoted |= !value.chars().all(is_run_char);
+        // Text that is a function name would be read as the function.
+        run.quoted |= !value.chars().all(is_run_char) || (is_text && is_unicode_function(value));
         if !value.is_empty() {
             run.takes_prime = text_takes_prime(value);
         }
@@ -1937,6 +1957,8 @@ fn is_text_like(value: &str) -> bool {
 fn styled_single_text(children: &[MathNode]) -> Option<&str> {
     match children {
         [MathNode::Text(_, text)] => Some(text),
+        // Scopes of the same text (`\mathrm{\mathrm{\text{sin}}}`).
+        [MathNode::Styled(_, inner)] => styled_single_text(inner),
         _ => None,
     }
 }
@@ -1946,6 +1968,7 @@ fn styled_single_text_c(arena: &AstArena, span: crate::ast::compact::NodeSpan) -
     match *arena.children(span) {
         [id] => match *arena.node(id) {
             CompactNode::Text(_, sid) => Some(arena.str_val(sid)),
+            CompactNode::Styled(_, inner) => styled_single_text_c(arena, inner),
             _ => None,
         },
         _ => None,
@@ -2093,13 +2116,56 @@ fn groups_script_c(
     matches!(
         lead_kind_c(arena, id),
         LeadKind::Script | LeadKind::Switched
-    ) && grouped
-        .get_or_insert_with(|| {
+    ) && next_grouped(
+        grouped.get_or_insert_with(|| {
             let kinds: SmallVec<[LeadKind; 8]> =
                 children.iter().map(|&id| lead_kind_c(arena, id)).collect();
             grouped_scripts(&kinds)
-        })
-        .contains(&index)
+        }),
+        index,
+    )
+}
+
+/// Whether `index` is the next of the indices `grouped` (in decreasing
+/// order, as [`grouped_scripts`] finds them), asked in increasing order:
+/// those before it are dropped, so a list is gone through once.
+#[inline]
+fn next_grouped(grouped: &mut SmallVec<[usize; 2]>, index: usize) -> bool {
+    while let Some(&last) = grouped.last() {
+        if last > index {
+            return false;
+        }
+        grouped.pop();
+        if last == index {
+            return true;
+        }
+    }
+    false
+}
+
+/// Write a script on nothing in a group of its own (see
+/// [`grouped_scripts`]), which `write` writes from `start` on (`〖〗^m`),
+/// with a base of two empty atoms (`〖\u{200B}\u{200B}〗^m`): the script
+/// then leads nothing after it and is spaced as an ordinary atom, where a
+/// group around it (`〖〖〗^m〗`) would read as an inner atom and nest the
+/// script deeper. Returns whether the script was so written, not grouped.
+#[cold]
+#[inline(never)]
+fn write_grouped_script(
+    out: &mut dyn UnicodeSink,
+    start: usize,
+    write: &mut dyn FnMut(&mut dyn UnicodeSink),
+) -> bool {
+    write(out);
+    if out[start..].starts_with("〖〗") {
+        out.insert(start + '〖'.len_utf8(), '\u{200B}');
+        out.insert(start + '〖'.len_utf8(), '\u{200B}');
+        true
+    } else {
+        out.insert(start, '〖');
+        out.push('〗');
+        false
+    }
 }
 
 /// Whether a symbol of a list is written as its glyph: not a literal
@@ -3558,42 +3624,124 @@ fn is_prime_run(glyph: &str) -> bool {
     !glyph.is_empty() && glyph.chars().all(is_prime_char)
 }
 
-/// Whether `node` is written starting with primes: primes, or scripts on
-/// them (`′_a`).
+/// The primes `node` is written starting with: primes, or the base of
+/// scripts on them (`′_a`).
 #[inline]
-fn starts_with_prime(node: &MathNode) -> bool {
-    match node {
-        MathNode::Symbol(_, glyph) => is_prime_run(glyph),
+fn leading_primes(node: &MathNode) -> Option<&str> {
+    let base = match node {
         MathNode::Subscript { base, .. }
         | MathNode::Superscript { base, .. }
-        | MathNode::SubSup { base, .. } => {
-            matches!(&**base, MathNode::Symbol(_, glyph) if is_prime_run(glyph))
-        },
-        _ => false,
+        | MathNode::SubSup { base, .. } => base,
+        node => node,
+    };
+    match base {
+        MathNode::Symbol(_, glyph) if is_prime_run(glyph) => Some(glyph),
+        _ => None,
     }
 }
 
-/// [`starts_with_prime`] in the compact AST.
+/// [`leading_primes`] in the compact AST.
 #[inline]
-fn starts_with_prime_c(arena: &AstArena, id: NodeId) -> bool {
-    let prime = |id: NodeId| matches!(*arena.node(id), CompactNode::Symbol(_, sid) if is_prime_run(arena.str_val(sid)));
-    match *arena.node(id) {
-        CompactNode::Symbol(_, sid) => is_prime_run(arena.str_val(sid)),
+fn leading_primes_c(arena: &AstArena, id: NodeId) -> Option<&str> {
+    let base = match *arena.node(id) {
         CompactNode::Subscript { base, .. }
         | CompactNode::Superscript { base, .. }
-        | CompactNode::SubSup { base, .. } => prime(base),
-        _ => false,
+        | CompactNode::SubSup { base, .. } => base,
+        _ => id,
+    };
+    match *arena.node(base) {
+        CompactNode::Symbol(_, sid) if is_prime_run(arena.str_val(sid)) => Some(arena.str_val(sid)),
+        _ => None,
     }
+}
+
+/// Write `primes`, which `write` writes first, between null sides of fixed
+/// size, which the reader drops (`∑ +├0 ║′┤0 `, `∑ +├0 ║′┤0 _a`; see
+/// [`is_operator_nary`]). A group would read as an inner atom and change
+/// the spacing (`∑ +〖′〗`), and around scripts it would nest them deeper.
+/// Returns whether the output ends with the null side: when the primes have
+/// no script.
+#[cold]
+#[inline(never)]
+fn write_fenced_primes(
+    out: &mut dyn UnicodeSink,
+    start: usize,
+    primes: &str,
+    write: &mut dyn FnMut(&mut dyn UnicodeSink),
+) -> bool {
+    write(out);
+    if !out[start..].starts_with(primes) {
+        out.insert(start, '〖');
+        out.push('〗');
+        return false;
+    }
+    let end = start + primes.len();
+    let bare = end == out.len();
+    let mut fenced = String::with_capacity(primes.len() + 16);
+    fenced.push_str("├0 ║");
+    fenced.push_str(primes);
+    fenced.push_str("┤0 ");
+    out.replace_range(start..end, &fenced);
+    bare
+}
+
+/// Whether the last node of `children` is primes written between null sides
+/// (see [`write_fenced_primes`]), as a list writes them.
+fn ends_in_fenced_primes(children: &[MathNode]) -> bool {
+    let mut after_operator_nary = false;
+    let mut fenced = false;
+    for child in children {
+        if matches!(child, MathNode::StyleSwitch(_)) {
+            continue;
+        }
+        if lead_kind(child) == LeadKind::Switch {
+            fenced = false;
+            continue;
+        }
+        let primes = after_operator_nary && leading_primes(child).is_some();
+        fenced = primes && matches!(child, MathNode::Symbol(..));
+        after_operator_nary = primes || is_operator_nary(child);
+    }
+    fenced
+}
+
+/// Compact counterpart of [`ends_in_fenced_primes`].
+fn ends_in_fenced_primes_c(arena: &AstArena, children: &[NodeId]) -> bool {
+    let mut after_operator_nary = false;
+    let mut fenced = false;
+    for &child in children {
+        if matches!(*arena.node(child), CompactNode::StyleSwitch(_)) {
+            continue;
+        }
+        if lead_kind_c(arena, child) == LeadKind::Switch {
+            fenced = false;
+            continue;
+        }
+        let primes = after_operator_nary && leading_primes_c(arena, child).is_some();
+        fenced = primes && matches!(*arena.node(child), CompactNode::Symbol(..));
+        after_operator_nary = primes || is_operator_nary_c(arena, child);
+    }
+    fenced
 }
 
 /// Whether `node` is an n-ary operator whose n-aryand is an operator
 /// (`∑ +`). The reader would take primes after it as the n-ary's superscript
 /// (`〖∑ +〗^′`), so in a list they and the primes that follow them are
-/// grouped (`∑ +〖′〗〖′_a〗`).
+/// written between null sides (`∑ +├0 ║′┤0 ├0 ║′┤0 _a`; see
+/// [`write_fenced_primes`]).
 fn is_operator_nary(node: &MathNode) -> bool {
     matches!(node, MathNode::Nary { body, .. } if matches!(
         &**body,
         MathNode::Symbol(SymbolKind::BinaryOp | SymbolKind::Relation, _)
+    ))
+}
+
+/// [`is_operator_nary`] in the compact AST.
+#[inline]
+fn is_operator_nary_c(arena: &AstArena, id: NodeId) -> bool {
+    matches!(*arena.node(id), CompactNode::Nary { body, .. } if matches!(
+        *arena.node(body),
+        CompactNode::Symbol(SymbolKind::BinaryOp | SymbolKind::Relation, _)
     ))
 }
 
@@ -4410,7 +4558,9 @@ fn break_function_names(out: &mut dyn UnicodeSink, from: usize, mut to: usize) {
                 continue;
             }
         }
-        start = end + 1;
+        // What ends the letters is looked at next: it may open a quoted name
+        // (`l"n^"`).
+        start = if end > start { end } else { start + 1 };
         while start < to && !out.is_char_boundary(start) {
             start += 1;
         }
@@ -4669,8 +4819,10 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
     // first script on nothing is written: most lists have none.
     let mut grouped_at: Option<SmallVec<[usize; 2]>> = None;
     // Whether what was written last is an n-ary operator with an operator
-    // n-aryand, and the primes grouped after it (see [`is_operator_nary`]).
+    // n-aryand, or primes written between null sides after it (see
+    // [`is_operator_nary`]), and whether the output ends with that side.
     let mut after_operator_nary = false;
+    let mut fenced = false;
     let paired = fixed_pairs(nodes, |node, pending| match node.borrow() {
         node @ (MathNode::Symbol(SymbolKind::Open, _)
         | MathNode::Scaled { .. }
@@ -4739,6 +4891,11 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
         // A separator glyph written in a pair (`║0`), which ends in no blank.
         let mut middle = false;
         let mut prime_grouped = false;
+        let mut fenced_here = false;
+        // A script on nothing whose base is written as a group of its own
+        // (see [`write_grouped_script`]): it ends as the script does.
+        let mut script_grouped = false;
+        let mut grouped_script = None;
         // Within a list a word is broken once what follows it is written.
         if identifier {
             write_word(out, selected);
@@ -4755,11 +4912,11 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
             } else {
                 within = within.saturating_sub(1);
             }
-        } else if after_operator_nary && starts_with_prime(selected) {
+        } else if after_operator_nary && let Some(primes) = leading_primes(selected) {
             prime_grouped = true;
-            out.push('〖');
-            write_node(out, selected, current_style);
-            out.push('〗');
+            fenced_here = write_fenced_primes(out, start, primes, &mut |out| {
+                write_node(out, selected, current_style);
+            });
         } else if within > 0
             && let MathNode::Symbol(kind, glyph) = selected
             && let Some(glyph) = pair_middle(*kind, glyph)
@@ -4774,23 +4931,27 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
                 | MathNode::Superscript { .. }
                 | MathNode::SubSup { .. }
         ) && matches!(lead_kind(node), LeadKind::Script | LeadKind::Switched)
-            && grouped_at
-                .get_or_insert_with(|| {
+            && next_grouped(
+                grouped_at.get_or_insert_with(|| {
                     let kinds: SmallVec<[LeadKind; 8]> =
                         nodes.iter().map(|node| lead_kind(node.borrow())).collect();
                     grouped_scripts(&kinds)
-                })
-                .contains(&index)
+                }),
+                index,
+            )
         {
-            out.push('〖');
-            write_node(out, selected, current_style);
-            out.push('〗');
+            script_grouped = write_grouped_script(out, start, &mut |out| {
+                write_node(out, selected, current_style);
+            });
         } else if grouped {
             write_nary(out, node, current_style, true);
         } else {
             write_node(out, node, current_style);
         }
-        after_operator_nary = prime_grouped || is_operator_nary(selected);
+        // A group of switches, written as nothing, leaves it.
+        after_operator_nary = prime_grouped
+            || is_operator_nary(selected)
+            || (after_operator_nary && lead_kind(selected) == LeadKind::Switch);
         if matches!(selected, MathNode::Row(row) if row.len() > 1)
             && index > 0
             && matches!(nodes[index - 1].borrow(), MathNode::Symbol(_, s) if s == "\u{2061}")
@@ -4809,6 +4970,14 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
             || previous.is_some_and(|(node, style)| needs_operator_terminator(node, style));
         // As in `write_nodes_c_tracking`: a row written without a group.
         let (first, current) = match selected {
+            // Of switches and a script on nothing, written as the script.
+            MathNode::Row(children) if script_grouped => {
+                grouped_script = children
+                    .iter()
+                    .find(|child| lead_kind(child) == LeadKind::Script);
+                let edge = grouped_script.map_or(current, operand_edge);
+                (edge, edge)
+            },
             MathNode::Row(children) if !out[start..].starts_with('〖') => {
                 row_edges(children).unwrap_or((current, current))
             },
@@ -4819,7 +4988,11 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
             start,
             previous_operator,
             || takes_prime && last.is_none_or(|(node, _, _)| takes_prime_after(node)),
-            || last.is_some_and(|(node, paired, style)| ends_in_null_side(node, paired, style)),
+            || {
+                fenced
+                    || last
+                        .is_some_and(|(node, paired, style)| ends_in_null_side(node, paired, style))
+            },
             edge,
             first,
         );
@@ -4843,9 +5016,10 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
         {
             word = Some(out.len() - letter.len());
         }
-        previous = Some((node, current_style));
+        previous = Some((grouped_script.unwrap_or(node), current_style));
         takes_prime = !opened;
         last = Some((node, paired_here || middle, current_style));
+        fenced = fenced_here;
         function = applied.is_some() && is_function_head(selected);
         edge = current;
         wrote_node = true;
@@ -7232,9 +7406,10 @@ fn write_nodes_c_tracking(
     // nothing grouped.
     let mut within = 0_usize;
     let mut grouped_at: Option<SmallVec<[usize; 2]>> = None;
-    // Whether what was written last is an n-ary operator with an operator
-    // n-aryand, and the primes grouped after it (see [`is_operator_nary`]).
+    // As in `write_nodes_tracking`: after an n-ary operator with an operator
+    // n-aryand, and at null sides around primes.
     let mut after_operator_nary = false;
+    let mut fenced = false;
     for (index, &id) in children.iter().enumerate() {
         if let CompactNode::StyleSwitch(value) = *arena.node(id) {
             current_style = MathStyle::branch_from_switch(value);
@@ -7319,6 +7494,11 @@ fn write_nodes_c_tracking(
         let mut opened = false;
         let mut middle = false;
         let mut prime_grouped = false;
+        let mut fenced_here = false;
+        // A script on nothing whose base is written as a group of its own
+        // (see [`write_grouped_script`]): it ends as the script does.
+        let mut script_grouped = false;
+        let mut grouped_script = None;
         let identifier_like = matches!(node, CompactNode::Identifier(_) | CompactNode::Number(_));
         let paired_here = !identifier_like
             && may_pair_c(arena, id)
@@ -7344,11 +7524,11 @@ fn write_nodes_c_tracking(
             } else {
                 within = within.saturating_sub(1);
             }
-        } else if after_operator_nary && starts_with_prime_c(arena, selected) {
+        } else if after_operator_nary && let Some(primes) = leading_primes_c(arena, selected) {
             prime_grouped = true;
-            out.push('〖');
-            write_node_c(out, arena, selected, current_style);
-            out.push('〗');
+            fenced_here = write_fenced_primes(out, start, primes, &mut |out| {
+                write_node_c(out, arena, selected, current_style);
+            });
         } else if let CompactNode::Symbol(kind, sid) = node {
             let glyph = arena.str_val(sid);
             if writes_bare_symbol(kind, glyph)
@@ -7361,9 +7541,9 @@ fn write_nodes_c_tracking(
         } else if may_group_script_c(arena, id)
             && groups_script_c(arena, children, id, index, &mut grouped_at)
         {
-            out.push('〖');
-            write_node_c(out, arena, selected, current_style);
-            out.push('〗');
+            script_grouped = write_grouped_script(out, start, &mut |out| {
+                write_node_c(out, arena, selected, current_style);
+            });
         } else if identifier {
             write_word_c(out, arena, selected);
         } else if grouped {
@@ -7375,7 +7555,8 @@ fn write_nodes_c_tracking(
             || matches!(node, CompactNode::Nary { body, .. } if matches!(
                 *arena.node(body),
                 CompactNode::Symbol(SymbolKind::BinaryOp | SymbolKind::Relation, _)
-            ));
+            ))
+            || (after_operator_nary && lead_kind_c(arena, selected) == LeadKind::Switch);
         if matches!(node, CompactNode::Row(span) if span.len() > 1)
             && index > 0
             && matches!(*arena.node(children[index - 1]), CompactNode::Symbol(_, sid)
@@ -7400,6 +7581,15 @@ fn write_nodes_c_tracking(
         // A row written without a group starts as its first node does and
         // ends as its last (`x 〖x/x〗` is written `x x/x`).
         let (first, current) = match node {
+            CompactNode::Row(span) if script_grouped => {
+                grouped_script = arena
+                    .children(span)
+                    .iter()
+                    .copied()
+                    .find(|&child| lead_kind_c(arena, child) == LeadKind::Script);
+                let edge = grouped_script.map_or(current, |script| operand_edge_c(arena, script));
+                (edge, edge)
+            },
             CompactNode::Row(span) if !out[start..].starts_with('〖') => {
                 row_edges_c(arena, arena.children(span)).unwrap_or((current, current))
             },
@@ -7414,9 +7604,10 @@ fn write_nodes_c_tracking(
                     && last.is_none_or(|(selected, _, _, _)| takes_prime_after_c(arena, selected))
             },
             || {
-                last.is_some_and(|(_, id, paired, style)| {
-                    ends_in_null_side_c(arena, id, paired, style)
-                })
+                fenced
+                    || last.is_some_and(|(_, id, paired, style)| {
+                        ends_in_null_side_c(arena, id, paired, style)
+                    })
             },
             edge,
             first,
@@ -7443,9 +7634,10 @@ fn write_nodes_c_tracking(
         {
             word = Some(out.len() - letter.len());
         }
-        previous = (!atom).then_some((selected, current_style));
+        previous = (!atom).then_some((grouped_script.unwrap_or(selected), current_style));
         takes_prime = !opened;
         last = Some((selected, id, paired_here || middle, current_style));
+        fenced = fenced_here;
         function = applied.is_some() && !atom && is_function_head_c(arena, selected);
         edge = current;
         wrote_node = true;
