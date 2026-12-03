@@ -257,7 +257,7 @@ struct MathmlCompactParser<'a> {
     /// the row around them (see [`Self::splice_size_runs`]).
     size_runs: SmallVec<[NodeId; 2]>,
     /// Messages [`Self::style_warning`] reported.
-    style_warnings: HashSet<String>,
+    style_warnings: SmallVec<[usize; 4]>,
     /// Interpretations past [`Self::style_warning`]'s cap, counted by kind.
     suppressed_warnings: Vec<(String, usize)>,
     /// The first element whose body reached EOF without its matching end tag.
@@ -344,7 +344,7 @@ impl<'a> MathmlCompactParser<'a> {
             sized_rows: NodeHashSet::default(),
             lenient: false,
             size_runs: SmallVec::new(),
-            style_warnings: HashSet::new(),
+            style_warnings: SmallVec::new(),
             suppressed_warnings: Vec::new(),
             unclosed_element: None,
             leading_document_issue: None,
@@ -397,7 +397,23 @@ impl<'a> MathmlCompactParser<'a> {
         self.scoped_events = element.name().prefix().is_some()
             || rest.as_bytes().find_substring("xmlns").is_some()
             || has_prefixed_element(rest);
-        self.enter_xml_element(&element, empty)?;
+        // An unprefixed fragment with only the ordinary MathML default needs
+        // no resolver. Check every binding so invalid declarations still go
+        // through the usual validation and recovery.
+        if self.scoped_events
+            || (element.attributes_raw().contains("xmlns")
+                && element
+                    .attributes()
+                    .with_checks(false)
+                    .flatten()
+                    .any(|attr| match attr.key.as_namespace_binding() {
+                        Some(PrefixDeclaration::Default) => attr.value != MATHML_NS,
+                        Some(PrefixDeclaration::Named(_)) => true,
+                        None => false,
+                    }))
+        {
+            self.enter_xml_element(&element, empty)?;
+        }
         if !self.scoped_events
             && let Some(resolver) = &self.namespaces
         {
@@ -2009,16 +2025,22 @@ impl<'a> MathmlCompactParser<'a> {
             }
         }
         if full_box {
-            let (background, border) = menclose_colors(start);
+            let style = borrowed_attr(start, "style").unwrap_or_default();
+            let background = style_property(&style, "background-color")
+                .map(Cow::Borrowed)
+                .or_else(|| borrowed_attr(start, "mathbackground"));
             let bg = self.mathml_paint("background-color", background.as_deref());
-            let border = self.mathml_paint("border-color", border.as_deref());
-            let bg_color = self.arena.push_str(bg.unwrap_or(""));
-            let border_color = self.arena.push_str(border.unwrap_or(""));
-            id = self.arena.push_css_paint(CompactNode::Boxed {
+            let border = self.mathml_paint("border-color", style_property(&style, "border-color"));
+            let boxed = CompactNode::Boxed {
                 content: id,
-                bg_color,
-                border_color,
-            });
+                bg_color: bg.map_or(StrId::EMPTY, |color| self.arena.push_str(color)),
+                border_color: border.map_or(StrId::EMPTY, |color| self.arena.push_str(color)),
+            };
+            id = if bg.is_some() || border.is_some() {
+                self.arena.push_css_paint(boxed)
+            } else {
+                self.arena.push_node(boxed)
+            };
         }
         for mark in notation.split_ascii_whitespace() {
             if !matches!(
@@ -2280,19 +2302,30 @@ impl<'a> MathmlCompactParser<'a> {
     /// one on every token, so at most 100 different ones are kept.
     #[cold]
     fn style_warning(&mut self, message: String) {
-        if self.style_warnings.contains(&message) {
+        if self.has_style_warning(&message) {
             return;
         }
         if self.style_warnings.len() >= Self::STYLE_WARNINGS {
             self.suppress_warning(&message);
             return;
         }
-        self.style_warnings.insert(message.clone());
+        self.push_style_warning(message, None);
+    }
+
+    fn has_style_warning(&self, message: &str) -> bool {
+        self.style_warnings
+            .iter()
+            .any(|&i| self.diagnostics[i].message == message)
+    }
+
+    fn push_style_warning(&mut self, message: String, span: Option<crate::error::Span>) {
+        // The bounded list indexes messages the caller already receives.
+        self.style_warnings.push(self.diagnostics.len());
         self.push_diagnostic(
             Diagnostic {
                 kind: DiagnosticKind::Warning,
                 message,
-                span: None,
+                span,
             },
             DiagnosticCode::ReaderInterpretation,
         );
@@ -4979,26 +5012,17 @@ fn has_horizontal_reflection(style: &str) -> bool {
 /// the two colors carried by a boxed AST node. Keep the authored value so the
 /// next MathML write can reproduce it without resolving CSS names or hex
 /// spellings.
-fn style_property(style: &str, wanted: &str) -> Option<String> {
-    let mut result = None;
-    for declaration in style.split(';') {
+fn style_property<'a>(style: &'a str, wanted: &str) -> Option<&'a str> {
+    for declaration in style.rsplit(';') {
         let Some((property, value)) = declaration.split_once(':') else {
             continue;
         };
         let value = value.trim();
         if property.trim().eq_ignore_ascii_case(wanted) && !value.is_empty() {
-            result = Some(value.to_owned());
+            return Some(value);
         }
     }
-    result
-}
-
-fn menclose_colors(start: &quick_xml::events::BytesStart<'_>) -> (Option<String>, Option<String>) {
-    let style = get_attr(start, "style").unwrap_or_default();
-    let background = style_property(&style, "background-color")
-        .or_else(|| get_attr(start, "mathbackground").filter(|value| !value.trim().is_empty()));
-    let border = style_property(&style, "border-color");
-    (background, border)
+    None
 }
 
 #[derive(Default)]
@@ -8407,7 +8431,7 @@ mod tests {
             let mut parser = MathmlCompactParser::new(&xml, DisplayStyle::Block).unwrap();
             parser.parse_root().unwrap();
             assert!(!parser.scoped_events);
-            assert_eq!(parser.namespaces.is_some(), !root_attrs.is_empty());
+            assert!(parser.namespaces.is_none());
         }
         let xml = "\u{feff}<math alttext='数'><apply><p:plus xmlns:p='urn:local'/><ci>数</ci><cn>1</cn></apply></math>";
         let mut parser = MathmlCompactParser::new(xml, DisplayStyle::Block).unwrap();

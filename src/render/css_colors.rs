@@ -9,11 +9,14 @@ use phf::phf_map;
 
 /// Look up a CSS named color (case-insensitive). Returns RGB bytes.
 pub fn lookup_css_color(name: &str) -> Option<[u8; 3]> {
-    let mut lower = [0u8; 32];
     let name_bytes = name.as_bytes();
     if name_bytes.len() > 32 {
         return None;
     }
+    if !name_bytes.iter().any(u8::is_ascii_uppercase) {
+        return CSS_COLORS.get(name).copied();
+    }
+    let mut lower = [0u8; 32];
     for (i, &b) in name_bytes.iter().enumerate() {
         lower[i] = b.to_ascii_lowercase();
     }

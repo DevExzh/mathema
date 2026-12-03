@@ -22,8 +22,12 @@ pub(crate) enum PaintClass {
     Invalid,
 }
 
+#[cfg(any(feature = "render", test))]
 pub(crate) fn classify(value: &str) -> PaintClass {
-    let value = value.trim();
+    classify_trimmed(value.trim())
+}
+
+fn classify_trimmed(value: &str) -> PaintClass {
     if value.eq_ignore_ascii_case("currentcolor") {
         return PaintClass::CurrentColor;
     }
@@ -35,7 +39,7 @@ pub(crate) fn classify(value: &str) -> PaintClass {
             alpha: 0,
         });
     }
-    if let Some(color) = concrete(value) {
+    if let Some(color) = concrete_trimmed(value) {
         return PaintClass::Concrete(color);
     }
     const VIEWER_FUNCTIONS: &[&str] = &[
@@ -132,7 +136,7 @@ pub(crate) fn is_css_color(value: &str) -> bool {
     if let Some(hex) = value.strip_prefix('#') {
         return matches!(hex.len(), 3 | 4 | 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit());
     }
-    !value.eq_ignore_ascii_case("none") && classify(value) != PaintClass::Invalid
+    !value.eq_ignore_ascii_case("none") && classify_trimmed(value) != PaintClass::Invalid
 }
 
 /// Whether a target without box colours would invent a visible border.
@@ -147,7 +151,10 @@ pub(crate) fn omit_transparent_box(background: &str, border: &str) -> bool {
 }
 
 pub(crate) fn concrete(value: &str) -> Option<Srgba> {
-    let value = value.trim();
+    concrete_trimmed(value.trim())
+}
+
+fn concrete_trimmed(value: &str) -> Option<Srgba> {
     if value.eq_ignore_ascii_case("transparent") {
         return Some(Srgba {
             red: 0,

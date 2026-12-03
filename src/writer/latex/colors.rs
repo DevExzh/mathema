@@ -16,6 +16,7 @@ use crate::ast::MathAtomType;
 use crate::ast::arena::AstArena;
 use crate::ast::compact::{CompactExpr, CompactNode, NodeId, NodeSpan};
 use crate::error::LatexProfile;
+use std::borrow::Cow;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ColorArgument {
@@ -25,16 +26,19 @@ pub(super) enum ColorArgument {
 
 /// KaTeX accepts CSS names and hex directly. pdfLaTeX needs xcolor's HTML
 /// model for CSS RGB and cannot paint an alpha channel.
-pub(super) fn argument(
-    spec: &str,
+pub(super) fn argument<'a>(
+    spec: &'a str,
     kind: ColorArgument,
     profile: LatexProfile,
     css: bool,
     report: &mut LossReport,
-) -> Option<(&'static str, String)> {
+) -> Option<(&'static str, Cow<'a, str>)> {
+    if spec.is_empty() {
+        return None;
+    }
     let katex = profile == LatexProfile::KaTeX;
     if spec.eq_ignore_ascii_case("currentcolor") {
-        return Some(("", if katex { spec } else { "." }.to_owned()));
+        return Some(("", Cow::Borrowed(if katex { spec } else { "." })));
     }
     if !spec.eq_ignore_ascii_case("transparent")
         && native_expression(spec, kind == ColorArgument::Text)
@@ -45,21 +49,21 @@ pub(super) fn argument(
                 "black" | "white" | "red" | "blue" | "cyan" | "magenta" | "yellow"
             ))
     {
-        return Some(("", spec.to_owned()));
+        return Some(("", Cow::Borrowed(spec)));
     }
     if spec == spec.trim()
         && let Some(color) = crate::css_colors::paint::concrete(spec)
     {
         if katex {
             if spec.starts_with('#') || is_named(spec) {
-                return Some(("", spec.to_owned()));
+                return Some(("", Cow::Borrowed(spec)));
             }
             let mut hex = crate::css_colors::rgb_to_hex(color.rgb());
             if color.alpha != 255 {
                 use std::fmt::Write;
                 let _ = write!(hex, "{:02x}", color.alpha);
             }
-            return Some(("", hex));
+            return Some(("", Cow::Owned(hex)));
         }
         if color.alpha == 0 {
             report.add(|| {
@@ -74,10 +78,11 @@ pub(super) fn argument(
             });
         }
         if let Some(hex) = spec.strip_prefix('#').filter(|h| h.len() == 6) {
-            return Some(("[HTML]", hex.to_owned()));
+            return Some(("[HTML]", Cow::Borrowed(hex)));
         }
-        let hex = crate::css_colors::rgb_to_hex(color.rgb());
-        return Some(("[HTML]", hex[1..].to_owned()));
+        let mut hex = crate::css_colors::rgb_to_hex(color.rgb());
+        hex.remove(0);
+        return Some(("[HTML]", Cow::Owned(hex)));
     }
     report.color(spec);
     None

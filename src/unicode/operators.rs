@@ -392,9 +392,10 @@ pub(crate) struct MoClass {
 /// a binary operator), so `<mo>` keeps operator spacing in TeX output.
 pub(crate) fn mo_class(text: &str) -> MoClass {
     use crate::ast::SymbolKind;
+    let text = text.trim();
     let listed = listed_mo_kind(text);
     let kind = listed
-        .or_else(|| single_char(text.trim()).and_then(crate::unicode::symbols::operator_glyph_kind))
+        .or_else(|| single_char(text).and_then(crate::unicode::symbols::operator_glyph_kind))
         .unwrap_or(SymbolKind::Ordinary);
     MoClass { listed, kind }
 }
@@ -446,11 +447,12 @@ pub(crate) fn texclass_kind(name: &str) -> Option<crate::ast::SymbolKind> {
 /// back with class `kind`, or `None` when the default reading already gives
 /// `kind` (or no marker can change it).
 pub(crate) fn mo_texclass_marker(text: &str, kind: crate::ast::SymbolKind) -> Option<&'static str> {
+    let marker = texclass_name(kind)?;
     let class = mo_class(text);
     if class.kind == kind || !mo_texclass_overrides(text, class) {
         return None;
     }
-    texclass_name(kind)
+    Some(marker)
 }
 
 /// Whether `<mi>` and `<mo>` of a lone character are the same ordinary symbol
@@ -581,7 +583,6 @@ pub(crate) fn is_listed_bracket(text: &str) -> bool {
 
 fn listed_mo_kind(text: &str) -> Option<crate::ast::SymbolKind> {
     use crate::ast::SymbolKind;
-    let text = text.trim();
     let ch = text.chars().next().unwrap_or(' ');
     Some(match ch {
         '+' | '-' | '\u{2212}' | '\u{00B1}' | '\u{2213}' | '\u{00D7}' | '\u{00F7}' | '\u{22C5}'

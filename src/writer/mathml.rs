@@ -3643,10 +3643,10 @@ fn close_tag(buf: &mut XmlBuffer, tag: &str) {
 }
 
 #[inline]
-fn simple_element(buf: &mut XmlBuffer, tag: &str, text: &str) {
-    open_tag(buf, tag);
+fn simple_element(buf: &mut XmlBuffer, open: &str, text: &str, close: &str) {
+    buf.push_str(open);
     xml_escape_into(buf, text);
-    close_tag(buf, tag);
+    buf.push_str(close);
 }
 
 #[inline]
@@ -3668,42 +3668,28 @@ fn write_text_fast(buf: &mut XmlBuffer, style: TextStyle, text: &str) {
 /// repeated interior spaces use NBSP after the first rendered space. A single
 /// ordinary interior space remains ordinary text.
 fn canonical_mathml_text(text: &str) -> Cow<'_, str> {
-    if !text.chars().any(|c| matches!(c, ' ' | '\t' | '\n' | '\r')) {
-        return Cow::Borrowed(text);
-    }
-
-    let normalized: Vec<char> = text
-        .chars()
-        .map(|c| {
-            if matches!(c, ' ' | '\t' | '\n' | '\r') {
-                ' '
-            } else {
-                c
-            }
-        })
-        .collect();
-    let mut output = String::with_capacity(text.len());
-    let mut index = 0;
-    while index < normalized.len() {
-        if normalized[index] != ' ' {
-            output.push(normalized[index]);
-            index += 1;
+    let trailing = text.trim_end_matches([' ', '\t', '\n', '\r']).len();
+    let mut previous_space_end = 0;
+    let mut copied = 0;
+    let mut output = String::new();
+    for (index, byte) in text.bytes().enumerate() {
+        if !matches!(byte, b' ' | b'\t' | b'\n' | b'\r') {
             continue;
         }
-
-        let start = index;
-        while index < normalized.len() && normalized[index] == ' ' {
-            index += 1;
-        }
-        let count = index - start;
-        if start == 0 || index == normalized.len() {
-            output.extend(std::iter::repeat_n('\u{00A0}', count));
-        } else {
-            output.push(' ');
-            output.extend(std::iter::repeat_n('\u{00A0}', count.saturating_sub(1)));
+        let nonbreaking = index == previous_space_end || index >= trailing;
+        previous_space_end = index + 1;
+        if nonbreaking || byte != b' ' {
+            output.push_str(&text[copied..index]);
+            output.push(if nonbreaking { '\u{00A0}' } else { ' ' });
+            copied = index + 1;
         }
     }
-    Cow::Owned(output)
+    if copied == 0 {
+        Cow::Borrowed(text)
+    } else {
+        output.push_str(&text[copied..]);
+        Cow::Owned(output)
+    }
 }
 
 #[inline]
@@ -3745,7 +3731,7 @@ fn write_bare_node_fast(
     display_style: MathStyle,
 ) {
     match *arena.node(id) {
-        CompactNode::Number(sid) => simple_element(buf, "mn", arena.str_val(sid)),
+        CompactNode::Number(sid) => simple_element(buf, "<mn>", arena.str_val(sid), "</mn>"),
         CompactNode::Identifier(sid) => write_mi_fast(buf, arena.str_val(sid)),
         CompactNode::Operator { name, limits } => {
             write_function_fast(buf, arena.str_val(name), limits)
@@ -5330,7 +5316,16 @@ fn needs_explicit_endpoint_roles(open: &str, close: &str) -> bool {
 }
 
 fn write_mo_symbol_fast(buf: &mut XmlBuffer, kind: SymbolKind, s: &str) {
-    write_mo_symbol_marked_fast(buf, kind, s, symbol_marker(kind, s), false);
+    // These ordinary dictionary entries carry their TeX class without any
+    // attributes. Avoid looking the class up again for every occurrence.
+    let element = match (kind, s) {
+        (SymbolKind::BinaryOp, "+") => "<mo>+</mo>",
+        (SymbolKind::BinaryOp, "−") => "<mo>−</mo>",
+        (SymbolKind::Relation, "=") => "<mo>=</mo>",
+        (SymbolKind::Punctuation, ",") => "<mo>,</mo>",
+        _ => return write_mo_symbol_marked_fast(buf, kind, s, symbol_marker(kind, s), false),
+    };
+    buf.push_str(element);
 }
 
 fn write_mo_symbol_marked_fast(
@@ -5344,22 +5339,7 @@ fn write_mo_symbol_marked_fast(
         && (kind == SymbolKind::Ordinary && marker.is_none() && is_identifier_symbol(s)
             || is_ordinary_bar(kind, s))
     {
-        return simple_element(buf, "mi", s);
-    }
-    // The bulk of the operators.
-    if marker.is_none()
-        && !non_fence
-        && matches!(
-            (kind, s),
-            (SymbolKind::BinaryOp, "+" | "−")
-                | (SymbolKind::Relation, "=")
-                | (SymbolKind::Punctuation, ",")
-        )
-    {
-        buf.push_str("<mo>");
-        buf.push_str(s);
-        buf.push_str("</mo>");
-        return;
+        return simple_element(buf, "<mi>", s, "</mi>");
     }
     buf.push_str("<mo");
     symbol_attributes(kind, s, marker, non_fence, |key, value| {

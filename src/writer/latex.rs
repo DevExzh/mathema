@@ -2626,13 +2626,14 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
             // A spec that would not read back as the same braced argument
             // is dropped, so the box keeps whichever color still reads back.
             let portable = buf.latex_profile == LatexProfile::PdfLaTeX;
+            let css = portable && arena.has_css_paint(id);
             let [bg_spec, border_spec] = [bg_color, border_color].map(|spec| {
                 let spec = arena.str_val(spec);
                 colors::argument(
                     spec,
                     colors::ColorArgument::Box,
                     buf.latex_profile,
-                    arena.has_css_paint(id),
+                    css,
                     &mut buf.report,
                 )
             });
@@ -2673,7 +2674,7 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                             buf.push_str("}{HTML}{");
                             buf.push_str(bg);
                             buf.push('}');
-                            name
+                            name.into()
                         } else {
                             bg.clone()
                         };
@@ -2684,7 +2685,7 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                             buf.push_str("}{HTML}{");
                             buf.push_str(border);
                             buf.push('}');
-                            name
+                            name.into()
                         } else {
                             border.clone()
                         };
@@ -2835,7 +2836,7 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                 arena.str_val(color),
                 colors::ColorArgument::Text,
                 buf.latex_profile,
-                arena.has_css_paint(id),
+                buf.latex_profile == LatexProfile::PdfLaTeX && arena.has_css_paint(id),
                 &mut buf.report,
             ) else {
                 return write_wrapped_content(buf, arena, content);

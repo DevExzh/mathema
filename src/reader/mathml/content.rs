@@ -1406,7 +1406,8 @@ impl<'a> MathmlCompactParser<'a> {
                 "unknown Content MathML element <{name}> is not represented; its content was kept"
             );
             // When the diagnostic budget is full, retain a new name visibly.
-            if self.style_warnings.len() < 100 || self.style_warnings.contains(&warning) {
+            if self.style_warnings.len() < Self::STYLE_WARNINGS || self.has_style_warning(&warning)
+            {
                 self.content_warning_at(warning, span);
                 return Ok(self.flatten_ids(&children));
             }
@@ -1425,15 +1426,8 @@ impl<'a> MathmlCompactParser<'a> {
     /// `style_warning`, one message is reported once.
     #[cold]
     fn content_warning_at(&mut self, message: String, span: crate::error::Span) {
-        if self.style_warnings.len() < 100 && self.style_warnings.insert(message.clone()) {
-            self.push_diagnostic(
-                crate::error::Diagnostic {
-                    kind: crate::error::DiagnosticKind::Warning,
-                    message,
-                    span: Some(span),
-                },
-                crate::error::DiagnosticCode::ReaderInterpretation,
-            );
+        if self.style_warnings.len() < Self::STYLE_WARNINGS && !self.has_style_warning(&message) {
+            self.push_style_warning(message, Some(span));
         }
     }
 
