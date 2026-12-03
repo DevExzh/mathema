@@ -64,6 +64,14 @@ fn packed_boundary_attr(boundaries: &str) -> Option<String> {
 /// lossy kinds are reported.
 fn mathml_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
     match *node {
+        CompactNode::Color { color, .. } if !crate::css_colors::paint::is_css_color(arena.str_val(color)) => {
+            Some(format!("unsupported mathcolor {:?} was dropped", arena.str_val(color)))
+        },
+        CompactNode::Boxed { bg_color, border_color, .. } if [bg_color, border_color].iter().any(|&id| {
+            let value = arena.str_val(id);
+            !value.is_empty() && !crate::css_colors::paint::is_css_color(value)
+        }) => Some("MathML dropped an unsupported box color".into()),
+
         // `\big`-family delimiters keep their size and class, as MathJax writes them.
         CompactNode::Scaled { factor, content } if big_delim_fast(arena, factor, content).is_some() => {
             None
@@ -373,6 +381,7 @@ fn standardize_mathml(input: &str, limits: &OutputLimits) -> Result<Standardized
     let mut private = 0usize;
     let mut scriptlevel = 0usize;
     let mut colors = 0usize;
+    let mut lost_alpha = false;
     let mut wrapped_scriptlevel = Vec::new();
     loop {
         match reader.read_event().map_err(crate::error::Error::from)? {
@@ -381,6 +390,7 @@ fn standardize_mathml(input: &str, limits: &OutputLimits) -> Result<Standardized
                 private += counts.private;
                 scriptlevel += counts.scriptlevel;
                 colors += counts.colors;
+                lost_alpha |= counts.lost_alpha;
                 if let Some(level) = wrapper.as_deref() {
                     let mut style = BytesStart::new("mstyle");
                     style.push_attribute(("scriptlevel", level));
@@ -394,6 +404,7 @@ fn standardize_mathml(input: &str, limits: &OutputLimits) -> Result<Standardized
                 private += counts.private;
                 scriptlevel += counts.scriptlevel;
                 colors += counts.colors;
+                lost_alpha |= counts.lost_alpha;
                 if let Some(level) = wrapper.as_deref() {
                     let mut style = BytesStart::new("mstyle");
                     style.push_attribute(("scriptlevel", level));
@@ -442,11 +453,20 @@ fn standardize_mathml(input: &str, limits: &OutputLimits) -> Result<Standardized
             span: None,
         });
     }
+    if lost_alpha {
+        diagnostics.push(Diagnostic {
+            kind: DiagnosticKind::Warning,
+            message:
+                "MathML 3 color attributes cannot represent partial alpha; the RGB color was written as opaque"
+                    .into(),
+            span: None,
+        });
+    }
     if colors != 0 {
         diagnostics.push(Diagnostic {
             kind: DiagnosticKind::Warning,
             message: format!(
-                "standard MathML profile dropped {colors} unsupported mathcolor value{}",
+                "standard MathML profile dropped {colors} unsupported color value{}",
                 if colors == 1 { "" } else { "s" }
             ),
             span: None,
@@ -463,6 +483,7 @@ struct StandardizeCounts {
     private: usize,
     scriptlevel: usize,
     colors: usize,
+    lost_alpha: bool,
 }
 
 fn standardize_start(
@@ -504,9 +525,17 @@ fn standardize_start(
                 continue;
             }
         }
-        if key == "mathcolor" && !is_mathml_color(&value) {
-            if let Some(rgb) = crate::css_colors::resolve_named_or_hex(&value) {
-                let canonical = crate::css_colors::rgb_to_hex(rgb);
+        if matches!(key, "mathcolor" | "mathbackground")
+            && !is_mathml_color(&value)
+            && !(key == "mathbackground" && value.eq_ignore_ascii_case("transparent"))
+        {
+            if let Some(color) = crate::css_colors::paint::concrete(&value) {
+                if key == "mathbackground" && color.alpha == 0 {
+                    output.push_attribute((key, "transparent"));
+                    continue;
+                }
+                counts.lost_alpha |= color.alpha != 255;
+                let canonical = crate::css_colors::rgb_to_hex(color.rgb());
                 output.push_attribute((key, canonical.as_str()));
             } else {
                 counts.colors += 1;
@@ -2227,6 +2256,12 @@ fn write_node_in(
             bg_color,
             border_color,
         } => {
+            let bg_color = bg_color
+                .as_deref()
+                .filter(|v| crate::css_colors::paint::is_css_color(v));
+            let border_color = border_color
+                .as_deref()
+                .filter(|v| crate::css_colors::paint::is_css_color(v));
             if let Some(bg) = bg_color
                 && border_color.is_none()
             {
@@ -2345,6 +2380,9 @@ fn write_node_in(
             Ok(())
         },
         MathNode::Color { color, content } => {
+            if !crate::css_colors::paint::is_css_color(color) {
+                return write_node_in(w, content, single_argument, display_style);
+            }
             let mut elem = BytesStart::new("mstyle");
             elem.push_attribute(("mathcolor", color.as_str()));
             w.write_event(Event::Start(elem)).map_err(to_err)?;
@@ -4129,8 +4167,14 @@ fn write_bare_node_fast(
             bg_color,
             border_color,
         } => {
-            let bg = arena.str_val(bg_color);
-            let border = arena.str_val(border_color);
+            let [bg, border] = [bg_color, border_color].map(|id| {
+                let value = arena.str_val(id);
+                if !value.is_empty() && crate::css_colors::paint::is_css_color(value) {
+                    value
+                } else {
+                    ""
+                }
+            });
             if !bg.is_empty() && border.is_empty() {
                 buf.push_str("<mstyle mathbackground=\"");
                 xml_escape_into(buf, bg);
@@ -4230,6 +4274,9 @@ fn write_bare_node_fast(
         },
 
         CompactNode::Color { color, content } => {
+            if !crate::css_colors::paint::is_css_color(arena.str_val(color)) {
+                return write_node_fast_in(buf, arena, content, single_argument, display_style);
+            }
             buf.push_str("<mstyle mathcolor=\"");
             xml_escape_into(buf, arena.str_val(color));
             buf.push_str("\">");
@@ -6481,8 +6528,8 @@ mod tests {
     fn compact_boxed_style_escapes_attribute_values() {
         let expr = MathExpr::inline(vec![MathNode::Boxed {
             content: Box::new(MathNode::Identifier("x".into())),
-            bg_color: Some("red&blue\"".into()),
-            border_color: Some("black&white\"".into()),
+            bg_color: Some("var(--ink, red /*red&blue\"*/)".into()),
+            border_color: Some("var(--ink, red /*black&white\"*/)".into()),
         }]);
         let compact = CompactExpr::from_math_expr(&expr).unwrap();
         let config = Config::default();
@@ -6496,7 +6543,7 @@ mod tests {
             "compact output: {output}"
         );
         assert!(
-            !output.contains("black&white\""),
+            !output.contains("var(--ink, red /*black&white\"*/)"),
             "compact output: {output}"
         );
     }
@@ -6504,7 +6551,7 @@ mod tests {
     #[test]
     fn compact_mathcolor_escapes_attribute_values() {
         let mut arena = AstArena::new();
-        let color = arena.push_str("red&blue\"");
+        let color = arena.push_str("var(--ink, red /*red&blue\"*/)");
         let x = arena.push_str("x");
         let content = arena.push_node(CompactNode::Identifier(x));
         let root = arena.push_node(CompactNode::Color { color, content });
@@ -6513,7 +6560,7 @@ mod tests {
         let config = Config::default();
         let output = MathmlWriter::write_compact(&compact, &config).unwrap();
         assert!(
-            output.contains("mathcolor=\"red&amp;blue&quot;\""),
+            output.contains("mathcolor=\"var(--ink, red /*red&amp;blue&quot;*/)\""),
             "compact output: {output}"
         );
         assert!(

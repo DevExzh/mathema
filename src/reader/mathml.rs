@@ -1823,8 +1823,10 @@ impl<'a> MathmlCompactParser<'a> {
         }
         if full_box {
             let (background, border) = menclose_colors(start);
-            let bg_color = self.arena.push_str(background.as_deref().unwrap_or(""));
-            let border_color = self.arena.push_str(border.as_deref().unwrap_or(""));
+            let bg = self.mathml_paint("background-color", background.as_deref());
+            let border = self.mathml_paint("border-color", border.as_deref());
+            let bg_color = self.arena.push_str(bg.unwrap_or(""));
+            let border_color = self.arena.push_str(border.unwrap_or(""));
             id = self.arena.push_node(CompactNode::Boxed {
                 content: id,
                 bg_color,
@@ -2975,7 +2977,7 @@ impl<'a> MathmlCompactParser<'a> {
         color: Option<&str>,
         background: Option<&str>,
     ) -> NodeId {
-        if let Some(bg) = background.map(str::trim).filter(|v| !v.is_empty()) {
+        if let Some(bg) = self.mathml_paint("mathbackground", background) {
             let bg_color = self.arena.push_str(bg);
             let border_color = self.arena.push_str("");
             content = self.arena.push_node(CompactNode::Boxed {
@@ -2984,11 +2986,20 @@ impl<'a> MathmlCompactParser<'a> {
                 border_color,
             });
         }
-        if let Some(color) = color.map(str::trim).filter(|v| !v.is_empty()) {
+        if let Some(color) = self.mathml_paint("mathcolor", color) {
             let color = self.arena.push_str(color);
             content = self.arena.push_node(CompactNode::Color { color, content });
         }
         content
+    }
+
+    fn mathml_paint<'v>(&mut self, attribute: &str, value: Option<&'v str>) -> Option<&'v str> {
+        let value = value.map(str::trim).filter(|v| !v.is_empty())?;
+        if crate::css_colors::paint::is_css_color(value) {
+            return Some(value);
+        }
+        self.style_warning(format!("unsupported {attribute} {value:?} was ignored"));
+        None
     }
 
     // Sized elements can re-enter the dispatcher. Keep its preamble and the

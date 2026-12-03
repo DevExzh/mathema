@@ -711,7 +711,7 @@ mod dropped_colors {
 
     fn color(content: MathNode) -> MathNode {
         MathNode::Color {
-            color: "hsl(1,2%,3%)".into(),
+            color: "var(--ink)".into(),
             content: Box::new(content),
         }
     }
@@ -755,7 +755,7 @@ mod dropped_colors {
                 !latex.contains(r"\huge") && !latex.contains(r"\Huge"),
                 "{latex}"
             );
-            assert!(!latex.contains("hsl"), "{latex}");
+            assert!(!latex.contains("var(--ink)"), "{latex}");
             // It parses, and back to the same LaTeX.
             let again = from_latex(&latex).unwrap().to_latex().unwrap();
             assert_eq!(from_latex(&again).unwrap().to_latex().unwrap(), again);
@@ -764,11 +764,11 @@ mod dropped_colors {
 
     #[test]
     fn every_path_writes_it() {
-        let mathml = r#"<math><mi>a</mi><mstyle mathsize="18pt" mathcolor="hsl(1,2%,3%)"><mi>x</mi></mstyle><mi>b</mi></math>"#;
+        let mathml = r#"<math><mi>a</mi><mstyle mathsize="18pt" mathcolor="var(--ink)"><mi>x</mi></mstyle><mi>b</mi></math>"#;
         let read: ConvertResult = from_mathml(mathml).unwrap();
         let has = |latex: &str| {
             assert!(
-                latex.contains(r"\Large") && !latex.contains("hsl"),
+                latex.contains(r"\Large") && !latex.contains("var(--ink)"),
                 "{latex}"
             )
         };
@@ -786,7 +786,7 @@ mod dropped_colors {
 
     #[test]
     fn dropped_sizes_and_colors_are_both_reported() {
-        let mathml = r#"<math><mi mathsize="60pt">a</mi><mstyle mathcolor="hsl(1,2%,3%)"><mi>x</mi></mstyle></math>"#;
+        let mathml = r#"<math><mi mathsize="60pt">a</mi><mstyle mathcolor="var(--ink)"><mi>x</mi></mstyle></math>"#;
         let (_, diagnostics) = from_mathml(mathml)
             .unwrap()
             .to_latex_with_diagnostics()

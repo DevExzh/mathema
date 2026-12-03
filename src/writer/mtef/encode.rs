@@ -1413,8 +1413,13 @@ impl<'a> Encoder<'a> {
                 self.node(branch, size)
             },
             CompactNode::Color { color, content } => {
-                let rgb = crate::css_colors::resolve_named_or_hex(self.arena.str_val(color));
-                match rgb {
+                let paint = crate::css_colors::paint::concrete(self.arena.str_val(color));
+                if self.v5 && paint.is_some_and(|c| c.alpha != 255) {
+                    self.lose(
+                        "MTEF cannot represent color alpha; the RGB color was written as opaque",
+                    );
+                }
+                match paint.map(|c| c.rgb()) {
                     // Leave room for black in the 16-bit definition indices.
                     Some(rgb)
                         if self.v5
@@ -3558,8 +3563,8 @@ impl<'a> Encoder<'a> {
                 content,
             } = *self.arena.node(leaf)
         {
-            color =
-                crate::css_colors::resolve_named_or_hex(self.arena.str_val(name)).unwrap_or(color);
+            color = crate::css_colors::paint::concrete(self.arena.str_val(name))
+                .map_or(color, |c| c.rgb());
             leaf = self.unwrap_row(content);
         }
         (leaf, color)

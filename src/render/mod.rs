@@ -26,7 +26,7 @@ pub mod layout;
 pub(crate) mod math_table;
 #[allow(dead_code)]
 pub(crate) mod metrics;
-pub(crate) mod paint;
+use crate::css_colors::paint;
 #[allow(dead_code)]
 pub(crate) mod params;
 pub(crate) mod path_writer;

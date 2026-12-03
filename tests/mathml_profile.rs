@@ -39,8 +39,10 @@ fn standard_profile_canonicalizes_css_colors_and_drops_unknown_values() {
         .unwrap();
     assert!(!standard.contains("mathcolor"), "{standard}");
     assert!(
-        diagnostics
+        unknown
+            .diagnostics()
             .iter()
+            .chain(&diagnostics)
             .any(|diagnostic| diagnostic.message.contains("unsupported mathcolor")),
         "{diagnostics:?}"
     );
@@ -100,8 +102,8 @@ fn standard_profile_escapes_text_once() {
 fn standard_profile_escapes_allowed_style_attributes_once() {
     let expr = MathExpr::inline(vec![MathNode::Boxed {
         content: Box::new(MathNode::Identifier("x".into())),
-        bg_color: Some("red&blue\"".into()),
-        border_color: Some("black&white\"".into()),
+        bg_color: Some("var(--ink, red /*red&blue\"*/)".into()),
+        border_color: Some("var(--ink, red /*black&white\"*/)".into()),
     }]);
     let compact = mathema::CompactExpr::from_math_expr(&expr).unwrap();
     let standard =

@@ -1788,3 +1788,85 @@ fn foreign_elements_cannot_supply_mathml_tokens_or_arguments() {
             .is_empty()
     );
 }
+
+#[test]
+fn css_colors_preserve_rgb_and_report_unrepresentable_alpha() {
+    for (css, hex, alpha) in [
+        ("#f00", "ff0000", false),
+        ("#FF0000", "ff0000", false),
+        ("#ff000080", "ff0000", true),
+        ("#f008", "ff0000", true),
+        ("rEbEcCaPuRpLe", "663399", false),
+        ("rgb(255 0 0 / .5)", "ff0000", true),
+        ("hsl(0,100%,50%)", "ff0000", false),
+    ] {
+        let xml = format!(r#"<math><mi mathcolor="{css}">x</mi></math>"#);
+        let result = from_mathml(&xml).unwrap();
+        assert!(result.diagnostics().is_empty(), "{css}");
+        let (latex, ds) = result.to_latex_with_diagnostics().unwrap();
+        let spelling = css
+            .strip_prefix('#')
+            .filter(|s| s.len() == 6)
+            .unwrap_or(hex);
+        assert_eq!(latex, format!(r"\textcolor[HTML]{{{spelling}}}{{x}}"));
+        assert_eq!(
+            ds.iter().any(|d| d.message.contains("alpha")),
+            alpha,
+            "{css}"
+        );
+        let (mathml, ds) = result.to_mathml_with_diagnostics().unwrap();
+        assert!(mathml.contains(&format!(r#"mathcolor="{css}""#)) && ds.is_empty());
+        let (standard, ds) = result
+            .to_mathml_with_options_and_diagnostics(
+                &mathema::writer::mathml::MathmlOptions::standard(),
+            )
+            .unwrap();
+        let standard_color = if css.starts_with('#') && matches!(css.len(), 4 | 7) {
+            css.to_owned()
+        } else {
+            format!("#{hex}")
+        };
+        assert!(standard.contains(&format!(r#"mathcolor="{standard_color}""#)));
+        assert_eq!(ds.iter().any(|d| d.message.contains("alpha")), alpha);
+        let (mtef, ds) = result.to_mtef_with_diagnostics().unwrap();
+        assert_eq!(ds.iter().any(|d| d.message.contains("alpha")), alpha);
+        assert_eq!(
+            convert(&mtef, mathema::Format::Mtef, LaTeX).unwrap(),
+            format!(r"\textcolor[HTML]{{{hex}}}{{x}}")
+        );
+        let options = mathema::OmmlOptions::default()
+            .with_run_properties(mathema::OmmlRunProperties::WordprocessingMl);
+        let (omml, ds) = result.to_omml_with_options(&options).unwrap();
+        assert!(omml.contains(&hex.to_uppercase()), "{omml}");
+        assert_eq!(ds.iter().any(|d| d.message.contains("alpha")), alpha);
+        assert!(
+            !result
+                .to_unicode_math_with_diagnostics()
+                .unwrap()
+                .1
+                .is_empty()
+        );
+    }
+    let current = r#"<math><mi mathcolor="red" mathbackground="currentcolor">x</mi></math>"#;
+    assert_eq!(
+        convert(current, MathML, LaTeX).unwrap(),
+        r"\textcolor{red}{\colorbox{.}{x}}"
+    );
+    let roundtrip = convert(&convert(current, MathML, LaTeX).unwrap(), LaTeX, MathML).unwrap();
+    assert_eq!(roundtrip, convert(current, MathML, MathML).unwrap());
+    for (format, input) in [
+        (LaTeX, r"\color{nosuchcolor}x"),
+        (LaTeX, r"\definecolor{a}{HTML}{zzz}\color{a}x"),
+        (MathML, r#"<math><mi mathcolor="nosuchcolor">x</mi></math>"#),
+    ] {
+        let (out, warnings) = mathema::convert_with_diagnostics(input, format, MathML).unwrap();
+        assert!(
+            !out.contains("mathcolor") && out.contains("<mi>x</mi>"),
+            "{out}"
+        );
+        assert!(
+            warnings.iter().any(|d| d.message.contains("color")),
+            "{input}"
+        );
+    }
+}

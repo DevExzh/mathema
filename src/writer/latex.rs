@@ -24,7 +24,7 @@ use escape::{
 
 /// Writes LaTeX.
 ///
-/// A color LaTeX cannot hold (`#f00`, `hsl(…)`, text that is no color) is not
+/// An unresolved color is not
 /// written. [`convert`](crate::convert()) and
 /// [`ConvertResult::to_latex`](crate::ConvertResult::to_latex) make the node the
 /// group of its content, as if it had no color. The methods here do not know
@@ -2610,11 +2610,12 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
             let portable = buf.latex_profile == LatexProfile::PdfLaTeX;
             let [bg_spec, border_spec] = [bg_color, border_color].map(|spec| {
                 let spec = arena.str_val(spec);
-                let color = if portable {
-                    colors::box_color(spec)
+                let argument = if portable {
+                    colors::ColorArgument::PortableBox
                 } else {
-                    colors::legacy_box_color(spec)
+                    colors::ColorArgument::Box
                 };
+                let color = colors::argument(spec, argument, &mut buf.report);
                 if color.is_none() {
                     buf.report.color(spec);
                 }
@@ -2798,11 +2799,17 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
 
         CompactNode::Color { color, content } => {
             // `with_ordinary_atoms` left only colors that can be written.
-            let (model, spec) = colors::text_color(arena.str_val(color));
+            let Some((model, spec)) = colors::argument(
+                arena.str_val(color),
+                colors::ColorArgument::Text,
+                &mut buf.report,
+            ) else {
+                return write_wrapped_content(buf, arena, content);
+            };
             buf.push_str(r"\textcolor");
             buf.push_str(model);
             buf.push('{');
-            buf.push_str(spec);
+            buf.push_str(&spec);
             buf.push_str("}{");
             write_wrapped_content(buf, arena, content);
             buf.push('}');
@@ -4976,7 +4983,7 @@ mod tests {
                 Some("red!50!blue"),
                 r"\fcolorbox{red!50!blue}{#ff0000}{x}",
             ),
-            (Some("rgb(1, 2, 3)"), None, r"\colorbox{rgb(1, 2, 3)}{x}"),
+            (Some("rgb(1, 2, 3)"), None, r"\colorbox{#010203}{x}"),
             (Some(r"\input{pwn}"), Some("red"), r"\boxed{x}"),
             (Some("red"), Some(r"\write18{ls}"), r"\colorbox{red}{x}"),
             (Some("^^5cinput"), None, "x"),
@@ -5056,12 +5063,12 @@ mod tests {
         // An unwritable color is written transparently, so a single-letter
         // n-ary body must not keep braces that the reparse would drop.
         // A numeric body keeps its braces whatever color it wears, and an
-        // unwritable `#f00` is dropped like any other.
+        // unwritable `#fg0` is dropped like any other.
         for (src, want) in [
-            (r"\int \textcolor{#f00}{c}", r"\int c"),
+            (r"\int \textcolor{#fg0}{c}", r"\int c"),
             (r"\int \textcolor{a_b}{c}", r"\int c"),
-            (r"\int \textcolor{#f00}{2}", r"\int {2}"),
-            (r"\sum_{i=1}^n \textcolor{#f00}{12}", r"\sum_{i= 1}^n {12}"),
+            (r"\int \textcolor{#fg0}{2}", r"\int {2}"),
+            (r"\sum_{i=1}^n \textcolor{#fg0}{12}", r"\sum_{i= 1}^n {12}"),
         ] {
             let first = convert(src, Format::LaTeX, Format::LaTeX).unwrap();
             let second = convert(&first, Format::LaTeX, Format::LaTeX).unwrap();

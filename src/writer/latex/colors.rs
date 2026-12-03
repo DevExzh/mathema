@@ -16,50 +16,94 @@ use crate::ast::MathAtomType;
 use crate::ast::arena::AstArena;
 use crate::ast::compact::{CompactExpr, CompactNode, NodeId, NodeSpan};
 
-/// The argument of `\textcolor` for a color, with its model. Other text does
-/// not get here; it must not be written whatever the caller did.
-pub(super) fn text_color(spec: &str) -> (&'static str, &str) {
-    match spec.strip_prefix('#') {
-        _ if !is_text_color(spec) => ("", ""),
-        Some(hex) => ("[HTML]", hex),
-        None => ("", spec),
-    }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ColorArgument {
+    Text,
+    Box,
+    PortableBox,
 }
 
-/// A color argument suitable for `\colorbox` or `\fcolorbox`.
-///
-/// xcolor treats `#` as a parameter marker in an ordinary color argument, so
-/// a hexadecimal color has to use the `HTML` model. The reader normally stores
-/// six-digit colors, but a caller can construct an AST directly with the
-/// three-digit CSS spelling, which is expanded here. Alpha-bearing CSS hex
-/// values have no equivalent in xcolor and are rejected by returning `None`.
-pub(super) fn box_color(spec: &str) -> Option<(&'static str, String)> {
-    if let Some(hex) = spec.strip_prefix('#') {
-        if !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return None;
+/// CSS colors map to xcolor's HTML model. The KaTeX spelling of a box
+/// accepts a CSS hex argument directly. Keep native xcolor expressions
+/// (such as mixes) subject to the existing TeX argument allowlist.
+pub(super) fn argument(
+    spec: &str,
+    argument: ColorArgument,
+    report: &mut LossReport,
+) -> Option<(&'static str, String)> {
+    let legacy_box = argument == ColorArgument::Box;
+    if spec == spec.trim()
+        && let Some(color) = crate::css_colors::paint::concrete(spec)
+    {
+        if color.alpha != 255 {
+            report.add(|| {
+                "LaTeX cannot represent color alpha; the RGB color was written as opaque".into()
+            });
         }
-        let expanded = match hex.len() {
-            3 => {
-                let mut out = String::with_capacity(6);
-                for byte in hex.bytes() {
-                    out.push(byte as char);
-                    out.push(byte as char);
-                }
-                out
-            },
-            6 => hex.to_ascii_lowercase(),
-            _ => return None,
-        };
-        return Some(("[HTML]", expanded));
+        if matches!(
+            spec,
+            "black"
+                | "white"
+                | "red"
+                | "green"
+                | "blue"
+                | "cyan"
+                | "magenta"
+                | "yellow"
+                | "gray"
+                | "darkgray"
+                | "lightgray"
+                | "brown"
+                | "lime"
+                | "olive"
+                | "orange"
+                | "pink"
+                | "purple"
+                | "teal"
+                | "violet"
+        ) {
+            return Some(("", spec.to_owned()));
+        }
+        if legacy_box && spec.starts_with('#') && matches!(spec.len(), 4 | 7) {
+            return Some(("", spec.to_owned()));
+        }
+        if argument == ColorArgument::Text
+            && let Some(hex) = spec.strip_prefix('#').filter(|h| h.len() == 6)
+        {
+            return Some(("[HTML]", hex.to_owned()));
+        }
+        let hex = crate::css_colors::rgb_to_hex(color.rgb());
+        return Some(if legacy_box {
+            ("", hex)
+        } else {
+            ("[HTML]", hex[1..].to_owned())
+        });
     }
-    is_color(spec).then(|| ("", spec.to_owned()))
+    if spec.eq_ignore_ascii_case("currentcolor") {
+        return Some(("", ".".to_owned()));
+    }
+    native_expression(spec, argument == ColorArgument::Text).then(|| ("", spec.to_owned()))
 }
 
-/// The historical spelling used by KaTeX-oriented output. It leaves a
-/// hexadecimal argument bare because KaTeX accepts that spelling, while
-/// pdfLaTeX requires the explicit HTML model.
-pub(super) fn legacy_box_color(spec: &str) -> Option<(&'static str, String)> {
-    is_color(spec).then(|| ("", spec.to_owned()))
+fn native_expression(spec: &str, text: bool) -> bool {
+    // A bare, undefined name or a CSS function has no xcolor definition.
+    if spec.starts_with('#')
+        || spec.contains('(')
+        || spec.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) && is_named(spec)
+    {
+        return false;
+    }
+    if text {
+        is_text_color(spec)
+    } else {
+        is_color(spec)
+    }
+}
+
+fn writable(spec: &str, text: bool) -> bool {
+    native_expression(spec, text)
+        || spec.eq_ignore_ascii_case("currentcolor")
+        || spec == spec.trim() && crate::css_colors::paint::concrete(spec).is_some()
 }
 
 /// Whether a color can be passed to xcolor's `named` model. Mixes and model
@@ -76,7 +120,7 @@ pub(super) fn is_named(spec: &str) -> bool {
 fn uncolored_content(arena: &AstArena, node: &CompactNode) -> Option<NodeId> {
     match *node {
         CompactNode::Color { color, content } => {
-            (!is_text_color(arena.str_val(color))).then_some(content)
+            (!writable(arena.str_val(color), true)).then_some(content)
         },
         CompactNode::Boxed {
             content,
@@ -85,7 +129,7 @@ fn uncolored_content(arena: &AstArena, node: &CompactNode) -> Option<NodeId> {
         } => {
             let background = arena.str_val(bg_color);
             (!background.is_empty()
-                && !is_color(background)
+                && !writable(background, false)
                 && arena.str_val(border_color).is_empty())
             .then_some(content)
         },

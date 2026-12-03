@@ -1557,7 +1557,11 @@ impl<'a> Emitter<'a> {
                 },
             ),
             CompactNode::Color { color, content } => {
-                let resolved = crate::css_colors::resolve_named_or_hex(self.arena.str_val(color));
+                let paint = crate::css_colors::paint::concrete(self.arena.str_val(color));
+                if paint.is_some_and(|c| c.alpha != 255) {
+                    self.loss("OMML run color does not preserve alpha; only the RGB channels are available");
+                }
+                let resolved = paint.map(|c| c.rgb());
                 if resolved.is_none() {
                     self.loss(
                         "OMML output could not resolve the color value; only the content is written",

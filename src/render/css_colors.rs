@@ -2,6 +2,9 @@
 //!
 //! Uses a phf perfect-hash map for O(1) lookup by lowercase name.
 
+#[path = "paint.rs"]
+pub(crate) mod paint;
+
 use phf::phf_map;
 
 /// Look up a CSS named color (case-insensitive). Returns RGB bytes.
@@ -23,18 +26,11 @@ pub fn rgb_to_hex(rgb: [u8; 3]) -> String {
     format!("#{:02x}{:02x}{:02x}", rgb[0], rgb[1], rgb[2])
 }
 
-/// Resolve a bare color reference (named CSS color, `#rgb`/`#rrggbb` hex, or
-/// `rgb(r,g,b)` function) into RGB bytes. Returns `None` if it is not a
-/// recognizable color reference.
+/// Resolve an opaque CSS color for an RGB-only color model.
 pub fn resolve_named_or_hex(s: &str) -> Option<[u8; 3]> {
-    let s = s.trim();
-    if let Some(hex) = s.strip_prefix('#') {
-        return parse_hex(hex);
-    }
-    if let Some(rgb) = parse_rgb_func(s) {
-        return Some(rgb);
-    }
-    lookup_css_color(s)
+    paint::concrete(s)
+        .filter(|color| color.alpha == 255)
+        .map(|color| color.rgb())
 }
 
 /// Resolve a color model + spec (as in `\definecolor`/`\color[model]{spec}`)
@@ -128,34 +124,6 @@ fn parse_hex(hex: &str) -> Option<[u8; 3]> {
         },
         _ => None,
     }
-}
-
-/// Parse `rgb(r,g,b)` (0..255 or percentages). Returns `None` if not such a
-/// function form.
-fn parse_rgb_func(s: &str) -> Option<[u8; 3]> {
-    let open = s.find('(')?;
-    let close = s.rfind(')')?;
-    if close <= open || !s[..open].trim().eq_ignore_ascii_case("rgb") {
-        return None;
-    }
-    let inner = &s[open + 1..close];
-    let mut parts = inner.split(',');
-    let mut comp = || -> Option<u8> {
-        let p = parts.next()?.trim();
-        if let Some(pc) = p.strip_suffix('%') {
-            let pct = pc.trim().parse::<f64>().ok()?.clamp(0.0, 100.0);
-            Some((pct * 255.0 / 100.0).round() as u8)
-        } else {
-            Some(clamp255(p.parse::<f64>().ok()?))
-        }
-    };
-    let r = comp()?;
-    let g = comp()?;
-    let b = comp()?;
-    if parts.next().is_some() {
-        return None;
-    }
-    Some([r, g, b])
 }
 
 static CSS_COLORS: phf::Map<&'static str, [u8; 3]> = phf_map! {

@@ -1,4 +1,4 @@
-//! Small, dependency-free CSS paint classification shared by SVG and raster.
+//! Small, dependency-free CSS paint classification shared by format writers and renderers.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Srgba {
@@ -6,6 +6,12 @@ pub(crate) struct Srgba {
     pub green: u8,
     pub blue: u8,
     pub alpha: u8,
+}
+
+impl Srgba {
+    pub(crate) fn rgb(self) -> [u8; 3] {
+        [self.red, self.green, self.blue]
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,7 +27,7 @@ pub(crate) fn classify(value: &str) -> PaintClass {
     if value.eq_ignore_ascii_case("currentcolor") {
         return PaintClass::CurrentColor;
     }
-    if value.eq_ignore_ascii_case("transparent") || value.eq_ignore_ascii_case("none") {
+    if value.eq_ignore_ascii_case("none") {
         return PaintClass::Concrete(Srgba {
             red: 0,
             green: 0,
@@ -29,7 +35,7 @@ pub(crate) fn classify(value: &str) -> PaintClass {
             alpha: 0,
         });
     }
-    if let Some(color) = parse_concrete(value) {
+    if let Some(color) = concrete(value) {
         return PaintClass::Concrete(color);
     }
     const VIEWER_FUNCTIONS: &[&str] = &[
@@ -98,7 +104,24 @@ pub(crate) fn classify(value: &str) -> PaintClass {
     PaintClass::Invalid
 }
 
-fn parse_concrete(value: &str) -> Option<Srgba> {
+pub(crate) fn is_css_color(value: &str) -> bool {
+    let value = value.trim();
+    if let Some(hex) = value.strip_prefix('#') {
+        return matches!(hex.len(), 3 | 4 | 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit());
+    }
+    !value.eq_ignore_ascii_case("none") && classify(value) != PaintClass::Invalid
+}
+
+pub(crate) fn concrete(value: &str) -> Option<Srgba> {
+    let value = value.trim();
+    if value.eq_ignore_ascii_case("transparent") {
+        return Some(Srgba {
+            red: 0,
+            green: 0,
+            blue: 0,
+            alpha: 0,
+        });
+    }
     if let Some(hex) = value.strip_prefix('#') {
         return parse_hex(hex);
     }

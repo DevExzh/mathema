@@ -580,7 +580,7 @@ fn dropped_colors_leave_a_stable_expression() {
             r"\begin{array}{c}\cellcolor{a=b}x\end{array}",
             r"\begin{array}{c} x \end{array}",
         ),
-        (r"\colorbox{my_c}{x}", r"\colorbox{my_c}{x}"),
+        (r"\colorbox{my_c}{x}", "x"),
         (r"\colorbox{red!!+}{x}", r"\colorbox{red!!+}{x}"),
     ] {
         let read = mathema::from_latex(input).unwrap();
@@ -1214,7 +1214,7 @@ fn colors_stay_in_the_other_formats() {
 fn large_dropped_colors_are_written_or_refused() {
     use mathema::Format::{LaTeX, MathML};
     let run = "<mi>x</mi>".repeat(40_000);
-    let one = format!("<mstyle mathcolor='#f00'>{run}</mstyle>");
+    let one = format!("<mstyle mathcolor='var(--ink)'>{run}</mstyle>");
     for input in [
         format!("<math>{one}</math>"),
         format!("<math>{one}{one}</math>"),

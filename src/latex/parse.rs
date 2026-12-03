@@ -7161,6 +7161,11 @@ impl LatexCompactParser {
         let (input, spec) = braced_text(input)?;
         if let Some(rgb) = crate::css_colors::resolve_color_model(model.trim(), spec.trim()) {
             self.colors.insert(trim_tex_text(name).to_string(), rgb);
+        } else {
+            self.warn_with_code(
+                format!("invalid color definition for {name:?} in model {model:?}; the definition was ignored"),
+                DiagnosticCode::ReaderInterpretation,
+            );
         }
         Ok((
             input,
@@ -7189,6 +7194,9 @@ impl LatexCompactParser {
     /// colors and xcolor mixing expressions resolve to `#rrggbb`.
     fn resolve_color(&self, token: &str) -> String {
         let token = trim_tex_text(token);
+        if token == "." {
+            return "currentcolor".to_owned();
+        }
         if token.contains('!') {
             return self
                 .resolve_color_rgb(token)

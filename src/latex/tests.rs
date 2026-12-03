@@ -5145,8 +5145,8 @@ fn color_spec_ending_in_control_space_round_trips() {
             r"\begin{array}{c} \mathord{b} \end{array}",
         ),
         (
-            r"\rowcolors{1}{a\ }{b}\begin{array}{c}b\\c\end{array}",
-            r"\begin{array}{c} \mathord{b} \\ \colorbox{b}{c} \end{array}",
+            r"\rowcolors{1}{a\ }{blue}\begin{array}{c}b\\c\end{array}",
+            r"\begin{array}{c} \mathord{b} \\ \colorbox{blue}{c} \end{array}",
         ),
         ("\\colorbox{x\\colorbox{Zb%:\r\n[\u{c}1\\rm\t}*J\\\t}J", "J"),
     ] {
