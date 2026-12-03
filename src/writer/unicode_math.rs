@@ -1430,13 +1430,14 @@ fn ordinary_middle(glyph: &str) -> Option<char> {
 /// Write a separator of glyph `glyph` (see [`fixed_middle`]) outside a pair:
 /// between null sides of fixed size, which the reader drops (`├0 ║0┤0 `).
 ///
-/// After a character the reader keeps as text (`☃`) the input from it on is
-/// recovered as text, which would show the marks: there the glyph is written
-/// alone, as part of that text (`☃0`).
+/// After a character the reader keeps as text (`☃`, not a literal `\├`)
+/// the input from it on is recovered as text, which would show the marks:
+/// there the glyph is written alone, as part of that text (`☃0`).
 #[cold]
 #[inline(never)]
 fn write_lone_middle(out: &mut dyn UnicodeSink, glyph: &str) {
-    if out.chars().next_back().is_some_and(starts_text) {
+    let mut tail = out.chars().rev();
+    if tail.next().is_some_and(starts_text) && tail.next() != Some('\\') {
         out.push_str(glyph);
         return;
     }
