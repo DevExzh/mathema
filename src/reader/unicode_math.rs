@@ -3751,7 +3751,8 @@ pub(crate) fn reads_as_text_uncached(c: char) -> Option<bool> {
 /// Whether `c` is a symbol with a command, a letter, a blank or a
 /// combining mark, which the reader takes as math, never as text.
 fn known_not_text(c: char) -> bool {
-    crate::unicode::symbols::mapped_symbol_kind(c).is_some()
+    // An ASCII character is answered by the reader (`[` alone is text).
+    !c.is_ascii() && crate::unicode::symbols::mapped_symbol_kind(c).is_some()
         || c.is_alphabetic()
         || c.is_whitespace()
         || matches!(c, '\u{300}'..='\u{36F}' | '\u{20D0}'..='\u{20FF}')
