@@ -106,6 +106,20 @@ fn compact_normalization_consumes_controlled_work() {
 }
 
 #[test]
+fn mathml_charges_xml_events_inside_foreign_wrappers() {
+    let xml = format!("<html xmlns='urn:host'>{}</html>", "<p/>".repeat(100));
+    let control = RequestControl::with_max_work(40);
+    assert!(matches!(
+        control.scope(|| mathema::from_mathml(&xml)),
+        Err(Error::LimitExceeded {
+            kind: mathema::LimitKind::Work,
+            limit: 40
+        })
+    ));
+    assert!(mathema::from_mathml(&xml).is_ok());
+}
+
+#[test]
 fn every_reader_has_a_work_checkpoint() {
     let mtef = mathema::from_latex("x").unwrap().to_mtef().unwrap();
     let inputs = [

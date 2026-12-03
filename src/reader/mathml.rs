@@ -178,6 +178,7 @@ enum ScriptChildMode {
 
 struct MathmlCompactParser<'a> {
     reader: Reader<&'a [u8]>,
+    control: Option<crate::RequestControl>,
     namespaces: Option<NamespaceResolver>,
     /// A document rooted at <math> with a mistyped namespace is recovered
     /// consistently for elements bound to that same URI.
@@ -299,6 +300,7 @@ impl<'a> MathmlCompactParser<'a> {
         let est_nodes = input.len() / 15 + 4;
         Ok(Self {
             reader,
+            control: crate::error::active_request_control(),
             namespaces: None,
             assumed_math_namespace: None,
             namespace_scopes: Vec::new(),
@@ -350,8 +352,7 @@ impl<'a> MathmlCompactParser<'a> {
 
     fn parse_root(&mut self) -> Result<SmallVec<[NodeId; 8]>> {
         let (element, empty) = loop {
-            crate::error::request_checkpoint(1)?;
-            self.arena.check_limits()?;
+            self.checkpoint()?;
             match self.reader_read_event() {
                 Ok(Event::Start(e)) => break (e, false),
                 Ok(Event::Empty(e)) => break (e, true),
@@ -1020,8 +1021,7 @@ impl<'a> MathmlCompactParser<'a> {
         self.bump_depth(parent_tag)?;
         let mut nodes: SmallVec<[NodeId; 8]> = SmallVec::new();
         loop {
-            crate::error::request_checkpoint(1)?;
-            self.arena.check_limits()?;
+            self.checkpoint()?;
             let event = self
                 .child_event(parent_tag)
                 .map_err(|e| event_error(parent_tag, e))?;
@@ -1212,9 +1212,16 @@ impl<'a> MathmlCompactParser<'a> {
         }
     }
 
+    #[inline]
+    fn checkpoint(&self) -> Result<()> {
+        if let Some(control) = &self.control {
+            control.checkpoint(1)?;
+        }
+        self.arena.check_limits()
+    }
+
     fn read_xml_event(&mut self) -> Result<Event<'a>> {
-        crate::error::request_checkpoint(1)?;
-        self.arena.check_limits()?;
+        self.checkpoint()?;
         self.event_start = self.reader.buffer_position() as usize;
         self.last_error_position = Some(self.event_start);
         self.reader.read_event().map_err(|e| {
@@ -4118,8 +4125,7 @@ impl<'a> MathmlCompactParser<'a> {
         let start = table.cells.len();
         let mut label_consumed = parent_tag != "mlabeledtr";
         loop {
-            crate::error::request_checkpoint(1)?;
-            self.arena.check_limits()?;
+            self.checkpoint()?;
             let index = table.cells.len() - start;
             let event = self.reader_read_event();
             if index >= max_columns {
@@ -4550,8 +4556,7 @@ impl<'a> MathmlCompactParser<'a> {
     fn skip_element_body(&mut self, tag_name: &str) -> Result<()> {
         let mut nested = 0usize;
         loop {
-            crate::error::request_checkpoint(1)?;
-            self.arena.check_limits()?;
+            self.checkpoint()?;
             match self.reader_read_event() {
                 Ok(Event::Start(e)) => {
                     if e.local_name().into_inner() == tag_name {
@@ -4594,8 +4599,7 @@ impl<'a> MathmlCompactParser<'a> {
         let mut in_pre = false;
 
         loop {
-            crate::error::request_checkpoint(1)?;
-            self.arena.check_limits()?;
+            self.checkpoint()?;
             match self.child_event(parent_tag) {
                 Ok(Event::Start(e)) => {
                     let name = e.local_name().into_inner();
