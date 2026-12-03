@@ -5748,22 +5748,33 @@ impl LatexCompactParser {
     /// `parse_delimiter_into`, so the writer emits \langle/\rangle and the
     /// output round-trips stably.
     fn extract_delimiter_str(&mut self, id: NodeId) -> String {
-        let sid = match *self.arena.node(id) {
-            CompactNode::Symbol(_, sid) => sid,
+        let (kind, sid) = match *self.arena.node(id) {
+            CompactNode::Symbol(kind, sid) => (kind, sid),
             // A large operator in a group (`{\int}`, `{∫}`) is read as an
-            // operator with no limits or body; as a delimiter it is the same
-            // glyph as the bare `\int`.
+            // operator with no limits or body: no delimiter either, as the
+            // bare one is not.
             CompactNode::Nary {
                 op, sub, sup, body, ..
             } if sub.is_none()
                 && sup.is_none()
                 && matches!(*self.arena.node(body), CompactNode::Row(span) if span.is_empty()) =>
             {
-                return op.to_string();
+                let message = format!("{op} is not a delimiter");
+                self.warn_with_code(message, DiagnosticCode::ReaderInterpretation);
+                return String::new();
             },
             _ => return String::new(),
         };
         match self.arena.str_val(sid) {
+            // A large operator (`\genfrac\intop`) is no delimiter either: TeX
+            // inserts the null one, and KaTeX drops it. Braced, it reads as an
+            // operator, so keeping it would write a fraction that reads back
+            // without it.
+            text if kind == SymbolKind::LargeOp => {
+                let message = format!("{text} is not a delimiter");
+                self.warn_with_code(message, DiagnosticCode::ReaderInterpretation);
+                String::new()
+            },
             "<" => "\u{27E8}".to_string(),
             ">" => "\u{27E9}".to_string(),
             // The null delimiter, as with `\left.`.

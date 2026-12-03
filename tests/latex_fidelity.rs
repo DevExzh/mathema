@@ -41,3 +41,35 @@ fn empty_symbol_writes_no_placeholder_glyph() {
         assert!(!stable_latex(mathml, Format::MathML).contains('?'));
     }
 }
+
+// A large operator is no `\genfrac` delimiter (TeX inserts the null one,
+// KaTeX drops it): it must not be kept on the first read only to be lost on
+// the second.
+#[test]
+fn genfrac_large_operator_is_no_delimiter() {
+    for (input, latex) in [
+        (r"\genfrac\intop{}{}{}{a}{b}", r"\frac{a}{b}"),
+        (r"\genfrac(\sum{}{}{a}{b}", r"\genfrac{(}{}{}{}{a}{b}"),
+    ] {
+        let (out, diagnostics) = convert_with_config_and_diagnostics(
+            input,
+            Format::LaTeX,
+            Format::LaTeX,
+            &Config::default(),
+        )
+        .unwrap();
+        assert_eq!(out, latex, "{input}");
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.message.contains("is not a delimiter")),
+            "{input}: {diagnostics:?}"
+        );
+        assert_eq!(stable_latex(input, Format::LaTeX), latex);
+    }
+    // The three fuzz_latex_roundtrip artifacts reduce to this one.
+    stable_latex(
+        "\\genfrac\\frac\\ijt\\s\n\\intop\\olive[:m\t\t\nijt",
+        Format::LaTeX,
+    );
+}
