@@ -430,7 +430,7 @@ impl UnicodeMathWriter {
         limits: &OutputLimits,
     ) -> Result<String> {
         let prepared = super::prepare_leading_scripts(expr, config)?;
-        write_compact_limited_validated(&prepared, limits)
+        write_compact_limited_validated(&prepared, limits.clone())
     }
 
     /// Write compact UnicodeMath with diagnostics and output controls.
@@ -440,7 +440,7 @@ impl UnicodeMathWriter {
         limits: &OutputLimits,
     ) -> Result<(String, Vec<Diagnostic>)> {
         let prepared = super::prepare_leading_scripts(expr, config)?;
-        let output = write_compact_limited_validated(&prepared, limits)?;
+        let output = write_compact_limited_validated(&prepared, limits.clone())?;
         Ok((output, Self::compact_diagnostics_checked(&prepared)?))
     }
 
@@ -450,7 +450,7 @@ impl UnicodeMathWriter {
         limits: &OutputLimits,
     ) -> Result<String> {
         let prepared = super::prepare_leading_scripts_trusted(expr, config)?;
-        write_compact_limited_validated(&prepared, limits)
+        write_compact_limited_validated(&prepared, limits.clone())
     }
 
     pub(crate) fn write_compact_with_diagnostics_and_limits_trusted(
@@ -459,7 +459,7 @@ impl UnicodeMathWriter {
         limits: &OutputLimits,
     ) -> Result<(String, Vec<Diagnostic>)> {
         let prepared = super::prepare_leading_scripts_trusted(expr, config)?;
-        let output = write_compact_limited_validated(&prepared, limits)?;
+        let output = write_compact_limited_validated(&prepared, limits.clone())?;
         Ok((output, Self::compact_diagnostics_checked(&prepared)?))
     }
 
@@ -513,7 +513,7 @@ impl UnicodeMathWriter {
     /// conversion result. Public trait calls retain strict arena validation.
     pub(crate) fn write_compact_trusted(expr: &CompactExpr, config: &Config) -> Result<String> {
         super::validate_compact_trusted(expr, config)?;
-        write_compact_limited_validated(expr, &config.output_limits())
+        write_compact_limited_validated(expr, config.output_limits())
     }
 
     /// Trusted diagnostic compact writer used by the parse-once conversion
@@ -524,7 +524,7 @@ impl UnicodeMathWriter {
         config: &Config,
     ) -> Result<(String, Vec<Diagnostic>)> {
         super::validate_compact_trusted(expr, config)?;
-        let out = write_compact_limited_validated(expr, &config.output_limits())?;
+        let out = write_compact_limited_validated(expr, config.output_limits())?;
         Ok((out, Self::compact_diagnostics(expr, config)))
     }
 }
@@ -555,7 +555,7 @@ impl UnicodeMathLossVisitor {
         {
             fixed_pairs_c(arena, ids)
         } else {
-            Vec::new()
+            Pairs::new()
         };
         for (index, &id) in ids.iter().enumerate() {
             if self.error.is_some() {
@@ -836,7 +836,7 @@ impl MathWriter for UnicodeMathWriter {
         {
             let mut compact = CompactExpr::from_math_expr_after_validation(expr)?;
             super::normalize_leading_scripts_for_write(&mut compact, config)?;
-            return write_compact_limited_validated(&compact, &config.output_limits());
+            return write_compact_limited_validated(&compact, config.output_limits());
         }
         let mut out = OutputBuffer::new(256, config.output_limits());
         write_nodes_with_style(&mut out, &expr.nodes, MathStyle::from(expr.display));
@@ -848,18 +848,18 @@ impl MathWriter for UnicodeMathWriter {
         config: &Config,
     ) -> Result<(String, Vec<Diagnostic>)> {
         let prepared = super::prepare_leading_scripts(expr, config)?;
-        let out = write_compact_limited_validated(&prepared, &config.output_limits())?;
+        let out = write_compact_limited_validated(&prepared, config.output_limits())?;
         Ok((out, Self::compact_diagnostics(&prepared, config)))
     }
 
     fn write_compact(expr: &CompactExpr, config: &Config) -> Result<String> {
         let prepared = super::prepare_leading_scripts(expr, config)?;
-        write_compact_limited_validated(&prepared, &config.output_limits())
+        write_compact_limited_validated(&prepared, config.output_limits())
     }
 }
 
-fn write_compact_limited_validated(expr: &CompactExpr, limits: &OutputLimits) -> Result<String> {
-    let mut out = OutputBuffer::new(256, limits.clone());
+fn write_compact_limited_validated(expr: &CompactExpr, limits: OutputLimits) -> Result<String> {
+    let mut out = OutputBuffer::new(256, limits);
     let arena = &expr.arena;
     GROUPED_BASE_FITS.set(None);
     write_nodes_c_with_style(&mut out, arena, expr.roots, MathStyle::from(expr.display));
@@ -1366,7 +1366,7 @@ fn ends_in_null_side_list_c(arena: &AstArena, children: &[NodeId], style: MathSt
 /// The positions of the delimiters of fixed size in `nodes` that pair
 /// (`(` … `)`, `\bigl[` … `\bigr)`), in order. They are written `├0(` …
 /// `┤0)`: plain brackets would be read back as a pair that grows.
-fn fixed_pairs_c(arena: &AstArena, children: &[NodeId]) -> Vec<usize> {
+fn fixed_pairs_c(arena: &AstArena, children: &[NodeId]) -> Pairs {
     fixed_pairs(children, |&id, pending| match *arena.node(id) {
         // Most symbols are operators: only a bracket's kind is checked, and
         // a closing one only after an opening one.
@@ -1436,16 +1436,20 @@ fn write_scripted_close(out: &mut dyn UnicodeSink, write: impl FnOnce(&mut dyn U
     }
 }
 
+/// The indices of paired brackets in a list, in order: most lists have a
+/// pair or two.
+type Pairs = SmallVec<[usize; 4]>;
+
 /// The indices of the paired brackets of `nodes`; `opens_at(node, pending)`
 /// tells whether a node opens or closes one, asked of a closing one only
 /// while an opening one is `pending`.
-fn fixed_pairs<T>(nodes: &[T], opens_at: impl Fn(&T, bool) -> Option<bool>) -> Vec<usize> {
+fn fixed_pairs<T>(nodes: &[T], opens_at: impl Fn(&T, bool) -> Option<bool>) -> Pairs {
     // A pair takes two nodes.
     if nodes.len() < 2 {
-        return Vec::new();
+        return Pairs::new();
     }
     let mut opens: SmallVec<[usize; 4]> = SmallVec::new();
-    let mut paired = Vec::new();
+    let mut paired = Pairs::new();
     for (index, node) in nodes.iter().enumerate() {
         match opens_at(node, !opens.is_empty()) {
             Some(true) => opens.push(index),
@@ -2189,6 +2193,26 @@ fn groups_script_c(
         }),
         index,
     )
+}
+
+/// How a list wrote its last node, for whether it ends in a null side.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LastWritten {
+    Plain,
+    /// A side or separator of a pair of delimiters of fixed size.
+    Paired,
+    /// Primes between null sides (see [`fence_primes`]).
+    FencedPrimes,
+}
+
+/// Whether the list still follows an n-ary operator with an operator
+/// n-aryand after `id` (see [`is_operator_nary`]): `id` is primes written
+/// between null sides (`primes`), another such n-ary, or a group of
+/// switches written as nothing.
+#[cold]
+#[inline(never)]
+fn stays_after_operator_nary_c(arena: &AstArena, id: NodeId, primes: bool) -> bool {
+    primes || is_operator_nary_c(arena, id) || writes_nothing_c(arena, id)
 }
 
 /// Whether `node` is a group of switches, written as nothing.
@@ -4613,16 +4637,18 @@ fn write_word_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId) {
 
 /// Break the letters `out[from..to]`, written by adjacent identifiers, where
 /// they would read as a function name with what follows (`i nf(x)`).
-fn break_function_names(out: &mut dyn UnicodeSink, from: usize, mut to: usize) {
-    let mut start = from;
+fn break_function_names(out: &mut dyn UnicodeSink, from: usize, to: usize) {
     // A sink stopped at its output limit keeps less than was written to it.
-    while start < to.min(out.len()) {
+    let mut to = to.min(out.len());
+    let mut start = from;
+    while start < to {
         // A quoted name is text.
         if out.as_bytes()[start] == b'"' {
+            let bytes = &out.as_bytes()[..to];
             let mut escaped = false;
             start += 1;
-            while start < to.min(out.len()) && (escaped || out.as_bytes()[start] != b'"') {
-                escaped = !escaped && out.as_bytes()[start] == b'\\';
+            while start < to && (escaped || bytes[start] != b'"') {
+                escaped = !escaped && bytes[start] == b'\\';
                 start += 1;
             }
             start += 1;
@@ -4649,9 +4675,13 @@ fn break_function_names(out: &mut dyn UnicodeSink, from: usize, mut to: usize) {
                 continue;
             }
         }
-        // What ends the letters is looked at next: it may open a quoted name
-        // (`l"n^"`).
-        start = if end > start { end } else { start + 1 };
+        // What ends the letters is passed over, unless it opens a quoted
+        // name (`l"n^"`).
+        start = if end > start && out.as_bytes().get(end) == Some(&b'"') {
+            end
+        } else {
+            end + 1
+        };
         while start < to && !out.is_char_boundary(start) {
             start += 1;
         }
@@ -7480,7 +7510,7 @@ fn write_nodes_c_tracking(
     let mut struck = false;
     // The paired brackets, found when the first node that may be one is
     // written: most lists have none.
-    let mut paired: Option<Vec<usize>> = None;
+    let mut paired: Option<Pairs> = None;
     // As in `write_nodes_tracking`: the pairs open, and the scripts on
     // nothing grouped.
     let mut within = 0_usize;
@@ -7488,7 +7518,6 @@ fn write_nodes_c_tracking(
     // As in `write_nodes_tracking`: after an n-ary operator with an operator
     // n-aryand, and at null sides around primes.
     let mut after_operator_nary = false;
-    let mut fenced = false;
     for (index, &id) in children.iter().enumerate() {
         if let CompactNode::StyleSwitch(value) = *arena.node(id) {
             current_style = MathStyle::branch_from_switch(value);
@@ -7629,12 +7658,14 @@ fn write_nodes_c_tracking(
         } else {
             write_node_c(out, arena, selected, current_style);
         }
-        after_operator_nary = prime_grouped
-            || matches!(node, CompactNode::Nary { body, .. } if matches!(
+        after_operator_nary = if after_operator_nary {
+            stays_after_operator_nary_c(arena, selected, prime_grouped)
+        } else {
+            matches!(node, CompactNode::Nary { body, .. } if matches!(
                 *arena.node(body),
                 CompactNode::Symbol(SymbolKind::BinaryOp | SymbolKind::Relation, _)
             ))
-            || (after_operator_nary && writes_nothing_c(arena, selected));
+        };
         if matches!(node, CompactNode::Row(span) if span.len() > 1)
             && index > 0
             && matches!(*arena.node(children[index - 1]), CompactNode::Symbol(_, sid)
@@ -7678,10 +7709,10 @@ fn write_nodes_c_tracking(
                     && last.is_none_or(|(selected, _, _, _)| takes_prime_after_c(arena, selected))
             },
             || {
-                fenced
-                    || last.is_some_and(|(_, id, paired, style)| {
-                        ends_in_null_side_c(arena, id, paired, style)
-                    })
+                last.is_some_and(|(_, id, written, style)| {
+                    written == LastWritten::FencedPrimes
+                        || ends_in_null_side_c(arena, id, written == LastWritten::Paired, style)
+                })
             },
             edge,
             first,
@@ -7708,10 +7739,19 @@ fn write_nodes_c_tracking(
         {
             word = Some(out.len() - letter.len());
         }
-        previous = (!atom).then_some((grouped_script.unwrap_or(selected), current_style));
+        previous = (!atom).then_some((selected, current_style));
+        if let Some(script) = grouped_script {
+            previous = Some((script, current_style));
+        }
         takes_prime = !opened;
-        last = Some((selected, id, paired_here || middle, current_style));
-        fenced = fenced_here;
+        let written = if fenced_here {
+            LastWritten::FencedPrimes
+        } else if paired_here || middle {
+            LastWritten::Paired
+        } else {
+            LastWritten::Plain
+        };
+        last = Some((selected, id, written, current_style));
         function = applied.is_some() && !atom && is_function_head_c(arena, selected);
         edge = current;
         wrote_node = true;
