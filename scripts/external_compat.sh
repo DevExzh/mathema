@@ -46,12 +46,12 @@ MATHEMA_MATHML_XSD="$mathml_xsd" \
 # Rust test retains its small fallback stubs for local runs without the full
 # archive.
 MATHEMA_XML_XSD="$xml_xsd" \
-    cargo test --quiet --locked --test omml_round_trip
+    cargo test --quiet --locked --test omml_round_trip --test omml_fixtures
 
 MATHEMA_OMML_XSD="$omml_xsd" \
 MATHEMA_OMML_SCHEMA_DIR="$(dirname -- "$omml_xsd")" \
 MATHEMA_XML_XSD="$xml_xsd" \
-    cargo test --quiet --locked --test omml_round_trip \
+    cargo test --quiet --locked --test omml_fixtures \
     -- writer_output_validates_against_omml_xsd --ignored --nocapture
 
 printf 'external compatibility checks passed\n'

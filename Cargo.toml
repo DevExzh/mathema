@@ -17,12 +17,9 @@ documentation = "https://docs.rs/mathema"
 readme = "README.md"
 keywords = ["latex", "mathml", "omml", "math", "tex"]
 categories = ["mathematics", "parsing", "text-processing"]
-# Keep the published tarball lean: drop multi-megabyte format specs, internal
-# planning docs, the demo web/WASM apps and workspace-only captures
-# (`tests/fixtures/font-baseline/`). The small examples, benches, tests and the
-# test fixtures they read (`tests/fixtures/`, under 0.5 MB, each directory with
-# a README naming its source and licence) stay in the archive so every packaged
-# target compiles; `scripts/verify_package.sh` checks that.
+# Fixtures have their own licences and stay in the repository with the test
+# targets that read them. The archive includes the examples, benches and
+# fixture-free tests. scripts/verify_package.sh checks the extracted crate.
 exclude = [
     "docs/specs/",
     "docs/superpowers/",
@@ -43,7 +40,10 @@ exclude = [
     "wasm/example/",
     "fuzz/",
     "tests/data/",
-    "tests/fixtures/font-baseline/",
+    "/tests/fixtures/",
+    "/tests/mtef.rs",
+    "/tests/mtef_ole.rs",
+    "/tests/*_fixtures.rs",
     "testsuite.zip",
     ".github/",
     "scripts/",

@@ -864,31 +864,6 @@ fn leading_script_count(data: &[u8]) -> usize {
 }
 
 #[test]
-fn leading_scripts_keep_their_base_and_variation() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mtef-writer");
-    for name in [
-        "upstream-v5-leading-scripts.bin",
-        "upstream-v5-leading-scripts-sums.bin",
-        "upstream-v5-leading-space-script.bin",
-    ] {
-        let original = std::fs::read(dir.join(name)).unwrap();
-        let before = raw(&original);
-        let compact = CompactExpr::from_math_expr(&before).unwrap();
-        let written =
-            MtefWriter::write_bytes(&compact, &Config::default(), &MtefWriteOptions::default())
-                .unwrap();
-        // The same meaning: every leading script still precedes the same base.
-        assert_eq!(raw(&written), before, "{name}");
-        assert_eq!(
-            leading_script_count(&written),
-            leading_script_count(&original),
-            "{name}"
-        );
-        assert!(leading_script_count(&written) >= 4, "{name}");
-    }
-}
-
-#[test]
 fn empty_base_scripts_precede_the_next_item() {
     // `x={}^{14}_{6}C`: the scripts belong to C, written directly before it
     // with tvSU_PRECEDES and no space, as MathType writes them.

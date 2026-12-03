@@ -3,6 +3,12 @@ set -euo pipefail
 
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/mathema-package.XXXXXX")
 trap 'rm -rf -- "${scratch:?}"' EXIT
+cargo package --locked --list -p mathema >"$scratch/package.list"
+if grep '^tests/fixtures/' "$scratch/package.list" >&2; then
+    echo 'Test fixtures must stay out of the crate archive' >&2
+    exit 1
+fi
+
 # Multi-package Cargo stages the macro in a temporary registry before verifying
 # the normalized renderer manifest, including the optional renderer dependency.
 if ! cargo package --locked --all-features -p mathema-fonts -p mathema >"$scratch/package.log" 2>&1; then
@@ -40,10 +46,12 @@ notices = (
     "NOTICE-MATHEMA-FONT-DATA.txt",
 )
 with tarfile.open(archive) as crate:
-    build_outputs = [path for member in crate.getnames()
-                     if (path := member.removeprefix(prefix + "/")).startswith(
-                         ("wasm/pkg", "pkg/", "target/", "dist/", "node_modules/", "3rdparty/"))
-                     or path.endswith(".tgz")]
+    listed = set((scratch / "package.list").read_text().splitlines())
+    archived = {member.name.removeprefix(prefix + "/") for member in crate if not member.isdir()}
+    if archived != listed:
+        sys.exit(f"Archive differs from cargo package --list: {sorted(archived ^ listed)}")
+    build_outputs = sorted(path for path in archived if path.startswith(
+        ("wasm/pkg", "pkg/", "target/", "dist/", "node_modules/", "3rdparty/")) or path.endswith(".tgz"))
     if build_outputs:
         sys.exit(f"Build outputs in {archive}: {build_outputs}")
 
@@ -62,7 +70,7 @@ with tarfile.open(archive) as crate:
         r"^\s*([0-9a-f]{64})\s+(src/render/fonts/\S+\.otf)$",
         contents("NOTICE-FONTS.txt").decode(), re.MULTILINE))
     source_fonts = {p.as_posix() for p in Path("src/render/fonts").glob("*.otf")}
-    archive_fonts = {p.removeprefix(prefix + "/") for p in crate.getnames() if p.endswith(".otf")}
+    archive_fonts = {path for path in archived if path.endswith(".otf")}
     if len(source_fonts) != 13 or set(sums) != source_fonts or archive_fonts != source_fonts:
         sys.exit("Source fonts, archived fonts and NOTICE-FONTS.txt disagree")
     for path, expected in sums.items():
@@ -80,8 +88,7 @@ with tarfile.open(archive) as crate:
             sys.exit(f"Generated-data notice differs from the upstream inventory: {name}")
 
 subprocess.run(["tar", "-xzf", archive, "-C", scratch], check=True)
-# Tests use env!("CARGO_MANIFEST_DIR") for fixtures. A binary reused from a
-# previous temporary extraction would still point at that deleted directory.
+# Compile the extracted targets in isolation so Cargo tests this archive.
 env = {**os.environ, "CARGO_TARGET_DIR": str(scratch / "target")}
 generator = next(p for p in meta["packages"] if p["name"] == "mathema-fonts")
 generator_prefix = f"{generator['name']}-{generator['version']}"

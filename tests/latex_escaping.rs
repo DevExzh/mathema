@@ -9,6 +9,10 @@ use mathema::writer::Writer;
 use mathema::writer::latex::LatexWriter;
 use proptest::prelude::*;
 
+#[path = "support/latex_groups.rs"]
+mod latex_groups;
+use latex_groups::{balanced, reread};
+
 fn bx(node: MathNode) -> Box<MathNode> {
     Box::new(node)
 }
@@ -52,35 +56,6 @@ fn expr(nodes: Vec<MathNode>) -> MathExpr {
 
 fn write(nodes: Vec<MathNode>) -> String {
     LatexWriter::write(&expr(nodes), &Config::default()).unwrap()
-}
-
-/// Whether unescaped braces pair up.
-fn balanced(latex: &str) -> bool {
-    let mut depth = 0usize;
-    let mut chars = latex.chars();
-    while let Some(ch) = chars.next() {
-        match ch {
-            '\\' if chars.as_str().starts_with("verb") => return true,
-            '\\' => {
-                chars.next();
-            },
-            '{' => depth += 1,
-            '}' => match depth.checked_sub(1) {
-                Some(d) => depth = d,
-                None => return false,
-            },
-            _ => {},
-        }
-    }
-    depth == 0
-}
-
-/// Parse `latex` back in Strict mode, after checking its groups.
-fn reread(latex: &str) -> mathema::ConvertResult {
-    assert!(balanced(latex), "unbalanced groups: {latex}");
-    let read = mathema::from_latex(latex).unwrap_or_else(|e| panic!("{latex:?}: {e}"));
-    assert!(read.diagnostics().is_empty(), "{latex:?} has diagnostics");
-    read
 }
 
 /// The characters of the leaf nodes under `nodes`, in order.
@@ -823,33 +798,6 @@ fn every_format_escapes_characters() {
         mathema::from_omml(&braces).unwrap().to_latex().unwrap(),
         r"\mathop{\}}\nolimits_ia"
     );
-}
-
-/// MTEF shapes that once wrote unbalanced braces, or a script argument that
-/// is not one token: an n-ary operator without a LaTeX command as a whole
-/// script (the writer before `1e7a6142` failed its debug assertion on it), and
-/// a relation without one as a whole limit. The fixtures were written by
-/// mathema's MTEF writer; their README gives the sources.
-#[test]
-fn mtef_fuzz_inputs() {
-    let lenient = Config::default().with_strictness(Strictness::Lenient);
-    for (data, fragment) in [
-        (
-            &include_bytes!("fixtures/latex-escaping/mtef-brace-operator.bin")[..],
-            r"^{\mathop{\}}\nolimits_t",
-        ),
-        (
-            &include_bytes!("fixtures/latex-escaping/mtef-relation-in-script.bin")[..],
-            r"\mathrel{",
-        ),
-    ] {
-        let latex = mathema::from_mtef_bytes_with(data, &lenient)
-            .unwrap()
-            .to_latex()
-            .unwrap();
-        assert!(latex.contains(fragment), "{latex}");
-        assert_eq!(reread(&latex).to_latex().unwrap(), latex);
-    }
 }
 
 fn arb_text() -> impl Strategy<Value = String> + Clone {

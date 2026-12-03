@@ -82,24 +82,6 @@ fn mathml_profile_rejects_an_incompatible_target() {
 }
 
 #[test]
-fn mathml_standard_profile_applies_to_binary_mtef() {
-    mathema()
-        .args([
-            "convert",
-            "--mtef-binary",
-            "--to",
-            "mathml",
-            "--mathml-profile",
-            "standard",
-            "tests/fixtures/mtef/v5-plus-minus.bin",
-        ])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("<math"))
-        .stdout(predicate::str::contains("data-").not());
-}
-
-#[test]
 fn mathml_standard_profile_applies_to_batch_files() {
     let dir = tempfile::tempdir().unwrap();
     let output = dir.path().join("out");
@@ -350,73 +332,6 @@ fn validate_auto_detect() {
 }
 
 #[test]
-fn convert_binary_mtef_file() {
-    mathema()
-        .args([
-            "convert",
-            "--from",
-            "mtef",
-            "--mtef-binary",
-            "--to",
-            "latex",
-            "tests/fixtures/mtef/v5-plus-minus.bin",
-        ])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains(r"2k\pi\pm \frac{\pi}{2}"));
-}
-
-#[test]
-fn convert_binary_mtef_stdin_accepts_non_utf8_bytes() {
-    let bytes = std::fs::read("tests/fixtures/mtef/v5-plus-minus.bin").unwrap();
-    mathema()
-        .args([
-            "convert",
-            "--from",
-            "mtef",
-            "--mtef-binary",
-            "--to",
-            "latex",
-        ])
-        .write_stdin(bytes)
-        .assert()
-        .success()
-        .stdout(predicate::str::contains(r"2k\pi\pm \frac{\pi}{2}"));
-}
-
-#[test]
-fn binary_mtef_rejects_incompatible_source_format() {
-    mathema()
-        .args([
-            "convert",
-            "--mtef-binary",
-            "--from",
-            "latex",
-            "--to",
-            "latex",
-            "tests/fixtures/mtef/v5-plus-minus.bin",
-        ])
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("cannot be combined"));
-}
-
-#[test]
-fn binary_mtef_implies_source_format() {
-    mathema()
-        .args([
-            "convert",
-            "--mtef-binary",
-            "--to",
-            "latex",
-            "tests/fixtures/mtef/v5-plus-minus.bin",
-        ])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains(r"2k\pi\pm \frac{\pi}{2}"));
-}
-
-#[test]
 fn binary_mtef_rejects_inline_input() {
     mathema()
         .args([
@@ -431,58 +346,6 @@ fn binary_mtef_rejects_inline_input() {
         .assert()
         .failure()
         .stderr(predicate::str::contains("file path or stdin"));
-}
-
-#[test]
-fn convert_binary_mtef_batch_writes_each_output() {
-    let dir = tempfile::tempdir().unwrap();
-    let first = dir.path().join("first.mtef");
-    let second = dir.path().join("second.mtef");
-    let output = dir.path().join("out");
-    let bytes = std::fs::read("tests/fixtures/mtef/v5-plus-minus.bin").unwrap();
-    std::fs::write(&first, &bytes).unwrap();
-    std::fs::write(&second, &bytes).unwrap();
-
-    mathema()
-        .args([
-            "convert",
-            "--from",
-            "mtef",
-            "--mtef-binary",
-            "--to",
-            "latex",
-            "--output",
-            output.to_str().unwrap(),
-            first.to_str().unwrap(),
-            second.to_str().unwrap(),
-        ])
-        .assert()
-        .success();
-    assert!(
-        std::fs::read_to_string(output.join("first.tex"))
-            .unwrap()
-            .contains(r"2k\pi\pm \frac{\pi}{2}")
-    );
-    assert!(
-        std::fs::read_to_string(output.join("second.tex"))
-            .unwrap()
-            .contains(r"2k\pi\pm \frac{\pi}{2}")
-    );
-}
-
-#[test]
-fn validate_binary_mtef_file() {
-    mathema()
-        .args([
-            "validate",
-            "--from",
-            "mtef",
-            "--mtef-binary",
-            "tests/fixtures/mtef/v5-plus-minus.bin",
-        ])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("valid (Mtef)"));
 }
 
 #[test]
@@ -561,7 +424,7 @@ fn omml_dialect_pure_reports_host_color_loss() {
 }
 
 #[test]
-fn omml_dialect_word_preserves_color_and_size() {
+fn omml_dialect_word_preserves_color() {
     mathema()
         .args([
             "convert",
@@ -577,22 +440,6 @@ fn omml_dialect_word_preserves_color_and_size() {
         .success()
         .stdout(predicate::str::contains(r#"<w:color w:val="FF0000"/>"#))
         .stderr(predicate::str::contains("warning").not());
-
-    mathema()
-        .args([
-            "convert",
-            "--mtef-binary",
-            "--from",
-            "mtef",
-            "--to",
-            "omml",
-            "--omml-dialect",
-            "word",
-            "tests/fixtures/mtef/govdocs-v5-size-points.bin",
-        ])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains(r#"<w:sz w:val="24"/>"#));
 }
 
 #[test]

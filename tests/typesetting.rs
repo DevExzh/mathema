@@ -5,43 +5,13 @@
 
 use mathema::ast::{FontSize, NodeAttrs, Rational, TypeSize};
 use mathema::{
-    Config, MathNode, MtefVersion, MtefWriteOptions, OmmlOptions, OmmlRunProperties,
-    TypesettingPolicy, from_latex, from_mathml, from_mathml_with, from_mtef_bytes, from_omml,
+    Config, MathNode, MtefVersion, MtefWriteOptions, OmmlOptions, TypesettingPolicy, from_latex,
+    from_mathml, from_mathml_with, from_mtef_bytes, from_omml,
 };
 
-fn points(num: i32, den: u32) -> NodeAttrs {
-    NodeAttrs::with_size(FontSize::Points(Rational::new(num, den)))
-}
-
-fn logical(level: TypeSize) -> NodeAttrs {
-    NodeAttrs::with_size(FontSize::Logical {
-        level,
-        delta_pt: Rational::zero(),
-    })
-}
-
-fn sized(attrs: NodeAttrs, content: MathNode) -> MathNode {
-    MathNode::Attributed {
-        attrs,
-        content: Box::new(content),
-    }
-}
-
-fn id(name: &str) -> MathNode {
-    MathNode::Identifier(name.into())
-}
-
-fn wml() -> OmmlOptions {
-    OmmlOptions::default().with_run_properties(OmmlRunProperties::WordprocessingMl)
-}
-
-fn fixture(name: &str) -> Vec<u8> {
-    let path = format!(
-        "{}/tests/fixtures/mtef/{name}.bin",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    std::fs::read(path).unwrap()
-}
+#[path = "support/typesetting.rs"]
+mod typesetting;
+use typesetting::{id, logical, points, sized, wml};
 
 #[test]
 fn mathml_absolute_sizes_are_attributes() {
@@ -70,64 +40,6 @@ fn mathml_absolute_sizes_are_attributes() {
             id("z")
         ]
     );
-}
-
-#[test]
-fn a_logical_size_is_used_only_while_it_matches_the_drawn_one() {
-    let expr = from_mtef_bytes(&fixture("govdocs-v5-size-delta")).unwrap();
-    let mathml = expr.to_mathml().unwrap();
-    assert!(mathml.contains(r#"mathsize="10pt""#), "{mathml}");
-    assert_eq!(
-        from_mathml(&mathml).unwrap().expr().nodes,
-        expr.expr().nodes
-    );
-    let edited = mathml.replace(r#"mathsize="10pt""#, r#"mathsize="20pt""#);
-    assert_eq!(
-        from_mathml(&edited).unwrap().expr().nodes,
-        [sized(points(20, 1), id("H"))]
-    );
-}
-
-/// What the preview pictures of these equations show is in the README.
-#[test]
-fn mtef_sizes_are_those_of_the_preview_pictures() {
-    let nodes = |name| from_mtef_bytes(&fixture(name)).unwrap().expr().nodes;
-    assert_eq!(
-        nodes("govdocs-v5-size-points"),
-        [sized(points(12, 1), id("r"))]
-    );
-    assert!(matches!(
-        &nodes("govdocs-v3-size-points")[..],
-        [MathNode::Attributed { attrs, .. }] if *attrs == points(9, 1)
-    ));
-    assert_eq!(
-        nodes("govdocs-v5-size-typesize"),
-        [sized(logical(TypeSize::Sub2), id("o"))]
-    );
-    assert_eq!(
-        nodes("govdocs-v3-size-typesize")[1],
-        sized(logical(TypeSize::Sub), MathNode::Number("12".into()))
-    );
-}
-
-#[test]
-fn mtef_sizes_survive_every_format_that_has_them() {
-    for name in [
-        "govdocs-v3-size-points",
-        "govdocs-v5-size-points",
-        "govdocs-v5-size-delta",
-        "govdocs-v3-size-typesize",
-        "govdocs-v5-size-typesize",
-    ] {
-        let read = from_mtef_bytes(&fixture(name)).unwrap();
-        for version in [MtefVersion::V3, MtefVersion::V5] {
-            let bytes = read.to_mtef_bytes(&MtefWriteOptions::new(version)).unwrap();
-            let again = from_mtef_bytes(&bytes).unwrap();
-            assert_eq!(again.expr().nodes, read.expr().nodes, "{name} {version:?}");
-        }
-        let again = from_mathml(&read.to_mathml().unwrap()).unwrap();
-        assert_eq!(again.expr().nodes, read.expr().nodes, "{name}");
-    }
 }
 
 #[test]
@@ -577,33 +489,6 @@ fn symbol_sizes_are_dropped_and_reported() {
 }
 
 #[test]
-fn nested_sizes_settle_after_one_rewrite() {
-    let dir = format!("{}/tests/fixtures/mtef-sizes", env!("CARGO_MANIFEST_DIR"));
-    let config = Config::default().with_strictness(mathema::Strictness::Lenient);
-    let mut tried = 0;
-    for entry in std::fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().is_none_or(|e| e != "bin") {
-            continue;
-        }
-        let read = mathema::from_mtef_bytes_with(&std::fs::read(&path).unwrap(), &config).unwrap();
-        for version in [MtefVersion::V3, MtefVersion::V5] {
-            let options = MtefWriteOptions::new(version);
-            let one = from_mtef_bytes(&read.to_mtef_bytes(&options).unwrap()).unwrap();
-            let bytes = one.to_mtef_bytes(&options).unwrap();
-            let two = from_mtef_bytes(&bytes).unwrap();
-            assert_eq!(
-                two.to_mtef_bytes(&options).unwrap(),
-                bytes,
-                "{path:?} {version:?}"
-            );
-        }
-        tried += 1;
-    }
-    assert_eq!(tried, 14);
-}
-
-#[test]
 fn replacing_a_node_drops_its_attributes() {
     let read = from_mathml(r#"<math><mi mathsize="18pt">x</mi></math>"#).unwrap();
     let mut expr = read.compact_expr().clone();
@@ -624,40 +509,8 @@ fn input_without_sizes_has_no_attributes() {
 
 #[cfg(feature = "render")]
 mod drawn {
-    use mathema::render::{RenderOptions, render_to_svg_text, render_to_svg_text_compact};
-    use mathema::{ConvertResult, from_mathml, from_mtef_bytes};
-
-    /// The sizes of the glyphs of an equation, as multiples of the base size.
-    fn sizes(read: &ConvertResult, wanted: char) -> Vec<f64> {
-        let options = RenderOptions::default();
-        let of = |svg: String| -> Vec<f64> {
-            svg.split("<text ")
-                .skip(1)
-                .filter(|text| {
-                    let content = text.split('>').nth(1).unwrap().split('<').next().unwrap();
-                    content.contains(wanted)
-                })
-                .map(|text| {
-                    let size = text.split("font-size=\"").nth(1).unwrap();
-                    size.split('"').next().unwrap().parse::<f64>().unwrap() / 16.0
-                })
-                .collect()
-        };
-        let compact = of(render_to_svg_text_compact(read.compact_expr(), &options).unwrap());
-        assert_eq!(
-            compact,
-            of(render_to_svg_text(&read.expr(), &options).unwrap())
-        );
-        assert!(!compact.is_empty(), "{wanted} is not drawn");
-        compact
-    }
-
-    fn near(found: &[f64], expected: &[f64]) {
-        assert_eq!(found.len(), expected.len(), "{found:?}");
-        for (found, expected) in found.iter().zip(expected) {
-            assert!((found - expected).abs() < 0.01, "{found} for {expected}");
-        }
-    }
+    use super::typesetting::drawn::{near, sizes};
+    use mathema::{ConvertResult, from_mathml};
 
     #[test]
     fn mathml_sizes() {
@@ -690,14 +543,6 @@ mod drawn {
         // Limits and body keep theirs.
         near(&sizes(&large, '1'), &[0.7]);
         near(&sizes(&large, '3'), &[1.0]);
-    }
-
-    #[test]
-    fn mtef_sizes() {
-        // The picture draws the digits at 0.58 of the text; the AST's
-        // subscript size is TeX's 0.7.
-        let read = from_mtef_bytes(&super::fixture("govdocs-v3-size-typesize")).unwrap();
-        near(&sizes(&read, '1'), &[0.7, 0.7]);
     }
 }
 
@@ -818,6 +663,9 @@ mod dropped_colors {
 
 /// Sizes that a review found lost, moved or costly.
 mod review {
+    use super::typesetting::{
+        every_route_agrees, written, written_as_if_unsized, written_from_heap,
+    };
     use super::*;
     use mathema::ast::ExprMeta;
     use mathema::ast::compact::CompactExpr;
@@ -1251,103 +1099,6 @@ mod review {
         assert_eq!(back, [id("Q"), id("R")]);
     }
 
-    /// The expression without its sizes.
-    fn strip(expr: &CompactExpr) -> CompactExpr {
-        use mathema::ast::visit::{MutVisitor, walk_node_mut};
-        struct Strip;
-        impl MutVisitor for Strip {
-            fn visit_node_mut(&mut self, node: &mut MathNode) {
-                while let MathNode::Attributed { content, .. } = node {
-                    *node = (**content).clone();
-                }
-                walk_node_mut(self, node);
-            }
-        }
-        let mut heap = expr.to_math_expr();
-        Strip.visit_expr_mut(&mut heap);
-        heap.meta = ExprMeta::default();
-        let plain = CompactExpr::from_math_expr(&heap).unwrap();
-        assert!(!plain.arena.has_attrs());
-        plain
-    }
-
-    /// For a format that writes no sizes: the output is that of the expression
-    /// without them, stripped before it is normalized.
-    #[track_caller]
-    fn written_as_if_unsized(sized: &CompactExpr) {
-        use mathema::writer::{omml::OmmlWriter, unicode_math::UnicodeMathWriter};
-        let config = Config::default();
-        let plain = strip(sized);
-        for (with, without) in [
-            (
-                <OmmlWriter as Writer>::write_compact(sized, &config).unwrap(),
-                <OmmlWriter as Writer>::write_compact(&plain, &config).unwrap(),
-            ),
-            (
-                <UnicodeMathWriter as Writer>::write_compact(sized, &config).unwrap(),
-                <UnicodeMathWriter as Writer>::write_compact(&plain, &config).unwrap(),
-            ),
-        ] {
-            assert_eq!(with, without);
-        }
-    }
-
-    /// The same through [`mathema::convert`], from each format that has sizes.
-    #[test]
-    fn sizes_that_are_not_written_change_nothing() {
-        use mathema::reader::{Reader, mathml::MathmlReader, mtef::MtefReader, omml::OmmlReader};
-        use mathema::{Format, convert};
-        let config = Config::default();
-        let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
-        let mut inputs = Vec::new();
-        for dir in ["mtef", "mtef-sizes"] {
-            let root = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
-            for entry in std::fs::read_dir(format!("{root}/{dir}")).unwrap() {
-                let path = entry.unwrap().path();
-                if path.extension().is_some_and(|e| e == "bin")
-                    && let Ok(read) = from_mtef_bytes(&std::fs::read(&path).unwrap())
-                    && read.compact_expr().arena.has_attrs()
-                {
-                    written_as_if_unsized(read.compact_expr());
-                    inputs.push((Format::Mtef, hex(&std::fs::read(&path).unwrap())));
-                    inputs.push((Format::MathML, read.to_mathml().unwrap()));
-                    inputs.push((Format::Omml, read.to_omml_with_options(&wml()).unwrap().0));
-                }
-            }
-        }
-        for (from, input) in inputs {
-            let parsed = match from {
-                Format::Mtef => MtefReader::parse_compact(&input, &config),
-                Format::MathML => MathmlReader::parse_compact(&input, &config),
-                _ => OmmlReader::parse_compact(&input, &config),
-            };
-            let mut plain = strip(&parsed.unwrap().expr);
-            use mathema::writer::{omml::OmmlWriter, unicode_math::UnicodeMathWriter};
-            let expected = if from == Format::Mtef {
-                // The letters of MTEF are not joined.
-                let read = from_mtef_bytes(&hex_bytes(&input)).unwrap();
-                (read.to_omml().unwrap(), read.to_unicode_math().unwrap())
-            } else {
-                mathema::ast::normalize::normalize_compact_expr(&mut plain).unwrap();
-                (
-                    <OmmlWriter as Writer>::write_compact(&plain, &config).unwrap(),
-                    <UnicodeMathWriter as Writer>::write_compact(&plain, &config).unwrap(),
-                )
-            };
-            assert_eq!(convert(&input, from, Format::Omml).unwrap(), expected.0);
-            assert_eq!(
-                convert(&input, from, Format::UnicodeMath).unwrap(),
-                expected.1
-            );
-        }
-    }
-
-    fn hex_bytes(hex: &str) -> Vec<u8> {
-        (0..hex.len() / 2)
-            .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap())
-            .collect()
-    }
-
     /// A mark with a size is a limit: a group character has none.
     #[test]
     fn a_sized_mark_keeps_its_size_in_omml() {
@@ -1459,80 +1210,8 @@ mod review {
         assert!((size(">7<") / size(">8<") - 1.0).abs() < 0.01, "{svg}");
     }
 
-    /// Everything an expression is written as: with and without sizes.
-    fn written(expr: &CompactExpr) -> Vec<String> {
-        use mathema::writer::{
-            latex::LatexWriter, mtef::MtefWriter, omml::OmmlWriter, unicode_math::UnicodeMathWriter,
-        };
-        let config = Config::default();
-        let show = |written: mathema::Result<String>| written.unwrap_or_else(|e| e.to_string());
-        let mut out = vec![
-            show(<LatexWriter as Writer>::write_compact(expr, &config)),
-            show(<MathmlWriter as Writer>::write_compact(expr, &config)),
-            show(<OmmlWriter as Writer>::write_compact(expr, &config)),
-            show(<UnicodeMathWriter as Writer>::write_compact(expr, &config)),
-            show(OmmlWriter::write_with_options(expr, &config, &wml()).map(|(omml, _)| omml)),
-        ];
-        for version in [MtefVersion::V3, MtefVersion::V5] {
-            let bytes = MtefWriter::write_bytes(expr, &config, &MtefWriteOptions::new(version));
-            out.push(show(bytes.map(|bytes| format!("{bytes:x?}"))));
-        }
-        out
-    }
-
-    fn written_from_heap(expr: &mathema::MathExpr) -> Vec<String> {
-        use mathema::writer::{
-            latex::LatexWriter, omml::OmmlWriter, unicode_math::UnicodeMathWriter,
-        };
-        let config = Config::default();
-        let show = |written: mathema::Result<String>| written.unwrap_or_else(|e| e.to_string());
-        let mut out = vec![
-            show(LatexWriter::write(expr, &config)),
-            show(MathmlWriter::write(expr, &config)),
-            show(OmmlWriter::write(expr, &config)),
-            show(UnicodeMathWriter::write(expr, &config)),
-        ];
-        out.extend(written(&CompactExpr::from_math_expr(expr).unwrap()).split_off(4));
-        out
-    }
-
-    /// What is written depends on the tree, not on how it came to be.
-    #[track_caller]
-    fn every_route_agrees(expr: &CompactExpr) {
-        use mathema::ast::normalize::{normalize_compact_expr, normalize_expr};
-        let compact = written(expr);
-        assert_eq!(written_from_heap(&expr.to_math_expr()), compact);
-        let rebuilt = CompactExpr::from_math_expr(&expr.to_math_expr()).unwrap();
-        assert_eq!(written(&rebuilt), compact);
-        let mut normalized = expr.clone();
-        normalize_compact_expr(&mut normalized).unwrap();
-        let mut heap = expr.to_math_expr();
-        normalize_expr(&mut heap);
-        assert_eq!(heap, normalized.to_math_expr());
-        assert_eq!(written_from_heap(&heap), written(&normalized));
-        // Normalizing what is normalized changes nothing.
-        let once = written(&normalized);
-        normalize_compact_expr(&mut normalized).unwrap();
-        assert_eq!(written(&normalized), once);
-    }
-
     #[test]
-    fn heap_and_compact_agree_on_sizes() {
-        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
-        let mut read = 0;
-        for dir in ["mtef", "mtef-sizes"] {
-            for entry in std::fs::read_dir(format!("{root}/{dir}")).unwrap() {
-                let path = entry.unwrap().path();
-                if path.extension().is_some_and(|e| e == "bin")
-                    && let Ok(result) = from_mtef_bytes(&std::fs::read(&path).unwrap())
-                    && result.compact_expr().arena.has_attrs()
-                {
-                    read += 1;
-                    every_route_agrees(result.compact_expr());
-                }
-            }
-        }
-        assert!(read >= 6, "{read}");
+    fn heap_and_compact_agree_on_sized_digits() {
         // Digits of 300/32 and 320/32 pt, one number without sizes.
         let bytes = [
             9, 101, 44, 1, 2, 136, b'3', 0, 9, 101, 64, 1, 2, 136, b'4', 0,

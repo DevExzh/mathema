@@ -175,8 +175,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Publish hygiene:** `Cargo.toml` now declares `repository`, `homepage`,
   `readme`, `keywords`, and `categories`. Early packaging trials cut the file
   count from 172 to 111 by excluding specs, planning docs, demo apps, debug
-  examples and test fixtures. The release ships the examples and small test
-  fixtures used to verify the extracted crate.
+  examples and test fixtures. The release ships the examples, benchmarks and
+  fixture-free tests.
 - **CI coverage for the library-only and docs paths:** new jobs run
   `cargo build`/`cargo test --no-default-features` (the common
   `default-features = false` consumer path) and
@@ -940,8 +940,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   environment restricts socket operations.
 - MathML resolves `&NewLine;` and `&Tab;` to line feed and tab, and
   `&epsilon;` and `&varepsilon;` to U+03B5 and U+03F5, as defined by W3C.
-- The published crate builds its own tests: `tests/fixtures/` ships, and
-  `scripts/verify_package.sh` builds every target of the extracted archive.
+- The crate archive excludes `tests/fixtures/` and the test targets that read
+  them. `scripts/verify_package.sh` checks the file list, builds the extracted
+  examples and benchmarks, and runs the packaged tests with all features.
 - The `@devexzh/mathema` npm package selects the portable or SIMD128 binary at runtime.
   Its wasm-bindgen entry and TypeScript declarations support both. It ships `NOTICE-FONTS.txt`, the
   Latin Modern and LPPL licences, the upstream manifests, `LICENSE-UNICODE`,

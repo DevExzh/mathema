@@ -391,6 +391,9 @@ The source code uses Apache 2.0, including the adaptation of the MathJax
 mhchem parser. The math-class table comes from Unicode's MathClassEx revision
 15. [Apache licence](LICENSE) · [mhchem attribution](NOTICE) · [Unicode licence](LICENSE-UNICODE)
 
+Test fixtures under `tests/fixtures/` have their own provenance and licence
+notices. They are available in the source repository and excluded from the Rust crate archive.
+
 `scripts/gen_entities.py` generates the MathML named references from W3C's
 expanded HTML MathML entity set. W3C made this data available under its 2015
 Software and Document License. MathML follows the W3C mappings for
