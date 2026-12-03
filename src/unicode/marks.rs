@@ -9,9 +9,22 @@
 #[inline]
 pub(crate) fn is_combining_mark(ch: char) -> bool {
     let code = ch as u32;
-    if code < 0x300 {
+    // Latin, Greek and Cyrillic letters, Latin Extended Additional, general
+    // punctuation, the mathematical symbols and arrows, and the mathematical
+    // alphanumerics: no mark among them.
+    if code < 0x300
+        || (0x370..=0x482).contains(&code)
+        || (0x1E00..=0x20CF).contains(&code)
+        || (0x20F1..=0x2CEE).contains(&code)
+        || (0x1D245..=0x1D9FF).contains(&code)
+    {
         return false;
     }
+    in_table(code)
+}
+
+#[inline(never)]
+fn in_table(code: u32) -> bool {
     let at = MARKS.partition_point(|&(_, last)| last < code);
     MARKS.get(at).is_some_and(|&(first, _)| first <= code)
 }
@@ -126,5 +139,13 @@ mod tests {
                 .windows(2)
                 .all(|w| w[0].1 < w[1].0 && w[0].0 <= w[0].1)
         );
+    }
+
+    // The ranges skipped before the table hold no mark of it.
+    #[test]
+    fn fast_path_agrees_with_the_table() {
+        for ch in (0..=0x10FFFF).filter_map(char::from_u32) {
+            assert_eq!(is_combining_mark(ch), in_table(ch as u32), "{ch:?}");
+        }
     }
 }

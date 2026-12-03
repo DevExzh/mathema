@@ -3665,7 +3665,8 @@ fn write_symbol_spelling(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) {
     // ASCII glyphs and the math minus never reach the table spelling (their
     // branches below return first), so skip the lookup for the most common
     // symbols (`+ = ( ) −`).
-    let canonical = if ch.is_ascii() || ch == '\u{2212}' {
+    // A compound returns before its first character's entry is read.
+    let canonical = if is_compound || ch.is_ascii() || ch == '\u{2212}' {
         None
     } else {
         crate::unicode::symbols::unicode_to_latex_entry(ch)
@@ -3690,9 +3691,10 @@ fn write_symbol_spelling(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) {
     // come from a middle delimiter or an imported/direct AST. Emit an
     // explicit ordinary atom so the LaTeX command cannot be reparsed as an
     // n-ary operator that absorbs the following element as its body.
+    // `canonical` is the table entry `nary_op_to_latex` reads; no ASCII
+    // glyph, compound or minus sign is a large operator there.
     if kind == SymbolKind::Ordinary
-        && !is_compound
-        && let Some(cmd) = nary_op_to_latex(ch)
+        && let Some((cmd, SymbolKind::LargeOp)) = canonical
     {
         buf.push_str("\\mathord{");
         buf.command(cmd);

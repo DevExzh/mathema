@@ -1361,6 +1361,15 @@ mod tests {
         assert_eq!(unicode_to_latex('\u{2211}'), Some("sum"));
     }
 
+    // The LaTeX writer skips the table for these glyphs (see
+    // `write_symbol_spelling`), so none may be a large operator there.
+    #[test]
+    fn no_ascii_or_minus_large_operator() {
+        for ch in (0..0x80u8).map(char::from).chain(['\u{2212}']) {
+            assert_eq!(nary_op_to_latex(ch), None, "{ch:?}");
+        }
+    }
+
     #[test]
     fn symbol_classification() {
         assert_eq!(symbol_kind('\u{2211}'), SymbolKind::LargeOp);
