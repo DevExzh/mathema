@@ -5748,8 +5748,20 @@ impl LatexCompactParser {
     /// `parse_delimiter_into`, so the writer emits \langle/\rangle and the
     /// output round-trips stably.
     fn extract_delimiter_str(&mut self, id: NodeId) -> String {
-        let CompactNode::Symbol(_, sid) = *self.arena.node(id) else {
-            return String::new();
+        let sid = match *self.arena.node(id) {
+            CompactNode::Symbol(_, sid) => sid,
+            // A large operator in a group (`{\int}`, `{∫}`) is read as an
+            // operator with no limits or body; as a delimiter it is the same
+            // glyph as the bare `\int`.
+            CompactNode::Nary {
+                op, sub, sup, body, ..
+            } if sub.is_none()
+                && sup.is_none()
+                && matches!(*self.arena.node(body), CompactNode::Row(span) if span.is_empty()) =>
+            {
+                return op.to_string();
+            },
+            _ => return String::new(),
         };
         match self.arena.str_val(sid) {
             "<" => "\u{27E8}".to_string(),

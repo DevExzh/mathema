@@ -209,3 +209,20 @@ fn withdelims_needs_two_delimiters() {
         assert!(from_latex(input).is_err(), "{input}");
     }
 }
+
+/// A large operator is the same `\genfrac` delimiter bare or in a group, so
+/// the written `{∫}` reads back as the delimiter it was.
+#[test]
+fn genfrac_operator_delimiter_is_kept_in_a_group() {
+    for input in [
+        r"\genfrac{}{\int}{}{}ab",
+        r"\genfrac{}\int{}{}ab",
+        r"\genfrac{}{∫}{}{}ab",
+    ] {
+        let once = latex(input);
+        assert_eq!(once, r"\genfrac{}{∫}{}{}{a}{b}", "{input}");
+        assert_eq!(latex(&once), once, "{input}");
+    }
+    // An operator with limits is no delimiter.
+    assert_eq!(latex(r"\genfrac{}{\int_0}{}{}ab"), r"\frac{a}{b}");
+}

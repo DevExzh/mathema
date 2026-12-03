@@ -1084,6 +1084,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A large operator used as a `\genfrac` delimiter in a group (`{\int}`, or
+  the `{∫}` the LaTeX writer spells) is the delimiter, as the bare `\int`
+  is; it was dropped, so the written fraction lost it on rereading.
 - A framed box with a fully transparent fill and no border color keeps its
   frame, drawn in the text's color, in pdfLaTeX, OMML, MTEF and UnicodeMath
   output (`<menclose notation="box" mathbackground="transparent">` was
