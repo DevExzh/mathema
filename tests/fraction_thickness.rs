@@ -383,6 +383,25 @@ fn serde_keeps_the_thickness_and_reads_old_documents() {
         fraction(&decode(old).nodes),
         Some((FractionKind::Normal, None))
     );
+    // A zero denominator is refused, so no writer can see it; another
+    // denominator is reduced.
+    let with_value = |value: &str| {
+        format!(
+            r#"{{"nodes":[{{"Fraction":{{"kind":"Normal","num":{{"Identifier":"a"}},"den":{{"Identifier":"b"}},"thickness":{{"Length":{{"value":{value},"unit":"Bp"}}}}}}}}],"display":"Block"}}"#
+        )
+    };
+    let invalid = with_value(r#"{"num":1,"den":0}"#);
+    let mut decoder = serde_json::Deserializer::from_str(&invalid);
+    let error = mathema::MathExpr::deserialize(&mut decoder).unwrap_err();
+    assert!(error.to_string().contains("denominator"), "{error}");
+    let reduced = decode(&with_value(r#"{"num":2,"den":4}"#));
+    assert_eq!(
+        fraction(&reduced.nodes),
+        Some((
+            FractionKind::Normal,
+            Some(RuleThickness::length(Rational::new(1, 2), LengthUnit::Bp))
+        ))
+    );
 }
 
 /// TeXBook Rule 15 with the given θ: the rule is θ thick and clears each

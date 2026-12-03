@@ -805,12 +805,9 @@ mod review {
 
     #[test]
     fn sizes_that_are_none_are_ignored() {
-        for size in [
-            Rational { num: 1, den: 0 },
-            Rational { num: 0, den: 0 },
-            Rational { num: 0, den: 1 },
-            Rational { num: -5, den: 1 },
-        ] {
+        // A zero denominator cannot be built outside the crate.
+        assert!(Rational::checked_new(1, 0).is_none());
+        for size in [Rational::new(0, 1), Rational::new(-5, 1)] {
             let attrs = NodeAttrs::with_size(FontSize::Points(size));
             let mut expr = mathema::MathExpr::block(vec![sized(attrs, id("x"))]);
             expr.meta.base_size_pt = Some(size);
@@ -819,7 +816,7 @@ mod review {
         }
         let delta = NodeAttrs::with_size(FontSize::Logical {
             level: TypeSize::Full,
-            delta_pt: Rational { num: 1, den: 0 },
+            delta_pt: Rational::new(i32::MAX, 1),
         });
         let expr = mathema::MathExpr::block(vec![sized(delta, id("x"))]);
         let mathml = MathmlWriter::write(&expr, &Config::default()).unwrap();

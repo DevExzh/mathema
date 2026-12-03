@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it (`None` for the default rule), and patterns that list every field need
   `thickness` or `..`. Serialized ASTs carry the field; documents without it
   still deserialize, as `None`.
+- `ast::Rational` keeps its invariant: its fields are private (read them
+  with `Rational::num` and `Rational::den`, build it with `Rational::new` or
+  the new `Rational::checked_new`), and deserialization refuses a zero
+  denominator and reduces the value, so no writer can meet `1/0` and write
+  `inf`.
 - More public types are `#[non_exhaustive]`, so later releases can add
   variants and fields without breaking code. Outside the crate, a match on one
   of these enums needs a wildcard arm, and these structs cannot be built with

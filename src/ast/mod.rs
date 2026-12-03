@@ -889,14 +889,35 @@ impl OperatorNameForm {
 }
 
 /// Exact rational number for spacing (avoids floating-point imprecision).
-/// Stored in lowest terms: `gcd(|num|, den) == 1`.
+/// Stored in lowest terms with a positive denominator: build it with
+/// [`Rational::new`] or [`Rational::checked_new`], and read it with
+/// [`Rational::num`] and [`Rational::den`]. Deserialization rejects a zero
+/// denominator and reduces the value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "RationalWire"))]
 pub struct Rational {
     /// Signed numerator.
-    pub num: i32,
+    pub(crate) num: i32,
     /// Strictly positive denominator.
-    pub den: u32,
+    pub(crate) den: u32,
+}
+
+/// The serialized fields of a [`Rational`], checked before they become one.
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+struct RationalWire {
+    num: i32,
+    den: u32,
+}
+
+#[cfg(feature = "serde")]
+impl TryFrom<RationalWire> for Rational {
+    type Error = &'static str;
+
+    fn try_from(wire: RationalWire) -> Result<Self, Self::Error> {
+        Self::checked_new(wire.num, wire.den).ok_or("rational denominator must be positive")
+    }
 }
 
 /// Greatest common divisor (Euclidean algorithm).
@@ -932,6 +953,25 @@ impl Rational {
             num: reduced_num,
             den: den / g,
         }
+    }
+
+    /// Creates a rational reduced to lowest terms, or `None` if `den` is
+    /// zero.
+    #[must_use]
+    pub fn checked_new(num: i32, den: u32) -> Option<Self> {
+        (den > 0).then(|| Self::new(num, den))
+    }
+
+    /// The signed numerator, in lowest terms.
+    #[must_use]
+    pub const fn num(self) -> i32 {
+        self.num
+    }
+
+    /// The positive denominator, in lowest terms.
+    #[must_use]
+    pub const fn den(self) -> u32 {
+        self.den
     }
 
     /// The rational `0/1`.

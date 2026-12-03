@@ -69,7 +69,7 @@ fn space_width_em(expr: &MathExpr) -> f64 {
         fn visit_node(&mut self, node: &MathNode) {
             match node {
                 MathNode::Space(width) | MathNode::ExplicitSpace { width, .. } => {
-                    self.0 += f64::from(width.num) / f64::from(width.den);
+                    self.0 += width.as_f64();
                 },
                 _ => {},
             }
