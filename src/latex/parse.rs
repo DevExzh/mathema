@@ -1074,7 +1074,7 @@ fn delim_to_glyph(d: &str) -> String {
 /// result round-trips to a named negation (e.g. `↛` → `\nrightarrow`). Returns
 /// `None` when no precomposed negation exists (the caller then overlays a
 /// combining solidus).
-fn centernot_precomposed(ch: char) -> Option<char> {
+pub(crate) fn centernot_precomposed(ch: char) -> Option<char> {
     Some(match ch {
         '=' => '\u{2260}',        // ≠
         '<' => '\u{226E}',        // ≮

@@ -2077,7 +2077,10 @@ fn negated_operators_preserve_bounds_bodies_and_following_operands() {
     normalize_compact_expr(&mut reparsed.expr).unwrap();
     let second = LatexWriter::write_compact(&reparsed.expr, &config).unwrap();
     assert_eq!(first, second, "split ordinary overlay changed");
-    assert!(first.contains('\u{0338}'), "split overlay glyph was lost");
+    assert!(
+        first.contains(r"\not\relax"),
+        "split overlay glyph was lost"
+    );
 }
 
 #[test]

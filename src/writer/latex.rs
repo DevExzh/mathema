@@ -506,6 +506,12 @@ fn write_sequence(
             i += 2;
             continue;
         }
+        if is_centernot_pair(arena, &children[i..]) {
+            write_centernot(buf, arena, id);
+            ends_with_command = false;
+            i += 2;
+            continue;
+        }
 
         // An empty-base script that no node before it took (see below). Write
         // it with an explicit `{}` base so that it stays a separate atom, as
@@ -1771,6 +1777,44 @@ fn cell_background<'a>(arena: &'a AstArena, nodes: &[NodeId]) -> Option<(NodeId,
     Some((*only, background, content))
 }
 
+/// Whether `tail` is the last two items of a list, an atom and the
+/// combining solidus after it: what `\centernot{x}` reads as. (A solidus with
+/// an atom after it is `\not`'s, written as such.) An atom with a
+/// precomposed negation is left out: `\centernot{=}` reads as `≠`.
+fn is_centernot_pair(arena: &AstArena, tail: &[NodeId]) -> bool {
+    let &[base, slash] = tail else {
+        return false;
+    };
+    let CompactNode::Symbol(SymbolKind::Ordinary, mark) = *arena.node(slash) else {
+        return false;
+    };
+    if arena.str_val(mark) != "\u{0338}" {
+        return false;
+    }
+    let text = match *arena.node(base) {
+        CompactNode::Identifier(sid) | CompactNode::Number(sid) => arena.str_val(sid),
+        CompactNode::Symbol(kind, sid) if kind != SymbolKind::LargeOp => arena.str_val(sid),
+        CompactNode::Symbol(..) | CompactNode::Newline | CompactNode::Space(_) => return false,
+        CompactNode::Row(span) => return !arena.children(span).is_empty(),
+        // Any other atom (`\centernot{\frac{a}{b}}`), group or not.
+        _ => return true,
+    };
+    let mut chars = text.chars();
+    match (chars.next(), chars.next()) {
+        (None, _) => false,
+        (Some(ch), None) => {
+            !is_combining_mark(ch) && crate::latex::parse::centernot_precomposed(ch).is_none()
+        },
+        (Some(ch), Some(_)) => !is_combining_mark(ch),
+    }
+}
+
+fn write_centernot(buf: &mut LatexBuffer, arena: &AstArena, base: NodeId) {
+    buf.push_str("\\centernot{");
+    write_node(buf, arena, base);
+    buf.push('}');
+}
+
 fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
     if buf.stopped() {
         return;
@@ -1804,6 +1848,10 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
             {
                 buf.push_str("\\centernot");
                 buf.command(cmd);
+                return;
+            }
+            if is_centernot_pair(arena, children) {
+                write_centernot(buf, arena, children[0]);
                 return;
             }
             if is_idotsint_row(arena, id) {
@@ -3567,6 +3615,12 @@ fn write_symbol_spelling(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) {
         return;
     };
     let is_compound = s.len() > ch.len_utf8();
+    // A bare combining mark would attach to whatever is written before it
+    // (KaTeX reads `x̋` as an accent on x, and `̸x` not at all).
+    if !is_compound && is_combining_mark(ch) {
+        write_combining_mark(buf, kind, ch);
+        return;
+    }
     // Invisible operators (U+2061 FUNCTION APPLICATION .. U+2064 INVISIBLE
     // PLUS) have no glyph or width in LaTeX. Emit an empty ordinary atom
     // rather than a literal space: source whitespace is discarded by the
@@ -3870,6 +3924,29 @@ fn write_compound_symbol(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) {
     }
     if wrapper.is_some() {
         buf.push('}');
+    }
+}
+
+/// A combining mark on its own: `\not`'s solidus as `\not\relax`, which
+/// draws over what follows in TeX (unicode-math's `\not` included, which
+/// rejects `\not{}`) and KaTeX and reads back as itself, any other mark as
+/// its character code.
+#[cold]
+#[inline(never)]
+fn write_combining_mark(buf: &mut LatexBuffer, kind: SymbolKind, ch: char) {
+    if ch == '\u{0338}' && kind == SymbolKind::Ordinary {
+        buf.push_str(r"\not\relax");
+    } else {
+        if buf.latex_profile == LatexProfile::PdfLaTeX {
+            buf.report.add(|| {
+                format!(
+                    "pdfLaTeX output writes the combining mark U+{:04X} as \\char{}, past pdfTeX's 8-bit character codes",
+                    u32::from(ch),
+                    u32::from(ch)
+                )
+            });
+        }
+        write_char_code(buf, ch, " ");
     }
 }
 

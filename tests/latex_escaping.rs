@@ -170,7 +170,7 @@ fn unnamed_large_operators_are_operator_atoms() {
         ('砀', r"\mathop{砀}"),
         ('\u{E000}', r"\mathop{\char57344 }"),
         ('\u{301}', r"\mathop{\char769 }"),
-        ('\u{20D7}', "\\mathop{\u{20D7}}"),
+        ('\u{20D7}', r"\mathop{\char8407 }"),
         ('`', r"\mathop{\char``}"),
         ('≤', r"\mathop{\leq}"),
         ('α', r"\mathop{\alpha}"),
@@ -329,7 +329,7 @@ fn only_delimiters_follow_left_and_right() {
         (
             "\u{301}",
             "\u{20D7}",
-            "\\left. \\mathopen{\\char769 }x\\mathclose{\u{20D7}} \\right.",
+            "\\left. \\mathopen{\\char769 }x\\mathclose{\\char8407 } \\right.",
         ),
         ("(", "a", r"\left( x\mathclose{a} \right."),
         (
@@ -1305,7 +1305,7 @@ fn long_text_and_names_are_linear() {
 fn combining_mark_in_inline_math() {
     let mathml = "<math><menclose notation='actuarial'><mi>&#x301;</mi></menclose></math>";
     let latex = mathema::from_mathml(mathml).unwrap().to_latex().unwrap();
-    assert_eq!(latex, "\\angl{$\\relax \u{301}$}");
+    assert_eq!(latex, "\\angl{$\\char769 $}");
     assert_eq!(reread(&latex).to_latex().unwrap(), latex);
 }
 
@@ -1465,7 +1465,7 @@ fn dropped_text_between_inline_math() {
         ),
         (
             "\\angl{$\\foo\u{30a}\\relax\u{30a}'\\foo$}",
-            "\\angl{$\\mathord{\\text{\\textbackslash{}foo}}\\relax \u{30a}{\\relax \u{30a}}^{\\prime}\\mathord{\\text{\\textbackslash{}foo}}$}",
+            "\\angl{$\\mathord{\\text{\\textbackslash{}foo}}\\char778 {\\char778 }^{\\prime}\\mathord{\\text{\\textbackslash{}foo}}$}",
         ),
         (
             "\\angl{$x\\char`\\\\$\\r\0}",
@@ -1631,7 +1631,7 @@ fn heap_and_compact_normalize_alike() {
 fn colored_operator_tokens_stay_operators() {
     use mathema::Format::LaTeX;
     for (source, latex) in [
-        ("_1\\textcolor{}\\int\u{300}", "{{}_{1}\\int}{}\u{300}"),
+        ("_1\\textcolor{}\\int\u{300}", "{{}_{1}\\int}{}\\char768 "),
         (
             r"\foo{\textcolor{}\int}",
             r"\mathord{\text{\textbackslash{}foo}\{\int \}}",

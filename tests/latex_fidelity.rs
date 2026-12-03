@@ -263,3 +263,46 @@ fn switch_or_line_break_is_no_script_argument() {
         r"x^{\textcolor{red}{a}}b"
     );
 }
+
+// A bare combining mark would attach to whatever is written before it: KaTeX
+// rejects `̸x` and reads `x̋` as an accent on x. `\not`'s solidus is written
+// as `\not\relax` (which unicode-math's `\not` accepts too), a solidus closing
+// a list after an atom as `\centernot`, any other mark as its code.
+#[test]
+fn combining_marks_are_not_written_bare() {
+    for (input, latex) in [
+        (r"\not x", r"\not\relax x"),
+        (r"a\not x", r"a\not\relax x"),
+        (r"x\char779", r"x\char779 "),
+        (r"x\char779 1", r"x\char779 1"),
+        (r"\centernot x", r"\centernot{x}"),
+        (r"a\centernot{\frac ab}", r"a\centernot{\frac{a}{b}}"),
+    ] {
+        let out = stable_latex(input, Format::LaTeX);
+        assert_eq!(out, latex, "{input}");
+        assert!(
+            !out.chars().any(|ch| matches!(ch, '\u{0300}'..='\u{036F}')),
+            "{input}: {out}"
+        );
+        // The same tree on the second read.
+        let mathml = |latex: &str| {
+            convert_with(latex, Format::LaTeX, Format::MathML, &Config::default()).unwrap()
+        };
+        assert_eq!(mathml(input), mathml(&out), "{input}");
+    }
+    let mathml = "<math><mi>x</mi><mo>\u{030B}</mo></math>";
+    assert_eq!(stable_latex(mathml, Format::MathML), r"x\char779 ");
+}
+
+#[test]
+fn pdflatex_profile_reports_a_wide_combining_mark_code() {
+    let config = Config::default().with_latex_profile(mathema::LatexProfile::PdfLaTeX);
+    let (latex, diagnostics) =
+        convert_with_config_and_diagnostics(r"x\char779", Format::LaTeX, Format::LaTeX, &config)
+            .unwrap();
+    assert_eq!(latex, r"x\char779 ");
+    assert!(
+        diagnostics.iter().any(|d| d.message.contains("U+030B")),
+        "{diagnostics:?}"
+    );
+}
