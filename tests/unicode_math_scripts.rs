@@ -1377,3 +1377,18 @@ fn round_thirteen_bare_text_is_quoted_at_any_offset() {
         }
     }
 }
+
+#[test]
+fn round_thirteen_empty_atoms_take_three_levels() {
+    // The writer gives grouped scripts a group for a base below a depth
+    // limit of three, where two empty atoms never read.
+    let reads = |depth| {
+        mathema::from_unicode_math_with(
+            "〖\u{200B}\u{200B}〗^m a",
+            &Config::default().with_max_depth(depth),
+        )
+        .is_ok()
+    };
+    assert!(!reads(2));
+    assert!(reads(3));
+}

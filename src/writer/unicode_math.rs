@@ -1179,7 +1179,7 @@ fn write_compact_limited_validated(
         Some(WrittenExpression {
             roots: expr.roots,
             depth_limit,
-            base: GroupedBase::EmptyAtoms,
+            base: first_base(depth_limit),
             deep: None,
             unchecked: false,
         }),
@@ -1196,10 +1196,25 @@ fn write_compact_limited_validated(
         .is_some_and(|expression| expression.unchecked);
     out.settle();
     if unchecked {
-        return write_compact_checked(expr, buffer, depth_limit);
+        return write_compact_checked(expr, buffer, depth_limit, first_base(depth_limit));
     }
     buffer.finish()
 }
+
+/// The base of the grouped scripts written first: two empty atoms, which
+/// the reader nests [`EMPTY_ATOMS_DEPTH`] levels deep even at the top, only
+/// where the depth limit allows them.
+fn first_base(depth_limit: usize) -> GroupedBase {
+    if depth_limit < EMPTY_ATOMS_DEPTH {
+        GroupedBase::Group
+    } else {
+        GroupedBase::EmptyAtoms
+    }
+}
+
+/// Levels the reader takes for a script on two empty atoms (`〖\u{200B}\u{200B}〗^m`)
+/// at the top of an expression.
+const EMPTY_ATOMS_DEPTH: usize = 3;
 
 /// Write `expr` with its grouped scripts on bases of `base`.
 fn write_compact_with_base(
@@ -1243,12 +1258,14 @@ fn write_compact_checked(
     expr: &CompactExpr,
     written: OutputBuffer,
     depth_limit: usize,
+    written_base: GroupedBase,
 ) -> Result<String> {
     let (first, limits) = written.finish_keeping_limits();
     let mut first = Some(first);
     let mut deep = SmallVec::<[(GroupedBase, String); 2]>::new();
     let mut over_limit = None;
-    for base in [GroupedBase::EmptyAtoms, GroupedBase::Group] {
+    let bases = [GroupedBase::EmptyAtoms, GroupedBase::Group];
+    for base in bases.into_iter().skip_while(|&base| base != written_base) {
         let text = match first.take() {
             Some(text) => text,
             None => write_compact_with_base(expr, limits.clone(), depth_limit, base),
