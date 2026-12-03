@@ -1444,7 +1444,7 @@ impl<'a> MathmlCompactParser<'a> {
         let mut children: SmallVec<[NodeId; 8]> = SmallVec::new();
         loop {
             match self
-                .reader_read_event()
+                .child_event(tag)
                 .map_err(|error| super::event_error(tag, error))?
             {
                 Event::Start(e) => {
@@ -1635,7 +1635,7 @@ impl<'a> MathmlCompactParser<'a> {
     /// Read the head without losing its operator identity inside a transparent wrapper.
     fn read_content_operator(&mut self) -> Result<Option<COp>> {
         let (element, empty) = loop {
-            match self.reader_read_event()? {
+            match self.child_event("apply")? {
                 Event::Start(e) => break (e, false),
                 Event::Empty(e) => break (e, true),
                 Event::End(_) | Event::Eof => return Ok(None),
@@ -1800,7 +1800,7 @@ impl<'a> MathmlCompactParser<'a> {
     fn collect_arguments(&mut self, tag: &str, acc: &mut Applied, max_args: usize) -> Result<()> {
         loop {
             let (element, empty) = match self
-                .reader_read_event()
+                .child_event(tag)
                 .map_err(|e| super::event_error(tag, e))?
             {
                 Event::Start(e) => (e, false),

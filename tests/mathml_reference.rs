@@ -1860,6 +1860,19 @@ fn foreign_children_keep_their_argument_positions() {
             assert_eq!(read(&xml, LaTeX), expected, "{xml}");
         }
     }
+    for template in [
+        "<apply><divide/>{slot}<ci>b</ci></apply>",
+        "<apply>{slot}<ci>b</ci><ci>c</ci></apply>",
+        "<interval>{slot}<cn>3</cn></interval>",
+        "<semantics>{slot}<mi>b</mi></semantics>",
+    ] {
+        let expected = read(&template.replace("{slot}", "<mrow/>"), LaTeX);
+        assert_eq!(
+            read(&template.replace("{slot}", "<a xmlns='urn:x'/>"), LaTeX),
+            expected,
+            "{template}"
+        );
+    }
 }
 
 #[test]

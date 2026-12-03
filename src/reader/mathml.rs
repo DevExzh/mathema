@@ -1315,6 +1315,11 @@ impl<'a> MathmlCompactParser<'a> {
                     | "mmultiscripts"
                     | "mfenced"
                     | "maction"
+                    | "semantics"
+                    | "apply"
+                    | "bind"
+                    | "interval"
+                    | "piece"
             ) {
                 return Ok(Event::Empty(quick_xml::events::BytesStart::new("mrow")));
             }
