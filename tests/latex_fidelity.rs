@@ -150,6 +150,65 @@ fn undefined_command_in_text_is_reported_and_kept() {
         );
     }
     stable_latex(r"\text{a\foo b}", Format::LaTeX);
+    // Every control word KaTeX accepts in text is defined: its symbol, its
+    // accent, or (a size or colour macro) nothing, without a report.
+    for (input, latex) in [
+        (r"\text{a\textbraceleft b}", r"\text{a\{b}"),
+        (r"\text{a\textbraceright b}", r"\text{a\}b}"),
+        (r"\text{a\textunderscore b}", r"\text{a\_b}"),
+        (r"\text{a\textbardbl b}", "\\text{a\u{2016}b}"),
+        (r"\text{a\textcircled{x} b}", "\\text{ax\u{20DD} b}"),
+        (r"\text{a\dotsx b}", "\\text{a\u{2026}\u{2009}b}"),
+        (r"\text{a\sixptsize b}", r"\text{ab}"),
+        (r"\text{a\kaBlue b}", r"\text{ab}"),
+        (r"\text{a\kaGreen b}", r"\text{ab}"),
+    ] {
+        let (out, diagnostics) = convert_with_config_and_diagnostics(
+            input,
+            Format::LaTeX,
+            Format::LaTeX,
+            &Config::default(),
+        )
+        .unwrap();
+        assert_eq!(out, latex, "{input}");
+        assert!(diagnostics.is_empty(), "{input}: {diagnostics:?}");
+    }
+    for (hue, shades) in [
+        ("blue", "ABCDE"),
+        ("teal", "ABCDE"),
+        ("green", "ABCDE"),
+        ("gold", "ABCDE"),
+        ("red", "ABCDE"),
+        ("maroon", "ABCDE"),
+        ("purple", "ABCDE"),
+        ("mint", "ABC"),
+        ("gray", "ABCDEFGHI"),
+    ] {
+        for shade in shades.chars() {
+            let input = format!(r"\text{{a\{hue}{shade}{{b}}c}}");
+            let (out, diagnostics) = convert_with_config_and_diagnostics(
+                &input,
+                Format::LaTeX,
+                Format::LaTeX,
+                &Config::default(),
+            )
+            .unwrap();
+            assert_eq!(out, r"\text{abc}", "{input}");
+            assert!(diagnostics.is_empty(), "{input}: {diagnostics:?}");
+        }
+    }
+    // A shade past the palette is no colour macro.
+    for input in [r"\text{a\grayJ b}", r"\text{a\mintD b}"] {
+        let (_, diagnostics) =
+            convert_with_config_and_diagnostics(input, Format::LaTeX, Format::LaTeX, &lenient())
+                .unwrap();
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.message.starts_with("undefined control sequence")),
+            "{input}: {diagnostics:?}"
+        );
+    }
     // A dangerous command is kept as inert text with its own warning.
     let (latex, diagnostics) = convert_with_config_and_diagnostics(
         r"\text{a\input b}",

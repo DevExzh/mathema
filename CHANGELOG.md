@@ -1231,7 +1231,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in KaTeX and TeX. `\newline` in a table cell's own list ends no row, as in
   TeX (KaTeX starts a new row): the cell stays on one line, with a warning.
 - LaTeX: an undefined command in text mode (`\text{a\foo b}`) is reported and
-  kept like one in math mode, instead of being dropped without a word.
+  kept like one in math mode, instead of being dropped without a word. The
+  text controls KaTeX defines are no such command: `\textbraceleft`,
+  `\textbraceright`, `\textunderscore`, `\textbardbl` and `\dotsx` are their
+  characters, `\textcircled` an enclosing circle, and `\sixptsize` and the
+  colour macros (`\blueA` … `\grayI`, `\kaBlue`, `\kaGreen`) are dropped
+  silently, their argument kept as text.
 - LaTeX: a line break in a `\sideset` group is dropped with a warning (TeX
   draws nothing for it) instead of breaking the formula.
 - LaTeX: a `\color` switch or a line break as an unbraced script argument

@@ -405,6 +405,8 @@ pub(super) fn text_drops_control_word(name: &str) -> bool {
         && !matches!(name, "KaTeX" | "LaTeX" | "TeX" | "relax" | "char")
         && text_control_word_char(name).is_none()
         && super::packages::lookup_package_symbol(name).is_none()
+        && text_accent::text_symbol(name).is_none()
+        && !text_accent::text_ignored(name)
 }
 
 /// Single character produced by a text-mode control word used as an accent
@@ -601,6 +603,8 @@ fn push_text_content(out: &mut String, raw: &str, depth: usize) {
                             }
                         } else if let Some(ch) = text_accent::special_letter(name) {
                             out.push(ch);
+                        } else if let Some(text) = text_accent::text_symbol(name) {
+                            out.push_str(text);
                         } else if name == "KaTeX" {
                             out.push_str("KaTeX");
                         } else if name == "LaTeX" {

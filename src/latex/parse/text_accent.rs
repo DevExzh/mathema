@@ -25,6 +25,8 @@ pub(super) fn accent_mark(name: &str) -> Option<char> {
         "k" => '\u{0328}',
         "d" => '\u{0323}',
         "b" => '\u{0331}',
+        // KaTeX draws `\textcircled{a}` as a circle around its argument.
+        "textcircled" => '\u{20DD}',
         _ => return None,
     })
 }
@@ -47,6 +49,40 @@ pub(super) fn special_letter(name: &str) -> Option<char> {
         "AA" => '\u{00C5}',
         _ => return None,
     })
+}
+
+/// The text of a text-mode symbol command KaTeX knows that no math table
+/// has: `\textbraceleft` is `{`, `\dotsx` (KaTeX's `\ldots\,`) an ellipsis
+/// and a thin space.
+pub(super) fn text_symbol(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "textbraceleft" => "{",
+        "textbraceright" => "}",
+        "textunderscore" => "_",
+        "textbardbl" => "\u{2016}",
+        "dotsx" => "\u{2026}\u{2009}",
+        _ => return None,
+    })
+}
+
+/// A control word KaTeX accepts in text that changes only the look of what
+/// follows, which text runs here do not keep: the size `\sixptsize` and the
+/// Khan Academy colour macros (`\blueA{…}`, `\kaBlue{…}`), whose argument
+/// stays text. Dropped without a report, as before such reports existed.
+pub(super) fn text_ignored(name: &str) -> bool {
+    match name {
+        "sixptsize" | "kaBlue" | "kaGreen" => true,
+        _ => {
+            let (hue, shade) = name.split_at(name.len().saturating_sub(1));
+            let shades = match hue {
+                "blue" | "teal" | "green" | "gold" | "red" | "maroon" | "purple" => "ABCDE",
+                "mint" => "ABC",
+                "gray" => "ABCDEFGHI",
+                _ => return false,
+            };
+            shades.contains(shade)
+        },
+    }
 }
 
 /// `(combining mark, bases, precomposed)`: the n-th char of `bases` combined
