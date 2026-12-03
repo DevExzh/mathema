@@ -1221,25 +1221,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (CI checks the packed tarball), and the static
   web site serves them under `notices/`.
 - LaTeX: an empty symbol (`<mo/>`) is written as nothing instead of `?`;
-  between two numbers that would join (`1<mo/>2`) it is `\mathord{}`, and as
-  a script base `{\mathord{}}`, which no reader takes for an empty base.
+  between two numbers that would join (`1<mo/>2`), in a row or a fence, it
+  is `\mathord{}`, and as a script base `{\mathord{}}`, which no reader
+  takes for an empty base.
 - LaTeX: an old-style font declaration (`\bf`) or a `\color` switch stays
   in force after a line break, as in KaTeX (`{\bf a \\ b}` bolds both
   lines). A row separator (`\\` or `\cr`) still ends it with its table cell:
   `\begin{matrix}\color{red}a\cr b\end{matrix}` is two rows, b in black, as
-  in KaTeX and TeX. `\newline` in a table cell's own list ends no row, as in
+  in KaTeX and TeX. `\newline` anywhere in a table cell ends no row, as in
   TeX (KaTeX starts a new row): the cell stays on one line, with a warning.
 - LaTeX: an undefined command in text mode (`\text{a\foo b}`) is reported and
   kept like one in math mode, instead of being dropped without a word. The
   text controls KaTeX defines are no such command: `\textbraceleft`,
   `\textbraceright`, `\textunderscore`, `\textbardbl` and `\dotsx` are their
-  characters, `\textcircled` an enclosing circle, and `\sixptsize` and the
+  characters, `\textcircled` a circle (on the first character of its
+  argument, written `\textcircled` again), and `\sixptsize` and the
   colour macros (`\blueA` … `\grayI`, `\kaBlue`, `\kaGreen`) are dropped
   silently, their argument kept as text.
 - LaTeX: a line break (`\\`, `\newline`, `\cr`) anywhere in a `\sideset`
   group, a script or fraction in it included, is dropped with a warning (TeX
-  draws nothing for it) instead of breaking the formula. In a table cell,
-  where TeX stops with an error, Strict mode rejects it.
+  draws nothing for it) instead of breaking the formula. Strict mode rejects
+  what TeX stops at: `\\` in a table cell, and `\cr` anywhere.
 - LaTeX: a `\color` switch or a line break as an unbraced script argument
   (`x^\color{red}a b`, `x^\\`) is an error in Strict mode, as in KaTeX; Lenient
   mode warns, colours the one argument after it and keeps the line break in
@@ -1250,12 +1252,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - LaTeX: `\not`'s solidus follows the atom it draws over, as a combining
   character does (`\not x` reads as x̸, as TeX draws it), and is written
   `\not{x}` (`\not\relax` before a symbol), never `\centernot`, which KaTeX
-  lacks: `\centernot{x}y` keeps the slash on x. A `\not` with nothing after
-  it is reported. On a number TeX's solidus is on the first digit
-  (`\not{12}` is `\not{1}2`); a solidus in a leaf's text is written on the
-  character before it (`<mi>p&#x338;</mi>` is `\not{p}`). Any other
-  combining mark (General Category Mn or Me) in math is written as its
-  character code in an atom of its class (`\mathrel{\char824 }`), never bare.
+  lacks: `\centernot{x}y` keeps the slash on x. On a number TeX's solidus is
+  on the first digit (`\not{12}` is `\not{1}2`), and `\not\not x` puts both
+  on x. A `\not` with no atom after it (`\not{}`, the end of a list) is a
+  relation of its own, written `\not{}`, never the atom before it; at the
+  end of a list it is reported, and so is `\centernot` over several atoms,
+  whose solidus stays on the last one. Other combining marks are written as
+  before, and one written with nothing before it to draw over is reported,
+  as is a pdfLaTeX `\char` code past 255.
 - Colour boxes keep their meaning across targets: a fully transparent fill is
   omitted when the target can only draw a frame, an unfilled xcolor frame keeps
   the surrounding ink on reread, and MathML writes uniform colour-box padding
