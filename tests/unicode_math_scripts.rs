@@ -1392,3 +1392,33 @@ fn round_thirteen_empty_atoms_take_three_levels() {
     assert!(!reads(2));
     assert!(reads(3));
 }
+
+#[test]
+fn round_thirteen_byte_limits_never_change_the_spelling() {
+    // A spelling tried past the depth limit is read only if written in full:
+    // under every byte limit the output is that of none, or an output
+    // limit error.
+    for (input, depth) in [
+        (r"{{}^m\tiny}a", 3),
+        (r"{{}^m\tiny}a+((i))", 2),
+        (r"{{}^m\tiny}a+((i))", 3),
+        (r"{{}^m\tiny}a+((i))", 4),
+        (r"{{}^i\tiny}a+({{}^m\tiny}b)", 2),
+        (r"{{}^i\tiny}a+({{}^m\tiny}b)", 3),
+    ] {
+        let config = Config::default().with_max_depth(depth);
+        let result = mathema::from_latex_with(input, &config).unwrap();
+        let full = result.to_unicode_math_with(&config).unwrap();
+        for limit in 0..full.len() + 3 {
+            let limited = result.to_unicode_math_with(&config.with_max_output_bytes(Some(limit)));
+            if limit >= full.len() {
+                assert_eq!(limited.unwrap(), full, "{input} {depth} {limit}");
+            } else {
+                assert!(
+                    matches!(limited, Err(mathema::Error::OutputLimit { limit: l }) if l == limit),
+                    "{input} {depth} {limit}: {limited:?}"
+                );
+            }
+        }
+    }
+}

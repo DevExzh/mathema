@@ -1258,8 +1258,13 @@ fn write_compact_with_base(
 /// either spelling with its brackets of fixed size written flat (`\(` for
 /// `├0(`), kept only if read back and written again it is the spelling it
 /// stands for. If none, the output is too deep for the reader: an error,
-/// never output the reader rejects or reads with other scripts. Each
-/// spelling is written under the request's limits.
+/// never output the reader rejects or reads with other scripts.
+///
+/// Under a byte limit a spelling is read to be rejected only if written in
+/// full, so each is written within that limit and [`spelling_room`] more,
+/// the most by which a spelling tried may be longer than one after it: a
+/// spelling past that is past the limit, and so is every one after it.
+/// The output is so that of no byte limit or an output limit error.
 #[cold]
 #[inline(never)]
 fn write_compact_checked(
@@ -1268,24 +1273,38 @@ fn write_compact_checked(
     depth_limit: usize,
     written_base: GroupedBase,
 ) -> Result<String> {
+    use crate::error::Error;
     let (first, limits) = written.finish_keeping_limits();
+    let ceiling = limits.max_bytes;
+    let within_ceiling = |text: String| match ceiling {
+        Some(limit) if text.len() > limit => Err(Error::OutputLimit { limit }),
+        _ => Ok(text),
+    };
+    let trial = limits
+        .with_byte_ceiling(ceiling.map(|limit| limit.saturating_add(spelling_room(&expr.arena))));
     let mut first = Some(first);
     let mut deep = SmallVec::<[(GroupedBase, String); 2]>::new();
-    let mut over_limit = None;
     let bases = [GroupedBase::EmptyAtoms, GroupedBase::Group];
     for base in bases.into_iter().skip_while(|&base| base != written_base) {
         let text = match first.take() {
+            // Past the limit itself: written again within the room.
+            Some(Err(Error::OutputLimit { .. })) | None => {
+                write_compact_with_base(expr, trial.clone(), depth_limit, base)
+            },
             Some(text) => text,
-            None => write_compact_with_base(expr, limits.clone(), depth_limit, base),
         };
         match text {
             Ok(text) => {
                 if reads_back_within(&text, depth_limit)? {
-                    return Ok(text);
+                    return within_ceiling(text);
                 }
                 deep.push((base, text));
             },
-            Err(error @ crate::error::Error::OutputLimit { .. }) => over_limit = Some(error),
+            Err(Error::OutputLimit { .. }) => {
+                return Err(Error::OutputLimit {
+                    limit: ceiling.unwrap_or_default(),
+                });
+            },
             Err(error) => return Err(error),
         }
     }
@@ -1294,16 +1313,36 @@ fn write_compact_checked(
             && reads_back_within(&flat, depth_limit)?
             && rewrites_as(&flat, text, *base, depth_limit)?
         {
-            return Ok(flat);
+            return within_ceiling(flat);
         }
     }
-    Err(match over_limit {
-        Some(error) if deep.is_empty() => error,
-        _ => crate::error::Error::LimitExceeded {
-            kind: crate::error::LimitKind::Depth,
-            limit: depth_limit,
-        },
+    Err(Error::LimitExceeded {
+        kind: crate::error::LimitKind::Depth,
+        limit: depth_limit,
     })
+}
+
+/// The most bytes by which a spelling [`write_compact_checked`] tries may
+/// be longer than one it tries after it: two empty atoms and a blank
+/// (`〖\u{200B}\u{200B}〗^m `) take a byte more than a group (`〖〖〗^m〗`)
+/// for each script, and a bracket of fixed size (`├0(`) three more than a
+/// flat one (`\(`).
+fn spelling_room(arena: &AstArena) -> usize {
+    arena
+        .nodes()
+        .iter()
+        .map(|node| match *node {
+            CompactNode::Subscript { .. }
+            | CompactNode::Superscript { .. }
+            | CompactNode::SubSup { .. } => 4,
+            CompactNode::Symbol(_, sid)
+                if FixedDelimiter::bracket(arena.str_val(sid)).is_some() =>
+            {
+                3
+            },
+            _ => 0,
+        })
+        .sum()
 }
 
 /// Whether the reader takes `text` within `depth_limit`. A request out of
