@@ -1195,6 +1195,19 @@ fn round_twelve_spellings_read_back_on_every_route() {
             "├0(x║+║\u{301}┤0)",
             "lspace=\"0em\"",
         ),
+        // A fence side before quoted text stays a fence side.
+        (
+            r"\bigl(\text{t}",
+            Format::LaTeX,
+            "├1(┤  \"t\"",
+            "<mtext>t</mtext>",
+        ),
+        (
+            r"\mathrm{x☃\rm\text{ln}}",
+            Format::LaTeX,
+            "x\"☃\"\"ln\"",
+            "<mtext>☃ln</mtext>",
+        ),
     ] {
         let unicode = written_on_every_route(input, from);
         assert_eq!(unicode, written, "{input}");

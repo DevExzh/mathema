@@ -176,7 +176,12 @@ fn quote_text_before_quotes(out: &mut OutputBuffer) {
                 let index = out[..index].trim_end_matches(' ').len();
                 let mut from = index;
                 for (before, c) in out[..index].char_indices().rev() {
-                    if !starts_text(c) {
+                    // A fence side or separator the writer wrote is not text,
+                    // nor an operator that takes the quoted text (`▒"x"`).
+                    if !starts_text(c)
+                        || crate::reader::unicode_math::is_literal_operator(c)
+                        || !crate::reader::unicode_math::recovers_quotes_after(c)
+                    {
                         break;
                     }
                     from = before;
@@ -1183,47 +1188,75 @@ fn reads_within(arena: &AstArena, roots: crate::ast::compact::NodeSpan, limit: u
     if count.saturating_mul(READ_LEVELS + 2) <= limit {
         return true;
     }
-    let mut deepest = vec![0_usize; count];
+    // Depths are kept in a byte: a limit past that is not told apart.
+    let Ok(limit) = u8::try_from(limit) else {
+        return false;
+    };
+    let limit = usize::from(limit.min(u8::MAX - 1));
+    let mut deepest = vec![0_u8; count];
     let mut stack: Vec<(NodeId, usize)> = Vec::new();
-    let push_list = |stack: &mut Vec<(NodeId, usize)>, children: &[NodeId], depth: usize| {
-        let mut brackets = 0;
-        for &child in children {
-            stack.push((child, depth + 2 * brackets));
-            if let Some(CompactNode::Symbol(kind, sid)) = arena.try_node(child)
-                && (matches!(
+    // A leaf is checked where it is met, any other node pushed; a bracket
+    // in a list may nest what follows it.
+    let meet = |stack: &mut Vec<(NodeId, usize)>, id: NodeId, depth: usize| -> (bool, bool) {
+        match arena.try_node(id) {
+            Some(CompactNode::Identifier(_) | CompactNode::Number(_)) => (depth <= limit, false),
+            Some(&CompactNode::Symbol(kind, sid)) => (
+                depth <= limit,
+                matches!(
                     kind,
                     SymbolKind::Open | SymbolKind::Close | SymbolKind::Fence
-                ) || arena.str_val(*sid).chars().any(|c| {
+                ) || arena.str_val(sid).chars().any(|c| {
                     opening_fence(c).is_some()
                         || crate::reader::unicode_math::is_literal_delimiter(c)
-                }))
-            {
-                brackets += 1;
-            }
+                }),
+            ),
+            Some(CompactNode::Row(span)) if span.is_empty() => (depth <= limit, false),
+            Some(_) => {
+                stack.push((id, depth));
+                (true, false)
+            },
+            None => (true, false),
         }
     };
-    push_list(&mut stack, arena.children(roots), READ_LEVELS);
+    let list = |stack: &mut Vec<(NodeId, usize)>, children: &[NodeId], depth: usize| {
+        let mut brackets = 0;
+        for &child in children {
+            let (within, bracket) = meet(stack, child, depth + 2 * brackets);
+            if !within {
+                return false;
+            }
+            brackets += usize::from(bracket);
+        }
+        true
+    };
+    if !list(&mut stack, arena.children(roots), READ_LEVELS) {
+        return false;
+    }
     while let Some((id, depth)) = stack.pop() {
         if depth > limit {
             return false;
         }
-        let Some(seen) = deepest.get_mut(id.index()) else {
-            continue;
-        };
-        if *seen >= depth {
+        let seen = &mut deepest[id.index()];
+        // `depth` is at least `READ_LEVELS`, so a node met is never 0.
+        if usize::from(*seen) >= depth {
             continue;
         }
-        *seen = depth;
+        *seen = depth as u8;
         let below = depth + READ_LEVELS;
-        match *arena.node(id) {
+        let within = match *arena.node(id) {
             CompactNode::Row(span) | CompactNode::Styled(_, span) => {
-                push_list(&mut stack, arena.children(span), below);
+                list(&mut stack, arena.children(span), below)
             },
-            ref node => {
-                for child in crate::ast::compact_children(arena, node) {
-                    stack.push((child, below));
-                }
+            CompactNode::Subscript { base, sub: script }
+            | CompactNode::Superscript { base, sup: script } => {
+                meet(&mut stack, base, below).0 && meet(&mut stack, script, below).0
             },
+            ref node => crate::ast::compact_children(arena, node)
+                .into_iter()
+                .all(|child| meet(&mut stack, child, below).0),
+        };
+        if !within {
+            return false;
         }
     }
     true

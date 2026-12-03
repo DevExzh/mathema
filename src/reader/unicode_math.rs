@@ -3662,6 +3662,50 @@ fn reads_as_text_cached(c: char) -> bool {
         .unwrap_or_else(|_| reads_as_text_uncached(c))
 }
 
+/// Whether the reader, given `c` written bare and then quoted text, perhaps
+/// after a space (`☃"ln"`, `☃ "ln"`), keeps the quotes as text: it recovers
+/// the input from `c` on as text, so the quoted text is lost. A character
+/// that takes the quoted text as an operand (`▒"x"`, `¯"x"`) does not.
+pub(crate) fn recovers_quotes_after(c: char) -> bool {
+    use std::cell::Cell;
+    const SLOTS: usize = 32;
+    thread_local! {
+        // As in `reads_as_text_cached`.
+        static ANSWERS: [Cell<u32>; SLOTS] = const { [const { Cell::new(0) }; SLOTS] };
+    }
+    if c.is_ascii() {
+        return false;
+    }
+    let code = u32::from(c);
+    let slot = code as usize % SLOTS;
+    ANSWERS
+        .try_with(|answers| {
+            let kept = answers[slot].get();
+            if kept >> 1 == code {
+                return kept & 1 == 1;
+            }
+            let answer = recovers_quotes_after_uncached(c);
+            answers[slot].set(code << 1 | u32::from(answer));
+            answer
+        })
+        .unwrap_or_else(|_| recovers_quotes_after_uncached(c))
+}
+
+#[cold]
+#[inline(never)]
+fn recovers_quotes_after_uncached(c: char) -> bool {
+    ["\"x\"", " \"x\""].iter().any(|quoted| {
+        let source = format!("{c}{quoted}");
+        UnicodeMathReader::parse_compact_located(&source, &Config::default()).is_ok_and(|result| {
+            let expr = &result.expr;
+            expr.arena.nodes().iter().any(|node| {
+                matches!(*node,
+                    CompactNode::Text(_, text) if expr.arena.str_val(text).contains('"'))
+            })
+        })
+    })
+}
+
 /// The ASCII characters [`reads_as_text`] holds, by code point (checked
 /// against the reader by a test): control characters, `$`, `%`, `&`, `@`,
 /// `` ` ``, `~`, a quote, a backslash and a lone bracket.
