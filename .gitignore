@@ -24,3 +24,6 @@ docs/specs/
 # Large font/test source archives (extracted .otf are committed; zips are not)
 src/render/fonts/lm.zip
 testsuite.zip
+
+# Python bytecode
+__pycache__/

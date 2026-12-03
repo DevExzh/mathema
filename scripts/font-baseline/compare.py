@@ -133,7 +133,9 @@ def compare(ref, candidate, aa, render_only, report=None):
                 check_case(path.name, 255-p[:, :, :3], 255-q[:, :, :3], "jpeg", FORMULA, samples)
             elif not np.array_equal(p, q):
                 raise ValueError(f"{path}: first changed pixel/channel {np.argwhere(p != q)[0]}")
-            elif a.read_bytes() != b.read_bytes():
+            elif path.suffix == ".jpg" and a.read_bytes() != b.read_bytes():
+                # A PNG is its pixels: the encoder's settings may change its
+                # bytes, which `capture.py --check-goldens` pins exactly.
                 raise ValueError(f"{path}: encoded bytes changed")
         elif a.read_bytes() != b.read_bytes():
             if path.suffix in {".txt", ".svg"}:
