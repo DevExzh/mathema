@@ -789,47 +789,33 @@ impl UnicodeMathLossVisitor {
     fn visit_list(&mut self, arena: &AstArena, ids: &[NodeId], fence: bool) {
         // `\bigl(` … `\bigr)` is written as a pair (`├1(` … `┤1)`), and read
         // back as an opening and a closing atom.
-        // A symbol between a pair of fixed size that is written between
-        // separators (`├0(x║+║́┤0)`) is read back in its class.
-        let marked = |id: NodeId| match *arena.node(id) {
-            CompactNode::Symbol(kind, sid) => marks_in_pair(kind, arena.str_val(sid)),
-            _ => false,
-        };
-        let (mut atoms, mut brackets) = (false, false);
-        for &id in ids {
-            match *arena.node(id) {
-                CompactNode::MathAtom { .. } => atoms = true,
-                CompactNode::Symbol(_, sid) => {
-                    brackets |= FixedDelimiter::bracket(arena.str_val(sid)).is_some();
-                },
-                _ => {},
-            }
-        }
-        let paired = if atoms || brackets && ids.iter().any(|&id| marked(id)) {
-            fixed_pairs_c(arena, ids)
-        } else {
-            Pairs::new()
-        };
-        let mut within = 0_usize;
+        let mut paired = ids
+            .iter()
+            .any(|&id| matches!(*arena.node(id), CompactNode::MathAtom { .. }))
+            .then(|| fixed_pairs_c(arena, ids));
         for (index, &id) in ids.iter().enumerate() {
             if self.error.is_some() {
                 return;
             }
-            if !paired.is_empty()
-                && paired.binary_search(&index).is_ok()
-                && let Some(delimiter) = fixed_delimiter_c(arena, id)
+            // A symbol between a pair of fixed size written with its
+            // separator mark (`├0(x║+║́┤0)`) is read back in its class.
+            if let CompactNode::Symbol(kind, sid) = *arena.node(id)
+                && marks_in_pair(kind, arena.str_val(sid))
+                && within_pair(
+                    arena,
+                    ids,
+                    paired.get_or_insert_with(|| fixed_pairs_c(arena, ids)),
+                    index,
+                )
             {
-                if delimiter.opens == Some(true) {
-                    within += 1;
-                } else {
-                    within = within.saturating_sub(1);
-                }
+                continue;
             }
             match *arena.node(id) {
                 CompactNode::Middle(sid) if fence && writes_middle(arena.str_val(sid)) => continue,
-                CompactNode::Symbol(..) if within > 0 && marked(id) => continue,
                 CompactNode::MathAtom { content, .. }
-                    if !paired.is_empty() && paired.binary_search(&index).is_ok() =>
+                    if paired
+                        .as_ref()
+                        .is_some_and(|paired| paired.binary_search(&index).is_ok()) =>
                 {
                     self.visit_node(arena, content);
                     continue;
@@ -2878,6 +2864,22 @@ fn writes_bare_symbol(kind: SymbolKind, glyph: &str) -> bool {
     !is_literal_symbol(glyph)
         && (kind != SymbolKind::Ordinary || fixed_middle(kind, glyph).is_none())
         && !quotes_name(glyph)
+}
+
+/// Whether the node at `index` of `ids` is between a pair of delimiters of
+/// fixed size of `paired`, the pairs of the list.
+#[cold]
+#[inline(never)]
+fn within_pair(arena: &AstArena, ids: &[NodeId], paired: &Pairs, index: usize) -> bool {
+    let mut within = 0_usize;
+    for &side in paired.iter().take_while(|&&side| side < index) {
+        if fixed_delimiter_c(arena, ids[side]).is_some_and(|side| side.opens == Some(true)) {
+            within += 1;
+        } else {
+            within = within.saturating_sub(1);
+        }
+    }
+    within > 0
 }
 
 /// Whether a symbol of a list, between a pair of delimiters of fixed size,
