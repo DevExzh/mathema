@@ -4965,6 +4965,47 @@ fn write_styled_text(buf: &mut LatexBuffer, style: TextStyle, text: &str) {
 
 /// Write decoded text so that text-mode syntax and ligatures cannot change it.
 fn write_text_content(buf: &mut LatexBuffer, text: &str, monospace: bool) {
+    if !monospace && text.contains(['\u{20DD}', '\u{25EF}']) {
+        write_circled_text(buf, text);
+    } else {
+        write_text_run(buf, text, monospace);
+    }
+}
+
+/// Text with a character in a circle, which the reader takes `\textcircled`
+/// for: a combining enclosing circle on it, or a large circle (`◯`) on
+/// nothing. They are written as `\textcircled`, which pdfLaTeX and KaTeX
+/// draw, unlike the characters.
+#[cold]
+#[inline(never)]
+fn write_circled_text(buf: &mut LatexBuffer, text: &str) {
+    let mut rest = text;
+    while let Some(at) = rest.find(['\u{20DD}', '\u{25EF}']) {
+        let (before, after) = rest.split_at(at);
+        let mut chars = after.chars();
+        let circle = chars.next().unwrap_or_default();
+        rest = chars.as_str();
+        if circle == '\u{25EF}' {
+            write_text_run(buf, before, false);
+            buf.push_str("\\textcircled{}");
+        } else if let Some(base) = before.chars().next_back() {
+            let (head, base) = before.split_at(before.len() - base.len_utf8());
+            write_text_run(buf, head, false);
+            buf.push_str("\\textcircled{");
+            write_text_run(buf, base, false);
+            buf.push('}');
+        } else {
+            write_text_run(
+                buf,
+                after.get(..circle.len_utf8()).unwrap_or_default(),
+                false,
+            );
+        }
+    }
+    write_text_run(buf, rest, false);
+}
+
+fn write_text_run(buf: &mut LatexBuffer, text: &str, monospace: bool) {
     let place = if monospace {
         Place::Monospace
     } else {

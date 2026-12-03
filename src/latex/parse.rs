@@ -478,6 +478,11 @@ fn push_text_accent(
             let mut base = String::new();
             push_text_content(&mut base, &raw[i + 1..close], depth + 1);
             if base.is_empty() {
+                // `\textcircled{}` is a circle around nothing.
+                if mark == '\u{20DD}' {
+                    out.push('\u{25EF}');
+                    return Some(close + 1);
+                }
                 return None;
             }
             text_accent::push_accented(out, &base, mark);

@@ -162,7 +162,10 @@ fn undefined_command_in_text_is_reported_and_kept() {
         (r"\text{a\textbraceright b}", r"\text{a\}b}"),
         (r"\text{a\textunderscore b}", r"\text{a\_b}"),
         (r"\text{a\textbardbl b}", "\\text{a\u{2016}b}"),
-        (r"\text{a\textcircled{x} b}", "\\text{ax\u{20DD} b}"),
+        // A circle pdfLaTeX and KaTeX draw: `\textcircled`, not the combining
+        // mark.
+        (r"\text{a\textcircled{x} b}", r"\text{a\textcircled{x} b}"),
+        (r"\text{a\textcircled{} b}", r"\text{a\textcircled{} b}"),
         (r"\text{a\dotsx b}", "\\text{a\u{2026}\u{2009}b}"),
         (r"\text{a\sixptsize b}", r"\text{ab}"),
         (r"\text{a\kaBlue b}", r"\text{ab}"),
