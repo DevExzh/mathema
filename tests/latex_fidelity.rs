@@ -186,3 +186,32 @@ fn style_switches_apply_to_every_line() {
     let read = mathema::from_latex(r"x\bf a\\ b").unwrap();
     assert_eq!(read.to_latex().unwrap(), r"x\mathbf{a}\\ \mathbf{b}");
 }
+
+// amsmath sets a `\sideset` group in a box, where `\\` has no line to end:
+// TeX draws nothing for it. It must not escape as a line break of the
+// formula.
+#[test]
+fn sideset_line_break_does_not_escape() {
+    for (input, latex) in [
+        (r"\sideset{_1 \\ 2}{}\sum", r"{{}_{1}2}\sum"),
+        (r"\sideset{_1 {a\\b}}{}\sum", r"{{}_{1}a}b\sum"),
+        (r"\sideset{\\}{}\sum", r"\sum"),
+    ] {
+        let (out, diagnostics) = convert_with_config_and_diagnostics(
+            input,
+            Format::LaTeX,
+            Format::LaTeX,
+            &Config::default(),
+        )
+        .unwrap();
+        assert_eq!(out, latex, "{input}");
+        assert!(!out.contains(r"\\"), "{input}");
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.message.contains(r"line break in \sideset")),
+            "{input}: {diagnostics:?}"
+        );
+        assert_eq!(stable_latex(input, Format::LaTeX), latex);
+    }
+}

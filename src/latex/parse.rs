@@ -6127,9 +6127,18 @@ impl LatexCompactParser {
             let (inp, _) = char('{')(inp)?;
             let (inp, _) = ws(inp)?;
             let (inp, (sub, sup)) = this.parse_optional_limits(inp)?;
-            let (inp, leftover) = this.parse_node_list(inp)?;
+            let (inp, mut leftover) = this.parse_node_list(inp)?;
             let (inp, _) = ws(inp)?;
             let (inp, _) = char('}')(inp)?;
+            // amsmath sets each group in a box, where a line break has no
+            // line to end and TeX draws nothing for it. Kept, it would break
+            // the enclosing list instead.
+            if this.drop_line_breaks(&mut leftover) {
+                this.warn_with_code(
+                    "a line break in \\sideset has no line to end and is ignored".to_owned(),
+                    DiagnosticCode::ReaderInterpretation,
+                );
+            }
             let leftover = this.resolve_infix_fraction(leftover);
             Ok((inp, (sub, sup, leftover)))
         };
@@ -6286,6 +6295,33 @@ impl LatexCompactParser {
 
         let span = self.arena.push_children_deferred(&items);
         Ok((input, self.arena.push_node(CompactNode::Row(span))))
+    }
+
+    /// Drop the line breaks of `ids` and of the groups among them, which
+    /// normalization would splice into the enclosing list. Returns whether
+    /// there were any.
+    fn drop_line_breaks(&mut self, ids: &mut SmallVec<[NodeId; 8]>) -> bool {
+        let mut dropped = false;
+        let mut kept = SmallVec::<[NodeId; 8]>::with_capacity(ids.len());
+        for &id in ids.iter() {
+            match *self.arena.node(id) {
+                CompactNode::Newline => dropped = true,
+                CompactNode::Row(span) => {
+                    let mut children = SmallVec::from_slice(self.arena.children(span));
+                    if self.drop_line_breaks(&mut children) {
+                        let span = self.arena.push_children_deferred(&children);
+                        *self.arena.node_mut_in_place(id) = CompactNode::Row(span);
+                        dropped = true;
+                    }
+                    kept.push(id);
+                },
+                _ => kept.push(id),
+            }
+        }
+        if dropped {
+            *ids = kept;
+        }
+        dropped
     }
 
     fn parse_overset<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
