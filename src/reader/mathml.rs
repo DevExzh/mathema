@@ -3062,7 +3062,17 @@ impl<'a> MathmlCompactParser<'a> {
             && !self.is_empty_style_subtree(content)
         {
             let attrs = MstyleAttributes::read(start);
-            return self.apply_paint(content, attrs.color.as_deref(), attrs.background.as_deref());
+            // A TeX color box has padding. The AST has no background that
+            // paints only the existing token or row bounds.
+            if self
+                .mathml_paint("mathbackground", attrs.background.as_deref())
+                .is_some()
+            {
+                self.style_warning(format!(
+                    "mathbackground on <{name}> was omitted to preserve its layout"
+                ));
+            }
+            return self.apply_paint(content, attrs.color.as_deref(), None);
         }
         content
     }

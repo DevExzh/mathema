@@ -1626,13 +1626,6 @@ fn token_and_row_paint_stays_with_its_content() {
     );
     let painted =
         r#"<math><mrow mathbackground="yellow"><mi mathcolor="red">x</mi></mrow><mi>z</mi></math>"#;
-    assert!(
-        from_mathml(painted)
-            .unwrap()
-            .to_mathml()
-            .unwrap()
-            .contains(r#"<mstyle mathbackground="yellow">"#)
-    );
     let fenced = r#"<mo fence="true" stretchy="true">(</mo><mi>x</mi><mo fence="true" stretchy="true">)</mo>"#;
     assert_eq!(
         read(&format!(r#"<mrow mathcolor="red">{fenced}</mrow>"#), LaTeX),
@@ -1641,19 +1634,15 @@ fn token_and_row_paint_stays_with_its_content() {
             LaTeX
         )
     );
-    let canonical = r"\colorbox{yellow}{\textcolor{red}{x}}z";
+    let canonical = r"\textcolor{red}{x}z";
     let result = from_mathml(painted).unwrap();
     assert_eq!(result.to_latex().unwrap(), canonical);
     for (target, recovered, losses) in [
-        (MathML, canonical, 0),
-        (LaTeX, canonical, 0),
-        (Omml, r"\boxed{x}z", 2),
-        (
-            mathema::Format::Mtef,
-            r"\boxed{\textcolor[HTML]{ff0000}{x}}z",
-            1,
-        ),
-        (UnicodeMath, r"\boxed{x}z", 2),
+        (MathML, canonical, 1),
+        (LaTeX, canonical, 1),
+        (Omml, "xz", 2),
+        (mathema::Format::Mtef, r"\textcolor[HTML]{ff0000}{x}z", 1),
+        (UnicodeMath, "xz", 2),
     ] {
         let (out, diagnostics) =
             mathema::convert_with_diagnostics(painted, MathML, target).unwrap();
@@ -1667,6 +1656,30 @@ fn token_and_row_paint_stays_with_its_content() {
         let expected = from_latex(canonical).unwrap();
         assert_eq!(result.to_png().unwrap(), expected.to_png().unwrap());
         assert_eq!(result.to_jpeg().unwrap(), expected.to_jpeg().unwrap());
+    }
+}
+
+#[test]
+fn token_and_row_backgrounds_leave_math_geometry_unchanged() {
+    for (tag, body, tex) in [
+        ("mi", "x", "x"),
+        ("mrow", "<msup><mi>x</mi><mn>2</mn></msup>", "x^{2}"),
+    ] {
+        let plain = from_mathml(&format!("<{tag}>{body}</{tag}>")).unwrap();
+        for bg in ["yellow", "transparent", "#ff00"] {
+            let xml = format!("<{tag} mathbackground='{bg}'>{body}</{tag}>");
+            let result = from_mathml(&xml).unwrap();
+            assert_eq!(result.to_latex().unwrap(), tex);
+            assert_eq!(result.expr(), plain.expr());
+            assert!(
+                result
+                    .diagnostics()
+                    .iter()
+                    .any(|d| d.message.contains("mathbackground"))
+            );
+            #[cfg(feature = "render")]
+            assert_eq!(result.drawing(), plain.drawing());
+        }
     }
 }
 
@@ -1893,7 +1906,7 @@ fn css_colors_preserve_rgb_and_report_unrepresentable_alpha() {
     let current = r#"<math><mi mathcolor="red" mathbackground="currentcolor">x</mi></math>"#;
     assert_eq!(
         convert(current, MathML, LaTeX).unwrap(),
-        r"\textcolor{red}{\colorbox{.}{x}}"
+        r"\textcolor{red}{x}"
     );
     let roundtrip = convert(&convert(current, MathML, LaTeX).unwrap(), LaTeX, MathML).unwrap();
     assert_eq!(roundtrip, convert(current, MathML, MathML).unwrap());
