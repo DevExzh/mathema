@@ -167,6 +167,10 @@ fn quote_bare_text(out: &mut OutputBuffer) {
     let Some(last_quote) = out.rfind('"') else {
         return;
     };
+    // Bare text starts with a character past ASCII.
+    if out.as_bytes()[..last_quote].is_ascii() {
+        return;
+    }
     let mut runs: SmallVec<[(usize, usize); 4]> = SmallVec::new();
     // Runs not yet followed by an opening quote.
     let mut pending: SmallVec<[(usize, usize); 4]> = SmallVec::new();
