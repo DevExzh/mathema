@@ -112,16 +112,16 @@ fn losses_are_reported_on_every_route() {
 }
 
 /// UnicodeMath has no text faces (UTN #28 section 3.15): text in one is
-/// written in its math alphanumerics, quoted, and reported; quoted
-/// characters read back as they are, so the text reads back as those
-/// characters, without the face.
+/// written quoted in its own characters and the face is reported; it reads
+/// back as that text, without the face.
 #[test]
-fn text_styles_are_written_as_math_alphanumerics_and_reported() {
+fn text_styles_keep_their_characters_and_are_reported() {
     for (latex, written) in [
-        (r"\textbf{bold}", "\"𝐛𝐨𝐥𝐝\""),
-        (r"\textit{it}", "\"𝑖𝑡\""),
-        (r"\texttt{ab1}", "\"𝚊𝚋𝟷\""),
-        (r"\textsf{a b}", "\"𝖺 𝖻\""),
+        (r"\textbf{bold}", "\"bold\""),
+        (r"\textbf{A}", "\"A\""),
+        (r"\textit{it}", "\"it\""),
+        (r"\texttt{ab1}", "\"ab1\""),
+        (r"\textsf{a b}", "\"a b\""),
     ] {
         let read = from_latex(latex).unwrap();
         let (unicode, diagnostics) = read.to_unicode_math_with_diagnostics().unwrap();
@@ -129,7 +129,7 @@ fn text_styles_are_written_as_math_alphanumerics_and_reported() {
         assert!(
             names(
                 diagnostics.into_iter().map(|d| d.message),
-                "math alphanumerics"
+                "written without that style"
             ),
             "{latex}"
         );
@@ -143,6 +143,25 @@ fn text_styles_are_written_as_math_alphanumerics_and_reported() {
         assert_eq!(
             convert(&unicode, Format::UnicodeMath, Format::UnicodeMath).unwrap(),
             unicode
+        );
+    }
+    // Under a math alphabet the report says nothing of what was written: the
+    // alphabet's own letters, or the text's.
+    for latex in [r"\mathrm{\textbf{A}}", r"\mathbf{\textit{x!}}"] {
+        let (_, diagnostics) = from_latex(latex)
+            .unwrap()
+            .to_unicode_math_with_diagnostics()
+            .unwrap();
+        let messages: Vec<_> = diagnostics.into_iter().map(|d| d.message).collect();
+        assert!(
+            messages
+                .iter()
+                .any(|m| m.contains("written without that style")),
+            "{latex}: {messages:?}"
+        );
+        assert!(
+            !messages.iter().any(|m| m.contains("math alphanumerics")),
+            "{latex}: {messages:?}"
         );
     }
     // Quoted math alphanumerics are those characters, and plain text of them

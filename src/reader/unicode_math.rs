@@ -1834,6 +1834,11 @@ impl CompactParser {
                     movable_limits: false,
                 })
             },
+            // A brace after its base (`x⏞`) is the brace before it (`⏞x`)
+            // and the brace above it (`x┴⏞`): `\overbrace`, a symbol above.
+            ('\u{23DE}', AccentPosition::Above) | ('\u{23DF}', AccentPosition::Below) if wide => {
+                self.push_bracket(base, accent, position)
+            },
             _ => self.push_node(CompactNode::Accent {
                 base,
                 accent,

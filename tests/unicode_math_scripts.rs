@@ -527,13 +527,16 @@ fn a_sibling_prime_after_any_token_reads_back_a_sibling() {
         r"\mathrm{\text{(}}",
         r"\mathrm{☃}",
         r"\operatorname{x!}",
+        // Round 10: text faces, nested styled text, operators an n-ary
+        // operator takes as its n-aryand.
+        r"\textbf{A}",
+        r"\text{𝐀}",
+        r"\mathrm{\text{(}\mathrm{\text{sin}}}",
+        r"\to",
     ];
-    // As on main: an n-ary operator whose n-aryand is an operator takes the
-    // prime as its script on reading (a follow-up), and a symbol the reader
-    // keeps as text (`☃`) takes the prime into that text.
+    // As on main: a symbol the reader keeps as text (`☃`) takes the prime
+    // into that text.
     let known = [
-        r"\sum +\prime",
-        r"\sum =\prime",
         r"\mathrm{☃}\prime",
         r"\sum \mathrm{☃}\prime",
         r"\mathrm{\mathrm{☃}\prime}",
@@ -753,5 +756,95 @@ fn separator_glyphs_mathchoice_null_sides_and_punctuated_names_read_back() {
         )
         .unwrap(),
         "x(′"
+    );
+}
+
+/// Round 10 of review: on every route (one-shot, builder, heap and compact
+/// writer) these are written alike and read back with the source's
+/// structure: a name with a backslash after a letter is quoted, text in a
+/// nested styled scope joins the quoted text before it, a chain of scripts
+/// on nothing before a dropped size is grouped only where a script would
+/// lead what follows, a dingbat digit or a symbol the reader keeps as text
+/// is a separator glyph, primes after an n-ary operator with an operator
+/// n-aryand are grouped, and a brace after its base reads as before it.
+#[test]
+fn round_ten_spellings_read_back_on_every_route() {
+    use mathema::{Config, write_compact_expr, write_expr};
+    let cases = [
+        (
+            Format::MathML,
+            "<math><mi>a</mi><mi>x\\┤</mi></math>",
+            "a\"x\\\\┤\"",
+        ),
+        (
+            Format::MathML,
+            "<math><mi>a</mi><mi>b(</mi><mo>′</mo></math>",
+            "ab(′",
+        ),
+        (
+            Format::LaTeX,
+            r"\mathrm{\text{(}\mathrm{\text{sin}}}",
+            "\"(sin\"",
+        ),
+        (
+            Format::LaTeX,
+            r"{}^i{}^j{\tiny{}^m}{\tiny}",
+            "〖〗^i〖〗^j〖〗^m",
+        ),
+        (
+            Format::LaTeX,
+            r"{}^i{}^j{\tiny{}^m}a",
+            "〖〖〗^i〗〖〖〗^j〗〖〖〗^m〗 a",
+        ),
+        (Format::LaTeX, r"{{}^m\tiny}a", "〖〖〗^m〗a"),
+        (Format::UnicodeMath, "├0(║❶┤0)", "├0(║❶┤0)"),
+        (Format::UnicodeMath, "■(├0(║❶┤0)&b)", "■(├0(║❶┤0)&b)"),
+        (Format::UnicodeMath, "├3[├2(║➓┤2)┤3]", "├3[├2(║➓┤2)┤3]"),
+        (Format::UnicodeMath, "├0(x║☃y┤0)", "├0(x║☃y┤0)"),
+        (Format::LaTeX, r"\bigl(\sum+\prime\bigr.", "├1(∑ +〖′〗┤1 "),
+        (Format::LaTeX, r"\bigl(\sum=″_a\bigr.", "├1(∑ =〖″_a〗┤1 "),
+        (
+            Format::LaTeX,
+            r"\bigl({\sum+}\prime\prime^n\bigr.",
+            "├1(∑ +〖′〗〖′^n〗┤1 ",
+        ),
+        (Format::UnicodeMath, "x⏞", "⏞x"),
+        (Format::UnicodeMath, "x⏞+y", "⏞x+y"),
+        (Format::UnicodeMath, "x⏟", "⏟x"),
+    ];
+    let config = Config::default();
+    for (from, input, written) in cases {
+        let source = convert(input, from, Format::MathML).unwrap();
+        let parsed = match from {
+            Format::LaTeX => mathema::from_latex(input),
+            Format::MathML => mathema::from_mathml(input),
+            _ => mathema::from_unicode_math(input),
+        }
+        .unwrap();
+        for unicode in [
+            convert(input, from, Format::UnicodeMath).unwrap(),
+            parsed.to_unicode_math().unwrap(),
+            write_expr(&parsed.expr(), Format::UnicodeMath, &config).unwrap(),
+            write_compact_expr(parsed.compact_expr(), Format::UnicodeMath, &config).unwrap(),
+        ] {
+            assert_eq!(unicode, written, "{input}");
+            let reread = convert(&unicode, Format::UnicodeMath, Format::MathML).unwrap();
+            let expected = match from {
+                // Names read back split into their letters and symbols, and
+                // the text recovered from a bracket takes the prime.
+                Format::MathML if input.contains("b(") => "mi(a) mi(b) mtext((′)".to_owned(),
+                Format::MathML => "mi(a) mtext(x\\┤)".to_owned(),
+                // The text reads back as one.
+                _ if input.contains("sin") => "mtext((sin)".to_owned(),
+                _ => support::structure(&source),
+            };
+            assert_eq!(support::structure(&reread), expected, "{input}: {unicode}");
+        }
+    }
+    // A separator glyph outside a pair after a symbol the reader keeps as
+    // text is part of that text, not marks it would show.
+    assert_eq!(
+        convert("├0║☃║0┤", Format::UnicodeMath, Format::UnicodeMath).unwrap(),
+        "☃0"
     );
 }

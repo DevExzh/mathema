@@ -1417,20 +1417,57 @@ fn ordinary_middle(glyph: &str) -> Option<char> {
     single_char(glyph).filter(|&c| match c {
         c if c.is_ascii() => c.is_ascii_alphanumeric(),
         // Punctuation, arrows, operators, technical signs, shapes: no
-        // letter or digit, and most ordinary symbols (a quick answer).
-        '\u{2000}'..='\u{206F}' | '\u{2190}'..='\u{245F}' | '\u{2500}'..='\u{2BFF}' => false,
+        // letter or digit, and most ordinary symbols (a quick answer). The
+        // dingbat digits (`❶`, U+2776 to U+2793) are numbers.
+        '\u{2000}'..='\u{206F}'
+        | '\u{2190}'..='\u{245F}'
+        | '\u{2500}'..='\u{2775}'
+        | '\u{2794}'..='\u{2BFF}' => false,
         c => c.is_alphanumeric(),
     })
 }
 
 /// Write a separator of glyph `glyph` (see [`fixed_middle`]) outside a pair:
 /// between null sides of fixed size, which the reader drops (`├0 ║0┤0 `).
+///
+/// After a character the reader keeps as text (`☃`) the input from it on is
+/// recovered as text, which would show the marks: there the glyph is written
+/// alone, as part of that text (`☃0`).
 #[cold]
 #[inline(never)]
 fn write_lone_middle(out: &mut dyn UnicodeSink, glyph: &str) {
+    if out
+        .chars()
+        .next_back()
+        .is_some_and(|c| !c.is_ascii() && crate::reader::unicode_math::reads_as_text(c))
+    {
+        out.push_str(glyph);
+        return;
+    }
     out.push_str("├0 ║");
     out.push_str(glyph);
     out.push_str("┤0 ");
+}
+
+/// A separator glyph in a pair of delimiters of fixed size: a letter or
+/// digit ([`fixed_middle`]), or a symbol the reader keeps as text written
+/// bare (`☃`), which after its mark it reads as the symbol (`├0(║☃┤0)`).
+#[cold]
+#[inline(never)]
+fn pair_middle(kind: SymbolKind, glyph: &str) -> Option<char> {
+    fixed_middle(kind, glyph).or_else(|| text_middle(kind, glyph))
+}
+
+/// A symbol of a pair of delimiters of fixed size written as a separator
+/// glyph ([`pair_middle`]) though not a letter or digit: one non-ASCII
+/// character the reader keeps as text written bare (`☃`). ASCII ones are
+/// written as literals (`\@`).
+fn text_middle(kind: SymbolKind, glyph: &str) -> Option<char> {
+    single_char(glyph).filter(|&c| {
+        kind == SymbolKind::Ordinary
+            && !c.is_ascii()
+            && crate::reader::unicode_math::reads_as_text(c)
+    })
 }
 
 fn writes_middle(delim: &str) -> bool {
@@ -1612,15 +1649,11 @@ fn write_undefined_command_name(out: &mut dyn UnicodeSink, name: &str) {
     out.push('"');
 }
 
-/// Quoted text, with `\"` for a quote and `\\` for a backslash in it (UTN
-/// #28 sections 3.2 and 3.15).
-/// Ordinary text (UTN #28 section 3.15), quoted. A style other than upright
-/// is carried by the characters, as for math variables (section 4.1): each
-/// letter and digit with a math alphanumeric form of the style is written in
-/// it (`\textbf{bold}` as `"𝐛𝐨𝐥𝐝"`), which the reader reads back as text of
-/// that style. [`text_style_loss`] reports a text with letters or digits that
-/// have none.
-fn write_quoted_text(out: &mut dyn UnicodeSink, style: TextStyle, text: &str) {
+/// Ordinary text (UTN #28 section 3.15), quoted, with `\"` for a quote and
+/// `\\` for a backslash in it (sections 3.2 and 3.15). The characters are
+/// written as they are: UnicodeMath has no text faces, so a text style is
+/// dropped ([`text_style_loss`]) and the text keeps its own code points.
+fn write_quoted_text(out: &mut dyn UnicodeSink, text: &str) {
     // `""` is no text (it is read as two quotes); an empty text is nothing,
     // which the zero-width space writes.
     if text.is_empty() {
@@ -1632,34 +1665,23 @@ fn write_quoted_text(out: &mut dyn UnicodeSink, style: TextStyle, text: &str) {
         if matches!(c, '"' | '\\') {
             out.push('\\');
         }
-        out.push(crate::unicode::fonts::styled_char(c, style).unwrap_or(c));
+        out.push(c);
     }
     out.push('"');
 }
 
-/// The loss of writing text of `style` as [`write_quoted_text`] does.
-/// UnicodeMath has no text faces (UTN #28 section 3.15): the reader keeps
-/// quoted characters as they are, so plain text reads back, and text in any
-/// other style is written with the math alphanumerics of the style its
-/// letters and digits have and read back as those characters, without the
-/// style.
+/// The loss of writing text of `style`: UnicodeMath has no text faces (UTN
+/// #28 section 3.15), so the text is written without its style (in its own
+/// characters, or in those of an enclosing math alphabet) and read back as
+/// ordinary text.
 fn text_style_loss(style: TextStyle, text: &str) -> Option<String> {
-    use crate::unicode::fonts::styled_char;
     if style == TextStyle::Normal || text.chars().all(char::is_whitespace) {
         return None;
     }
-    let has_form = |c: char| styled_char(c, style).is_some_and(|form| form != c);
-    Some(if text.chars().any(has_form) {
-        format!(
-            "UnicodeMath has no {} text; its letters and digits were written as math alphanumerics of that style and the text is read back as those characters, without the style",
-            text_style_name(style)
-        )
-    } else {
-        format!(
-            "UnicodeMath has no {} form of the characters of the text; they were written upright and the text is read back without the style",
-            text_style_name(style)
-        )
-    })
+    Some(format!(
+        "UnicodeMath has no {} text; the text was written without that style and is read back as ordinary text",
+        text_style_name(style)
+    ))
 }
 
 /// The mask of a box (UTN #28 section 3.7) that hides its four sides and
@@ -1776,6 +1798,7 @@ fn write_styled_children(
         // and digits, which written bare would be syntax or recovered text.
         let run = styled_text_run(&children[index..], |node| match node {
             MathNode::Text(_, text) => Some((true, text.as_str())),
+            MathNode::Styled(_, inner) => styled_single_text(inner).map(|text| (true, text)),
             MathNode::Identifier(name) | MathNode::Number(name) => {
                 Some((quotes_name(name), name.as_str()))
             },
@@ -1791,10 +1814,13 @@ fn write_styled_children(
                     MathNode::Text(_, text)
                     | MathNode::Identifier(text)
                     | MathNode::Number(text)
-                    | MathNode::Symbol(_, text) => Some(text.as_str()),
+                    | MathNode::Symbol(_, text) => Some((text_style, text.as_str())),
+                    MathNode::Styled(nested, inner) => {
+                        styled_single_text(inner).map(|text| (*nested, text))
+                    },
                     _ => None,
                 });
-            let written = write_styled_run(out, texts, text_style, run.quoted);
+            let written = write_styled_run(out, texts, run.quoted);
             separate_after_script(
                 out,
                 start,
@@ -1896,19 +1922,40 @@ fn is_text_like(value: &str) -> bool {
     recovers_text(value)
 }
 
-/// Write the text of a styled run in its style, quoted (with `"` and `\`
-/// escaped) or bare. Returns whether anything was written.
+/// The text of a styled scope that holds just one text (the `sin` of
+/// `\mathrm{\text{(}\mathrm{\text{sin}}}`), which joins the run of text it
+/// is next to: written apart after a quoted run, its letters would be read as
+/// a name.
+fn styled_single_text(children: &[MathNode]) -> Option<&str> {
+    match children {
+        [MathNode::Text(_, text)] => Some(text),
+        _ => None,
+    }
+}
+
+/// [`styled_single_text`] in the compact AST.
+fn styled_single_text_c(arena: &AstArena, span: crate::ast::compact::NodeSpan) -> Option<&str> {
+    match *arena.children(span) {
+        [id] => match *arena.node(id) {
+            CompactNode::Text(_, sid) => Some(arena.str_val(sid)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Write the text of a styled run, each piece in its style, quoted (with
+/// `"` and `\` escaped) or bare. Returns whether anything was written.
 fn write_styled_run<'a>(
     out: &mut dyn UnicodeSink,
-    texts: impl Iterator<Item = &'a str>,
-    text_style: TextStyle,
+    texts: impl Iterator<Item = (TextStyle, &'a str)>,
     quoted: bool,
 ) -> bool {
     let start = out.len();
     if quoted {
         out.push('"');
     }
-    for text in texts {
+    for (text_style, text) in texts {
         for c in text.chars() {
             if quoted && matches!(c, '"' | '\\') {
                 out.push('\\');
@@ -1933,7 +1980,7 @@ enum LeadKind {
     Switched,
     /// A script on nothing.
     Script,
-    /// Written as nothing.
+    /// Written as nothing: a switch, or a group of nothing but switches.
     Switch,
     /// Takes no leading script.
     Apart,
@@ -1952,6 +1999,13 @@ fn lead_kind(node: &MathNode) -> LeadKind {
         },
         MathNode::Row(children) if switched_empty_base_script(children) => LeadKind::Switched,
         MathNode::StyleSwitch(_) | MathNode::SizeSwitch(_) => LeadKind::Switch,
+        MathNode::Row(children)
+            if children.iter().all(|child| {
+                matches!(child, MathNode::StyleSwitch(_) | MathNode::SizeSwitch(_))
+            }) =>
+        {
+            LeadKind::Switch
+        },
         MathNode::PreScripts { .. }
         | MathNode::Symbol(SymbolKind::Close, _)
         | MathNode::Space(_)
@@ -1972,6 +2026,16 @@ fn lead_kind_c(arena: &AstArena, id: NodeId) -> LeadKind {
         },
         CompactNode::Row(span) if switched_empty_base_script_c(arena, span) => LeadKind::Switched,
         CompactNode::StyleSwitch(_) | CompactNode::SizeScale(_) => LeadKind::Switch,
+        CompactNode::Row(span)
+            if arena.children(span).iter().all(|&child| {
+                matches!(
+                    *arena.node(child),
+                    CompactNode::StyleSwitch(_) | CompactNode::SizeScale(_)
+                )
+            }) =>
+        {
+            LeadKind::Switch
+        },
         CompactNode::PreScripts { .. }
         | CompactNode::Symbol(SymbolKind::Close, _)
         | CompactNode::Space(_)
@@ -1980,15 +2044,9 @@ fn lead_kind_c(arena: &AstArena, id: NodeId) -> LeadKind {
     }
 }
 
-/// The indices of the scripts on nothing of a list (`kinds`) to write in a
-/// group of their own. A group of dropped switches around one (`{\tiny{}^m}`)
-/// is written as the script alone, which would lead what follows
-/// (`{\tiny{}^m}a`), so it is grouped when what follows is written as
-/// something it would lead (`〖〖〗^m〗 a`). That group would in turn be led
-/// by a script on nothing before it, which is then grouped too.
 /// Whether `id` may be a script on nothing to group (see
 /// [`groups_script_c`]): a script on an empty base, or a group that starts
-/// with a switch.
+/// or ends with a switch.
 #[inline]
 fn may_group_script_c(arena: &AstArena, id: NodeId) -> bool {
     match *arena.node(id) {
@@ -1997,12 +2055,18 @@ fn may_group_script_c(arena: &AstArena, id: NodeId) -> bool {
         | CompactNode::SubSup { base, .. } => {
             matches!(*arena.node(base), CompactNode::Row(span) if span.is_empty())
         },
-        CompactNode::Row(span) => arena.children(span).first().is_some_and(|&first| {
-            matches!(
-                *arena.node(first),
-                CompactNode::StyleSwitch(_) | CompactNode::SizeScale(_)
-            )
-        }),
+        // A group of switches and one script has a switch at one end.
+        CompactNode::Row(span) => {
+            let children = arena.children(span);
+            let switch = |id: &NodeId| {
+                matches!(
+                    *arena.node(*id),
+                    CompactNode::StyleSwitch(_) | CompactNode::SizeScale(_)
+                )
+            };
+            children.len() > 1
+                && (children.first().is_some_and(switch) || children.last().is_some_and(switch))
+        },
         _ => false,
     }
 }
@@ -2053,7 +2117,7 @@ fn write_symbol_c(
 ) -> bool {
     if within
         && let CompactNode::Symbol(kind, sid) = *arena.node(id)
-        && let Some(glyph) = fixed_middle(kind, arena.str_val(sid))
+        && let Some(glyph) = pair_middle(kind, arena.str_val(sid))
     {
         out.push('║');
         out.push(glyph);
@@ -2063,6 +2127,13 @@ fn write_symbol_c(
     false
 }
 
+/// The indices of the scripts on nothing of a list (`kinds`) to write in a
+/// group of their own. A group of dropped switches around one (`{\tiny{}^m}`)
+/// is written as the script alone, which would lead what follows
+/// (`{\tiny{}^m}a`), so it is grouped when what follows is written as
+/// something it would lead (`〖〖〗^m〗 a`). That group would in turn be led
+/// by a script on nothing before it, which is then grouped too, and so on
+/// back. A group of nothing but switches is written as nothing.
 #[cold]
 #[inline(never)]
 fn grouped_scripts(kinds: &[LeadKind]) -> SmallVec<[usize; 2]> {
@@ -2082,7 +2153,9 @@ fn grouped_scripts(kinds: &[LeadKind]) -> SmallVec<[usize; 2]> {
             grouped.push(index);
         }
         led = wrap || kind == LeadKind::Led;
-        wrapped_next = wrap && kind == LeadKind::Switched;
+        // A group written for a script is itself led by a script on nothing
+        // before it (`〖〖〗^i〗〖〖〗^j〗〖〖〗^m〗 a`).
+        wrapped_next = wrap;
     }
     grouped
 }
@@ -2143,10 +2216,10 @@ fn write_node(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
         // (UTN #28 sections 2.1 and 3.2).
         MathNode::Symbol(_, s) if is_literal_symbol(s) => write_literal(out, s),
         // As a name (`′\┤0`).
-        MathNode::Symbol(_, s) if quotes_name(s) => write_quoted_text(out, TextStyle::Normal, s),
+        MathNode::Symbol(_, s) if quotes_name(s) => write_quoted_text(out, s),
         MathNode::Symbol(kind, s) if fixed_middle(*kind, s).is_some() => write_lone_middle(out, s),
         MathNode::Symbol(_, s) => out.push_str(s),
-        MathNode::Text(text_style, s) => write_quoted_text(out, *text_style, s),
+        MathNode::Text(_, s) => write_quoted_text(out, s),
         MathNode::StyleSwitch(_) | MathNode::SizeSwitch(_) | MathNode::LineBreak => {},
         MathNode::Attributed { content, .. } => write_node(out, content, style),
         MathNode::Space(r) => {
@@ -3477,6 +3550,78 @@ fn is_prime_run(glyph: &str) -> bool {
     !glyph.is_empty() && glyph.chars().all(is_prime_char)
 }
 
+/// Whether `node` is written starting with primes: primes, or scripts on
+/// them (`′_a`).
+#[inline]
+fn starts_with_prime(node: &MathNode) -> bool {
+    match node {
+        MathNode::Symbol(_, glyph) => is_prime_run(glyph),
+        MathNode::Subscript { base, .. }
+        | MathNode::Superscript { base, .. }
+        | MathNode::SubSup { base, .. } => {
+            matches!(&**base, MathNode::Symbol(_, glyph) if is_prime_run(glyph))
+        },
+        _ => false,
+    }
+}
+
+/// [`starts_with_prime`] in the compact AST.
+#[inline]
+fn starts_with_prime_c(arena: &AstArena, id: NodeId) -> bool {
+    let prime = |id: NodeId| matches!(*arena.node(id), CompactNode::Symbol(_, sid) if is_prime_run(arena.str_val(sid)));
+    match *arena.node(id) {
+        CompactNode::Symbol(_, sid) => is_prime_run(arena.str_val(sid)),
+        CompactNode::Subscript { base, .. }
+        | CompactNode::Superscript { base, .. }
+        | CompactNode::SubSup { base, .. } => prime(base),
+        _ => false,
+    }
+}
+
+/// Whether the node at `index` of a list, which starts with primes
+/// ([`starts_with_prime`]), is written in a group of its own: after an n-ary
+/// operator whose n-aryand is an operator (`∑ +`), the reader would take the
+/// primes as the n-ary's superscript (`〖∑ +〗^′`), so they and the primes
+/// that follow them are grouped (`∑ + 〖′〗〖′_a〗`).
+#[cold]
+#[inline(never)]
+fn groups_prime<N: std::borrow::Borrow<MathNode>>(nodes: &[N], index: usize) -> bool {
+    for node in nodes[..index].iter().rev().map(std::borrow::Borrow::borrow) {
+        match node {
+            MathNode::StyleSwitch(_) => {},
+            node if starts_with_prime(node) => {},
+            MathNode::Nary { body, .. } => {
+                return matches!(
+                    &**body,
+                    MathNode::Symbol(SymbolKind::BinaryOp | SymbolKind::Relation, _)
+                );
+            },
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// [`groups_prime`] in the compact AST.
+#[cold]
+#[inline(never)]
+fn groups_prime_c(arena: &AstArena, children: &[NodeId], index: usize) -> bool {
+    for &id in children[..index].iter().rev() {
+        match *arena.node(id) {
+            CompactNode::StyleSwitch(_) => {},
+            _ if starts_with_prime_c(arena, id) => {},
+            CompactNode::Nary { body, .. } => {
+                return matches!(
+                    *arena.node(body),
+                    CompactNode::Symbol(SymbolKind::BinaryOp | SymbolKind::Relation, _)
+                );
+            },
+            _ => return false,
+        }
+    }
+    false
+}
+
 fn is_prime_glyph(glyph: &str) -> bool {
     let mut chars = glyph.chars();
     chars.next().is_some_and(is_prime_char) && chars.next().is_none()
@@ -4083,7 +4228,7 @@ fn breaks_word(name: &str) -> bool {
 /// a letter (`<mi>(</mi>`) is a literal, or the reader would build with it.
 fn push_word(out: &mut dyn UnicodeSink, word: &str) {
     if quotes_name(word) {
-        write_quoted_text(out, TextStyle::Normal, word);
+        write_quoted_text(out, word);
         return;
     }
     if is_literal_symbol(word) {
@@ -4118,7 +4263,7 @@ fn quotes_mixed_name(name: &str) -> bool {
 /// letters into one word again.
 fn write_identifier(out: &mut dyn UnicodeSink, name: &str) {
     if quotes_name(name) {
-        write_quoted_text(out, TextStyle::Normal, name);
+        write_quoted_text(out, name);
         return;
     }
     if name.len() == 1 {
@@ -4630,9 +4775,13 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
             } else {
                 within = within.saturating_sub(1);
             }
+        } else if index > 0 && starts_with_prime(selected) && groups_prime(nodes, index) {
+            out.push('〖');
+            write_node(out, selected, current_style);
+            out.push('〗');
         } else if within > 0
             && let MathNode::Symbol(kind, glyph) = selected
-            && let Some(glyph) = fixed_middle(*kind, glyph)
+            && let Some(glyph) = pair_middle(*kind, glyph)
         {
             middle = true;
             out.push('║');
@@ -5719,6 +5868,9 @@ fn write_styled_children_c(
         // As in `write_styled_children`.
         let leaf = |id: &NodeId| match *arena.node(*id) {
             CompactNode::Text(_, sid) => Some((true, arena.str_val(sid))),
+            CompactNode::Styled(_, span) => {
+                styled_single_text_c(arena, span).map(|text| (true, text))
+            },
             CompactNode::Identifier(sid) | CompactNode::Number(sid) => {
                 let name = arena.str_val(sid);
                 Some((quotes_name(name), name))
@@ -5737,6 +5889,7 @@ fn write_styled_children_c(
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric()),
             CompactNode::Text(..) => false,
+            CompactNode::Styled(_, span) => styled_single_text_c(arena, span).is_none(),
             _ => true,
         };
         let run = if plain {
@@ -5749,10 +5902,14 @@ fn write_styled_children_c(
             styled_text_run(&children[index..], leaf)
         };
         if run.len > 1 || run.quoted {
-            let texts = children[index..index + run.len]
-                .iter()
-                .filter_map(|id| leaf(id).map(|(_, text)| text));
-            let written = write_styled_run(out, texts, text_style, run.quoted);
+            let texts = children[index..index + run.len].iter().filter_map(|id| {
+                let style = match *arena.node(*id) {
+                    CompactNode::Styled(nested, _) => nested,
+                    _ => text_style,
+                };
+                leaf(id).map(|(_, text)| (style, text))
+            });
+            let written = write_styled_run(out, texts, run.quoted);
             separate_after_script(
                 out,
                 start,
@@ -5816,15 +5973,13 @@ fn write_node_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
             write_literal(out, arena.str_val(sid))
         },
         CompactNode::Symbol(_, sid) if quotes_name(arena.str_val(sid)) => {
-            write_quoted_text(out, TextStyle::Normal, arena.str_val(sid));
+            write_quoted_text(out, arena.str_val(sid));
         },
         CompactNode::Symbol(kind, sid) if fixed_middle(kind, arena.str_val(sid)).is_some() => {
             write_lone_middle(out, arena.str_val(sid));
         },
         CompactNode::Symbol(_, sid) => out.push_str(arena.str_val(sid)),
-        CompactNode::Text(text_style, sid) => {
-            write_quoted_text(out, text_style, arena.str_val(sid))
-        },
+        CompactNode::Text(_, sid) => write_quoted_text(out, arena.str_val(sid)),
         CompactNode::Space(r) => {
             let basis = arena.space_basis(id);
             write_unicode_space(out, crate::ast::style::local_space_width(r, basis, style));
@@ -7128,13 +7283,11 @@ fn write_nodes_c_tracking(
         if let CompactNode::Identifier(sid) = *arena.node(id)
             && word.is_some()
             && out.as_bytes().last().is_some_and(u8::is_ascii_alphabetic)
-            && arena
-                .str_val(sid)
-                .as_bytes()
-                .first()
-                .is_some_and(u8::is_ascii_alphabetic)
+            && let name = arena.str_val(sid)
+            && !name.is_empty()
+            && name.bytes().all(|b| b.is_ascii_alphabetic())
         {
-            out.push_str(arena.str_val(sid));
+            out.push_str(name);
             continue;
         }
         let selected = select_mathchoice_c(arena, id, current_style);
@@ -7203,9 +7356,18 @@ fn write_nodes_c_tracking(
             } else {
                 within = within.saturating_sub(1);
             }
+        } else if index > 0
+            && starts_with_prime_c(arena, selected)
+            && groups_prime_c(arena, children, index)
+        {
+            out.push('〖');
+            write_node_c(out, arena, selected, current_style);
+            out.push('〗');
         } else if let CompactNode::Symbol(kind, sid) = node {
             let glyph = arena.str_val(sid);
-            if writes_bare_symbol(kind, glyph) {
+            if writes_bare_symbol(kind, glyph)
+                && (within == 0 || kind != SymbolKind::Ordinary || glyph.is_ascii())
+            {
                 out.push_str(glyph);
             } else {
                 middle = write_symbol_c(out, arena, selected, current_style, within > 0);
@@ -7432,6 +7594,19 @@ fn needs_space_before_c_with_style(arena: &AstArena, id: NodeId, style: MathStyl
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn separator_glyphs_are_the_letters_and_digits() {
+        for c in (0..=0x2FFF_u32).filter_map(char::from_u32) {
+            let glyph = c.encode_utf8(&mut [0; 4]).to_owned();
+            let expected = if c.is_ascii() {
+                c.is_ascii_alphanumeric()
+            } else {
+                c.is_alphanumeric()
+            };
+            assert_eq!(ordinary_middle(&glyph).is_some(), expected, "{c:?}");
+        }
+    }
+
     #[test]
     fn literal_symbols_match_the_reader() {
         use crate::reader::unicode_math::{is_literal_delimiter, is_literal_operator};

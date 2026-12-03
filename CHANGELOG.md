@@ -480,15 +480,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cells, wide accents, stretchy brackets other than braces, a fixed
   `\overbar`, delimiters UTN #28 has no character for, unknown operator
   names, a math alphabet on symbols without a styled form, text in a face
-  that does not cover all of it, a symbol read back in another class (`⟌`),
+  (UnicodeMath has none, so the text keeps its own characters), a symbol read back in another class (`⟌`),
   `\sideset`, line breaks and backgrounds, a `\middle` outside its fence's
   own list, a group that starts or ends with an operator (`{x=}a`), and the
   decimal point of a number in a text face (`\mathbf{0.5}`). Dropped font sizes, including the
   size of the whole equation (MathML `mathsize` on `<math>`, OMML `w:sz`),
   are `Info`; every other loss is a `Warning`.
-- UnicodeMath writes what it can express instead (UTN #28): a text style as
-  math alphanumerics in quoted text when every character has the face
-  (`\textbf{bold}` as `"𝐛𝐨𝐥𝐝"`), movable limits outside display style as
+- UnicodeMath writes what it can express instead (UTN #28): movable limits outside display style as
   scripts (`∑2_i`), `_ ^ " # $ % & @ \ ~ '` and brackets as literal operators
   (`\#`, `\[`, `` \` ``, and a bracket used as a letter), brackets of fixed
   size and TeX's `\bigl`/`\bigr` pairs as `├0(x┤0)` and `├1(x┤1)` (a lone
@@ -503,7 +501,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   base (`〖V_b〗^2` is `{V_b}^2`, not an inner atom), `\〖` and `\〗` as
   literal symbols, and private-use and pictograph characters as symbols.
   A brace without a label is a prefix operator after an operand too
-  (`x⏞(a+b)` braces `a+b`; `x⏞` alone still braces `x`), and `\⏞`, `\│` are
+  (`x⏞(a+b)` braces `a+b`; `x⏞` alone still braces `x`, as `⏞x` does), and `\⏞`, `\│` are
   literal symbols. A blank fence side is followed by a second space
   (`├1(┤  a/b`), so a lone sized delimiter stays out of a following fraction;
   a sized blank side is TeX's sized null delimiter (`├1(x┤1 ` is
