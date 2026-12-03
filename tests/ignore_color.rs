@@ -12,17 +12,19 @@ fn ignoring() -> Config {
 
 /// Every text output of a result, for checking that none has a color.
 fn outputs(result: &mathema::ConvertResult) -> Vec<String> {
-    let mut all = vec![
+    let all = vec![
         result.to_latex().unwrap(),
         result.to_mathml().unwrap(),
         result.to_omml().unwrap(),
         result.to_unicode_math().unwrap(),
     ];
     #[cfg(feature = "render")]
-    {
+    let all = {
+        let mut all = all;
         all.push(result.to_svg().unwrap());
         all.push(result.to_svg_text().unwrap());
-    }
+        all
+    };
     all
 }
 
