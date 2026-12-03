@@ -3794,7 +3794,7 @@ impl LatexCompactParser {
         self.push_diagnostic_with_code(
             Diagnostic {
                 kind: DiagnosticKind::Warning,
-                message,
+                message: message.clone(),
                 span: self.source_span_of(&input[..command.len()]),
             },
             DiagnosticCode::ReaderInterpretation,
@@ -3806,9 +3806,30 @@ impl LatexCompactParser {
                 self.arena.push_node(CompactNode::Row(NodeSpan::EMPTY)),
             ));
         }
-        let (rest, color) = self.parse_color_arg(&input[command.len()..])?;
-        let (rest, _) = ws(rest)?;
-        let (rest, content) = if script_argument_boundary(rest) {
+        // A chain of switches (`x^\color{red}\color{blue}a`) is read in a
+        // loop, not by recursion, which no depth guard would bound: each
+        // colours the rest of the chain.
+        let mut colors: SmallVec<[StrId; 4]> = SmallVec::new();
+        let mut rest = input;
+        loop {
+            let (after, color) = self.parse_color_arg(&rest["\\color".len()..])?;
+            colors.push(self.arena.push_str(&color));
+            let (after, _) = ws(after)?;
+            self.ensure_node_budget(after)?;
+            rest = after;
+            if script_rejected_command(rest) != Some("\\color") {
+                break;
+            }
+            self.push_diagnostic_with_code(
+                Diagnostic {
+                    kind: DiagnosticKind::Warning,
+                    message: message.clone(),
+                    span: self.source_span_of(&rest[.."\\color".len()]),
+                },
+                DiagnosticCode::ReaderInterpretation,
+            );
+        }
+        let (rest, mut content) = if script_argument_boundary(rest) {
             (
                 rest,
                 self.arena.push_node(CompactNode::Row(NodeSpan::EMPTY)),
@@ -3816,11 +3837,10 @@ impl LatexCompactParser {
         } else {
             self.parse_script_arg(rest, is_sub)?
         };
-        let color = self.arena.push_str(&color);
-        Ok((
-            rest,
-            self.arena.push_node(CompactNode::Color { color, content }),
-        ))
+        for &color in colors.iter().rev() {
+            content = self.arena.push_node(CompactNode::Color { color, content });
+        }
+        Ok((rest, content))
     }
 
     /// Report a script argument that is the first digit of a longer number

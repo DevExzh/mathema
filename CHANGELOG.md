@@ -1244,7 +1244,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - LaTeX: a `\color` switch or a line break as an unbraced script argument
   (`x^\color{red}a b`, `x^\\`) is an error in Strict mode, as in KaTeX; Lenient
   mode warns, colours the one argument after it and keeps the line break in
-  the list.
+  the list. A chain of such switches is read without recursion, so thousands
+  of them end at a limit instead of overflowing the stack.
 - LaTeX: a large operator is no `\genfrac` delimiter (`\genfrac\intop{}{}{}{a}{b}`
   is `\frac{a}{b}`, with a warning), so the output reads back the same.
 - LaTeX: `\not`'s solidus follows the atom it draws over, as a combining

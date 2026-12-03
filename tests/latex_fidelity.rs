@@ -425,6 +425,10 @@ fn switch_or_line_break_is_no_script_argument() {
             r"\begin{matrix} x \\ y \end{matrix}",
         ),
         (r"^\color{}\colorbox{~}{\bf{}}", ""),
+        (
+            r"x^\color{red}\color{blue}a b",
+            r"x^{\textcolor{red}{\textcolor{blue}{a}}}b",
+        ),
     ] {
         let (out, diagnostics) =
             convert_with_config_and_diagnostics(input, Format::LaTeX, Format::LaTeX, &lenient())
@@ -444,6 +448,24 @@ fn switch_or_line_break_is_no_script_argument() {
         stable_latex(r"x^{\color{red}a}b", Format::LaTeX),
         r"x^{\textcolor{red}{a}}b"
     );
+    // A chain of switches is read without recursion: thousands of them stop
+    // at a limit, with an error, and never overflow the stack. Run on a
+    // small stack so a recursive reader fails here.
+    let chain = std::thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(|| {
+            let input = format!("x^{}a", r"\color{red}".repeat(20_000));
+            let strict = convert_with(&input, Format::LaTeX, Format::LaTeX, &Config::default());
+            assert!(strict.is_err());
+            let lenient = convert_with(&input, Format::LaTeX, Format::LaTeX, &lenient());
+            lenient.map(|out| out.len())
+        })
+        .unwrap()
+        .join()
+        .expect("the chain overflowed the stack");
+    if let Ok(len) = chain {
+        assert!(len > 0);
+    }
 }
 
 // A bare combining mark draws over whatever is written before it, which is
