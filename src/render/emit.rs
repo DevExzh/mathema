@@ -150,6 +150,19 @@ pub(super) fn push_xml_escaped_repaired(out: &mut impl SvgSink, s: &str) {
     }
 }
 
+/// Round a nonnegative scaled coordinate, saturating at `u64::MAX`.
+#[inline]
+pub(super) fn rounded_magnitude(value: f64) -> u64 {
+    // Doubling is exact in binary. The low bit of the truncated double
+    // tells us whether the fraction reached one half, even just below a tie.
+    let twice = value * 2.0;
+    if twice <= f64::from(u32::MAX) {
+        u64::from((twice as u32).div_ceil(2))
+    } else {
+        value.round() as u64
+    }
+}
+
 /// Write a float as a minimal SVG attribute value (up to 3 decimal places,
 /// trailing zeros and a redundant leading zero trimmed), avoiding `std::fmt`.
 /// E.g. `12.0` → `12`, `0.04` → `.04`, `16.5` → `16.5`, `-0.384` → `-.384`.
@@ -162,9 +175,7 @@ pub(crate) fn push_f3(out: &mut impl SvgSink, v: f64) {
     }
 
     let neg = v < 0.0;
-    // Multiply by 1000, round, then split into integer and fractional parts.
-    // Clamp to prevent overflow when casting to u64 (v > ~1.8e16 would overflow).
-    let scaled = (v.abs() * 1000.0).round().min(u64::MAX as f64) as u64;
+    let scaled = rounded_magnitude(v.abs() * 1000.0);
     if scaled == 0 {
         out.push('0');
         return;
@@ -1886,6 +1897,15 @@ mod tests {
             let mut out = String::new();
             push_f3(&mut out, value);
             assert_eq!(out, expected, "{value:?}");
+        }
+    }
+
+    #[test]
+    fn scaled_rounding_matches_round_across_fast_path_boundary() {
+        for boundary in [0.5, 1.5, 1023.5, f64::from(u32::MAX) / 2.0, u64::MAX as f64] {
+            for value in [boundary.next_down(), boundary, boundary.next_up()] {
+                assert_eq!(rounded_magnitude(value), value.round() as u64, "{value:?}");
+            }
         }
     }
 

@@ -9,7 +9,9 @@ use super::SvgLimits;
 use super::SvgMetadata;
 use super::arena::{ArenaBoxKind, LayoutArena, LayoutBoxId};
 use super::emit::SvgSink;
-use super::emit::{canvas_bounds_px, push_f3, push_u64, push_xml_escaped, write_escaped_char};
+use super::emit::{
+    canvas_bounds_px, push_f3, push_u64, push_xml_escaped, rounded_magnitude, write_escaped_char,
+};
 use super::fonts_registry::{self, FontId};
 use super::layout::{BoxKind, LayoutBox};
 use super::subset::GlyphSet;
@@ -90,7 +92,7 @@ fn push_fixed(out: &mut impl SvgSink, v: f64, places: u32) {
     };
 
     let pow = 10u64.pow(places);
-    let scaled = (v * pow as f64).round().min(u64::MAX as f64) as u64;
+    let scaled = rounded_magnitude(v * pow as f64);
     let integer_part = scaled / pow;
     let frac_part = scaled % pow;
 
