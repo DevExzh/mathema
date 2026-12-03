@@ -290,6 +290,20 @@ impl RuleThickness {
         }
     }
 
+    /// The scaled points a LaTeX spelling of the thickness in `style` stands
+    /// for at the nominal ten-point size: a TeX dimension as TeX scans it in
+    /// its own unit, otherwise its exact size (`mu_as_em` when `mu` is
+    /// spelled in the text font's ems).
+    pub(crate) fn intended_sp(self, style: super::style::MathStyle, mu_as_em: bool) -> f64 {
+        match self {
+            Self::Length { value, unit } if unit != LengthUnit::Mu || !mu_as_em => {
+                tex_sp(value, unit) as f64
+            },
+            Self::Css { unit, .. } if !unit.is_font_relative() => self.nominal_sp(),
+            _ => self.text_em(style) * SP_PER_EM,
+        }
+    }
+
     /// The thickness in ems of the text font at the current size (TeX's
     /// `em`) in `style`, at the nominal ten-point size for physical units.
     pub(crate) fn text_em(self, style: super::style::MathStyle) -> f64 {
@@ -376,6 +390,51 @@ pub(crate) fn tex_sp(value: Rational, unit: LengthUnit) -> i64 {
     };
     let sp = i64::try_from(sp).unwrap_or(i64::MAX);
     if value.num() < 0 { -sp } else { sp }
+}
+
+/// The coefficient TeX keeps from `decimal` before the unit multiplies it
+/// (TeX: The Program, §452): the fraction rounded to 2^-16 from at most
+/// seventeen digits, or, in `sp`, the integer part alone.
+pub(crate) fn tex_scanned(decimal: &str, negative: bool, unit: LengthUnit) -> Option<Rational> {
+    const UNITY: i64 = 0x10000;
+    let (whole, fraction) = decimal.split_once('.').unwrap_or((decimal, ""));
+    if !fraction.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let whole: i64 = if whole.is_empty() {
+        0
+    } else {
+        whole.parse().ok()?
+    };
+    let fraction = if unit == LengthUnit::Sp {
+        0
+    } else {
+        // round_decimals
+        let mut a: i64 = 0;
+        for digit in fraction.bytes().take(17).rev() {
+            a = (a + i64::from(digit - b'0') * 2 * UNITY) / 10;
+        }
+        (a + 1) / 2
+    };
+    let scaled = whole.checked_mul(UNITY)?.checked_add(fraction)?;
+    let scaled = i32::try_from(if negative { -scaled } else { scaled }).ok()?;
+    Some(Rational::new(scaled, UNITY as u32))
+}
+
+/// The scaled points TeX scans from a dimension as written (`-0.5em`), at
+/// the nominal ten-point text size; `None` if it is no TeX dimension.
+pub(crate) fn scan_tex_sp(text: &str) -> Option<i64> {
+    let text = text.trim();
+    let (negative, text) = match text.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, text.strip_prefix('+').unwrap_or(text)),
+    };
+    let (number, unit) = split_number(text);
+    let unit = LengthUnit::from_name(unit)?;
+    if number.is_empty() || number == "." {
+        return None;
+    }
+    Some(tex_sp(tex_scanned(number, negative, unit)?, unit))
 }
 
 /// The quad of the math font in `style`, in ems of that style's size.
@@ -699,6 +758,27 @@ mod tex_scan_tests {
     use super::{LengthUnit, Rational, tex_sp};
 
     /// The values TeX gives, from `\showthe\dimexpr`.
+    /// What pdfTeX and XeTeX store for each spelling, from the digits as
+    /// written.
+    #[test]
+    fn spellings_scan_as_tex_does() {
+        for (text, sp) in [
+            ("0.00001em", 10),
+            ("0.000006103515625em", 0),
+            ("0.00006103515625pt", 4),
+            ("-0.000001666666667em", 0),
+            ("-1sp", -1),
+            ("0.9999999999sp", 0),
+            ("0.0000076293945312pt", 0),
+            ("0.0000076293945313pt", 1),
+            ("0.0000076293945312in", 0),
+            ("0.000008in", 72),
+        ] {
+            assert_eq!(super::scan_tex_sp(text), Some(sp), "{text}");
+        }
+        assert_eq!(super::scan_tex_sp("1.2.3pt"), None);
+    }
+
     #[test]
     fn dimensions_scan_as_in_tex() {
         let cases = [

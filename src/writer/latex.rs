@@ -4112,18 +4112,34 @@ fn write_rule_thickness(buf: &mut LatexBuffer, thickness: crate::ast::RuleThickn
             },
             _ => in_em(&mut text),
         }
-        // TeX scans a decimal fraction to 2^-16 of its unit: a rule thinner
-        // than that would be none.
-        if thickness.draws_rule()
-            && RuleThickness::parse_tex_length(&text).is_some_and(RuleThickness::is_zero)
+        // TeX scans a decimal fraction to 2^-16 of its unit: a short
+        // spelling of a tiny rule can scan as none, or as another size
+        // (`0.00001em` is 10sp). Such a rule is spelled in scaled points.
+        let mu_as_em = buf.latex_profile == LatexProfile::PdfLaTeX;
+        let intended = thickness.intended_sp(style, mu_as_em);
+        let scanned = crate::ast::length::scan_tex_sp(&text).unwrap_or(0) as f64;
+        if intended != 0.0
+            && (scanned.signum() != intended.signum()
+                || scanned == 0.0
+                || (scanned - intended).abs() > intended.abs() / 1000.0 + 1.0)
         {
-            buf.report.add(|| {
-                format!(
-                    "a fraction rule of {text} is thinner than TeX reads; it was written as 1sp"
-                )
-            });
+            let exact = intended.round();
+            // At least one scaled point, of the rule's sign.
+            let sp = if exact == 0.0 {
+                intended.signum()
+            } else {
+                exact
+            } as i64;
+            if (intended - sp as f64).abs() > 1e-6 {
+                buf.report.add(|| {
+                    format!(
+                        "a fraction rule of {text} is not a whole number of TeX's scaled points; it was written as {sp}sp"
+                    )
+                });
+            }
             text.clear();
-            text.push_str("1sp");
+            text.push_str(&sp.to_string());
+            text.push_str("sp");
         }
     }
     buf.push_str(&text);

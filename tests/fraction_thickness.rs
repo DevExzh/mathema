@@ -251,6 +251,20 @@ fn negative_tex_rules_keep_their_shifts_where_they_can() {
         diagnostics.iter().any(|d| d.message.contains("negative")),
         "{diagnostics:?}"
     );
+    // A tiny negative rule keeps its sign for pdfLaTeX, which reads
+    // `-0.000001666666667em` as 0sp: it is spelled in scaled points.
+    let pdf = Config::default().with_latex_profile(LatexProfile::PdfLaTeX);
+    let tiny = from_latex(r"\textstyle{a\above -0.00003mu b}").unwrap();
+    let (latex, diagnostics) =
+        mathema::write_expr_with_diagnostics(&tiny.expr(), mathema::Format::LaTeX, &pdf).unwrap();
+    assert!(latex.contains("{-1sp}"), "{latex}");
+    assert!(
+        diagnostics.iter().any(|d| d.message.contains("-1sp")),
+        "{diagnostics:?}"
+    );
+    let (kind, thickness) = latex_fraction(&latex);
+    assert_eq!(kind, FractionKind::Normal, "{latex}");
+    assert!(thickness.is_some_and(RuleThickness::is_negative), "{latex}");
 }
 
 /// The writer spells a thickness with `\genfrac`, keeping its style.
@@ -438,6 +452,12 @@ fn every_spelling_keeps_the_effective_width() {
         thickness.is_some_and(RuleThickness::draws_rule),
         "{standard}"
     );
+    // A rule of exactly four scaled points is 4sp, where a short decimal
+    // (`0.00001em`) would scan as 10sp.
+    let exact = from_mathml(&mfrac("0.000006103515625em")).unwrap();
+    let (latex, diagnostics) = exact.to_latex_with_diagnostics().unwrap();
+    assert_eq!(latex, r"\genfrac{}{}{4sp}{}{a}{b}");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
     for value in ["0.000004em", "0.002%", "0.00002px", "0.00001pt"] {
         let parsed = from_mathml(&mfrac(value)).unwrap();
         let (kind, thickness) = fraction(&parsed.expr().nodes).unwrap();
@@ -451,7 +471,7 @@ fn every_spelling_keeps_the_effective_width() {
             )
             .unwrap();
             assert!(
-                diagnostics.iter().any(|d| d.message.contains("1sp")) == latex.contains("1sp"),
+                diagnostics.iter().any(|d| d.message.contains("sp")) == latex.contains("sp}"),
                 "{value}: {latex} {diagnostics:?}"
             );
             let (kind, thickness) = latex_fraction(&latex);
