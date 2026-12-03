@@ -3926,7 +3926,7 @@ fn empheq_colorbox_sets_background() {
     let src = r"\begin{empheq}[box=\colorbox{yellow}]{align} a &= b \end{empheq}";
     let mathml = from_latex(src).unwrap().to_mathml().unwrap();
     assert!(
-        mathml.contains(r#"<mstyle mathbackground="yellow">"#),
+        mathml.contains("<mpadded ") && mathml.contains(r#"mathbackground="yellow">"#),
         "{mathml}"
     );
     assert!(!mathml.contains("<menclose"), "{mathml}");

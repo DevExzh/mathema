@@ -658,6 +658,14 @@ pub(crate) fn size_attributes(size: FontSize, base_pt: f64) -> String {
 /// A MathType logical size, with the points added to it (`sub+2`).
 pub(crate) const SIZE_ATTRIBUTE: &str = "data-mathema-size";
 
+/// The color box's 0.3em of padding on each side, with no frame.
+pub(crate) const COLORBOX_PADDING: [(&str, &str); 4] = [
+    ("width", "+0.6em"),
+    ("height", "+0.3em"),
+    ("depth", "+0.3em"),
+    ("lspace", "0.3em"),
+];
+
 pub(crate) const LOGICAL_SIZES: [(TypeSize, &str); 7] = [
     (TypeSize::Full, "full"),
     (TypeSize::Sub, "sub"),
@@ -2284,12 +2292,11 @@ fn write_node_in(
             if let Some(bg) = bg_color
                 && border_color.is_none()
             {
-                let mut style = BytesStart::new("mstyle");
-                let background: &str = bg;
-                style.push_attribute(("mathbackground", background));
-                w.write_event(Event::Start(style)).map_err(to_err)?;
+                let mut padded = BytesStart::new("mpadded").with_attributes(COLORBOX_PADDING);
+                padded.push_attribute(("mathbackground", bg));
+                w.write_event(Event::Start(padded)).map_err(to_err)?;
                 write_node(w, inner, display_style)?;
-                return w.close("mstyle");
+                return w.close("mpadded");
             }
             let mut elem = BytesStart::new("menclose");
             elem.push_attribute(("notation", "box"));
@@ -4216,11 +4223,19 @@ fn write_bare_node_fast(
                 }
             });
             if !bg.is_empty() && border.is_empty() {
-                buf.push_str("<mstyle mathbackground=\"");
+                buf.push_str("<mpadded");
+                for (key, value) in COLORBOX_PADDING {
+                    buf.push_str(" ");
+                    buf.push_str(key);
+                    buf.push_str("=\"");
+                    buf.push_str(value);
+                    buf.push_str("\"");
+                }
+                buf.push_str(" mathbackground=\"");
                 xml_escape_into(buf, bg);
                 buf.push_str("\">");
                 write_node_fast(buf, arena, inner, display_style);
-                return close_tag(buf, "mstyle");
+                return close_tag(buf, "mpadded");
             }
             if !bg.is_empty() || !border.is_empty() {
                 buf.push_str("<menclose notation=\"box\" style=\"");

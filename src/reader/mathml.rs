@@ -17,7 +17,9 @@ use crate::error::{
 use crate::reader::Reader as MathReader;
 use crate::unicode::fonts::{is_lone_greek_capital, italic_greek_capitals};
 use crate::unicode::operators::is_ordinary_symbol;
-use crate::writer::mathml::{KERN_ATTRIBUTE, LOGICAL_SIZES, SIZE_ATTRIBUTE, size_attributes};
+use crate::writer::mathml::{
+    COLORBOX_PADDING, KERN_ATTRIBUTE, LOGICAL_SIZES, SIZE_ATTRIBUTE, size_attributes,
+};
 
 /// Nodes the parser marks while it reads.
 type NodeHashSet = HashSet<NodeId, crate::ast::compact::NodeIdBuildHasher>;
@@ -1563,7 +1565,7 @@ impl<'a> MathmlCompactParser<'a> {
                 .as_deref()
                 .is_some_and(|bg| bg.trim().eq_ignore_ascii_case("currentcolor"))
             {
-                self.apply_paint(rule, attrs.color.as_deref(), None)
+                self.apply_mathcolor(rule, attrs.color.as_deref())
             } else {
                 rule
             };
@@ -1652,8 +1654,28 @@ impl<'a> MathmlCompactParser<'a> {
     }
 
     /// `\smash`, `\hphantom` and `\vphantom` as their zeroed dimensions, and
-    /// a rule raised by `voffset`. Other `mpadded` are read as their content.
+    /// a rule raised by `voffset`, and the symmetric padding of a color box.
     fn padded(&mut self, start: &quick_xml::events::BytesStart<'_>, content: NodeId) -> NodeId {
+        if start.attributes_raw().contains("mathbackground")
+            && COLORBOX_PADDING.iter().all(|&(key, expected)| {
+                borrowed_attr(start, key).is_some_and(|v| v.trim() == expected)
+            })
+            && ["voffset", "style"]
+                .iter()
+                .all(|key| borrowed_attr(start, key).is_none())
+            && let Some(bg) = borrowed_attr(start, "mathbackground")
+            && let Some(bg) = self.mathml_paint("mathbackground", Some(&bg))
+        {
+            let bg_color = self.arena.push_str(bg);
+            let border_color = self.arena.push_str("");
+            let content =
+                self.apply_mathcolor(content, borrowed_attr(start, "mathcolor").as_deref());
+            return self.arena.push_css_paint(CompactNode::Boxed {
+                content,
+                bg_color,
+                border_color,
+            });
+        }
         if let CompactNode::Rule {
             width,
             height,
@@ -2524,8 +2546,7 @@ impl<'a> MathmlCompactParser<'a> {
         if let Some(size) = font_size {
             self.give_size(content, size);
         }
-        let content =
-            self.apply_paint(content, attrs.color.as_deref(), attrs.background.as_deref());
+        let content = self.apply_style_paint("mstyle", content, &attrs);
         if let Some(style) = variant {
             // The style's own group scopes a size, as `\mathbf{\large x}`.
             let span = match *self.arena.node(content) {
@@ -3133,39 +3154,34 @@ impl<'a> MathmlCompactParser<'a> {
             && !self.is_empty_style_subtree(content)
         {
             let attrs = MstyleAttributes::read(start);
-            // A TeX color box has padding. The AST has no background that
-            // paints only the existing token or row bounds.
-            if self
-                .mathml_paint("mathbackground", attrs.background.as_deref())
-                .is_some()
-            {
-                self.style_warning(format!(
-                    "mathbackground on <{name}> was omitted to preserve its layout"
-                ));
-            }
-            return self.apply_paint(content, attrs.color.as_deref(), None);
+            return self.apply_style_paint(name, content, &attrs);
         }
         content
     }
 
-    fn apply_paint(
+    fn apply_style_paint(
         &mut self,
-        mut content: NodeId,
-        color: Option<&str>,
-        background: Option<&str>,
+        name: &str,
+        content: NodeId,
+        attrs: &MstyleAttributes<'_>,
     ) -> NodeId {
-        if let Some(bg) = self.mathml_paint("mathbackground", background) {
-            let bg_color = self.arena.push_str(bg);
-            let border_color = self.arena.push_str("");
-            content = self.arena.push_css_paint(CompactNode::Boxed {
-                content,
-                bg_color,
-                border_color,
-            });
+        // A background on a style, row or token paints its existing bounds.
+        // The AST's color box adds space around the content.
+        if self
+            .mathml_paint("mathbackground", attrs.background.as_deref())
+            .is_some()
+        {
+            self.style_warning(format!(
+                "mathbackground on <{name}> was omitted to preserve its layout"
+            ));
         }
+        self.apply_mathcolor(content, attrs.color.as_deref())
+    }
+
+    fn apply_mathcolor(&mut self, content: NodeId, color: Option<&str>) -> NodeId {
         if let Some(color) = self.mathml_paint("mathcolor", color) {
             let color = self.arena.push_str(color);
-            content = self
+            return self
                 .arena
                 .push_css_paint(CompactNode::Color { color, content });
         }
@@ -5329,6 +5345,13 @@ fn has_mathsize(start: &quick_xml::events::BytesStart<'_>) -> bool {
 }
 
 fn get_attr(start: &quick_xml::events::BytesStart<'_>, key: &str) -> Option<String> {
+    borrowed_attr(start, key).map(Cow::into_owned)
+}
+
+fn borrowed_attr<'a>(
+    start: &'a quick_xml::events::BytesStart<'_>,
+    key: &str,
+) -> Option<Cow<'a, str>> {
     if start.attributes_raw().is_empty() {
         return None;
     }
@@ -5339,7 +5362,7 @@ fn get_attr(start: &quick_xml::events::BytesStart<'_>, key: &str) -> Option<Stri
         .with_checks(false)
         .flatten()
         .find(|a| a.key.as_ref() == key)
-        .map(|a| unescape_attr(&a.value).into_owned())
+        .map(|a| attr_text(a.value))
 }
 
 #[derive(Default)]

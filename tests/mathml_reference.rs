@@ -1710,10 +1710,15 @@ fn painted_large_operators_keep_their_limits_and_geometry() {
 }
 
 #[test]
-fn token_and_row_backgrounds_leave_math_geometry_unchanged() {
+fn token_row_and_style_backgrounds_leave_math_geometry_unchanged() {
     for (tag, body, tex) in [
         ("mi", "x", "x"),
         ("mrow", "<msup><mi>x</mi><mn>2</mn></msup>", "x^{2}"),
+        (
+            "mstyle",
+            "<mfrac><mi>a</mi><mi>b</mi></mfrac>",
+            r"\frac{a}{b}",
+        ),
     ] {
         let plain = from_mathml(&format!("<{tag}>{body}</{tag}>")).unwrap();
         for bg in ["yellow", "transparent", "#ff00"] {
@@ -1731,6 +1736,17 @@ fn token_and_row_backgrounds_leave_math_geometry_unchanged() {
             assert_eq!(result.drawing(), plain.drawing());
         }
     }
+    let plain = "<math><mi>y</mi><mo>=</mo><mstyle mathcolor='red'><mfrac><mi>a</mi><mi>b</mi></mfrac></mstyle></math>";
+    let painted =
+        from_mathml(&plain.replace("<mstyle ", "<mstyle mathbackground='yellow' ")).unwrap();
+    let plain = from_mathml(plain).unwrap();
+    assert_eq!(
+        painted.to_latex().unwrap(),
+        r"y= \textcolor{red}{\frac{a}{b}}"
+    );
+    assert_eq!(painted.expr(), plain.expr());
+    #[cfg(feature = "render")]
+    assert_eq!(painted.drawing(), plain.drawing());
 }
 
 #[test]
