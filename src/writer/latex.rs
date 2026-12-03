@@ -315,57 +315,7 @@ fn write_lowered_with_limits(
             u32::from(ch)
         ));
     }
-    if report.is_collecting() && !output.is_ascii() {
-        report_bare_marks(&output, &mut report);
-    }
-    if config.latex_profile == LatexProfile::PdfLaTeX
-        && report.is_collecting()
-        && output.contains("\\char")
-    {
-        report_wide_char_codes(&output, &mut report);
-    }
     Ok((output, report))
-}
-
-/// pdfTeX's `\char` takes 8-bit codes only.
-#[cold]
-#[inline(never)]
-fn report_wide_char_codes(text: &str, report: &mut LossReport) {
-    for (at, _) in text.match_indices("\\char") {
-        let digits = text[at + 5..]
-            .bytes()
-            .take_while(u8::is_ascii_digit)
-            .count();
-        let code = &text[at + 5..at + 5 + digits];
-        if code.parse::<u32>().is_ok_and(|code| code > 255) {
-            report.add(|| {
-                format!("pdfLaTeX output writes \\char{code}, past pdfTeX's 8-bit character codes")
-            });
-        }
-    }
-}
-
-/// A combining mark written as itself draws over the character before it.
-/// After a brace, a math shift, an alignment tab, a script marker or at the
-/// start there is none in math (text writes such a mark by its code), and
-/// TeX and KaTeX draw it over nothing, or join it to what is outside.
-#[cold]
-#[inline(never)]
-fn report_bare_marks(text: &str, report: &mut LossReport) {
-    let mut before = None;
-    for ch in text.chars() {
-        if matches!(before, None | Some('{' | '}' | '$' | '&' | '^' | '_'))
-            && crate::unicode::marks::is_combining_mark(ch)
-        {
-            report.add(|| {
-                format!(
-                    "the combining mark U+{:04X} is written as itself, with no character before it to draw over",
-                    u32::from(ch)
-                )
-            });
-        }
-        before = Some(ch);
-    }
 }
 
 /// What the output does not keep, when the caller asked for it. Reports are
@@ -549,25 +499,11 @@ fn write_sequence(
             .take()
             .or_else(|| i.checked_sub(1).map(|j| children[j]));
 
-        // An atom and `\not`'s solidus after it, which draws over it.
-        if let Some(&next) = children.get(i + 1)
-            && is_not_solidus(arena, next)
-            && is_negation_operand(arena, id)
-        {
-            let marks = solidus_run(arena, &children[i + 1..]);
-            let output_start = buf.len();
-            if i > 0
-                && (needs_space(arena, prev, id)
-                    || (ends_with_command && node_starts_with_ascii_letter(arena, id)))
-                && !buf.ends_with(' ')
-            {
-                buf.push(' ');
-            }
-            write_negation(buf, arena, id, marks);
-            ends_with_command =
-                appended_ends_with_letter_command(buf, output_start, ends_with_command);
-            spacing_prev = Some(id);
-            i += 1 + marks;
+        if let Some(cmd) = scalar_negation_command(arena, &children[i..]) {
+            buf.push_str("\\centernot");
+            buf.command(cmd);
+            ends_with_command = true;
+            i += 2;
             continue;
         }
 
@@ -662,8 +598,7 @@ fn write_sequence(
                     && !buf.ends_with(' ')
                     && !prescript_has_non_attachable_base(arena, id))
                 || (ends_with_command && node_starts_with_ascii_letter(arena, id));
-            // A character code already ends in its space (`\char769 `).
-            if space && !buf.ends_with(' ') {
+            if space {
                 buf.push(' ');
             }
         }
@@ -735,21 +670,11 @@ fn write_escaped_undefined_command(
     buf.push_str("\\mathord{");
     write_styled_text(buf, TextStyle::Normal, name);
     for &group in groups {
+        buf.push_str("\\{");
         let mut children: &[NodeId] = match *arena.node(group) {
             CompactNode::Row(span) => arena.children(span),
             _ => std::slice::from_ref(&group),
         };
-        // A solidus first in the group follows the `\{` on the next read,
-        // and is that brace's: write it so already.
-        let marks = solidus_run(arena, children);
-        if marks > 0 {
-            for _ in 0..marks {
-                buf.push_str("\\not");
-            }
-            buf.push_str("\\relax");
-            children = &children[marks..];
-        }
-        buf.push_str("\\{");
         // A leading script without a base (one that did not become the next
         // node's leading script) is written as the sequence writer writes it
         // after an escaped brace: as the markers alone.
@@ -1800,18 +1725,6 @@ fn write_number_chars(buf: &mut LatexBuffer, s: &str) {
     }
 }
 
-/// Whether `id` is `\not`'s solidus: U+0338 as an ordinary symbol. It
-/// follows the atom it draws over, as a combining character does. So does a
-/// letter or number that is only U+0338, which, written as itself, would read
-/// back as that solidus.
-#[inline]
-fn is_not_solidus(arena: &AstArena, id: NodeId) -> bool {
-    matches!(*arena.node(id), CompactNode::Symbol(SymbolKind::Ordinary, sid)
-        | CompactNode::Identifier(sid)
-        | CompactNode::Number(sid)
-        if arena.str_val(sid) == "\u{0338}")
-}
-
 /// A cell that is all a cell background: the box, its background color and
 /// what it holds.
 fn cell_background<'a>(arena: &'a AstArena, nodes: &[NodeId]) -> Option<(NodeId, &'a str, NodeId)> {
@@ -1843,124 +1756,29 @@ fn cell_background<'a>(arena: &'a AstArena, nodes: &[NodeId]) -> Option<(NodeId,
     Some((*only, background, content))
 }
 
-/// Whether `\not` can be written over `id`: an atom, or a group of one. The
-/// solidus after a longer group (`\centernot{xy}`) is written as itself, as
-/// no `\not` draws over a whole group.
-fn is_negation_operand(arena: &AstArena, id: NodeId) -> bool {
-    crate::ast::normalize::can_be_negated(arena, id)
-        && match *arena.node(id) {
-            CompactNode::Row(span) => arena.children(span).len() <= 1,
-            // An empty atom, and an invisible operator written as one
-            // (`\mathord{}`), keep a solidus written as itself after them.
-            CompactNode::Symbol(_, sid) => !matches!(
-                arena.str_val(sid),
-                "" | "\u{2061}" | "\u{2062}" | "\u{2063}" | "\u{2064}"
-            ),
-            CompactNode::MathAtom { content, .. } => {
-                !matches!(*arena.node(content), CompactNode::Row(span) if span.is_empty())
-            },
-            _ => true,
-        }
-}
-
-/// How many solidi begin `ids` (`\not\not x`).
-fn solidus_run(arena: &AstArena, ids: &[NodeId]) -> usize {
-    ids.iter()
-        .take_while(|&&id| is_not_solidus(arena, id))
-        .count()
-}
-
-/// `\not` and its operand `base`, which TeX and KaTeX draw the solidus over,
-/// once for each of `marks` solidi. `\relax` keeps a symbol from being read
-/// as its precomposed negation (`\not=` is `≠`); anything else is braced, a
-/// single atom.
-#[cold]
-#[inline(never)]
-fn write_negation(buf: &mut LatexBuffer, arena: &AstArena, base: NodeId, marks: usize) {
-    let nots = |buf: &mut LatexBuffer| {
-        for _ in 0..marks {
-            buf.command("not");
-        }
+/// An unbraced centernot argument is one TeX token. Bracing a scalar large
+/// operator would turn it into an n-ary expression with a body on reparse.
+fn scalar_negation_command(arena: &AstArena, children: &[NodeId]) -> Option<&'static str> {
+    let &[base, slash, ..] = children else {
+        return None;
     };
-    // Letters of an identifier read back as atoms of their own: the solidus
-    // is the last one's.
-    if let CompactNode::Identifier(sid) = *arena.node(base)
-        && let text = arena.str_val(sid)
-        && let Some(last) = text.chars().next_back()
-        && text.len() > last.len_utf8()
-        && text.chars().all(|ch| ch.is_ascii_alphabetic())
-    {
-        let (before, last) = text.split_at(text.len() - 1);
-        write_identifier_text(buf, before);
-        nots(buf);
-        buf.push('{');
-        write_identifier_text(buf, last);
-        buf.push('}');
-        return;
+    let CompactNode::Symbol(SymbolKind::Ordinary, mark) = *arena.node(slash) else {
+        return None;
+    };
+    let CompactNode::Symbol(SymbolKind::LargeOp, symbol) = *arena.node(base) else {
+        return None;
+    };
+    if arena.str_val(mark) != "\u{0338}" {
+        return None;
     }
-    // Scripts before an atom are on an empty base the reader gives to the
-    // atom after it: the solidus goes on that atom (`{{}^{n}\not{x}}`).
-    if let CompactNode::PreScripts {
-        base: inner,
-        pre_sub,
-        pre_sup,
-    } = *arena.node(base)
-        && has_visible_prescripts(arena, base)
-        && is_negation_operand(arena, inner)
-    {
-        buf.push_str("{{}");
-        for (mark, script) in [('_', pre_sub), ('^', pre_sup)] {
-            if script.is_some() && !is_effectively_empty_arg(arena, script) {
-                buf.push(mark);
-                write_script_arg(buf, arena, script, ScriptArgGroup::Always);
-            }
-        }
-        write_negation(buf, arena, inner, marks);
-        buf.push('}');
-        return;
+    let glyph = arena.str_val(symbol);
+    let ch = glyph.chars().next()?;
+    if glyph.len() != ch.len_utf8() {
+        return None;
     }
-    // So do the digits of a number, which the reader joins again.
-    if let CompactNode::Number(sid) = *arena.node(base)
-        && let text = arena.str_val(sid)
-        && text.len() > 1
-        && text.ends_with(|ch: char| ch.is_ascii_digit())
-        && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'.' | b','))
-    {
-        let (before, last) = text.split_at(text.len() - 1);
-        buf.push_str(before);
-        nots(buf);
-        buf.push('{');
-        buf.push_str(last);
-        buf.push('}');
-        return;
-    }
-    if matches!(
-        *arena.node(base),
-        CompactNode::Symbol(SymbolKind::LargeOp, _)
-    ) || is_empty_body_nary(arena, base)
-    {
-        // A large operator with no body: `\not{\int}` alone would read as
-        // an ordinary atom once anything follows (`\not{\int}\cdots`); in
-        // a group the pair keeps it an operator.
-        buf.push('{');
-        nots(buf);
-        buf.push('{');
-        write_node(buf, arena, base);
-        buf.push_str("}}");
-        return;
-    }
-    nots(buf);
-    // A letter symbol (`\textordmasculine`) is written as a letter, which
-    // reads back as an identifier: braced as one.
-    if let CompactNode::Symbol(_, sid) = *arena.node(base)
-        && !arena.str_val(sid).chars().any(char::is_alphabetic)
-    {
-        buf.command("relax");
-        write_node(buf, arena, base);
-    } else {
-        buf.push('{');
-        write_node(buf, arena, base);
-        buf.push('}');
+    match ch {
+        '∫' => Some("intop"),
+        _ => nary_op_to_latex(ch),
     }
 }
 
@@ -1992,6 +1810,13 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
 
         CompactNode::Row(span) => {
             let children = arena.children(span);
+            if children.len() == 2
+                && let Some(cmd) = scalar_negation_command(arena, children)
+            {
+                buf.push_str("\\centernot");
+                buf.command(cmd);
+                return;
+            }
             if is_idotsint_row(arena, id) {
                 write_idotsint(buf);
                 return;
@@ -2151,15 +1976,7 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                         {
                             buf.push(' ');
                         }
-                        if let Some(&mark) = content_ids.get(index + 1)
-                            && is_not_solidus(arena, mark)
-                            && is_negation_operand(arena, child_id)
-                        {
-                            // As in a row: the atom and the solidus after it.
-                            let marks = solidus_run(arena, &content_ids[index + 1..]);
-                            write_negation(buf, arena, child_id, marks);
-                            next = index + 1 + marks;
-                        } else if content_ids[index..]
+                        if content_ids[index..]
                             .get(..3)
                             .is_some_and(|ids| is_idotsint_triple(arena, ids))
                         {
@@ -2197,8 +2014,7 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                         // explicit empty group before the next fenced item.
                         // The normal row writer adds this boundary, while the
                         // fenced loop writes children directly.
-                        if (literal_close || next < content_ids.len())
-                            && next == index + 1
+                        if (literal_close || index + 1 < content_ids.len())
                             && ends_with_empty_body_nary(arena, child_id)
                         {
                             buf.push_str("{}");
@@ -3688,17 +3504,6 @@ fn write_operator_name_list(buf: &mut LatexBuffer, name: &str) {
             write_space(buf, width);
         } else if ch.is_ascii_digit() {
             buf.push(ch);
-        } else if rest.starts_with('\u{0338}') && !is_combining_mark(ch) && ch != '\u{0338}' {
-            // A symbol and the solidus after it, which the reader takes for
-            // `\not`'s: written as that pair (a solidus after a letter or a
-            // digit is read as part of it).
-            let marks = rest.chars().take_while(|&mark| mark == '\u{0338}').count();
-            rest = &rest[marks * '\u{0338}'.len_utf8()..];
-            for _ in 0..marks {
-                buf.command("not");
-            }
-            buf.command("relax");
-            write_symbol_text(buf, SymbolKind::Ordinary, run);
         } else {
             write_symbol_text(buf, SymbolKind::Ordinary, run);
         }
@@ -3783,11 +3588,6 @@ fn write_symbol_spelling(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) {
         return;
     };
     let is_compound = s.len() > ch.len_utf8();
-    // `\not`'s solidus with no operand: a relation, as `\not` is in TeX.
-    if ch == '\u{0338}' && !is_compound && kind == SymbolKind::Relation {
-        buf.push_str("\\not{}");
-        return;
-    }
     // Invisible operators (U+2061 FUNCTION APPLICATION .. U+2064 INVISIBLE
     // PLUS) have no glyph or width in LaTeX. Emit an empty ordinary atom
     // rather than a literal space: source whitespace is discarded by the
@@ -4663,17 +4463,6 @@ fn write_large_op_chain(buf: &mut LatexBuffer, arena: &AstArena, ops: &[NodeId])
             i += 1;
             continue;
         }
-        // A body with `\not`'s solidus after it: `\int\not x` would read
-        // `\not` as the body, so the pair is braced.
-        if rest.get(1).is_some_and(|&mark| is_not_solidus(arena, mark))
-            && is_negation_operand(arena, body)
-        {
-            let marks = solidus_run(arena, &rest[1..]);
-            buf.push('{');
-            write_negation(buf, arena, body, marks);
-            buf.push('}');
-            break i + 2 + marks;
-        }
         write_nary_body(buf, arena, body);
         break i + 2;
     };
@@ -5006,8 +4795,8 @@ fn write_styled_text(buf: &mut LatexBuffer, style: TextStyle, text: &str) {
 
 /// Write decoded text so that text-mode syntax and ligatures cannot change it.
 fn write_text_content(buf: &mut LatexBuffer, text: &str, monospace: bool) {
-    if !monospace && text.contains(['\u{20DD}', '\u{25EF}']) {
-        write_circled_text(buf, text);
+    if text.contains(['\u{20DD}', '\u{25EF}']) {
+        write_circled_text(buf, text, monospace);
     } else {
         write_text_run(buf, text, monospace);
     }
@@ -5017,33 +4806,49 @@ fn write_text_content(buf: &mut LatexBuffer, text: &str, monospace: bool) {
 /// for: a combining enclosing circle on it, or a large circle (`◯`) on
 /// nothing. They are written as `\textcircled`, which pdfLaTeX and KaTeX
 /// draw, unlike the characters.
+/// Text with circles: a character followed by U+20DD, as often as it is
+/// circled, is written `\textcircled{c}` (nested), and U+25EF
+/// `\textcircled{}`. A circle with no character before it is written as
+/// itself, as before, and reported.
 #[cold]
 #[inline(never)]
-fn write_circled_text(buf: &mut LatexBuffer, text: &str) {
+fn write_circled_text(buf: &mut LatexBuffer, text: &str, monospace: bool) {
     let mut rest = text;
     while let Some(at) = rest.find(['\u{20DD}', '\u{25EF}']) {
         let (before, after) = rest.split_at(at);
-        let mut chars = after.chars();
-        let circle = chars.next().unwrap_or_default();
-        rest = chars.as_str();
-        if circle == '\u{25EF}' {
-            write_text_run(buf, before, false);
+        if let Some(after) = after.strip_prefix('\u{25EF}') {
+            write_text_run(buf, before, monospace);
             buf.push_str("\\textcircled{}");
-        } else if let Some(base) = before.chars().next_back() {
-            let (head, base) = before.split_at(before.len() - base.len_utf8());
-            write_text_run(buf, head, false);
-            buf.push_str("\\textcircled{");
-            write_text_run(buf, base, false);
-            buf.push('}');
-        } else {
-            write_text_run(
-                buf,
-                after.get(..circle.len_utf8()).unwrap_or_default(),
-                false,
-            );
+            rest = after;
+            continue;
+        }
+        let circled = after.strip_prefix('\u{20DD}').unwrap_or(after);
+        let tail = circled.trim_start_matches('\u{20DD}');
+        let circles = 1 + (circled.len() - tail.len()) / '\u{20DD}'.len_utf8();
+        rest = tail;
+        match before.chars().next_back() {
+            Some(base) if !is_combining_mark(base) => {
+                write_text_run(buf, &before[..before.len() - base.len_utf8()], monospace);
+                for _ in 0..circles {
+                    buf.push_str("\\textcircled{");
+                }
+                write_text_run(buf, base.encode_utf8(&mut [0; 4]), monospace);
+                for _ in 0..circles {
+                    buf.push('}');
+                }
+            },
+            _ => {
+                write_text_run(buf, before, monospace);
+                for _ in 0..circles {
+                    buf.push('\u{20DD}');
+                }
+                buf.report.add(|| {
+                    "a circle (U+20DD) with no character before it is written as itself".to_owned()
+                });
+            },
         }
     }
-    write_text_run(buf, rest, false);
+    write_text_run(buf, rest, monospace);
 }
 
 fn write_text_run(buf: &mut LatexBuffer, text: &str, monospace: bool) {

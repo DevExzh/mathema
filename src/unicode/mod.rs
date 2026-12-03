@@ -1,6 +1,5 @@
 pub mod entities;
 pub mod fonts;
-pub(crate) mod marks;
 pub(crate) mod math_class;
 pub mod operators;
 mod scripts;

@@ -18,6 +18,13 @@ fn stable_latex(input: &str, from: Format) -> String {
     once
 }
 
+/// Read `input`, write it, and return the output and the messages.
+fn written_with_messages(input: &str, from: Format, config: &Config) -> (String, Vec<String>) {
+    let (out, diagnostics) =
+        convert_with_config_and_diagnostics(input, from, Format::LaTeX, config).unwrap();
+    (out, diagnostics.into_iter().map(|d| d.message).collect())
+}
+
 // An empty operator draws nothing, so LaTeX gets nothing (or an empty group
 // where a slot needs one), never a stand-in glyph.
 #[test]
@@ -509,213 +516,99 @@ fn switch_or_line_break_is_no_script_argument() {
     }
 }
 
-// A bare combining mark draws over whatever is written before it, which is
-// not its base there. `\not`'s solidus follows the atom it draws over in the
-// tree, as a combining character does: `\not x` reads as x and the solidus
-// after it, written back as `\not{x}`, `\not\relax` before a symbol (`\not=`
-// would be `≠`). KaTeX 0.16.47 and pdfLaTeX put the slash on x for each
-// spelling below; neither has `\centernot`, which is never written. Any other
-// mark is written as its code, in an atom of its class.
-/// Read `input` leniently, write it, and return the output and the messages.
-fn written_with_messages(input: &str, from: Format, config: &Config) -> (String, Vec<String>) {
-    let (out, diagnostics) =
-        convert_with_config_and_diagnostics(input, from, Format::LaTeX, config).unwrap();
-    (out, diagnostics.into_iter().map(|d| d.message).collect())
-}
-
-// TeX's `\not x` slashes x: the solidus follows its operand in the tree, as a
-// combining character does, and is written `\not` before it.
+// `\not` and `\centernot` are read and written as before; whatever their
+// spelling, it reads back the same.
 #[test]
-fn negation_follows_its_operand() {
-    for (input, latex) in [
-        (r"\not x", r"\not{x}"),
-        (r"a\not x", r"a\not{x}"),
-        (r"\not\relax x", r"\not{x}"),
-        (r"\not{ab}", r"\not{a}b"),
-        (r"\not x^2 y", r"\not{x^{2}}y"),
-        (r"\not\relax=", r"\not\relax="),
-        (r"\not\mid x", r"\not\relax\mid x"),
-        (r"\not=", r"\neq"),
-        (r"\centernot x", r"\not{x}"),
-        (r"\centernot{x}y", r"\not{x}y"),
-        (r"a\centernot{\frac ab}", r"a\not{\frac{a}{b}}"),
-        (r"\centernot\intop", r"{\not{\int}}"),
-        (r"\operatorname{x\not y}", r"\operatorname{x\not{y}}"),
-        // TeX slashes a number's first digit; a solidus over a number's last
-        // digit is written over that digit, and the reader joins the rest.
-        (r"\not{12}", r"\not{1}2"),
-        (r"\not 12", r"\not{1}2"),
-        (r"12\not{3}", r"12\not{3}"),
-        (r"1.5\not{3}", r"1.5\not{3}"),
-        (r"a=\not x", r"a= \not{x}"),
-        // Both solidi of `\not\not` are the operand's.
-        (r"a\not\not x", r"a\not\not{x}"),
-        (r"\not\not=", r"\not\relax\neq"),
-        (r"\not\not{12}", r"\not\not{1}2"),
-        // On the atom that takes the scripts before it.
-        (r"{}^n\not x", r"{{}^{n}\not{x}}"),
-        (r"\sideset{^n \not x}{}\sum", r"{{}^{n}\not{x}}\sum"),
-        // In a table cell and a fence too.
-        (
-            r"\begin{matrix}x\not y\end{matrix}",
-            r"\begin{matrix} x\not{y} \end{matrix}",
-        ),
-        (
-            r"\begin{aligned}x\not y&=1\end{aligned}",
-            r"\begin{aligned} x\not{y} & = 1 \end{aligned}",
-        ),
-        (
-            r"\begin{array}{c}{x}_t\not\relax!e\end{array}",
-            r"\begin{array}{c} x_t\not\relax!e \end{array}",
-        ),
-        (r"\left(x\not y\right)", r"\left( x\not{y} \right)"),
-        (r"\left(\not\int\right)", r"\left( {\not{\int}} \right)"),
-        // A large operator with no body stays one.
-        (r"\not\idotsint", r"{\not{\int}}\cdots\int"),
-        (r"\not{\bigsqcup\nolimits}x", r"{\not{\bigsqcup\nolimits}}x"),
-        // With no atom after it, the solidus is a relation of its own, over
-        // nothing, never the atom before it.
-        (r"a\not{}x", r"a\not{} x"),
-        (r"a\not\,x", r"a\not{}\,x"),
-        (r"\not{}^2", r"\not{}{}^{2}"),
-        (r"{\not}", r"\not{}"),
-        (r"\mathrel{\not}", r"\mathrel{\not{}}"),
-        // A solidus written as itself is the text of the letter or number
-        // before it, as before.
-        ("x\u{338}y", "x\u{338}y"),
-        ("12\u{338}", "12\u{338}"),
+fn negations_read_back_the_same() {
+    for input in [
+        r"\not{12x}",
+        r"\not{{xy}z}",
+        r"\not{1.2x}",
+        r"\int\not x",
+        r"\sum\limits_i^n\not x",
+        r"\not\mathord{}",
+        r"a\not\not{}b",
+        r"\not x'",
+        r"\not{xy}_i",
+        r"\centernot{123}",
+        r"\centernot\idotsint",
+        r"\q{\not\sin}",
+        "12\u{338}{}\u{338}",
+        r"\not\textordmasculine2",
     ] {
-        let out = stable_latex(input, Format::LaTeX);
-        assert_eq!(out, latex, "{input}");
-        assert!(!out.contains("centernot"), "{input}: {out}");
-        // The same tree on the second read.
-        let mathml = |latex: &str| {
-            convert_with(latex, Format::LaTeX, Format::MathML, &Config::default()).unwrap()
-        };
-        assert_eq!(mathml(input), mathml(&out), "{input}");
+        stable_latex(input, Format::LaTeX);
     }
-    for (input, latex) in [
-        // A solidus written as itself after the scripts before a letter, or
-        // after an operator's body, is still the letter's.
-        ("_dP\u{338}t", "{{}_{d}P}\u{338}t"),
-        ("\\int x\u{338}", "\\int {x\u{338}}"),
-        // A negated body is braced, or `\not` would be the body.
-        (r"\not\idotsint\not x", r"{\not{\int}}\cdots\int {\not{x}}"),
-        // After an empty atom, as before (`\mathord{}` reads back as one).
-        ("c\u{2063}\u{338}a", "c\\mathord{}\u{338}a"),
-        (r"\not\mathord{}a", "\\mathord{}\u{338}a"),
-        // The base of scripts after it, past a line break as without one.
-        ("x\n\u{338}\n^2", "x{\u{338}}^{2}"),
-        // A letter symbol is negated as the letter it is written as.
-        (r"\not\textordmasculine2", "\\not{\u{ba}}2"),
-        // First in an undefined command's group, it is the escaped brace's.
-        (
-            "\\foo{\u{338}a}",
-            r"\mathord{\text{\textbackslash{}foo}\not\relax\{a\}}",
-        ),
-    ] {
-        assert_eq!(stable_latex(input, Format::LaTeX), latex, "{input}");
-    }
-    // A `\not` that ends its list has nothing to draw over: it stays where it
-    // is, reported.
-    for (input, latex) in [
-        (r"x\not", r"x\not{}"),
-        (r"\left(a\not\right)", r"\left( a\not{} \right)"),
-        (
-            r"\begin{matrix}a\not\end{matrix}",
-            r"\begin{matrix} a\not{} \end{matrix}",
-        ),
-    ] {
-        let (out, messages) = written_with_messages(input, Format::LaTeX, &lenient());
-        assert_eq!(out, latex, "{input}");
-        assert!(
-            messages
-                .iter()
-                .any(|m| m.contains(r"\not with nothing after it")),
-            "{input}: {messages:?}"
-        );
-        assert_eq!(stable_latex(input, Format::LaTeX), latex);
-    }
-    // No `\not` draws over the middle of several atoms: `\centernot` over
-    // them is reported, its solidus on the last one.
-    for (input, latex) in [
-        (r"\centernot{xyz}", r"xy\not{z}"),
-        (r"\centernot\idotsint", "\\idotsint \u{338}"),
-    ] {
-        let (out, messages) = written_with_messages(input, Format::LaTeX, &lenient());
-        assert_eq!(out, latex, "{input}");
-        assert!(
-            messages.iter().any(|m| m.contains(r"\centernot over more")),
-            "{input}: {messages:?}"
-        );
-        assert_eq!(stable_latex(input, Format::LaTeX), latex);
-    }
-    // From MathML: a solidus after an atom is that atom's `\not`; one in a
-    // leaf's text stays there, as it was.
-    for (mathml, latex) in [
-        (
-            "<math><mi>a</mi><mo>&#x338;</mo><mi>b</mi></math>",
-            r"\not{a}b",
-        ),
-        // A leaf that is only the solidus too: as itself it would read back
-        // as `\not`'s.
-        ("<math><mo>=</mo><mn>&#x338;</mn></math>", r"\not\relax="),
-        ("<math><mi>a</mi><mi>&#x338;</mi></math>", r"\not{a}"),
-        (
-            "<math><mi>x</mi><mo>+</mo><mi>&#x338;</mi><mi>y</mi></math>",
-            r"x\not\relax+ y",
-        ),
-        (
-            "<math><mo data-mjx-texclass=\"REL\">&#x338;</mo></math>",
-            r"\not{}",
-        ),
-        ("<math><mi>x&#x338;</mi></math>", "x\u{338}"),
-        ("<math><mn>12&#x338;</mn></math>", "12\u{338}"),
-        ("<math><mi>&#x6587;&#x338;</mi></math>", "\u{6587}\u{338}"),
-        ("<math><mi>q&#x30B;&#x338;</mi></math>", "q\u{30B}\u{338}"),
-    ] {
-        assert_eq!(stable_latex(mathml, Format::MathML), latex, "{mathml}");
-    }
-}
-
-// Any other combining mark is written as before, as itself; where nothing is
-// before it to draw over, that is reported.
-#[test]
-fn bare_combining_marks_are_reported() {
-    for (mathml, latex, mark) in [
-        ("<math><mo>&#x3099;</mo></math>", "\u{3099}", "U+3099"),
-        (
-            "<math><mover accent=\"true\"><mi>x</mi><mo>&#x5B0;</mo></mover></math>",
-            "\\overset{\u{5B0}}{x}",
-            "U+05B0",
-        ),
-    ] {
-        assert_eq!(stable_latex(mathml, Format::MathML), latex, "{mathml}");
-        let (_, messages) = written_with_messages(mathml, Format::MathML, &Config::default());
-        assert!(
-            messages.iter().any(|m| m.contains(mark)),
-            "{mathml}: {messages:?}"
-        );
-    }
-    // On a character, it draws over that one: nothing to report.
-    let (out, messages) = written_with_messages(
-        "<math><mi>x</mi><mo>&#x30B;</mo></math>",
+    stable_latex(
+        "<math><mi>\u{3b1}\u{3b2}</mi><mo>\u{338}</mo></math>",
         Format::MathML,
-        &Config::default(),
     );
-    assert_eq!(out, "x\u{30B}");
-    assert!(messages.is_empty(), "{messages:?}");
 }
 
+// `\textcircled` keeps its circle around one character, circled once or more
+// and in any text style. Around anything else the circle is dropped, as
+// before, and reported.
 #[test]
-fn pdflatex_profile_reports_a_wide_character_code() {
-    let config = Config::default().with_latex_profile(mathema::LatexProfile::PdfLaTeX);
-    let (latex, messages) = written_with_messages(r"\overset{\char779}{x}", Format::LaTeX, &config);
-    assert_eq!(latex, r"\overset{\char779 }{x}");
+fn text_circles_are_kept_or_reported() {
+    for (input, latex) in [
+        (
+            r"\text{\textcircled{\textcircled{x}}}",
+            r"\text{\textcircled{\textcircled{x}}}",
+        ),
+        (r"\texttt{\textcircled{x}}", r"\texttt{\textcircled{x}}"),
+        (r"\textbf{\textcircled{x}}", r"\textbf{\textcircled{x}}"),
+        (r"\text{\textcircled{\%}}", r"\text{\textcircled{\%}}"),
+        (
+            "<math><mtext>x\u{20dd}\u{20dd}</mtext></math>",
+            r"\text{\textcircled{\textcircled{x}}}",
+        ),
+        (
+            "<math><mtext mathvariant=\"monospace\">x\u{20dd}</mtext></math>",
+            r"\texttt{\textcircled{x}}",
+        ),
+    ] {
+        let from = if input.starts_with('<') {
+            Format::MathML
+        } else {
+            Format::LaTeX
+        };
+        let (out, diagnostics) =
+            convert_with_config_and_diagnostics(input, from, Format::LaTeX, &Config::default())
+                .unwrap();
+        assert_eq!(out, latex, "{input}");
+        assert!(diagnostics.is_empty(), "{input}: {diagnostics:?}");
+        assert_eq!(stable_latex(input, from), latex, "{input}");
+    }
+    for (input, latex) in [
+        (r"\text{\textcircled{xy}}", r"\text{xy}"),
+        (r"\text{\textcircled{$x$}}", "x"),
+        (r"\text{\textcircled{\textcircled{xy}}}", r"\text{xy}"),
+    ] {
+        let (out, diagnostics) = convert_with_config_and_diagnostics(
+            input,
+            Format::LaTeX,
+            Format::LaTeX,
+            &Config::default(),
+        )
+        .unwrap();
+        assert_eq!(out, latex, "{input}");
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.message.contains("textcircled")),
+            "{input}: {diagnostics:?}"
+        );
+    }
+    // A circle with nothing before it is written as itself, reported.
+    let (out, diagnostics) = convert_with_config_and_diagnostics(
+        "<math><mtext>\u{20dd}</mtext></math>",
+        Format::MathML,
+        Format::LaTeX,
+        &Config::default(),
+    )
+    .unwrap();
+    assert_eq!(out, "\\text{\u{20dd}}");
     assert!(
-        messages.iter().any(|m| m.contains(r"\char779")),
-        "{messages:?}"
+        diagnostics.iter().any(|d| d.message.contains("U+20DD")),
+        "{diagnostics:?}"
     );
-    let (_, messages) = written_with_messages(r"\char`\%x", Format::LaTeX, &config);
-    assert!(messages.is_empty(), "{messages:?}");
 }

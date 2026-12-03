@@ -1234,8 +1234,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   kept like one in math mode, instead of being dropped without a word. The
   text controls KaTeX defines are no such command: `\textbraceleft`,
   `\textbraceright`, `\textunderscore`, `\textbardbl` and `\dotsx` are their
-  characters, `\textcircled` a circle (on the first character of its
-  argument, written `\textcircled` again), and `\sixptsize` and the
+  characters, `\textcircled` a circle around one character (in any text
+  style, nested too, written `\textcircled` again; around anything else the
+  circle is dropped, as before, with a warning), and `\sixptsize` and the
   colour macros (`\blueA` … `\grayI`, `\kaBlue`, `\kaGreen`) are dropped
   silently, their argument kept as text.
 - LaTeX: a line break (`\\`, `\newline`, `\cr`) anywhere in a `\sideset`
@@ -1249,17 +1250,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of them end at a limit instead of overflowing the stack.
 - LaTeX: a large operator is no `\genfrac` delimiter (`\genfrac\intop{}{}{}{a}{b}`
   is `\frac{a}{b}`, with a warning), so the output reads back the same.
-- LaTeX: `\not`'s solidus follows the atom it draws over, as a combining
-  character does (`\not x` reads as x̸, as TeX draws it), and is written
-  `\not{x}` (`\not\relax` before a symbol), never `\centernot`, which KaTeX
-  lacks: `\centernot{x}y` keeps the slash on x. On a number TeX's solidus is
-  on the first digit (`\not{12}` is `\not{1}2`), and `\not\not x` puts both
-  on x. A `\not` with no atom after it (`\not{}`, the end of a list) is a
-  relation of its own, written `\not{}`, never the atom before it; at the
-  end of a list it is reported, and so is `\centernot` over several atoms,
-  whose solidus stays on the last one. Other combining marks are written as
-  before, and one written with nothing before it to draw over is reported,
-  as is a pdfLaTeX `\char` code past 255.
 - Colour boxes keep their meaning across targets: a fully transparent fill is
   omitted when the target can only draw a frame, an unfilled xcolor frame keeps
   the surrounding ink on reread, and MathML writes uniform colour-box padding

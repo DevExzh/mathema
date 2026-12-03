@@ -485,6 +485,12 @@ fn push_text_accent(
                 }
                 return None;
             }
+            // A circle around more than one character has no spelling here:
+            // the argument alone, as before, reported by the text run.
+            if mark == '\u{20DD}' && !text_accent::circles_one_character(&base) {
+                out.push_str(&base);
+                return Some(close + 1);
+            }
             text_accent::push_accented(out, &base, mark);
             Some(close + 1)
         },
@@ -1083,7 +1089,7 @@ fn delim_to_glyph(d: &str) -> String {
 /// result round-trips to a named negation (e.g. `↛` → `\nrightarrow`). Returns
 /// `None` when no precomposed negation exists (the caller then overlays a
 /// combining solidus).
-pub(crate) fn centernot_precomposed(ch: char) -> Option<char> {
+fn centernot_precomposed(ch: char) -> Option<char> {
     Some(match ch {
         '=' => '\u{2260}',        // ≠
         '<' => '\u{226E}',        // ≮
@@ -2410,19 +2416,6 @@ pub(crate) struct LatexCompactParser {
     sideset_depth: u32,
     /// How many table cells are being read, at any depth.
     table_cells: u32,
-    /// The solidi of `\not`s with no precomposed negation (`\not\not` has
-    /// two), until the element after them, their operand, goes before them in
-    /// the list: a mark follows its base in the tree, as a combining
-    /// character does.
-    pending_not: SmallVec<[NodeId; 2]>,
-    /// A combining solidus (U+0338) read as itself, until it is put on the
-    /// letter or number before it.
-    raw_solidus: Option<NodeId>,
-    /// Whether a solidus written as itself joined a letter or number's text.
-    solidus_attached: bool,
-    /// Whether `pending_not` or `raw_solidus` holds anything, so that a list
-    /// with neither reads no more than this.
-    solidus: bool,
     /// Recovery policy for the current parser buffer. Generated rewrites use
     /// strict syntax so their owner can issue a format-specific loss report.
     recovery_context: RecoveryContext,
@@ -2509,10 +2502,6 @@ impl LatexCompactParser {
             break_ends_switch: false,
             sideset_depth: 0,
             table_cells: 0,
-            pending_not: SmallVec::new(),
-            raw_solidus: None,
-            solidus_attached: false,
-            solidus: false,
             recovery_context: RecoveryContext::UserSource,
             color_at_middle: None,
             command_depth: 0,
@@ -2986,11 +2975,7 @@ impl LatexCompactParser {
         self.depth += 1;
         let fence_list = std::mem::replace(&mut self.fence_list, false);
         let break_ends_switch = std::mem::replace(&mut self.break_ends_switch, false);
-        let outer_not = self.solidus.then(|| std::mem::take(&mut self.pending_not));
         let mut result = self.parse_node_list_inner(input);
-        if self.solidus || outer_not.is_some() {
-            self.close_not_scope(&result, outer_not);
-        }
         self.break_ends_switch = break_ends_switch;
         self.fence_list = fence_list;
         self.depth -= 1;
@@ -3049,9 +3034,6 @@ impl LatexCompactParser {
     /// the preceding atom, as in TeX white space does not separate them; an
     /// explicit empty group (`{}^2 L`) stays a base of its own.
     fn push_element(&mut self, ids: &mut SmallVec<[NodeId; 8]>, id: NodeId) {
-        if self.solidus && self.push_after_solidus(ids, id) {
-            return;
-        }
         let implicit = self.implicit_base_script.take() == Some(id)
             && matches!(
                 *self.arena.node(id),
@@ -3065,11 +3047,6 @@ impl LatexCompactParser {
             && !self.is_infix_marker_id(prev)
         {
             ids.pop();
-            let prev = if self.solidus_attached {
-                self.detach_raw_solidus(ids, prev)
-            } else {
-                prev
-            };
             ids.push(crate::ast::normalize::make_script_with_base(
                 &mut self.arena,
                 prev,
@@ -3081,224 +3058,6 @@ impl LatexCompactParser {
             return;
         }
         ids.push(id);
-    }
-
-    /// Push `id` to a list that takes no scripts or splices of its own (a
-    /// fence's or a table cell's), putting it before a pending `\not`'s
-    /// solidus as [`Self::push_element`] does.
-    #[inline]
-    fn push_negatable(&mut self, ids: &mut SmallVec<[NodeId; 8]>, id: NodeId) {
-        if self.solidus && self.push_after_solidus(ids, id) {
-            return;
-        }
-        ids.push(id);
-    }
-
-    /// Read a list with its own `\not` scope, as `parse_node_list` does: a
-    /// solidus pending outside it is not the list's, and one left at its end
-    /// is reported.
-    fn with_not_scope<'a>(
-        &mut self,
-        parse: impl FnOnce(&mut Self) -> IResult<&'a str, SmallVec<[NodeId; 8]>>,
-    ) -> IResult<&'a str, SmallVec<[NodeId; 8]>> {
-        let outer_not = self.solidus.then(|| std::mem::take(&mut self.pending_not));
-        let result = parse(self);
-        if self.solidus || outer_not.is_some() {
-            self.close_not_scope(&result, outer_not);
-        }
-        result
-    }
-
-    /// The end of a list with its own `\not` scope: a solidus pending at its
-    /// end has nothing to draw over, and the one pending outside it, if any,
-    /// is pending again.
-    #[cold]
-    #[inline(never)]
-    fn close_not_scope(
-        &mut self,
-        result: &IResult<&str, SmallVec<[NodeId; 8]>>,
-        outer_not: Option<SmallVec<[NodeId; 2]>>,
-    ) {
-        if !self.pending_not.is_empty() {
-            self.unnegated_not(result);
-        }
-        if let Some(outer_not) = outer_not {
-            self.pending_not = outer_not;
-        }
-        self.solidus = !self.pending_not.is_empty() || self.raw_solidus.is_some();
-    }
-
-    /// Push `id` after a solidus: put a solidus typed as itself on the leaf
-    /// before it, or `id` before the solidi of the `\not`s pending. Whether
-    /// it was pushed.
-    #[cold]
-    #[inline(never)]
-    fn push_after_solidus(&mut self, ids: &mut SmallVec<[NodeId; 8]>, id: NodeId) -> bool {
-        // A solidus typed as itself is pushed next, if at all.
-        let pushed = (self.raw_solidus.take() == Some(id) && self.attach_raw_solidus(ids))
-            || (!self.pending_not.is_empty()
-                && !self.pending_not.contains(&id)
-                && self.negate_element(ids, id));
-        self.solidus = !self.pending_not.is_empty() || self.raw_solidus.is_some();
-        pushed
-    }
-
-    /// Put the element after `\not`'s solidi before them, if it is an atom
-    /// for them to draw over: TeX's `\not x` slashes x. If it is not, they
-    /// stay where they are, drawn over nothing.
-    #[cold]
-    #[inline(never)]
-    fn negate_element(&mut self, ids: &mut SmallVec<[NodeId; 8]>, id: NodeId) -> bool {
-        let marks = std::mem::take(&mut self.pending_not);
-        if !ids.ends_with(&marks)
-            || self.implicit_base_script == Some(id)
-            || self.spliced_row == Some(id)
-            || self.is_infix_marker_id(id)
-            || !crate::ast::normalize::can_be_negated(&self.arena, id)
-        {
-            self.strand_solidi(&marks);
-            return false;
-        }
-        ids.truncate(ids.len() - marks.len());
-        // The solidus draws over a group's first atom.
-        if let CompactNode::Row(span) = *self.arena.node(id)
-            && let [first, rest @ ..] = self.arena.children(span)
-            && !rest.is_empty()
-            && crate::ast::normalize::can_be_negated(&self.arena, *first)
-        {
-            let mut children: SmallVec<[NodeId; 8]> =
-                SmallVec::with_capacity(rest.len() + 1 + marks.len());
-            children.push(*first);
-            children.extend_from_slice(&marks);
-            children.extend_from_slice(rest);
-            let span = self.arena.push_children_deferred(&children);
-            *self.arena.node_mut_in_place(id) = CompactNode::Row(span);
-            ids.push(id);
-            return true;
-        }
-        // And over a number's first digit (`\not{12}`).
-        if let CompactNode::Number(sid) = *self.arena.node(id)
-            && let text = self.arena.str_val(sid)
-            && let Some(first) = text.chars().next()
-            && text.len() > first.len_utf8()
-        {
-            let (head, tail) = text.split_at(first.len_utf8());
-            let (head, tail) = (head.to_owned(), tail.to_owned());
-            let head = self.arena.push_str(&head);
-            let tail = self.arena.push_str(&tail);
-            *self.arena.node_mut_in_place(id) = CompactNode::Number(head);
-            ids.push(id);
-            ids.extend_from_slice(&marks);
-            ids.push(self.arena.push_node(CompactNode::Number(tail)));
-            return true;
-        }
-        ids.push(id);
-        ids.extend_from_slice(&marks);
-        true
-    }
-
-    /// A combining solidus written as itself after a letter or a number, or
-    /// after the group of scripts before one, is part of its text (`x̸`), as the solidus of a leaf's text is written: it
-    /// is not `\not`'s, which follows its operand as an atom of its own.
-    #[cold]
-    #[inline(never)]
-    fn attach_raw_solidus(&mut self, ids: &[NodeId]) -> bool {
-        self.raw_solidus = None;
-        let Some(&last) = ids.last() else {
-            return false;
-        };
-        // The leaf written last: scripts written before a leaf are braced
-        // with it (`{{}^{n}x}̸`), and an operator's body follows it
-        // (`\int x̸`). The solidus is still the leaf's.
-        let mut prev = last;
-        let sid = loop {
-            match *self.arena.node(prev) {
-                CompactNode::Identifier(sid) | CompactNode::Number(sid) => break sid,
-                CompactNode::PreScripts { base, .. } | CompactNode::Nary { body: base, .. } => {
-                    prev = base;
-                },
-                CompactNode::Row(span) => match *self.arena.children(span) {
-                    [only] => prev = only,
-                    [scripts, leaf]
-                        if crate::ast::normalize::is_empty_base_script(&self.arena, scripts) =>
-                    {
-                        prev = leaf;
-                    },
-                    _ => return false,
-                },
-                _ => return false,
-            }
-        };
-        self.solidus_attached = true;
-        let mut text = self.arena.str_val(sid).to_owned();
-        text.push('\u{0338}');
-        let sid = self.arena.push_str(&text);
-        let node = self.arena.node_mut_in_place(prev);
-        *node = match *node {
-            CompactNode::Number(_) => CompactNode::Number(sid),
-            _ => CompactNode::Identifier(sid),
-        };
-        true
-    }
-
-    /// A solidus written as itself is the base of the scripts after it
-    /// (`x̸'`), as when no white space parts them: split it from the letter
-    /// or number whose text it joined.
-    #[cold]
-    #[inline(never)]
-    fn detach_raw_solidus(&mut self, ids: &mut SmallVec<[NodeId; 8]>, prev: NodeId) -> NodeId {
-        let (CompactNode::Identifier(sid) | CompactNode::Number(sid)) = *self.arena.node(prev)
-        else {
-            return prev;
-        };
-        let Some(text) = self.arena.str_val(sid).strip_suffix('\u{0338}') else {
-            return prev;
-        };
-        if text.is_empty() {
-            return prev;
-        }
-        let text = text.to_owned();
-        let sid = self.arena.push_str(&text);
-        let node = self.arena.node_mut_in_place(prev);
-        *node = match *node {
-            CompactNode::Number(_) => CompactNode::Number(sid),
-            _ => CompactNode::Identifier(sid),
-        };
-        ids.push(prev);
-        let mark = self.arena.push_str("\u{0338}");
-        self.arena
-            .push_node(CompactNode::Symbol(SymbolKind::Ordinary, mark))
-    }
-
-    /// `\not`'s solidi with no atom after them to draw over: each a relation
-    /// of its own, as `\not` is in TeX, which no writer takes for the
-    /// negation of the atom before it.
-    #[cold]
-    fn strand_solidi(&mut self, marks: &[NodeId]) {
-        for &mark in marks {
-            if let CompactNode::Symbol(SymbolKind::Ordinary, sid) = *self.arena.node(mark) {
-                *self.arena.node_mut_in_place(mark) =
-                    CompactNode::Symbol(SymbolKind::Relation, sid);
-            }
-        }
-    }
-
-    /// A `\not` that ends its list has nothing to draw over: TeX draws its
-    /// solidus there, over nothing.
-    #[cold]
-    #[inline(never)]
-    fn unnegated_not(&mut self, result: &IResult<&str, SmallVec<[NodeId; 8]>>) {
-        let marks = std::mem::take(&mut self.pending_not);
-        self.strand_solidi(&marks);
-        if let Ok((_, ids)) = result
-            && ids.len() > marks.len()
-            && ids.ends_with(&marks)
-        {
-            self.warn_with_code(
-                "\\not with nothing after it draws its solidus over nothing",
-                DiagnosticCode::ReaderInterpretation,
-            );
-        }
     }
 
     /// Join the items of the row standing for a macro's expansion to `ids`,
@@ -4192,12 +3951,7 @@ impl LatexCompactParser {
                     },
                     _ => CompactNode::Symbol(kind.unwrap_or(SymbolKind::Ordinary), sid),
                 };
-                let id = self.arena.push_node(node);
-                if ch == '\u{0338}' {
-                    self.raw_solidus = Some(id);
-                    self.solidus = true;
-                }
-                Ok((&input[len..], id))
+                Ok((&input[len..], self.arena.push_node(node)))
             },
             _ => Err(nom::Err::Error(nom::error::Error::new(
                 input,
@@ -4908,17 +4662,7 @@ impl LatexCompactParser {
                             .push_node(CompactNode::Symbol(SymbolKind::Relation, sid)),
                     ));
                 }
-                // Overlay a combining solidus on the argument. No spelling
-                // draws `\not`'s solidus over the middle of several atoms:
-                // it is over the last one.
-                if let CompactNode::Row(span) = *self.arena.node(arg_id)
-                    && self.arena.children(span).len() > 1
-                {
-                    self.warn_with_code(
-                        "\\centernot over more than one atom draws its solidus over the last one",
-                        DiagnosticCode::ReaderInterpretation,
-                    );
-                }
+                // Overlay a combining solidus on the argument
                 let slash_sid = self.arena.push_str("\u{0338}");
                 let slash_id = self
                     .arena
@@ -6372,7 +6116,7 @@ impl LatexCompactParser {
     fn parse_until_right<'a>(&mut self, input: &'a str) -> IResult<&'a str, SmallVec<[NodeId; 8]>> {
         let fence_list = std::mem::replace(&mut self.fence_list, true);
         let break_ends_switch = std::mem::replace(&mut self.break_ends_switch, false);
-        let result = self.with_not_scope(|this| this.parse_until_right_inner(input));
+        let result = self.parse_until_right_inner(input);
         self.break_ends_switch = break_ends_switch;
         self.fence_list = fence_list;
         result
@@ -6436,7 +6180,7 @@ impl LatexCompactParser {
                 // The lines of a switch in force across a line break.
                 self.splice_row(&mut ids, id);
             } else {
-                self.push_negatable(&mut ids, id);
+                ids.push(id);
             }
             rest = r;
             color = self.take_color_at_middle(rest);
@@ -6973,20 +6717,13 @@ impl LatexCompactParser {
                 }
             }
         }
-        // Fallback: a combining solidus overlay on the element after it,
-        // which the list puts before it (see `negate_element`). `\relax`
-        // between them is nothing.
-        let mut input = input;
-        while let Some(rest) = strip_control_word(input, "relax") {
-            input = ws(rest)?.0;
-        }
+        // Fallback: combining solidus overlay
         let sid = self.arena.push_str("\u{0338}");
-        let mark = self
-            .arena
-            .push_node(CompactNode::Symbol(SymbolKind::Ordinary, sid));
-        self.pending_not.push(mark);
-        self.solidus = true;
-        Ok((input, mark))
+        Ok((
+            input,
+            self.arena
+                .push_node(CompactNode::Symbol(SymbolKind::Ordinary, sid)),
+        ))
     }
 
     /// amsmath's `\mod#1`: the space, `{\operator@font mod}`, which is an
@@ -10123,7 +9860,7 @@ impl LatexCompactParser {
             rest = r;
             match self.parse_cell_element(rest) {
                 Ok((r, id)) => {
-                    self.push_negatable(&mut ids, id);
+                    ids.push(id);
                     rest = r;
                 },
                 Err(nom::Err::Failure(e)) => return Err(nom::Err::Failure(e)),
@@ -10465,7 +10202,7 @@ impl LatexCompactParser {
 
     fn parse_table_cell<'a>(&mut self, input: &'a str) -> IResult<&'a str, SmallVec<[NodeId; 8]>> {
         self.table_cells += 1;
-        let result = self.with_not_scope(|this| this.parse_table_cell_inner(input));
+        let result = self.parse_table_cell_inner(input);
         self.table_cells -= 1;
         result
     }
@@ -10482,7 +10219,7 @@ impl LatexCompactParser {
             rest = r;
             match self.parse_cell_element(rest) {
                 Ok((r, id)) => {
-                    self.push_negatable(&mut ids, id);
+                    ids.push(id);
                     rest = r;
                 },
                 Err(nom::Err::Failure(e)) => return Err(nom::Err::Failure(e)),

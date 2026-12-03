@@ -85,6 +85,23 @@ pub(super) fn text_ignored(name: &str) -> bool {
     }
 }
 
+/// Whether `\textcircled` keeps its circle around `base`: one character,
+/// itself perhaps circled already (`\textcircled{\textcircled{x}}`).
+pub(super) fn circles_one_character(base: &str) -> bool {
+    let mut chars = base.trim_end_matches('\u{20DD}').chars();
+    matches!(
+        (chars.next(), chars.next()),
+        (Some(ch), None) if !matches!(
+            ch,
+            '\u{0300}'..='\u{036F}'
+                | '\u{1AB0}'..='\u{1AFF}'
+                | '\u{1DC0}'..='\u{1DFF}'
+                | '\u{20D0}'..='\u{20FF}'
+                | '\u{FE20}'..='\u{FE2F}'
+        )
+    )
+}
+
 /// `(combining mark, bases, precomposed)`: the n-th char of `bases` combined
 /// with the mark is the n-th char of `precomposed`.
 const COMPOSE: &[(char, &str, &str)] = &[
