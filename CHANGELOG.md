@@ -98,17 +98,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ast::LengthUnit`): `\genfrac`'s third argument, the dimension of
   `\above` and `\abovewithdelims` (both drawn at the default thickness with
   a warning before), and MathML `linethickness` (lengths, percentages,
-  unitless multiples, `thin` and `thick`; `medium` is the default rule). A
-  zero thickness is still a barless fraction (`FractionKind::NoBar`), so no
-  reader produces an explicit zero. The LaTeX writer spells a thickness as
-  `\genfrac{…}{…}{<dimen>}{…}`, for pdfLaTeX with `mu` as ems; MathML writes
-  `linethickness`, keeping a TeX unit MathML lacks (`2pt`) in ems with the
-  TeX length in `data-mathema-linethickness` for the reader. OMML, MTEF and
-  UnicodeMath have no thickness and report its loss. Rendering follows
-  TeXBook Rule 15 with the given θ: the rule is θ thick and clears the
-  numerator and denominator by 3θ in display style and θ otherwise, as TeX
-  and KaTeX do (XeTeX with an OpenType math font keeps the font's gap
-  minimums instead). A negative thickness draws no rule.
+  unitless multiples, `thin`, `thick` and the MathML 3 named lengths such as
+  `thinmathspace`, also set by an `mstyle` around; `medium` is the default
+  rule). A TeX dimension (`RuleThickness::Length`: its `em` is the text
+  font's, also in a script, and `mu` the current style's math font's) and a
+  MathML length (`RuleThickness::Css`: its `em` is the fraction's own font's)
+  are kept apart, and every writer converts between them for the fraction's
+  style: a TeX `2pt` is `1.99253pt` in MathML and stays physical under a size
+  change, `18mu` in a script is `0.8197em` for pdfLaTeX, and MathML's `200%`
+  in a script is `0.0686em` in LaTeX. One rule decides whether there is a
+  rule: a thickness that rounds to zero scaled points at the nominal ten-point
+  size, as pdfTeX rounds it (`\above 0.000001pt`, `0.5sp`), is none, and
+  readers make the fraction barless (`FractionKind::NoBar`); writers and the
+  renderer treat a hand-built ruled fraction with such a thickness the same
+  way. A negative TeX dimension draws no rule but keeps a ruled fraction's
+  shifts, as in TeX; MathML keeps it beside `linethickness="0"`, and OMML,
+  MTEF and UnicodeMath write the fraction without a rule and report it. A
+  negative MathML length is no rule (MathML Core). The LaTeX writer spells a
+  thickness as `\genfrac{…}{…}{<dimen>}{…}`; MathML writes `linethickness`
+  with the TeX dimension in `data-mathema-linethickness` for the reader. OMML,
+  MTEF and UnicodeMath have no thickness and report its loss. Rendering
+  follows TeXBook Rule 15 for a TeX dimension: the rule is θ thick and clears
+  the numerator and denominator by 3θ in display style and θ otherwise, as TeX
+  and KaTeX do; a MathML rule clears them by the font's gap minima, as MathML
+  Core does.
 
 - `Config::with_max_output_bytes` and `Config::with_max_pixels` select service
   budgets. The CLI accepts `--max-output-bytes` on `convert` and `render`

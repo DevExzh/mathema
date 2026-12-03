@@ -6,6 +6,8 @@
 
 use super::LossReport;
 use crate::ast::Rational;
+use crate::ast::compact::NodeId;
+use crate::ast::style::MathStyle;
 use crate::error::LatexProfile;
 use crate::unicode::tex_letters::is_tex_letter;
 use crate::writer::buffer::OutputBuffer;
@@ -28,6 +30,8 @@ pub(super) struct LatexBuffer {
     pub(super) report: LossReport,
     /// The intended LaTeX consumer.
     pub(super) latex_profile: LatexProfile,
+    /// The style of each fraction whose rule thickness depends on it.
+    pub(super) fraction_styles: std::collections::HashMap<NodeId, MathStyle>,
     /// Every control word the writer wrote.
     #[cfg(debug_assertions)]
     words: std::collections::HashSet<String>,
@@ -118,6 +122,7 @@ impl LatexBuffer {
             command_ends: Vec::new(),
             report,
             latex_profile,
+            fraction_styles: std::collections::HashMap::new(),
             #[cfg(debug_assertions)]
             words: std::collections::HashSet::new(),
         }

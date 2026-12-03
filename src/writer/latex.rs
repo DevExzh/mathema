@@ -1,5 +1,6 @@
 use crate::ast::arena::{AstArena, RuleDashes};
 use crate::ast::compact::{self, CompactExpr, CompactNode, NodeId, NodeSpan, StrId};
+use crate::ast::style::MathStyle;
 use crate::ast::*;
 use crate::error::{Config, Diagnostic, DiagnosticKind, LatexProfile, Result, TypesettingPolicy};
 use crate::unicode::fonts::style_to_latex_font;
@@ -284,6 +285,18 @@ fn write_lowered_with_limits(
         config.latex_profile,
         Some(limits.clone()),
     );
+    if expr.arena.nodes().iter().any(|node| {
+        matches!(
+            node,
+            CompactNode::Fraction {
+                thickness: Some(_),
+                ..
+            }
+        )
+    }) {
+        buf.fraction_styles =
+            crate::ast::style::fraction_styles(&expr.arena, expr.roots, expr.display);
+    }
     write_sequence(
         &mut buf,
         &expr.arena,
@@ -1888,7 +1901,7 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                 }
                 buf.push('{');
                 if let Some(thickness) = thickness {
-                    write_rule_thickness(buf, thickness);
+                    write_rule_thickness(buf, thickness, *id);
                 }
                 buf.push_str("}{}{");
                 write_wrapped_content(buf, arena, num);
@@ -2232,7 +2245,7 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                 _ => "",
             };
             buf.push_str("\\genfrac{}{}{");
-            write_rule_thickness(buf, thickness);
+            write_rule_thickness(buf, thickness, id);
             buf.push_str("}{");
             buf.push_str(style);
             buf.push_str("}{");
@@ -4052,43 +4065,49 @@ fn write_delim_with_class(buf: &mut LatexBuffer, delim: &str, kind: Option<Symbo
     }
 }
 
-/// A fraction rule thickness as a TeX dimension. KaTeX and pdfTeX read
-/// every TeX unit; CSS pixels are written as big points, a multiple of the
-/// default rule in points of the 0.4pt default, and for pdfLaTeX, whose
-/// `\genfrac` takes no math units, `mu` as ems.
-fn write_rule_thickness(buf: &mut LatexBuffer, thickness: crate::ast::RuleThickness) {
-    use crate::ast::length::product;
+/// The rule thickness of the fraction `id` as a TeX dimension. KaTeX and
+/// pdfTeX read every TeX unit; CSS pixels are written as big points, and for
+/// pdfLaTeX, whose `\genfrac` takes no math units, `mu` in ems. A MathML
+/// length relative to the fraction's font and a multiple of the default rule
+/// are written in TeX's ems (the text font's) for the fraction's style, and
+/// one that draws no rule in MathML as `0pt`.
+fn write_rule_thickness(buf: &mut LatexBuffer, thickness: crate::ast::RuleThickness, id: NodeId) {
+    use crate::ast::length::{product, push_decimal};
     use crate::ast::{LengthUnit, RuleThickness};
+    let style = buf
+        .fraction_styles
+        .get(&id)
+        .copied()
+        .unwrap_or(MathStyle::Text);
     let mut text = String::new();
-    let length = match thickness {
-        RuleThickness::Length {
-            value,
-            unit: LengthUnit::Px,
-        } => product(value, Rational::new(3, 4)).map(|value| (value, LengthUnit::Bp)),
-        RuleThickness::Length {
-            value,
-            unit: LengthUnit::Mu,
-        } if buf.latex_profile == LatexProfile::PdfLaTeX => {
-            product(value, Rational::new(1, 18)).map(|value| (value, LengthUnit::Em))
-        },
-        RuleThickness::Length { value, unit } => Some((value, unit)),
-        other => other
-            .relative()
-            .and_then(RuleThickness::relative_points)
-            .map(|value| (value, LengthUnit::Pt)),
+    let in_em = |text: &mut String| {
+        push_decimal(text, thickness.text_em(style));
+        text.push_str("em");
     };
-    match length {
-        Some((value, unit)) => RuleThickness::write_tex_length(&mut text, value, unit),
-        None => {
-            // The exact conversion overflowed; the nearest decimal is as good.
-            let em = match thickness {
-                RuleThickness::Length { value, unit } => {
-                    value.as_f64() * unit.per_unit().as_f64() * 10.0
-                },
-                other => other.relative().map_or(0.4, |factor| factor.as_f64() * 0.4),
-            };
-            text = format!("{em}pt");
+    let physical = |text: &mut String, value: Rational, unit: LengthUnit| match unit {
+        LengthUnit::Px => match product(value, Rational::new(3, 4)) {
+            Some(value) => RuleThickness::write_tex_length(text, value, LengthUnit::Bp),
+            None => {
+                push_decimal(text, value.as_f64() * 0.75);
+                text.push_str("bp");
+            },
         },
+        _ => RuleThickness::write_tex_length(text, value, unit),
+    };
+    if thickness.is_zero() || (thickness.is_negative() && !thickness.clears_by_multiples()) {
+        text.push_str("0pt");
+    } else {
+        match thickness {
+            RuleThickness::Length {
+                unit: LengthUnit::Mu,
+                ..
+            } if buf.latex_profile == LatexProfile::PdfLaTeX => in_em(&mut text),
+            RuleThickness::Length { value, unit } => physical(&mut text, value, unit),
+            RuleThickness::Css { value, unit } if !unit.is_font_relative() => {
+                physical(&mut text, value, unit);
+            },
+            _ => in_em(&mut text),
+        }
     }
     buf.push_str(&text);
 }

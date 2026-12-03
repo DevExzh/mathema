@@ -5652,7 +5652,8 @@ impl LatexCompactParser {
                 Ok((rest, (thickness, width, unit))) if rest.trim().is_empty() => {
                     // TeX's "Illegal unit of measure (pt inserted)". A bare
                     // `0` is the common spelling of no rule.
-                    if unit.is_none() && width.num != 0 {
+                    let _ = width;
+                    if unit.is_none() && !thickness.is_zero() {
                         self.warn_with_code(
                             format!(
                                 "illegal unit of measure in \\genfrac rule thickness `{text}`; read it as points"
@@ -5660,10 +5661,11 @@ impl LatexCompactParser {
                             DiagnosticCode::ReaderRecovery,
                         );
                     }
-                    if width.num != 0 {
+                    // A thickness that rounds to no scaled point is no rule.
+                    if !thickness.is_zero() {
                         rule = Some(thickness);
                     }
-                    width.num == 0
+                    thickness.is_zero()
                 },
                 _ => {
                     self.warn_with_code(

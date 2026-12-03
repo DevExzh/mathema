@@ -93,11 +93,11 @@ fn unicode_math_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
         },
         CompactNode::Fraction {
             kind,
-            thickness: Some(_),
+            thickness: thickness @ Some(_),
             ..
-        } if !matches!(kind, FractionKind::NoBar | FractionKind::Skewed) => Some(
-            "UnicodeMath has no fraction rule thickness; the fraction was written with the default rule".into(),
-        ),
+        } => crate::ast::length::without_thickness(*kind, *thickness)
+            .1
+            .map(|loss| format!("UnicodeMath {loss}")),
         CompactNode::Rule { .. } => {
             Some("UnicodeMath cannot represent a rule (\\rule/\\hline); it was dropped".into())
         },
@@ -954,10 +954,16 @@ fn write_node(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
             );
         },
 
-        MathNode::Fraction { num, den, kind, .. } => {
+        MathNode::Fraction {
+            num,
+            den,
+            kind,
+            thickness,
+        } => {
             let style = kind.forced_style().unwrap_or(style);
+            let kind = crate::ast::length::without_thickness(*kind, *thickness).0;
             write_fraction_arg(out, num, style.fracnum());
-            out.push(fraction_operator(*kind));
+            out.push(fraction_operator(kind));
             let start = out.len();
             write_fraction_arg(out, den, style.fracden());
             group_negatable(out, start);
@@ -3934,8 +3940,14 @@ fn write_node_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
             );
         },
 
-        CompactNode::Fraction { num, den, kind, .. } => {
+        CompactNode::Fraction {
+            num,
+            den,
+            kind,
+            thickness,
+        } => {
             let style = kind.forced_style().unwrap_or(style);
+            let kind = crate::ast::length::without_thickness(kind, thickness).0;
             write_fraction_arg_c(out, arena, num, style.fracnum());
             out.push(fraction_operator(kind));
             let start = out.len();

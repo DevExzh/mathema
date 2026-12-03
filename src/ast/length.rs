@@ -127,23 +127,42 @@ impl LengthUnit {
 /// `linethickness`.
 ///
 /// A [`MathNode::Fraction`](super::MathNode::Fraction) without one draws
-/// the font's default rule. A barless fraction (`\atop`, `\binom`, a zero
-/// `\genfrac` or `\above` thickness, `linethickness="0"`) is
-/// [`FractionKind::NoBar`](super::FractionKind::NoBar) with no thickness:
-/// readers never produce a zero thickness. A zero one a caller sets draws no
-/// rule and lays the fraction out as `\atop`, as TeX does for `\above 0pt`; a
-/// negative one draws no rule either, but keeps the ruled fraction's shifts.
-/// `NoBar` and [`FractionKind::Skewed`](super::FractionKind::Skewed)
-/// ignore a thickness.
+/// the font's default rule. A TeX dimension ([`Length`](Self::Length)) and
+/// a MathML length ([`Css`](Self::Css)) differ in what an `em` is and in
+/// how far the parts clear the rule: TeX's Rule 15d clears a given rule θ
+/// by 3θ in display style and θ otherwise, MathML by the font's gap minima.
+///
+/// One rule decides whether there is a rule at all, in every reader, writer
+/// and the renderer: a thickness that rounds to zero scaled points at the
+/// nominal ten-point text size, as pdfTeX rounds a dimension
+/// ([`is_zero`](Self::is_zero)), is none. Readers make such a fraction
+/// [`FractionKind::NoBar`](super::FractionKind::NoBar) without a thickness,
+/// and the rest treat a ruled fraction with one as `NoBar`, as TeX lays out
+/// `\above 0pt` as `\atop`. A negative TeX dimension draws no rule but keeps
+/// the ruled fraction's shifts (TeX's `\above -1pt`); a format that cannot
+/// keep them writes the fraction without a rule. A negative MathML length
+/// is zero, as in MathML Core. `NoBar` and
+/// [`FractionKind::Skewed`](super::FractionKind::Skewed) ignore a thickness.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum RuleThickness {
-    /// A length, such as `0.8pt`, `.1em` or MathML's `2px`.
+    /// A TeX dimension, such as `0.8pt` or `.1em`: an `em` or `ex` is the
+    /// text font's at the current size, also in a script, and `mu` is the
+    /// math font's in the current style.
     Length {
         /// The number of units.
         value: Rational,
         /// The unit.
+        unit: LengthUnit,
+    },
+    /// A MathML (CSS) length, such as `2px`, `1pt` (read as
+    /// [`LengthUnit::Bp`]) or `0.1em`: an `em` or `ex` is the fraction's own
+    /// font's, which is smaller in a script.
+    Css {
+        /// The number of units.
+        value: Rational,
+        /// The unit; [`LengthUnit::Mu`] counts as an eighteenth of an em.
         unit: LengthUnit,
     },
     /// A multiple of the default rule thickness: a MathML percentage
@@ -157,22 +176,73 @@ pub enum RuleThickness {
 
 /// The default fraction rule of Latin Modern Math and KaTeX, in TeX points
 /// at the nominal ten-point size.
-const DEFAULT_RULE_PT: Rational = Rational { num: 2, den: 5 };
+const DEFAULT_RULE_PT: f64 = 0.4;
+
+/// Scaled points per nominal ten-point em.
+const SP_PER_EM: f64 = 655_360.0;
+
+/// The default rule of KaTeX in each size class, in ems of that size.
+const DEFAULT_RULE_EM: [f64; 3] = [0.04, 0.049, 0.049];
 
 impl RuleThickness {
-    /// A thickness of `value` units.
+    /// A TeX dimension of `value` units.
     #[must_use]
     pub const fn length(value: Rational, unit: LengthUnit) -> Self {
         Self::Length { value, unit }
     }
 
-    /// Whether the thickness is zero, so that no rule is drawn.
+    /// A MathML length of `value` units.
     #[must_use]
-    pub const fn is_zero(self) -> bool {
+    pub const fn css(value: Rational, unit: LengthUnit) -> Self {
+        Self::Css { value, unit }
+    }
+
+    /// The thickness in scaled points at the nominal ten-point text size.
+    fn nominal_sp(self) -> f64 {
         match self {
-            Self::Length { value, .. } | Self::Relative(value) => value.num == 0,
+            Self::Length { value, unit } | Self::Css { value, unit } => {
+                value.as_f64() * unit.per_unit().as_f64() * SP_PER_EM
+            },
+            other => other.relative().map_or(0.0, Rational::as_f64) * DEFAULT_RULE_PT * 65536.0,
+        }
+    }
+
+    /// Whether the thickness rounds to zero scaled points at the nominal
+    /// ten-point text size, so that there is no rule: TeX rounds a dimension
+    /// to the nearest scaled point and drops the fraction of one given in
+    /// `sp`.
+    #[must_use]
+    pub fn is_zero(self) -> bool {
+        match self {
+            Self::Length {
+                value,
+                unit: LengthUnit::Sp,
+            } => value.num().unsigned_abs() < value.den(),
+            other => other.nominal_sp().abs() < 0.5,
+        }
+    }
+
+    /// Whether the thickness is negative and not zero.
+    #[must_use]
+    pub fn is_negative(self) -> bool {
+        match self {
+            Self::Length { value, .. } | Self::Css { value, .. } | Self::Relative(value) => {
+                value.num() < 0 && !self.is_zero()
+            },
             Self::Thin | Self::Thick => false,
         }
+    }
+
+    /// Whether a rule is drawn: the thickness is neither zero nor negative.
+    #[must_use]
+    pub fn draws_rule(self) -> bool {
+        !self.is_zero() && !self.is_negative()
+    }
+
+    /// Whether the parts clear the rule by Rule 15d's multiples of it, as
+    /// for a TeX dimension, rather than by the font's gap minima.
+    pub(crate) fn clears_by_multiples(self) -> bool {
+        matches!(self, Self::Length { .. })
     }
 
     /// The thickness as a multiple of the default rule, for those that are
@@ -181,25 +251,17 @@ impl RuleThickness {
     pub fn relative(self) -> Option<Rational> {
         match self {
             Self::Relative(factor) => Some(factor),
-            Self::Thin => Some(Rational { num: 1, den: 2 }),
-            Self::Thick => Some(Rational { num: 2, den: 1 }),
-            Self::Length { .. } => None,
+            Self::Thin => Some(Rational::new(1, 2)),
+            Self::Thick => Some(Rational::new(2, 1)),
+            Self::Length { .. } | Self::Css { .. } => None,
         }
-    }
-
-    /// A thickness relative to the default rule as TeX points at the
-    /// nominal ten-point text size (the default rule is 0.4pt), or `None`
-    /// if the product does not fit a [`Rational`].
-    pub(crate) fn relative_points(factor: Rational) -> Option<Rational> {
-        product(factor, DEFAULT_RULE_PT)
     }
 
     /// The thickness in ems of the current size.
     ///
     /// `default` is the default rule thickness there, `size_scale` the
     /// current text-size factor (an em is the text font's quad, a point is
-    /// absolute) and `mu_em` the ems of one 18th of the current math quad
-    /// per `mu`.
+    /// absolute).
     #[cfg(feature = "render")]
     pub(crate) fn resolve_em(
         self,
@@ -211,17 +273,74 @@ impl RuleThickness {
         match self {
             Self::Length { value, unit } => {
                 let em = value.as_f64() * unit.per_unit().as_f64();
-                let basis = match unit {
-                    LengthUnit::Em | LengthUnit::Ex => SpaceBasis::TextEm,
-                    LengthUnit::Mu => SpaceBasis::MathMu,
-                    _ => SpaceBasis::Physical,
-                };
-                super::style::space_width_in_em_f64(em, basis, style, size_scale)
+                super::style::space_width_in_em_f64(em, unit.tex_basis(), style, size_scale)
+            },
+            Self::Css { value, unit } => {
+                let em = value.as_f64() * unit.per_unit().as_f64();
+                if unit.is_font_relative() {
+                    em * style.size_multiplier() * size_scale
+                } else {
+                    super::style::space_width_in_em_f64(em, SpaceBasis::Physical, style, size_scale)
+                }
             },
             other => other
                 .relative()
                 .map_or(default, |factor| factor.as_f64() * default),
         }
+    }
+
+    /// The thickness in ems of the text font at the current size (TeX's
+    /// `em`) in `style`, at the nominal ten-point size for physical units.
+    pub(crate) fn text_em(self, style: super::style::MathStyle) -> f64 {
+        let multiplier = style.size_multiplier();
+        match self {
+            Self::Length { value, unit } => {
+                let em = value.as_f64() * unit.per_unit().as_f64();
+                if unit == LengthUnit::Mu {
+                    em * mu_quad(style) * multiplier
+                } else {
+                    em
+                }
+            },
+            Self::Css { value, unit } => {
+                let em = value.as_f64() * unit.per_unit().as_f64();
+                if unit.is_font_relative() {
+                    em * multiplier
+                } else {
+                    em
+                }
+            },
+            other => {
+                let factor = other.relative().map_or(1.0, Rational::as_f64);
+                factor * DEFAULT_RULE_EM[style.size_class()] * multiplier
+            },
+        }
+    }
+}
+
+impl LengthUnit {
+    /// Whether the unit is relative to a font (`em`, `ex`, `mu`).
+    pub(crate) const fn is_font_relative(self) -> bool {
+        matches!(self, Self::Em | Self::Ex | Self::Mu)
+    }
+
+    /// How TeX scales a dimension in this unit.
+    #[cfg(feature = "render")]
+    const fn tex_basis(self) -> super::SpaceBasis {
+        match self {
+            Self::Em | Self::Ex => super::SpaceBasis::TextEm,
+            Self::Mu => super::SpaceBasis::MathMu,
+            _ => super::SpaceBasis::Physical,
+        }
+    }
+}
+
+/// The quad of the math font in `style`, in ems of that style's size.
+fn mu_quad(style: super::style::MathStyle) -> f64 {
+    match style.size_class() {
+        1 => 1.171,
+        2 => 1.472,
+        _ => 1.0,
     }
 }
 
@@ -234,6 +353,50 @@ fn split_number(text: &str) -> (&str, &str) {
         })
         .map_or(text.len(), |(index, _)| index);
     text.split_at(end)
+}
+
+/// Append `value` rounded to five decimals, without trailing zeros.
+pub(crate) fn push_decimal(buf: &mut String, value: f64) {
+    let scaled = (value * 100_000.0).round();
+    if !scaled.is_finite() || scaled.abs() >= 9.0e15 {
+        let _ = std::fmt::Write::write_fmt(buf, format_args!("{value}"));
+        return;
+    }
+    let scaled = scaled as i64;
+    if scaled < 0 {
+        buf.push('-');
+    }
+    let magnitude = scaled.unsigned_abs();
+    let _ = std::fmt::Write::write_fmt(buf, format_args!("{}", magnitude / 100_000));
+    let mut fraction = magnitude % 100_000;
+    if fraction != 0 {
+        buf.push('.');
+        let mut divisor = 10_000;
+        while fraction != 0 {
+            buf.push(char::from(b'0' + (fraction / divisor) as u8));
+            fraction %= divisor;
+            divisor /= 10;
+        }
+    }
+}
+
+/// The MathML 3 named spaces (§2.1.5.2), in eighteenths of an em.
+pub(crate) fn named_space(name: &str) -> Option<i32> {
+    let (negative, name) = match name.strip_prefix("negative") {
+        Some(rest) => (true, rest),
+        None => (false, name),
+    };
+    let eighteenths = match name {
+        "veryverythinmathspace" => 1,
+        "verythinmathspace" => 2,
+        "thinmathspace" => 3,
+        "mediummathspace" => 4,
+        "thickmathspace" => 5,
+        "verythickmathspace" => 6,
+        "veryverythickmathspace" => 7,
+        _ => return None,
+    };
+    Some(if negative { -eighteenths } else { eighteenths })
 }
 
 impl RuleThickness {
@@ -252,9 +415,10 @@ impl RuleThickness {
         buf.push_str(unit.as_str());
     }
 
-    /// A MathML 3 `linethickness`, other than `0` and `medium`, which
-    /// readers take as no rule and the default rule. MathML's `pt` and `pc`
-    /// are CSS units, which TeX calls big points; `px` is the CSS pixel.
+    /// A MathML 3 `linethickness`, other than `medium`, which readers take as
+    /// the default rule: a length, a percentage, a unitless multiple,
+    /// `thin`, `thick` or a named space. MathML's `pt` and `pc` are CSS
+    /// units, which TeX calls big points; `px` is the CSS pixel.
     pub(crate) fn parse_mathml(value: &str) -> Option<Self> {
         let value = value.trim();
         match value {
@@ -262,13 +426,16 @@ impl RuleThickness {
             "thick" => return Some(Self::Thick),
             _ => {},
         }
+        if let Some(eighteenths) = named_space(value) {
+            return Some(Self::css(Rational::new(eighteenths, 18), LengthUnit::Em));
+        }
         let (number, unit) = split_number(value);
         if number.is_empty() || number == "." || number.ends_with(['+', '-']) {
             return None;
         }
         let scaled =
             |num: i32, den: u32| Rational::from_scaled_decimal(number, Rational::new(num, den));
-        let length = |unit| Some(Self::length(scaled(1, 1)?, unit));
+        let length = |unit| Some(Self::css(scaled(1, 1)?, unit));
         match unit.to_ascii_lowercase().as_str() {
             "" => Some(Self::Relative(scaled(1, 1)?)),
             "%" => Some(Self::Relative(scaled(1, 100)?)),
@@ -279,15 +446,22 @@ impl RuleThickness {
             "cm" => length(LengthUnit::Cm),
             "mm" => length(LengthUnit::Mm),
             "pt" => length(LengthUnit::Bp),
-            "pc" => Some(Self::length(scaled(12, 1)?, LengthUnit::Bp)),
+            "pc" => Some(Self::css(scaled(12, 1)?, LengthUnit::Bp)),
             _ => None,
         }
     }
 
-    /// Write the thickness as a MathML `linethickness` value. A TeX unit
-    /// MathML lacks is written in ems of the nominal ten-point font, and its
-    /// TeX length is returned for the writer to keep beside it.
-    pub(crate) fn write_mathml(self, buf: &mut String) -> Option<(Rational, LengthUnit)> {
+    /// Write the thickness as a MathML `linethickness` value for a fraction
+    /// in `style`. A TeX dimension is written in the CSS unit that means the
+    /// same there (a physical one in points, a font-relative one in ems of
+    /// the fraction's font; a negative one as `0`, MathML's meaning), and is
+    /// returned for the writer to keep beside it: MathML would clear the
+    /// rule by the font's gaps, not by multiples of it.
+    pub(crate) fn write_mathml(
+        self,
+        buf: &mut String,
+        style: super::style::MathStyle,
+    ) -> Option<(Rational, LengthUnit)> {
         match self {
             Self::Thin => buf.push_str("thin"),
             Self::Thick => buf.push_str("thick"),
@@ -295,32 +469,92 @@ impl RuleThickness {
                 factor.write_scaled_decimal(buf, 100);
                 buf.push('%');
             },
-            Self::Length { value, unit } => match unit {
+            Self::Css { value, unit } => match unit {
+                LengthUnit::Bp => {
+                    value.write_scaled_decimal(buf, 1);
+                    buf.push_str("pt");
+                },
+                LengthUnit::Mu => {
+                    push_decimal(buf, value.as_f64() / 18.0);
+                    buf.push_str("em");
+                },
                 LengthUnit::Em
                 | LengthUnit::Ex
                 | LengthUnit::Px
                 | LengthUnit::In
                 | LengthUnit::Cm
                 | LengthUnit::Mm => Self::write_tex_length(buf, value, unit),
-                LengthUnit::Bp => {
-                    value.write_scaled_decimal(buf, 1);
+                _ => {
+                    push_decimal(buf, value.as_f64() * unit.bp_per_unit());
                     buf.push_str("pt");
                 },
-                _ => {
-                    let per_unit = unit.per_unit();
-                    match product(value, per_unit) {
-                        Some(em) => em.write_scaled_decimal(buf, 1),
-                        None => {
-                            let em = value.as_f64() * per_unit.as_f64();
-                            let _ = std::fmt::Write::write_fmt(buf, format_args!("{em}"));
-                        },
-                    }
-                    buf.push_str("em");
+            },
+            Self::Length { value, unit } => {
+                if value.num() < 0 {
+                    buf.push('0');
                     return Some((value, unit));
-                },
+                }
+                // The TeX dimension is always kept: MathML clears a rule
+                // otherwise.
+                match unit {
+                    LengthUnit::Px | LengthUnit::In | LengthUnit::Cm | LengthUnit::Mm => {
+                        Self::write_tex_length(buf, value, unit);
+                    },
+                    LengthUnit::Bp => {
+                        value.write_scaled_decimal(buf, 1);
+                        buf.push_str("pt");
+                    },
+                    LengthUnit::Em | LengthUnit::Ex | LengthUnit::Mu => {
+                        // In ems of the fraction's own font.
+                        push_decimal(buf, self.text_em(style) / style.size_multiplier());
+                        buf.push_str("em");
+                    },
+                    _ => {
+                        push_decimal(buf, value.as_f64() * unit.bp_per_unit());
+                        buf.push_str("pt");
+                    },
+                }
+                return Some((value, unit));
             },
         }
         None
+    }
+}
+
+impl LengthUnit {
+    /// Big points (CSS points) per unit of a physical unit.
+    fn bp_per_unit(self) -> f64 {
+        self.per_unit().as_f64() / LengthUnit::Bp.per_unit().as_f64()
+    }
+}
+
+/// How a format without rule thicknesses writes a fraction of `kind` with
+/// `thickness`: the kind to write (no rule when the thickness draws none)
+/// and what it cannot keep, after the format's name.
+pub(crate) fn without_thickness(
+    kind: super::FractionKind,
+    thickness: Option<RuleThickness>,
+) -> (super::FractionKind, Option<&'static str>) {
+    use super::FractionKind;
+    match thickness {
+        Some(given) if !matches!(kind, FractionKind::NoBar | FractionKind::Skewed) => {
+            if given.draws_rule() {
+                (
+                    kind,
+                    Some("has no fraction rule thickness; written with the default rule"),
+                )
+            } else if given.is_negative() && given.clears_by_multiples() {
+                (
+                    FractionKind::NoBar,
+                    Some(
+                        "has no negative fraction rule, which TeX draws as none with a ruled fraction's shifts; written without a rule",
+                    ),
+                )
+            } else {
+                (FractionKind::NoBar, None)
+            }
+        },
+        _ => (kind, None),
     }
 }
 
@@ -357,13 +591,49 @@ mod tests {
     }
 
     #[test]
-    fn relative_thickness_in_points() {
-        assert_eq!(
-            RuleThickness::relative_points(Rational::new(2, 1)),
-            Some(Rational::new(4, 5))
-        );
+    fn relative_thickness() {
         assert_eq!(RuleThickness::Thin.relative(), Some(Rational::new(1, 2)));
         assert!(RuleThickness::Relative(Rational::zero()).is_zero());
         assert!(!RuleThickness::Thick.is_zero());
+    }
+
+    /// A thickness is zero when it rounds to no scaled point, as pdfTeX
+    /// reads it.
+    #[test]
+    fn zero_is_less_than_half_a_scaled_point() {
+        let tex = |text: &str| RuleThickness::parse_tex_length(text).unwrap();
+        for zero in [
+            "0pt",
+            "0.000001pt",
+            "0.5sp",
+            "-0.9sp",
+            "0.0000000001in",
+            "0.00000001em",
+        ] {
+            assert!(tex(zero).is_zero(), "{zero}");
+            assert!(!tex(zero).is_negative(), "{zero}");
+        }
+        for rule in ["0.00001pt", "1sp", "0.01mu"] {
+            assert!(!tex(rule).is_zero(), "{rule}");
+            assert!(tex(rule).draws_rule(), "{rule}");
+        }
+        assert!(tex("-1pt").is_negative());
+        assert!(!tex("-1pt").draws_rule());
+        let css = RuleThickness::parse_mathml("0.0000000001in").unwrap();
+        assert!(css.is_zero());
+    }
+
+    #[test]
+    fn decimals_are_rounded_and_trimmed() {
+        for (value, text) in [
+            (0.996_264, "0.99626"),
+            (1.0, "1"),
+            (-0.05, "-0.05"),
+            (0.000_001, "0"),
+        ] {
+            let mut buf = String::new();
+            push_decimal(&mut buf, value);
+            assert_eq!(buf, text);
+        }
     }
 }

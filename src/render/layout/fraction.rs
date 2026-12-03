@@ -9,7 +9,8 @@ const CONTINUED_STRUT_DEPTH: f64 = 0.36;
 /// The rule of a fraction: TeX's θ, in ems.
 struct Rule {
     thickness: f64,
-    /// Whether θ was given rather than the font's default.
+    /// Whether the parts clear θ by Rule 15d's multiples of it (a TeX
+    /// dimension) rather than by the font's gaps (the default rule, MathML).
     explicit: bool,
 }
 
@@ -23,8 +24,15 @@ impl Rule {
         size_scale: f64,
     ) -> Self {
         let default = p.rule_thickness * size;
+        let no_rule = |given: RuleThickness| {
+            given.is_zero() || (given.is_negative() && !given.clears_by_multiples())
+        };
         match (kind, thickness) {
             (FractionKind::NoBar, _) => Self {
+                thickness: 0.0,
+                explicit: false,
+            },
+            (kind, Some(given)) if kind != FractionKind::Skewed && no_rule(given) => Self {
                 thickness: 0.0,
                 explicit: false,
             },
@@ -42,15 +50,16 @@ impl Rule {
                     } else {
                         default
                     },
-                    explicit: true,
+                    explicit: given.clears_by_multiples(),
                 }
             },
         }
     }
 
     /// Rule 15d's minimum clearance φ between the rule and either part:
-    /// 3θ in display style, θ otherwise. The default rule takes it from the
-    /// font's gap constants, which are these multiples of its thickness.
+    /// 3θ in display style, θ otherwise. The default rule and a MathML one
+    /// take it from the font's gap constants, these multiples of the default
+    /// thickness (MathML Core's gap minima).
     fn clearance(&self, display: bool, p: &TexParams, gap_size: f64) -> f64 {
         let theta = if self.explicit {
             self.thickness

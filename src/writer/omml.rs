@@ -1350,10 +1350,9 @@ impl<'a> Emitter<'a> {
                 thickness,
             } => {
                 let style = kind.forced_style().unwrap_or(self.style);
-                if thickness.is_some()
-                    && !matches!(kind, FractionKind::NoBar | FractionKind::Skewed)
-                {
-                    self.loss("OMML has no fraction rule thickness; written with the default rule");
+                let (kind, loss) = crate::ast::length::without_thickness(kind, thickness);
+                if let Some(loss) = loss {
+                    self.loss(format!("OMML {loss}"));
                 }
                 self.open("m:f");
                 let ty = match kind {

@@ -1318,12 +1318,9 @@ impl<'a> Encoder<'a> {
                 den,
                 thickness,
             } => {
-                if thickness.is_some()
-                    && !matches!(kind, FractionKind::NoBar | FractionKind::Skewed)
-                {
-                    self.lose(
-                        "MTEF has no rule thickness for one fraction; written with the default rule",
-                    );
+                let (kind, loss) = crate::ast::length::without_thickness(kind, thickness);
+                if let Some(loss) = loss {
+                    self.lose(&format!("MTEF {loss}"));
                 }
                 self.fraction(size, kind, num, den)
             },

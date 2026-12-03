@@ -242,6 +242,102 @@ pub(crate) fn space_width_in_em_f64(
     }
 }
 
+/// The style of every fraction of a tree, by TeX's rules: what a writer
+/// needs to spell a rule thickness whose meaning depends on the style. The
+/// common constructs are followed (style switches in a row, scripts,
+/// limits, fractions, radical indices, array cells, which start in text
+/// style); any other node keeps the style around it.
+pub(crate) fn fraction_styles(
+    arena: &super::arena::AstArena,
+    roots: super::compact::NodeSpan,
+    display: super::DisplayStyle,
+) -> std::collections::HashMap<super::compact::NodeId, MathStyle> {
+    use super::compact::{CompactNode, NodeId};
+    let start = if display == super::DisplayStyle::Block {
+        MathStyle::Display
+    } else {
+        MathStyle::Text
+    };
+    let mut styles = std::collections::HashMap::new();
+    let mut stack: Vec<(NodeId, MathStyle)> = Vec::new();
+    let push_row = |stack: &mut Vec<(NodeId, MathStyle)>, ids: &[NodeId], mut style: MathStyle| {
+        let mut row = Vec::with_capacity(ids.len());
+        for &id in ids {
+            if let CompactNode::StyleSwitch(marker) = *arena.node(id) {
+                style = MathStyle::from_switch(marker);
+            }
+            row.push((id, style));
+        }
+        stack.extend(row.into_iter().rev());
+    };
+    push_row(&mut stack, arena.children(roots), start);
+    while let Some((id, style)) = stack.pop() {
+        if !id.is_some() {
+            continue;
+        }
+        let script = style.sup();
+        match *arena.node(id) {
+            CompactNode::Row(span) | CompactNode::Styled(_, span) => {
+                push_row(&mut stack, arena.children(span), style);
+            },
+            CompactNode::Fraction { kind, num, den, .. } => {
+                styles.insert(id, style);
+                let style = kind.forced_style().unwrap_or(style);
+                stack.push((den, style.fracden()));
+                stack.push((num, style.fracnum()));
+            },
+            CompactNode::Subscript { base, sub } => {
+                stack.extend([(sub, style.sub()), (base, style)]);
+            },
+            CompactNode::Superscript { base, sup } => {
+                stack.extend([(sup, script), (base, style)]);
+            },
+            CompactNode::SubSup { base, sub, sup } => {
+                stack.extend([(sup, script), (sub, style.sub()), (base, style)]);
+            },
+            CompactNode::PreScripts {
+                base,
+                pre_sub,
+                pre_sup,
+                ..
+            } => {
+                stack.extend([(pre_sup, script), (pre_sub, style.sub()), (base, style)]);
+            },
+            CompactNode::Overscript { base, over, .. } => {
+                stack.extend([(over, script), (base, style)]);
+            },
+            CompactNode::Underscript { base, under, .. } => {
+                stack.extend([(under, style.sub()), (base, style)]);
+            },
+            CompactNode::UnderOver {
+                base, under, over, ..
+            } => {
+                stack.extend([(over, script), (under, style.sub()), (base, style)]);
+            },
+            CompactNode::Root { index, radicand } => {
+                stack.extend([(radicand, style), (index, MathStyle::ScriptScript)]);
+            },
+            CompactNode::Nary { sub, sup, body, .. } => {
+                stack.extend([(body, style), (sup, script), (sub, style.sub())]);
+            },
+            CompactNode::Array { .. } => {
+                for child in super::compact_children(arena, arena.node(id))
+                    .into_iter()
+                    .rev()
+                {
+                    stack.push((child, MathStyle::Text));
+                }
+            },
+            ref node => {
+                for child in super::compact_children(arena, node).into_iter().rev() {
+                    stack.push((child, style));
+                }
+            },
+        }
+    }
+    styles
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

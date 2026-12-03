@@ -1969,7 +1969,7 @@ fn write_node_in(
             } else if *kind == FractionKind::Skewed {
                 elem.push_attribute(("bevelled", "true"));
             } else if let Some(thickness) = thickness {
-                let (value, tex) = linethickness(*thickness);
+                let (value, tex) = linethickness(*thickness, style);
                 elem.push_attribute(("linethickness", value.as_str()));
                 if let Some(tex) = tex {
                     elem.push_attribute((LINETHICKNESS_ATTRIBUTE, tex.as_str()));
@@ -2827,14 +2827,23 @@ pub(crate) const KERN_ATTRIBUTE: &str = "data-mathema-kern";
 /// `linethickness` in ems written for it.
 pub(crate) const LINETHICKNESS_ATTRIBUTE: &str = "data-mathema-linethickness";
 
-/// The `linethickness` of a rule, and the TeX length to keep beside it.
-fn linethickness(thickness: crate::ast::RuleThickness) -> (String, Option<String>) {
+/// The `linethickness` of a rule in a fraction in `style`, and the TeX
+/// length to keep beside it.
+fn linethickness(
+    thickness: crate::ast::RuleThickness,
+    style: MathStyle,
+) -> (String, Option<String>) {
     let mut value = String::new();
-    let tex = thickness.write_mathml(&mut value).map(|(length, unit)| {
-        let mut tex = String::new();
-        crate::ast::RuleThickness::write_tex_length(&mut tex, length, unit);
-        tex
-    });
+    if thickness.is_zero() || (thickness.is_negative() && !thickness.clears_by_multiples()) {
+        return ("0".to_owned(), None);
+    }
+    let tex = thickness
+        .write_mathml(&mut value, style)
+        .map(|(length, unit)| {
+            let mut tex = String::new();
+            crate::ast::RuleThickness::write_tex_length(&mut tex, length, unit);
+            tex
+        });
     (value, tex)
 }
 
@@ -3966,7 +3975,7 @@ fn write_bare_node_fast(
             } else if kind == FractionKind::Skewed {
                 buf.push_str("<mfrac bevelled=\"true\">");
             } else if let Some(thickness) = thickness {
-                let (value, tex) = linethickness(thickness);
+                let (value, tex) = linethickness(thickness, style);
                 buf.push_str("<mfrac linethickness=\"");
                 buf.push_str(&value);
                 if let Some(tex) = tex {

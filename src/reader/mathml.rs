@@ -239,6 +239,9 @@ struct MathmlCompactParser<'a> {
     /// MathML's default rules, so it needs an AST style wrapper only when it
     /// overrides a different inherited variant.
     mathvariant_style: Option<TextStyle>,
+    /// The `linethickness` an `mstyle` around sets for its fractions
+    /// (MathML 3).
+    inherited_linethickness: Option<String>,
     /// Only direct, explicitly fenced operators of a potential fenced row
     /// need to survive until its closing tag. Nested rows use their own slice.
     fence_depth: Option<u32>,
@@ -345,6 +348,7 @@ impl<'a> MathmlCompactParser<'a> {
             style_display: display == DisplayStyle::Block,
             style_level: 0,
             mathvariant_style: None,
+            inherited_linethickness: None,
             fence_depth: None,
             fence_marks: SmallVec::new(),
             application: None,
@@ -2519,6 +2523,10 @@ impl<'a> MathmlCompactParser<'a> {
     ) -> Result<NodeId> {
         let previous = (self.style_display, self.style_level);
         let previous_variant = self.mathvariant_style;
+        let previous_thickness = match get_attr(start, "linethickness") {
+            Some(value) => self.inherited_linethickness.replace(value),
+            None => self.inherited_linethickness.clone(),
+        };
         let attrs = MstyleAttributes::read(start);
         let variant = attrs.variant.as_deref().and_then(mathvariant_to_style);
         if variant.is_some() {
@@ -2576,6 +2584,7 @@ impl<'a> MathmlCompactParser<'a> {
         self.style_display = previous.0;
         self.style_level = previous.1;
         self.mathvariant_style = previous_variant;
+        self.inherited_linethickness = previous_thickness;
 
         // An empty style element has no descendant to which its attributes
         // can apply. Emitting a leading StyleSwitch here would incorrectly
@@ -3501,7 +3510,8 @@ impl<'a> MathmlCompactParser<'a> {
         let children = self.parse_children("mfrac")?;
         let bevelled =
             get_attr(start, "bevelled").is_some_and(|value| is_true_mathml_boolean(&value));
-        let thickness = get_attr(start, "linethickness");
+        let thickness =
+            get_attr(start, "linethickness").or_else(|| self.inherited_linethickness.clone());
         for attribute in ["numalign", "denomalign"] {
             if get_attr(start, attribute)
                 .is_some_and(|value| !value.trim().eq_ignore_ascii_case("center"))
@@ -3516,20 +3526,31 @@ impl<'a> MathmlCompactParser<'a> {
             // The shared AST already has a skewed fraction variant,
             // which is the MathML bevelled presentation.
             FractionKind::Skewed
-        } else if thickness.as_deref().is_some_and(is_zero_length) {
-            FractionKind::NoBar
         } else {
-            if let Some(value) = thickness.as_deref()
-                && !value.trim().eq_ignore_ascii_case("medium")
-            {
-                rule = rule_thickness(start, value);
-                if rule.is_none() {
-                    self.style_warning(format!(
-                        "mfrac linethickness=\"{value}\" is not represented; the default fraction rule was used"
-                    ));
-                }
+            match thickness.as_deref() {
+                Some(value) if !value.trim().eq_ignore_ascii_case("medium") => {
+                    match rule_thickness(start, value) {
+                        // No rule: zero (to the scaled point) or, natively,
+                        // negative. A TeX dimension keeps its sign.
+                        Some(given) if given.is_zero() => FractionKind::NoBar,
+                        Some(given) if given.is_negative() && !given.clears_by_multiples() => {
+                            FractionKind::NoBar
+                        },
+                        Some(given) => {
+                            rule = Some(given);
+                            FractionKind::Normal
+                        },
+                        None if is_zero_length(value) => FractionKind::NoBar,
+                        None => {
+                            self.style_warning(format!(
+                                "mfrac linethickness=\"{value}\" is not represented; the default fraction rule was used"
+                            ));
+                            FractionKind::Normal
+                        },
+                    }
+                },
+                _ => FractionKind::Normal,
             }
-            FractionKind::Normal
         };
         let (num, den) = self.two_child_ids(children);
         Ok(self.arena.push_node(CompactNode::Fraction {
@@ -5324,13 +5345,18 @@ fn rule_thickness(
     value: &str,
 ) -> Option<crate::ast::RuleThickness> {
     use crate::ast::RuleThickness;
+    use crate::ast::style::MathStyle;
     if let Some(tex) = get_attr(start, crate::writer::mathml::LINETHICKNESS_ATTRIBUTE)
         && let Some(tex) = RuleThickness::parse_tex_length(&tex)
     {
-        let mut written = String::new();
-        tex.write_mathml(&mut written);
-        if written == value.trim() {
-            return Some(tex);
+        // The writer spells a font-relative TeX length for the style it
+        // was in.
+        for style in [MathStyle::Text, MathStyle::Script, MathStyle::ScriptScript] {
+            let mut written = String::new();
+            tex.write_mathml(&mut written, style);
+            if written == value.trim() {
+                return Some(tex);
+            }
         }
     }
     RuleThickness::parse_mathml(value)
@@ -5952,24 +5978,7 @@ impl MathLength {
     }
 }
 
-/// The MathML 3 named spaces (§2.1.5.2), in eighteenths of an em.
-fn named_space(name: &str) -> Option<i32> {
-    let (negative, name) = match name.strip_prefix("negative") {
-        Some(rest) => (true, rest),
-        None => (false, name),
-    };
-    let eighteenths = match name {
-        "veryverythinmathspace" => 1,
-        "verythinmathspace" => 2,
-        "thinmathspace" => 3,
-        "mediummathspace" => 4,
-        "thickmathspace" => 5,
-        "verythickmathspace" => 6,
-        "veryverythickmathspace" => 7,
-        _ => return None,
-    };
-    Some(if negative { -eighteenths } else { eighteenths })
-}
+use crate::ast::length::named_space;
 
 /// Parse a MathML length: a number with an optional unit, or a named space.
 /// The non-standard TeX unit `mu` (1/18 em) is accepted as well.
@@ -8643,7 +8652,7 @@ mod tests {
                 "circle",
             ),
             (
-                r#"<math><mfrac linethickness="thinmathspace"><mi>a</mi><mi>b</mi></mfrac></math>"#,
+                r#"<math><mfrac linethickness="2furlongs"><mi>a</mi><mi>b</mi></mfrac></math>"#,
                 "linethickness",
             ),
             (

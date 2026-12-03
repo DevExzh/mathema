@@ -167,15 +167,15 @@ fn above_custom_thickness_is_kept_like_genfrac() {
     for (input, linethickness) in [
         (
             r"{a \above 2pt b}",
-            r#"<mfrac linethickness="0.2em" data-mathema-linethickness="2pt">"#,
+            r#"<mfrac linethickness="1.99253pt" data-mathema-linethickness="2pt">"#,
         ),
         (
             r"{a \abovewithdelims() 1.5em b}",
-            r#"<mfrac linethickness="1.5em">"#,
+            r#"<mfrac linethickness="1.5em" data-mathema-linethickness="1.5em">"#,
         ),
         (
             r"\genfrac{}{}{2pt}{}{a}{b}",
-            r#"<mfrac linethickness="0.2em" data-mathema-linethickness="2pt">"#,
+            r#"<mfrac linethickness="1.99253pt" data-mathema-linethickness="2pt">"#,
         ),
     ] {
         for parsed in [

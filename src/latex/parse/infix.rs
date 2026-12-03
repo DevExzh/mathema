@@ -211,7 +211,9 @@ impl LatexCompactParser {
                     "read it as points",
                 )?;
             }
-            if width.num == 0 {
+            // A thickness that rounds to no scaled point is no rule.
+            let _ = width;
+            if thickness.is_zero() {
                 return Ok((rest, (false, None)));
             }
             return Ok((rest, (true, Some(thickness))));

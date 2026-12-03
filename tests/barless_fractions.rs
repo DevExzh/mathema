@@ -107,11 +107,9 @@ fn genfrac_style_and_default_thickness() {
 fn genfrac_custom_thickness_keeps_the_bar() {
     let parsed = from_latex(r"\genfrac{}{}{2pt}{}{a}{b}").unwrap();
     assert_eq!(parsed.to_latex().unwrap(), r"\genfrac{}{}{2pt}{}{a}{b}");
-    assert!(
-        parsed.to_mathml().unwrap().contains(
-            r#"<mfrac linethickness="0.2em" data-mathema-linethickness="2pt"><mi>a</mi>"#
-        )
-    );
+    assert!(parsed.to_mathml().unwrap().contains(
+        r#"<mfrac linethickness="1.99253pt" data-mathema-linethickness="2pt"><mi>a</mi>"#
+    ));
     assert!(
         parsed.diagnostics().is_empty(),
         "{:?}",
@@ -174,7 +172,7 @@ fn mathml_reader_reads_zero_lengths_as_barless() {
         );
     }
     for (thickness, expected) in [
-        ("thin", r"\genfrac{}{}{0.2pt}{}{a}{b}"),
+        ("thin", r"\genfrac{}{}{0.02em}{}{a}{b}"),
         ("2px", r"\genfrac{}{}{1.5bp}{}{a}{b}"),
         ("0.5em", r"\genfrac{}{}{0.5em}{}{a}{b}"),
         ("medium", r"\frac{a}{b}"),
