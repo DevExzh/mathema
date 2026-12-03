@@ -1349,3 +1349,31 @@ fn round_thirteen_separator_marked_operator_is_not_reported() {
     assert_eq!(unicode, "├0(x║+║\u{301}┤0)");
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
 }
+
+#[test]
+fn round_thirteen_bare_text_is_quoted_at_any_offset() {
+    // The writer scans its output eight bytes at a time: bare text, quotes
+    // and escapes are found wherever they fall.
+    for pad in 1..24 {
+        let lead = "a".repeat(pad);
+        for (input, written) in [
+            (
+                format!(r"{lead}\mathrm{{☃\rm\text{{ln}}}}"),
+                format!("{lead}\"☃\"\"ln\""),
+            ),
+            (
+                format!(r"\text{{{lead}}}\backslash\mathrm{{☃\rm\text{{ln}}}}"),
+                format!("\"{lead}\"\\\\\"☃\"\"ln\""),
+            ),
+            (
+                format!(r#"\text{{{lead}"}}+\mathrm{{☃9\rm\text{{ln}}}}"#),
+                format!("\"{lead}\\\"\"+\"☃\"9\"ln\""),
+            ),
+        ] {
+            let unicode = convert(&input, Format::LaTeX, Format::UnicodeMath).unwrap();
+            assert_eq!(unicode, written, "{input}");
+            let back = convert(&unicode, Format::UnicodeMath, Format::MathML).unwrap();
+            assert!(back.contains("<mtext>☃"), "{input}: {back}");
+        }
+    }
+}

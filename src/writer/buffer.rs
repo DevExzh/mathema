@@ -242,8 +242,14 @@ impl OutputBuffer {
         }
     }
 
-    pub(crate) fn finish(self) -> Result<String> {
-        self.finish_keeping_limits().0
+    pub(crate) fn finish(mut self) -> Result<String> {
+        if !self.stopped() && self.poll_at != usize::MAX {
+            self.poll();
+        }
+        match self.failure {
+            Some(failure) => Err(failure.into_error()),
+            None => Ok(self.text),
+        }
     }
 
     /// [`Self::finish`], with the limits this output was written under, for

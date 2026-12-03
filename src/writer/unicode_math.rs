@@ -181,6 +181,23 @@ fn quote_bare_text(out: &mut OutputBuffer) {
     // Bytes, as most of the output is ASCII; a character of more only
     // outside quotes, where it may start text.
     while let Some(&byte) = bytes.get(index) {
+        // Eight bytes at a time past those that change nothing: ASCII but
+        // a quote or a backslash, and within quotes any.
+        if let Some(word) = bytes.get(index..index + 8) {
+            const LOW: u64 = u64::from_ne_bytes([0x01; 8]);
+            const HIGH: u64 = u64::from_ne_bytes([0x80; 8]);
+            let has_zero = |v: u64| v.wrapping_sub(LOW) & !v & HIGH;
+            let word = u64::from_ne_bytes(word.try_into().unwrap_or([b'"'; 8]));
+            let past_ascii = if quoted { 0 } else { word & HIGH };
+            let special = has_zero(word ^ u64::from_ne_bytes([b'"'; 8]))
+                | has_zero(word ^ u64::from_ne_bytes([b'\\'; 8]))
+                | past_ascii;
+            if special == 0 {
+                after_mark = false;
+                index += 8;
+                continue;
+            }
+        }
         if byte == b'\\' {
             // Within quotes it escapes the next character, without them it
             // makes it a literal.
