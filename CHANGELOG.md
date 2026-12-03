@@ -1237,8 +1237,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   characters, `\textcircled` an enclosing circle, and `\sixptsize` and the
   colour macros (`\blueA` … `\grayI`, `\kaBlue`, `\kaGreen`) are dropped
   silently, their argument kept as text.
-- LaTeX: a line break in a `\sideset` group is dropped with a warning (TeX
-  draws nothing for it) instead of breaking the formula.
+- LaTeX: a line break (`\\`, `\newline`, `\cr`) anywhere in a `\sideset`
+  group, a script or fraction in it included, is dropped with a warning (TeX
+  draws nothing for it) instead of breaking the formula. In a table cell,
+  where TeX stops with an error, Strict mode rejects it.
 - LaTeX: a `\color` switch or a line break as an unbraced script argument
   (`x^\color{red}a b`, `x^\\`) is an error in Strict mode, as in KaTeX; Lenient
   mode warns, colours the one argument after it and keeps the line break in

@@ -334,6 +334,13 @@ fn sideset_line_break_does_not_escape() {
         (r"\sideset{_1 \\ 2}{}\sum", r"{{}_{1}2}\sum"),
         (r"\sideset{_1 {a\\b}}{}\sum", r"{{}_{1}a}b\sum"),
         (r"\sideset{\\}{}\sum", r"\sum"),
+        // At any depth in the group, as pdfLaTeX draws it.
+        (r"\sideset{_{a\\b}}{}\sum", r"{{}_{ab}\sum}"),
+        (r"\sideset{}{^1 \\ 2}\sum", r"{\sum}^{1}2"),
+        (r"\sideset{\frac{a\\b}{c}}{}\sum", r"\frac{ab}{c}\sum"),
+        (r"\sideset{_1 \\[2pt] 2}{}\sum", r"{{}_{1}2}\sum"),
+        (r"\sideset{_1 \newline 2}{}\sum", r"{{}_{1}2}\sum"),
+        (r"\sideset{_1 \cr 2}{}\sum", r"{{}_{1}2}\sum"),
     ] {
         let (out, diagnostics) = convert_with_config_and_diagnostics(
             input,
@@ -351,6 +358,43 @@ fn sideset_line_break_does_not_escape() {
             "{input}: {diagnostics:?}"
         );
         assert_eq!(stable_latex(input, Format::LaTeX), latex);
+    }
+    // A table's row separator in the group is no line break.
+    assert_eq!(
+        stable_latex(
+            r"\sideset{\begin{matrix}a\\b\end{matrix}}{}\sum",
+            Format::LaTeX
+        ),
+        r"\begin{matrix} a \\ b \end{matrix}\sum"
+    );
+    // In a table cell the break would reach the alignment from inside the
+    // box: pdfLaTeX and XeLaTeX stop ("Missing } inserted"). Strict mode
+    // rejects it; Lenient drops it with the warning.
+    for env in ["matrix", "aligned", "cases", "gathered"] {
+        for group in [r"_1 \\ 2", r"_{a\\b}", r"\frac{a\\b}{x}"] {
+            let input = format!(r"\begin{{{env}}}\sideset{{{group}}}{{}}\sum\end{{{env}}}");
+            let error = convert_with(&input, Format::LaTeX, Format::LaTeX, &Config::default())
+                .expect_err(&input)
+                .to_string();
+            assert!(
+                error.contains(r"line break in \sideset"),
+                "{input}: {error}"
+            );
+            let (out, diagnostics) = convert_with_config_and_diagnostics(
+                &input,
+                Format::LaTeX,
+                Format::LaTeX,
+                &lenient(),
+            )
+            .unwrap();
+            assert!(!out.contains(r"\\"), "{input}: {out}");
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|d| d.message.contains(r"line break in \sideset")),
+                "{input}: {diagnostics:?}"
+            );
+        }
     }
 }
 

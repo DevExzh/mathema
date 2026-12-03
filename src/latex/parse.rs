@@ -2400,6 +2400,11 @@ pub(crate) struct LatexCompactParser {
     /// nested group clears it. Elsewhere a row separator is a line break in
     /// the list, and the switch stays in force after it, as in KaTeX.
     break_ends_switch: bool,
+    /// How many `\sideset` groups are being read. amsmath sets each in a
+    /// box, where a line break has no line to end.
+    sideset_depth: u32,
+    /// How many table cells are being read, at any depth.
+    table_cells: u32,
     /// The solidus of a `\not` with no precomposed negation, until the
     /// element after it, its operand, goes before it in the list: the mark
     /// follows its base in the tree, as a combining character does.
@@ -2488,6 +2493,8 @@ impl LatexCompactParser {
             in_left_right: false,
             fence_list: false,
             break_ends_switch: false,
+            sideset_depth: 0,
+            table_cells: 0,
             pending_not: None,
             recovery_context: RecoveryContext::UserSource,
             color_at_middle: None,
@@ -4189,6 +4196,9 @@ impl LatexCompactParser {
                 } else {
                     rest
                 };
+                if self.sideset_depth > 0 {
+                    return Ok((rest, self.sideset_line_break(&input[..1])));
+                }
                 return Ok((rest, self.arena.push_node(CompactNode::Newline)));
             },
             ' ' => CompactNode::Space(Rational::new(1, 4)),
@@ -4963,6 +4973,7 @@ impl LatexCompactParser {
             "set" => self.parse_braket_macro(input, braket::FIXED_SET),
 
             // --- \cr (row separator used outside table context) ---
+            "cr" if self.sideset_depth > 0 => Ok((input, self.sideset_line_break(name))),
             "cr" => Ok((input, self.arena.push_node(CompactNode::Newline))),
 
             // --- Catch-all: symbols, n-ary, operators, Greek letters ---
@@ -5203,6 +5214,7 @@ impl LatexCompactParser {
             // Explicit line break. In a table cell's own list TeX keeps the
             // cell on one line (KaTeX, whose `\newline` is `\\`, starts a
             // new row there).
+            "newline" if self.sideset_depth > 0 => Some(self.sideset_line_break(name)),
             "newline" if self.break_ends_switch => Some(self.newline_in_cell()),
             "newline" => Some(self.arena.push_node(CompactNode::Newline)),
             // TeX's `\relax` terminates scanners and contributes no glyph or
@@ -6285,23 +6297,18 @@ impl LatexCompactParser {
             let (inp, _) = char('{')(inp)?;
             let (inp, _) = ws(inp)?;
             let (inp, (sub, sup)) = this.parse_optional_limits(inp)?;
-            let (inp, mut leftover) = this.parse_node_list(inp)?;
+            let (inp, leftover) = this.parse_node_list(inp)?;
             let (inp, _) = ws(inp)?;
             let (inp, _) = char('}')(inp)?;
-            // amsmath sets each group in a box, where a line break has no
-            // line to end and TeX draws nothing for it. Kept, it would break
-            // the enclosing list instead.
-            if this.drop_line_breaks(&mut leftover) {
-                this.warn_with_code(
-                    "a line break in \\sideset has no line to end and is ignored".to_owned(),
-                    DiagnosticCode::ReaderInterpretation,
-                );
-            }
             let leftover = this.resolve_infix_fraction(leftover);
             Ok((inp, (sub, sup, leftover)))
         };
-        let (input, (l_sub, l_sup, l_rest)) = parse_side(self, input)?;
-        let (input, (r_sub, r_sup, r_rest)) = parse_side(self, input)?;
+        self.sideset_depth += 1;
+        let sides = parse_side(self, input).and_then(|(input, left)| {
+            parse_side(self, input).map(|(input, right)| (input, left, right))
+        });
+        self.sideset_depth -= 1;
+        let (input, (l_sub, l_sup, l_rest), (r_sub, r_sup, r_rest)) = sides?;
         let (input, _) = ws(input)?;
 
         // The operator (parsed as a full element so it keeps its \limits/body).
@@ -6453,33 +6460,6 @@ impl LatexCompactParser {
 
         let span = self.arena.push_children_deferred(&items);
         Ok((input, self.arena.push_node(CompactNode::Row(span))))
-    }
-
-    /// Drop the line breaks of `ids` and of the groups among them, which
-    /// normalization would splice into the enclosing list. Returns whether
-    /// there were any.
-    fn drop_line_breaks(&mut self, ids: &mut SmallVec<[NodeId; 8]>) -> bool {
-        let mut dropped = false;
-        let mut kept = SmallVec::<[NodeId; 8]>::with_capacity(ids.len());
-        for &id in ids.iter() {
-            match *self.arena.node(id) {
-                CompactNode::Newline => dropped = true,
-                CompactNode::Row(span) => {
-                    let mut children = SmallVec::from_slice(self.arena.children(span));
-                    if self.drop_line_breaks(&mut children) {
-                        let span = self.arena.push_children_deferred(&children);
-                        *self.arena.node_mut_in_place(id) = CompactNode::Row(span);
-                        dropped = true;
-                    }
-                    kept.push(id);
-                },
-                _ => kept.push(id),
-            }
-        }
-        if dropped {
-            *ids = kept;
-        }
-        dropped
     }
 
     fn parse_overset<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
@@ -7270,6 +7250,37 @@ impl LatexCompactParser {
             let (rest, ids) = self.color_switch_run(color_sid, input)?;
             Ok((rest, self.color_switch_node(color_sid, &ids)))
         }
+    }
+
+    /// A line break (`at` is its source) in a `\sideset` group, which amsmath
+    /// sets in a box: TeX draws nothing for it, or, in a table cell, stops
+    /// with an error, the break reaching the alignment from inside the box.
+    /// Strict mode rejects it there too; otherwise it is dropped with a
+    /// warning, at any depth in the group.
+    #[cold]
+    #[inline(never)]
+    fn sideset_line_break(&mut self, at: &str) -> NodeId {
+        let span = self.source_span_of(at);
+        if self.table_cells > 0 && !self.lenient {
+            if self.recovery_context == RecoveryContext::UserSource && self.abort.is_none() {
+                self.abort = Some(Error::LatexParse {
+                    message: "a line break in \\sideset in a table cell ends neither line nor row"
+                        .to_owned(),
+                    span,
+                });
+            }
+        } else {
+            self.push_diagnostic_with_code(
+                Diagnostic {
+                    kind: DiagnosticKind::Warning,
+                    message: "a line break in \\sideset has no line to end and is ignored"
+                        .to_owned(),
+                    span,
+                },
+                DiagnosticCode::ReaderInterpretation,
+            );
+        }
+        self.arena.push_node(CompactNode::Row(NodeSpan::EMPTY))
     }
 
     /// `\newline` in a table cell's own list, which TeX draws as nothing.
@@ -10224,6 +10235,16 @@ impl LatexCompactParser {
     }
 
     fn parse_table_cell<'a>(&mut self, input: &'a str) -> IResult<&'a str, SmallVec<[NodeId; 8]>> {
+        self.table_cells += 1;
+        let result = self.parse_table_cell_inner(input);
+        self.table_cells -= 1;
+        result
+    }
+
+    fn parse_table_cell_inner<'a>(
+        &mut self,
+        input: &'a str,
+    ) -> IResult<&'a str, SmallVec<[NodeId; 8]>> {
         let mut ids = SmallVec::new();
         let mut rest = input;
         loop {
