@@ -306,3 +306,19 @@ fn lone_delimiter_losses_name_the_delimiter() {
         "{bigr:?}"
     );
 }
+
+/// A sized glyph UTN #28 cannot size keeps both its class and its size loss.
+#[test]
+fn unsized_glyph_atoms_report_their_class() {
+    for latex in [r"\bigl/ +x", r"\bigl\uparrow x", r"\Bigr\backslash"] {
+        let found = messages(latex);
+        assert!(
+            found.iter().any(|m| m.contains("math atom spacing class")),
+            "{latex}: {found:?}"
+        );
+        assert!(
+            found.iter().any(|m| m.contains("explicit scale factor")),
+            "{latex}: {found:?}"
+        );
+    }
+}

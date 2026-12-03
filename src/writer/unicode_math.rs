@@ -283,16 +283,19 @@ fn unicode_math_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
         {
             None
         },
-        // A sized delimiter of one side (`\\bigl(` alone) or between (`\\bigm|`).
-        CompactNode::MathAtom { atom_type, content }
-            if matches!(arena.node(*content), CompactNode::Scaled { .. }) =>
-        {
-            let delimiter = fixed_delimiter_c(arena, *content)?;
-            Some(lone_delimiter_loss(*atom_type, delimiter))
-        },
-        CompactNode::MathAtom { .. } => {
-            Some("UnicodeMath does not preserve the math atom spacing class".into())
-        },
+        // A sized delimiter of one side (`\\bigl(` alone) or between
+        // (`\\bigm|`); a glyph UTN #28 has no sized form of (`\\bigl/`) has
+        // only the class loss.
+        CompactNode::MathAtom { atom_type, content } => Some(
+            match *arena.node(*content) {
+                CompactNode::Scaled { .. } => fixed_delimiter_c(arena, *content),
+                _ => None,
+            }
+            .map_or_else(
+                || "UnicodeMath does not preserve the math atom spacing class".into(),
+                |delimiter| lone_delimiter_loss(*atom_type, delimiter),
+            ),
+        ),
         CompactNode::Symbol(kind, sid) => symbol_loss(*kind, arena.str_val(*sid)),
         CompactNode::Overscript { over, movable_limits: true, .. } if !is_overunder_line(arena, *over) => Some(
             "UnicodeMath uses a superscript for a movable upper bound; placement depends on its base".into(),
