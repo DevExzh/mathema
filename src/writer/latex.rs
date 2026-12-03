@@ -4637,6 +4637,17 @@ fn write_large_op_chain(buf: &mut LatexBuffer, arena: &AstArena, ops: &[NodeId])
             i += 1;
             continue;
         }
+        // A body with `\not`'s solidus after it: `\int\not x` would read
+        // `\not` as the body, so the pair is braced.
+        if rest.get(1).is_some_and(|&mark| is_not_solidus(arena, mark))
+            && is_negation_operand(arena, body)
+        {
+            let marks = solidus_run(arena, &rest[1..]);
+            buf.push('{');
+            write_negation(buf, arena, body, marks);
+            buf.push('}');
+            break i + 2 + marks;
+        }
         write_nary_body(buf, arena, body);
         break i + 2;
     };

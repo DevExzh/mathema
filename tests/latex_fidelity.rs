@@ -594,6 +594,16 @@ fn negation_follows_its_operand() {
         };
         assert_eq!(mathml(input), mathml(&out), "{input}");
     }
+    for (input, latex) in [
+        // A solidus written as itself after the scripts before a letter, or
+        // after an operator's body, is still the letter's.
+        ("_dP\u{338}t", "{{}_{d}P}\u{338}t"),
+        ("\\int x\u{338}", "\\int {x\u{338}}"),
+        // A negated body is braced, or `\not` would be the body.
+        (r"\not\idotsint\not x", r"{\not{\int}}\cdots\int {\not{x}}"),
+    ] {
+        assert_eq!(stable_latex(input, Format::LaTeX), latex, "{input}");
+    }
     // A `\not` that ends its list has nothing to draw over: it stays where it
     // is, reported.
     for (input, latex) in [

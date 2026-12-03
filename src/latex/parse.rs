@@ -3189,19 +3189,37 @@ impl LatexCompactParser {
         true
     }
 
-    /// A combining solidus written as itself after a letter or a number is
-    /// part of its text (`x̸`), as the solidus of a leaf's text is written: it
+    /// A combining solidus written as itself after a letter or a number, or
+    /// after the group of scripts before one, is part of its text (`x̸`), as the solidus of a leaf's text is written: it
     /// is not `\not`'s, which follows its operand as an atom of its own.
     #[cold]
     #[inline(never)]
     fn attach_raw_solidus(&mut self, ids: &[NodeId]) -> bool {
         self.raw_solidus = None;
-        let Some(&prev) = ids.last() else {
+        let Some(&last) = ids.last() else {
             return false;
         };
-        let (CompactNode::Identifier(sid) | CompactNode::Number(sid)) = *self.arena.node(prev)
-        else {
-            return false;
+        // The leaf written last: scripts written before a leaf are braced
+        // with it (`{{}^{n}x}̸`), and an operator's body follows it
+        // (`\int x̸`). The solidus is still the leaf's.
+        let mut prev = last;
+        let sid = loop {
+            match *self.arena.node(prev) {
+                CompactNode::Identifier(sid) | CompactNode::Number(sid) => break sid,
+                CompactNode::PreScripts { base, .. } | CompactNode::Nary { body: base, .. } => {
+                    prev = base;
+                },
+                CompactNode::Row(span) => match *self.arena.children(span) {
+                    [only] => prev = only,
+                    [scripts, leaf]
+                        if crate::ast::normalize::is_empty_base_script(&self.arena, scripts) =>
+                    {
+                        prev = leaf;
+                    },
+                    _ => return false,
+                },
+                _ => return false,
+            }
         };
         let mut text = self.arena.str_val(sid).to_owned();
         text.push('\u{0338}');
