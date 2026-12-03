@@ -38,6 +38,19 @@ fn empty_symbol_writes_no_placeholder_glyph() {
             r"{\mathord{}}^{2}",
         ),
         (
+            "<math><msup><mrow><mo/><mo/></mrow><mi>i</mi></msup></math>",
+            r"{\mathord{}}^i",
+        ),
+        // Beside the atom of a base it writes nothing, so the base is alone.
+        (
+            "<math><msup><mrow><mo/><mn>2</mn></mrow><mi>i</mi></msup></math>",
+            "2^i",
+        ),
+        (
+            "<math><mn>1</mn><msup><mrow><mo/><mn>2</mn></mrow><mi>i</mi></msup></math>",
+            "1{2}^i",
+        ),
+        (
             "<math><mn>1</mn><msub><mo/><mi>i</mi></msub><mn>1</mn></math>",
             r"1{\mathord{}}_i1",
         ),

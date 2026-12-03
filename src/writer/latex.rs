@@ -4887,9 +4887,19 @@ fn written_script_content(arena: &AstArena, mut id: NodeId) -> NodeId {
                     .children(span)
                     .iter()
                     .copied()
-                    .filter(|&child| !is_empty_row(arena, child));
+                    // An empty symbol writes nothing either.
+                    .filter(|&child| !is_empty_row(arena, child) && !is_empty_symbol(arena, child));
                 match (children.next(), children.next()) {
                     (Some(only), None) => only,
+                    // Only empty symbols (and rows): an atom, as one is.
+                    (None, _) => {
+                        return arena
+                            .children(span)
+                            .iter()
+                            .copied()
+                            .find(|&child| is_empty_symbol(arena, child))
+                            .unwrap_or(id);
+                    },
                     _ => return id,
                 }
             },

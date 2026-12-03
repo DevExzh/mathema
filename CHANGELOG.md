@@ -1223,7 +1223,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - LaTeX: an empty symbol (`<mo/>`) is written as nothing instead of `?`;
   between a number and what would join it as one number (`1<mo/>2`,
   `1<mo/><mi>2</mi>`), in a row or a fence, it is `\mathord{}`, and as a script base `{\mathord{}}`, which no reader
-  takes for an empty base.
+  takes for an empty base. Beside another atom of a script base it writes
+  nothing, so that atom is the base alone.
 - LaTeX: an old-style font declaration (`\bf`) or a `\color` switch stays
   in force after a line break, as in KaTeX (`{\bf a \\ b}` bolds both
   lines). A row separator (`\\` or `\cr`) still ends it with its table cell:
