@@ -635,6 +635,10 @@ fn negation_follows_its_operand() {
             "<math><mi>a</mi><mo>&#x338;</mo><mi>b</mi></math>",
             r"\not{a}b",
         ),
+        // A leaf that is only the solidus too: as itself it would read back
+        // as `\not`'s.
+        ("<math><mo>=</mo><mn>&#x338;</mn></math>", r"\not\relax="),
+        ("<math><mi>a</mi><mi>&#x338;</mi></math>", r"\not{a}"),
         (
             "<math><mi>x</mi><mo>+</mo><mi>&#x338;</mi><mi>y</mi></math>",
             r"x\not\relax+ y",

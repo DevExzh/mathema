@@ -1791,10 +1791,14 @@ fn write_number_chars(buf: &mut LatexBuffer, s: &str) {
 }
 
 /// Whether `id` is `\not`'s solidus: U+0338 as an ordinary symbol. It
-/// follows the atom it draws over, as a combining character does.
+/// follows the atom it draws over, as a combining character does. So does a
+/// letter or number that is only U+0338, which, written as itself, would read
+/// back as that solidus.
 #[inline]
 fn is_not_solidus(arena: &AstArena, id: NodeId) -> bool {
     matches!(*arena.node(id), CompactNode::Symbol(SymbolKind::Ordinary, sid)
+        | CompactNode::Identifier(sid)
+        | CompactNode::Number(sid)
         if arena.str_val(sid) == "\u{0338}")
 }
 
