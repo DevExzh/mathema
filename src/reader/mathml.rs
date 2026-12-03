@@ -403,7 +403,9 @@ impl<'a> MathmlCompactParser<'a> {
                 ResolveResult::Bound(Namespace(uri)) if uri != MATHML_NS);
         }
         let name = element.local_name().into_inner();
-        if let Some(mut nodes) = self.foreign_fragment(&element, empty, true)? {
+        if self.scoped_events
+            && let Some(mut nodes) = self.foreign_fragment(&element, empty, true)?
+        {
             nodes.extend(self.collect_remaining()?);
             self.finish_document(name)?;
             return Ok(nodes);
@@ -638,7 +640,9 @@ impl<'a> MathmlCompactParser<'a> {
             match event {
                 Event::Start(e) | Event::Empty(e) => {
                     let name = e.local_name().into_inner();
-                    if let Some(embedded) = self.foreign_fragment(&e, empty, false)? {
+                    if self.scoped_events
+                        && let Some(embedded) = self.foreign_fragment(&e, empty, false)?
+                    {
                         nodes.extend(embedded);
                     } else if empty {
                         nodes.push(self.parse_empty_element(name, &e)?);

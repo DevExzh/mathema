@@ -326,8 +326,10 @@ pub(super) fn painted_nary(base: &MathNode, movable: bool) -> Option<(char, &str
     let MathNode::Color { color, content } = base else {
         return None;
     };
-    let op = large_op_char(content)?;
-    Some((op, color, painted_nary_limits(op, movable)?))
+    let MathNode::Symbol(SymbolKind::LargeOp, text) = &**content else {
+        return None;
+    };
+    painted_nary_sign(text, color, movable)
 }
 
 pub(super) fn painted_nary_c(
@@ -341,19 +343,31 @@ pub(super) fn painted_nary_c(
     if ast.attrs(base).is_some() || ast.attrs(content).is_some() {
         return None;
     }
-    let op = large_op_char_c(ast, content)?;
-    Some((op, ast.str_val(color), painted_nary_limits(op, movable)?))
+    let CompactNode::Symbol(SymbolKind::LargeOp, text) = *ast.node(content) else {
+        return None;
+    };
+    painted_nary_sign(ast.str_val(text), ast.str_val(color), movable)
 }
 
-fn painted_nary_limits(op: char, movable: bool) -> Option<LimitStyle> {
-    if !movable {
-        Some(LimitStyle::AboveBelow)
-    } else if is_integral_operator(op) {
+fn painted_nary_sign<'a>(
+    text: &str,
+    color: &'a str,
+    movable: bool,
+) -> Option<(char, &'a str, LimitStyle)> {
+    let op = text.chars().next()?;
+    if text.len() != op.len_utf8() || movable && is_integral_operator(op) {
         // An explicitly movable integral uses the generic under/over layout.
-        None
-    } else {
-        Some(LimitStyle::Default)
+        return None;
     }
+    Some((
+        op,
+        color,
+        if movable {
+            LimitStyle::Default
+        } else {
+            LimitStyle::AboveBelow
+        },
+    ))
 }
 
 pub(super) fn layout_nary(
