@@ -1086,6 +1086,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A `\genfrac` between delimiters (`\genfrac(){1em}{}ab`, also with the
+  default rule), whose delimiters TeX sizes as a fraction's, stays one
+  through MathML: the writer marks its `mfrac` with
+  `data-mathema-fraction="delimited"`, which the Standard profile drops. It
+  was read back as the taller `\left(`…`\right)`.
 - A large operator used as a `\genfrac` delimiter in a group (`{\int}`, or
   the `{∫}` the LaTeX writer spells) is the delimiter, as the bare `\int`
   is; it was dropped, so the written fraction lost it on rereading.

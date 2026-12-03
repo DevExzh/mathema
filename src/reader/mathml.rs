@@ -3582,6 +3582,15 @@ impl<'a> MathmlCompactParser<'a> {
                 _ => FractionKind::Normal,
             }
         };
+        // A ruled `\genfrac` between delimiters this crate's writer marked.
+        let kind = if kind == FractionKind::Normal
+            && get_attr(start, crate::writer::mathml::FRACTION_ATTRIBUTE)
+                .is_some_and(|value| value == "delimited")
+        {
+            FractionKind::Delimited
+        } else {
+            kind
+        };
         let (num, den) = self.two_child_ids(children);
         Ok(self.arena.push_node(CompactNode::Fraction {
             kind,

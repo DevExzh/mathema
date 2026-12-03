@@ -1975,6 +1975,9 @@ fn write_node_in(
                     elem.push_attribute((LINETHICKNESS_ATTRIBUTE, tex));
                 }
             }
+            if *kind == FractionKind::Delimited {
+                elem.push_attribute((FRACTION_ATTRIBUTE, "delimited"));
+            }
             w.write_event(Event::Start(elem)).map_err(to_err)?;
             write_argument(w, num, style.fracnum())?;
             write_argument(w, den, style.fracden())?;
@@ -2827,6 +2830,11 @@ pub(crate) const KERN_ATTRIBUTE: &str = "data-mathema-kern";
 /// The TeX length of an `mfrac` rule whose unit MathML lacks, beside the
 /// `linethickness` in ems written for it.
 pub(crate) const LINETHICKNESS_ATTRIBUTE: &str = "data-mathema-linethickness";
+
+/// Marks a `\genfrac` fraction between delimiters, whose delimiters TeX
+/// sizes as a fraction's (`\genfrac(){1em}{}ab`), apart from one in
+/// `\left`…`\right`.
+pub(crate) const FRACTION_ATTRIBUTE: &str = "data-mathema-fraction";
 
 /// The `linethickness` of a rule in a fraction in `style`, and the TeX
 /// length to keep beside it.
@@ -3986,6 +3994,8 @@ fn write_bare_node_fast(
                 start_math_style_fast(buf, style);
             }
             let style = forced.unwrap_or(display_style);
+            // `FRACTION_ATTRIBUTE` on a ruled fraction between delimiters.
+            let delimited = kind == FractionKind::Delimited;
             if kind == FractionKind::NoBar {
                 buf.push_str("<mfrac linethickness=\"0\">");
             } else if kind == FractionKind::Skewed {
@@ -4000,9 +4010,17 @@ fn write_bare_node_fast(
                     buf.push_str("=\"");
                     buf.push_str(tex);
                 }
-                buf.push_str("\">");
+                buf.push_str(if delimited {
+                    "\" data-mathema-fraction=\"delimited\">"
+                } else {
+                    "\">"
+                });
             } else {
-                buf.push_str("<mfrac>");
+                buf.push_str(if delimited {
+                    "<mfrac data-mathema-fraction=\"delimited\">"
+                } else {
+                    "<mfrac>"
+                });
             }
             write_argument_fast(buf, arena, num, style.fracnum());
             write_argument_fast(buf, arena, den, style.fracden());

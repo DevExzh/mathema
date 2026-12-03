@@ -13,6 +13,15 @@ fn mathml(input: &str) -> String {
     from_latex(input).unwrap().to_mathml().unwrap()
 }
 
+/// MathML without the private attributes that tell a `\genfrac`'s
+/// delimiters from `\left`…`\right`.
+fn standard_mathml(input: &str) -> String {
+    from_latex(input)
+        .unwrap()
+        .to_mathml_with_options(&mathema::MathmlOptions::standard())
+        .unwrap()
+}
+
 /// Infix forms preserve the same mathematical content as their amsmath spelling.
 /// A ruled amsmath fraction also records its distinct delimiter sizing.
 #[test]
@@ -47,7 +56,11 @@ fn withdelims_reads_as_genfrac() {
     for (input, equivalent) in cases {
         let parsed = from_latex(input).unwrap_or_else(|e| panic!("{input}: {e}"));
         if equivalent.contains("{}{}{") || equivalent.contains("{2pt}") {
-            assert_eq!(parsed.to_mathml().unwrap(), mathml(equivalent), "{input}");
+            assert_eq!(
+                standard_mathml(input),
+                standard_mathml(equivalent),
+                "{input}"
+            );
         } else {
             assert_eq!(
                 parsed.expr(),
@@ -153,8 +166,8 @@ fn genfrac_dot_is_the_null_delimiter() {
         );
     }
     assert_eq!(
-        mathml(r"\genfrac.){}{}{a}{b}"),
-        mathml(r"\left. \frac{a}{b} \right)")
+        standard_mathml(r"\genfrac.){}{}{a}{b}"),
+        standard_mathml(r"\left. \frac{a}{b} \right)")
     );
 }
 
@@ -225,4 +238,39 @@ fn genfrac_operator_delimiter_is_kept_in_a_group() {
     }
     // An operator with limits is no delimiter.
     assert_eq!(latex(r"\genfrac{}{\int_0}{}{}ab"), r"\frac{a}{b}");
+}
+
+/// A `\genfrac` between delimiters, whose delimiters TeX sizes as a
+/// fraction's, stays one through MathML, apart from the same fraction in
+/// `\left`…`\right`, with or without a rule thickness.
+#[cfg(feature = "render")]
+#[test]
+fn delimited_genfrac_keeps_its_delimiter_sizing_through_mathml() {
+    let options = mathema::RenderOptions::default()
+        .with_font_size_px(10.0)
+        .with_display_mode(true);
+    let width = |result: &mathema::ConvertResult| {
+        mathema::prepare_render(&result.expr(), &options)
+            .unwrap()
+            .geometry(&options)
+            .unwrap()
+            .width_px
+    };
+    for input in [
+        r"\genfrac(){1em}{}ab",
+        r"\genfrac(){}{}ab",
+        r"\genfrac[]{1pt}{0}ab",
+        r"x^{\genfrac(){0.4em}{}ab}",
+        r"\left(\frac ab\right)",
+    ] {
+        let parsed = from_latex(input).unwrap();
+        let back = from_mathml(&parsed.to_mathml().unwrap()).unwrap();
+        assert_eq!(back.expr(), parsed.expr(), "{input}");
+        assert!(
+            (width(&back) - width(&parsed)).abs() < 1e-9,
+            "{input}: {} vs {}",
+            width(&back),
+            width(&parsed)
+        );
+    }
 }
