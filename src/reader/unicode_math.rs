@@ -3631,8 +3631,35 @@ pub(crate) fn breaks_naryand(c: char) -> bool {
 pub(crate) fn reads_as_text(c: char) -> bool {
     match u32::from(c) {
         byte @ 0..128 => ASCII_TEXT >> byte & 1 == 1,
-        _ => reads_as_text_uncached(c),
+        _ => reads_as_text_cached(c),
     }
+}
+
+/// [`reads_as_text`] of a character past ASCII, which parses it: the last
+/// answers are kept, by code point, for text that repeats its characters.
+#[cold]
+#[inline(never)]
+fn reads_as_text_cached(c: char) -> bool {
+    use std::cell::Cell;
+    const SLOTS: usize = 64;
+    thread_local! {
+        // Each slot holds a code point shifted left by one and the answer in
+        // the low bit; zero (no character past ASCII) is empty.
+        static ANSWERS: [Cell<u32>; SLOTS] = const { [const { Cell::new(0) }; SLOTS] };
+    }
+    let code = u32::from(c);
+    let slot = code as usize % SLOTS;
+    ANSWERS
+        .try_with(|answers| {
+            let kept = answers[slot].get();
+            if kept >> 1 == code {
+                return kept & 1 == 1;
+            }
+            let answer = reads_as_text_uncached(c);
+            answers[slot].set(code << 1 | u32::from(answer));
+            answer
+        })
+        .unwrap_or_else(|_| reads_as_text_uncached(c))
 }
 
 /// The ASCII characters [`reads_as_text`] holds, by code point (checked

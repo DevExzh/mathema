@@ -242,6 +242,11 @@ impl OutputBuffer {
         }
     }
 
+    /// The limits this output was written under, for another write.
+    pub(crate) fn into_limits(self) -> OutputLimits {
+        self.control.limits
+    }
+
     pub(crate) fn finish(mut self) -> Result<String> {
         if !self.stopped() && self.poll_at != usize::MAX {
             self.poll();

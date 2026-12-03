@@ -23,6 +23,9 @@ trait UnicodeSink: std::ops::Deref<Target = str> {
     fn written_expression(&mut self) -> Option<&mut WrittenExpression> {
         None
     }
+    /// Note that quoted text was opened right after characters the reader
+    /// keeps as text written bare (see [`open_quote`]).
+    fn quoted_after_text(&mut self) {}
 }
 
 impl UnicodeSink for String {
@@ -54,28 +57,70 @@ impl UnicodeSink for String {
 
 use super::buffer::OutputBuffer;
 
-/// The output of a compact expression, with what is found once about it.
-struct CompactOutput {
-    buffer: OutputBuffer,
-    expression: WrittenExpression,
+/// The output of a write, with what is found once about its expression.
+struct UnicodeOutput<'a> {
+    buffer: &'a mut OutputBuffer,
+    /// The compact expression written, if any.
+    expression: Option<WrittenExpression>,
+    /// Whether quoted text was opened after bare text (see [`open_quote`]).
+    quoted_after_text: bool,
 }
 
 /// What a write finds once about the compact expression it writes.
 struct WrittenExpression {
     roots: crate::ast::compact::NodeSpan,
-    /// Whether every node has room for a grouped base, and the depth of each
-    /// (see [`grouped_base_room`]), once asked.
-    depths: Option<(bool, Vec<u8>)>,
+    /// The depth the reader of the output allows.
+    depth_limit: usize,
+    /// How a script on nothing written in a group of its own takes a base.
+    base: GroupedBase,
+    /// Whether the expression may be too deep for the output of its grouped
+    /// scripts to read back, once asked (see [`grouped_base`]).
+    deep: Option<bool>,
+    /// Whether a grouped script was written in an expression that may be
+    /// too deep: the output is then read back before it is kept.
+    unchecked: bool,
 }
 
-impl std::ops::Deref for CompactOutput {
-    type Target = str;
-    fn deref(&self) -> &str {
-        &self.buffer
+/// How a script on nothing written in a group of its own (see
+/// [`grouped_scripts`]) takes a base.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GroupedBase {
+    /// Two empty atoms (`〖\u{200B}\u{200B}〗^m`), spaced as an ordinary atom.
+    EmptyAtoms,
+    /// A group around the script (`〖〖〗^m〗`), one level shallower.
+    Group,
+    /// None: the script is written as it is (`〖〗^m`), which reads back
+    /// within any depth the source does but may lead what follows it.
+    AsItIs,
+}
+
+impl<'a> UnicodeOutput<'a> {
+    #[inline]
+    fn new(buffer: &'a mut OutputBuffer, expression: Option<WrittenExpression>) -> Self {
+        Self {
+            buffer,
+            expression,
+            quoted_after_text: false,
+        }
+    }
+
+    /// Quote bare text before quoted text, once all is written.
+    #[inline]
+    fn settle(self) {
+        if self.quoted_after_text {
+            quote_text_before_quotes(self.buffer);
+        }
     }
 }
 
-impl UnicodeSink for CompactOutput {
+impl std::ops::Deref for UnicodeOutput<'_> {
+    type Target = str;
+    fn deref(&self) -> &str {
+        self.buffer
+    }
+}
+
+impl UnicodeSink for UnicodeOutput<'_> {
     fn push(&mut self, value: char) {
         self.buffer.push(value);
     }
@@ -95,13 +140,61 @@ impl UnicodeSink for CompactOutput {
         self.buffer.replace_range(range, value);
     }
     fn repeat_char(&mut self, value: char, count: usize) {
-        UnicodeSink::repeat_char(&mut self.buffer, value, count);
+        UnicodeSink::repeat_char(&mut *self.buffer, value, count);
     }
     fn stopped(&self) -> bool {
         self.buffer.stopped()
     }
     fn written_expression(&mut self) -> Option<&mut WrittenExpression> {
-        Some(&mut self.expression)
+        self.expression.as_mut()
+    }
+    fn quoted_after_text(&mut self) {
+        self.quoted_after_text = true;
+    }
+}
+
+/// Quote the characters the reader keeps as text written bare right before
+/// quoted text, or before spaces before it (`☃"ln"` is read as the one text
+/// `☃"ln"`; `"☃""ln"` as `☃ln`). Done once the whole output is written, from
+/// its end.
+#[cold]
+#[inline(never)]
+fn quote_text_before_quotes(out: &mut OutputBuffer) {
+    let mut found: SmallVec<[(usize, usize); 2]> = SmallVec::new();
+    let mut quoted = false;
+    let mut chars = out.char_indices().peekable();
+    while let Some((index, c)) = chars.next() {
+        match c {
+            // An escape inside quotes, a literal outside.
+            '\\' => {
+                chars.next();
+            },
+            '"' if quoted => quoted = false,
+            '"' => {
+                quoted = true;
+                // A space between is a separator the reader passes over.
+                let index = out[..index].trim_end_matches(' ').len();
+                let mut from = index;
+                for (before, c) in out[..index].char_indices().rev() {
+                    if !starts_text(c) {
+                        break;
+                    }
+                    from = before;
+                }
+                // A character after a backslash is a literal.
+                if out[..from].ends_with('\\') {
+                    from += out[from..].chars().next().map_or(0, char::len_utf8);
+                }
+                if from < index {
+                    found.push((from, index));
+                }
+            },
+            _ => {},
+        }
+    }
+    for &(from, to) in found.iter().rev() {
+        out.insert_str(to, "\"");
+        out.insert_str(from, "\"");
     }
 }
 
@@ -486,7 +579,7 @@ impl UnicodeMathWriter {
         limits: &OutputLimits,
     ) -> Result<String> {
         let prepared = super::prepare_leading_scripts(expr, config)?;
-        write_compact_limited_validated(&prepared, limits.clone())
+        write_compact_limited_validated(&prepared, limits.clone(), config.effective_max_depth())
     }
 
     /// Write compact UnicodeMath with diagnostics and output controls.
@@ -496,7 +589,11 @@ impl UnicodeMathWriter {
         limits: &OutputLimits,
     ) -> Result<(String, Vec<Diagnostic>)> {
         let prepared = super::prepare_leading_scripts(expr, config)?;
-        let output = write_compact_limited_validated(&prepared, limits.clone())?;
+        let output = write_compact_limited_validated(
+            &prepared,
+            limits.clone(),
+            config.effective_max_depth(),
+        )?;
         Ok((output, Self::compact_diagnostics_checked(&prepared)?))
     }
 
@@ -506,7 +603,7 @@ impl UnicodeMathWriter {
         limits: &OutputLimits,
     ) -> Result<String> {
         let prepared = super::prepare_leading_scripts_trusted(expr, config)?;
-        write_compact_limited_validated(&prepared, limits.clone())
+        write_compact_limited_validated(&prepared, limits.clone(), config.effective_max_depth())
     }
 
     pub(crate) fn write_compact_with_diagnostics_and_limits_trusted(
@@ -515,7 +612,11 @@ impl UnicodeMathWriter {
         limits: &OutputLimits,
     ) -> Result<(String, Vec<Diagnostic>)> {
         let prepared = super::prepare_leading_scripts_trusted(expr, config)?;
-        let output = write_compact_limited_validated(&prepared, limits.clone())?;
+        let output = write_compact_limited_validated(
+            &prepared,
+            limits.clone(),
+            config.effective_max_depth(),
+        )?;
         Ok((output, Self::compact_diagnostics_checked(&prepared)?))
     }
 
@@ -569,7 +670,7 @@ impl UnicodeMathWriter {
     /// conversion result. Public trait calls retain strict arena validation.
     pub(crate) fn write_compact_trusted(expr: &CompactExpr, config: &Config) -> Result<String> {
         super::validate_compact_trusted(expr, config)?;
-        write_compact_limited_validated(expr, config.output_limits())
+        write_compact_limited_validated(expr, config.output_limits(), config.effective_max_depth())
     }
 
     /// Trusted diagnostic compact writer used by the parse-once conversion
@@ -580,7 +681,11 @@ impl UnicodeMathWriter {
         config: &Config,
     ) -> Result<(String, Vec<Diagnostic>)> {
         super::validate_compact_trusted(expr, config)?;
-        let out = write_compact_limited_validated(expr, config.output_limits())?;
+        let out = write_compact_limited_validated(
+            expr,
+            config.output_limits(),
+            config.effective_max_depth(),
+        )?;
         Ok((out, Self::compact_diagnostics(expr, config)))
     }
 }
@@ -892,11 +997,17 @@ impl MathWriter for UnicodeMathWriter {
         {
             let mut compact = CompactExpr::from_math_expr_after_validation(expr)?;
             super::normalize_leading_scripts_for_write(&mut compact, config)?;
-            return write_compact_limited_validated(&compact, config.output_limits());
+            return write_compact_limited_validated(
+                &compact,
+                config.output_limits(),
+                config.effective_max_depth(),
+            );
         }
-        let mut out = OutputBuffer::new(256, config.output_limits());
+        let mut buffer = OutputBuffer::new(256, config.output_limits());
+        let mut out = UnicodeOutput::new(&mut buffer, None);
         write_nodes_with_style(&mut out, &expr.nodes, MathStyle::from(expr.display));
-        out.finish()
+        out.settle();
+        buffer.finish()
     }
 
     fn write_compact_with_diagnostics(
@@ -904,143 +1015,223 @@ impl MathWriter for UnicodeMathWriter {
         config: &Config,
     ) -> Result<(String, Vec<Diagnostic>)> {
         let prepared = super::prepare_leading_scripts(expr, config)?;
-        let out = write_compact_limited_validated(&prepared, config.output_limits())?;
+        let out = write_compact_limited_validated(
+            &prepared,
+            config.output_limits(),
+            config.effective_max_depth(),
+        )?;
         Ok((out, Self::compact_diagnostics(&prepared, config)))
     }
 
     fn write_compact(expr: &CompactExpr, config: &Config) -> Result<String> {
         let prepared = super::prepare_leading_scripts(expr, config)?;
-        write_compact_limited_validated(&prepared, config.output_limits())
+        write_compact_limited_validated(
+            &prepared,
+            config.output_limits(),
+            config.effective_max_depth(),
+        )
     }
 }
 
-fn write_compact_limited_validated(expr: &CompactExpr, limits: OutputLimits) -> Result<String> {
-    let mut out = CompactOutput {
-        buffer: OutputBuffer::new(256, limits),
-        expression: WrittenExpression {
+fn write_compact_limited_validated(
+    expr: &CompactExpr,
+    limits: OutputLimits,
+    depth_limit: usize,
+) -> Result<String> {
+    let mut buffer = OutputBuffer::new(256, limits);
+    let mut out = UnicodeOutput::new(
+        &mut buffer,
+        Some(WrittenExpression {
             roots: expr.roots,
-            depths: None,
-        },
-    };
-    let arena = &expr.arena;
-    write_nodes_c_with_style(&mut out, arena, expr.roots, MathStyle::from(expr.display));
-    out.buffer.finish()
+            depth_limit,
+            base: GroupedBase::EmptyAtoms,
+            deep: None,
+            unchecked: false,
+        }),
+    );
+    write_nodes_c_with_style(
+        &mut out,
+        &expr.arena,
+        expr.roots,
+        MathStyle::from(expr.display),
+    );
+    if out
+        .expression
+        .as_ref()
+        .is_some_and(|expression| expression.unchecked)
+    {
+        return write_compact_checked(expr, buffer.into_limits(), depth_limit);
+    }
+    out.settle();
+    buffer.finish()
 }
 
-/// The levels of room below the depth limit of the script on nothing `id`
-/// in the expression being written: with [`GROUPED_BASE_ROOM`] it takes a
-/// base of two empty atoms (see [`group_script`]), with one a group around
-/// it, and with none it is written as it is, so that output of an
-/// expression within the limit reads back. The depth of every node is found
-/// once per write, and only for an arena that could be that deep.
+/// Write `expr` with its grouped scripts on bases of `base`.
+fn write_compact_with_base(
+    expr: &CompactExpr,
+    limits: OutputLimits,
+    depth_limit: usize,
+    base: GroupedBase,
+) -> Result<String> {
+    let mut buffer = OutputBuffer::new(256, limits);
+    let mut out = UnicodeOutput::new(
+        &mut buffer,
+        Some(WrittenExpression {
+            roots: expr.roots,
+            depth_limit,
+            base,
+            deep: None,
+            unchecked: false,
+        }),
+    );
+    write_nodes_c_with_style(
+        &mut out,
+        &expr.arena,
+        expr.roots,
+        MathStyle::from(expr.display),
+    );
+    out.settle();
+    buffer.finish()
+}
+
+/// Write `expr`, whose grouped scripts may take its output past
+/// `depth_limit`, with the first base whose output the reader takes within
+/// it: two empty atoms, a group, else none (as the source is).
 #[cold]
 #[inline(never)]
-fn grouped_base_room(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId) -> usize {
-    let limit = crate::error::DEFAULT_MAX_DEPTH;
-    let count = arena.nodes().len();
-    if count + GROUPED_BASE_ROOM <= limit {
-        return GROUPED_BASE_ROOM;
+fn write_compact_checked(
+    expr: &CompactExpr,
+    limits: OutputLimits,
+    depth_limit: usize,
+) -> Result<String> {
+    for base in [GroupedBase::EmptyAtoms, GroupedBase::Group] {
+        let trial =
+            write_compact_with_base(expr, limits.with_byte_ceiling(None), depth_limit, base)?;
+        let config = Config::default().with_max_depth(depth_limit);
+        match crate::convert::from_unicode_math_with(&trial, &config) {
+            Ok(_) => return write_compact_with_base(expr, limits, depth_limit, base),
+            Err(crate::error::Error::LimitExceeded {
+                kind: crate::error::LimitKind::Depth,
+                ..
+            }) => {},
+            // The request's own limits stop the write.
+            Err(
+                error @ (crate::error::Error::RequestCancelled
+                | crate::error::Error::LimitExceeded {
+                    kind: crate::error::LimitKind::Work,
+                    ..
+                }),
+            ) => return Err(error),
+            // Output the reader rejects otherwise does so whatever the base.
+            Err(_) => return write_compact_with_base(expr, limits, depth_limit, base),
+        }
     }
+    write_compact_with_base(expr, limits, depth_limit, GroupedBase::AsItIs)
+}
+
+/// The base of the node at `index` of `children`, a script on nothing,
+/// if it is written in a group of its own (see [`groups_script_c`] and
+/// [`grouped_base`]).
+#[cold]
+#[inline(never)]
+fn grouped_script_base(
+    out: &mut dyn UnicodeSink,
+    arena: &AstArena,
+    children: &[NodeId],
+    index: usize,
+    grouped: &mut Option<SmallVec<[usize; 2]>>,
+) -> Option<GroupedBase> {
+    if !groups_script_c(arena, children, index, grouped) {
+        return None;
+    }
+    Some(grouped_base(out, arena)).filter(|&base| base != GroupedBase::AsItIs)
+}
+
+/// How a script on nothing written in a group of its own takes a base in the
+/// expression being written (see [`GroupedBase`]). An expression whose output
+/// might not read back within the depth limit with such bases is read back
+/// before it is kept (see [`write_compact_checked`]).
+#[cold]
+#[inline(never)]
+fn grouped_base(out: &mut dyn UnicodeSink, arena: &AstArena) -> GroupedBase {
     // Only the output of a whole expression knows its roots.
     let Some(expression) = out.written_expression() else {
-        return 0;
+        return GroupedBase::Group;
     };
-    let roots = expression.roots;
-    let (all, depths) = expression.depths.get_or_insert_with(|| {
-        let mut depths = Vec::new();
-        let deepest = node_depths(arena, roots, limit, &mut depths);
-        (usize::from(deepest) + GROUPED_BASE_ROOM <= limit, depths)
+    if expression.base == GroupedBase::AsItIs {
+        return GroupedBase::AsItIs;
+    }
+    let (roots, limit) = (expression.roots, expression.depth_limit);
+    let deep = *expression.deep.get_or_insert_with(|| {
+        !reads_within(arena, roots, limit.saturating_sub(GROUPED_BASE_ROOM))
     });
-    if *all {
-        return GROUPED_BASE_ROOM;
-    }
-    match depths.get(id.index()) {
-        Some(&depth) if depths.len() == count => limit.saturating_sub(usize::from(depth)),
-        _ => 0,
-    }
+    expression.unchecked |= deep;
+    expression.base
 }
 
 /// Levels the reader nests the base of two empty atoms below its script.
 const GROUPED_BASE_ROOM: usize = 2;
 
-/// The deepest each node of `arena` lies below `roots` (a root at 1), into
-/// `depths`; past `limit` (or unreached) a node counts as too deep. A node is
-/// visited again only when found deeper, so a cycle ends at the limit.
-/// Returns the deepest of all.
-fn node_depths(
-    arena: &AstArena,
-    roots: crate::ast::compact::NodeSpan,
-    limit: usize,
-    depths: &mut Vec<u8>,
-) -> u8 {
-    const TOO_DEEP: u8 = u8::MAX;
-    const UNREACHED: u8 = 0;
-    // Depths past the limit are not told apart.
-    let limit = u8::try_from(limit)
-        .unwrap_or(TOO_DEEP - 1)
-        .min(TOO_DEEP - 1);
-    depths.clear();
-    depths.resize(arena.nodes().len(), UNREACHED);
-    let mut stack: Vec<(NodeId, u8)> = Vec::new();
-    // A leaf (or empty row) is found where it is met, and any other node
-    // pushed.
-    let meet = |depths: &mut Vec<u8>, stack: &mut Vec<(NodeId, u8)>, id: NodeId, depth: u8| {
-        let leaf = match arena.try_node(id) {
-            None => return,
-            Some(CompactNode::Identifier(_) | CompactNode::Number(_) | CompactNode::Symbol(..)) => {
-                true
-            },
-            Some(CompactNode::Row(span)) => span.is_empty(),
-            Some(_) => false,
-        };
-        if leaf && depth <= limit {
-            let slot = &mut depths[id.index()];
-            *slot = (*slot).max(depth);
-        } else {
-            stack.push((id, depth));
+/// Whether the reader surely takes the output of the nodes under `roots`
+/// of `arena` within `limit` levels: a bound on its depth for each path,
+/// [`READ_LEVELS`] for each node and two for each bracket written before
+/// a node in its list (which the reader may nest), stays within it. A node
+/// shared by paths is followed again only when found deeper.
+fn reads_within(arena: &AstArena, roots: crate::ast::compact::NodeSpan, limit: usize) -> bool {
+    let count = arena.nodes().len();
+    // Each node adds at most its levels and two for a bracket.
+    if count.saturating_mul(READ_LEVELS + 2) <= limit {
+        return true;
+    }
+    let mut deepest = vec![0_usize; count];
+    let mut stack: Vec<(NodeId, usize)> = Vec::new();
+    let push_list = |stack: &mut Vec<(NodeId, usize)>, children: &[NodeId], depth: usize| {
+        let mut brackets = 0;
+        for &child in children {
+            stack.push((child, depth + 2 * brackets));
+            if let Some(CompactNode::Symbol(kind, sid)) = arena.try_node(child)
+                && (matches!(
+                    kind,
+                    SymbolKind::Open | SymbolKind::Close | SymbolKind::Fence
+                ) || arena.str_val(*sid).chars().any(|c| {
+                    opening_fence(c).is_some()
+                        || crate::reader::unicode_math::is_literal_delimiter(c)
+                }))
+            {
+                brackets += 1;
+            }
         }
     };
-    for &id in arena.children(roots) {
-        meet(depths, &mut stack, id, 1);
-    }
+    push_list(&mut stack, arena.children(roots), READ_LEVELS);
     while let Some((id, depth)) = stack.pop() {
-        let slot = &mut depths[id.index()];
         if depth > limit {
-            *slot = TOO_DEEP;
+            return false;
+        }
+        let Some(seen) = deepest.get_mut(id.index()) else {
+            continue;
+        };
+        if *seen >= depth {
             continue;
         }
-        if *slot != UNREACHED && *slot >= depth {
-            continue;
-        }
-        *slot = depth;
-        let below = depth + 1;
+        *seen = depth;
+        let below = depth + READ_LEVELS;
         match *arena.node(id) {
-            CompactNode::Row(span) => {
-                for &child in arena.children(span) {
-                    meet(depths, &mut stack, child, below);
-                }
-            },
-            CompactNode::Subscript { base, sub: script }
-            | CompactNode::Superscript { base, sup: script } => {
-                meet(depths, &mut stack, base, below);
-                meet(depths, &mut stack, script, below);
+            CompactNode::Row(span) | CompactNode::Styled(_, span) => {
+                push_list(&mut stack, arena.children(span), below);
             },
             ref node => {
                 for child in crate::ast::compact_children(arena, node) {
-                    meet(depths, &mut stack, child, below);
+                    stack.push((child, below));
                 }
             },
         }
     }
-    let mut deepest = 0;
-    for depth in depths.iter_mut() {
-        deepest = deepest.max(*depth);
-        if *depth == UNREACHED {
-            *depth = TOO_DEEP;
-        }
-    }
-    deepest
+    true
 }
+
+/// Reader levels a node of the source may take in a bound on the depth of
+/// its output (see [`reads_within`]).
+const READ_LEVELS: usize = 3;
 
 fn table_loss(arena: &AstArena, table: &CompactNode) -> Option<String> {
     let CompactNode::Array {
@@ -1645,7 +1836,23 @@ fn write_lone_middle(out: &mut dyn UnicodeSink, glyph: &str) {
 #[cold]
 #[inline(never)]
 fn pair_middle(kind: SymbolKind, glyph: &str) -> Option<char> {
-    fixed_middle(kind, glyph).or_else(|| text_middle(kind, glyph))
+    fixed_middle(kind, glyph)
+        .or_else(|| text_middle(kind, glyph))
+        .or_else(|| operator_middle(kind, glyph))
+}
+
+/// An ordinary symbol of a pair of delimiters of fixed size the reader
+/// would class otherwise written bare: an ASCII operator or punctuation
+/// (`├0(x║+┤0)`, where `├0(x+┤0)` spaces `+` as binary).
+fn operator_middle(kind: SymbolKind, glyph: &str) -> Option<char> {
+    single_char(glyph).filter(|&c| {
+        kind == SymbolKind::Ordinary
+            && c.is_ascii()
+            && matches!(
+                crate::unicode::symbols::glyph_class(c),
+                Some(SymbolKind::BinaryOp | SymbolKind::Relation | SymbolKind::Punctuation)
+            )
+    })
 }
 
 /// A symbol of a pair of delimiters of fixed size written as a separator
@@ -1857,11 +2064,41 @@ fn write_bound(
 /// escape for its quote, so a `"` in a name that is no control word (only
 /// possible through the API) is written as a full-width quote.
 fn write_undefined_command_name(out: &mut dyn UnicodeSink, name: &str) {
-    out.push('"');
+    open_quote(out);
     for ch in name.chars() {
         out.push(if ch == '"' { '\u{FF02}' } else { ch });
     }
     out.push('"');
+}
+
+/// Open quoted text. Characters the reader keeps as text written bare just
+/// before it are quoted too once the output is written (see
+/// [`quote_text_before_quotes`]).
+#[inline]
+fn open_quote(out: &mut dyn UnicodeSink) {
+    // Only a character past ASCII starts text, perhaps before spaces.
+    if out
+        .as_bytes()
+        .last()
+        .is_some_and(|&byte| byte >= 0x80 || byte == b' ')
+    {
+        note_quote_after_text(out);
+    }
+    out.push('"');
+}
+
+/// Note a quote opened after bare text (see [`open_quote`]).
+#[cold]
+#[inline(never)]
+fn note_quote_after_text(out: &mut dyn UnicodeSink) {
+    if out
+        .trim_end_matches(' ')
+        .chars()
+        .next_back()
+        .is_some_and(starts_text)
+    {
+        out.quoted_after_text();
+    }
 }
 
 /// Ordinary text (UTN #28 section 3.15), quoted, with `\"` for a quote and
@@ -1875,7 +2112,7 @@ fn write_quoted_text(out: &mut dyn UnicodeSink, text: &str) {
         out.push(ZERO_WIDTH_SPACE);
         return;
     }
-    out.push('"');
+    open_quote(out);
     for c in text.chars() {
         if matches!(c, '"' | '\\') {
             out.push('\\');
@@ -2111,9 +2348,11 @@ fn styled_text_run<'a, T: 'a>(
             break;
         }
         has_text |= is_text;
-        // Text with a function name in its letters would be read as the
-        // function (`"(""sin"`, not `"("sin`).
-        run.quoted |= !value.chars().all(is_run_char) || (is_text && names_function(value));
+        // Text is quoted unless the reader keeps each of its characters as
+        // text written bare (`☃`): letters and digits would be read as math
+        // (`"(""x"`, not `"("x`), and function names as functions.
+        run.quoted |=
+            !value.chars().all(is_run_char) || (is_text && !value.chars().all(starts_text));
         if !value.is_empty() {
             run.takes_prime = text_takes_prime(value);
         }
@@ -2127,15 +2366,6 @@ fn styled_text_run<'a, T: 'a>(
         };
     }
     run
-}
-
-/// Whether the letters of `text`, written bare, hold a function name the
-/// reader would take apart (`sin`, `xsin`).
-#[cold]
-fn names_function(text: &str) -> bool {
-    text.char_indices().any(|(index, _)| {
-        crate::unicode::symbols::unicode_math_operator_prefix(&text[index..]).is_some()
-    })
 }
 
 /// Whether a name or symbol in a styled run has a character the reader keeps
@@ -2153,7 +2383,7 @@ fn write_styled_run<'a>(
 ) -> bool {
     let start = out.len();
     if quoted {
-        out.push('"');
+        open_quote(out);
     }
     for (text_style, text) in texts {
         for c in text.chars() {
@@ -3046,7 +3276,7 @@ fn write_structured_identifier_run(out: &mut dyn UnicodeSink, value: &str) {
     if single || function() || styled() {
         out.push_str(value);
     } else {
-        out.push('"');
+        open_quote(out);
         out.push_str(value);
         out.push('"');
     }
@@ -4259,6 +4489,7 @@ fn write_script_word(out: &mut dyn UnicodeSink, name: &str) {
 /// Replace an operand written as nothing from `start` on, or as nothing but
 /// dropped spaces (`x^{\!}`), by an empty group. `grouping`: parentheses
 /// around it are the writer's.
+#[inline(always)]
 fn group_null_operand(out: &mut dyn UnicodeSink, start: usize, grouping: bool) {
     // Most operands start with a letter, a digit or an operator.
     if out[start..].starts_with(|c: char| c != '(' && c.is_ascii()) {
@@ -4653,6 +4884,10 @@ fn negated_glyph(glyph: &str) -> Option<String> {
     let (Some(c), None) = (chars.next(), chars.next()) else {
         return None;
     };
+    // A mark is not struck: the solidus is written on its own (`║̸║́`).
+    if marks_previous(c) {
+        return None;
+    }
     Some(match crate::unicode::symbols::precomposed_negation(c) {
         Some(negated) => negated.to_string(),
         None => format!("{c}\u{0338}"),
@@ -4733,7 +4968,16 @@ fn write_word_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId) {
 
 /// Break the letters `out[from..to]`, written by adjacent identifiers, where
 /// they would read as a function name with what follows (`i nf(x)`).
+#[inline]
 fn break_function_names(out: &mut dyn UnicodeSink, from: usize, to: usize) {
+    // A name has two letters at least.
+    if to.saturating_sub(from) >= 2 {
+        break_function_names_in(out, from, to);
+    }
+}
+
+#[inline(never)]
+fn break_function_names_in(out: &mut dyn UnicodeSink, from: usize, to: usize) {
     // A sink stopped at its output limit keeps less than was written to it.
     let mut to = to.min(out.len());
     let mut start = from;
@@ -7735,19 +7979,19 @@ fn write_nodes_c_tracking(
         } else if let CompactNode::Symbol(kind, sid) = node {
             let glyph = arena.str_val(sid);
             if writes_bare_symbol(kind, glyph)
-                && (within == 0 || kind != SymbolKind::Ordinary || glyph.is_ascii())
+                && (within == 0
+                    || kind != SymbolKind::Ordinary
+                    || (glyph.is_ascii() && pair_middle(kind, glyph).is_none()))
             {
                 out.push_str(glyph);
             } else {
                 middle = write_symbol_c(out, arena, selected, current_style, within > 0);
             }
         } else if may_group_script_c(arena, id)
-            && groups_script_c(arena, children, index, &mut grouped_at)
-            && let room = grouped_base_room(out, arena, id)
-            && room > 0
+            && let Some(base) = grouped_script_base(out, arena, children, index, &mut grouped_at)
         {
             write_node_c(out, arena, selected, current_style);
-            script_grouped = group_script(out, start, room >= GROUPED_BASE_ROOM);
+            script_grouped = group_script(out, start, base == GroupedBase::EmptyAtoms);
         } else if identifier {
             write_word_c(out, arena, selected);
         } else if grouped {

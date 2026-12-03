@@ -3,7 +3,7 @@
 //! 3.3 and 3.16), nested scripts (section 2.2), compound script bases, and
 //! scripted, fenced and parenthesized fraction operands (section 2.1).
 
-use mathema::{Format, convert};
+use mathema::{Config, Format, convert};
 
 #[path = "support/unicode_math_roundtrip.rs"]
 #[allow(dead_code)]
@@ -1059,5 +1059,149 @@ fn round_eleven_spellings_keep_ordinary_spacing() {
         let unicode = convert(input, Format::LaTeX, Format::UnicodeMath).unwrap();
         let reread = convert(&unicode, Format::UnicodeMath, Format::MathML).unwrap();
         assert_eq!(width(&reread), width(&source), "{input}: {unicode}");
+    }
+}
+
+/// A script on nothing shared by a shallow and a deep path of a compact
+/// expression keeps its own base at each: the base is chosen by reading the
+/// output back, not by the depth of the shared node.
+#[test]
+fn round_twelve_shared_scripts_keep_their_bases() {
+    use mathema::ast::{DisplayStyle, arena::AstArena};
+    use mathema::{CompactExpr, CompactNode, NodeId, write_compact_expr};
+    fn row(arena: &mut AstArena, nodes: &[NodeId]) -> NodeId {
+        let span = arena.push_children(nodes).unwrap();
+        arena.push_node(CompactNode::Row(span))
+    }
+    fn script(arena: &mut AstArena, name: &str) -> NodeId {
+        let base = row(arena, &[]);
+        let name = arena.push_str(name);
+        let sup = arena.push_node(CompactNode::Identifier(name));
+        arena.push_node(CompactNode::Superscript { base, sup })
+    }
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(|| {
+            for depth in [124, 125, 126, 127] {
+                for shared in [false, true] {
+                    let mut arena = AstArena::new();
+                    let i = script(&mut arena, "i");
+                    let m = script(&mut arena, "m");
+                    let switch = arena.push_node(CompactNode::SizeScale(0));
+                    let switched = row(&mut arena, &[switch, m]);
+                    let mut deep = if shared { i } else { script(&mut arena, "i") };
+                    for _ in 0..depth {
+                        deep = row(&mut arena, &[deep]);
+                    }
+                    let roots = arena.push_children(&[i, switched, deep]).unwrap();
+                    let expr = CompactExpr::new(arena, roots, DisplayStyle::Inline);
+                    let unicode =
+                        write_compact_expr(&expr, Format::UnicodeMath, &Config::default()).unwrap();
+                    let reread = convert(&unicode, Format::UnicodeMath, Format::MathML)
+                        .unwrap_or_else(|error| panic!("{depth} {shared}: {unicode}: {error}"));
+                    assert_eq!(
+                        reread.matches("<msup>").count(),
+                        3,
+                        "{depth} {shared}: {unicode}"
+                    );
+                    assert!(
+                        !reread.contains("mprescripts"),
+                        "{depth} {shared}: {unicode}"
+                    );
+                }
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// A script on nothing is written so that its output reads back within the
+/// configured depth limit, not only the default one.
+#[test]
+fn round_twelve_grouped_bases_respect_the_configured_depth() {
+    let mut parsed_at = Vec::new();
+    for depth in 2..6 {
+        let config = Config::default().with_max_depth(depth);
+        let Ok(parsed) = mathema::from_latex_with(r"{{}^m\tiny}a", &config) else {
+            continue;
+        };
+        parsed_at.push(depth);
+        let unicode = parsed.to_unicode_math_with(&config).unwrap();
+        mathema::from_unicode_math_with(&unicode, &config)
+            .unwrap_or_else(|error| panic!("{depth}: {unicode}: {error}"));
+    }
+    assert_eq!(parsed_at.first(), Some(&2));
+    // Inside growing fences at the default limit.
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(|| {
+            for pairs in [124, 125] {
+                let input = format!(
+                    r"{}{{{{}}^m\tiny}}a{}",
+                    r"\left(".repeat(pairs),
+                    r"\right)".repeat(pairs)
+                );
+                let unicode = convert(&input, Format::LaTeX, Format::UnicodeMath).unwrap();
+                let reread = convert(&unicode, Format::UnicodeMath, Format::MathML)
+                    .unwrap_or_else(|error| panic!("{pairs}: {error}"));
+                assert!(reread.contains("<mi>a</mi>"), "{pairs}: {unicode}");
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// Round 12: text next to quoted text, nested text, a struck mark and an
+/// ordinary operator in a pair of fixed size keep their characters and
+/// classes on every route.
+#[test]
+fn round_twelve_spellings_read_back_on_every_route() {
+    for (input, from, written, reread) in [
+        (
+            r"\mathrm{☃\rm\text{ln}}",
+            Format::LaTeX,
+            "\"☃\"\"ln\"",
+            "<mtext>☃ln</mtext>",
+        ),
+        (
+            r"\mathrm{☃\mathrm{\text{sin}}}",
+            Format::LaTeX,
+            "\"☃\"\"sin\"",
+            "<mtext>☃sin</mtext>",
+        ),
+        (
+            r"☃\text{ln}",
+            Format::LaTeX,
+            "\"☃\" \"ln\"",
+            "<mtext>☃ln</mtext>",
+        ),
+        (
+            r"\mathrm{\text{(}\mathrm{\text{x}}}",
+            Format::LaTeX,
+            "\"(\"\"x\"",
+            "<mtext>(x</mtext>",
+        ),
+        (
+            "(║\u{338}\u{301})",
+            Format::LaTeX,
+            "├0(║║║\u{338}║\u{301}┤0)",
+            "<mo>\u{338}</mo>",
+        ),
+        (
+            "├0(x║+║\u{301}┤0)",
+            Format::UnicodeMath,
+            "├0(x║+║\u{301}┤0)",
+            "lspace=\"0em\"",
+        ),
+    ] {
+        let unicode = written_on_every_route(input, from);
+        assert_eq!(unicode, written, "{input}");
+        let back = convert(&unicode, Format::UnicodeMath, Format::MathML).unwrap();
+        assert!(back.contains(reread), "{input}: {back}");
+        // Saved again, it may join quoted text (`"☃ln"`), and reads the same.
+        let again = convert(&unicode_math(&unicode), Format::UnicodeMath, Format::MathML).unwrap();
+        assert_eq!(again, back, "{input}");
     }
 }
