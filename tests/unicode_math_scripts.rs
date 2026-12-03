@@ -356,3 +356,37 @@ fn a_sibling_prime_is_not_written_as_a_superscript() {
         "′′"
     );
 }
+
+/// A prime after a lone `⟨` keeps its space: without it, after an n-ary
+/// operator, the prime reads back as a script on the n-ary and the bracket
+/// (fuzz_unicode_math_roundtrip). After `(`, `[`, `{` or `〖`, which always
+/// open a group, the reader drops the space, so none is written.
+#[test]
+fn a_prime_after_an_angle_bracket_stays_a_prime() {
+    for (input, written) in [
+        ("⟨ ′", "⟨ ′"),
+        ("∑_i⟨ ′", "∑_i ⟨ ′"),
+        ("∑_ⅆ⟨'∑|x |'", "∑_ⅆ ⟨ ′∑ |x|′"),
+        ("∑_i⟨′|∫|′┴′|", "∑_i ⟨ ′| 〖∫ |′〗┴′|"),
+        ("⟨′⟩", "⟨ ′⟩"),
+        ("(′)", "(′)"),
+    ] {
+        assert_eq!(unicode_math(input), written, "{input}");
+        // One more pass may settle how a bar pair is spelled.
+        let again = unicode_math(written);
+        assert!(
+            again == written || written.contains('|'),
+            "{input}: {again}"
+        );
+        assert_eq!(unicode_math(&again), again, "{input}");
+        // The prime is an operator of its own after the bracket, not a
+        // script on it.
+        let mathml = convert(written, Format::UnicodeMath, Format::MathML).unwrap();
+        let bracket = if written.contains('⟨') { "⟨" } else { "(" };
+        assert!(
+            mathml.contains(&format!("{bracket}</mo><mo>′</mo>"))
+                || mathml.contains(&format!("{bracket}</mo><mi>′</mi>")),
+            "{input}: {mathml}"
+        );
+    }
+}

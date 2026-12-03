@@ -2871,7 +2871,7 @@ fn separate_following_operand(
         && !first.is_whitespace();
     let joins = prefix
         || (previous_operator && (alphanumeric || point))
-        || (takes_prime && is_prime_char(first) && !after_opening(&out[..start]))
+        || (takes_prime && is_prime_char(first) && !opens_group(&out[..start]))
         || digits
         || fraction
         || nary_control
@@ -3495,6 +3495,14 @@ fn needs_operator_terminator(node: &MathNode, style: MathStyle) -> bool {
 /// needs no space: the reader drops one there.
 fn after_opening(out: &str) -> bool {
     out.ends_with(['(', '[', '{', '⟨', '〖'])
+}
+
+/// Whether `out` ends in a bracket the reader always takes as opening a
+/// group, so that a space after it is dropped and a prime there stays a
+/// prime. After `⟨`, which the reader may also take as an operator, the
+/// space keeps a prime from being a script on what is before.
+fn opens_group(out: &str) -> bool {
+    out.ends_with(['(', '[', '{', '〖'])
 }
 
 fn needs_space_before_with_style(node: &MathNode, style: MathStyle) -> bool {
