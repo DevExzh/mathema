@@ -2374,6 +2374,12 @@ pub(crate) struct LatexCompactParser {
     /// whose `\middle` delimiters stay its direct children (a nested group
     /// clears it). A `\color` switch read there stops at such a `\middle`.
     fence_list: bool,
+    /// Whether a row separator (`\\`, `\cr`) ends a font or color switch
+    /// read here: in a table cell's own list, which it ends, and in a
+    /// one-token argument, whose switch must not run on through the list. A
+    /// nested group clears it. Elsewhere a row separator is a line break in
+    /// the list, and the switch stays in force after it, as in KaTeX.
+    break_ends_switch: bool,
     /// Recovery policy for the current parser buffer. Generated rewrites use
     /// strict syntax so their owner can issue a format-specific loss report.
     recovery_context: RecoveryContext,
@@ -2457,6 +2463,7 @@ impl LatexCompactParser {
             font_scope_preserve_breaks: false,
             in_left_right: false,
             fence_list: false,
+            break_ends_switch: false,
             recovery_context: RecoveryContext::UserSource,
             color_at_middle: None,
             command_depth: 0,
@@ -2929,7 +2936,9 @@ impl LatexCompactParser {
         }
         self.depth += 1;
         let fence_list = std::mem::replace(&mut self.fence_list, false);
+        let break_ends_switch = std::mem::replace(&mut self.break_ends_switch, false);
         let mut result = self.parse_node_list_inner(input);
+        self.break_ends_switch = break_ends_switch;
         self.fence_list = fence_list;
         self.depth -= 1;
         // Alone, a symbol in braces is like the symbol.
@@ -5214,7 +5223,9 @@ impl LatexCompactParser {
                 // enclosing command's (see `undefined_command`).
                 let name = input.as_ptr() as usize + 1;
                 let outer = self.single_token.replace(name);
+                let breaks = std::mem::replace(&mut self.break_ends_switch, true);
                 let parsed = self.parse_command(input);
+                self.break_ends_switch = breaks;
                 self.single_token = outer;
                 let (rest, id) = parsed?;
                 let id = self.scope_lone_size(id);
@@ -5972,9 +5983,20 @@ impl LatexCompactParser {
 
     fn parse_until_right<'a>(&mut self, input: &'a str) -> IResult<&'a str, SmallVec<[NodeId; 8]>> {
         let fence_list = std::mem::replace(&mut self.fence_list, true);
+        let break_ends_switch = std::mem::replace(&mut self.break_ends_switch, false);
         let result = self.parse_until_right_inner(input);
+        self.break_ends_switch = break_ends_switch;
         self.fence_list = fence_list;
         result
+    }
+
+    /// Whether row `id` holds a line break: the lines of a switch in force
+    /// across it, which join the enclosing list.
+    fn splits_at_line_break(&self, id: NodeId) -> bool {
+        matches!(*self.arena.node(id), CompactNode::Row(span)
+        if self.arena.children(span).iter().any(|&child| {
+            matches!(self.arena.node(child), CompactNode::Newline)
+        }))
     }
 
     fn parse_until_right_inner<'a>(
@@ -6022,7 +6044,12 @@ impl LatexCompactParser {
             let element_input = rest;
             let (r, id) = self.parse_element(rest)?;
             self.record_element_range(element_input, r, id);
-            ids.push(id);
+            if self.spliced_row == Some(id) && self.splits_at_line_break(id) {
+                // The lines of a switch in force across a line break.
+                self.splice_row(&mut ids, id);
+            } else {
+                ids.push(id);
+            }
             rest = r;
             color = self.take_color_at_middle(rest);
         }
@@ -7072,7 +7099,7 @@ impl LatexCompactParser {
             }
             if rest.is_empty()
                 || rest.starts_with('&')
-                || rest.starts_with("\\\\")
+                || (self.break_ends_switch && rest.starts_with("\\\\"))
                 || strip_control_word(rest, "end").is_some()
                 || strip_control_word(rest, "right").is_some()
                 || rest.starts_with('}')
@@ -7103,13 +7130,43 @@ impl LatexCompactParser {
         // read inside this one has already split its own run: splice its
         // row so the command divides this list, not that run alone.
         let ids = self.flatten_infix_marker_rows(SmallVec::from_slice(ids));
-        self.split_scope_at_infix(&ids, |this, run| {
+        let mut wrap = |this: &mut Self, run: &[NodeId]| {
             let content = this.flatten_single(run);
             this.arena.push_node(CompactNode::Color {
                 color: color_sid,
                 content,
             })
-        })
+        };
+        let newline = |this: &Self, id: NodeId| matches!(this.arena.node(id), CompactNode::Newline);
+        if !ids.iter().any(|&id| newline(self, id)) {
+            return self.split_scope_at_infix(&ids, wrap);
+        }
+        // The color stays in force after a line break (`{\color{red} a \\
+        // b}`): color each line, the breaks between them.
+        let mut parts: SmallVec<[NodeId; 8]> = SmallVec::new();
+        let mut start = 0;
+        for end in 0..=ids.len() {
+            let at_break = ids.get(end).is_some_and(|&id| newline(self, id));
+            if end < ids.len() && !at_break {
+                continue;
+            }
+            if start < end {
+                let part = self.split_scope_at_infix(&ids[start..end], &mut wrap);
+                if self.row_holds_infix_marker(part)
+                    && let CompactNode::Row(span) = *self.arena.node(part)
+                {
+                    parts.extend_from_slice(self.arena.children(span));
+                } else {
+                    parts.push(part);
+                }
+            }
+            if at_break {
+                parts.push(ids[end]);
+            }
+            start = end + 1;
+        }
+        // No group: the lines join the list the switch is read in.
+        self.spliced(&parts)
     }
 
     /// The content of a color. An operator alone in the group is the symbol: no
@@ -7842,7 +7899,11 @@ impl LatexCompactParser {
         self.font_scope_preserve_breaks = self.depth == 1;
         let scoped = self.parse_font_scope(input, style);
         self.font_scope_preserve_breaks = previous;
-        let (rest, ids) = scoped?;
+        let (rest, (ids, line_broken)) = scoped?;
+        if line_broken {
+            // No group: the lines join the list the declaration is read in.
+            return Ok((rest, self.spliced(&ids)));
+        }
         Ok((rest, self.flatten_single(&ids)))
     }
 
@@ -7855,7 +7916,7 @@ impl LatexCompactParser {
         &mut self,
         input: &'a str,
         mut style: TextStyle,
-    ) -> IResult<&'a str, SmallVec<[NodeId; 8]>> {
+    ) -> IResult<&'a str, (SmallVec<[NodeId; 8]>, bool)> {
         if self.depth >= MAX_PARSE_DEPTH {
             return Err(self.structural_limit(input));
         }
@@ -7864,6 +7925,8 @@ impl LatexCompactParser {
             let mut ids = SmallVec::new();
             let mut run = SmallVec::new();
             let mut rest = input;
+            // Whether a row separator read as a line break split the runs.
+            let mut line_broken = false;
             loop {
                 self.ensure_node_budget(rest)?;
                 if self.font_scope_preserve_breaks {
@@ -7879,9 +7942,12 @@ impl LatexCompactParser {
                 } else {
                     rest = ws(rest)?.0;
                 }
-                if is_table_boundary(rest)
+                if rest.is_empty()
+                    || rest.starts_with('&')
+                    || strip_control_word(rest, "end").is_some()
                     || rest.starts_with('}')
-                    || is_cr_row_separator(rest)
+                    || (self.break_ends_switch
+                        && (rest.starts_with("\\\\") || is_cr_row_separator(rest)))
                     || strip_control_word(rest, "right").is_some()
                     || strip_control_word(rest, "middle").is_some()
                 {
@@ -7907,13 +7973,18 @@ impl LatexCompactParser {
                     // remains in force for the denominator after the marker.
                     self.flush_font_run(style, &mut run, &mut ids);
                     ids.push(id);
+                } else if matches!(self.arena.node(id), CompactNode::Newline) {
+                    // Likewise it styles each line around a line break.
+                    self.flush_font_run(style, &mut run, &mut ids);
+                    ids.push(id);
+                    line_broken = true;
                 } else {
                     self.push_element(&mut run, id);
                 }
                 rest = after;
             }
             self.flush_font_run(style, &mut run, &mut ids);
-            Ok((rest, ids))
+            Ok((rest, (ids, line_broken)))
         })();
         self.depth -= 1;
         result
@@ -9972,6 +10043,13 @@ impl LatexCompactParser {
                 nom::error::ErrorKind::Eof,
             )));
         }
+        let break_ends_switch = std::mem::replace(&mut self.break_ends_switch, true);
+        let result = self.parse_cell_list_element(input);
+        self.break_ends_switch = break_ends_switch;
+        result
+    }
+
+    fn parse_cell_list_element<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
         // Handle leading ^/_ /' with implicit empty base in table cells
         if input.starts_with('^')
             || input.starts_with('_')

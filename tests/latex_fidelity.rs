@@ -140,3 +140,49 @@ fn undefined_command_in_text_is_reported_and_kept() {
     assert_eq!(latex, r"\text{ab}");
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
 }
+
+// A font or color switch stays in force after a line break in its list, as
+// in KaTeX; a table row separator still ends it with the cell.
+#[test]
+fn style_switches_apply_to_every_line() {
+    for (input, latex, mathml) in [
+        (
+            r"{\bf a \\ b}",
+            r"\mathbf{a}\\ \mathbf{b}",
+            r#"<mstyle mathvariant="bold"><mi>a</mi></mstyle><mspace linebreak="newline"/><mstyle mathvariant="bold"><mi>b</mi></mstyle>"#,
+        ),
+        (
+            r"\begin{matrix}{\color{red} a \\ b}\end{matrix}",
+            r"\begin{matrix} {\textcolor{red}{a}\\ \textcolor{red}{b}} \end{matrix}",
+            r#"<mstyle mathcolor="red"><mi>a</mi></mstyle><mspace linebreak="newline"/><mstyle mathcolor="red"><mi>b</mi></mstyle>"#,
+        ),
+        (
+            r"x\color{red} a \\ b \over c",
+            r"\frac{x\textcolor{red}{a}\\ \textcolor{red}{b}}{\textcolor{red}{c}}",
+            r#"<mstyle mathcolor="red"><mi>c</mi></mstyle>"#,
+        ),
+        (
+            r"\left(\bf a \\ b\right)",
+            r"\left( \mathbf{a}\\ \mathbf{b} \right)",
+            r#"<mspace linebreak="newline"/><mstyle mathvariant="bold"><mi>b</mi></mstyle>"#,
+        ),
+        // A cell ends at its row separator, and the switch with it.
+        (
+            r"\begin{matrix}\bf a \\ b\end{matrix}",
+            r"\begin{matrix} \mathbf{a} \\ b \end{matrix}",
+            r#"<mtd columnalign="center"><mi>b</mi></mtd>"#,
+        ),
+        (
+            r"\begin{matrix}\color{red} a \\ b\end{matrix}",
+            r"\begin{matrix} \textcolor{red}{a} \\ b \end{matrix}",
+            r#"<mtd columnalign="center"><mi>b</mi></mtd>"#,
+        ),
+    ] {
+        assert_eq!(stable_latex(input, Format::LaTeX), latex, "{input}");
+        let out = convert_with(input, Format::LaTeX, Format::MathML, &Config::default()).unwrap();
+        assert!(out.contains(mathml), "{input}: {out}");
+    }
+    // Without normalization the lines join the enclosing list too.
+    let read = mathema::from_latex(r"x\bf a\\ b").unwrap();
+    assert_eq!(read.to_latex().unwrap(), r"x\mathbf{a}\\ \mathbf{b}");
+}
