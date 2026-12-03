@@ -40,6 +40,13 @@ notices = (
     "NOTICE-MATHEMA-FONT-DATA.txt",
 )
 with tarfile.open(archive) as crate:
+    build_outputs = [path for member in crate.getnames()
+                     if (path := member.removeprefix(prefix + "/")).startswith(
+                         ("wasm/pkg", "pkg/", "target/", "dist/", "node_modules/", "3rdparty/"))
+                     or path.endswith(".tgz")]
+    if build_outputs:
+        sys.exit(f"Build outputs in {archive}: {build_outputs}")
+
     def contents(name):
         member = crate.extractfile(f"{prefix}/{name}")
         if member is None:
@@ -80,9 +87,9 @@ generator_prefix = f"{generator['name']}-{generator['version']}"
 generator_archive = target / "package" / (generator_prefix + ".crate")
 subprocess.run(["tar", "-xzf", generator_archive, "-C", scratch], check=True)
 assert tomllib.loads((scratch / generator_prefix / "Cargo.toml").read_text())["package"]["license"] == "Apache-2.0"
-for license_file in ("LICENSE", "LICENSE-UNICODE"):
-    if (scratch / generator_prefix / license_file).read_bytes() != Path(license_file).read_bytes():
-        sys.exit(f"Packaged generator license differs from the root: {license_file}")
+generator_licenses = sorted((scratch / generator_prefix).glob("LICENSE*"))
+if [p.name for p in generator_licenses] != ["LICENSE"] or generator_licenses[0].read_bytes() != Path("LICENSE").read_bytes():
+    sys.exit("The packaged generator should ship the Apache licence alone")
 # Resolve the packaged registry dependency against the exact archive Cargo
 # staged. This also exercises examples and tests omitted by Cargo's verifier.
 renderer = scratch / prefix
