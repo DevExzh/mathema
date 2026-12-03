@@ -74,59 +74,37 @@ The public npm package is `@devexzh/mathema`. For its first upload, set
 `NPM_TOKEN` to a granular token with write access to the scope and permission
 to bypass 2FA for CI. For subsequent releases, an owner can configure a
 GitHub Actions trusted publisher in the package settings with the same
-repository, workflow filename and environment, then remove and revoke the
-token. The npm job uses a GitHub-hosted runner, Node 24 and npm with OIDC
+repository, workflow filename and environment. Allow direct `npm publish`
+in the trusted publisher settings, then remove and revoke the token. The npm job uses a GitHub-hosted runner, Node 24 and npm with OIDC
 support. It uploads the verified tarball with `--access public --provenance`.
 [npm trusted publishers](https://docs.npmjs.com/trusted-publishers/)
 
-### Publish v0.1.0 from the historical source
+### Publish v0.1.0
 
-1. Land the dispatch workflow on `main`. From a clone with the historical
-   commit, create and push its annotated tag.
-
-   ```sh
-   git tag -a v0.1.0 67977c6b -m "Mathema 0.1.0"
-   git push origin refs/tags/v0.1.0
-   ```
-
-2. Rehearse the historical release using the workflow definition on `main`.
-
-   ```sh
-   gh workflow run crates-io.yml --ref main -f tag=v0.1.0 -f dry_run=true
-   ```
-
-3. After the dry-run succeeds, dispatch the same tag for publication.
-
-   ```sh
-   gh workflow run crates-io.yml --ref main -f tag=v0.1.0 -f dry_run=false
-   ```
-
-Pushing this tag starts no workflow. The only workflow in `67977c6b` is
-`ci.yml`, which runs on pushes to the `main` branch and on pull requests.
-The dispatch checks out the tag. Its single MIT-licensed `mathema` crate
-uses Rust 1.88.0 for formatting, the default, all-feature and no-default
-tests, and `cargo publish --dry-run --locked`. The real run publishes only
-that crate with `cargo publish --locked`. This tree has no font crate or npm
-package builder.
-
-### Publish v0.2.0
-
-After the reviewed 0.2.0 commit lands on `main`, create its annotated
-`v0.2.0` tag and push it. This tag contains the guarded `crates-io.yml`, so
-the tag push starts verification and publication. The workflow builds the
-workspace archives, checks the extracted crates on the MSRV, tests the npm
-tarball and builds the native archive. It uploads `mathema-fonts` first and
-waits for indexing before publishing `mathema`, then publishes the npm
-tarball and attaches the native archive to the GitHub Release.
-
-Retries skip package versions already accepted by their registries. The
-workspace dry-run can stage both new crates together. If only the renderer
-is pending, its exact font dependency must already be indexed. For a manual
-retry that publishes npm, select the release tag as the workflow ref so the
-provenance names the commit in the tarball.
+The first release includes the W3C-generated MathML entities, their licence,
+the Latin Modern notices and the scoped npm package. When preparing the tag,
+replace `Unreleased` on the `[0.1.0]` changelog heading with the release date.
+Land that release commit on `main`, then tag its exact SHA and push the tag.
 
 ```sh
-gh workflow run crates-io.yml --ref v0.2.0 -f tag=v0.2.0 -f dry_run=false
+git tag -a v0.1.0 <release-commit> -m "Mathema 0.1.0"
+git push origin refs/tags/v0.1.0
+```
+
+The tag push starts `crates-io.yml`. It checks the tag and main ancestry,
+verifies the extracted crates on Rust 1.88, and tests the scoped npm tarball.
+It publishes `mathema-fonts` and waits for indexing, publishes `mathema` with
+its exact font dependency, then publishes `@devexzh/mathema`. It attaches
+the native archive to the GitHub Release after the registry jobs succeed.
+
+Manual dispatch uses the same tag guards. A dry run rehearses the pending
+uploads. A publishing retry rechecks each registry and skips versions it
+already has. Select the release tag as the workflow ref so npm provenance
+identifies the packaged commit.
+
+```sh
+gh workflow run crates-io.yml --ref v0.1.0 -f tag=v0.1.0 -f dry_run=true
+gh workflow run crates-io.yml --ref v0.1.0 -f tag=v0.1.0 -f dry_run=false
 ```
 
 ## Pull requests
@@ -136,5 +114,5 @@ gh workflow run crates-io.yml --ref v0.2.0 -f tag=v0.2.0 -f dry_run=false
 - Add a regression test for every bug fix, and keep test fixtures in
   `tests/fixtures/` with a README naming their source and licence. Fixtures
   ship in the published crate, so only add files that may be redistributed.
-- Record user-visible changes in `CHANGELOG.md` under `[Unreleased]`.
+- Record user-visible changes in `CHANGELOG.md` in the unreleased version section.
 - New source files are licensed under Apache-2.0, like the rest of the crate.

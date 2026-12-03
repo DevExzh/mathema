@@ -33,9 +33,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       commit: ${{ steps.tag.outputs.commit }}
-      legacy: ${{ steps.tag.outputs.legacy }}
-      publish_fonts: ${{ steps.registry.outputs.fonts }}
-      publish_main: ${{ steps.registry.outputs.main }}
       publish_npm: ${{ steps.registry.outputs.npm }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -56,26 +53,19 @@ jobs:
             exit 1
           }
           python3 - <<'PYTHON'
-          import os, pathlib, tomllib
-          def package(path, expected_name):
-              manifest = tomllib.loads(path.read_text())
-              pkg = manifest["package"]
-              if pkg["name"] != expected_name or f"v{pkg['version']}" != os.environ["RELEASE_TAG"]:
-                  raise SystemExit(f"{path}: {pkg['name']} {pkg['version']} differs from the release")
-              return manifest
-          root = package(pathlib.Path("Cargo.toml"), "mathema")
-          fonts = pathlib.Path("crates/mathema-fonts/Cargo.toml")
-          legacy = not fonts.is_file()
-          npm = pathlib.Path("wasm/build-npm.mjs").is_file()
-          if legacy:
-              if "workspace" in root or npm:
-                  raise SystemExit("Missing font crate in workspace release")
-          else:
-              package(fonts, "mathema-fonts")
-          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-              print(f"legacy={str(legacy).lower()}", f"npm={str(npm).lower()}", sep="\n", file=out)
+          import json, os, pathlib, tomllib
+          tag = os.environ["RELEASE_TAG"]
+          def check(package, name):
+              if package["name"] != name or f"v{package['version']}" != tag:
+                  raise SystemExit(f"{name}: expected {tag}, got {package['name']} {package['version']}")
+          root = tomllib.loads(pathlib.Path("Cargo.toml").read_text())
+          check(root["package"], "mathema")
+          check(tomllib.loads(pathlib.Path("crates/mathema-fonts/Cargo.toml").read_text())["package"], "mathema-fonts")
+          check(json.loads(pathlib.Path("web/package.json").read_text()), "mathema-web")
+          if root["dependencies"]["mathema-fonts"]["version"] != "=" + tag[1:]:
+              raise SystemExit("mathema must depend on the exact tagged mathema-fonts version")
           PYTHON
-          if [[ -f wasm/build-npm.mjs && "$REAL_DISPATCH" == true && "$(git rev-parse "$GITHUB_SHA^{commit}")" != "$commit" ]]; then
+          if [[ "$REAL_DISPATCH" == true && ("$GITHUB_REF" != "refs/tags/$RELEASE_TAG" || "$(git rev-parse "$GITHUB_SHA^{commit}")" != "$commit") ]]; then
             echo "::error::Select the release tag as the workflow ref for npm provenance"
             exit 1
           fi
@@ -83,46 +73,12 @@ jobs:
 
       - name: Check which package versions still need publishing
         id: registry
-        env:
-          LEGACY: ${{ steps.tag.outputs.legacy }}
-          HAS_NPM: ${{ steps.tag.outputs.npm }}
-        run: |
-          check_version() {
-            local output=$1 url=$2 status
-            status=$(curl --silent --show-error --retry 3 --max-time 30 --output /dev/null \
-              --user-agent "mathema-release ($GITHUB_REPOSITORY)" --write-out '%{http_code}' "$url")
-            case "$status" in
-              200) echo "$output=false" >> "$GITHUB_OUTPUT" ;;
-              404) echo "$output=true" >> "$GITHUB_OUTPUT" ;;
-              *) echo "::error::$url returned HTTP $status"; return 1 ;;
-            esac
-          }
-          version=${RELEASE_TAG#v}
-          check_version main "https://crates.io/api/v1/crates/mathema/$version"
-          if [[ "$LEGACY" == false ]]; then
-            check_version fonts "https://crates.io/api/v1/crates/mathema-fonts/$version"
-          fi
-          if [[ "$HAS_NPM" == true ]]; then
-            check_version npm "https://registry.npmjs.org/@devexzh%2fmathema/$version"
-          fi
+        run: .github/scripts/pending-uploads.sh fonts main npm
 
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          toolchain: ${{ steps.tag.outputs.legacy == 'true' && '1.88.0' || 'stable' }}
-          components: ${{ steps.tag.outputs.legacy == 'true' && 'rustfmt' || 'rustfmt, clippy' }}
-      - name: Verify the historical single-crate release
-        if: steps.tag.outputs.legacy == 'true'
-        run: |
-          cargo fmt --all -- --check
-          cargo test --locked
-          cargo test --all-features --locked
-          cargo test --no-default-features --locked
-      - name: Rehearse the historical crate upload
-        if: steps.tag.outputs.legacy == 'true' && steps.registry.outputs.main == 'true'
-        run: cargo publish --dry-run --locked
-
+          components: rustfmt, clippy
       - name: Format, lint and test the workspace
-        if: steps.tag.outputs.legacy == 'false'
         run: |
           cargo fmt --all -- --check
           cargo clippy --all-targets --locked -- -D warnings
@@ -133,12 +89,10 @@ jobs:
           cargo test --features cli --locked
           scripts/check_library_consumer.sh
       - name: Build docs
-        if: steps.tag.outputs.legacy == 'false'
         env:
           RUSTDOCFLAGS: "-D warnings"
         run: cargo doc --no-deps --all-features --locked
       - name: Verify packaged crates and rehearse pending uploads
-        if: steps.tag.outputs.legacy == 'false'
         env:
           PUBLISH_MAIN: ${{ steps.registry.outputs.main }}
           PUBLISH_FONTS: ${{ steps.registry.outputs.fonts }}
@@ -154,7 +108,6 @@ jobs:
           fi
 
       - name: Build and verify the npm release tarball
-        if: steps.tag.outputs.npm == 'true'
         run: |
           rustup target add wasm32-unknown-unknown
           cargo install wasm-pack --version 0.15.1 --locked
@@ -174,10 +127,10 @@ jobs:
           if-no-files-found: error
 
       - name: Build and verify the native release archive
-        if: github.event_name == 'push' && steps.tag.outputs.legacy == 'false'
+        if: github.event_name == 'push'
         run: scripts/package_release.sh "$RUNNER_TEMP/release"
       - name: Save the native archive
-        if: github.event_name == 'push' && steps.tag.outputs.legacy == 'false'
+        if: github.event_name == 'push'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: mathema-native
@@ -200,21 +153,22 @@ jobs:
           ref: ${{ needs.verify.outputs.commit }}
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: ${{ needs.verify.outputs.legacy == 'true' && '1.88.0' || 'stable' }}
+      - name: Recheck crates.io before uploading
+        id: registry
+        run: .github/scripts/pending-uploads.sh fonts main
       - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
         id: auth
-        if: env.HAS_API_TOKEN == 'false' && (needs.verify.outputs.publish_fonts == 'true' || needs.verify.outputs.publish_main == 'true')
+        if: env.HAS_API_TOKEN == 'false' && (steps.registry.outputs.fonts == 'true' || steps.registry.outputs.main == 'true')
       - name: Publish mathema-fonts and wait for indexing
-        if: needs.verify.outputs.publish_fonts == 'true'
+        if: steps.registry.outputs.fonts == 'true'
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN || steps.auth.outputs.token }}
         run: cargo publish --locked -p mathema-fonts
       - name: Publish mathema
-        if: needs.verify.outputs.publish_main == 'true'
+        if: steps.registry.outputs.main == 'true'
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN || steps.auth.outputs.token }}
-        run: cargo publish --locked
+        run: cargo publish --locked -p mathema
 
   publish-npm:
     needs: [verify, publish-crates]
@@ -222,17 +176,28 @@ jobs:
     runs-on: ubuntu-latest
     environment: publish
     permissions:
+      contents: read
       id-token: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.verify.outputs.commit }}
+          persist-credentials: false
+      - name: Recheck npm before uploading
+        id: registry
+        run: .github/scripts/pending-uploads.sh npm
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: steps.registry.outputs.npm == 'true'
         with:
           name: mathema-npm
           path: ${{ runner.temp }}/npm-release
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        if: steps.registry.outputs.npm == 'true'
         with:
           node-version: '24.14.0'
           package-manager-cache: false
       - name: Publish the verified tarball with provenance
+        if: steps.registry.outputs.npm == 'true'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           NPM_CONFIG_USERCONFIG: ${{ runner.temp }}/publish.npmrc
@@ -247,7 +212,6 @@ jobs:
     needs: [verify, publish-crates, publish-npm]
     if: >-
       !cancelled() && github.event_name == 'push' && needs.publish-crates.result == 'success' &&
-      needs.verify.outputs.legacy == 'false' &&
       (needs.verify.outputs.publish_npm != 'true' || needs.publish-npm.result == 'success')
     runs-on: ubuntu-latest
     permissions:
