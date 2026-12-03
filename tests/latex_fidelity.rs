@@ -340,7 +340,6 @@ fn sideset_line_break_does_not_escape() {
         (r"\sideset{\frac{a\\b}{c}}{}\sum", r"\frac{ab}{c}\sum"),
         (r"\sideset{_1 \\[2pt] 2}{}\sum", r"{{}_{1}2}\sum"),
         (r"\sideset{_1 \newline 2}{}\sum", r"{{}_{1}2}\sum"),
-        (r"\sideset{_1 \cr 2}{}\sum", r"{{}_{1}2}\sum"),
     ] {
         let (out, diagnostics) = convert_with_config_and_diagnostics(
             input,
@@ -367,9 +366,25 @@ fn sideset_line_break_does_not_escape() {
         ),
         r"\begin{matrix} a \\ b \end{matrix}\sum"
     );
-    // In a table cell the break would reach the alignment from inside the
-    // box: pdfLaTeX and XeLaTeX stop ("Missing } inserted"). Strict mode
-    // rejects it; Lenient drops it with the warning.
+    // `\cr` is misplaced there (TeX: "Misplaced \cr"): Strict mode rejects
+    // it; Lenient drops it with the warning.
+    let input = r"\sideset{_1 \cr 2}{}\sum";
+    let error = convert_with(input, Format::LaTeX, Format::LaTeX, &Config::default())
+        .expect_err(input)
+        .to_string();
+    assert!(error.contains(r"\cr in \sideset"), "{error}");
+    let (out, messages) = written_with_messages(input, Format::LaTeX, &lenient());
+    assert_eq!(out, r"{{}_{1}2}\sum");
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.contains(r"line break in \sideset")),
+        "{messages:?}"
+    );
+    // In a table cell `\\` would reach the alignment from inside the box:
+    // pdfLaTeX and XeLaTeX stop ("Missing } inserted"). Strict mode rejects
+    // it; Lenient drops it with the warning. `\newline` they draw as
+    // nothing there too.
     for env in ["matrix", "aligned", "cases", "gathered"] {
         for group in [r"_1 \\ 2", r"_{a\\b}", r"\frac{a\\b}{x}"] {
             let input = format!(r"\begin{{{env}}}\sideset{{{group}}}{{}}\sum\end{{{env}}}");
@@ -395,6 +410,15 @@ fn sideset_line_break_does_not_escape() {
                 "{input}: {diagnostics:?}"
             );
         }
+        let input = format!(r"\begin{{{env}}}\sideset{{_1 \newline 2}}{{}}\sum\end{{{env}}}");
+        let (out, messages) = written_with_messages(&input, Format::LaTeX, &Config::default());
+        assert!(out.contains(r"{{}_{1}2}\sum"), "{input}: {out}");
+        assert!(
+            messages
+                .iter()
+                .any(|m| m.contains(r"line break in \sideset")),
+            "{input}: {messages:?}"
+        );
     }
 }
 

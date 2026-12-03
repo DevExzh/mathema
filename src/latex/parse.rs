@@ -7384,20 +7384,30 @@ impl LatexCompactParser {
         }
     }
 
-    /// A line break (`at` is its source) in a `\sideset` group, which amsmath
-    /// sets in a box: TeX draws nothing for it, or, in a table cell, stops
-    /// with an error, the break reaching the alignment from inside the box.
-    /// Strict mode rejects it there too; otherwise it is dropped with a
-    /// warning, at any depth in the group.
+    /// A line break (`at` is its source: `\`, `newline` or `cr`) in a
+    /// `\sideset` group, which amsmath sets in a box. TeX draws nothing for
+    /// `\newline` there, nor for `\\` outside a table; `\\` in a table cell
+    /// reaches the alignment from inside the box, and `\cr` is misplaced
+    /// anywhere, both errors in TeX. Strict mode rejects those; otherwise the
+    /// break is dropped with a warning, at any depth in the group.
     #[cold]
     #[inline(never)]
     fn sideset_line_break(&mut self, at: &str) -> NodeId {
         let span = self.source_span_of(at);
-        if self.table_cells > 0 && !self.lenient {
+        let error = match at {
+            "cr" => Some("\\cr in \\sideset is misplaced"),
+            "newline" => None,
+            _ if self.table_cells > 0 => {
+                Some("a line break in \\sideset in a table cell ends neither line nor row")
+            },
+            _ => None,
+        };
+        if let Some(message) = error
+            && !self.lenient
+        {
             if self.recovery_context == RecoveryContext::UserSource && self.abort.is_none() {
                 self.abort = Some(Error::LatexParse {
-                    message: "a line break in \\sideset in a table cell ends neither line nor row"
-                        .to_owned(),
+                    message: message.to_owned(),
                     span,
                 });
             }
