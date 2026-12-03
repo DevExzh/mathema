@@ -131,7 +131,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are kept apart, and every writer converts between them for the fraction's
   style: a TeX `2pt` is `1.99253pt` in MathML and stays physical under a size
   change, `18mu` in a script is `0.8197em` for pdfLaTeX, and MathML's `200%`
-  in a script is `0.0686em` in LaTeX. One rule decides whether there is a
+  in a script is `0.056em` in LaTeX. One rule decides whether there is a
   rule: a thickness of zero scaled points is none. A TeX dimension is
   scanned as pdfTeX and XeTeX scan it, rounding its decimal fraction to
   2^-16 before the unit multiplies it, so `\above 0.000001pt`, `0.000001in`,

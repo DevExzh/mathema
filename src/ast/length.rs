@@ -183,8 +183,10 @@ const DEFAULT_RULE_PT: f64 = 0.4;
 /// Scaled points per nominal ten-point em.
 const SP_PER_EM: f64 = 655_360.0;
 
-/// The default rule of KaTeX in each size class, in ems of that size.
-const DEFAULT_RULE_EM: [f64; 3] = [0.04, 0.049, 0.049];
+/// The rule a MathML multiple (`100%`, `thin`) multiplies: Latin Modern
+/// Math's `FractionRuleThickness`, in ems of the fraction's own size at every
+/// size (MathML Core), where TeX's script fonts would give 0.049.
+const NATIVE_RULE_EM: f64 = 0.04;
 
 impl RuleThickness {
     /// A TeX dimension of `value` units.
@@ -311,7 +313,7 @@ impl RuleThickness {
             },
             other => {
                 let factor = other.relative().map_or(1.0, Rational::as_f64);
-                factor * DEFAULT_RULE_EM[style.size_class()] * multiplier
+                factor * NATIVE_RULE_EM * multiplier
             },
         }
     }

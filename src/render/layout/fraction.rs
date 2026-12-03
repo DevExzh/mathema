@@ -51,7 +51,11 @@ impl Rule {
                 gaps: Gaps::Default,
             },
             (_, Some(given)) => {
-                let thickness = given.resolve_em(default, style, size_scale);
+                // A MathML multiple multiplies the font's rule at the
+                // fraction's own size, not TeX's script-font parameter.
+                let native = math_table::math_constants()
+                    .map_or(default, |c| c.fraction_rule_thickness * size);
+                let thickness = given.resolve_em(native, style, size_scale);
                 Self {
                     // A rule beyond TeX's largest dimension is no rule a
                     // reader can produce; keep the box finite.

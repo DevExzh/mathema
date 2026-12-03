@@ -4021,7 +4021,8 @@ fn fraction_rule_has_the_given_thickness_on_heap_and_arena() {
             assert!((thickness - expected).abs() < 1e-9, "{input}: {thickness}");
         }
     }
-    // A multiple of the default rule scales with the style.
+    // A MathML multiple multiplies the font's FractionRuleThickness at the
+    // fraction's size, not TeX's script-font rule.
     let relative = |style| {
         let expr = MathExpr::inline(vec![MathNode::Fraction {
             kind: FractionKind::Normal,
@@ -4031,5 +4032,9 @@ fn fraction_rule_has_the_given_thickness_on_heap_and_arena() {
         }]);
         heap_rule(&layout_expr(&expr, style, &options)).unwrap()
     };
-    assert!((relative(MathStyle::Script) - 3.0 * default_script).abs() < 1e-9);
+    let font_rule = crate::render::math_table::math_constants()
+        .unwrap()
+        .fraction_rule_thickness;
+    assert!((relative(MathStyle::Script) - 3.0 * font_rule * 0.7).abs() < 1e-9);
+    assert!((relative(MathStyle::Text) - 3.0 * font_rule).abs() < 1e-9);
 }

@@ -312,10 +312,10 @@ fn latex_profiles_spell_units_their_consumer_reads() {
         script.to_latex_with(&pdf).unwrap(),
         r"x^{\genfrac{}{}{0.8197em}{}{a}{b}}"
     );
-    // A multiple of the default rule is the default rule there: 0.0343em in
-    // a script; an em of MathML is the script font's.
+    // A multiple multiplies the font's rule at the fraction's own size:
+    // 0.028em in a script; an em of MathML is the script font's.
     for (value, latex) in [
-        ("200%", r"x^{\genfrac{}{}{0.0686em}{}{a}{b}}"),
+        ("200%", r"x^{\genfrac{}{}{0.056em}{}{a}{b}}"),
         ("0.1em", r"x^{\genfrac{}{}{0.07em}{}{a}{b}}"),
         ("2px", r"x^{\genfrac{}{}{1.5bp}{}{a}{b}}"),
     ] {
@@ -701,8 +701,9 @@ fn mathml_rules_clear_by_the_font_gaps() {
     // FractionDenominatorGapMin are 0.04em, 70% and 50% of it in a script
     // and a scriptscript, and the display gaps 0.12em.
     use mathema::render::layout::{BoxKind, LayoutBox, layout_expr};
-    /// The gaps above and below the first fraction rule, in ems.
-    fn gaps(layout: &LayoutBox) -> Option<(f64, f64)> {
+    /// The gaps above and below the first fraction rule, and the rule, in
+    /// ems.
+    fn gaps(layout: &LayoutBox) -> Option<(f64, f64, f64)> {
         let (BoxKind::HBox { children } | BoxKind::VBox { children }) = &layout.kind else {
             return None;
         };
@@ -712,19 +713,24 @@ fn mathml_rules_clear_by_the_font_gaps() {
         {
             let above = num.dy - num.layout.depth - (rule.dy + thickness / 2.0);
             let below = (rule.dy - thickness / 2.0) - (den.dy + den.layout.height);
-            return Some((above, below));
+            return Some((above, below, thickness));
         }
         children.iter().find_map(|child| gaps(&child.layout))
     }
     let options = mathema::RenderOptions::default();
-    for (value, wrap, gap) in [
-        ("1em", "", 0.12),
-        ("1em", "msup", 0.04 * 0.7),
-        ("1em", "msupsup", 0.04 * 0.5),
-        ("100%", "msup", 0.04 * 0.7),
-        ("100%", "msupsup", 0.04 * 0.5),
-        ("1em", "mstyle", 0.12 * 0.7),
-        ("3px", "msup", 0.04 * 0.7),
+    // A multiple multiplies the font's FractionRuleThickness, 0.04em, at
+    // the fraction's own size.
+    for (value, wrap, gap, rule) in [
+        ("1em", "", 0.12, 1.0),
+        ("1em", "msup", 0.04 * 0.7, 0.7),
+        ("1em", "msupsup", 0.04 * 0.5, 0.5),
+        ("100%", "", 0.12, 0.04),
+        ("100%", "msup", 0.04 * 0.7, 0.04 * 0.7),
+        ("100%", "msupsup", 0.04 * 0.5, 0.04 * 0.5),
+        ("200%", "msup", 0.04 * 0.7, 0.08 * 0.7),
+        ("thick", "msupsup", 0.04 * 0.5, 0.08 * 0.5),
+        ("1em", "mstyle", 0.12 * 0.7, 0.7),
+        ("3px", "msup", 0.04 * 0.7, f64::NAN),
     ] {
         let fraction = format!(r#"<mfrac linethickness="{value}"><mi>a</mi><mi>b</mi></mfrac>"#);
         let body = match wrap {
@@ -744,11 +750,16 @@ fn mathml_rules_clear_by_the_font_gaps() {
         } else {
             mathema::ast::style::MathStyle::Text
         };
-        let (above, below) = gaps(&layout_expr(&expr, style, &options)).unwrap();
+        let (above, below, thickness) = gaps(&layout_expr(&expr, style, &options)).unwrap();
+        // (A physical length's rule is checked elsewhere.)
+        assert!(
+            rule.is_nan() || (thickness - rule).abs() < 1e-9,
+            "{input}: rule {thickness} vs {rule}"
+        );
         // The parts clear the rule by at least the gap, and exactly by it
         // when the rule is thick enough to push them.
         for measured in [above, below] {
-            if value == "100%" {
+            if value.ends_with('%') || value == "thick" {
                 assert!(measured >= gap - 1e-9, "{input}: {measured} vs {gap}");
             } else {
                 assert!(
