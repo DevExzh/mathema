@@ -208,19 +208,42 @@ impl Cleanup {
 fn clean_up_on_signals() {
     static INSTALLED: std::sync::Once = std::sync::Once::new();
     INSTALLED.call_once(|| {
+        use std::io::Read as _;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
         use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
-        let caught: Vec<i32> = [SIGINT, SIGTERM, SIGHUP]
-            .into_iter()
-            .filter(|&signal| !is_ignored(signal))
-            .collect();
-        let Ok(mut signals) = signal_hook::iterator::Signals::new(&caught) else {
+        use signal_hook::{flag, low_level};
+
+        let Ok((mut reader, writer)) = io::pipe() else {
             return;
         };
+        let received = Arc::new(AtomicUsize::new(0));
+        for signal in [SIGINT, SIGTERM, SIGHUP]
+            .into_iter()
+            .filter(|&s| !is_ignored(s))
+        {
+            let Ok(wake) = writer.try_clone() else {
+                continue;
+            };
+            // signal-hook runs actions in registration order. Record the signal
+            // before waking the cleanup thread through the ordinary Unix pipe.
+            let Ok(id) = flag::register_usize(signal, Arc::clone(&received), signal as usize)
+            else {
+                continue;
+            };
+            if low_level::pipe::register(signal, wake).is_err() {
+                low_level::unregister(id);
+            }
+        }
+        drop(writer);
         std::thread::spawn(move || {
-            if let Some(signal) = signals.forever().next() {
+            // A signal may have arrived between installing the flag and the wakeup.
+            if received.load(Ordering::SeqCst) != 0 || reader.read_exact(&mut [0]).is_ok() {
+                let signal = received.load(Ordering::SeqCst) as i32;
                 let mut cleanup = cleanup();
                 cleanup.run();
-                let _ = signal_hook::low_level::emulate_default_handler(signal);
+                let _ = low_level::emulate_default_handler(signal);
                 std::process::exit(128 + signal);
             }
         });

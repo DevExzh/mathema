@@ -936,6 +936,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- On Unix, an interrupted CLI batch cleans up its staged files even when the
+  environment restricts socket operations.
 - MathML resolves `&NewLine;` and `&Tab;` to line feed and tab, and
   `&epsilon;` and `&varepsilon;` to U+03B5 and U+03F5, as defined by W3C.
 - The published crate builds its own tests: `tests/fixtures/` ships, and
