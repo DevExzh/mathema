@@ -342,6 +342,126 @@ pub struct RasterOptions {
     pub background: Option<[u8; 4]>,
     /// JPEG quality (1–100). Ignored for PNG.
     pub quality: u8,
+    /// PNG compression (default [`PngCompression::Balanced`]). Ignored for
+    /// JPEG.
+    pub png_compression: PngCompression,
+}
+
+/// How a PNG is compressed: the DEFLATE level and the row filter, which
+/// trade encoding time for file size. The pixels are the same at every
+/// setting.
+///
+/// Measured on 1,582 rendered formulas (the repository's test formulas and a
+/// sample of the fuzz corpora) at 16px, transparent background, with the
+/// `png` 0.18 encoder; bytes and encode instructions (callgrind `Ir`, encoder
+/// only) are totals relative to [`Balanced`](Self::Balanced), which wrote
+/// 1,237,024 B in 5.59 G`Ir` at scale 1 and 2,748,740 B in 11.55 G`Ir` at
+/// scale 2:
+///
+/// | setting | bytes, scale 1 | `Ir`, scale 1 | bytes, scale 2 | `Ir`, scale 2 |
+/// |---|---|---|---|---|
+/// | [`None`](Self::None) | 9.15 | 0.008 | 16.1 | 0.016 |
+/// | [`Fastest`](Self::Fastest) | 1.33 | 0.018 | 1.35 | 0.022 |
+/// | [`Fast`](Self::Fast) | 1.16 | 0.037 | 1.16 | 0.051 |
+/// | [`Balanced`](Self::Balanced) | 1 | 1 | 1 | 1 |
+/// | [`High`](Self::High) | 0.966 | 1.67 | 0.979 | 1.80 |
+/// | `Custom { level: 6, filter: PngFilter::None }` | 0.811 | 0.939 | 0.813 | 0.928 |
+/// | `Custom { level: 9, filter: PngFilter::None }` | 0.785 | 1.50 | 0.799 | 1.60 |
+/// | `Custom { level: 6, filter: PngFilter::MinEntropy }` | 0.967 | 1.19 | 0.980 | 1.18 |
+///
+/// On a white background the unfiltered level 6 wrote 0.854 (scale 1) and
+/// 0.884 (scale 2) of the bytes in 0.965 and 0.960 of the instructions, and
+/// [`Fast`](Self::Fast) 1.55 and 1.67 of the bytes. Rendered math is mostly
+/// flat runs that DEFLATE matches well unfiltered, so
+/// `Custom { level: 6, filter: PngFilter::None }` was smaller and cheaper
+/// than the default on every measured set; the default stays
+/// [`Balanced`](Self::Balanced), the encoder's own, so that existing output
+/// does not change.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum PngCompression {
+    /// Stored, uncompressed DEFLATE blocks without filtering: the fastest
+    /// and by far the largest.
+    None,
+    /// The `fdeflate` ultra-fast compressor with the `Up` filter.
+    Fastest,
+    /// The `fdeflate` ultra-fast compressor with adaptive filtering.
+    Fast,
+    /// DEFLATE level 6 with adaptive filtering, the `png` crate's default.
+    #[default]
+    Balanced,
+    /// DEFLATE level 9 with adaptive filtering.
+    High,
+    /// A DEFLATE level from 1 (fastest) to 9 (smallest), or 0 for stored
+    /// blocks, with the given row filter.
+    Custom {
+        /// The DEFLATE level, 0 to 9.
+        level: u8,
+        /// The row filter.
+        filter: PngFilter,
+    },
+}
+
+/// The PNG row filter, which predicts each byte from its neighbours before
+/// DEFLATE compresses the difference.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum PngFilter {
+    /// No prediction.
+    None,
+    /// Predict from the pixel to the left.
+    Sub,
+    /// Predict from the pixel above.
+    Up,
+    /// Predict from the mean of the pixels to the left and above.
+    Average,
+    /// Predict with the Paeth predictor.
+    Paeth,
+    /// Choose a filter for each row by the sum of absolute differences.
+    #[default]
+    Adaptive,
+    /// Choose a filter for each row by the entropy of the filtered bytes.
+    MinEntropy,
+}
+
+impl PngCompression {
+    /// The settings of the `png` encoder.
+    fn encoder_settings(self) -> Result<(png::DeflateCompression, png::Filter)> {
+        Ok(match self {
+            Self::None => (
+                png::DeflateCompression::NoCompression,
+                png::Filter::NoFilter,
+            ),
+            Self::Fastest => (png::DeflateCompression::FdeflateUltraFast, png::Filter::Up),
+            Self::Fast => (
+                png::DeflateCompression::FdeflateUltraFast,
+                png::Filter::Adaptive,
+            ),
+            Self::Balanced => (png::DeflateCompression::Level(6), png::Filter::Adaptive),
+            Self::High => (png::DeflateCompression::Level(9), png::Filter::Adaptive),
+            Self::Custom { level, filter } => {
+                let deflate = match level {
+                    0 => png::DeflateCompression::NoCompression,
+                    1..=9 => png::DeflateCompression::Level(level),
+                    _ => {
+                        return Err(crate::error::Error::Render {
+                            message: format!("PNG compression level {level} is not 0 to 9"),
+                        });
+                    },
+                };
+                let filter = match filter {
+                    PngFilter::None => png::Filter::NoFilter,
+                    PngFilter::Sub => png::Filter::Sub,
+                    PngFilter::Up => png::Filter::Up,
+                    PngFilter::Average => png::Filter::Avg,
+                    PngFilter::Paeth => png::Filter::Paeth,
+                    PngFilter::Adaptive => png::Filter::Adaptive,
+                    PngFilter::MinEntropy => png::Filter::MinEntropy,
+                };
+                (deflate, filter)
+            },
+        })
+    }
 }
 
 impl Default for RasterOptions {
@@ -352,11 +472,19 @@ impl Default for RasterOptions {
             scale: 1.0,
             background: None,
             quality: 90,
+            png_compression: PngCompression::Balanced,
         }
     }
 }
 
 impl RasterOptions {
+    /// Builder: set how a PNG is compressed.
+    #[must_use]
+    pub fn with_png_compression(mut self, png_compression: PngCompression) -> Self {
+        self.png_compression = png_compression;
+        self
+    }
+
     /// Validate the numeric options used to size the output image.
     pub(crate) fn validate(&self) -> Result<()> {
         self.render.validate()?;
@@ -365,6 +493,7 @@ impl RasterOptions {
                 message: "scale must be finite and greater than zero".into(),
             });
         }
+        self.png_compression.encoder_settings()?;
         let effective_scale = self.render.font_size_px * self.scale;
         if !effective_scale.is_finite() || effective_scale <= 0.0 {
             return Err(crate::error::Error::Render {
@@ -2694,12 +2823,17 @@ fn encode_image(
     limits: &OutputLimits,
 ) -> Result<Vec<u8>> {
     match options.format {
-        ImageFormat::Png => encode_png(pixmap, limits),
+        ImageFormat::Png => encode_png(pixmap, options.png_compression, limits),
         ImageFormat::Jpeg => encode_jpeg(pixmap, options.quality, limits),
     }
 }
 
-fn encode_png(pixmap: &Pixmap, limits: &OutputLimits) -> Result<Vec<u8>> {
+fn encode_png(
+    pixmap: &Pixmap,
+    compression: PngCompression,
+    limits: &OutputLimits,
+) -> Result<Vec<u8>> {
+    let (deflate, filter) = compression.encoder_settings()?;
     limits.check_bytes(0)?;
     let demultiplied_data = demultiply_pixels(pixmap, limits)?;
     let capacity = demultiplied_data
@@ -2711,6 +2845,8 @@ fn encode_png(pixmap: &Pixmap, limits: &OutputLimits) -> Result<Vec<u8>> {
         let mut encoder = png::Encoder::new(&mut output, pixmap.width(), pixmap.height());
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_deflate_compression(deflate);
+        encoder.set_filter(filter);
         match encoder.write_header() {
             Ok(mut writer) => writer.write_image_data(&demultiplied_data).err(),
             Err(error) => Some(error),

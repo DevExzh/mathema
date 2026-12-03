@@ -217,6 +217,7 @@ fn svg_matches_png_on_corpus() {
             scale: scale as f64,
             background: Some([255, 255, 255, 255]),
             quality: 90,
+            png_compression: Default::default(),
         };
         let png_img = decode_png(&parsed.to_png_with(&ropts).unwrap()).expect("decode png");
 
@@ -306,6 +307,7 @@ fn script_designs_match_at_a_large_scale() {
             scale: 4.0,
             background: Some([255, 255, 255, 255]),
             quality: 90,
+            png_compression: Default::default(),
         };
         let png_img = decode_png(&parsed.to_png_with(&ropts).unwrap()).expect("decode png");
         let diff = compare(&svg_img, &png_img);

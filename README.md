@@ -180,6 +180,7 @@ mathema render -f latex --svg-mode text "x^2"              # explicit client-fon
 mathema render -f latex --format png -o out.png "x^2"      # PNG (requires raster)
 mathema render -f latex --format jpeg -o out.jpeg "x^2"    # JPEG (requires raster)
 mathema render -f latex --font-size 24 --color black "x^2" # custom options
+mathema render -f latex --format png --png-compression 6:none -o out.png "x^2" # smaller PNG
 
 # Validate input
 mathema validate -f latex "x^2"

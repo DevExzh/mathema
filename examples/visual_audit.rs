@@ -158,6 +158,7 @@ fn main() {
                     scale: 2.0,
                     background: Some([255, 255, 255, 255]),
                     quality: 90,
+                    png_compression: Default::default(),
                 };
                 match render_to_image_compact(&result.expr, &opts) {
                     Ok(png) => {

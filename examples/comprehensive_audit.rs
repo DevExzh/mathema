@@ -245,6 +245,7 @@ h1 { color: #333; }
         scale: 2.0,
         background: Some([255, 255, 255, 255]),
         quality: 95,
+        png_compression: Default::default(),
     };
 
     for (name, latex) in &formulas {

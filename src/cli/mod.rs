@@ -248,6 +248,13 @@ pub struct RenderArgs {
     #[arg(long, default_value = "1")]
     pub scale: f64,
 
+    /// PNG compression: none, fastest, fast, balanced (default) or high, or
+    /// LEVEL:FILTER with a DEFLATE level 0-9 and a filter none, sub, up,
+    /// average, paeth, adaptive or min-entropy (e.g. 6:none).
+    #[cfg(feature = "raster")]
+    #[arg(long, default_value = "balanced", value_parser = parse_png_compression)]
+    pub png_compression: mathema::PngCompression,
+
     /// Foreground color (default: currentColor)
     #[arg(long, default_value = "currentColor")]
     pub color: String,
@@ -351,6 +358,44 @@ fn parse_render_format(s: &str) -> Result<Format, String> {
         Format::Png | Format::Jpeg => Ok(format),
         _ => Err(format!("'{s}' is not a render output format")),
     }
+}
+
+#[cfg(feature = "raster")]
+fn parse_png_compression(s: &str) -> Result<mathema::PngCompression, String> {
+    use mathema::{PngCompression, PngFilter};
+    let value = s.to_ascii_lowercase();
+    Ok(match value.as_str() {
+        "none" => PngCompression::None,
+        "fastest" => PngCompression::Fastest,
+        "fast" => PngCompression::Fast,
+        "balanced" => PngCompression::Balanced,
+        "high" => PngCompression::High,
+        _ => {
+            let error = || {
+                "unknown PNG compression. Expected: none, fastest, fast, balanced, high, \
+                 or LEVEL:FILTER (level 0-9; filter none, sub, up, average, paeth, \
+                 adaptive or min-entropy)"
+                    .to_string()
+            };
+            let (level, filter) = value.split_once(':').ok_or_else(error)?;
+            let level = level
+                .parse::<u8>()
+                .ok()
+                .filter(|level| *level <= 9)
+                .ok_or_else(error)?;
+            let filter = match filter {
+                "none" => PngFilter::None,
+                "sub" => PngFilter::Sub,
+                "up" => PngFilter::Up,
+                "average" | "avg" => PngFilter::Average,
+                "paeth" => PngFilter::Paeth,
+                "adaptive" => PngFilter::Adaptive,
+                "min-entropy" | "minentropy" => PngFilter::MinEntropy,
+                _ => return Err(error()),
+            };
+            PngCompression::Custom { level, filter }
+        },
+    })
 }
 
 #[cfg(feature = "render")]
@@ -751,6 +796,8 @@ fn run_render(args: RenderArgs) -> Result<(), CliError> {
             &svg_opts,
             args.svg_mode,
             InputOptions {
+                #[cfg(feature = "raster")]
+                png_compression: args.png_compression,
                 from: args.from,
                 include_info: args.diagnostics,
                 mtef_binary: args.mtef_binary,
@@ -817,6 +864,7 @@ fn run_render(args: RenderArgs) -> Result<(), CliError> {
                 &conv,
                 args.format,
                 &render_opts,
+                args.png_compression,
                 &source_name,
                 args.diagnostics,
             )?;
@@ -986,17 +1034,16 @@ fn render_raster(
     conv: &mathema::ConvertResult,
     format: Format,
     render: &mathema::RenderOptions,
+    png_compression: mathema::PngCompression,
     source: &str,
     include_info: bool,
 ) -> Result<Vec<u8>, CliError> {
-    let options = mathema::RasterOptions {
-        render: render.clone(),
-        format: if format == Format::Jpeg {
-            mathema::ImageFormat::Jpeg
-        } else {
-            mathema::ImageFormat::Png
-        },
-        ..Default::default()
+    let mut options = mathema::RasterOptions::default().with_png_compression(png_compression);
+    options.render = render.clone();
+    options.format = if format == Format::Jpeg {
+        mathema::ImageFormat::Jpeg
+    } else {
+        mathema::ImageFormat::Png
     };
     let (bytes, diagnostics) = match options.format {
         mathema::ImageFormat::Jpeg => conv.to_jpeg_with_options_and_diagnostics(&options),
@@ -1124,6 +1171,7 @@ fn run_render_batch(
                 &conv,
                 render_format,
                 &svg_opts.render,
+                input_options.png_compression,
                 &source_name,
                 input_options.include_info,
             ),
@@ -1518,6 +1566,9 @@ enum Input {
 #[cfg(feature = "render")]
 #[derive(Clone, Copy)]
 struct InputOptions {
+    /// How a batch of PNG images is compressed.
+    #[cfg(feature = "raster")]
+    png_compression: mathema::PngCompression,
     from: Option<Format>,
     include_info: bool,
     mtef_binary: bool,

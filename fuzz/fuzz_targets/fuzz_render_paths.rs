@@ -151,6 +151,7 @@ fuzz_target!(|data: &[u8]| {
             None
         },
         quality: 70 + data.get(4).copied().unwrap_or(0) % 31,
+        png_compression: Default::default(),
     };
     // Keep this deterministic and deliberately small so large accepted
     // formulas exercise the same bounded error path on both render routes.

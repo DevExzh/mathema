@@ -20,6 +20,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The MathML reader finds embedded `<math>` elements in XML documents and
   fragments, including XHTML and SVG wrappers. It preserves surrounding text
   and reads multiple formulas in document order.
+- `RasterOptions::png_compression` (`PngCompression`, `PngFilter`,
+  `RasterOptions::with_png_compression`, CLI `--png-compression`) selects the
+  PNG DEFLATE level and row filter: `None`, `Fastest`, `Fast`, `Balanced`
+  (the default, as before: level 6 with adaptive filtering), `High`, or
+  `Custom { level, filter }`. The pixels are the same at every setting. On
+  1,582 rendered formulas at 16px with a transparent background,
+  `Custom { level: 6, filter: PngFilter::None }` wrote 0.811 (scale 1) and
+  0.813 (scale 2) of the default's bytes in 0.939 and 0.928 of its encode
+  instructions; `Fast` wrote 1.16 of the bytes in 0.04-0.05 of the
+  instructions; `High` 0.966-0.979 of the bytes in 1.7-1.8 times the
+  instructions. The `PngCompression` documentation has the full table.
 - `Config::ignore_color` (`Config::with_ignore_color`, CLI `--ignore-color`)
   discards every color of the input after it is read, whatever the reader:
   `\color`, `\textcolor`, the backgrounds of `\colorbox`, `\fcolorbox` and

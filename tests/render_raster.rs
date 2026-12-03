@@ -1856,3 +1856,89 @@ fn raster_canvas_matches_serialized_svg_at_fractional_pixel_boundaries() {
         }
     }
 }
+
+/// Every PNG compression setting writes the same pixels; the default is
+/// [`PngCompression::Balanced`], and a level above 9 is an error.
+#[test]
+fn png_compression_settings_keep_the_pixels() {
+    use mathema::{PngCompression, PngFilter};
+    fn pixels(png: &[u8]) -> (u32, u32, Vec<u8>) {
+        let decoder = png::Decoder::new(std::io::Cursor::new(png));
+        let mut reader = decoder.read_info().unwrap();
+        let mut buffer = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut buffer).unwrap();
+        buffer.truncate(info.buffer_size());
+        (info.width, info.height, buffer)
+    }
+    let result = from_latex(r"\frac{a+b}{\sqrt{x^2+1}} = \sum_{i=1}^n \alpha_i").unwrap();
+    assert_eq!(
+        RasterOptions::default().png_compression,
+        PngCompression::Balanced
+    );
+    let default = result.to_png().unwrap();
+    let balanced = result
+        .to_png_with(&RasterOptions::default().with_png_compression(PngCompression::Balanced))
+        .unwrap();
+    assert_eq!(default, balanced);
+    let expected = pixels(&default);
+    let mut sizes = Vec::new();
+    for compression in [
+        PngCompression::None,
+        PngCompression::Fastest,
+        PngCompression::Fast,
+        PngCompression::High,
+        PngCompression::Custom {
+            level: 0,
+            filter: PngFilter::Paeth,
+        },
+        PngCompression::Custom {
+            level: 6,
+            filter: PngFilter::None,
+        },
+        PngCompression::Custom {
+            level: 9,
+            filter: PngFilter::MinEntropy,
+        },
+        PngCompression::Custom {
+            level: 1,
+            filter: PngFilter::Average,
+        },
+        PngCompression::Custom {
+            level: 3,
+            filter: PngFilter::Sub,
+        },
+        PngCompression::Custom {
+            level: 4,
+            filter: PngFilter::Up,
+        },
+        PngCompression::Custom {
+            level: 5,
+            filter: PngFilter::Adaptive,
+        },
+    ] {
+        let options = RasterOptions::default().with_png_compression(compression);
+        let png = result.to_png_with(&options).unwrap();
+        assert_eq!(pixels(&png), expected, "{compression:?}");
+        sizes.push((compression, png.len()));
+    }
+    // Stored blocks are the largest.
+    let stored = sizes[0].1;
+    assert!(sizes.iter().all(|&(_, size)| size <= stored), "{sizes:?}");
+    // JPEG ignores it.
+    let jpeg = RasterOptions {
+        format: ImageFormat::Jpeg,
+        ..Default::default()
+    };
+    assert_eq!(
+        result.to_jpeg_with(&jpeg).unwrap(),
+        result
+            .to_jpeg_with(&jpeg.clone().with_png_compression(PngCompression::None))
+            .unwrap()
+    );
+    let invalid = RasterOptions::default().with_png_compression(PngCompression::Custom {
+        level: 10,
+        filter: PngFilter::None,
+    });
+    let error = result.to_png_with(&invalid).unwrap_err();
+    assert!(error.to_string().contains("level 10"), "{error}");
+}

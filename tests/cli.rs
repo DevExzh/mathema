@@ -1879,3 +1879,44 @@ fn render_ignore_color_discards_colors() {
         .stdout(predicate::str::contains("#ff0000").not())
         .stdout(predicate::str::contains("red").not());
 }
+
+#[cfg(feature = "raster")]
+#[test]
+fn render_png_compression_is_selectable() {
+    let png = |compression: &str| {
+        mathema()
+            .args([
+                "render",
+                "--from",
+                "latex",
+                "--format",
+                "png",
+                "--png-compression",
+                compression,
+                r"\frac{a}{b}+\sqrt{x}",
+            ])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone()
+    };
+    let balanced = png("balanced");
+    assert!(balanced.starts_with(b"\x89PNG"));
+    assert!(png("none").len() > balanced.len());
+    assert_ne!(png("6:none"), balanced);
+    mathema()
+        .args([
+            "render",
+            "--from",
+            "latex",
+            "--format",
+            "png",
+            "--png-compression",
+            "10:none",
+            "x",
+        ])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("PNG compression"));
+}

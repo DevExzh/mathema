@@ -84,6 +84,7 @@ img { background: white; max-width: 100%; }
             scale: 2.0,
             background: None,
             quality: 90,
+            png_compression: Default::default(),
         };
 
         match mathema::from_latex(&formula.tex).and_then(|result| result.to_png_with(&options)) {

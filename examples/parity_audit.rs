@@ -58,6 +58,7 @@ fn main() {
             scale: scale as f64,
             background: Some([255, 255, 255, 255]),
             quality: 90,
+            png_compression: Default::default(),
         };
         let png_bytes = parsed.to_png_with(&ropts).unwrap();
         fs::write(out.join(format!("{name}_png.png")), &png_bytes).unwrap();
