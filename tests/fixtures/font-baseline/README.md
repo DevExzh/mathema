@@ -1,6 +1,6 @@
 # Font and renderer references
 
-`SHA256SUMS` pins the complete capture at `762ecd09`. `c589b329.sha256` pins the pre-switch renderer. The font compiler tests check its font records, and both browser modules check its public SVG hashes. `4838687.sha256` preserves the original 448-file capture at `4838687`. The 13 upstream inputs are pinned individually in `inputs.sha256` and `NOTICE-FONTS.txt`.
+`SHA256SUMS` pins the complete capture at `ea95355d`, which changed only the PNG bytes of the capture at `762ecd09` (level 6 DEFLATE without a row filter; the 116 decoded images are identical). `c589b329.sha256` pins the pre-switch renderer. The font compiler tests check its font records, and both browser modules check its public SVG hashes. `4838687.sha256` preserves the original 448-file capture at `4838687`. The 13 upstream inputs are pinned individually in `inputs.sha256` and `NOTICE-FONTS.txt`.
 
 The capture runs in a temporary export of the specified Git revision. The public judge in `scripts/font-baseline/render.rs` compiles as an external integration test against that revision’s public API. The corpus and options in `cases.rs` are shared with the internal trace adapter.
 
