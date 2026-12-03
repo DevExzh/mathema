@@ -1708,3 +1708,32 @@ fn arrow_accents_stretch_and_recover_the_same_command() {
     }
     assert!(mathml(r"\vec{abc}").contains(r#"<mo stretchy="false">⃗</mo>"#));
 }
+
+#[test]
+fn lenient_namespace_errors_preserve_content_and_valid_bindings() {
+    let limit = (0..140)
+        .map(|i| format!("xmlns:p{i}='urn:{i}' "))
+        .collect::<String>();
+    for attrs in ["xmlns:xml='urn:x'", "xmlns:xmlns='urn:x'", &limit] {
+        let xml = format!("<math {attrs}><mi>y</mi><mi>x</mi></math>");
+        let strict = from_mathml(&xml).unwrap_err().to_string();
+        assert!(
+            strict.contains("namespace") && !strict.contains("NamespaceResolver"),
+            "{strict}"
+        );
+        let config = mathema::Config::default().with_strictness(mathema::Strictness::Lenient);
+        let result = mathema::from_mathml_with(&xml, &config).unwrap();
+        assert_eq!(result.to_latex().unwrap(), "yx");
+        assert_eq!(result.diagnostics().len(), 1);
+        assert!(result.diagnostics()[0].message.contains("binding ignored"));
+    }
+    let config = mathema::Config::default().with_strictness(mathema::Strictness::Lenient);
+    let xml = r#"<math><mrow xmlns:xml="urn:bad" xmlns:m="http://www.w3.org/1998/Math/MathML"><m:mi>x</m:mi></mrow><mi>y</mi></math>"#;
+    assert_eq!(
+        mathema::from_mathml_with(xml, &config)
+            .unwrap()
+            .to_latex()
+            .unwrap(),
+        "xy"
+    );
+}

@@ -1,6 +1,6 @@
 use quick_xml::Reader;
 use quick_xml::events::Event;
-use quick_xml::name::NamespaceResolver;
+use quick_xml::name::{Namespace, NamespaceError, NamespaceResolver, PrefixDeclaration};
 use smallvec::SmallVec;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -1156,14 +1156,58 @@ impl<'a> MathmlCompactParser<'a> {
         }
         let attrs = start.attributes_raw();
         if attrs.len() >= 6 && attrs.contains("xmlns") {
-            self.namespaces
-                .get_or_insert_with(Default::default)
-                .push(start)
-                .map_err(|e| Error::MathmlParse {
-                    message: format!("XML error: {e}"),
-                })?;
+            self.declare_namespaces(start)?;
             self.namespace_scopes.push(depth);
             self.empty_namespace_scope = empty;
+        }
+        Ok(())
+    }
+
+    fn declare_namespaces(&mut self, start: &quick_xml::events::BytesStart<'_>) -> Result<()> {
+        let resolver = self.namespaces.get_or_insert_with(Default::default);
+        let level = resolver
+            .level()
+            .checked_add(1)
+            .ok_or_else(|| Error::MathmlParse {
+                message: "XML namespace nesting limit exceeded".into(),
+            })?;
+        resolver.set_level(level);
+        for attr in start
+            .attributes()
+            .with_checks(false)
+            .map_while(std::result::Result::ok)
+        {
+            let Some(prefix) = attr.key.as_namespace_binding() else {
+                continue;
+            };
+            let uri = attr_text(attr.value);
+            let resolver = self.namespaces.as_mut().unwrap();
+            let error = match (prefix, uri.as_ref()) {
+                (
+                    PrefixDeclaration::Default,
+                    "http://www.w3.org/XML/1998/namespace" | "http://www.w3.org/2000/xmlns/",
+                ) => {
+                    Some("the default namespace cannot be bound to a reserved XML namespace".into())
+                },
+                (PrefixDeclaration::Named(name), "") => {
+                    Some(format!("namespace prefix {name:?} has an empty binding"))
+                },
+                _ => resolver
+                    .add(prefix, Namespace(&uri))
+                    .err()
+                    .map(|e| match e {
+                        NamespaceError::TooManyBindings(limit) => {
+                            format!("more than {limit} namespace bindings in scope")
+                        },
+                        _ => e.to_string(),
+                    }),
+            };
+            if let Some(message) = error {
+                if !self.lenient {
+                    return Err(Error::MathmlParse { message });
+                }
+                self.style_warning(format!("XML namespace binding ignored: {message}"));
+            }
         }
         Ok(())
     }
