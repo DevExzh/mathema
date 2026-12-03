@@ -6527,48 +6527,30 @@ mod tests {
     }
 
     #[test]
-    fn compact_boxed_style_escapes_attribute_values() {
+    fn compact_writers_filter_invalid_paint_in_colors_and_boxes() {
         let expr = MathExpr::inline(vec![MathNode::Boxed {
-            content: Box::new(MathNode::Identifier("x".into())),
-            bg_color: Some("var(--ink, red /*red&blue\"*/)".into()),
-            border_color: Some("var(--ink, red /*black&white\"*/)".into()),
+            content: Box::new(MathNode::Color {
+                color: "var(--ink, red) }extra{".into(),
+                content: Box::new(MathNode::Identifier("x".into())),
+            }),
+            bg_color: Some("attr(fill)".into()),
+            border_color: Some("var(--line, blue)".into()),
         }]);
         let compact = CompactExpr::from_math_expr(&expr).unwrap();
         let config = Config::default();
-        let output = MathmlWriter::write_compact(&compact, &config).unwrap();
-        assert!(
-            output.contains("black&amp;white&quot;"),
-            "compact output: {output}"
-        );
-        assert!(
-            output.contains("red&amp;blue&quot;"),
-            "compact output: {output}"
-        );
-        assert!(
-            !output.contains("var(--ink, red /*black&white\"*/)"),
-            "compact output: {output}"
-        );
-    }
-
-    #[test]
-    fn compact_mathcolor_escapes_attribute_values() {
-        let mut arena = AstArena::new();
-        let color = arena.push_str("var(--ink, red /*red&blue\"*/)");
-        let x = arena.push_str("x");
-        let content = arena.push_node(CompactNode::Identifier(x));
-        let root = arena.push_node(CompactNode::Color { color, content });
-        let roots = arena.push_children(&[root]).unwrap();
-        let compact = CompactExpr::new(arena, roots, DisplayStyle::Inline);
-        let config = Config::default();
-        let output = MathmlWriter::write_compact(&compact, &config).unwrap();
-        assert!(
-            output.contains("mathcolor=\"var(--ink, red /*red&amp;blue&quot;*/)\""),
-            "compact output: {output}"
-        );
-        assert!(
-            !output.contains("mathcolor=\"red&blue\"\""),
-            "compact output: {output}"
-        );
+        for output in [
+            MathmlWriter::write_compact(&compact, &config).unwrap(),
+            MathmlWriter::write(&expr, &config).unwrap(),
+        ] {
+            assert!(
+                output.contains("border-color: var(--line, blue)"),
+                "{output}"
+            );
+            assert!(
+                !output.contains("mathcolor") && !output.contains("attr(fill)"),
+                "{output}"
+            );
+        }
     }
 
     #[test]

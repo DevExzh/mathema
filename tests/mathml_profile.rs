@@ -120,20 +120,22 @@ fn standard_profile_escapes_text_once() {
 }
 
 #[test]
-fn standard_profile_escapes_allowed_style_attributes_once() {
+fn standard_profile_validates_box_style_colors() {
     let expr = MathExpr::inline(vec![MathNode::Boxed {
         content: Box::new(MathNode::Identifier("x".into())),
-        bg_color: Some("var(--ink, red /*red&blue\"*/)".into()),
-        border_color: Some("var(--ink, red /*black&white\"*/)".into()),
+        bg_color: Some("url(#fill)".into()),
+        border_color: Some("var(--line, black)".into()),
     }]);
     let compact = mathema::CompactExpr::from_math_expr(&expr).unwrap();
     let standard =
         MathmlWriter::write_with_options(&compact, &Default::default(), &MathmlOptions::standard())
             .unwrap()
             .0;
-    assert!(standard.contains("black&amp;white&quot;"), "{standard}");
-    assert!(standard.contains("red&amp;blue&quot;"), "{standard}");
-    assert!(!standard.contains("black&amp;amp;white"), "{standard}");
+    assert!(
+        standard.contains("border-color: var(--line, black)"),
+        "{standard}"
+    );
+    assert!(!standard.contains("url(#fill)"), "{standard}");
 }
 
 #[test]

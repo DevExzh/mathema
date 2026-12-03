@@ -39,8 +39,6 @@ pub(crate) fn classify(value: &str) -> PaintClass {
         return PaintClass::Concrete(color);
     }
     const VIEWER_FUNCTIONS: &[&str] = &[
-        "var",
-        "url",
         "color",
         "lab",
         "lch",
@@ -51,7 +49,6 @@ pub(crate) fn classify(value: &str) -> PaintClass {
         "device-cmyk",
         "light-dark",
         "contrast-color",
-        "attr",
     ];
     const VIEWER_KEYWORDS: &[&str] = &[
         "inherit",
@@ -89,11 +86,23 @@ pub(crate) fn classify(value: &str) -> PaintClass {
         "menu",
         "menutext",
     ];
-    let uses_viewer_function = value.split_once('(').is_some_and(|(name, _)| {
-        VIEWER_FUNCTIONS
-            .iter()
-            .any(|f| name.eq_ignore_ascii_case(f))
-    });
+    let uses_viewer_function = value
+        .strip_suffix(')')
+        .and_then(|v| v.split_once('('))
+        .is_some_and(|(name, args)| {
+            if name.eq_ignore_ascii_case("var") {
+                return valid_variable(args);
+            }
+            VIEWER_FUNCTIONS
+                .iter()
+                .any(|f| name.eq_ignore_ascii_case(f))
+                && !args.trim().is_empty()
+                && args.bytes().all(|b| {
+                    b.is_ascii_alphanumeric()
+                        || b.is_ascii_whitespace()
+                        || matches!(b, b'.' | b'+' | b'-' | b'%' | b'/' | b',' | b'#')
+                })
+        });
     if uses_viewer_function
         || VIEWER_KEYWORDS
             .iter()
@@ -102,6 +111,20 @@ pub(crate) fn classify(value: &str) -> PaintClass {
         return PaintClass::HostDependent;
     }
     PaintClass::Invalid
+}
+
+/// A custom property with an optional concrete colour or currentColor fallback.
+/// Nested substitutions and arbitrary CSS token streams are outside this subset.
+fn valid_variable(args: &str) -> bool {
+    let (name, fallback) = args
+        .split_once(',')
+        .map_or((args, None), |(n, f)| (n, Some(f.trim())));
+    name.trim().strip_prefix("--").is_some_and(|id| {
+        !id.is_empty()
+            && id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    }) && fallback.is_none_or(|v| v.eq_ignore_ascii_case("currentcolor") || concrete(v).is_some())
 }
 
 pub(crate) fn is_css_color(value: &str) -> bool {
@@ -127,9 +150,15 @@ pub(crate) fn concrete(value: &str) -> Option<Srgba> {
     }
     if let Some((name, args)) = value.strip_suffix(')').and_then(|v| v.split_once('(')) {
         let (channels, alpha) = parse_components(args)?;
-        let name = name.trim();
         let [red, green, blue] =
             if name.eq_ignore_ascii_case("rgb") || name.eq_ignore_ascii_case("rgba") {
+                if args.contains(',')
+                    && !channels
+                        .iter()
+                        .all(|s| s.ends_with('%') == channels[0].ends_with('%'))
+                {
+                    return None;
+                }
                 [
                     parse_rgb_channel(channels[0])?,
                     parse_rgb_channel(channels[1])?,
@@ -275,7 +304,23 @@ mod tests {
         ));
         assert!(matches!(classify("currentColor"), PaintClass::CurrentColor));
         assert!(matches!(classify("var(--ink)"), PaintClass::HostDependent));
-        assert!(matches!(classify("url(#paint)"), PaintClass::HostDependent));
+        assert!(matches!(
+            classify("var(--a, red)"),
+            PaintClass::HostDependent
+        ));
+        for value in [
+            "url(#paint)",
+            "attr(color)",
+            "var(x)",
+            "var(--)",
+            "var(--a,)",
+            "var(--a, red) }extra{",
+            "var(--a, red); other()",
+            "rgb(50%, 0, 0)",
+        ] {
+            assert_eq!(classify(value), PaintClass::Invalid, "{value}");
+        }
+        assert!(concrete("rgb(50% 0 0)").is_some());
         assert!(matches!(classify("rgba(nan,0,0,.5)"), PaintClass::Invalid));
         assert!(matches!(
             classify("rgba(0,0,0,not-alpha)"),
