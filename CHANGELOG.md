@@ -1221,6 +1221,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (CI checks the packed tarball), and the static
 - LaTeX: an empty symbol (`<mo/>`) is written as nothing, or `{}` where a
   slot needs one, instead of `?`.
+- LaTeX: an empty symbol (`<mo/>`) is written as nothing instead of `?`;
+  between two numbers that would join (`1<mo/>2`) it is `\mathord{}`, and as
+  a script base `{\mathord{}}`, which no reader takes for an empty base.
 - LaTeX: an old-style font declaration (`\bf`) or a `\color` switch stays
   in force after a line break, as in KaTeX (`{\bf a \\ b}` bolds both
   lines). A row separator still ends it with its table cell.

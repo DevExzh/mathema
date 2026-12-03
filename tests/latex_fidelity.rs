@@ -25,7 +25,30 @@ fn empty_symbol_writes_no_placeholder_glyph() {
     for (mathml, latex) in [
         ("<math><mi>a</mi><mo/><mi>b</mi></math>", "ab"),
         ("<math><mo/></math>", ""),
-        ("<math><msup><mo/><mn>2</mn></msup></math>", "{}^{2}"),
+        // An atom: an empty base `{}` would give the next atom prescripts.
+        (
+            "<math><msup><mo/><mn>2</mn></msup></math>",
+            r"{\mathord{}}^{2}",
+        ),
+        (
+            "<math><mn>1</mn><msub><mo/><mi>i</mi></msub><mn>1</mn></math>",
+            r"1{\mathord{}}_i1",
+        ),
+        // Two numbers do not join into one.
+        ("<math><mn>1</mn><mo/><mn>2</mn></math>", r"1\mathord{}2"),
+        (
+            "<math><mn>.5</mn><mo/><mn>5.0</mn></math>",
+            r".5\mathord{}5.0",
+        ),
+        (
+            "<math><mn>.5</mn><mo></mo><mo/><mn>5.0</mn></math>",
+            r".5\mathord{}5.0",
+        ),
+        (
+            "<math><mn>1</mn><mo/><msup><mn>2</mn><mi>x</mi></msup></math>",
+            r"1\mathord{}2^x",
+        ),
+        ("<math><mn>1</mn><mo/></math>", "1"),
         (
             "<math><mover><mi>x</mi><mo/></mover></math>",
             r"\overset{}{x}",
@@ -43,6 +66,18 @@ fn empty_symbol_writes_no_placeholder_glyph() {
         assert_eq!(out, latex, "{mathml}");
         assert!(diagnostics.is_empty(), "{mathml}: {diagnostics:?}");
         assert!(!stable_latex(mathml, Format::MathML).contains('?'));
+        // The numbers stay apart.
+        let numbers = |text: &str, from| {
+            convert_with(text, from, Format::MathML, &Config::default())
+                .unwrap()
+                .matches("<mn>")
+                .count()
+        };
+        assert_eq!(
+            numbers(&out, Format::LaTeX),
+            numbers(mathml, Format::MathML),
+            "{mathml}"
+        );
     }
 }
 

@@ -637,10 +637,21 @@ fn write_sequence(
             }
         }
         if buf.len() == written {
-            // Nothing was written (a space of no width): what follows is
-            // beside the node before.
+            // Nothing was written (a space of no width, an empty symbol):
+            // what follows is beside the node before.
             buf.truncate_text(output_start);
-            spacing_prev = prev;
+            if is_empty_symbol(arena, id)
+                && children
+                    .get(i + 1)
+                    .is_some_and(|&next| would_join_number(buf, arena, next))
+            {
+                // Unless the two would read as one number: an empty symbol
+                // keeps them apart.
+                buf.push_str("\\mathord{}");
+                ends_with_command = false;
+            } else {
+                spacing_prev = prev;
+            }
         } else {
             ends_with_command =
                 appended_ends_with_letter_command(buf, output_start, ends_with_command);
@@ -4903,6 +4914,12 @@ fn write_script_base(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
         write_idotsint(buf);
         return;
     }
+    // An empty symbol is an atom: `{}` would be an empty base, whose scripts
+    // the reader puts before the atom after it.
+    if is_empty_symbol(arena, id) {
+        buf.push_str("{\\mathord{}}");
+        return;
+    }
     if !is_script_base_token(arena, id) {
         write_braced(buf, arena, id);
         return;
@@ -5087,6 +5104,34 @@ fn would_merge_with_buffer(buf: &str, arena: &AstArena, id: NodeId) -> bool {
                 && s.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
         },
         _ => false,
+    }
+}
+
+/// An empty symbol (`<mo/>`), which draws nothing.
+fn is_empty_symbol(arena: &AstArena, id: NodeId) -> bool {
+    matches!(*arena.node(id), CompactNode::Symbol(_, sid) if arena.str_val(sid).is_empty())
+}
+
+/// Whether `id`, written right after the buffer, would continue the number
+/// the buffer ends with.
+#[cold]
+fn would_join_number(buf: &str, arena: &AstArena, id: NodeId) -> bool {
+    if !buf.ends_with(|ch: char| ch.is_ascii_digit() || ch == '.' || ch == ',') {
+        return false;
+    }
+    let mut id = id;
+    loop {
+        match *arena.node(id) {
+            CompactNode::Number(sid) => {
+                return arena
+                    .str_val(sid)
+                    .starts_with(|ch: char| ch.is_ascii_digit() || ch == '.' || ch == ',');
+            },
+            CompactNode::Subscript { base, .. }
+            | CompactNode::Superscript { base, .. }
+            | CompactNode::SubSup { base, .. } => id = base,
+            _ => return false,
+        }
     }
 }
 
