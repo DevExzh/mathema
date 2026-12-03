@@ -969,6 +969,9 @@ impl CompactParser {
     fn takes_prime(&self, base: NodeId) -> bool {
         match *self.arena.node(base) {
             CompactNode::Symbol(_, sid) => symbol_takes_prime(self.arena.str_val(sid)),
+            // An n-ary operator ends in its n-aryand, which takes the primes
+            // after it or not (`∑ + ′` is a sibling prime after `+`).
+            CompactNode::Nary { body, .. } if body.is_some() => self.takes_prime(body),
             _ => true,
         }
     }

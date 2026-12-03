@@ -403,6 +403,9 @@ fn a_prime_after_a_literal_or_fence_bracket_stays_a_prime() {
         ("├(x┤( ′", "├(x┤( ′"),
         ("├0(x┤0( ′", "├0(x┤0( ′"),
         ("∑_i⟨ ′", "∑_i ⟨ ′"),
+        // The first backslash is the glyph of the bar `║`, the second
+        // escapes `〖`.
+        ("(║\\\\〖 ′)", "(║\\\\〖 ′)"),
     ] {
         assert_eq!(unicode_math(input), written, "{input}");
         assert_eq!(unicode_math(written), written, "{input}");
@@ -424,4 +427,104 @@ fn a_prime_after_a_literal_or_fence_bracket_stays_a_prime() {
     let pod = convert(r"\pod'+1", Format::LaTeX, Format::UnicodeMath).unwrap();
     // `\pod` writes a fixed-size pair, whose opening side opens a group.
     assert!(pod.contains("(′┤"), "{pod}");
+}
+
+/// The other paths to a prime after a token that would take it: a styled
+/// run (`\mathrm{〖\prime}`), a null fence side whose blank is one space
+/// (`├1 ┤1 ′`), and a symbol that starts with a prime but ends in a literal
+/// (`′\〖`).
+#[test]
+fn a_prime_after_a_styled_run_null_side_or_mixed_symbol_stays_a_prime() {
+    for (input, from, written) in [
+        (r"\mathrm{〖\prime}", Format::LaTeX, "\\〖 ′"),
+        (r"\bigl.\bigr.\prime", Format::LaTeX, "├1 ┤1  ′"),
+        (r"\Bigl.\Bigr.\prime", Format::LaTeX, "├2 ┤2  ′"),
+        (r"\biggl.\biggr.\prime", Format::LaTeX, "├3 ┤3  ′"),
+        (r"\Biggl.\Biggr.\prime", Format::LaTeX, "├4 ┤4  ′"),
+        (
+            "<math><mo>′\\〖</mo><mo>′</mo></math>",
+            Format::MathML,
+            "′\\〖 ′",
+        ),
+    ] {
+        let unicode = convert(input, from, Format::UnicodeMath).unwrap();
+        assert_eq!(unicode, written, "{input}");
+        let mathml = convert(&unicode, Format::UnicodeMath, Format::MathML).unwrap();
+        assert!(!mathml.contains("<msup"), "{input}: {mathml}");
+        assert!(mathml.ends_with("<mo>′</mo></math>"), "{input}: {mathml}");
+    }
+}
+
+/// A sibling prime after each kind of token (letters, numbers, operators,
+/// lone, literal and fence brackets, null and sized delimiters, styled runs,
+/// scripts and compounds), alone, after an n-ary operator and in a styled
+/// run: UnicodeMath reads it back as a sibling, as many superscripts as
+/// LaTeX has.
+#[test]
+fn a_sibling_prime_after_any_token_reads_back_a_sibling() {
+    let tokens = [
+        "x",
+        "2",
+        "+",
+        "=",
+        ",",
+        r"\sum",
+        r"\int",
+        r"\langle",
+        r"\rangle",
+        "(",
+        ")",
+        "[",
+        r"\{",
+        r"\}",
+        "|",
+        r"\|",
+        r"\backslash",
+        r"\mathrm{〖}",
+        r"\mathrm{(}",
+        r"\mathord{(}",
+        r"\mathopen{(}",
+        r"\mathclose{)}",
+        r"\left(x\right)",
+        r"\left(x\right.",
+        r"\bigl(x\bigr)",
+        r"\bigl(x\bigr(",
+        r"\bigl.\bigr.",
+        r"\big(",
+        r"\big.",
+        r"\Bigl.x\Bigr.",
+        r"\text{a}",
+        r"\mathbf{x}",
+        "x^2",
+        "x_i",
+        r"\sqrt{x}",
+        r"\frac{a}{b}",
+        r"\sin",
+        r"\lim",
+        r"\mathrm{\backslash〖}",
+        r"\overbrace{x}",
+        r"\underline{x}",
+        r"\hat{x}",
+        r"\,",
+        r"\quad",
+    ];
+    let mut failures = Vec::new();
+    for token in tokens {
+        for latex in [
+            format!(r"{token}\prime"),
+            format!(r"\sum {token}\prime"),
+            format!(r"\mathrm{{{token}\prime}}"),
+        ] {
+            let Ok(direct) = convert(&latex, Format::LaTeX, Format::MathML) else {
+                continue;
+            };
+            let unicode = convert(&latex, Format::LaTeX, Format::UnicodeMath).unwrap();
+            let reread = convert(&unicode, Format::UnicodeMath, Format::MathML).unwrap();
+            let scripts = |mathml: &str| mathml.matches("<msup").count();
+            if scripts(&reread) > scripts(&direct) || !reread.contains("′</m") {
+                failures.push(format!("{latex}: {unicode}\n  {direct}\n  {reread}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

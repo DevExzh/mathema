@@ -1603,6 +1603,7 @@ fn write_styled_children(
 ) {
     let mut current_style = style;
     let mut previous_operator = false;
+    let mut takes_prime = false;
     for child in children {
         if let MathNode::StyleSwitch(value) = child {
             current_style = MathStyle::branch_from_switch(*value);
@@ -1623,8 +1624,11 @@ fn write_styled_children(
             },
             _ => write_node(out, child, current_style),
         }
-        separate_after_script(out, start, previous_operator);
+        separate_after_script(out, start, previous_operator, takes_prime);
         previous_operator = terminates;
+        if out.len() > start {
+            takes_prime = !is_prime_symbol(child);
+        }
     }
 }
 
@@ -2722,15 +2726,19 @@ use crate::reader::unicode_math::{
     takes_box_operand,
 };
 
-/// A symbol node that starts with a prime, which the reader never gives
-/// the primes after it as a superscript.
+/// A symbol node of primes alone, which the reader never gives the primes
+/// after it as a superscript. One that ends in something else (`′\〖`)
+/// would give them to that.
 fn is_prime_symbol(node: &MathNode) -> bool {
-    matches!(node, MathNode::Symbol(_, glyph) if glyph.starts_with(is_prime_char))
+    matches!(node, MathNode::Symbol(_, glyph) if is_prime_run(glyph))
 }
 
 fn is_prime_symbol_c(arena: &AstArena, id: NodeId) -> bool {
-    matches!(*arena.node(id), CompactNode::Symbol(_, sid)
-        if arena.str_val(sid).starts_with(is_prime_char))
+    matches!(*arena.node(id), CompactNode::Symbol(_, sid) if is_prime_run(arena.str_val(sid)))
+}
+
+fn is_prime_run(glyph: &str) -> bool {
+    !glyph.is_empty() && glyph.chars().all(is_prime_char)
 }
 
 fn is_prime_glyph(glyph: &str) -> bool {
@@ -3812,12 +3820,18 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
         };
         let open = matches!(node, MathNode::Nary { .. }) && ends_in_function(node, current_style);
         let grouped = open && next().is_some_and(|next| splits_naryand(next, current_style));
+        // The opening side of a pair opens a group: a prime after it is
+        // the first of its content, written with no space (`├0(′┤0)`).
+        let mut opened = false;
         // Within a list a word is broken once what follows it is written.
         if identifier {
             write_word(out, selected);
         } else if !paired.is_empty() && paired.binary_search(&index).is_ok() {
             match fixed_delimiter(node) {
-                Some(delimiter) => delimiter.write(out, false),
+                Some(delimiter) => {
+                    opened = delimiter.opens == Some(true);
+                    delimiter.write(out, false);
+                },
                 None => write_scripted_close(out, |out| write_node(out, node, current_style)),
             }
         } else if grouped {
@@ -3870,7 +3884,7 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
             word = Some(out.len() - letter.len());
         }
         previous = Some((node, current_style));
-        takes_prime = !is_prime_symbol(node);
+        takes_prime = !opened && !is_prime_symbol(node);
         function = applied.is_some() && is_function_head(selected);
         edge = current;
         wrote_node = true;
@@ -3986,7 +4000,10 @@ fn separate_following_operand(
     // A blank fence side takes one space as its blank (`├1(┤ `, `├(x┤ `):
     // another ends the operand, so that what follows is not joined to the
     // fence (`├1(┤  a/b` is not `├1(┤ a` over `b`).
-    if out[..start].ends_with("┤ ") && !first.is_whitespace() {
+    // A prime after a sized one (`├1 ┤1 ′`) would be a script on the fence.
+    if (out[..start].ends_with("┤ ") && !first.is_whitespace())
+        || (is_prime_char(first) && ends_in_blank_side(&out[..start]))
+    {
         out.insert(start, ' ');
         return;
     }
@@ -4040,7 +4057,7 @@ fn separate_following_operand(
         && !first.is_whitespace();
     let joins = prefix
         || (previous_operator && (alphanumeric || point))
-        || (takes_prime && is_prime_char(first) && !opens_group(&out[..start]))
+        || (takes_prime && is_prime_char(first))
         || digits
         || fraction
         || nary_control
@@ -4091,6 +4108,17 @@ fn separate_bar_content(out: &mut dyn UnicodeSink, start: usize) {
     }
 }
 
+/// Whether `out` ends in the blank of a null fence side (`┤ `, `┤1 `): the
+/// writer spells no other `┤` but an escaped one (`\┤`).
+fn ends_in_blank_side(out: &str) -> bool {
+    let Some(side) = out.strip_suffix(' ') else {
+        return false;
+    };
+    let side = side.strip_suffix(['0', '1', '2', '3', '4']).unwrap_or(side);
+    side.strip_suffix('┤')
+        .is_some_and(|before| !before.ends_with('\\'))
+}
+
 fn is_bar(c: char) -> bool {
     matches!(c, '|' | '\u{2016}')
 }
@@ -4115,12 +4143,17 @@ fn in_open_bar(before: &str) -> bool {
 /// Separate the sibling written from `start` on from a script before it
 /// that would take it (`x_i y`, not `x_iy`), in a list written without
 /// [`write_nodes_with_style`] (a fence or a styled run).
-fn separate_after_script(out: &mut dyn UnicodeSink, start: usize, previous_operator: bool) {
+fn separate_after_script(
+    out: &mut dyn UnicodeSink,
+    start: usize,
+    previous_operator: bool,
+    takes_prime: bool,
+) {
     separate_following_operand(
         out,
         start,
         || previous_operator,
-        false,
+        takes_prime,
         OperandEdge::Break,
         OperandEdge::Break,
     );
@@ -4703,26 +4736,6 @@ fn after_opening(out: &str) -> bool {
     out.ends_with(['(', '[', '{', '⟨', '〖'])
 }
 
-/// Whether `out` ends in a bracket the reader always takes as opening a
-/// group, so that a space after it is dropped and a prime there stays a
-/// prime. After `⟨`, which the reader may also take as an operator, the
-/// space keeps a prime from being a script on what is before.
-///
-/// A bracket escaped as a literal (`\(`, `\〖`) or that is the glyph of a
-/// closing fence side (`┤(`, `┤0(`) opens no group: the space keeps a prime
-/// after it from being a script on it. An opening side (`├0(′┤0)`) does.
-fn opens_group(out: &str) -> bool {
-    let Some(before) = out.strip_suffix(['(', '[', '{', '〖']) else {
-        return false;
-    };
-    let escaped = before.len() - before.trim_end_matches('\\').len();
-    let closing_side = before
-        .strip_suffix(['0', '1', '2', '3', '4'])
-        .unwrap_or(before)
-        .ends_with('┤');
-    escaped % 2 == 0 && !closing_side
-}
-
 fn needs_space_before_with_style(node: &MathNode, style: MathStyle) -> bool {
     match select_mathchoice(node, style) {
         // A name the reader takes as letters needs no space: it reads back
@@ -4843,6 +4856,7 @@ fn write_styled_children_c(
 ) {
     let mut current_style = style;
     let mut previous_operator = false;
+    let mut takes_prime = false;
     for &child_id in children {
         let child = *arena.node(child_id);
         if let CompactNode::StyleSwitch(value) = child {
@@ -4870,8 +4884,11 @@ fn write_styled_children_c(
             ),
             _ => write_node_c(out, arena, child_id, current_style),
         }
-        separate_after_script(out, start, previous_operator);
+        separate_after_script(out, start, previous_operator, takes_prime);
         previous_operator = terminates;
+        if out.len() > start {
+            takes_prime = !is_prime_symbol_c(arena, child_id);
+        }
     }
 }
 
@@ -6219,6 +6236,8 @@ fn write_nodes_c_tracking(
             && ends_in_function_c(arena, selected, current_style);
         let grouped =
             open && next().is_some_and(|&next| splits_naryand_c(arena, next, current_style));
+        // As in `write_nodes_tracking`: the opening side of a pair.
+        let mut opened = false;
         // Within a list a word is broken once what follows it is written.
         if let CompactNode::Identifier(sid) | CompactNode::Number(sid) = node {
             push_word(out, arena.str_val(sid));
@@ -6229,7 +6248,10 @@ fn write_nodes_c_tracking(
                 .is_ok()
         {
             match fixed_delimiter_c(arena, id) {
-                Some(delimiter) => delimiter.write(out, false),
+                Some(delimiter) => {
+                    opened = delimiter.opens == Some(true);
+                    delimiter.write(out, false);
+                },
                 None => write_scripted_close(out, |out| {
                     write_node_c(out, arena, selected, current_style);
                 }),
@@ -6298,8 +6320,8 @@ fn write_nodes_c_tracking(
             word = Some(out.len() - letter.len());
         }
         previous = (!atom).then_some((selected, current_style));
-        takes_prime =
-            !(matches!(node, CompactNode::Symbol(..)) && is_prime_symbol_c(arena, selected));
+        takes_prime = !opened
+            && !(matches!(node, CompactNode::Symbol(..)) && is_prime_symbol_c(arena, selected));
         function = applied.is_some() && !atom && is_function_head_c(arena, selected);
         edge = current;
         wrote_node = true;
