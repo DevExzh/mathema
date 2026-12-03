@@ -1381,7 +1381,10 @@ fn leading_scripts_on(
     }
     let takes = can_take_prescripts(*arena.node(next))
         && !matches!(*arena.node(next), CompactNode::Row(span) if has_direct_declaration(arena, span))
-        && !empty_base_for_rules(arena, next, rules)
+        // Not a script on nothing, nor one on what full normalization counts
+        // as nothing (a zero-width space: `{}^b\mkern0mu^c`), so that the
+        // writers' leading-only pass leads what full normalization leads.
+        && !is_empty_base_script(arena, next)
         && !(rules.keeps_arguments && applies_to_next(arena, next));
     Ok(takes.then(|| {
         for part in [pre_sub, pre_sup].into_iter().filter(|part| part.is_some()) {

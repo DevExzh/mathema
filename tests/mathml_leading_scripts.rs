@@ -227,3 +227,51 @@ fn heap_trees_lead_as_compact_ones() {
         );
     }
 }
+
+/// A script on nothing before a script on a zero-width space does not lead
+/// it on any route: full normalization counts that space as nothing too, so
+/// the controlled route, which only leads scripts, writes what `convert` and
+/// `convert_with_diagnostics` write (found by `fuzz_controlled_convert`).
+#[test]
+fn scripts_on_nothing_before_zero_width_spaces_agree_on_every_route() {
+    use mathema::{
+        OutputLimits, RequestControl, convert_with_config_and_control_and_limits,
+        convert_with_diagnostics,
+    };
+
+    for input in [
+        r"x^a{}^b\hspace{0pt}^c",
+        r"x^a'\mkern'",
+        r"x{}^b\mkern0mu^c",
+        r"x^a{}^b\kern0pt^c",
+        r"x^a{}^b\mskip0mu^c",
+        r"x^a{}^b\mkern^c",
+        r"x{}^b{\mkern0mu}^c",
+    ] {
+        for to in [Format::UnicodeMath, Format::MathML] {
+            let plain = convert(input, Format::LaTeX, to).unwrap();
+            let diagnosed = convert_with_diagnostics(input, Format::LaTeX, to)
+                .unwrap()
+                .0;
+            let controlled = convert_with_config_and_control_and_limits(
+                input,
+                Format::LaTeX,
+                to,
+                &Config::default(),
+                &RequestControl::new(),
+                &OutputLimits::with_max_bytes(1 << 16),
+            )
+            .unwrap()
+            .0;
+            assert_eq!(diagnosed, plain, "{input} to {to:?}");
+            assert_eq!(controlled, plain, "{input} to {to:?}");
+            if to == Format::MathML {
+                assert!(!plain.contains("mprescripts"), "{input}: {plain}");
+            }
+        }
+    }
+    assert_eq!(
+        convert(r"x^a{}^b\hspace{0pt}^c", Format::LaTeX, Format::UnicodeMath).unwrap(),
+        "x^a〖〗^b〖\u{200b}〗^c"
+    );
+}
