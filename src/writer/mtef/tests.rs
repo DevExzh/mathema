@@ -391,10 +391,7 @@ fn colour_round_trips_and_restores_black() {
     let result = crate::from_latex(r"a\textcolor{blue}{b+c}d").unwrap();
     let bytes = result.to_mtef_bytes(&MtefWriteOptions::default()).unwrap();
     let back = crate::from_mtef_bytes(&bytes).unwrap();
-    assert_eq!(
-        back.to_latex().unwrap(),
-        r"a\textcolor[HTML]{0000ff}{b+ c}d"
-    );
+    assert_eq!(back.to_latex().unwrap(), r"a\textcolor{#0000ff}{b+ c}d");
     assert_eq!(
         back.to_mtef_bytes(&MtefWriteOptions::default()).unwrap(),
         bytes
@@ -1152,9 +1149,9 @@ fn dashed_partition_lines_round_trip() {
 #[test]
 fn partly_coloured_scripts_round_trip() {
     for latex in [
-        r"{\textcolor[HTML]{ff0000}{x}}_{i}y",
-        r"x_{\textcolor[HTML]{ff0000}{i}}y",
-        r"\textcolor[HTML]{ff0000}{\frac{a}{\textcolor[HTML]{000000}{b}}}",
+        r"{\textcolor{#ff0000}{x}}_{i}y",
+        r"x_{\textcolor{#ff0000}{i}}y",
+        r"\textcolor{#ff0000}{\frac{a}{\textcolor{#000000}{b}}}",
     ] {
         let first = crate::from_latex(latex).unwrap();
         let bytes = first.to_mtef_bytes(&MtefWriteOptions::default()).unwrap();

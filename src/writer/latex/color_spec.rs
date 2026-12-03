@@ -13,10 +13,8 @@ pub(super) fn is_color(spec: &str) -> bool {
     !spec.is_empty() && spec.bytes().all(|b| is_color_byte(b) || b == b'_')
 }
 
-/// Whether `spec` is written as the color of `\textcolor`: without `_`, which
-/// KaTeX refuses, and of the hexadecimal ones only `#rrggbb`, which has a
-/// spelling in xcolor (`[HTML]`). KaTeX refuses that one too, and every form
-/// but names (`red!50`, `a/b`, `rgb(1,2,3)`); they are kept for xcolor.
+/// The native TeX argument subset for text colour. Hex and CSS functions
+/// are handled separately by the profile-aware colour writer.
 pub(super) fn is_text_color(spec: &str) -> bool {
     match spec.strip_prefix('#') {
         Some(hex) => hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()),

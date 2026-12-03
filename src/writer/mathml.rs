@@ -382,6 +382,7 @@ fn standardize_mathml(input: &str, limits: &OutputLimits) -> Result<Standardized
     let mut scriptlevel = 0usize;
     let mut colors = 0usize;
     let mut lost_alpha = false;
+    let mut omitted_transparent = false;
     let mut wrapped_scriptlevel = Vec::new();
     loop {
         match reader.read_event().map_err(crate::error::Error::from)? {
@@ -391,6 +392,7 @@ fn standardize_mathml(input: &str, limits: &OutputLimits) -> Result<Standardized
                 scriptlevel += counts.scriptlevel;
                 colors += counts.colors;
                 lost_alpha |= counts.lost_alpha;
+                omitted_transparent |= counts.omitted_transparent;
                 if let Some(level) = wrapper.as_deref() {
                     let mut style = BytesStart::new("mstyle");
                     style.push_attribute(("scriptlevel", level));
@@ -405,6 +407,7 @@ fn standardize_mathml(input: &str, limits: &OutputLimits) -> Result<Standardized
                 scriptlevel += counts.scriptlevel;
                 colors += counts.colors;
                 lost_alpha |= counts.lost_alpha;
+                omitted_transparent |= counts.omitted_transparent;
                 if let Some(level) = wrapper.as_deref() {
                     let mut style = BytesStart::new("mstyle");
                     style.push_attribute(("scriptlevel", level));
@@ -462,6 +465,13 @@ fn standardize_mathml(input: &str, limits: &OutputLimits) -> Result<Standardized
             span: None,
         });
     }
+    if omitted_transparent {
+        diagnostics.push(Diagnostic {
+            kind: DiagnosticKind::Warning,
+            message: "MathML 3 foreground color cannot represent zero alpha; the transparent paint was omitted".into(),
+            span: None,
+        });
+    }
     if colors != 0 {
         diagnostics.push(Diagnostic {
             kind: DiagnosticKind::Warning,
@@ -484,6 +494,7 @@ struct StandardizeCounts {
     scriptlevel: usize,
     colors: usize,
     lost_alpha: bool,
+    omitted_transparent: bool,
 }
 
 fn standardize_start(
@@ -532,8 +543,12 @@ fn standardize_start(
                     || value.eq_ignore_ascii_case("currentcolor")))
         {
             if let Some(color) = crate::css_colors::paint::concrete(&value) {
-                if key == "mathbackground" && color.alpha == 0 {
-                    output.push_attribute((key, "transparent"));
+                if color.alpha == 0 {
+                    if key == "mathbackground" {
+                        output.push_attribute((key, "transparent"));
+                    } else {
+                        counts.omitted_transparent = true;
+                    }
                     continue;
                 }
                 counts.lost_alpha |= color.alpha != 255;

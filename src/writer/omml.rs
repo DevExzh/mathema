@@ -1558,11 +1558,13 @@ impl<'a> Emitter<'a> {
             ),
             CompactNode::Color { color, content } => {
                 let paint = crate::css_colors::paint::concrete(self.arena.str_val(color));
-                if paint.is_some_and(|c| c.alpha != 255) {
+                if paint.is_some_and(|c| c.alpha == 0) {
+                    self.loss(
+                        "OMML cannot represent zero alpha; the transparent paint was omitted",
+                    );
+                } else if paint.is_some_and(|c| c.alpha != 255) {
                     self.loss("OMML run color does not preserve alpha; only the RGB channels are available");
-                }
-                let resolved = paint.map(|c| c.rgb());
-                if resolved.is_none() {
+                } else if paint.is_none() {
                     self.loss(
                         "OMML output could not resolve the color value; only the content is written",
                     );
@@ -1570,7 +1572,10 @@ impl<'a> Emitter<'a> {
                 self.node(
                     content,
                     Fmt {
-                        color: resolved.or(fmt.color),
+                        color: paint
+                            .filter(|c| c.alpha != 0)
+                            .map(|c| c.rgb())
+                            .or(fmt.color),
                         ..fmt
                     },
                 );

@@ -7206,14 +7206,6 @@ impl LatexCompactParser {
         if let Some(rgb) = self.colors.get(token) {
             return crate::css_colors::rgb_to_hex(*rgb);
         }
-        // `#RRGGBB` is written back as `\textcolor[HTML]{RRGGBB}`, which
-        // reads back in lower case: store it that way from the start.
-        if token
-            .strip_prefix('#')
-            .is_some_and(|hex| hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
-        {
-            return token.to_ascii_lowercase();
-        }
         token.to_string()
     }
 

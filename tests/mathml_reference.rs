@@ -1641,7 +1641,7 @@ fn token_and_row_paint_stays_with_its_content() {
         (MathML, canonical, 1),
         (LaTeX, canonical, 1),
         (Omml, "xz", 2),
-        (mathema::Format::Mtef, r"\textcolor[HTML]{ff0000}{x}z", 1),
+        (mathema::Format::Mtef, r"\textcolor{#ff0000}{x}z", 1),
         (UnicodeMath, "xz", 2),
     ] {
         let (out, diagnostics) =
@@ -1896,6 +1896,115 @@ fn embedded_math_and_host_text_survive_foreign_wrappers() {
 }
 
 #[test]
+fn latex_color_profiles_preserve_names_and_transparent_frames() {
+    let pdf = mathema::Config::default().with_latex_profile(mathema::LatexProfile::PdfLaTeX);
+    for (input, katex, portable) in [
+        (
+            r"\color{RoyalBlue}x",
+            r"\textcolor{RoyalBlue}{x}",
+            r"\textcolor{RoyalBlue}{x}",
+        ),
+        (
+            r"\textcolor{ForestGreen}{x}",
+            r"\textcolor{ForestGreen}{x}",
+            r"\textcolor{ForestGreen}{x}",
+        ),
+        (
+            r"\textcolor{navy}{x}",
+            r"\textcolor{navy}{x}",
+            r"\textcolor{navy}{x}",
+        ),
+        (
+            r"\textcolor{myblue}{x}",
+            r"\textcolor{myblue}{x}",
+            r"\textcolor{myblue}{x}",
+        ),
+        (
+            r"\definecolor{myblue}{RGB}{1,2,3}\textcolor{myblue}{x}",
+            r"\textcolor{#010203}{x}",
+            r"\textcolor[HTML]{010203}{x}",
+        ),
+        (
+            r"\textcolor{red!30!myblue}{x}",
+            r"\textcolor{red!30!myblue}{x}",
+            r"\textcolor{red!30!myblue}{x}",
+        ),
+        (
+            r"\textcolor{currentColor}{x}",
+            r"\textcolor{currentColor}{x}",
+            r"\textcolor{.}{x}",
+        ),
+    ] {
+        assert_eq!(convert(input, LaTeX, LaTeX).unwrap(), katex, "{input}");
+        assert_eq!(
+            mathema::convert_with(input, LaTeX, LaTeX, &pdf).unwrap(),
+            portable,
+            "{input}"
+        );
+    }
+    let css = "<mi mathcolor='ForestGreen'>x</mi>";
+    assert_eq!(
+        from_mathml(css).unwrap().to_latex_with(&pdf).unwrap(),
+        r"\textcolor[HTML]{228b22}{x}"
+    );
+    for input in [
+        r"\textcolor{transparent}{x}",
+        r"\colorbox{transparent}{x}",
+        r"\fcolorbox{red}{transparent}{x}",
+        r"\colorbox{#ff00}{x}",
+        r"\textcolor{#12345680}{x}",
+    ] {
+        let (output, ds) = mathema::convert_with_diagnostics(input, LaTeX, LaTeX).unwrap();
+        assert_eq!(output, input);
+        assert!(ds.is_empty(), "{ds:?}");
+        let (output, ds) =
+            mathema::convert_with_config_and_diagnostics(input, LaTeX, LaTeX, &pdf).unwrap();
+        assert!(ds.iter().any(|d| d.message.contains("alpha")), "{ds:?}");
+        if input.contains("fcolorbox") {
+            assert!(
+                output.contains(r"\textcolor{red}{\fbox{") && output.contains(r"\ensuremath{x}"),
+                "{output}"
+            );
+        } else if input.contains("80") {
+            assert_eq!(output, r"\textcolor[HTML]{123456}{x}");
+        } else {
+            assert_eq!(output, "x");
+        }
+    }
+}
+
+#[test]
+fn zero_alpha_preserves_content_and_inherited_office_ink() {
+    let result = from_mathml(
+        "<math><mstyle mathcolor='red'><mi mathcolor='#ff00'>x</mi><mi>y</mi></mstyle></math>",
+    )
+    .unwrap();
+    let (mtef, ds) = result.to_mtef_with_diagnostics().unwrap();
+    assert!(ds.iter().any(|d| d.message.contains("zero alpha")));
+    let recovered = convert(&mtef, mathema::Format::Mtef, LaTeX).unwrap();
+    assert!(
+        recovered.contains("#ff0000") && !recovered.contains("#ffff00"),
+        "{recovered}"
+    );
+    let options = mathema::OmmlOptions::default()
+        .with_run_properties(mathema::OmmlRunProperties::WordprocessingMl);
+    let (omml, ds) = result.to_omml_with_options(&options).unwrap();
+    assert!(ds.iter().any(|d| d.message.contains("zero alpha")));
+    assert!(
+        omml.contains("FF0000") && !omml.contains("FFFF00"),
+        "{omml}"
+    );
+    let (xml, ds) = result
+        .to_mathml_with_options_and_diagnostics(&mathema::MathmlOptions::standard())
+        .unwrap();
+    assert!(ds.iter().any(|d| d.message.contains("zero alpha")));
+    assert!(
+        xml.contains("mathcolor=\"red\"") && !xml.contains("#ffff00"),
+        "{xml}"
+    );
+}
+
+#[test]
 fn css_colors_preserve_rgb_and_report_unrepresentable_alpha() {
     for (css, hex, alpha) in [
         ("#f00", "ff0000", false),
@@ -1910,11 +2019,21 @@ fn css_colors_preserve_rgb_and_report_unrepresentable_alpha() {
         let result = from_mathml(&xml).unwrap();
         assert!(result.diagnostics().is_empty(), "{css}");
         let (latex, ds) = result.to_latex_with_diagnostics().unwrap();
-        let spelling = css
+        let spelling = match css {
+            "rgb(255 0 0 / .5)" => "#ff000080",
+            "hsl(0,100%,50%)" => "#ff0000",
+            other => other,
+        };
+        assert_eq!(latex, format!(r"\textcolor{{{spelling}}}{{x}}"));
+        assert!(ds.is_empty(), "{css}: {ds:?}");
+        let pdf = mathema::Config::default().with_latex_profile(mathema::LatexProfile::PdfLaTeX);
+        let (latex, ds) =
+            mathema::convert_with_config_and_diagnostics(&xml, MathML, LaTeX, &pdf).unwrap();
+        let pdf_hex = css
             .strip_prefix('#')
-            .filter(|s| s.len() == 6)
+            .filter(|h| h.len() == 6)
             .unwrap_or(hex);
-        assert_eq!(latex, format!(r"\textcolor[HTML]{{{spelling}}}{{x}}"));
+        assert_eq!(latex, format!(r"\textcolor[HTML]{{{pdf_hex}}}{{x}}"));
         assert_eq!(
             ds.iter().any(|d| d.message.contains("alpha")),
             alpha,
@@ -1938,7 +2057,7 @@ fn css_colors_preserve_rgb_and_report_unrepresentable_alpha() {
         assert_eq!(ds.iter().any(|d| d.message.contains("alpha")), alpha);
         assert_eq!(
             convert(&mtef, mathema::Format::Mtef, LaTeX).unwrap(),
-            format!(r"\textcolor[HTML]{{{hex}}}{{x}}")
+            format!(r"\textcolor{{#{hex}}}{{x}}")
         );
         let options = mathema::OmmlOptions::default()
             .with_run_properties(mathema::OmmlRunProperties::WordprocessingMl);

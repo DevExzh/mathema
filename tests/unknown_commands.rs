@@ -141,10 +141,7 @@ fn authored_red_text_is_not_an_undefined_command() {
         assert!(!contains_undefined(&parsed.expr().nodes), "{input}");
         assert!(parsed.diagnostics().is_empty(), "{input}");
         let first = latex(input);
-        assert!(
-            first.starts_with(r"\textcolor[HTML]{cc0000}{\text{"),
-            "{first}"
-        );
+        assert!(first.starts_with(r"\textcolor{#CC0000}{\text{"), "{first}");
         assert_eq!(latex(&first), first, "{input} is not stable");
     }
     let mathml = r##"<math><mstyle mathcolor="#CC0000"><mtext>\foo</mtext></mstyle><mrow><mi>a</mi></mrow></math>"##;
@@ -152,7 +149,7 @@ fn authored_red_text_is_not_an_undefined_command() {
     assert!(!contains_undefined(&parsed.expr().nodes));
     assert_eq!(
         parsed.to_latex().unwrap(),
-        r"\textcolor[HTML]{CC0000}{\text{\textbackslash{}foo}}a"
+        r"\textcolor{#CC0000}{\text{\textbackslash{}foo}}a"
     );
 }
 

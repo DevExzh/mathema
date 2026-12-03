@@ -1414,6 +1414,12 @@ impl<'a> Encoder<'a> {
             },
             CompactNode::Color { color, content } => {
                 let paint = crate::css_colors::paint::concrete(self.arena.str_val(color));
+                if self.v5 && paint.is_some_and(|c| c.alpha == 0) {
+                    self.lose(
+                        "MTEF cannot represent zero alpha; the transparent paint was omitted",
+                    );
+                    return self.node(content, size);
+                }
                 if self.v5 && paint.is_some_and(|c| c.alpha != 255) {
                     self.lose(
                         "MTEF cannot represent color alpha; the RGB color was written as opaque",
@@ -3564,6 +3570,7 @@ impl<'a> Encoder<'a> {
             } = *self.arena.node(leaf)
         {
             color = crate::css_colors::paint::concrete(self.arena.str_val(name))
+                .filter(|c| c.alpha != 0)
                 .map_or(color, |c| c.rgb());
             leaf = self.unwrap_row(content);
         }

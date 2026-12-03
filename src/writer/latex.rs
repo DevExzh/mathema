@@ -2628,16 +2628,13 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
             let portable = buf.latex_profile == LatexProfile::PdfLaTeX;
             let [bg_spec, border_spec] = [bg_color, border_color].map(|spec| {
                 let spec = arena.str_val(spec);
-                let argument = if portable {
-                    colors::ColorArgument::PortableBox
-                } else {
-                    colors::ColorArgument::Box
-                };
-                let color = colors::argument(spec, argument, &mut buf.report);
-                if color.is_none() {
-                    buf.report.color(spec);
-                }
-                color
+                colors::argument(
+                    spec,
+                    colors::ColorArgument::Box,
+                    buf.latex_profile,
+                    arena.has_css_paint(id),
+                    &mut buf.report,
+                )
             });
             if let (Some((bg_model, bg)), Some((border_model, border))) =
                 (bg_spec.as_ref(), border_spec.as_ref())
@@ -2719,6 +2716,23 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                 buf.push_str("}{");
                 write_box_content(buf, arena, inner);
                 buf.push('}');
+            } else if portable && let Some((model, border)) = border_spec {
+                // xcolor's fcolorbox always fills. Save the enclosing colour
+                // so only the unfilled fbox frame uses the requested ink.
+                buf.push_str(r"{\colorlet{mathemaFrameInk}{.}\textcolor");
+                buf.push_str(model);
+                buf.push('{');
+                buf.push_str(&border);
+                buf.push_str(r"}{\fbox{\color{mathemaFrameInk}");
+                write_box_content(buf, arena, inner);
+                buf.push_str("}}}");
+            } else if portable
+                && [bg_color, border_color].iter().any(|&id| {
+                    crate::css_colors::paint::concrete(arena.str_val(id))
+                        .is_some_and(|c| c.alpha == 0)
+                })
+            {
+                write_wrapped_content(buf, arena, inner);
             } else {
                 buf.push_str("\\boxed{");
                 write_wrapped_content(buf, arena, inner);
@@ -2820,6 +2834,8 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
             let Some((model, spec)) = colors::argument(
                 arena.str_val(color),
                 colors::ColorArgument::Text,
+                buf.latex_profile,
+                arena.has_css_paint(id),
                 &mut buf.report,
             ) else {
                 return write_wrapped_content(buf, arena, content);

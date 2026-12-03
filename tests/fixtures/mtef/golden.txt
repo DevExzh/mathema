@@ -6,7 +6,7 @@ govdocs-v3-size-points: \footnotesize \uparrow
 govdocs-v3-size-typesize: F\scriptstyle 12\displaystyle = k\frac{q\scriptstyle 1\textstyle \cdot q\scriptstyle 2}{r\scriptstyle 2}
 govdocs-v5-bare-space-codes: \int\nolimits {residual\,.\;\mathbf{D}_i\,(x)\;dx}= 0
 govdocs-v5-buffer-slack: v(\hat{\theta})
-govdocs-v5-defined-styles: \textcolor[HTML]{008000}{\boldsymbol{I}_{\textstyle \boldsymbol{x}}\textbf{=}\mathbf{2}\boldsymbol{\pi}{\left( \boldsymbol{M}\boldsymbol{+}\mathbf{\Delta}\boldsymbol{M}\,\boldsymbol{x} \right)}^{\mathbf{2}}\boldsymbol{\rho}_{\boldsymbol{l}}\boldsymbol{\rho}_{\boldsymbol{r}}\boldsymbol{e}^{\mathbf{2}}\boldsymbol{V}/\hbar\,\,\textbf{=}\,\,\boldsymbol{I}_{\mathbf{0}}\boldsymbol{+}\boldsymbol{k}\,\boldsymbol{x}}
+govdocs-v5-defined-styles: \textcolor{#008000}{\boldsymbol{I}_{\textstyle \boldsymbol{x}}\textbf{=}\mathbf{2}\boldsymbol{\pi}{\left( \boldsymbol{M}\boldsymbol{+}\mathbf{\Delta}\boldsymbol{M}\,\boldsymbol{x} \right)}^{\mathbf{2}}\boldsymbol{\rho}_{\boldsymbol{l}}\boldsymbol{\rho}_{\boldsymbol{r}}\boldsymbol{e}^{\mathbf{2}}\boldsymbol{V}/\hbar\,\,\textbf{=}\,\,\boldsymbol{I}_{\mathbf{0}}\boldsymbol{+}\boldsymbol{k}\,\boldsymbol{x}}
 govdocs-v5-fraktur: \mathfrak{B}(\mathbf{u}: x,t,\xi)= 0
 govdocs-v5-line-ruler: T= \frac{\varepsilon}{\kappa n}
 govdocs-v5-script: y= f(\theta)+ \varepsilon,\quad \varepsilon\sim \mathcal{N}(0,\sigma^{2})
@@ -45,7 +45,7 @@ v5-bars-sqrt: \left| OP \right|= r= \sqrt{x^{2}+ y^{2}}
 v5-degrees-text: b= 14\text{，}A= 30\degree\text{，}B= 120\degree
 v5-explicit-font: \mathrm{cos}\angle\mathrm{A}CD= \frac{A{C}^{2}+ A{D}^{2}- C{D}^{2}}{2AC·AD}= \frac{11}{14}
 v5-fraction: \alpha= \frac{l}{r}
-v5-govdocs-colour: \textcolor[HTML]{9f342d}{\tau_{0}}
+v5-govdocs-colour: \textcolor{#9f342d}{\tau_{0}}
 v5-interval: \left( -\frac{1}{2},1 \right]
 v5-nested-fractions: \frac{\cot (\alpha+ 4\pi)\cdot \cos (\alpha+ \pi)\cdot \cos (\frac{3}{2}\pi- \alpha)\cdot \tan (- \alpha)}{\tan (\pi+ \alpha)\cdot \tan (\frac{\pi}{2}+ \alpha)\cdot \cos (3\pi- \alpha)\cdot \sin (\alpha- \pi)}
 v5-parens-functions: \frac{\cos (\frac{9\pi}{2}- \alpha)\cos \left( \frac{\pi}{2}+\alpha \right)\tan^{2}\left( \frac{\pi}{2}+\alpha \right)}{\sin \left( \frac{7\pi}{2}-\alpha \right)\sin \left( -\frac{3\pi}{2}-\alpha \right)\cot \left( 3\pi-\alpha \right)}

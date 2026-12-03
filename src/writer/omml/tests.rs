@@ -691,5 +691,5 @@ fn trailing_alignment_point_survives_the_round_trip() {
 fn omml_color_reaches_latex_as_html_color() {
     let input = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><m:r><w:rPr><w:color w:val="C00000"/></w:rPr><m:t>e</m:t></m:r></m:oMath>"#;
     let latex = crate::convert(input, crate::Format::Omml, crate::Format::LaTeX).unwrap();
-    assert!(latex.contains(r"\textcolor[HTML]{C00000}{e}"), "{latex}");
+    assert!(latex.contains(r"\textcolor{#C00000}{e}"), "{latex}");
 }

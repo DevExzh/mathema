@@ -17,6 +17,7 @@ enum Provenance {
     },
     NativeArray(RuleDashes),
     MatrixPadding,
+    CssPaint,
 }
 
 /// The native table rules drawn dashed, parallel to an array's `col_seps`
@@ -309,6 +310,21 @@ impl AstArena {
             self.provenance.insert(id, Provenance::SpaceBasis(basis));
         }
         id
+    }
+
+    /// MathML colour names use CSS definitions. Bare names supplied by TeX
+    /// or by an AST caller can instead refer to a case-sensitive xcolor name.
+    pub(crate) fn push_css_paint(&mut self, node: CompactNode) -> NodeId {
+        let before = self.nodes.len();
+        let id = self.push_node(node);
+        if self.nodes.len() != before {
+            self.provenance.insert(id, Provenance::CssPaint);
+        }
+        id
+    }
+
+    pub(crate) fn has_css_paint(&self, id: NodeId) -> bool {
+        matches!(self.provenance.get(id), Some(Provenance::CssPaint))
     }
 
     /// Intern a string and return its `StrId`.

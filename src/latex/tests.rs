@@ -5194,11 +5194,8 @@ fn color_with_an_unresolved_model_resolves_like_a_named_color() {
     // When `[model]{spec}` does not resolve, the spec is resolved as a plain
     // color (mixing, hex case), so the written form reads back unchanged.
     for (input, expected) in [
-        (r"\color[rgb]{#FF00aa}x", r"\textcolor[HTML]{ff00aa}{x}"),
-        (
-            r"\textcolor[gray]{blue!50}{x}",
-            r"\textcolor[HTML]{8080ff}{x}",
-        ),
+        (r"\color[rgb]{#FF00aa}x", r"\textcolor{#FF00aa}{x}"),
+        (r"\textcolor[gray]{blue!50}{x}", r"\textcolor{#8080ff}{x}"),
         (r"\color[foo]{red}x", r"\textcolor{red}{x}"),
     ] {
         let first = crate::convert(input, crate::Format::LaTeX, crate::Format::LaTeX).unwrap();

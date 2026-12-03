@@ -1573,7 +1573,7 @@ impl<'a> MathmlCompactParser<'a> {
             rule
         } else {
             let color = self.arena.push_str(color);
-            self.arena.push_node(CompactNode::Color {
+            self.arena.push_css_paint(CompactNode::Color {
                 color,
                 content: rule,
             })
@@ -1923,7 +1923,7 @@ impl<'a> MathmlCompactParser<'a> {
             let border = self.mathml_paint("border-color", border.as_deref());
             let bg_color = self.arena.push_str(bg.unwrap_or(""));
             let border_color = self.arena.push_str(border.unwrap_or(""));
-            id = self.arena.push_node(CompactNode::Boxed {
+            id = self.arena.push_css_paint(CompactNode::Boxed {
                 content: id,
                 bg_color,
                 border_color,
@@ -3086,7 +3086,7 @@ impl<'a> MathmlCompactParser<'a> {
         if let Some(bg) = self.mathml_paint("mathbackground", background) {
             let bg_color = self.arena.push_str(bg);
             let border_color = self.arena.push_str("");
-            content = self.arena.push_node(CompactNode::Boxed {
+            content = self.arena.push_css_paint(CompactNode::Boxed {
                 content,
                 bg_color,
                 border_color,
@@ -3094,7 +3094,9 @@ impl<'a> MathmlCompactParser<'a> {
         }
         if let Some(color) = self.mathml_paint("mathcolor", color) {
             let color = self.arena.push_str(color);
-            content = self.arena.push_node(CompactNode::Color { color, content });
+            content = self
+                .arena
+                .push_css_paint(CompactNode::Color { color, content });
         }
         content
     }
