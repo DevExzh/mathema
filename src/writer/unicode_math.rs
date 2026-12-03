@@ -795,10 +795,17 @@ impl UnicodeMathLossVisitor {
             CompactNode::Symbol(kind, sid) => marks_in_pair(kind, arena.str_val(sid)),
             _ => false,
         };
-        let paired = if ids
-            .iter()
-            .any(|&id| matches!(*arena.node(id), CompactNode::MathAtom { .. }) || marked(id))
-        {
+        let (mut atoms, mut brackets) = (false, false);
+        for &id in ids {
+            match *arena.node(id) {
+                CompactNode::MathAtom { .. } => atoms = true,
+                CompactNode::Symbol(_, sid) => {
+                    brackets |= FixedDelimiter::bracket(arena.str_val(sid)).is_some();
+                },
+                _ => {},
+            }
+        }
+        let paired = if atoms || brackets && ids.iter().any(|&id| marked(id)) {
             fixed_pairs_c(arena, ids)
         } else {
             Pairs::new()
