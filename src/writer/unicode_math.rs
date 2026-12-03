@@ -1139,9 +1139,9 @@ fn fixed_delimiter(node: &MathNode) -> Option<FixedDelimiter<'_>> {
     }
 }
 
-/// Whether `node`, written in a list (`paired`: as one side of a pair found
-/// there), ends in the blank of a null fence side.
-fn ends_in_null_side(node: &MathNode, paired: bool) -> bool {
+/// Whether `node`, written in a list at `style` (`paired`: as one side of a
+/// pair found there), ends in the blank of a null fence side.
+fn ends_in_null_side(node: &MathNode, paired: bool, style: MathStyle) -> bool {
     match node {
         MathNode::Scaled { .. } | MathNode::MathAtom { .. } if paired => {
             fixed_delimiter(node).is_some_and(|delimiter| delimiter.ends_blank(false))
@@ -1153,29 +1153,56 @@ fn ends_in_null_side(node: &MathNode, paired: bool) -> bool {
             atom_type: MathAtomType::Inner,
             ..
         } => false,
-        MathNode::MathAtom { content, .. } => ends_in_null_side(content, false),
-        MathNode::Row(children) => children
-            .last()
-            .is_some_and(|last| ends_in_null_side(last, false)),
+        MathNode::MathAtom { content, .. } => ends_in_null_side(content, false, style),
+        // The branch written is the one of the style (`\mathchoice{\big.}…`).
+        MathNode::MathChoice {
+            display,
+            text,
+            script,
+            script_script,
+        } => ends_in_null_side(
+            style.choose(display, text, script, script_script),
+            false,
+            style,
+        ),
+        // A color UnicodeMath does not spell writes as its content.
+        MathNode::Color { color, content } if !is_unicode_math_color(color) => {
+            ends_in_null_side(content, false, style)
+        },
+        MathNode::Row(children) | MathNode::Styled(_, children) => {
+            ends_in_null_side_list(children, style)
+        },
         // A fence with no closing glyph (`├(x┤ `).
         MathNode::Fenced { close, .. } => close.is_empty(),
         // What may end in its last node: an n-aryand, a denominator, a
-        // script, a styled run. The separator checks that the blank ends
-        // what was written (not a parenthesis around it).
-        MathNode::Nary { body: last, .. }
-        | MathNode::Fraction { den: last, .. }
-        | MathNode::Subscript { sub: last, .. }
-        | MathNode::Superscript { sup: last, .. }
-        | MathNode::SubSup { sup: last, .. } => ends_in_null_side(last, false),
-        MathNode::Styled(_, children) => children
-            .last()
-            .is_some_and(|last| ends_in_null_side(last, false)),
+        // script. The separator checks that the blank ends what was written
+        // (not a parenthesis around it).
+        MathNode::Nary { body, .. } => ends_in_null_side(body, false, style),
+        MathNode::Fraction { den, .. } => ends_in_null_side(den, false, style.fracden()),
+        MathNode::Subscript { sub, .. } => ends_in_null_side(sub, false, style.sub()),
+        MathNode::Superscript { sup, .. } | MathNode::SubSup { sup, .. } => {
+            ends_in_null_side(sup, false, style.sup())
+        },
         _ => false,
     }
 }
 
+/// Whether the last node of a list ends in a null fence side, at the style
+/// its style switches leave.
+fn ends_in_null_side_list(children: &[MathNode], style: MathStyle) -> bool {
+    let mut current_style = style;
+    let mut last = None;
+    for child in children {
+        match child {
+            MathNode::StyleSwitch(value) => current_style = MathStyle::branch_from_switch(*value),
+            _ => last = Some((child, current_style)),
+        }
+    }
+    last.is_some_and(|(last, style)| ends_in_null_side(last, false, style))
+}
+
 /// Compact counterpart of [`ends_in_null_side`].
-fn ends_in_null_side_c(arena: &AstArena, id: NodeId, paired: bool) -> bool {
+fn ends_in_null_side_c(arena: &AstArena, id: NodeId, paired: bool, style: MathStyle) -> bool {
     match *arena.node(id) {
         CompactNode::Scaled { .. } | CompactNode::MathAtom { .. } if paired => {
             fixed_delimiter_c(arena, id).is_some_and(|delimiter| delimiter.ends_blank(false))
@@ -1187,25 +1214,54 @@ fn ends_in_null_side_c(arena: &AstArena, id: NodeId, paired: bool) -> bool {
             atom_type: MathAtomType::Inner,
             ..
         } => false,
-        CompactNode::MathAtom { content, .. } => ends_in_null_side_c(arena, content, false),
-        CompactNode::Row(span) => arena
-            .children(span)
-            .last()
-            .is_some_and(|&last| ends_in_null_side_c(arena, last, false)),
-        CompactNode::Fenced { close, .. } => arena.str_val(close).is_empty(),
-        CompactNode::Nary { body: last, .. }
-        | CompactNode::Fraction { den: last, .. }
-        | CompactNode::Subscript { sub: last, .. }
-        | CompactNode::Superscript { sup: last, .. }
-        | CompactNode::SubSup { sup: last, .. } => {
-            last.is_some() && ends_in_null_side_c(arena, last, false)
+        CompactNode::MathAtom { content, .. } => ends_in_null_side_c(arena, content, false, style),
+        CompactNode::MathChoice {
+            display,
+            text,
+            script,
+            script_script,
+        } => ends_in_null_side_c(
+            arena,
+            style.choose(display, text, script, script_script),
+            false,
+            style,
+        ),
+        CompactNode::Color { color, content } if !is_unicode_math_color(arena.str_val(color)) => {
+            ends_in_null_side_c(arena, content, false, style)
         },
-        CompactNode::Styled(_, span) => arena
-            .children(span)
-            .last()
-            .is_some_and(|&last| ends_in_null_side_c(arena, last, false)),
+        CompactNode::Row(span) | CompactNode::Styled(_, span) => {
+            ends_in_null_side_list_c(arena, arena.children(span), style)
+        },
+        CompactNode::Fenced { close, .. } => arena.str_val(close).is_empty(),
+        CompactNode::Nary { body, .. } => {
+            body.is_some() && ends_in_null_side_c(arena, body, false, style)
+        },
+        CompactNode::Fraction { den, .. } => {
+            den.is_some() && ends_in_null_side_c(arena, den, false, style.fracden())
+        },
+        CompactNode::Subscript { sub, .. } => {
+            sub.is_some() && ends_in_null_side_c(arena, sub, false, style.sub())
+        },
+        CompactNode::Superscript { sup, .. } | CompactNode::SubSup { sup, .. } => {
+            sup.is_some() && ends_in_null_side_c(arena, sup, false, style.sup())
+        },
         _ => false,
     }
+}
+
+/// Compact counterpart of [`ends_in_null_side_list`].
+fn ends_in_null_side_list_c(arena: &AstArena, children: &[NodeId], style: MathStyle) -> bool {
+    let mut current_style = style;
+    let mut last = None;
+    for &child in children {
+        match *arena.node(child) {
+            CompactNode::StyleSwitch(value) => {
+                current_style = MathStyle::branch_from_switch(value);
+            },
+            _ => last = Some((child, current_style)),
+        }
+    }
+    last.is_some_and(|(last, style)| ends_in_null_side_c(arena, last, false, style))
 }
 
 /// The positions of the delimiters of fixed size in `nodes` that pair
@@ -1685,12 +1741,46 @@ fn write_styled_children(
     let mut previous_operator = false;
     let mut takes_prime = false;
     let mut styled_null = false;
-    for child in children {
+    let mut index = 0;
+    while let Some(child) = children.get(index) {
         if let MathNode::StyleSwitch(value) = child {
             current_style = MathStyle::branch_from_switch(*value);
+            index += 1;
             continue;
         }
         let start = out.len();
+        // Adjacent text is one run: quoted if it holds anything but letters
+        // and digits, which written bare would be syntax or recovered text.
+        let run = styled_text_run(&children[index..], |node| match node {
+            MathNode::Text(_, text) => Some((true, text.as_str())),
+            MathNode::Identifier(name) | MathNode::Number(name) => {
+                Some((quotes_name(name), name.as_str()))
+            },
+            MathNode::Symbol(_, glyph) if !is_literal_symbol(glyph) => {
+                Some((false, glyph.as_str()))
+            },
+            _ => None,
+        });
+        if run.len > 1 || run.quoted {
+            let texts = children[index..index + run.len]
+                .iter()
+                .filter_map(|node| match node {
+                    MathNode::Text(_, text)
+                    | MathNode::Identifier(text)
+                    | MathNode::Number(text)
+                    | MathNode::Symbol(_, text) => Some(text.as_str()),
+                    _ => None,
+                });
+            let written = write_styled_run(out, texts, text_style, run.quoted);
+            separate_after_script(out, start, previous_operator, takes_prime, styled_null);
+            previous_operator = false;
+            if written {
+                takes_prime = run.quoted || run.takes_prime;
+                styled_null = false;
+            }
+            index += run.len;
+            continue;
+        }
         let terminates = needs_operator_terminator(child, current_style);
         match child {
             MathNode::Identifier(s) | MathNode::Number(s) | MathNode::Text(_, s) => {
@@ -1710,11 +1800,91 @@ fn write_styled_children(
         if out.len() > start {
             takes_prime = match child {
                 MathNode::Text(_, text) => text_takes_prime(text),
-                _ => takes_prime_after(child),
+                _ => takes_prime_after_styled(child),
             };
-            styled_null = ends_in_null_side(child, false);
+            styled_null = ends_in_null_side(child, false, current_style);
+        }
+        index += 1;
+    }
+}
+
+/// A run of text in a styled run, with the names in it the reader would keep
+/// as text (`☃`): how many nodes, whether it is quoted, and whether the
+/// reader takes the primes after it written bare.
+struct StyledTextRun {
+    len: usize,
+    quoted: bool,
+    takes_prime: bool,
+}
+
+/// The run of text that starts `nodes`, if `leaf` gives each node's text
+/// (`true` for text, `false` for a name or number). A name joins the run
+/// only where the reader keeps a character of it as text; a run without
+/// text is one node, written as before.
+fn styled_text_run<'a, T: 'a>(
+    nodes: &'a [T],
+    leaf: impl Fn(&'a T) -> Option<(bool, &'a str)>,
+) -> StyledTextRun {
+    let mut run = StyledTextRun {
+        len: 0,
+        quoted: false,
+        takes_prime: true,
+    };
+    let mut has_text = false;
+    for node in nodes {
+        let Some((is_text, value)) = leaf(node) else {
+            break;
+        };
+        if !is_text && !is_text_like(value) {
+            break;
+        }
+        has_text |= is_text;
+        run.quoted |= !value.chars().all(is_run_char);
+        if !value.is_empty() {
+            run.takes_prime = text_takes_prime(value);
+        }
+        run.len += 1;
+    }
+    if !has_text {
+        return StyledTextRun {
+            len: 1,
+            quoted: false,
+            takes_prime: true,
+        };
+    }
+    run
+}
+
+/// Whether a name or symbol in a styled run has a character the reader keeps
+/// as text (`☃`), which joins the run of text it is next to.
+fn is_text_like(value: &str) -> bool {
+    recovers_text(value)
+}
+
+/// Write the text of a styled run in its style, quoted (with `"` and `\`
+/// escaped) or bare. Returns whether anything was written.
+fn write_styled_run<'a>(
+    out: &mut dyn UnicodeSink,
+    texts: impl Iterator<Item = &'a str>,
+    text_style: TextStyle,
+    quoted: bool,
+) -> bool {
+    let start = out.len();
+    if quoted {
+        out.push('"');
+    }
+    for text in texts {
+        for c in text.chars() {
+            if quoted && matches!(c, '"' | '\\') {
+                out.push('\\');
+            }
+            out.push(crate::unicode::fonts::styled_char(c, text_style).unwrap_or(c));
         }
     }
+    if quoted {
+        out.push('"');
+    }
+    out.len() > start
 }
 
 fn write_node(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
@@ -1728,6 +1898,8 @@ fn write_node(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
         // A literal solidus is quoted: `/` alone is the fraction operator
         // (UTN #28 sections 2.1 and 3.2).
         MathNode::Symbol(_, s) if is_literal_symbol(s) => write_literal(out, s),
+        // As a name (`′\┤0`).
+        MathNode::Symbol(_, s) if quotes_name(s) => write_quoted_text(out, TextStyle::Normal, s),
         MathNode::Symbol(_, s) => out.push_str(s),
         MathNode::Text(text_style, s) => write_quoted_text(out, *text_style, s),
         MathNode::StyleSwitch(_) | MathNode::SizeSwitch(_) | MathNode::LineBreak => {},
@@ -2232,14 +2404,14 @@ fn write_structured_nodes_with_style(
             out,
             start,
             || previous_operator,
-            || takes_prime && last.is_none_or(takes_prime_after),
-            || last.is_some_and(|node| ends_in_null_side(node, false)),
+            || takes_prime && last.is_none_or(|(node, _)| takes_prime_after(node)),
+            || last.is_some_and(|(node, style)| ends_in_null_side(node, false, style)),
             edge,
             current,
         );
         previous_operator = needs_operator_terminator(node, current_style);
         takes_prime = true;
-        last = Some(node);
+        last = Some((node, current_style));
         edge = current;
         wrote_node = true;
     }
@@ -2821,36 +2993,169 @@ fn write_script_base(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyl
 use crate::reader::unicode_math::{
     breaks_naryand, breaks_operand_at, delimiter_kind, is_alphanumeric, is_nary_char,
     is_prime as is_prime_char, is_run_char, opening_fence, pair_bars_at, pairs_bars, phantom_sign,
-    reads_as_naryand, reads_as_script_run, starts_signed_script_operand, symbol_takes_prime,
-    takes_box_operand,
+    reads_as_naryand, reads_as_script_run, reads_as_text, starts_signed_script_operand,
+    symbol_takes_prime, takes_box_operand,
 };
 
-/// A symbol node of primes alone, which the reader never gives the primes
-/// after it as a superscript. One that ends in something else (`′\〖`)
-/// would give them to that.
-fn is_prime_symbol(node: &MathNode) -> bool {
-    matches!(node, MathNode::Symbol(_, glyph) if is_prime_run(glyph))
-}
-
-fn is_prime_symbol_c(arena: &AstArena, id: NodeId) -> bool {
-    matches!(*arena.node(id), CompactNode::Symbol(_, sid) if is_prime_run(arena.str_val(sid)))
-}
-
 /// Whether the reader would give the primes right after `node` to it: not
-/// after primes alone, nor after a name of several characters that ends in
-/// one the reader does not take as a letter (`x(`), which it keeps as text.
+/// after a symbol of primes alone, which it never gives primes as a
+/// superscript (one that ends in something else, `′\〖`, would give them to
+/// that), nor after a name or symbol ending in a character it keeps as text
+/// (`x(`, `☃`).
 fn takes_prime_after(node: &MathNode) -> bool {
     match node {
         MathNode::Identifier(name) => takes_prime_after_name(name),
-        _ => !is_prime_symbol(node),
+        // The heap writer writes a number bare (`(`, not `\(`).
+        MathNode::Number(digits) => !recovers_text(digits),
+        MathNode::Symbol(_, glyph) => !is_prime_run(glyph) && takes_prime_after_name(glyph),
+        // What is written as its last node ends as that does, if that
+        // recovers text.
+        MathNode::Row(children) => children
+            .iter()
+            .rfind(|child| !matches!(child, MathNode::StyleSwitch(_)))
+            .is_none_or(takes_prime_after_wrapped),
+        // A styled run that ends in text ends in a run of text, quoted or
+        // letters and digits (see `styled_text_run`).
+        MathNode::Styled(_, children) => {
+            let mut nodes = children
+                .iter()
+                .filter(|child| !matches!(child, MathNode::StyleSwitch(_)));
+            let Some(last) = nodes.next_back() else {
+                return true;
+            };
+            std::iter::once(last)
+                .chain(nodes.rev())
+                .map_while(|node| match node {
+                    MathNode::Text(..) => Some(true),
+                    MathNode::Identifier(value) | MathNode::Number(value) if quotes_name(value) => {
+                        Some(true)
+                    },
+                    MathNode::Identifier(value) | MathNode::Number(value) => {
+                        is_text_like(value).then_some(false)
+                    },
+                    MathNode::Symbol(_, value) if !is_literal_symbol(value) => {
+                        is_text_like(value).then_some(false)
+                    },
+                    _ => None,
+                })
+                .any(|is_text| is_text)
+                || takes_prime_after_styled_end(last)
+        },
+        MathNode::MathAtom { atom_type, content } if *atom_type != MathAtomType::Inner => {
+            takes_prime_after_wrapped(content)
+        },
+        MathNode::Color { color, content } if !is_unicode_math_color(color) => {
+            takes_prime_after_wrapped(content)
+        },
+        _ => true,
+    }
+}
+
+/// [`takes_prime_after`] for the last node of a wrapper: primes alone end
+/// what the wrapper is in no differently (`∑+〖′〗` is not `∑+′`).
+fn takes_prime_after_wrapped(node: &MathNode) -> bool {
+    match node {
+        MathNode::Symbol(_, glyph) if is_prime_run(glyph) => true,
+        _ => takes_prime_after(node),
+    }
+}
+
+/// [`takes_prime_after`] for a node of a styled run, which writes a name
+/// bare (`(`, not `\(`).
+fn takes_prime_after_styled(node: &MathNode) -> bool {
+    match node {
+        MathNode::Identifier(name) | MathNode::Number(name) => !is_text_like(name),
+        _ => takes_prime_after(node),
+    }
+}
+
+/// [`takes_prime_after_styled`] for the last node of a styled run, as
+/// [`takes_prime_after_wrapped`].
+fn takes_prime_after_styled_end(node: &MathNode) -> bool {
+    match node {
+        MathNode::Symbol(_, glyph) if is_prime_run(glyph) => true,
+        _ => takes_prime_after_styled(node),
+    }
+}
+
+/// Compact counterpart of [`takes_prime_after_styled`].
+fn takes_prime_after_styled_c(arena: &AstArena, id: NodeId) -> bool {
+    match *arena.node(id) {
+        CompactNode::Identifier(sid) | CompactNode::Number(sid) => {
+            !is_text_like(arena.str_val(sid))
+        },
+        _ => takes_prime_after_c(arena, id),
+    }
+}
+
+/// Compact counterpart of [`takes_prime_after_styled_end`].
+fn takes_prime_after_styled_end_c(arena: &AstArena, id: NodeId) -> bool {
+    match *arena.node(id) {
+        CompactNode::Symbol(_, sid) if is_prime_run(arena.str_val(sid)) => true,
+        _ => takes_prime_after_styled_c(arena, id),
     }
 }
 
 /// Compact counterpart of [`takes_prime_after`].
 fn takes_prime_after_c(arena: &AstArena, id: NodeId) -> bool {
     match *arena.node(id) {
-        CompactNode::Identifier(sid) => takes_prime_after_name(arena.str_val(sid)),
-        _ => !is_prime_symbol_c(arena, id),
+        // A list writes a number as a word (`\(`).
+        CompactNode::Identifier(sid) | CompactNode::Number(sid) => {
+            takes_prime_after_name(arena.str_val(sid))
+        },
+        CompactNode::Symbol(_, sid) => {
+            let glyph = arena.str_val(sid);
+            !is_prime_run(glyph) && takes_prime_after_name(glyph)
+        },
+        CompactNode::Row(span) => arena
+            .children(span)
+            .iter()
+            .rfind(|&&child| !matches!(*arena.node(child), CompactNode::StyleSwitch(_)))
+            .is_none_or(|&last| takes_prime_after_wrapped_c(arena, last)),
+        CompactNode::Styled(_, span) => {
+            let mut nodes = arena
+                .children(span)
+                .iter()
+                .copied()
+                .filter(|&child| !matches!(*arena.node(child), CompactNode::StyleSwitch(_)));
+            let Some(last) = nodes.next_back() else {
+                return true;
+            };
+            std::iter::once(last)
+                .chain(nodes.rev())
+                .map_while(|node| match *arena.node(node) {
+                    CompactNode::Text(..) => Some(true),
+                    CompactNode::Identifier(sid) | CompactNode::Number(sid) => {
+                        let name = arena.str_val(sid);
+                        if quotes_name(name) {
+                            Some(true)
+                        } else {
+                            is_text_like(name).then_some(false)
+                        }
+                    },
+                    CompactNode::Symbol(_, sid) if !is_literal_symbol(arena.str_val(sid)) => {
+                        is_text_like(arena.str_val(sid)).then_some(false)
+                    },
+                    _ => None,
+                })
+                .any(|is_text| is_text)
+                || takes_prime_after_styled_end_c(arena, last)
+        },
+        CompactNode::MathAtom { atom_type, content } if atom_type != MathAtomType::Inner => {
+            takes_prime_after_wrapped_c(arena, content)
+        },
+        CompactNode::Color { color, content } if !is_unicode_math_color(arena.str_val(color)) => {
+            takes_prime_after_wrapped_c(arena, content)
+        },
+        _ => true,
+    }
+}
+
+/// Compact counterpart of [`takes_prime_after_wrapped`].
+fn takes_prime_after_wrapped_c(arena: &AstArena, id: NodeId) -> bool {
+    match *arena.node(id) {
+        CompactNode::Symbol(_, sid) if is_prime_run(arena.str_val(sid)) => true,
+        _ => takes_prime_after_c(arena, id),
     }
 }
 
@@ -2861,11 +3166,57 @@ fn text_takes_prime(text: &str) -> bool {
     text.chars().next_back().is_some_and(is_run_char)
 }
 
+/// A name is written as it is (one character that is syntax as a literal,
+/// `\(`). The reader takes the primes after it unless a character of it
+/// starts text it recovers (`x(`, `☃`, `┤1`): that text goes on through the
+/// primes, where a space before them would be drawn. After anything it reads
+/// (`x!`, `x½`, the literal `\┤`) they need the space.
 fn takes_prime_after_name(name: &str) -> bool {
+    is_literal_symbol(name) || quotes_name(name) || !recovers_text(name)
+}
+
+/// Whether the reader recovers text from a character of `name`, written
+/// bare: one it reads nothing from (`☃`), or a bracket the name does not
+/// pair (`x(`, but not `x(x)`). Syntax (`^`, `/`) is not text there.
+fn recovers_text(name: &str) -> bool {
+    use crate::reader::unicode_math::{is_literal_delimiter, is_literal_operator};
+    let mut open = Vec::new();
     let mut chars = name.chars();
-    chars
-        .next_back()
-        .is_none_or(|last| chars.as_str().is_empty() || is_run_char(last))
+    while let Some(c) = chars.next() {
+        // A backslash makes an operator or bracket after it a literal (`\[`).
+        if c == '\\'
+            && chars
+                .clone()
+                .next()
+                .is_some_and(|next| is_literal_operator(next) || is_literal_delimiter(next))
+        {
+            chars.next();
+            continue;
+        }
+        let closes = match c {
+            // Quoted text, which takes primes as any operand does.
+            '"' => {
+                if chars.by_ref().any(|c| c == '"') {
+                    continue;
+                }
+                return true;
+            },
+            '(' | '[' | '{' | '〖' => {
+                open.push(c);
+                continue;
+            },
+            ')' => '(',
+            ']' => '[',
+            '}' => '{',
+            '〗' => '〖',
+            c if is_run_char(c) || !reads_as_text(c) => continue,
+            _ => return true,
+        };
+        if open.pop() != Some(closes) {
+            return true;
+        }
+    }
+    !open.is_empty()
 }
 
 fn is_prime_run(glyph: &str) -> bool {
@@ -3477,16 +3828,35 @@ fn breaks_word(name: &str) -> bool {
 /// Push a letter or a word of a list; a bracket or an operator character as
 /// a letter (`<mi>(</mi>`) is a literal, or the reader would build with it.
 fn push_word(out: &mut dyn UnicodeSink, word: &str) {
+    if quotes_name(word) {
+        write_quoted_text(out, TextStyle::Normal, word);
+        return;
+    }
     if is_literal_symbol(word) {
         out.push('\\');
     }
     out.push_str(word);
 }
 
+/// A name of several characters with an operator a backslash makes literal
+/// (`"`, `\`, `^`, `├`, …) is quoted: written bare, the operator would
+/// build with what is around it (`x_1`, `├1(x┤1`) or make the character
+/// after it a literal (`\┤`).
+fn quotes_name(name: &str) -> bool {
+    name.chars().nth(1).is_some()
+        && name
+            .chars()
+            .any(crate::reader::unicode_math::is_literal_operator)
+}
+
 /// Write a word, broken by a space where it would read as a function name
 /// (the word `inf` is `i nf`, not the function inf). The reader joins the
 /// letters into one word again.
 fn write_identifier(out: &mut dyn UnicodeSink, name: &str) {
+    if quotes_name(name) {
+        write_quoted_text(out, TextStyle::Normal, name);
+        return;
+    }
     if name.len() == 1 {
         // A bracket or an operator character as a letter (`<mi>(</mi>`) is
         // a literal, or the reader would build with it.
@@ -3624,6 +3994,17 @@ fn write_word_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId) {
 fn break_function_names(out: &mut dyn UnicodeSink, from: usize, mut to: usize) {
     let mut start = from;
     while start < to {
+        // A quoted name is text.
+        if out.as_bytes()[start] == b'"' {
+            let mut escaped = false;
+            start += 1;
+            while start < to && (escaped || out.as_bytes()[start] != b'"') {
+                escaped = !escaped && out.as_bytes()[start] == b'\\';
+                start += 1;
+            }
+            start += 1;
+            continue;
+        }
         let letters = |bytes: &[u8]| bytes.iter().take_while(|b| b.is_ascii_alphabetic()).count();
         let end = start + letters(&out.as_bytes()[start..]);
         if end - start > 1 {
@@ -4005,8 +4386,8 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
             out,
             start,
             previous_operator,
-            || takes_prime && last.is_none_or(|(node, _)| takes_prime_after(node)),
-            || last.is_some_and(|(node, paired)| ends_in_null_side(node, paired)),
+            || takes_prime && last.is_none_or(|(node, _, _)| takes_prime_after(node)),
+            || last.is_some_and(|(node, paired, style)| ends_in_null_side(node, paired, style)),
             edge,
             first,
         );
@@ -4032,7 +4413,7 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
         }
         previous = Some((node, current_style));
         takes_prime = !opened;
-        last = Some((node, paired_here));
+        last = Some((node, paired_here, current_style));
         function = applied.is_some() && is_function_head(selected);
         edge = current;
         wrote_node = true;
@@ -5001,13 +5382,42 @@ fn write_styled_children_c(
     let mut previous_operator = false;
     let mut takes_prime = false;
     let mut styled_null = false;
-    for &child_id in children {
+    let mut index = 0;
+    while let Some(&child_id) = children.get(index) {
         let child = *arena.node(child_id);
         if let CompactNode::StyleSwitch(value) = child {
             current_style = MathStyle::branch_from_switch(value);
+            index += 1;
             continue;
         }
         let start = out.len();
+        // As in `write_styled_children`.
+        let leaf = |id: &NodeId| match *arena.node(*id) {
+            CompactNode::Text(_, sid) => Some((true, arena.str_val(sid))),
+            CompactNode::Identifier(sid) | CompactNode::Number(sid) => {
+                let name = arena.str_val(sid);
+                Some((quotes_name(name), name))
+            },
+            CompactNode::Symbol(_, sid) if !is_literal_symbol(arena.str_val(sid)) => {
+                Some((false, arena.str_val(sid)))
+            },
+            _ => None,
+        };
+        let run = styled_text_run(&children[index..], leaf);
+        if run.len > 1 || run.quoted {
+            let texts = children[index..index + run.len]
+                .iter()
+                .filter_map(|id| leaf(id).map(|(_, text)| text));
+            let written = write_styled_run(out, texts, text_style, run.quoted);
+            separate_after_script(out, start, previous_operator, takes_prime, styled_null);
+            previous_operator = false;
+            if written {
+                takes_prime = run.quoted || run.takes_prime;
+                styled_null = false;
+            }
+            index += run.len;
+            continue;
+        }
         let terminates = needs_operator_terminator_c(arena, child_id, current_style);
         match child {
             CompactNode::Identifier(sid) | CompactNode::Number(sid) | CompactNode::Text(_, sid) => {
@@ -5033,10 +5443,11 @@ fn write_styled_children_c(
         if out.len() > start {
             takes_prime = match child {
                 CompactNode::Text(_, sid) => text_takes_prime(arena.str_val(sid)),
-                _ => takes_prime_after_c(arena, child_id),
+                _ => takes_prime_after_styled_c(arena, child_id),
             };
-            styled_null = ends_in_null_side_c(arena, child_id, false);
+            styled_null = ends_in_null_side_c(arena, child_id, false, current_style);
         }
+        index += 1;
     }
 }
 
@@ -5052,6 +5463,9 @@ fn write_node_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
         // (UTN #28 sections 2.1 and 3.2).
         CompactNode::Symbol(_, sid) if is_literal_symbol(arena.str_val(sid)) => {
             write_literal(out, arena.str_val(sid))
+        },
+        CompactNode::Symbol(_, sid) if quotes_name(arena.str_val(sid)) => {
+            write_quoted_text(out, TextStyle::Normal, arena.str_val(sid));
         },
         CompactNode::Symbol(_, sid) => out.push_str(arena.str_val(sid)),
         CompactNode::Text(text_style, sid) => {
@@ -5565,14 +5979,14 @@ fn write_structured_nodes_c_with_style(
             out,
             start,
             || previous_operator,
-            || takes_prime && last.is_none_or(|id| takes_prime_after_c(arena, id)),
-            || last.is_some_and(|id| ends_in_null_side_c(arena, id, false)),
+            || takes_prime && last.is_none_or(|(id, _)| takes_prime_after_c(arena, id)),
+            || last.is_some_and(|(id, style)| ends_in_null_side_c(arena, id, false, style)),
             edge,
             current,
         );
         previous_operator = needs_operator_terminator_c(arena, id, current_style);
         takes_prime = true;
-        last = Some(id);
+        last = Some((id, current_style));
         edge = current;
         wrote_node = true;
     }
@@ -6426,6 +6840,7 @@ fn write_nodes_c_tracking(
             }
         } else if let CompactNode::Symbol(_, sid) = node
             && !is_literal_symbol(arena.str_val(sid))
+            && !quotes_name(arena.str_val(sid))
         {
             out.push_str(arena.str_val(sid));
         } else if identifier {
@@ -6470,9 +6885,13 @@ fn write_nodes_c_tracking(
             previous_operator,
             || {
                 takes_prime
-                    && last.is_none_or(|(selected, _, _)| takes_prime_after_c(arena, selected))
+                    && last.is_none_or(|(selected, _, _, _)| takes_prime_after_c(arena, selected))
             },
-            || last.is_some_and(|(_, id, paired)| ends_in_null_side_c(arena, id, paired)),
+            || {
+                last.is_some_and(|(_, id, paired, style)| {
+                    ends_in_null_side_c(arena, id, paired, style)
+                })
+            },
             edge,
             first,
         );
@@ -6500,7 +6919,7 @@ fn write_nodes_c_tracking(
         }
         previous = (!atom).then_some((selected, current_style));
         takes_prime = !opened;
-        last = Some((selected, id, paired_here));
+        last = Some((selected, id, paired_here, current_style));
         function = applied.is_some() && !atom && is_function_head_c(arena, selected);
         edge = current;
         wrote_node = true;

@@ -96,6 +96,13 @@ fn unquoted_chars(source: &str) -> impl Iterator<Item = (usize, char)> + '_ {
                 rest = &rest[next.len_utf8()..];
                 return Some((index, ch));
             }
+            // A separator `║` takes the character after it as its glyph
+            // (`║\`, `║(`), which escapes or opens nothing.
+            if ch == '║'
+                && let Some(glyph) = rest.chars().next().filter(|c| !c.is_whitespace())
+            {
+                rest = &rest[glyph.len_utf8()..];
+            }
             return Some((index, ch));
         }
     })
@@ -183,10 +190,9 @@ fn delimiter_ends(source: &str) -> DelimiterEnds {
             explicit_end = source.len() - skip_explicit_delimiter(&source[after..]).len();
             continue;
         }
-        // A separator `║(` pairs nothing either.
+        // A separator `║(` pairs nothing either; `unquoted_chars` skips its
+        // glyph.
         if ch == '║' {
-            let after = offset + ch.len_utf8();
-            explicit_end = after + source[after..].chars().next().map_or(0, char::len_utf8);
             continue;
         }
         let (pairs, stack) = match ch {
@@ -3648,6 +3654,27 @@ pub(crate) fn symbol_takes_prime(glyph: &str) -> bool {
 /// has begun: an operator, punctuation or a big operator.
 pub(crate) fn breaks_naryand(c: char) -> bool {
     is_nary_char(c) || (is_math_symbol(c) && breaks_operand_at(c))
+}
+
+/// Whether the reader keeps `c`, written between operands, as text: it
+/// reads nothing from it (`x☃x`, `x$x`), so the input from it on is
+/// recovered as text and a space after it would be drawn. An operator, a
+/// script or an accent there is read (`x/x`, `x²x`, `x̂x`).
+pub(crate) fn reads_as_text(c: char) -> bool {
+    let mut buf = [0_u8; 6];
+    buf[0] = b'x';
+    let len = 1 + c.encode_utf8(&mut buf[1..5]).len();
+    buf[len] = b'x';
+    let Ok(source) = std::str::from_utf8(&buf[..=len]) else {
+        return false;
+    };
+    UnicodeMathReader::parse_compact_located(source, &Config::default()).is_ok_and(|result| {
+        let expr = &result.expr;
+        expr.arena
+            .children(expr.roots)
+            .iter()
+            .any(|&id| matches!(*expr.arena.node(id), CompactNode::Text(..)))
+    })
 }
 
 /// Whether the symbol `c` ends an operand: the rule for numerators, n-aryands
