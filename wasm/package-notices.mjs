@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 const root = new URL('..', import.meta.url);
 const notices = [
   'LICENSE',
+  'NOTICE',
   'LICENSE-UNICODE',
   'LICENSE-LATIN-MODERN.txt',
   'LICENSE-LATIN-MODERN-MATH.txt',

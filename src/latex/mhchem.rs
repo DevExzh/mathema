@@ -1,3 +1,9 @@
+// mhchem parser adapted for Mathema from the MathJax mhchem grammar.
+// Copyright (c) 2011-2015 The MathJax Consortium
+// Copyright (c) 2015-2018 Martin Hensel
+// SPDX-License-Identifier: Apache-2.0
+// See LICENSE and NOTICE for the licence and upstream attribution.
+
 //! `mhchem` package support: the `\ce{...}` chemical-equation mini-language and
 //! `\pu{...}` physical units.
 //!

@@ -1,3 +1,9 @@
+// Adapted to Rust from the mhchem 3.3.0 physical-unit parser in KaTeX 0.16.47.
+// Copyright (c) 2011-2015 The MathJax Consortium
+// Copyright (c) 2015-2018 Martin Hensel
+// SPDX-License-Identifier: Apache-2.0
+// See LICENSE and NOTICE for the licence and upstream attribution.
+
 //! `\pu{...}`: a port of mhchem's `pu`, `pu-2` and `pu-9,9` state machines
 //! (KaTeX 0.16 `contrib/mhchem`) and of the `texify` rules they output
 //! through, so a body reads as mhchem reads it, failures included:
