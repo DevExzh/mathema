@@ -3062,6 +3062,7 @@ impl LatexCompactParser {
             && !self.is_infix_marker_id(prev)
         {
             ids.pop();
+            let prev = self.detach_raw_solidus(ids, prev);
             ids.push(crate::ast::normalize::make_script_with_base(
                 &mut self.arena,
                 prev,
@@ -3230,6 +3231,33 @@ impl LatexCompactParser {
             _ => CompactNode::Identifier(sid),
         };
         true
+    }
+
+    /// A solidus written as itself is the base of the scripts after it
+    /// (`x̸'`), as when no white space parts them: split it from the letter
+    /// or number whose text it joined.
+    fn detach_raw_solidus(&mut self, ids: &mut SmallVec<[NodeId; 8]>, prev: NodeId) -> NodeId {
+        let (CompactNode::Identifier(sid) | CompactNode::Number(sid)) = *self.arena.node(prev)
+        else {
+            return prev;
+        };
+        let Some(text) = self.arena.str_val(sid).strip_suffix('\u{0338}') else {
+            return prev;
+        };
+        if text.is_empty() {
+            return prev;
+        }
+        let text = text.to_owned();
+        let sid = self.arena.push_str(&text);
+        let node = self.arena.node_mut_in_place(prev);
+        *node = match *node {
+            CompactNode::Number(_) => CompactNode::Number(sid),
+            _ => CompactNode::Identifier(sid),
+        };
+        ids.push(prev);
+        let mark = self.arena.push_str("\u{0338}");
+        self.arena
+            .push_node(CompactNode::Symbol(SymbolKind::Ordinary, mark))
     }
 
     /// `\not`'s solidi with no atom after them to draw over: each a relation

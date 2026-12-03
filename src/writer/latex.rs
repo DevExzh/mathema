@@ -1950,7 +1950,11 @@ fn write_negation(buf: &mut LatexBuffer, arena: &AstArena, base: NodeId, marks: 
         return;
     }
     nots(buf);
-    if matches!(*arena.node(base), CompactNode::Symbol(..)) {
+    // A letter symbol (`\textordmasculine`) is written as a letter, which
+    // reads back as an identifier: braced as one.
+    if let CompactNode::Symbol(_, sid) = *arena.node(base)
+        && !arena.str_val(sid).chars().any(char::is_alphabetic)
+    {
         buf.command("relax");
         write_node(buf, arena, base);
     } else {

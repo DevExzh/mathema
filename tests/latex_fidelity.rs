@@ -604,6 +604,10 @@ fn negation_follows_its_operand() {
         // After an empty atom, as before (`\mathord{}` reads back as one).
         ("c\u{2063}\u{338}a", "c\\mathord{}\u{338}a"),
         (r"\not\mathord{}a", "\\mathord{}\u{338}a"),
+        // The base of scripts after it, past a line break as without one.
+        ("x\n\u{338}\n^2", "x{\u{338}}^{2}"),
+        // A letter symbol is negated as the letter it is written as.
+        (r"\not\textordmasculine2", "\\not{\u{ba}}2"),
         // First in an undefined command's group, it is the escaped brace's.
         (
             "\\foo{\u{338}a}",
