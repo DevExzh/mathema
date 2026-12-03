@@ -5,7 +5,7 @@ use std::fs;
 use std::process::Command;
 
 #[test]
-fn katex_color_boxes_keep_their_math_body_on_reread() {
+fn own_color_boxes_keep_their_math_body_on_reread() {
     let tex = mathema::from_latex(r"\colorbox{yellow}{$\frac ab$}").unwrap();
     let xml = mathema::from_mathml(
         // `menclose notation="box"` is a frame; a padded background is the
@@ -27,6 +27,55 @@ fn katex_color_boxes_keep_their_math_body_on_reread() {
         r"\fcolorbox{blue}{red}{$\colorbox{yellow}{$x^{2}$}$}"
     );
     assert_eq!(mathema::from_latex(&latex).unwrap().expr(), nested.expr());
+}
+
+/// What KaTeX 0.16 and MathJax 4 write for `\colorbox{yellow}{$\frac ab$}`:
+/// the math body stays, and the padding and paint they spell as `mpadded`
+/// dimensions are reported.
+#[test]
+fn producer_color_boxes_keep_their_math_body() {
+    for xml in [
+        r#"<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mpadded width="+6pt" height="+6pt" lspace="3pt" voffset="3pt" mathbackground="yellow"><mstyle scriptlevel="0" displaystyle="false"><mstyle scriptlevel="0" displaystyle="false"><mfrac><mi>a</mi><mi>b</mi></mfrac></mstyle></mstyle></mpadded></mrow><annotation encoding="application/x-tex">\colorbox{yellow}{$\frac ab$}</annotation></semantics></math>"#,
+        r#"<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mpadded mathbackground="yellow" width="+10px" height="+5px" depth="+5px" lspace="5px"><mrow data-mjx-texclass="ORD"><mfrac><mi>a</mi><mi>b</mi></mfrac></mrow></mpadded></math>"#,
+    ] {
+        let parsed = mathema::from_mathml(xml).unwrap();
+        let latex = parsed.to_latex().unwrap();
+        assert!(latex.contains(r"\frac{a}{b}"), "{latex}");
+        assert!(
+            parsed
+                .diagnostics()
+                .iter()
+                .any(|d| d.message.contains("mpadded") && d.message.contains("mathbackground")),
+            "{:?}",
+            parsed.diagnostics()
+        );
+    }
+}
+
+/// KaTeX's `\boxed{x}` is a frame.
+#[test]
+fn producer_frames_stay_frames() {
+    let xml = r#"<math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><menclose notation="box"><mstyle scriptlevel="0" displaystyle="false"><mi>x</mi></mstyle></menclose></mrow><annotation encoding="application/x-tex">\boxed{x}</annotation></semantics></math>"#;
+    let latex = mathema::from_mathml(xml).unwrap().to_latex().unwrap();
+    assert!(latex.starts_with(r"\boxed{"), "{latex}");
+}
+
+/// A MathML box with a background is a frame around a fill: LaTeX writes
+/// it with `\fcolorbox`, in black where MathML draws the text's color.
+#[test]
+fn filled_mathml_frames_keep_their_frame() {
+    let parsed = mathema::from_mathml(
+        "<menclose notation='box' mathbackground='yellow'><mfrac><mi>a</mi><mi>b</mi></mfrac></menclose>",
+    )
+    .unwrap();
+    let (latex, diagnostics) = parsed.to_latex_with_diagnostics().unwrap();
+    assert_eq!(latex, r"\fcolorbox{black}{yellow}{$\frac{a}{b}$}");
+    assert!(
+        diagnostics.iter().any(|d| d.message.contains("black")),
+        "{diagnostics:?}"
+    );
+    let reread = mathema::from_latex(&latex).unwrap();
+    assert_eq!(reread.to_latex().unwrap(), latex);
 }
 
 #[test]
