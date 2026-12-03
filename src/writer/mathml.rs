@@ -4304,7 +4304,9 @@ fn write_bare_node_fast(
                 if !border.is_empty() {
                     buf.push_str("border-color: ");
                     xml_escape_into(buf, border);
-                    buf.push_str("; ");
+                    if !bg.is_empty() {
+                        buf.push_str("; ");
+                    }
                 }
                 if !bg.is_empty() {
                     buf.push_str("background-color: ");
