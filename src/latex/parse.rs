@@ -209,6 +209,22 @@ fn source_newline_is_hard_break(full_input: &str, newline_at: &str) -> bool {
         .is_some_and(|ch| matches!(ch, '=' | '<' | '>' | ':' | ';'))
 }
 
+/// The command at the start of `input` that cannot be a script argument
+/// and is not rejected elsewhere: a `\color` switch, or a line break.
+fn script_rejected_command(input: &str) -> Option<&'static str> {
+    if input.starts_with("\\\\") {
+        Some("\\\\")
+    } else if strip_control_word(input, "color").is_some() {
+        Some("\\color")
+    } else if strip_control_word(input, "newline").is_some() {
+        Some("\\newline")
+    } else if is_cr_row_separator(input) {
+        Some("\\cr")
+    } else {
+        None
+    }
+}
+
 /// Whether the next command is a text-size or math-style declaration. Keep
 /// in step with the LaTeX writer's `reads_as_nary_body`.
 fn starts_declaration(input: &str) -> bool {
@@ -3619,6 +3635,11 @@ impl LatexCompactParser {
                 self.arena.push_node(CompactNode::Row(NodeSpan::EMPTY)),
             ));
         }
+        if input.as_bytes().first() == Some(&b'\\')
+            && let Some(command) = script_rejected_command(input)
+        {
+            return self.rejected_script_argument(input, command, is_sub);
+        }
         if legacy_font_declaration(input).is_some() {
             // A legacy font declaration is a scope command, not an argument.
             return Err(nom::Err::Error(nom::error::Error::new(
@@ -3659,6 +3680,67 @@ impl LatexCompactParser {
         let arg = self.scope_lone_size(arg);
         // An infix fraction command (`x^\over`) divides no list here.
         self.stray_infix_marker(input, arg)
+    }
+
+    /// A `\color` switch or a line break where a script argument belongs
+    /// (`x^\color{red}a b`, `x^\\`). Neither is an argument: KaTeX rejects
+    /// both ("Got function … with no arguments as superscript"), and TeX
+    /// has no reading that keeps the formula's structure. An error when
+    /// strict. When lenient, with a warning, the color applies to the one
+    /// argument after it, and a line break leaves the script empty and
+    /// stays in the enclosing list.
+    #[cold]
+    #[inline(never)]
+    fn rejected_script_argument<'a>(
+        &mut self,
+        input: &'a str,
+        command: &str,
+        is_sub: bool,
+    ) -> IResult<&'a str, NodeId> {
+        let role = if is_sub { "subscript" } else { "superscript" };
+        let message = format!("got {command} with no arguments as {role}; brace the {role}");
+        if !self.lenient {
+            if self.recovery_context == RecoveryContext::UserSource && self.abort.is_none() {
+                self.abort = Some(Error::LatexParse {
+                    message,
+                    span: self.source_span_of(&input[..command.len()]),
+                });
+            }
+            return Err(nom::Err::Error(nom::error::Error::new(
+                input,
+                nom::error::ErrorKind::Verify,
+            )));
+        }
+        self.push_diagnostic_with_code(
+            Diagnostic {
+                kind: DiagnosticKind::Warning,
+                message,
+                span: self.source_span_of(&input[..command.len()]),
+            },
+            DiagnosticCode::ReaderInterpretation,
+        );
+        if command != "\\color" {
+            // The line break is read by the enclosing list.
+            return Ok((
+                input,
+                self.arena.push_node(CompactNode::Row(NodeSpan::EMPTY)),
+            ));
+        }
+        let (rest, color) = self.parse_color_arg(&input[command.len()..])?;
+        let (rest, _) = ws(rest)?;
+        let (rest, content) = if script_argument_boundary(rest) {
+            (
+                rest,
+                self.arena.push_node(CompactNode::Row(NodeSpan::EMPTY)),
+            )
+        } else {
+            self.parse_script_arg(rest, is_sub)?
+        };
+        let color = self.arena.push_str(&color);
+        Ok((
+            rest,
+            self.arena.push_node(CompactNode::Color { color, content }),
+        ))
     }
 
     /// Report a script argument that is the first digit of a longer number

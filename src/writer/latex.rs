@@ -6933,7 +6933,8 @@ mod tests {
     #[test]
     fn effectively_empty_color_script_argument_is_omitted() {
         let config = Config::default();
-        let input = ",_v76_\\color{\n5sf\n_v}";
+        // Braced: unbraced, a `\color` switch is no script argument.
+        let input = ",_v76_{\\color{\n5sf\n_v}}";
 
         let mut compact = LatexReader::parse_compact(input, &config).unwrap().expr;
         crate::ast::normalize::normalize_compact_expr(&mut compact).unwrap();
@@ -6948,9 +6949,9 @@ mod tests {
         assert_eq!(LatexWriter::write(&heap.expr, &config).unwrap(), ",_v76");
 
         for (input, expected) in [
-            (r"x_\color{red}y", r"x_{\textcolor{red}{y}}"),
+            (r"x_{\color{red}y}", r"x_{\textcolor{red}{y}}"),
             (
-                r"x_\color{red}\mathord{}",
+                r"x_{\color{red}\mathord{}}",
                 r"x_{\textcolor{red}{\mathord{}}}",
             ),
             ("x_\\ ", r"x_{\ }"),

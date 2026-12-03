@@ -215,3 +215,51 @@ fn sideset_line_break_does_not_escape() {
         assert_eq!(stable_latex(input, Format::LaTeX), latex);
     }
 }
+
+// A `\color` switch or a line break is no script argument (KaTeX: "Got
+// function … with no arguments as superscript"): an error when strict; when
+// lenient, a warning, the color on the one argument after it, and the line
+// break left in the list.
+#[test]
+fn switch_or_line_break_is_no_script_argument() {
+    for input in [
+        r"x^\color{red}a b",
+        r"x_\color{red}",
+        r"x^\\",
+        r"x^\newline y",
+        r"x^\cr",
+    ] {
+        let error = convert_with(input, Format::LaTeX, Format::LaTeX, &Config::default())
+            .expect_err(input)
+            .to_string();
+        assert!(error.contains("with no arguments as"), "{input}: {error}");
+    }
+    for (input, latex) in [
+        (r"x^\color{red}a b", r"x^{\textcolor{red}{a}}b"),
+        (r"x^\color{red}{ab}c", r"x^{\textcolor{red}{ab}}c"),
+        (r"x^\\ y", r"x\\ y"),
+        (
+            r"\begin{matrix}x^\\ y\end{matrix}",
+            r"\begin{matrix} x \\ y \end{matrix}",
+        ),
+        (r"^\color{}\colorbox{~}{\bf{}}", ""),
+    ] {
+        let (out, diagnostics) =
+            convert_with_config_and_diagnostics(input, Format::LaTeX, Format::LaTeX, &lenient())
+                .unwrap();
+        assert_eq!(out, latex, "{input}");
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.message.contains("with no arguments as")),
+            "{input}: {diagnostics:?}"
+        );
+        let again = convert_with(&out, Format::LaTeX, Format::LaTeX, &lenient()).unwrap();
+        assert_eq!(again, out, "{input}");
+    }
+    // Braced, both are fine.
+    assert_eq!(
+        stable_latex(r"x^{\color{red}a}b", Format::LaTeX),
+        r"x^{\textcolor{red}{a}}b"
+    );
+}
