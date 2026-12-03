@@ -1053,6 +1053,27 @@ mod tests {
     }
 
     #[test]
+    fn fixed_coordinate_edges() {
+        for (value, places, expected) in [
+            (-0.0, 4, "0.0000"),
+            (-f64::MIN_POSITIVE, 4, "-0.0000"),
+            (0.03125_f64.next_down(), 4, "0.0312"),
+            (0.03125, 4, "0.0313"),
+            (-0.03125, 4, "-0.0313"),
+            (0.99996, 4, "1.0000"),
+            (f64::MAX, 4, "1844674407370955.1615"),
+            (f64::MIN, 6, "-18446744073709.551615"),
+            (f64::NAN, 4, "0.0000"),
+            (f64::INFINITY, 6, "0.000000"),
+            (f64::NEG_INFINITY, 6, "0.000000"),
+        ] {
+            let mut out = String::new();
+            push_fixed(&mut out, value, places);
+            assert_eq!(out, expected, "{value:?}");
+        }
+    }
+
+    #[test]
     fn svg_has_defs_section() {
         let svg = render_embedded(vec![MathNode::Identifier("x".into())]);
         assert!(svg.contains("<defs>"), "should have <defs> section");

@@ -322,6 +322,26 @@ mod tests {
     }
 
     #[test]
+    fn path_coordinate_edges() {
+        for (value, expected) in [
+            (-0.0, "0"),
+            (-f64::MIN_POSITIVE, "0"),
+            (0.03125_f64.next_down(), ".0312"),
+            (0.03125, ".0313"),
+            (-0.03125, "-.0313"),
+            (0.99996, "1"),
+            (f64::MAX, "1844674407370955.1615"),
+            (f64::NAN, "0"),
+            (f64::INFINITY, "0"),
+            (f64::NEG_INFINITY, "0"),
+        ] {
+            let mut pw = PathWriter::with_capacity(0);
+            pw.push_f64(value);
+            assert_eq!(pw.finish(), expected, "{value:?}");
+        }
+    }
+
+    #[test]
     fn collapses_repeated_commands() {
         let mut pw = PathWriter::with_capacity(16);
         pw.cmd(b'L');

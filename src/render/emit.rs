@@ -1871,6 +1871,25 @@ mod tests {
     }
 
     #[test]
+    fn attribute_coordinate_edges() {
+        for (value, expected) in [
+            (-0.0, "0"),
+            (-f64::MIN_POSITIVE, "0"),
+            (0.0005_f64.next_down(), "0"),
+            (0.0005, ".001"),
+            (0.0625_f64.next_down(), ".062"),
+            (-0.0625, "-.063"),
+            (9.9995, "10"),
+            (f64::MAX, "18446744073709551.615"),
+            (f64::MIN, "-18446744073709551.615"),
+        ] {
+            let mut out = String::new();
+            push_f3(&mut out, value);
+            assert_eq!(out, expected, "{value:?}");
+        }
+    }
+
+    #[test]
     fn push_f3_large_values_no_overflow() {
         // Values large enough to overflow u64 when multiplied by 1000
         let mut buf = String::new();
