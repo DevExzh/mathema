@@ -2426,6 +2426,7 @@ mod tests {
             kind: FractionKind::Normal,
             num: Box::new(MathNode::Row(vec![MathNode::Number("1".into())])),
             den: Box::new(MathNode::Row(vec![MathNode::Number("2".into())])),
+            thickness: None,
         }]);
         normalize_expr(&mut expr);
         if let MathNode::Fraction { num, den, .. } = &expr.nodes[0] {
@@ -2585,6 +2586,7 @@ mod tests {
             kind: FractionKind::Normal,
             num: Box::new(MathNode::Row(vec![MathNode::Number("1".into())])),
             den: Box::new(MathNode::Row(vec![MathNode::Number("2".into())])),
+            thickness: None,
         }]));
     }
 
@@ -2614,7 +2616,8 @@ mod tests {
                         MathNode::Row(vec![]), // remove empty
                     ]),
                 ])),
-                den: Box::new(MathNode::Row(vec![MathNode::Number("2".into())])), // unwrap
+                thickness: None,
+                den: Box::new(MathNode::Row(vec![MathNode::Number("2".into())])), // unwrap,
             },
         ]));
     }

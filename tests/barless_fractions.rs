@@ -29,7 +29,7 @@ fn latex_writer_spells_barless_fractions() {
         (r"\genfrac{}{}{.0mu}{}{a}{b}", r"\genfrac{}{}{0pt}{}{a}{b}"),
         (r"x^{a\atop b}c", r"x^{\genfrac{}{}{0pt}{}{a}{b}}c"),
         (r"{a \above 0pt b}", r"\genfrac{}{}{0pt}{}{a}{b}"),
-        (r"{a \above 1pt b}", r"\frac{a}{b}"),
+        (r"{a \above 1pt b}", r"\genfrac{}{}{1pt}{}{a}{b}"),
         // Other delimiters stay a `\left`/`\right` pair around the fraction.
         (
             r"\genfrac{\langle}{|}{0pt}{}{a}{b}",
@@ -101,17 +101,29 @@ fn genfrac_style_and_default_thickness() {
     );
 }
 
-/// A nonzero thickness the AST cannot carry keeps the bar and says so.
+/// A nonzero thickness keeps the bar at that thickness, silently; one that
+/// is no dimension keeps the default bar and says so.
 #[test]
-fn genfrac_custom_thickness_keeps_the_bar_with_a_warning() {
+fn genfrac_custom_thickness_keeps_the_bar() {
     let parsed = from_latex(r"\genfrac{}{}{2pt}{}{a}{b}").unwrap();
+    assert_eq!(parsed.to_latex().unwrap(), r"\genfrac{}{}{2pt}{}{a}{b}");
+    assert!(
+        parsed.to_mathml().unwrap().contains(
+            r#"<mfrac linethickness="0.2em" data-mathema-linethickness="2pt"><mi>a</mi>"#
+        )
+    );
+    assert!(
+        parsed.diagnostics().is_empty(),
+        "{:?}",
+        parsed.diagnostics()
+    );
+    let parsed = from_latex(r"\genfrac{}{}{2pt plus 1pt}{}{a}{b}").unwrap();
     assert_eq!(parsed.to_latex().unwrap(), r"\frac{a}{b}");
-    assert!(parsed.to_mathml().unwrap().contains("<mfrac><mi>a</mi>"));
     assert!(
         parsed
             .diagnostics()
             .iter()
-            .any(|d| d.message.contains("thickness `2pt`")),
+            .any(|d| d.message.contains("thickness `2pt plus 1pt`")),
         "{:?}",
         parsed.diagnostics()
     );
@@ -161,13 +173,18 @@ fn mathml_reader_reads_zero_lengths_as_barless() {
             "{thickness}"
         );
     }
-    for thickness in ["thin", "2px", "0.5em"] {
+    for (thickness, expected) in [
+        ("thin", r"\genfrac{}{}{0.2pt}{}{a}{b}"),
+        ("2px", r"\genfrac{}{}{1.5bp}{}{a}{b}"),
+        ("0.5em", r"\genfrac{}{}{0.5em}{}{a}{b}"),
+        ("medium", r"\frac{a}{b}"),
+    ] {
         let input = format!(
             r#"<math><mfrac linethickness="{thickness}"><mi>a</mi><mi>b</mi></mfrac></math>"#
         );
         assert_eq!(
             from_mathml(&input).unwrap().to_latex().unwrap(),
-            r"\frac{a}{b}",
+            expected,
             "{thickness}"
         );
     }

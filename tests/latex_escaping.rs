@@ -442,6 +442,7 @@ fn every_character_survives_in_every_leaf() {
                     kind: FractionKind::Normal,
                     num: bx(leaf.clone()),
                     den: bx(id("d")),
+                    thickness: None,
                 }],
                 vec![MathNode::Root {
                     index: bx(leaf.clone()),
@@ -901,6 +902,7 @@ fn arb_node() -> impl Strategy<Value = MathNode> {
                 kind: FractionKind::Normal,
                 num: bx(num),
                 den: bx(den),
+                thickness: None,
             }),
             (inner.clone(), inner).prop_map(|(index, radicand)| MathNode::Root {
                 index: bx(index),

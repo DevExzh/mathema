@@ -254,6 +254,7 @@ fn structured_operator_inherits_roman_face_through_composite_boxes() {
         kind: FractionKind::Normal,
         num: Box::new(MathNode::Identifier("a".into())),
         den: Box::new(MathNode::Identifier("b".into())),
+        thickness: None,
     });
     let options = RenderOptions::default();
     for (label, expr) in [

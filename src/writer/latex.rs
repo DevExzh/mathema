@@ -1842,6 +1842,7 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                     kind: FractionKind::Delimited,
                     num,
                     den,
+                    thickness,
                 } = *arena.node(*id)
                 && writes_as_delimiter(open_str)
                 && writes_as_delimiter(close_str)
@@ -1854,7 +1855,11 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                     }
                     buf.push('}');
                 }
-                buf.push_str("{}{}{");
+                buf.push('{');
+                if let Some(thickness) = thickness {
+                    write_rule_thickness(buf, thickness);
+                }
+                buf.push_str("}{}{");
                 write_wrapped_content(buf, arena, num);
                 buf.push_str("}{");
                 write_wrapped_content(buf, arena, den);
@@ -1879,6 +1884,7 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                     kind: FractionKind::NoBar,
                     num,
                     den,
+                    ..
                 } = *arena.node(child_id)
                     // A `\middle` belongs to the `\left…\right` pair, which
                     // `\binom` would not write.
@@ -2175,7 +2181,37 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
             buf.push_str("}}");
         },
 
-        CompactNode::Fraction { kind, num, den } => {
+        CompactNode::Fraction {
+            kind,
+            num,
+            den,
+            thickness: Some(thickness),
+        } if !matches!(kind, FractionKind::NoBar | FractionKind::Skewed) => {
+            // A rule thickness is `\genfrac`'s third argument. Unlike the
+            // infix `\above`, it cannot capture the rest of its row.
+            let style = match kind {
+                FractionKind::Display => "0",
+                FractionKind::Inline => "1",
+                FractionKind::Continued => {
+                    buf.report.add(|| {
+                        "LaTeX has no continued fraction with a rule thickness; written as a display \\genfrac without the \\cfrac strut".to_owned()
+                    });
+                    "0"
+                },
+                _ => "",
+            };
+            buf.push_str("\\genfrac{}{}{");
+            write_rule_thickness(buf, thickness);
+            buf.push_str("}{");
+            buf.push_str(style);
+            buf.push_str("}{");
+            write_wrapped_content(buf, arena, num);
+            buf.push_str("}{");
+            write_wrapped_content(buf, arena, den);
+            buf.push('}');
+        },
+
+        CompactNode::Fraction { kind, num, den, .. } => {
             // A barless fraction is `\genfrac` with a zero rule: unlike the
             // infix `\atop`, it cannot capture the rest of its row.
             let cmd = match kind {
@@ -3936,6 +3972,47 @@ fn write_delim_with_class(buf: &mut LatexBuffer, delim: &str, kind: Option<Symbo
         "\u{2016}" => buf.push_str("\\|"),
         s => buf.push_str(s),
     }
+}
+
+/// A fraction rule thickness as a TeX dimension. KaTeX and pdfTeX read
+/// every TeX unit; CSS pixels are written as big points, a multiple of the
+/// default rule in points of the 0.4pt default, and for pdfLaTeX, whose
+/// `\genfrac` takes no math units, `mu` as ems.
+fn write_rule_thickness(buf: &mut LatexBuffer, thickness: crate::ast::RuleThickness) {
+    use crate::ast::length::product;
+    use crate::ast::{LengthUnit, RuleThickness};
+    let mut text = String::new();
+    let length = match thickness {
+        RuleThickness::Length {
+            value,
+            unit: LengthUnit::Px,
+        } => product(value, Rational::new(3, 4)).map(|value| (value, LengthUnit::Bp)),
+        RuleThickness::Length {
+            value,
+            unit: LengthUnit::Mu,
+        } if buf.latex_profile == LatexProfile::PdfLaTeX => {
+            product(value, Rational::new(1, 18)).map(|value| (value, LengthUnit::Em))
+        },
+        RuleThickness::Length { value, unit } => Some((value, unit)),
+        other => other
+            .relative()
+            .and_then(RuleThickness::relative_points)
+            .map(|value| (value, LengthUnit::Pt)),
+    };
+    match length {
+        Some((value, unit)) => RuleThickness::write_tex_length(&mut text, value, unit),
+        None => {
+            // The exact conversion overflowed; the nearest decimal is as good.
+            let em = match thickness {
+                RuleThickness::Length { value, unit } => {
+                    value.as_f64() * unit.per_unit().as_f64() * 10.0
+                },
+                other => other.relative().map_or(0.4, |factor| factor.as_f64() * 0.4),
+            };
+            text = format!("{em}pt");
+        },
+    }
+    buf.push_str(&text);
 }
 
 fn write_delim(buf: &mut LatexBuffer, delim: &str) {

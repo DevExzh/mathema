@@ -932,7 +932,12 @@ fn layout_node(node: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
                 layout_underover(base, under, over, ctx)
             }
         },
-        MathNode::Fraction { kind, num, den } => layout_fraction(*kind, num, den, ctx),
+        MathNode::Fraction {
+            kind,
+            num,
+            den,
+            thickness,
+        } => layout_fraction(*kind, num, den, *thickness, ctx),
         MathNode::Sqrt(radicand) => layout_sqrt(radicand, None, ctx),
         MathNode::Root { index, radicand } => layout_sqrt(radicand, Some(index), ctx),
         MathNode::Nary {
@@ -2305,9 +2310,12 @@ fn layout_node_arena(
                 layout_underover_arena(ast, base, under, over, arena, ctx)
             }
         },
-        CompactNode::Fraction { kind, num, den } => {
-            layout_fraction_arena(ast, kind, num, den, arena, ctx)
-        },
+        CompactNode::Fraction {
+            kind,
+            num,
+            den,
+            thickness,
+        } => layout_fraction_arena(ast, kind, num, den, thickness, arena, ctx),
         CompactNode::Sqrt(inner) => layout_sqrt_arena(ast, inner, None, arena, ctx),
         CompactNode::Root { index, radicand } => {
             layout_sqrt_arena(ast, radicand, Some(index), arena, ctx)

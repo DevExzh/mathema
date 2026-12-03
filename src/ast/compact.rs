@@ -4,7 +4,7 @@ use super::arena::{AstArena, RuleDashes};
 use super::{
     AccentPosition, ColumnAlign, DisplayStyle, FencedItem, FractionKind, LimitStyle, MathAtomType,
     MathExpr, MathNode, MatrixKind, OperatorAttr, OperatorNameForm, PhantomKind, Rational,
-    StrokeKind, SymbolKind, TextStyle,
+    RuleThickness, StrokeKind, SymbolKind, TextStyle,
 };
 
 // ── Index types ────────────────────────────────────────────────────────
@@ -255,6 +255,8 @@ pub enum CompactNode {
         num: NodeId,
         /// The denominator expression.
         den: NodeId,
+        /// Explicit rule thickness; `None` draws the default rule.
+        thickness: Option<RuleThickness>,
     },
     /// A square root of its single child expression.
     Sqrt(NodeId),
@@ -772,13 +774,19 @@ fn push_math_node(arena: &mut AstArena, node: &MathNode) -> NodeId {
             })
         },
 
-        MathNode::Fraction { kind, num, den } => {
+        MathNode::Fraction {
+            kind,
+            num,
+            den,
+            thickness,
+        } => {
             let num_id = push_math_node(arena, num);
             let den_id = push_math_node(arena, den);
             arena.push_node(CompactNode::Fraction {
                 kind: *kind,
                 num: num_id,
                 den: den_id,
+                thickness: *thickness,
             })
         },
         MathNode::Sqrt(inner) => {
@@ -1276,10 +1284,16 @@ fn reconstruct_bare_node(arena: &AstArena, id: NodeId) -> MathNode {
             movable_limits,
         },
 
-        CompactNode::Fraction { kind, num, den } => MathNode::Fraction {
+        CompactNode::Fraction {
+            kind,
+            num,
+            den,
+            thickness,
+        } => MathNode::Fraction {
             kind,
             num: Box::new(reconstruct_node(arena, num)),
             den: Box::new(reconstruct_node(arena, den)),
+            thickness,
         },
         CompactNode::Sqrt(inner) => MathNode::Sqrt(Box::new(reconstruct_node(arena, inner))),
         CompactNode::Root { index, radicand } => MathNode::Root {
@@ -1908,6 +1922,7 @@ mod tests {
                 kind: FractionKind::Normal,
                 num: id,
                 den: id,
+                thickness: None,
             },
             CompactNode::Sqrt(id),
             CompactNode::Root {
@@ -2080,6 +2095,7 @@ mod tests {
                 kind: FractionKind::Normal,
                 num: Box::new(MathNode::Number("1".into())),
                 den: Box::new(MathNode::Number("2".into())),
+                thickness: None,
             },
             MathNode::Sqrt(Box::new(MathNode::Number("2".into()))),
             MathNode::Root {
@@ -2185,6 +2201,7 @@ mod tests {
                     MathNode::Number("2".into()),
                     MathNode::Identifier("a".into()),
                 ])),
+                thickness: None,
             },
         ]);
         assert_roundtrip(&expr);

@@ -3477,6 +3477,7 @@ impl<'a> MathmlCompactParser<'a> {
                 ));
             }
         }
+        let mut rule = None;
         let kind = if bevelled {
             // The shared AST already has a skewed fraction variant,
             // which is the MathML bevelled presentation.
@@ -3487,16 +3488,22 @@ impl<'a> MathmlCompactParser<'a> {
             if let Some(value) = thickness.as_deref()
                 && !value.trim().eq_ignore_ascii_case("medium")
             {
-                self.style_warning(format!(
-                    "mfrac linethickness=\"{value}\" is not represented; the default fraction rule was used"
-                ));
+                rule = rule_thickness(start, value);
+                if rule.is_none() {
+                    self.style_warning(format!(
+                        "mfrac linethickness=\"{value}\" is not represented; the default fraction rule was used"
+                    ));
+                }
             }
             FractionKind::Normal
         };
         let (num, den) = self.two_child_ids(children);
-        Ok(self
-            .arena
-            .push_node(CompactNode::Fraction { kind, num, den }))
+        Ok(self.arena.push_node(CompactNode::Fraction {
+            kind,
+            num,
+            den,
+            thickness: rule,
+        }))
     }
 
     #[inline(never)]
@@ -5274,6 +5281,27 @@ fn operator_attributes(
 }
 
 /// Whether a MathML length (`0`, `0em`, `0.0pt`, …) is zero.
+/// The thickness of an `mfrac` rule. Mathema's writer keeps a TeX length
+/// MathML lacks in [`LINETHICKNESS_ATTRIBUTE`](crate::writer::mathml::LINETHICKNESS_ATTRIBUTE)
+/// beside the `linethickness` it writes for it; the TeX length counts while
+/// the two still agree.
+fn rule_thickness(
+    start: &quick_xml::events::BytesStart<'_>,
+    value: &str,
+) -> Option<crate::ast::RuleThickness> {
+    use crate::ast::RuleThickness;
+    if let Some(tex) = get_attr(start, crate::writer::mathml::LINETHICKNESS_ATTRIBUTE)
+        && let Some(tex) = RuleThickness::parse_tex_length(&tex)
+    {
+        let mut written = String::new();
+        tex.write_mathml(&mut written);
+        if written == value.trim() {
+            return Some(tex);
+        }
+    }
+    RuleThickness::parse_mathml(value)
+}
+
 fn is_zero_length(value: &str) -> bool {
     parse_length(value).is_some_and(|length| match length {
         MathLength::FontRelative(r)
@@ -8581,7 +8609,7 @@ mod tests {
                 "circle",
             ),
             (
-                r#"<math><mfrac linethickness="2px"><mi>a</mi><mi>b</mi></mfrac></math>"#,
+                r#"<math><mfrac linethickness="thinmathspace"><mi>a</mi><mi>b</mi></mfrac></math>"#,
                 "linethickness",
             ),
             (

@@ -1343,8 +1343,18 @@ impl<'a> Emitter<'a> {
                 self.with_style(style.sup(), |e| e.arg("m:lim", over, fmt));
                 self.close("m:limUpp");
             },
-            CompactNode::Fraction { kind, num, den } => {
+            CompactNode::Fraction {
+                kind,
+                num,
+                den,
+                thickness,
+            } => {
                 let style = kind.forced_style().unwrap_or(self.style);
+                if thickness.is_some()
+                    && !matches!(kind, FractionKind::NoBar | FractionKind::Skewed)
+                {
+                    self.loss("OMML has no fraction rule thickness; written with the default rule");
+                }
                 self.open("m:f");
                 let ty = match kind {
                     FractionKind::Normal | FractionKind::Delimited => None,

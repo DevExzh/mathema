@@ -262,6 +262,7 @@ impl Random {
                 ]),
                 num: self.boxed(d),
                 den: self.boxed(d),
+                thickness: None,
             },
             13 => MathNode::Sqrt(self.boxed(d)),
             14 => MathNode::Root {

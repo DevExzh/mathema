@@ -13,6 +13,8 @@ pub mod attrs;
 pub mod compact;
 mod dangerous;
 mod decimal;
+/// Explicit lengths: the rule thickness of a fraction.
+pub mod length;
 /// Structural normalization passes over the AST.
 pub mod normalize;
 #[cfg(feature = "serde")]
@@ -27,6 +29,7 @@ pub mod visit;
 use std::fmt;
 
 pub use attrs::{ExprMeta, FontSize, NodeAttrs, TypeSize};
+pub use length::{LengthUnit, RuleThickness};
 
 /// A complete math expression with display mode.
 #[derive(Debug, Clone, PartialEq)]
@@ -326,6 +329,10 @@ pub enum MathNode {
         num: Box<MathNode>,
         /// Denominator expression.
         den: Box<MathNode>,
+        /// Explicit rule thickness; `None` draws the default rule. See
+        /// [`RuleThickness`] for how it relates to [`FractionKind::NoBar`].
+        #[cfg_attr(feature = "serde", serde(default))]
+        thickness: Option<RuleThickness>,
     },
     /// Square root
     Sqrt(Box<MathNode>),
@@ -1964,6 +1971,7 @@ mod tests {
                 kind: FractionKind::Normal,
                 num: Box::new(MathNode::Number("1".into())),
                 den: Box::new(MathNode::Number("2".into())),
+                thickness: None,
             },
             MathNode::Sqrt(Box::new(MathNode::Number("2".into()))),
             MathNode::Root {

@@ -585,6 +585,7 @@ mod tests {
             kind: crate::ast::FractionKind::Normal,
             num: Box::new(MathNode::Number("1".into())),
             den: Box::new(MathNode::Number("2".into())),
+            thickness: None,
         };
         assert_eq!(classify_node(&frac), AtomType::Ord);
     }

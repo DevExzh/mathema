@@ -1312,7 +1312,21 @@ impl<'a> Encoder<'a> {
                 self.note_movable(movable_limits);
                 self.over_under(size, base, Some(over), Some(under))
             },
-            CompactNode::Fraction { kind, num, den } => self.fraction(size, kind, num, den),
+            CompactNode::Fraction {
+                kind,
+                num,
+                den,
+                thickness,
+            } => {
+                if thickness.is_some()
+                    && !matches!(kind, FractionKind::NoBar | FractionKind::Skewed)
+                {
+                    self.lose(
+                        "MTEF has no rule thickness for one fraction; written with the default rule",
+                    );
+                }
+                self.fraction(size, kind, num, den)
+            },
             CompactNode::Sqrt(radicand) => self.root(size, radicand, None),
             CompactNode::Root { index, radicand } => self.root(size, radicand, Some(index)),
             CompactNode::Nary { .. } => self.nary(id, size),

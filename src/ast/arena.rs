@@ -1604,12 +1604,14 @@ mod tests {
             kind: FractionKind::Normal,
             num,
             den,
+            thickness: None,
         });
         match *arena.node(frac) {
             CompactNode::Fraction {
                 kind,
                 num: n,
                 den: d,
+                ..
             } => {
                 assert_eq!(kind, FractionKind::Normal);
                 assert_eq!(

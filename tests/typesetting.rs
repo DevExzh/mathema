@@ -746,6 +746,7 @@ mod review {
             kind: mathema::ast::FractionKind::Normal,
             num: Box::new(sized(points(18, 1), pile.clone())),
             den: Box::new(id("d")),
+            thickness: None,
         };
         for nodes in [vec![sized(points(18, 1), pile)], vec![frac]] {
             for version in [MtefVersion::V3, MtefVersion::V5] {
@@ -989,6 +990,7 @@ mod review {
             kind: mathema::ast::FractionKind::Normal,
             num: Box::new(num),
             den: Box::new(id("y")),
+            thickness: None,
         };
         for content in [x(), fraction(x()), fraction(fraction(x()))] {
             let table = |content| MathNode::Array {
@@ -1271,6 +1273,7 @@ mod review {
                         kind: mathema::ast::FractionKind::Normal,
                         num: self.row(depth - 1),
                         den: self.row(depth - 1),
+                        thickness: None,
                     },
                     1 => MathNode::Superscript {
                         base: Box::new(self.leaf()),

@@ -218,6 +218,29 @@ pub(crate) fn space_width_in_em(
     }
 }
 
+/// [`space_width_in_em`] of a width in floating point, for lengths whose
+/// unit conversion need not stay exact.
+#[cfg(feature = "render")]
+pub(crate) fn space_width_in_em_f64(
+    width: f64,
+    basis: super::SpaceBasis,
+    style: MathStyle,
+    size_scale: f64,
+) -> f64 {
+    match basis {
+        super::SpaceBasis::Physical => width,
+        super::SpaceBasis::TextEm => width * size_scale,
+        super::SpaceBasis::MathMu => {
+            let quad = match style.size_class() {
+                1 => 1.171,
+                2 => 1.472,
+                _ => 1.0,
+            };
+            width * quad * style.size_multiplier() * size_scale
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

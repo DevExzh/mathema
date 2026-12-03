@@ -32,6 +32,7 @@ fn layout_fraction_has_depth() {
         kind: FractionKind::Normal,
         num: Box::new(MathNode::Number("1".into())),
         den: Box::new(MathNode::Number("2".into())),
+        thickness: None,
     }]);
     let root = layout_expr(&expr, MathStyle::Display, &default_options());
     assert!(root.height > 0.0);
@@ -86,6 +87,7 @@ fn layout_fraction_display_wider_than_text() {
         kind: FractionKind::Normal,
         num: Box::new(MathNode::Number("1".into())),
         den: Box::new(MathNode::Number("2".into())),
+        thickness: None,
     }];
     let expr_d = MathExpr::inline(frac.clone());
     let expr_t = MathExpr::inline(frac);
@@ -971,6 +973,7 @@ fn atoms_and_faces_of_built_trees() {
             kind: FractionKind::Display,
             num: Box::new(MathNode::Number("12".into())),
             den: Box::new(id("R")),
+            thickness: None,
         }],
     )]);
     assert!(number > 1.0, "{number}");
@@ -1787,11 +1790,13 @@ fn layout_deeply_nested_fraction() {
         kind: FractionKind::Normal,
         num: Box::new(MathNode::Number("1".into())),
         den: Box::new(MathNode::Number("2".into())),
+        thickness: None,
     };
     let outer_frac = MathNode::Fraction {
         kind: FractionKind::Normal,
         num: Box::new(inner_frac),
         den: Box::new(MathNode::Number("3".into())),
+        thickness: None,
     };
     let expr = MathExpr::inline(vec![outer_frac]);
     let root = layout_expr(&expr, MathStyle::Display, &default_options());
@@ -1806,6 +1811,7 @@ fn layout_fraction_nobar() {
         kind: FractionKind::NoBar,
         num: Box::new(MathNode::Number("n".into())),
         den: Box::new(MathNode::Number("k".into())),
+        thickness: None,
     }]);
     let root = layout_expr(&expr, MathStyle::Text, &default_options());
     assert!(root.width > 0.0);
@@ -2542,6 +2548,7 @@ fn delimiter_scales_with_content_height() {
                 sup: Box::new(MathNode::Number("2".into())),
             }),
             den: Box::new(MathNode::Identifier("y".into())),
+            thickness: None,
         })],
     }]);
     let tall = layout_expr(&tall_fenced, MathStyle::Display, &default_options());
@@ -2560,6 +2567,7 @@ fn fraction_bar_visible_at_scriptscript() {
         kind: FractionKind::Normal,
         num: Box::new(MathNode::Number("1".into())),
         den: Box::new(MathNode::Number("2".into())),
+        thickness: None,
     }]);
     let opts = default_options();
     let root = layout_expr(&frac, MathStyle::ScriptScript, &opts);
@@ -2624,6 +2632,7 @@ fn fraction_has_side_padding() {
         kind: FractionKind::Normal,
         num: Box::new(MathNode::Identifier("a".into())),
         den: Box::new(MathNode::Identifier("b".into())),
+        thickness: None,
     }]);
     let frac = layout_expr(&frac_expr, MathStyle::Text, &opts);
 
@@ -2736,6 +2745,7 @@ fn style_switches_match_heap_and_compact_layouts_in_nested_contexts() {
         kind: FractionKind::Normal,
         num: Box::new(MathNode::Identifier("a".into())),
         den: Box::new(MathNode::Identifier("b".into())),
+        thickness: None,
     };
     for (style, marker) in [
         (MathStyle::Display, 0),
@@ -2792,6 +2802,7 @@ fn mathchoice_selects_each_active_style_on_heap_and_compact_paths() {
             kind: FractionKind::Normal,
             num: Box::new(MathNode::Number("1".into())),
             den: Box::new(MathNode::Number("2".into())),
+            thickness: None,
         },
         MathNode::Identifier("t".into()),
         MathNode::Number("s".into()),
@@ -3180,6 +3191,7 @@ fn fraction_binop_spacing_display() {
         kind: FractionKind::Normal,
         num: Box::new(num),
         den: Box::new(den),
+        thickness: None,
     }]);
     let opts = default_options();
     let root = layout_expr(&expr, MathStyle::Display, &opts);
@@ -3729,6 +3741,7 @@ fn leading_scripts_ignore_trailing_ones() {
                     kind: FractionKind::Normal,
                     num: id("a"),
                     den: id("b"),
+                    thickness: None,
                 }),
                 sup: id("n"),
             },
@@ -3948,4 +3961,74 @@ fn cancel_box_stroke_and_scripts_match_the_picture_overlay() {
             );
         }
     }
+}
+
+/// The rule of a fraction with a given thickness is that thick on the heap
+/// and the arena paths, a length in a TeX unit at any style, an `em` the
+/// text font's, `mu` the current style's and a multiple the current default.
+#[test]
+fn fraction_rule_has_the_given_thickness_on_heap_and_arena() {
+    use crate::reader::Reader;
+    use crate::render::arena::LayoutArena;
+
+    fn heap_rule(layout: &LayoutBox) -> Option<f64> {
+        match &layout.kind {
+            BoxKind::Rule { thickness } => Some(*thickness),
+            BoxKind::HBox { children } | BoxKind::VBox { children } => {
+                children.iter().find_map(|child| heap_rule(&child.layout))
+            },
+            _ => None,
+        }
+    }
+    fn arena_rule(arena: &LayoutArena, id: crate::render::arena::LayoutBoxId) -> Option<f64> {
+        match arena.get(id).kind {
+            ArenaBoxKind::Rule { thickness } => Some(thickness),
+            ArenaBoxKind::HBox { children } | ArenaBoxKind::VBox { children } => arena
+                .children(children)
+                .iter()
+                .find_map(|child| arena_rule(arena, child.id)),
+            _ => None,
+        }
+    }
+
+    let default_script = TexParams::for_size_class(1).rule_thickness * 0.7;
+    let cases = [
+        (r"\genfrac{}{}{2pt}{}{a}{b}", 0.2),
+        (r"\scriptstyle\genfrac{}{}{2pt}{}{a}{b}", 0.2),
+        (r"\scriptstyle\genfrac{}{}{.1em}{}{a}{b}", 0.1),
+        (r"\genfrac{}{}{18mu}{}{a}{b}", 1.0),
+        (r"\scriptstyle\genfrac{}{}{18mu}{}{a}{b}", 1.171 * 0.7),
+        (r"\genfrac{}{}{1in}{}{a}{b}", 7.227),
+        (r"\genfrac{}{}{2px}{}{a}{b}", 0.2 * 803.0 / 800.0),
+        (r"\genfrac{}{}{-1pt}{}{a}{b}", f64::NAN),
+        (r"\scriptstyle\frac{a}{b}", default_script),
+    ];
+    let config = crate::error::Config::default();
+    let options = default_options();
+    for (input, expected) in cases {
+        let parsed = crate::reader::latex::LatexReader::parse_compact(input, &config).unwrap();
+        let heap = layout_expr(&parsed.expr.to_math_expr(), MathStyle::Display, &options);
+        let mut arena = LayoutArena::new();
+        let root =
+            LayoutBuilder::new(MathStyle::Display, &options).layout(&mut arena, &parsed.expr);
+        let (heap, arena) = (heap_rule(&heap), arena_rule(&arena, root));
+        assert_eq!(heap, arena, "{input}");
+        if expected.is_nan() {
+            assert_eq!(heap, None, "{input}: a negative rule is not drawn");
+        } else {
+            let thickness = heap.unwrap_or_else(|| panic!("{input}: no rule"));
+            assert!((thickness - expected).abs() < 1e-9, "{input}: {thickness}");
+        }
+    }
+    // A multiple of the default rule scales with the style.
+    let relative = |style| {
+        let expr = MathExpr::inline(vec![MathNode::Fraction {
+            kind: FractionKind::Normal,
+            num: Box::new(MathNode::Identifier("a".into())),
+            den: Box::new(MathNode::Identifier("b".into())),
+            thickness: Some(RuleThickness::Relative(Rational::new(3, 1))),
+        }]);
+        heap_rule(&layout_expr(&expr, style, &options)).unwrap()
+    };
+    assert!((relative(MathStyle::Script) - 3.0 * default_script).abs() < 1e-9);
 }

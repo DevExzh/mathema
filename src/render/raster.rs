@@ -3410,6 +3410,7 @@ mod tests {
             kind: FractionKind::Normal,
             num: Box::new(MathNode::Number("1".into())),
             den: Box::new(MathNode::Number("2".into())),
+            thickness: None,
         }]);
         assert!(png.len() > 100, "fraction should produce non-trivial image");
     }

@@ -7,11 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.1.0] - Unreleased
 
+### Breaking
+
+- `MathNode::Fraction` and `CompactNode::Fraction` have a new field,
+  `thickness: Option<RuleThickness>`. Code that builds a fraction must set
+  it (`None` for the default rule), and patterns that list every field need
+  `thickness` or `..`. Serialized ASTs carry the field; documents without it
+  still deserialize, as `None`.
+
 ### Added
 
 - The MathML reader finds embedded `<math>` elements in XML documents and
   fragments, including XHTML and SVG wrappers. It preserves surrounding text
   and reads multiple formulas in document order.
+- Fractions keep an explicit rule thickness (`ast::RuleThickness`, with
+  `ast::LengthUnit`): `\genfrac`'s third argument, the dimension of
+  `\above` and `\abovewithdelims` (both drawn at the default thickness with
+  a warning before), and MathML `linethickness` (lengths, percentages,
+  unitless multiples, `thin` and `thick`; `medium` is the default rule). A
+  zero thickness is still a barless fraction (`FractionKind::NoBar`), so no
+  reader produces an explicit zero. The LaTeX writer spells a thickness as
+  `\genfrac{…}{…}{<dimen>}{…}`, for pdfLaTeX with `mu` as ems; MathML writes
+  `linethickness`, keeping a TeX unit MathML lacks (`2pt`) in ems with the
+  TeX length in `data-mathema-linethickness` for the reader. OMML, MTEF and
+  UnicodeMath have no thickness and report its loss. Rendering follows
+  TeXBook Rule 15 with the given θ: the rule is θ thick and clears the
+  numerator and denominator by 3θ in display style and θ otherwise, as TeX
+  and KaTeX do (XeTeX with an OpenType math font keeps the font's gap
+  minimums instead). A negative thickness draws no rule.
+
 - `Config::with_max_output_bytes` and `Config::with_max_pixels` select service
   budgets. The CLI accepts `--max-output-bytes` on `convert` and `render`
   and `--max-pixels` on raster `render`. Both flags accept `unlimited`.

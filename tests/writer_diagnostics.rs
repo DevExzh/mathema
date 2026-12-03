@@ -38,6 +38,7 @@ fn mathml_preserves_skewed_fraction_presentation() {
         kind: FractionKind::Skewed,
         num: Box::new(MathNode::Identifier("a".into())),
         den: Box::new(MathNode::Identifier("b".into())),
+        thickness: None,
     }]))
     .unwrap();
     let (output, diags) =

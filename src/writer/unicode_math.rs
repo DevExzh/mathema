@@ -91,6 +91,13 @@ fn unicode_math_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
         CompactNode::Reflect { .. } => {
             Some("UnicodeMath writes the content of a reflected box without mirroring it".into())
         },
+        CompactNode::Fraction {
+            kind,
+            thickness: Some(_),
+            ..
+        } if !matches!(kind, FractionKind::NoBar | FractionKind::Skewed) => Some(
+            "UnicodeMath has no fraction rule thickness; the fraction was written with the default rule".into(),
+        ),
         CompactNode::Rule { .. } => {
             Some("UnicodeMath cannot represent a rule (\\rule/\\hline); it was dropped".into())
         },
@@ -928,7 +935,7 @@ fn write_node(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
             );
         },
 
-        MathNode::Fraction { num, den, kind } => {
+        MathNode::Fraction { num, den, kind, .. } => {
             let style = kind.forced_style().unwrap_or(style);
             write_fraction_arg(out, num, style.fracnum());
             out.push(fraction_operator(*kind));
@@ -3907,7 +3914,7 @@ fn write_node_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
             );
         },
 
-        CompactNode::Fraction { num, den, kind } => {
+        CompactNode::Fraction { num, den, kind, .. } => {
             let style = kind.forced_style().unwrap_or(style);
             write_fraction_arg_c(out, arena, num, style.fracnum());
             out.push(fraction_operator(kind));
@@ -5318,6 +5325,7 @@ mod tests {
             kind: FractionKind::Normal,
             num: Box::new(MathNode::Number("1".into())),
             den: Box::new(MathNode::Number("2".into())),
+            thickness: None,
         });
         assert_eq!(output, "1/2");
     }

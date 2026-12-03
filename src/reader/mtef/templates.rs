@@ -689,7 +689,12 @@ impl Decoder<'_> {
             Desc::Fraction(kind) => {
                 let num = self.take_or_empty(&mut slots, 0)?;
                 let den = self.take_or_empty(&mut slots, 1)?;
-                Item::Node(self.node(CompactNode::Fraction { kind, num, den })?)
+                Item::Node(self.node(CompactNode::Fraction {
+                    kind,
+                    num,
+                    den,
+                    thickness: None,
+                })?)
             },
             Desc::Bar { under, double } => {
                 let mut id = self.take_or_empty(&mut slots, 0)?;

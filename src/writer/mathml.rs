@@ -1952,7 +1952,12 @@ fn write_node_in(
             display_style,
         ),
 
-        MathNode::Fraction { kind, num, den } => {
+        MathNode::Fraction {
+            kind,
+            num,
+            den,
+            thickness,
+        } => {
             let forced = kind.forced_style();
             if let Some(style) = forced {
                 start_math_style(w, style)?;
@@ -1963,6 +1968,12 @@ fn write_node_in(
                 elem.push_attribute(("linethickness", "0"));
             } else if *kind == FractionKind::Skewed {
                 elem.push_attribute(("bevelled", "true"));
+            } else if let Some(thickness) = thickness {
+                let (value, tex) = linethickness(*thickness);
+                elem.push_attribute(("linethickness", value.as_str()));
+                if let Some(tex) = tex {
+                    elem.push_attribute((LINETHICKNESS_ATTRIBUTE, tex.as_str()));
+                }
             }
             w.write_event(Event::Start(elem)).map_err(to_err)?;
             write_argument(w, num, style.fracnum())?;
@@ -2794,6 +2805,21 @@ fn write_mspace(w: &mut XmlWriter, width: Rational, physical: Option<Rational>) 
 
 /// The TeX length of a physical space on its `mspace`, in TeX points.
 pub(crate) const KERN_ATTRIBUTE: &str = "data-mathema-kern";
+
+/// The TeX length of an `mfrac` rule whose unit MathML lacks, beside the
+/// `linethickness` in ems written for it.
+pub(crate) const LINETHICKNESS_ATTRIBUTE: &str = "data-mathema-linethickness";
+
+/// The `linethickness` of a rule, and the TeX length to keep beside it.
+fn linethickness(thickness: crate::ast::RuleThickness) -> (String, Option<String>) {
+    let mut value = String::new();
+    let tex = thickness.write_mathml(&mut value).map(|(length, unit)| {
+        let mut tex = String::new();
+        crate::ast::RuleThickness::write_tex_length(&mut tex, length, unit);
+        tex
+    });
+    (value, tex)
+}
 
 /// The `mathvariant` of an `mi`. One of several letters is upright by itself,
 /// one of a single letter italic, whatever style an `mstyle` around has
@@ -3907,7 +3933,12 @@ fn write_bare_node_fast(
             display_style,
         ),
 
-        CompactNode::Fraction { kind, num, den } => {
+        CompactNode::Fraction {
+            kind,
+            num,
+            den,
+            thickness,
+        } => {
             let forced = kind.forced_style();
             if let Some(style) = forced {
                 start_math_style_fast(buf, style);
@@ -3917,6 +3948,17 @@ fn write_bare_node_fast(
                 buf.push_str("<mfrac linethickness=\"0\">");
             } else if kind == FractionKind::Skewed {
                 buf.push_str("<mfrac bevelled=\"true\">");
+            } else if let Some(thickness) = thickness {
+                let (value, tex) = linethickness(thickness);
+                buf.push_str("<mfrac linethickness=\"");
+                buf.push_str(&value);
+                if let Some(tex) = tex {
+                    buf.push_str("\" ");
+                    buf.push_str(LINETHICKNESS_ATTRIBUTE);
+                    buf.push_str("=\"");
+                    buf.push_str(&tex);
+                }
+                buf.push_str("\">");
             } else {
                 buf.push_str("<mfrac>");
             }
@@ -5744,6 +5786,7 @@ mod tests {
             kind: FractionKind::Normal,
             num: Box::new(MathNode::Number("1".into())),
             den: Box::new(MathNode::Number("2".into())),
+            thickness: None,
         });
         assert!(output.contains("<mfrac>"));
         assert!(output.contains("<mn>1</mn>"));

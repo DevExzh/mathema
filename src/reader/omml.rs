@@ -2576,9 +2576,12 @@ impl<'i> Parser<'i> {
         }
         let num = self.or_empty(num);
         let den = self.or_empty(den);
-        Ok(self
-            .arena
-            .push_node(CompactNode::Fraction { kind, num, den }))
+        Ok(self.arena.push_node(CompactNode::Fraction {
+            kind,
+            num,
+            den,
+            thickness: None,
+        }))
     }
 
     /// `m:func` (§22.1.2.39): `fName`, `e`, read as

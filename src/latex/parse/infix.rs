@@ -77,6 +77,8 @@ pub(super) struct InfixFraction {
     at: Place,
     /// Whether the fraction draws a rule (`\over`, a nonzero `\above`).
     has_rule: bool,
+    /// The thickness of `\above`'s rule, when it is a dimension.
+    thickness: Option<crate::ast::RuleThickness>,
     /// The fence delimiters; empty strings for none.
     open: StrId,
     close: StrId,
@@ -117,10 +119,9 @@ impl LatexCompactParser {
                 (input, self.arena.push_str(open), self.arena.push_str(close))
             },
         };
-        // The AST has no rule thickness: a zero one reads as `\atop`, any
-        // other as `\over`.
-        let (input, has_rule) = match command {
-            InfixCommand::Over | InfixCommand::OverWithDelims => (input, true),
+        // A zero rule thickness reads as `\atop`.
+        let (input, (has_rule, thickness)) = match command {
+            InfixCommand::Over | InfixCommand::OverWithDelims => (input, (true, None)),
             InfixCommand::Above | InfixCommand::AboveWithDelims => {
                 self.parse_infix_rule(input, command, span)?
             },
@@ -128,7 +129,7 @@ impl LatexCompactParser {
             | InfixCommand::Choose
             | InfixCommand::Brace
             | InfixCommand::Brack
-            | InfixCommand::AtopWithDelims => (input, false),
+            | InfixCommand::AtopWithDelims => (input, (false, None)),
         };
         let fraction = InfixFraction {
             node: NodeId::NONE,
@@ -136,6 +137,7 @@ impl LatexCompactParser {
             span,
             at,
             has_rule,
+            thickness,
             open,
             close,
         };
@@ -168,11 +170,11 @@ impl LatexCompactParser {
     }
 
     /// The `<dimen>` of `\above`/`\abovewithdelims`: whether the fraction
-    /// has a rule. As with `\genfrac`, a zero thickness drops the rule and
-    /// any other is drawn at the default thickness, with a warning. As in
-    /// KaTeX and MathJax the dimension may be braced (`\above{1pt}`). A
-    /// dimension register (`\fboxrule`) is a dimension the parser cannot
-    /// evaluate, so it too is drawn at the default thickness. No dimension
+    /// has a rule, and its thickness. As with `\genfrac`, a zero thickness
+    /// drops the rule and any other is the rule's thickness. As in KaTeX and
+    /// MathJax the dimension may be braced (`\above{1pt}`). A dimension
+    /// register (`\fboxrule`) is a dimension the parser cannot evaluate, so
+    /// it is drawn at the default thickness, with a warning. No dimension
     /// at all is an error when strict, as in TeX ("Missing number") and
     /// MathJax ("Missing dimension"); lenient, a warning and the rule. So is
     /// a number without a unit (TeX's "Illegal unit of measure"), which
@@ -182,25 +184,26 @@ impl LatexCompactParser {
         input: &'a str,
         command: InfixCommand,
         span: Option<Span>,
-    ) -> IResult<&'a str, bool> {
+    ) -> IResult<&'a str, (bool, Option<crate::ast::RuleThickness>)> {
         let name = command.name();
         let (input, _) = ws(input)?;
-        let braced = crate::latex::capture_braced(input).and_then(|(rest, body)| {
-            match dimension::parse(body.trim()) {
-                Ok((tail, dim)) if tail.trim().is_empty() => Some((rest, body.trim(), dim)),
-                _ => None,
-            }
-        });
+        let braced =
+            crate::latex::capture_braced(input).and_then(
+                |(rest, body)| match dimension::thickness(body.trim()) {
+                    Ok((tail, dim)) if tail.trim().is_empty() => Some((rest, body.trim(), dim)),
+                    _ => None,
+                },
+            );
         let parsed = match braced {
             Some(parsed) => Some(parsed),
-            None => match dimension::parse(input) {
+            None => match dimension::thickness(input) {
                 Ok((rest, dim)) => Some((rest, input[..input.len() - rest.len()].trim(), dim)),
                 Err(nom::Err::Failure(failure)) => return Err(nom::Err::Failure(failure)),
                 Err(_) => None,
             },
         };
-        if let Some((rest, text, dim)) = parsed {
-            if dim.unit.is_none() {
+        if let Some((rest, text, (thickness, width, unit))) = parsed {
+            if unit.is_none() {
                 self.infix_error(
                     input,
                     format!("illegal unit of measure in `{text}` after \\{name}"),
@@ -208,15 +211,10 @@ impl LatexCompactParser {
                     "read it as points",
                 )?;
             }
-            if dim.width.num == 0 {
-                return Ok((rest, false));
+            if width.num == 0 {
+                return Ok((rest, (false, None)));
             }
-            self.infix_warn(
-                input,
-                format!("\\{name} rule thickness `{text}` is drawn at the default thickness"),
-                None,
-            );
-            return Ok((rest, true));
+            return Ok((rest, (true, Some(thickness))));
         }
         if let Some(register) = dimension_register(input) {
             self.infix_warn(
@@ -225,7 +223,7 @@ impl LatexCompactParser {
                 None,
             );
             let (rest, _) = ws(&input[register.len()..])?;
-            return Ok((rest, true));
+            return Ok((rest, (true, None)));
         }
         self.infix_error(
             input,
@@ -233,7 +231,7 @@ impl LatexCompactParser {
             span,
             "drew the default rule",
         )?;
-        Ok((input, true))
+        Ok((input, (true, None)))
     }
 
     /// An error when strict; otherwise a warning noting the recovery.
@@ -363,9 +361,12 @@ impl LatexCompactParser {
         } else {
             FractionKind::NoBar
         };
-        let frac_id = self
-            .arena
-            .push_node(CompactNode::Fraction { kind, num, den });
+        let frac_id = self.arena.push_node(CompactNode::Fraction {
+            kind,
+            num,
+            den,
+            thickness: marker.thickness.filter(|_| marker.has_rule),
+        });
         if self.arena.str_val(marker.open).is_empty() && self.arena.str_val(marker.close).is_empty()
         {
             return frac_id;

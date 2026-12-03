@@ -124,3 +124,31 @@ pub(super) fn glue_component(input: &str) -> Option<(&str, &'static str)> {
     }
     finite_unit(rest).map(|(tail, unit)| (tail, unit.name))
 }
+
+/// A fraction rule thickness: the dimension with its number and unit as
+/// written, and the dimension in ems. A number without a unit reads as
+/// points, as [`parse`] does; `px` is pdfTeX's and KaTeX's big point.
+pub(super) fn thickness(
+    input: &str,
+) -> IResult<&str, (crate::ast::RuleThickness, Rational, Option<&'static str>)> {
+    use crate::ast::{LengthUnit, RuleThickness};
+    let (rest, dimension) = parse(input)?;
+    let too_large =
+        || nom::Err::Failure(nom::error::Error::new(input, nom::error::ErrorKind::Verify));
+    let (decimal, negative, _) = coefficient(input).ok_or_else(too_large)?;
+    let sign = Rational::new(if negative { -1 } else { 1 }, 1);
+    let value = Rational::from_scaled_decimal(decimal, sign).ok_or_else(too_large)?;
+    let unit = match dimension.unit {
+        None => LengthUnit::Pt,
+        Some("px") => LengthUnit::Bp,
+        Some(name) => LengthUnit::from_name(name).ok_or_else(too_large)?,
+    };
+    Ok((
+        rest,
+        (
+            RuleThickness::length(value, unit),
+            dimension.width,
+            dimension.unit,
+        ),
+    ))
+}

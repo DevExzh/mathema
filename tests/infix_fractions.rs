@@ -23,7 +23,7 @@ fn lenient() -> Config {
 const FORMS: &[(&str, &str)] = &[
     (r"a \over b", r"\frac{a}{b}"),
     (r"a \atop b", r"\genfrac{}{}{0pt}{}{a}{b}"),
-    (r"a \above 1pt b", r"\frac{a}{b}"),
+    (r"a \above 1pt b", r"\genfrac{}{}{1pt}{}{a}{b}"),
     (r"a \choose b", r"\binom{a}{b}"),
     (r"a \brack b", r"\genfrac[]{0pt}{}{a}{b}"),
     (r"a \overwithdelims() b", r"\left( \frac{a}{b} \right)"),
@@ -368,7 +368,7 @@ fn large_operator_before_a_declaration_and_infix_is_the_numerator() {
     for (input, equivalent) in [
         (r"\sum \bf \over", r"\frac{\sum}{}"),
         (r"\int \bf \brace", r"\genfrac\{\}{0pt}{}{\int}{}"),
-        (r"\sum \rm \above 1pt", r"\frac{\sum}{}"),
+        (r"\sum \rm \above 1pt", r"\genfrac{}{}{1pt}{}{\sum}{}"),
     ] {
         assert_eq!(
             from_latex(input)
@@ -537,7 +537,7 @@ fn above_dimension_forms() {
         from_latex(r"{a\above{0pt} b}").unwrap().expr(),
         from_latex(r"{a\atop b}").unwrap().expr()
     );
-    for input in [r"{a\above 1 b}", r"{a\above{2} b}"] {
+    for (input, points) in [(r"{a\above 1 b}", "1pt"), (r"{a\above{2} b}", "2pt")] {
         let error = strict_error(input);
         assert!(
             error.contains("illegal unit of measure"),
@@ -546,7 +546,9 @@ fn above_dimension_forms() {
         assert_eq!(lenient_warnings(input, "illegal unit"), 1, "{input}");
         assert_eq!(
             from_latex_with(input, &lenient()).unwrap().expr(),
-            from_latex(r"\frac{a}{b}").unwrap().expr(),
+            from_latex(&format!(r"\genfrac{{}}{{}}{{{points}}}{{}}{{a}}{{b}}"))
+                .unwrap()
+                .expr(),
             "{input}"
         );
     }
@@ -556,7 +558,10 @@ fn above_dimension_forms() {
 #[test]
 fn infix_warnings_are_not_repeated() {
     for (input, text) in [
-        (r"\begin{matrix} a \above 2pt b \end{matrix}", "thickness"),
+        (
+            r"\begin{matrix} a \above\fboxrule b \end{matrix}",
+            "thickness",
+        ),
         (
             r"\begin{matrix} a \above b \end{matrix}",
             "missing dimension",
@@ -568,7 +573,10 @@ fn infix_warnings_are_not_repeated() {
     }
     // Two commands are two warnings.
     assert_eq!(
-        lenient_warnings(r"{a \above 2pt b} + {c \above 2pt d}", "thickness"),
+        lenient_warnings(
+            r"{a \above\fboxrule b} + {c \above\fboxrule d}",
+            "thickness"
+        ),
         2
     );
 }

@@ -194,6 +194,7 @@ fn records5_core_template_selectors_are_written() {
             kind: FractionKind::Normal,
             num: Box::new(MathNode::Number("1".into())),
             den: Box::new(MathNode::Number("2".into())),
+            thickness: None,
         })
         .contains("03000b00")
     );
@@ -286,6 +287,7 @@ fn fraction_roundtrip() {
         kind: FractionKind::Normal,
         num: Box::new(MathNode::Number("1".into())),
         den: Box::new(MathNode::Number("2".into())),
+        thickness: None,
     });
     assert!(!expr.nodes.is_empty());
     assert!(matches!(&expr.nodes[0], MathNode::Fraction { .. }));
@@ -1223,6 +1225,7 @@ fn zero_spaces_before_leading_scripts_do_not_accumulate() {
                 MathNode::Identifier("b".into()),
                 space(),
             ])),
+            thickness: None,
         },
         MathNode::PreScripts {
             base: Box::new(MathNode::Symbol(

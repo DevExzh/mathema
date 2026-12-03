@@ -700,6 +700,7 @@ impl<'a> MathmlCompactParser<'a> {
             kind: FractionKind::Normal,
             num,
             den,
+            thickness: None,
         })
     }
     fn c_overbar(&mut self, base: NodeId) -> NodeId {

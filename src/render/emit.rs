@@ -1458,6 +1458,7 @@ mod tests {
             kind: FractionKind::Normal,
             num: Box::new(MathNode::Number("1".into())),
             den: Box::new(MathNode::Number("2".into())),
+            thickness: None,
         }]);
         assert!(svg.contains("<rect")); // fraction bar
     }
@@ -1675,8 +1676,10 @@ mod tests {
                     kind: FractionKind::Normal,
                     num: Box::new(MathNode::Number("1".into())),
                     den: Box::new(MathNode::Number("2".into())),
+                    thickness: None,
                 }),
                 den: Box::new(MathNode::Number("3".into())),
+                thickness: None,
             })],
         }]);
         // Tall delimiters should use <path> instead of <text> for the parens
@@ -1697,6 +1700,7 @@ mod tests {
             kind: FractionKind::Normal,
             num: Box::new(MathNode::Number("1".into())),
             den: Box::new(MathNode::Number("2".into())),
+            thickness: None,
         }]);
         assert!(svg.contains("<rect"), "display fraction should have bar");
         assert!(svg.contains("1"));

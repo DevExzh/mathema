@@ -418,7 +418,7 @@ impl Lowering<'_> {
                 *base = self.base(*base, context);
                 *over = self.single(*over, sup);
             },
-            CompactNode::Fraction { kind, num, den } => {
+            CompactNode::Fraction { kind, num, den, .. } => {
                 let style = kind.forced_style().unwrap_or(context.style);
                 // A skewed fraction is written as an ordinary one.
                 let (above, below) = (style.fracnum(), style.fracden());

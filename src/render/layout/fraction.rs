@@ -6,11 +6,72 @@ use super::*;
 const CONTINUED_STRUT_HEIGHT: f64 = 0.84;
 const CONTINUED_STRUT_DEPTH: f64 = 0.36;
 
-/// TeXBook Rule 15: fraction layout.
+/// The rule of a fraction: TeX's θ, in ems.
+struct Rule {
+    thickness: f64,
+    /// Whether θ was given rather than the font's default.
+    explicit: bool,
+}
+
+impl Rule {
+    fn new(
+        kind: FractionKind,
+        thickness: Option<RuleThickness>,
+        p: &TexParams,
+        size: f64,
+        style: MathStyle,
+        size_scale: f64,
+    ) -> Self {
+        let default = p.rule_thickness * size;
+        match (kind, thickness) {
+            (FractionKind::NoBar, _) => Self {
+                thickness: 0.0,
+                explicit: false,
+            },
+            (FractionKind::Skewed, _) | (_, None) => Self {
+                thickness: default,
+                explicit: false,
+            },
+            (_, Some(given)) => {
+                let thickness = given.resolve_em(default, style, size_scale);
+                Self {
+                    // A rule beyond TeX's largest dimension is no rule a
+                    // reader can produce; keep the box finite.
+                    thickness: if thickness.is_finite() {
+                        thickness.clamp(-MAX_RULE_EM, MAX_RULE_EM)
+                    } else {
+                        default
+                    },
+                    explicit: true,
+                }
+            },
+        }
+    }
+
+    /// Rule 15d's minimum clearance φ between the rule and either part:
+    /// 3θ in display style, θ otherwise. The default rule takes it from the
+    /// font's gap constants, which are these multiples of its thickness.
+    fn clearance(&self, display: bool, p: &TexParams, gap_size: f64) -> f64 {
+        let theta = if self.explicit {
+            self.thickness
+        } else {
+            p.rule_thickness * gap_size
+        };
+        if display { 3.0 * theta } else { theta }
+    }
+}
+
+/// TeX's largest dimension, 16383.99998pt, in ten-point ems.
+const MAX_RULE_EM: f64 = 1638.4;
+
+/// TeXBook Rule 15: fraction layout. A zero rule thickness (θ = 0) takes
+/// Rule 15c's barless shifts and gap; any other takes Rule 15d's, and a
+/// negative one draws no rule.
 pub(super) fn layout_fraction(
     kind: FractionKind,
     num: &MathNode,
     den: &MathNode,
+    thickness: Option<RuleThickness>,
     ctx: &LayoutCtx,
 ) -> LayoutBox {
     // Override context style for \dfrac (Display) and \tfrac (Inline)
@@ -44,10 +105,8 @@ pub(super) fn layout_fraction(
         num_box.depth = num_box.depth.max(CONTINUED_STRUT_DEPTH * size);
     }
 
-    let bar_thickness = match kind {
-        FractionKind::NoBar => 0.0,
-        _ => p.rule_thickness * size,
-    };
+    let rule = Rule::new(kind, thickness, &p, size, ctx.style, ctx.size_scale);
+    let bar_thickness = rule.thickness;
 
     // Shifts from axis (num3 used for no-bar fractions in non-display styles)
     let (num_shift, den_shift) = if ctx.branch_style().is_display() {
@@ -68,13 +127,9 @@ pub(super) fn layout_fraction(
     } else {
         size
     };
-    if bar_thickness > 0.0 {
+    if bar_thickness != 0.0 {
         // Clearance from bar: at least 3*bar_thickness in display, 1*bar_thickness otherwise
-        let min_clearance = if ctx.branch_style().is_display() {
-            3.0 * p.rule_thickness * gap_size
-        } else {
-            p.rule_thickness * gap_size
-        };
+        let min_clearance = rule.clearance(ctx.branch_style().is_display(), &p, gap_size);
 
         let num_clearance = (num_up - num_box.depth) - (axis + bar_thickness / 2.0);
         if num_clearance < min_clearance {
@@ -139,6 +194,7 @@ pub(super) fn layout_fraction_arena(
     kind: FractionKind,
     num: NodeId,
     den: NodeId,
+    thickness: Option<RuleThickness>,
     arena: &mut LayoutArena,
     ctx: &ArenaLayoutCtx,
 ) -> LayoutBoxId {
@@ -187,10 +243,8 @@ pub(super) fn layout_fraction_arena(
         num_d
     };
 
-    let bar_thickness = match kind {
-        FractionKind::NoBar => 0.0,
-        _ => p.rule_thickness * size,
-    };
+    let rule = Rule::new(kind, thickness, &p, size, ctx.style, ctx.size_scale);
+    let bar_thickness = rule.thickness;
 
     let (num_shift, den_shift) = if ctx.branch_style().is_display() {
         (p.num1 * size, p.denom1 * size)
@@ -209,12 +263,8 @@ pub(super) fn layout_fraction_arena(
     } else {
         size
     };
-    if bar_thickness > 0.0 {
-        let min_clearance = if ctx.branch_style().is_display() {
-            3.0 * p.rule_thickness * gap_size
-        } else {
-            p.rule_thickness * gap_size
-        };
+    if bar_thickness != 0.0 {
+        let min_clearance = rule.clearance(ctx.branch_style().is_display(), &p, gap_size);
 
         let num_clearance = (num_up - num_d) - (axis + bar_thickness / 2.0);
         if num_clearance < min_clearance {

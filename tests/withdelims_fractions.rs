@@ -34,7 +34,10 @@ fn withdelims_reads_as_genfrac() {
             r"\genfrac\{\}{0pt}{}{a}{b}",
         ),
         (r"{a \abovewithdelims[] 0.0em b}", r"{a \brack b}"),
-        (r"{a \abovewithdelims\{\} 2pt b}", r"\genfrac\{\}{}{}{a}{b}"),
+        (
+            r"{a \abovewithdelims\{\} 2pt b}",
+            r"\genfrac\{\}{2pt}{}{a}{b}",
+        ),
         (r"{a \overwithdelims.) b}", r"\genfrac.){}{}{a}{b}"),
         (r"{a \overwithdelims.. b}", r"{a \over b}"),
         (r"{a \atopwithdelims.. b}", r"{a \atop b}"),
@@ -43,7 +46,7 @@ fn withdelims_reads_as_genfrac() {
     ];
     for (input, equivalent) in cases {
         let parsed = from_latex(input).unwrap_or_else(|e| panic!("{input}: {e}"));
-        if equivalent.contains("{}{}{") {
+        if equivalent.contains("{}{}{") || equivalent.contains("{2pt}") {
             assert_eq!(parsed.to_mathml().unwrap(), mathml(equivalent), "{input}");
         } else {
             assert_eq!(
@@ -68,7 +71,7 @@ fn withdelims_latex_round_trip() {
         (r"{a \atopwithdelims() b}", r"\binom{a}{b}"),
         (
             r"{a \abovewithdelims\{\} 2pt b}",
-            r"\left\{ \frac{a}{b} \right\}",
+            r"\left\{ \genfrac{}{}{2pt}{}{a}{b} \right\}",
         ),
         (
             r"{a \abovewithdelims\{\} 0pt b}",
@@ -155,21 +158,24 @@ fn genfrac_dot_is_the_null_delimiter() {
     );
 }
 
-/// `\above` and `\abovewithdelims` warn about a nonzero thickness the AST
-/// cannot carry, as `\genfrac` does; a zero one is silent.
+/// `\above` and `\abovewithdelims` keep a nonzero thickness, as `\genfrac`
+/// does, without a warning; a zero one is barless.
 #[test]
-fn above_custom_thickness_warns_like_genfrac() {
+fn above_custom_thickness_is_kept_like_genfrac() {
     let mut lenient = Config::default();
     lenient.strictness = Strictness::Lenient;
-    for (input, command) in [
-        (r"{a \above 2pt b}", r"\above rule thickness `2pt`"),
+    for (input, linethickness) in [
+        (
+            r"{a \above 2pt b}",
+            r#"<mfrac linethickness="0.2em" data-mathema-linethickness="2pt">"#,
+        ),
         (
             r"{a \abovewithdelims() 1.5em b}",
-            r"\abovewithdelims rule thickness `1.5em`",
+            r#"<mfrac linethickness="1.5em">"#,
         ),
         (
             r"\genfrac{}{}{2pt}{}{a}{b}",
-            r"\genfrac rule thickness `2pt`",
+            r#"<mfrac linethickness="0.2em" data-mathema-linethickness="2pt">"#,
         ),
     ] {
         for parsed in [
@@ -177,19 +183,19 @@ fn above_custom_thickness_warns_like_genfrac() {
             mathema::from_latex_with(input, &lenient).unwrap(),
         ] {
             assert!(
-                parsed
-                    .diagnostics()
-                    .iter()
-                    .any(|d| d.message.contains(command)),
+                parsed.diagnostics().is_empty(),
                 "{input}: {:?}",
                 parsed.diagnostics()
             );
-            assert!(parsed.to_mathml().unwrap().contains("<mfrac><mi>a</mi>"));
+            let mathml = parsed.to_mathml().unwrap();
+            assert!(mathml.contains(linethickness), "{input}: {mathml}");
         }
     }
     for input in [r"{a \above 0pt b}", r"{a \abovewithdelims() 0pt b}"] {
+        let parsed = from_latex(input).unwrap();
+        assert!(parsed.diagnostics().is_empty(), "{input}");
         assert!(
-            from_latex(input).unwrap().diagnostics().is_empty(),
+            parsed.to_mathml().unwrap().contains(r#"linethickness="0""#),
             "{input}"
         );
     }

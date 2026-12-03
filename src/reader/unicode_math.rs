@@ -740,7 +740,12 @@ impl CompactParser {
         };
         match self.parse_denominator(rest) {
             Ok((rest, den)) => {
-                let id = self.push_node(CompactNode::Fraction { kind, num, den });
+                let id = self.push_node(CompactNode::Fraction {
+                    kind,
+                    num,
+                    den,
+                    thickness: None,
+                });
                 Ok((rest, id))
             },
             Err(nom::Err::Failure(e)) => Err(nom::Err::Failure(e)),

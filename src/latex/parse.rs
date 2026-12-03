@@ -5560,6 +5560,7 @@ impl LatexCompactParser {
                 kind,
                 num: num_id,
                 den: den_id,
+                thickness: None,
             }),
         ))
     }
@@ -5618,8 +5619,9 @@ impl LatexCompactParser {
     /// `\genfrac{left}{right}{thickness}{style}{num}{den}`
     ///
     /// A zero `thickness` drops the rule (`FractionKind::NoBar`); any other
-    /// dimension draws the default rule, since the AST has no rule
-    /// thickness (a warning says so). A `style` of `0`–`3` forces
+    /// dimension is kept as the fraction's rule thickness, and an empty one
+    /// (or a register such as `\fboxrule`, which is not evaluated) draws the
+    /// default rule. A `style` of `0`–`3` forces
     /// display/text/script/scriptscript style on the fraction and its
     /// delimiters, as `\dfrac`/`\tfrac`/`\dbinom` do.
     fn parse_genfrac<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
@@ -5631,11 +5633,28 @@ impl LatexCompactParser {
         let (input, num_id) = self.parse_required_group(input)?;
         let (input, den_id) = self.parse_required_group(input)?;
 
-        // An empty thickness, or one the AST cannot carry, keeps the rule.
+        // An empty thickness, or one that is no dimension, keeps the
+        // default rule.
+        let mut rule = None;
         let no_rule = match thickness.map(str::trim) {
             None | Some("") => false,
-            Some(text) => match dimension::width(text) {
-                Ok((rest, width)) if rest.trim().is_empty() && width.num == 0 => true,
+            Some(text) => match dimension::thickness(text) {
+                Ok((rest, (thickness, width, unit))) if rest.trim().is_empty() => {
+                    // TeX's "Illegal unit of measure (pt inserted)". A bare
+                    // `0` is the common spelling of no rule.
+                    if unit.is_none() && width.num != 0 {
+                        self.warn_with_code(
+                            format!(
+                                "illegal unit of measure in \\genfrac rule thickness `{text}`; read it as points"
+                            ),
+                            DiagnosticCode::ReaderRecovery,
+                        );
+                    }
+                    if width.num != 0 {
+                        rule = Some(thickness);
+                    }
+                    width.num == 0
+                },
                 _ => {
                     self.warn_with_code(
                         format!(
@@ -5672,6 +5691,7 @@ impl LatexCompactParser {
             kind,
             num: num_id,
             den: den_id,
+            thickness: rule,
         });
         if fenced {
             let open = self.arena.push_str(&left_s);
@@ -5742,6 +5762,7 @@ impl LatexCompactParser {
             kind: FractionKind::NoBar,
             num: top_id,
             den: bottom_id,
+            thickness: None,
         });
         let open = self.arena.push_str("(");
         let close = self.arena.push_str(")");

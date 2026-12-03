@@ -165,6 +165,7 @@ fn arb_math_node() -> impl Strategy<Value = MathNode> {
                     kind,
                     num: Box::new(num),
                     den: Box::new(den),
+                    thickness: None,
                 }),
             // Superscript
             2 => (inner.clone(), inner.clone())
@@ -340,6 +341,7 @@ fn arb_roundtrip_node() -> impl Strategy<Value = MathNode> {
                     kind,
                     num: Box::new(num),
                     den: Box::new(den),
+                    thickness: None,
                 }),
             2 => (inner.clone(), inner.clone())
                 .prop_map(|(base, sup)| MathNode::Superscript {

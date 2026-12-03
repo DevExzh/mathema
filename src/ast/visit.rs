@@ -762,6 +762,7 @@ mod tests {
                 MathNode::Symbol(SymbolKind::BinaryOp, "+".into()),
                 MathNode::Identifier("c".into()),
             ])),
+            thickness: None,
         }]);
         let mut counter = NodeCounter { count: 0 };
         counter.visit_expr(&expr);
@@ -878,6 +879,7 @@ mod tests {
                 MathNode::Symbol(SymbolKind::BinaryOp, "+".into()),
                 MathNode::Identifier("c".into()),
             ])),
+            thickness: None,
         }]);
         let compact = CompactExpr::from_math_expr(&expr).unwrap();
         let mut counter = CompactNodeCounter { count: 0 };
