@@ -138,6 +138,11 @@ fn builder_and_one_shot_preserve_box_colors_through_mathml() {
         let built_mathml = builder.to_mathml().unwrap();
         let direct_mathml = convert(source, Format::LaTeX, Format::MathML).unwrap();
         assert_eq!(built_mathml, direct_mathml, "builder route: {source}");
+        if border.is_none() {
+            assert!(
+                built_mathml.contains(r#"<mpadded style="padding: 0.3em" mathbackground="red">"#)
+            );
+        }
 
         let built_result = from_mathml(&built_mathml).unwrap();
         let built_latex = built_result.to_latex().unwrap();

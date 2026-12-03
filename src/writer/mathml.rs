@@ -658,13 +658,8 @@ pub(crate) fn size_attributes(size: FontSize, base_pt: f64) -> String {
 /// A MathType logical size, with the points added to it (`sub+2`).
 pub(crate) const SIZE_ATTRIBUTE: &str = "data-mathema-size";
 
-/// The color box's 0.3em of padding on each side, with no frame.
-pub(crate) const COLORBOX_PADDING: [(&str, &str); 4] = [
-    ("width", "+0.6em"),
-    ("height", "+0.3em"),
-    ("depth", "+0.3em"),
-    ("lspace", "0.3em"),
-];
+/// Space on each side of a fill-only TeX box, in the local math font.
+pub(crate) const COLORBOX_PADDING: &str = "padding: 0.3em";
 
 pub(crate) const LOGICAL_SIZES: [(TypeSize, &str); 7] = [
     (TypeSize::Full, "full"),
@@ -2292,7 +2287,8 @@ fn write_node_in(
             if let Some(bg) = bg_color
                 && border_color.is_none()
             {
-                let mut padded = BytesStart::new("mpadded").with_attributes(COLORBOX_PADDING);
+                let mut padded = BytesStart::new("mpadded");
+                padded.push_attribute(("style", COLORBOX_PADDING));
                 padded.push_attribute(("mathbackground", bg));
                 w.write_event(Event::Start(padded)).map_err(to_err)?;
                 write_node(w, inner, display_style)?;
@@ -4223,15 +4219,9 @@ fn write_bare_node_fast(
                 }
             });
             if !bg.is_empty() && border.is_empty() {
-                buf.push_str("<mpadded");
-                for (key, value) in COLORBOX_PADDING {
-                    buf.push_str(" ");
-                    buf.push_str(key);
-                    buf.push_str("=\"");
-                    buf.push_str(value);
-                    buf.push_str("\"");
-                }
-                buf.push_str(" mathbackground=\"");
+                buf.push_str("<mpadded style=\"");
+                buf.push_str(COLORBOX_PADDING);
+                buf.push_str("\" mathbackground=\"");
                 xml_escape_into(buf, bg);
                 buf.push_str("\">");
                 write_node_fast(buf, arena, inner, display_style);

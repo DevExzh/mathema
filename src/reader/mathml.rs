@@ -1657,23 +1657,21 @@ impl<'a> MathmlCompactParser<'a> {
     /// a rule raised by `voffset`, and the symmetric padding of a color box.
     fn padded(&mut self, start: &quick_xml::events::BytesStart<'_>, content: NodeId) -> NodeId {
         if start.attributes_raw().contains("mathbackground")
-            && COLORBOX_PADDING.iter().all(|&(key, expected)| {
-                borrowed_attr(start, key).is_some_and(|v| v.trim() == expected)
-            })
-            && ["voffset", "style"]
+            && borrowed_attr(start, "style")
+                .is_some_and(|v| v.trim().trim_end_matches(';').trim_end() == COLORBOX_PADDING)
+            && ["width", "height", "depth", "lspace", "voffset"]
                 .iter()
                 .all(|key| borrowed_attr(start, key).is_none())
             && let Some(bg) = borrowed_attr(start, "mathbackground")
             && let Some(bg) = self.mathml_paint("mathbackground", Some(&bg))
         {
             let bg_color = self.arena.push_str(bg);
-            let border_color = self.arena.push_str("");
             let content =
                 self.apply_mathcolor(content, borrowed_attr(start, "mathcolor").as_deref());
             return self.arena.push_css_paint(CompactNode::Boxed {
                 content,
                 bg_color,
-                border_color,
+                border_color: StrId::EMPTY,
             });
         }
         if let CompactNode::Rule {
