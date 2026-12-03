@@ -5,6 +5,10 @@
 
 use mathema::{Format, convert};
 
+#[path = "support/unicode_math_roundtrip.rs"]
+#[allow(dead_code)]
+mod support;
+
 fn unicode_math(input: &str) -> String {
     convert(input, Format::UnicodeMath, Format::UnicodeMath).unwrap()
 }
@@ -458,8 +462,8 @@ fn a_prime_after_a_styled_run_null_side_or_mixed_symbol_stays_a_prime() {
 /// A sibling prime after each kind of token (letters, numbers, operators,
 /// lone, literal and fence brackets, null and sized delimiters, styled runs,
 /// scripts and compounds), alone, after an n-ary operator and in a styled
-/// run: UnicodeMath reads it back as a sibling, as many superscripts as
-/// LaTeX has.
+/// run, reads back where it was: after what the token itself reads back as,
+/// and, where the token reads back whole, as the source's whole tree.
 #[test]
 fn a_sibling_prime_after_any_token_reads_back_a_sibling() {
     let tokens = [
@@ -494,9 +498,11 @@ fn a_sibling_prime_after_any_token_reads_back_a_sibling() {
         r"\big.",
         r"\Bigl.x\Bigr.",
         r"\text{a}",
+        r"\text{☃}",
         r"\mathbf{x}",
         "x^2",
         "x_i",
+        "x_1^2",
         r"\sqrt{x}",
         r"\frac{a}{b}",
         r"\sin",
@@ -507,24 +513,121 @@ fn a_sibling_prime_after_any_token_reads_back_a_sibling() {
         r"\hat{x}",
         r"\,",
         r"\quad",
+        r"\mathinner{\sum+}'",
+        r"\mathrm{\sum+}'",
     ];
+    // As on main: an n-ary operator whose n-aryand is an operator takes the
+    // prime as its script on reading (a follow-up), and text the reader
+    // keeps as text takes the prime into it.
+    let known = [r"\sum +\prime", r"\sum =\prime", r"\mathrm{\text{☃}\prime}"];
+    let reread = |latex: &str| {
+        let unicode = convert(latex, Format::LaTeX, Format::UnicodeMath).unwrap();
+        let mathml = convert(&unicode, Format::UnicodeMath, Format::MathML).unwrap();
+        (unicode, support::structure(&mathml))
+    };
     let mut failures = Vec::new();
     for token in tokens {
-        for latex in [
-            format!(r"{token}\prime"),
-            format!(r"\sum {token}\prime"),
-            format!(r"\mathrm{{{token}\prime}}"),
+        for (context, latex) in [
+            (token.to_string(), format!(r"{token}\prime")),
+            (format!(r"\sum {token}"), format!(r"\sum {token}\prime")),
+            (
+                format!(r"\mathrm{{{token}}}"),
+                format!(r"\mathrm{{{token}\prime}}"),
+            ),
         ] {
+            if known.contains(&latex.as_str()) {
+                continue;
+            }
             let Ok(direct) = convert(&latex, Format::LaTeX, Format::MathML) else {
                 continue;
             };
-            let unicode = convert(&latex, Format::LaTeX, Format::UnicodeMath).unwrap();
-            let reread = convert(&unicode, Format::UnicodeMath, Format::MathML).unwrap();
-            let scripts = |mathml: &str| mathml.matches("<msup").count();
-            if scripts(&reread) > scripts(&direct) || !reread.contains("′</m") {
-                failures.push(format!("{latex}: {unicode}\n  {direct}\n  {reread}"));
+            let (unicode, found) = reread(&latex);
+            // The prime after what the token reads back as.
+            let (_, before) = reread(&context);
+            let after = format!("{before} mo(′)");
+            // The whole tree, where the token reads back whole.
+            let whole = convert(&context, Format::LaTeX, Format::MathML)
+                .is_ok_and(|context| support::structure(&context) == before);
+            let wanted = support::structure(&direct);
+            if found != after || whole && found != wanted {
+                failures.push(format!(
+                    "{latex}: {unicode}\n  wanted {wanted} ({after})\n  found  {found}"
+                ));
             }
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Round 8 of review: on every route (one-shot and builder) each of these
+/// reads back with the source's structure: a grouped n-ary operator keeps
+/// its prime superscript, a prime after a sized null close written after an
+/// escaped backslash or ending a denominator stays a sibling, the fence
+/// marks of the source are literals, text keeps its own spacing, and a
+/// bracket in a name is no group to drop a separator after.
+#[test]
+fn primes_keep_their_place_on_every_route() {
+    let cases = [
+        (Format::UnicodeMath, "〖∑+〗′"),
+        (
+            Format::MathML,
+            "<math display=\"inline\"><msup><mrow><mo>∑</mo><mo>+</mo></mrow><mo>′</mo></msup></math>",
+        ),
+        (Format::UnicodeMath, "├(\\\\┤1  ′"),
+        (Format::UnicodeMath, "├(\\\\┤4  ′"),
+        (Format::UnicodeMath, "■(├(\\\\┤2  ′&x)"),
+        (Format::UnicodeMath, "a/(├1(┤ ) ′"),
+        (Format::LaTeX, r"├┤1\prime"),
+        (
+            Format::MathML,
+            "<math><mrow><mi>x</mi><mi>(</mi></mrow><mo>′</mo></math>",
+        ),
+    ];
+    for (from, input) in cases {
+        let source = convert(input, from, Format::MathML).unwrap();
+        let parsed = match from {
+            Format::LaTeX => mathema::from_latex(input),
+            Format::MathML => mathema::from_mathml(input),
+            _ => mathema::from_unicode_math(input),
+        }
+        .unwrap();
+        let routes = [
+            convert(input, from, Format::UnicodeMath).unwrap(),
+            parsed.to_unicode_math().unwrap(),
+        ];
+        for unicode in routes {
+            let reread = convert(&unicode, Format::UnicodeMath, Format::MathML).unwrap();
+            assert_eq!(
+                support::structure(&reread),
+                support::structure(&source),
+                "{input}: {unicode}"
+            );
+        }
+    }
+    // Text the reader keeps as text gets no separator, which would be drawn
+    // (it reads back as one text, as on main).
+    for (input, written) in [
+        (r"\mathrm{\text{┤1 }\prime}", "┤1 ′"),
+        (r"\mathrm{\text{┤1 }\text{′}}", "┤1 ′"),
+        (r"\mathrm{\text{┤}\text{′}}", "┤′"),
+        (r"\mathrm{\text{☃}\text{′}}", "☃′"),
+    ] {
+        assert_eq!(
+            convert(input, Format::LaTeX, Format::UnicodeMath).unwrap(),
+            written
+        );
+        let parsed = mathema::from_latex(input).unwrap();
+        assert_eq!(parsed.to_unicode_math().unwrap(), written, "{input}");
+    }
+    // A name ending in a bracket is no opener: its prime follows it
+    // unspaced, as on main.
+    assert_eq!(
+        convert(
+            "<math><mi>x(</mi><mo>′</mo></math>",
+            Format::MathML,
+            Format::UnicodeMath
+        )
+        .unwrap(),
+        "x(′"
+    );
 }

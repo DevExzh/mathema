@@ -1079,13 +1079,24 @@ impl<'a> FixedDelimiter<'a> {
         })
     }
 
+    fn closes(self) -> bool {
+        match self.opens {
+            Some(opens) => !opens,
+            None => single_char(self.glyph).map(delimiter_kind) == Some(SymbolKind::Close),
+        }
+    }
+
+    /// Whether [`Self::write`] ends in the blank of a null side (`┤1 `, or
+    /// `┤ ` after an opening side written alone), which the reader takes as
+    /// that side's glyph and not as a separator.
+    fn ends_blank(self, alone: bool) -> bool {
+        self.glyph.is_empty() || alone && !self.closes()
+    }
+
     /// Write one of a pair (`├1(`) or, with `alone`, one with no other side
     /// (`├1(┤ `, `├ ┤1)`).
     fn write(self, out: &mut dyn UnicodeSink, alone: bool) {
-        let closes = match self.opens {
-            Some(opens) => !opens,
-            None => single_char(self.glyph).map(delimiter_kind) == Some(SymbolKind::Close),
-        };
+        let closes = self.closes();
         if alone && closes {
             out.push_str("├ ");
         }
@@ -1125,6 +1136,75 @@ fn fixed_delimiter(node: &MathNode) -> Option<FixedDelimiter<'_>> {
         },
         MathNode::MathAtom { atom_type, content } => fixed_delimiter(content)?.atom(*atom_type),
         _ => None,
+    }
+}
+
+/// Whether `node`, written in a list (`paired`: as one side of a pair found
+/// there), ends in the blank of a null fence side.
+fn ends_in_null_side(node: &MathNode, paired: bool) -> bool {
+    match node {
+        MathNode::Scaled { .. } | MathNode::MathAtom { .. } if paired => {
+            fixed_delimiter(node).is_some_and(|delimiter| delimiter.ends_blank(false))
+        },
+        MathNode::Scaled { .. } => {
+            fixed_delimiter(node).is_some_and(|delimiter| delimiter.ends_blank(true))
+        },
+        MathNode::MathAtom {
+            atom_type: MathAtomType::Inner,
+            ..
+        } => false,
+        MathNode::MathAtom { content, .. } => ends_in_null_side(content, false),
+        MathNode::Row(children) => children
+            .last()
+            .is_some_and(|last| ends_in_null_side(last, false)),
+        // A fence with no closing glyph (`├(x┤ `).
+        MathNode::Fenced { close, .. } => close.is_empty(),
+        // What may end in its last node: an n-aryand, a denominator, a
+        // script, a styled run. The separator checks that the blank ends
+        // what was written (not a parenthesis around it).
+        MathNode::Nary { body: last, .. }
+        | MathNode::Fraction { den: last, .. }
+        | MathNode::Subscript { sub: last, .. }
+        | MathNode::Superscript { sup: last, .. }
+        | MathNode::SubSup { sup: last, .. } => ends_in_null_side(last, false),
+        MathNode::Styled(_, children) => children
+            .last()
+            .is_some_and(|last| ends_in_null_side(last, false)),
+        _ => false,
+    }
+}
+
+/// Compact counterpart of [`ends_in_null_side`].
+fn ends_in_null_side_c(arena: &AstArena, id: NodeId, paired: bool) -> bool {
+    match *arena.node(id) {
+        CompactNode::Scaled { .. } | CompactNode::MathAtom { .. } if paired => {
+            fixed_delimiter_c(arena, id).is_some_and(|delimiter| delimiter.ends_blank(false))
+        },
+        CompactNode::Scaled { .. } => {
+            fixed_delimiter_c(arena, id).is_some_and(|delimiter| delimiter.ends_blank(true))
+        },
+        CompactNode::MathAtom {
+            atom_type: MathAtomType::Inner,
+            ..
+        } => false,
+        CompactNode::MathAtom { content, .. } => ends_in_null_side_c(arena, content, false),
+        CompactNode::Row(span) => arena
+            .children(span)
+            .last()
+            .is_some_and(|&last| ends_in_null_side_c(arena, last, false)),
+        CompactNode::Fenced { close, .. } => arena.str_val(close).is_empty(),
+        CompactNode::Nary { body: last, .. }
+        | CompactNode::Fraction { den: last, .. }
+        | CompactNode::Subscript { sub: last, .. }
+        | CompactNode::Superscript { sup: last, .. }
+        | CompactNode::SubSup { sup: last, .. } => {
+            last.is_some() && ends_in_null_side_c(arena, last, false)
+        },
+        CompactNode::Styled(_, span) => arena
+            .children(span)
+            .last()
+            .is_some_and(|&last| ends_in_null_side_c(arena, last, false)),
+        _ => false,
     }
 }
 
@@ -1604,6 +1684,7 @@ fn write_styled_children(
     let mut current_style = style;
     let mut previous_operator = false;
     let mut takes_prime = false;
+    let mut null_side = false;
     for child in children {
         if let MathNode::StyleSwitch(value) = child {
             current_style = MathStyle::branch_from_switch(*value);
@@ -1624,10 +1705,14 @@ fn write_styled_children(
             },
             _ => write_node(out, child, current_style),
         }
-        separate_after_script(out, start, previous_operator, takes_prime);
+        separate_after_script(out, start, previous_operator, takes_prime, null_side);
         previous_operator = terminates;
         if out.len() > start {
-            takes_prime = !is_prime_symbol(child);
+            takes_prime = match child {
+                MathNode::Text(_, text) => text_takes_prime(text),
+                _ => takes_prime_after(child),
+            };
+            null_side = ends_in_null_side(child, false);
         }
     }
 }
@@ -2101,6 +2186,7 @@ fn write_structured_nodes_with_style(
     let mut wrote_node = false;
     let mut previous_operator = false;
     let mut takes_prime = false;
+    let mut null_side = false;
     let mut edge = OperandEdge::Break;
     let mut identifier_run = String::new();
     for node in nodes {
@@ -2111,6 +2197,7 @@ fn write_structured_nodes_with_style(
                 wrote_node = true;
                 previous_operator = false;
                 takes_prime = true;
+                null_side = false;
                 edge = OperandEdge::Operand;
             }
             current_style = MathStyle::branch_from_switch(*value);
@@ -2126,6 +2213,7 @@ fn write_structured_nodes_with_style(
             wrote_node = true;
             previous_operator = false;
             takes_prime = true;
+            null_side = false;
             edge = OperandEdge::Operand;
         }
         if wrote_node
@@ -2138,9 +2226,18 @@ fn write_structured_nodes_with_style(
         let start = out.len();
         write_structured_content(out, node, current_style);
         let current = operand_edge(select_mathchoice(node, current_style));
-        separate_following_operand(out, start, || previous_operator, takes_prime, edge, current);
+        separate_following_operand(
+            out,
+            start,
+            || previous_operator,
+            takes_prime,
+            null_side,
+            edge,
+            current,
+        );
         previous_operator = needs_operator_terminator(node, current_style);
-        takes_prime = !is_prime_symbol(node);
+        takes_prime = takes_prime_after(node);
+        null_side = ends_in_null_side(node, false);
         edge = current;
         wrote_node = true;
     }
@@ -2735,6 +2832,38 @@ fn is_prime_symbol(node: &MathNode) -> bool {
 
 fn is_prime_symbol_c(arena: &AstArena, id: NodeId) -> bool {
     matches!(*arena.node(id), CompactNode::Symbol(_, sid) if is_prime_run(arena.str_val(sid)))
+}
+
+/// Whether the reader would give the primes right after `node` to it: not
+/// after primes alone, nor after a name of several characters that ends in
+/// one the reader does not take as a letter (`x(`), which it keeps as text.
+fn takes_prime_after(node: &MathNode) -> bool {
+    match node {
+        MathNode::Identifier(name) => takes_prime_after_name(name),
+        _ => !is_prime_symbol(node),
+    }
+}
+
+/// Compact counterpart of [`takes_prime_after`].
+fn takes_prime_after_c(arena: &AstArena, id: NodeId) -> bool {
+    match *arena.node(id) {
+        CompactNode::Identifier(sid) => takes_prime_after_name(arena.str_val(sid)),
+        _ => !is_prime_symbol_c(arena, id),
+    }
+}
+
+/// Text in a styled run is written as it is: the reader takes the primes
+/// after it only where it ends in a letter or digit (`a′`); after anything
+/// else it keeps the text, and a space there would be drawn (`☃′`).
+fn text_takes_prime(text: &str) -> bool {
+    text.chars().next_back().is_some_and(is_run_char)
+}
+
+fn takes_prime_after_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next_back()
+        .is_none_or(|last| chars.as_str().is_empty() || is_run_char(last))
 }
 
 fn is_prime_run(glyph: &str) -> bool {
@@ -3475,7 +3604,10 @@ fn write_word(out: &mut dyn UnicodeSink, node: &MathNode) {
 /// Compact counterpart of [`write_word`].
 fn write_word_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId) {
     match *arena.node(id) {
-        CompactNode::Identifier(sid) | CompactNode::Number(sid) => out.push_str(arena.str_val(sid)),
+        // As the heap writer: a bracket as a letter is a literal (`\(`).
+        CompactNode::Identifier(sid) | CompactNode::Number(sid) => {
+            push_word(out, arena.str_val(sid))
+        },
         CompactNode::Row(span) => {
             for &child in arena.children(span) {
                 write_word_c(out, arena, child);
@@ -3756,6 +3888,7 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
     // Whether the node written last is a point of punctuation.
     let mut point = false;
     let mut takes_prime = false;
+    let mut null_side = false;
     let mut function = false;
     let mut edge = OperandEdge::Break;
     // Start of the letters of the identifiers written last.
@@ -3796,6 +3929,7 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
             edge = symbol_edge(next);
             previous = None;
             takes_prime = true;
+            null_side = false;
             function = false;
             wrote_node = true;
             struck = true;
@@ -3823,10 +3957,11 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
         // The opening side of a pair opens a group: a prime after it is
         // the first of its content, written with no space (`├0(′┤0)`).
         let mut opened = false;
+        let paired_here = !paired.is_empty() && paired.binary_search(&index).is_ok();
         // Within a list a word is broken once what follows it is written.
         if identifier {
             write_word(out, selected);
-        } else if !paired.is_empty() && paired.binary_search(&index).is_ok() {
+        } else if paired_here {
             match fixed_delimiter(node) {
                 Some(delimiter) => {
                     opened = delimiter.opens == Some(true);
@@ -3862,7 +3997,15 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
             },
             _ => (current, current),
         };
-        separate_following_operand(out, start, previous_operator, takes_prime, edge, first);
+        separate_following_operand(
+            out,
+            start,
+            previous_operator,
+            takes_prime,
+            null_side,
+            edge,
+            first,
+        );
         // As in `write_nodes_c_tracking`: a point of punctuation.
         if std::mem::replace(
             &mut point,
@@ -3884,7 +4027,8 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
             word = Some(out.len() - letter.len());
         }
         previous = Some((node, current_style));
-        takes_prime = !opened && !is_prime_symbol(node);
+        takes_prime = !opened && takes_prime_after(node);
+        null_side = ends_in_null_side(node, paired_here);
         function = applied.is_some() && is_function_head(selected);
         edge = current;
         wrote_node = true;
@@ -3991,18 +4135,22 @@ fn separate_following_operand(
     start: usize,
     previous_operator: impl FnOnce() -> bool,
     takes_prime: bool,
+    null_side: bool,
     previous: OperandEdge,
     current: OperandEdge,
 ) {
     let Some(first) = out[start..].chars().next() else {
         return;
     };
-    // A blank fence side takes one space as its blank (`├1(┤ `, `├(x┤ `):
-    // another ends the operand, so that what follows is not joined to the
-    // fence (`├1(┤  a/b` is not `├1(┤ a` over `b`).
-    // A prime after a sized one (`├1 ┤1 ′`) would be a script on the fence.
-    if (out[..start].ends_with("┤ ") && !first.is_whitespace())
-        || (is_prime_char(first) && ends_in_blank_side(&out[..start]))
+    // A null fence side takes one space as its blank (`├1(┤ `, `├(x┤1 `),
+    // as the writer recorded: another ends the operand, so that what follows
+    // is not joined to the fence (`├1(┤  a/b` is not `├1(┤ a` over `b`) and
+    // a prime is not its script (`├1 ┤1  ′`). After a closing side of a pair
+    // an operand reads apart already (`├1(x┤1 a/b`).
+    if null_side
+        && out[..start].ends_with(' ')
+        && !first.is_whitespace()
+        && (is_prime_char(first) || out[..start].ends_with("┤ "))
     {
         out.insert(start, ' ');
         return;
@@ -4108,17 +4256,6 @@ fn separate_bar_content(out: &mut dyn UnicodeSink, start: usize) {
     }
 }
 
-/// Whether `out` ends in the blank of a null fence side (`┤ `, `┤1 `): the
-/// writer spells no other `┤` but an escaped one (`\┤`).
-fn ends_in_blank_side(out: &str) -> bool {
-    let Some(side) = out.strip_suffix(' ') else {
-        return false;
-    };
-    let side = side.strip_suffix(['0', '1', '2', '3', '4']).unwrap_or(side);
-    side.strip_suffix('┤')
-        .is_some_and(|before| !before.ends_with('\\'))
-}
-
 fn is_bar(c: char) -> bool {
     matches!(c, '|' | '\u{2016}')
 }
@@ -4148,12 +4285,14 @@ fn separate_after_script(
     start: usize,
     previous_operator: bool,
     takes_prime: bool,
+    null_side: bool,
 ) {
     separate_following_operand(
         out,
         start,
         || previous_operator,
         takes_prime,
+        null_side,
         OperandEdge::Break,
         OperandEdge::Break,
     );
@@ -4857,6 +4996,7 @@ fn write_styled_children_c(
     let mut current_style = style;
     let mut previous_operator = false;
     let mut takes_prime = false;
+    let mut null_side = false;
     for &child_id in children {
         let child = *arena.node(child_id);
         if let CompactNode::StyleSwitch(value) = child {
@@ -4884,10 +5024,14 @@ fn write_styled_children_c(
             ),
             _ => write_node_c(out, arena, child_id, current_style),
         }
-        separate_after_script(out, start, previous_operator, takes_prime);
+        separate_after_script(out, start, previous_operator, takes_prime, null_side);
         previous_operator = terminates;
         if out.len() > start {
-            takes_prime = !is_prime_symbol_c(arena, child_id);
+            takes_prime = match child {
+                CompactNode::Text(_, sid) => text_takes_prime(arena.str_val(sid)),
+                _ => takes_prime_after_c(arena, child_id),
+            };
+            null_side = ends_in_null_side_c(arena, child_id, false);
         }
     }
 }
@@ -5371,6 +5515,7 @@ fn write_structured_nodes_c_with_style(
     let mut wrote_node = false;
     let mut previous_operator = false;
     let mut takes_prime = false;
+    let mut null_side = false;
     let mut edge = OperandEdge::Break;
     let mut identifier_run = String::new();
     for &id in arena.children(span) {
@@ -5381,6 +5526,7 @@ fn write_structured_nodes_c_with_style(
                 wrote_node = true;
                 previous_operator = false;
                 takes_prime = true;
+                null_side = false;
                 edge = OperandEdge::Operand;
             }
             current_style = MathStyle::branch_from_switch(value);
@@ -5396,6 +5542,7 @@ fn write_structured_nodes_c_with_style(
             wrote_node = true;
             previous_operator = false;
             takes_prime = true;
+            null_side = false;
             edge = OperandEdge::Operand;
         }
         if wrote_node
@@ -5408,9 +5555,18 @@ fn write_structured_nodes_c_with_style(
         let start = out.len();
         write_structured_content_c(out, arena, id, current_style);
         let current = operand_edge_c(arena, select_mathchoice_c(arena, id, current_style));
-        separate_following_operand(out, start, || previous_operator, takes_prime, edge, current);
+        separate_following_operand(
+            out,
+            start,
+            || previous_operator,
+            takes_prime,
+            null_side,
+            edge,
+            current,
+        );
         previous_operator = needs_operator_terminator_c(arena, id, current_style);
-        takes_prime = !is_prime_symbol_c(arena, id);
+        takes_prime = takes_prime_after_c(arena, id);
+        null_side = ends_in_null_side_c(arena, id, false);
         edge = current;
         wrote_node = true;
     }
@@ -6150,6 +6306,7 @@ fn write_nodes_c_tracking(
     // Whether the node written last is a point of punctuation.
     let mut point = false;
     let mut takes_prime = false;
+    let mut null_side = false;
     let mut function = false;
     let mut edge = OperandEdge::Break;
     // Start of the letters of the identifiers written last.
@@ -6180,6 +6337,7 @@ fn write_nodes_c_tracking(
             edge = symbol_edge(arena.str_val(next));
             previous = None;
             takes_prime = true;
+            null_side = false;
             function = false;
             wrote_node = true;
             struck = true;
@@ -6238,15 +6396,17 @@ fn write_nodes_c_tracking(
             open && next().is_some_and(|&next| splits_naryand_c(arena, next, current_style));
         // As in `write_nodes_tracking`: the opening side of a pair.
         let mut opened = false;
-        // Within a list a word is broken once what follows it is written.
-        if let CompactNode::Identifier(sid) | CompactNode::Number(sid) = node {
-            push_word(out, arena.str_val(sid));
-        } else if may_pair_c(arena, id)
+        let identifier_like = matches!(node, CompactNode::Identifier(_) | CompactNode::Number(_));
+        let paired_here = !identifier_like
+            && may_pair_c(arena, id)
             && paired
                 .get_or_insert_with(|| fixed_pairs_c(arena, children))
                 .binary_search(&index)
-                .is_ok()
-        {
+                .is_ok();
+        // Within a list a word is broken once what follows it is written.
+        if let CompactNode::Identifier(sid) | CompactNode::Number(sid) = node {
+            push_word(out, arena.str_val(sid));
+        } else if paired_here {
             match fixed_delimiter_c(arena, id) {
                 Some(delimiter) => {
                     opened = delimiter.opens == Some(true);
@@ -6296,7 +6456,15 @@ fn write_nodes_c_tracking(
             },
             _ => (current, current),
         };
-        separate_following_operand(out, start, previous_operator, takes_prime, edge, first);
+        separate_following_operand(
+            out,
+            start,
+            previous_operator,
+            takes_prime,
+            null_side,
+            edge,
+            first,
+        );
         // A point of punctuation would read as a number's (`. 2` is not
         // `.2`); an ordinary one draws the same either way.
         if std::mem::replace(
@@ -6320,8 +6488,8 @@ fn write_nodes_c_tracking(
             word = Some(out.len() - letter.len());
         }
         previous = (!atom).then_some((selected, current_style));
-        takes_prime = !opened
-            && !(matches!(node, CompactNode::Symbol(..)) && is_prime_symbol_c(arena, selected));
+        takes_prime = !opened && takes_prime_after_c(arena, selected);
+        null_side = ends_in_null_side_c(arena, id, paired_here);
         function = applied.is_some() && !atom && is_function_head_c(arena, selected);
         edge = current;
         wrote_node = true;
