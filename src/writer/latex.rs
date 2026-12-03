@@ -1577,8 +1577,9 @@ fn node_starts_with_ascii_letter(arena: &AstArena, id: NodeId) -> bool {
     match *arena.node(id) {
         CompactNode::Identifier(sid) => {
             let s = arena.str_val(sid);
-            let ch = s.chars().next().unwrap_or('?');
-            ch.is_ascii_alphabetic() && unicode_to_latex(ch).is_none()
+            s.chars()
+                .next()
+                .is_some_and(|ch| ch.is_ascii_alphabetic() && unicode_to_latex(ch).is_none())
         },
         // An ordinary letter is a character token, a large operator `\mathop`.
         CompactNode::Symbol(kind, sid) => {
@@ -3560,7 +3561,11 @@ fn write_symbol_spelling(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) {
         buf.push_str("\\mathord{}");
         return;
     }
-    let ch = s.chars().next().unwrap_or('?');
+    // An empty symbol (`<mo/>`) draws nothing, so it writes nothing, as an
+    // empty `<mi/>` does: a slot that needs a placeholder braces it (`{}`).
+    let Some(ch) = s.chars().next() else {
+        return;
+    };
     let is_compound = s.len() > ch.len_utf8();
     // Invisible operators (U+2061 FUNCTION APPLICATION .. U+2064 INVISIBLE
     // PLUS) have no glyph or width in LaTeX. Emit an empty ordinary atom
@@ -5000,8 +5005,8 @@ fn would_merge_with_buffer(buf: &str, arena: &AstArena, id: NodeId) -> bool {
         CompactNode::Number(_) => last.is_ascii_digit(),
         CompactNode::Identifier(sid) => {
             let s = arena.str_val(sid);
-            let first = s.chars().next().unwrap_or('?');
-            last.is_ascii_alphanumeric() && first.is_ascii_alphabetic()
+            last.is_ascii_alphanumeric()
+                && s.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
         },
         _ => false,
     }
