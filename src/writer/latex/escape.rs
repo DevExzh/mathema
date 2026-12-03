@@ -201,15 +201,6 @@ fn unicode_spelling(ch: char, place: Place) -> Spelling {
         Accent => Raw,
         Atom | Delimiter if math_space_width(ch).is_some() => Code,
         Atom | Class if is_no_token(ch) => Code,
-        // A combining mark in math draws over the glyph written before it,
-        // which is not its base there.
-        // `\not`'s solidus without the atom it draws over.
-        Ordinary | Identifier | Compound | Number if ch == '\u{0338}' => Fixed(r"{\not}"),
-        Ordinary | Identifier | Compound | Class | Atom | Delimiter | Number
-            if crate::unicode::marks::is_combining_mark(ch) =>
-        {
-            Code
-        },
         // `²` is a script of what precedes it.
         _ if decode_script_scalar(ch).is_some() => Token,
         _ => Raw,
@@ -239,93 +230,11 @@ fn write_escaped(buf: &mut LatexBuffer, ch: char, place: Place) -> bool {
         Spelling::Code if matches!(place, Place::Text | Place::Monospace) => {
             write_char_code(buf, ch, "{}")
         },
-        Spelling::Code => {
-            if buf.latex_profile == crate::error::LatexProfile::PdfLaTeX
-                && crate::unicode::marks::is_combining_mark(ch)
-            {
-                report_wide_mark(buf, ch);
-            }
-            write_char_code(buf, ch, " ");
-        },
-        Spelling::Fixed(text)
-            if ch == '\u{0338}' && matches!(place, Place::Identifier | Place::Number) =>
-        {
-            write_not_over_previous(buf, text);
-        },
+        Spelling::Code => write_char_code(buf, ch, " "),
         Spelling::Fixed(text) => buf.push_str(text),
         Spelling::Dropped => return false,
     }
     true
-}
-
-/// `\not`'s solidus in a leaf's text (`<mi>p̸</mi>`), or a leaf of its own,
-/// draws over the character written just before it: a letter, a digit, a
-/// control word (`\alpha`) or an ASCII operator (`=`). That one is written
-/// again as `\not`'s operand as the pair would be (`\not{p}`,
-/// `\not\relax=`), which TeX and KaTeX draw the same and which reads back
-/// as the same pair. With nothing such before it, the solidus is `fallback`.
-#[cold]
-#[inline(never)]
-fn write_not_over_previous(buf: &mut LatexBuffer, fallback: &str) {
-    let bytes = buf.as_bytes();
-    // A separator the sequence put after the atom.
-    let end = bytes.len() - usize::from(bytes.last() == Some(&b' '));
-    let bytes = &bytes[..end];
-    let letters = bytes
-        .iter()
-        .rev()
-        .take_while(|b| b.is_ascii_alphabetic())
-        .count();
-    let escaped = |at: usize| at > 0 && bytes[at - 1] == b'\\';
-    let (start, relax) = if letters > 0 && end > letters && bytes[end - letters - 1] == b'\\' {
-        let start = end - letters - 1;
-        if escaped(start) {
-            buf.push_str(fallback);
-            return;
-        }
-        // A symbol command reads back as a symbol, which `\not\relax`
-        // negates; a letter (`\alpha`) as an identifier, braced.
-        let name = &buf[start + 1..end];
-        let relax = crate::unicode::symbols::lookup_command(name).is_some_and(|(_, kind)| {
-            !matches!(
-                kind,
-                crate::ast::SymbolKind::Alphabetic | crate::ast::SymbolKind::LargeOp
-            )
-        });
-        (start, relax)
-    } else if bytes.last().is_some_and(u8::is_ascii_alphanumeric) {
-        (end - 1, false)
-    } else if let Some(&op) = bytes.last()
-        && matches!(op, b'=' | b'<' | b'>' | b'+' | b'*' | b'/' | b'|' | b':')
-        && !escaped(end - 1)
-    {
-        (end - 1, true)
-    } else {
-        buf.push_str(fallback);
-        return;
-    };
-    let base = buf[start..end].to_owned();
-    buf.truncate_text(start);
-    if relax {
-        buf.push_str("\\not\\relax");
-        buf.push_str(&base);
-    } else {
-        buf.push_str("\\not{");
-        buf.push_str(&base);
-        buf.push('}');
-    }
-}
-
-/// pdfTeX's `\char` takes 8-bit codes only.
-#[cold]
-fn report_wide_mark(buf: &mut LatexBuffer, ch: char) {
-    buf.report.add(|| {
-        format!(
-            "pdfLaTeX output writes the combining mark U+{:04X} as \\char{}, past pdfTeX's 8-bit character codes",
-            u32::from(ch),
-            u32::from(ch)
-        )
-    });
 }
 
 /// TeX's character token. It is a single ordinary atom (the glyph's math code
@@ -386,11 +295,8 @@ mod tests {
         ),
         ("\u{2009}\u{205F}\u{2002}\u{A0}", "rrrrccrcfrr"),
         ("²₁", "tttttttrrrr"),
-        ("\u{E000}\u{F8FF}\u{2028}", "rrrccrrrrrr"),
-        // Combining marks, which draw over the glyph before them.
-        ("\u{301}\u{20D7}\u{3099}\u{20DD}", "cccccccrrrr"),
-        ("\u{338}", "fffcccfrrrr"),
-        ("é砀𝐀∑≤\u{10FFFD}\u{FFFD}", "rrrrrrrrrrr"),
+        ("\u{301}\u{338}\u{E000}\u{F8FF}\u{2028}", "rrrccrrrrrr"),
+        ("é砀𝐀∑≤\u{20D7}\u{10FFFD}\u{FFFD}", "rrrrrrrrrrr"),
     ];
 
     fn letter(ch: char, place: Place) -> char {

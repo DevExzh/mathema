@@ -2192,8 +2192,8 @@ fn is_empty_script_base(arena: &AstArena, id: NodeId) -> bool {
 }
 
 /// Whether `\not`'s solidus (U+0338 after its operand) can draw over `id`:
-/// an atom, not a combining mark of its own, a space, a line break, an empty
-/// group or a switch.
+/// an atom, not a combining mark of its own, scripts on nothing, a space, a
+/// line break, an empty group or a switch.
 pub(crate) fn can_be_negated(arena: &AstArena, id: NodeId) -> bool {
     match *arena.node(id) {
         CompactNode::Symbol(_, sid) | CompactNode::Identifier(sid) | CompactNode::Number(sid) => {
@@ -2204,6 +2204,10 @@ pub(crate) fn can_be_negated(arena: &AstArena, id: NodeId) -> bool {
                 .is_some_and(|ch| !crate::unicode::marks::is_combining_mark(ch))
         },
         CompactNode::Row(span) => !arena.children(span).is_empty(),
+        // Scripts on nothing (`{}^2`), which are no atom's.
+        CompactNode::Subscript { base, .. }
+        | CompactNode::Superscript { base, .. }
+        | CompactNode::SubSup { base, .. } => !is_empty_script_base(arena, base),
         CompactNode::Space(_)
         | CompactNode::Newline
         | CompactNode::ColAlign(_)

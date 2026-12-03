@@ -5747,7 +5747,7 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
         }
         if let MathNode::Symbol(_, glyph) = select_mathchoice(node, current_style)
             && glyph != "\u{0338}"
-            && let Some(MathNode::Symbol(_, next)) =
+            && let Some(MathNode::Symbol(SymbolKind::Ordinary, next)) =
                 nodes.get(index + 1).map(std::borrow::Borrow::borrow)
             && next == "\u{0338}"
             && let Some(negated) = negated_glyph(glyph)
@@ -8325,7 +8325,7 @@ fn write_nodes_c_tracking(
             && let glyph = arena.str_val(sid)
             && glyph != "\u{0338}"
             && let Some(&next) = children.get(index + 1)
-            && let CompactNode::Symbol(_, mark) = *arena.node(next)
+            && let CompactNode::Symbol(SymbolKind::Ordinary, mark) = *arena.node(next)
             && arena.str_val(mark) == "\u{0338}"
             && let Some(negated) = negated_glyph(glyph)
         {

@@ -475,8 +475,17 @@ fn switch_or_line_break_is_no_script_argument() {
 // would be `≠`). KaTeX 0.16.47 and pdfLaTeX put the slash on x for each
 // spelling below; neither has `\centernot`, which is never written. Any other
 // mark is written as its code, in an atom of its class.
+/// Read `input` leniently, write it, and return the output and the messages.
+fn written_with_messages(input: &str, from: Format, config: &Config) -> (String, Vec<String>) {
+    let (out, diagnostics) =
+        convert_with_config_and_diagnostics(input, from, Format::LaTeX, config).unwrap();
+    (out, diagnostics.into_iter().map(|d| d.message).collect())
+}
+
+// TeX's `\not x` slashes x: the solidus follows its operand in the tree, as a
+// combining character does, and is written `\not` before it.
 #[test]
-fn combining_marks_are_not_written_bare() {
+fn negation_follows_its_operand() {
     for (input, latex) in [
         (r"\not x", r"\not{x}"),
         (r"a\not x", r"a\not{x}"),
@@ -486,13 +495,10 @@ fn combining_marks_are_not_written_bare() {
         (r"\not\relax=", r"\not\relax="),
         (r"\not\mid x", r"\not\relax\mid x"),
         (r"\not=", r"\neq"),
-        (r"x\char779", r"x\char779 "),
-        (r"x\char779 1", r"x\char779 1"),
         (r"\centernot x", r"\not{x}"),
         (r"\centernot{x}y", r"\not{x}y"),
         (r"a\centernot{\frac ab}", r"a\not{\frac{a}{b}}"),
         (r"\centernot\intop", r"{\not{\int}}"),
-        (r"{\not}", r"{\not}"),
         (r"\operatorname{x\not y}", r"\operatorname{x\not{y}}"),
         // TeX slashes a number's first digit; a solidus over a number's last
         // digit is written over that digit, and the reader joins the rest.
@@ -501,6 +507,10 @@ fn combining_marks_are_not_written_bare() {
         (r"12\not{3}", r"12\not{3}"),
         (r"1.5\not{3}", r"1.5\not{3}"),
         (r"a=\not x", r"a= \not{x}"),
+        // Both solidi of `\not\not` are the operand's.
+        (r"a\not\not x", r"a\not\not{x}"),
+        (r"\not\not=", r"\not\relax\neq"),
+        (r"\not\not{12}", r"\not\not{1}2"),
         // On the atom that takes the scripts before it.
         (r"{}^n\not x", r"{{}^{n}\not{x}}"),
         (r"\sideset{^n \not x}{}\sum", r"{{}^{n}\not{x}}\sum"),
@@ -522,97 +532,123 @@ fn combining_marks_are_not_written_bare() {
         // A large operator with no body stays one.
         (r"\not\idotsint", r"{\not{\int}}\cdots\int"),
         (r"\not{\bigsqcup\nolimits}x", r"{\not{\bigsqcup\nolimits}}x"),
+        // With no atom after it, the solidus is a relation of its own, over
+        // nothing, never the atom before it.
+        (r"a\not{}x", r"a\not{} x"),
+        (r"a\not\,x", r"a\not{}\,x"),
+        (r"\not{}^2", r"\not{}{}^{2}"),
+        (r"{\not}", r"\not{}"),
+        (r"\mathrel{\not}", r"\mathrel{\not{}}"),
+        // A solidus written as itself is the text of the letter or number
+        // before it, as before.
+        ("x\u{338}y", "x\u{338}y"),
+        ("12\u{338}", "12\u{338}"),
     ] {
         let out = stable_latex(input, Format::LaTeX);
         assert_eq!(out, latex, "{input}");
         assert!(!out.contains("centernot"), "{input}: {out}");
-        assert!(
-            !out.chars().any(|ch| matches!(ch, '\u{0300}'..='\u{036F}')),
-            "{input}: {out}"
-        );
         // The same tree on the second read.
         let mathml = |latex: &str| {
             convert_with(latex, Format::LaTeX, Format::MathML, &Config::default()).unwrap()
         };
         assert_eq!(mathml(input), mathml(&out), "{input}");
     }
-    // A `\not` with nothing after it has nothing to draw over in TeX.
-    let (out, diagnostics) =
-        convert_with_config_and_diagnostics(r"x\not", Format::LaTeX, Format::LaTeX, &lenient())
-            .unwrap();
-    assert_eq!(out, r"\not{x}");
-    assert!(
-        diagnostics
-            .iter()
-            .any(|d| d.message.contains(r"\not with nothing after it")),
-        "{diagnostics:?}"
-    );
-    // Marks from MathML keep their class, in every Unicode block of marks.
+    // A `\not` that ends its list has nothing to draw over: it stays where it
+    // is, reported.
+    for (input, latex) in [
+        (r"x\not", r"x\not{}"),
+        (r"\left(a\not\right)", r"\left( a\not{} \right)"),
+        (
+            r"\begin{matrix}a\not\end{matrix}",
+            r"\begin{matrix} a\not{} \end{matrix}",
+        ),
+    ] {
+        let (out, messages) = written_with_messages(input, Format::LaTeX, &lenient());
+        assert_eq!(out, latex, "{input}");
+        assert!(
+            messages
+                .iter()
+                .any(|m| m.contains(r"\not with nothing after it")),
+            "{input}: {messages:?}"
+        );
+        assert_eq!(stable_latex(input, Format::LaTeX), latex);
+    }
+    // No `\not` draws over the middle of several atoms: `\centernot` over
+    // them is reported, its solidus on the last one.
+    for (input, latex) in [
+        (r"\centernot{xyz}", r"xy\not{z}"),
+        (r"\centernot\idotsint", "\\idotsint \u{338}"),
+    ] {
+        let (out, messages) = written_with_messages(input, Format::LaTeX, &lenient());
+        assert_eq!(out, latex, "{input}");
+        assert!(
+            messages.iter().any(|m| m.contains(r"\centernot over more")),
+            "{input}: {messages:?}"
+        );
+        assert_eq!(stable_latex(input, Format::LaTeX), latex);
+    }
+    // From MathML: a solidus after an atom is that atom's `\not`; one in a
+    // leaf's text stays there, as it was.
     for (mathml, latex) in [
-        ("<math><mi>x</mi><mo>\u{030B}</mo></math>", r"x\char779 "),
-        ("<math><mn>\u{030B}</mn></math>", r"\char779 "),
-        ("<math><mo>\u{3099}</mo></math>", r"\char12441 "),
-        ("<math><mi>\u{20DD}</mi></math>", r"\char8413 "),
-        ("<math><mn>\u{0338}</mn></math>", r"{\not}"),
-        (
-            "<math><mo data-mjx-texclass=\"REL\">&#x338;</mo></math>",
-            r"\mathrel{\char824 }",
-        ),
-        (
-            "<math><mo data-mjx-texclass=\"BIN\">&#x338;</mo></math>",
-            r"\mathbin{\char824 }",
-        ),
-        (
-            "<math><mo data-mjx-texclass=\"OPEN\">&#x338;</mo></math>",
-            r"\mathopen{\char824 }",
-        ),
-        (
-            "<math><mo data-mjx-texclass=\"PUNCT\">&#x338;</mo></math>",
-            r"\mathpunct{\char824 }",
-        ),
         (
             "<math><mi>a</mi><mo>&#x338;</mo><mi>b</mi></math>",
             r"\not{a}b",
         ),
         (
-            "<math><mn>1</mn><mn>&#x301;</mn><mn>2</mn></math>",
-            r"1\char769 2",
-        ),
-        // A solidus in a leaf's text draws over the character before it.
-        ("<math><mi>p&#x338;</mi></math>", r"\not{p}"),
-        ("<math><mi>q</mi><mi>p&#x338;</mi></math>", r"q\not{p}"),
-        ("<math><mo>=</mo><mi>p&#x338;</mi></math>", r"= \not{p}"),
-        ("<math><mi>&#x3B1;&#x338;</mi></math>", r"\not{\alpha}"),
-        ("<math><mi>xy&#x338;</mi></math>", r"x\not{y}"),
-        ("<math><mn>12&#x338;</mn></math>", r"1\not{2}"),
-        ("<math><mi>q</mi><mn>&#x338;</mn></math>", r"\not{q}"),
-        ("<math><mo>=</mo><mn>&#x338;</mn></math>", r"\not\relax="),
-        (
-            "<math><mo>&#x2264;</mo><mi>&#x338;</mi></math>",
-            r"\not\relax\leq",
-        ),
-        (
-            "<math><mi>&#x3B1;</mi><mi>&#x338;</mi></math>",
-            r"\not{\alpha}",
-        ),
-        (
             "<math><mi>x</mi><mo>+</mo><mi>&#x338;</mi><mi>y</mi></math>",
             r"x\not\relax+ y",
         ),
+        (
+            "<math><mo data-mjx-texclass=\"REL\">&#x338;</mo></math>",
+            r"\not{}",
+        ),
+        ("<math><mi>x&#x338;</mi></math>", "x\u{338}"),
+        ("<math><mn>12&#x338;</mn></math>", "12\u{338}"),
+        ("<math><mi>&#x6587;&#x338;</mi></math>", "\u{6587}\u{338}"),
+        ("<math><mi>q&#x30B;&#x338;</mi></math>", "q\u{30B}\u{338}"),
     ] {
         assert_eq!(stable_latex(mathml, Format::MathML), latex, "{mathml}");
     }
 }
 
+// Any other combining mark is written as before, as itself; where nothing is
+// before it to draw over, that is reported.
 #[test]
-fn pdflatex_profile_reports_a_wide_combining_mark_code() {
-    let config = Config::default().with_latex_profile(mathema::LatexProfile::PdfLaTeX);
-    let (latex, diagnostics) =
-        convert_with_config_and_diagnostics(r"x\char779", Format::LaTeX, Format::LaTeX, &config)
-            .unwrap();
-    assert_eq!(latex, r"x\char779 ");
-    assert!(
-        diagnostics.iter().any(|d| d.message.contains("U+030B")),
-        "{diagnostics:?}"
+fn bare_combining_marks_are_reported() {
+    for (mathml, latex, mark) in [
+        ("<math><mo>&#x3099;</mo></math>", "\u{3099}", "U+3099"),
+        (
+            "<math><mover accent=\"true\"><mi>x</mi><mo>&#x5B0;</mo></mover></math>",
+            "\\overset{\u{5B0}}{x}",
+            "U+05B0",
+        ),
+    ] {
+        assert_eq!(stable_latex(mathml, Format::MathML), latex, "{mathml}");
+        let (_, messages) = written_with_messages(mathml, Format::MathML, &Config::default());
+        assert!(
+            messages.iter().any(|m| m.contains(mark)),
+            "{mathml}: {messages:?}"
+        );
+    }
+    // On a character, it draws over that one: nothing to report.
+    let (out, messages) = written_with_messages(
+        "<math><mi>x</mi><mo>&#x30B;</mo></math>",
+        Format::MathML,
+        &Config::default(),
     );
+    assert_eq!(out, "x\u{30B}");
+    assert!(messages.is_empty(), "{messages:?}");
+}
+
+#[test]
+fn pdflatex_profile_reports_a_wide_character_code() {
+    let config = Config::default().with_latex_profile(mathema::LatexProfile::PdfLaTeX);
+    let (latex, messages) = written_with_messages(r"\overset{\char779}{x}", Format::LaTeX, &config);
+    assert_eq!(latex, r"\overset{\char779 }{x}");
+    assert!(
+        messages.iter().any(|m| m.contains(r"\char779")),
+        "{messages:?}"
+    );
+    let (_, messages) = written_with_messages(r"\char`\%x", Format::LaTeX, &config);
+    assert!(messages.is_empty(), "{messages:?}");
 }
