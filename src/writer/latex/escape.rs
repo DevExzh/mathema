@@ -201,6 +201,15 @@ fn unicode_spelling(ch: char, place: Place) -> Spelling {
         Accent => Raw,
         Atom | Delimiter if math_space_width(ch).is_some() => Code,
         Atom | Class if is_no_token(ch) => Code,
+        // A combining mark in math draws over the glyph written before it,
+        // which is not its base there.
+        // `\not`'s solidus without the atom it draws over.
+        Ordinary | Identifier | Compound | Number if ch == '\u{0338}' => Fixed(r"{\not}"),
+        Ordinary | Identifier | Compound | Class | Atom | Delimiter | Number
+            if crate::unicode::marks::is_combining_mark(ch) =>
+        {
+            Code
+        },
         // `²` is a script of what precedes it.
         _ if decode_script_scalar(ch).is_some() => Token,
         _ => Raw,
@@ -230,11 +239,30 @@ fn write_escaped(buf: &mut LatexBuffer, ch: char, place: Place) -> bool {
         Spelling::Code if matches!(place, Place::Text | Place::Monospace) => {
             write_char_code(buf, ch, "{}")
         },
-        Spelling::Code => write_char_code(buf, ch, " "),
+        Spelling::Code => {
+            if buf.latex_profile == crate::error::LatexProfile::PdfLaTeX
+                && crate::unicode::marks::is_combining_mark(ch)
+            {
+                report_wide_mark(buf, ch);
+            }
+            write_char_code(buf, ch, " ");
+        },
         Spelling::Fixed(text) => buf.push_str(text),
         Spelling::Dropped => return false,
     }
     true
+}
+
+/// pdfTeX's `\char` takes 8-bit codes only.
+#[cold]
+fn report_wide_mark(buf: &mut LatexBuffer, ch: char) {
+    buf.report.add(|| {
+        format!(
+            "pdfLaTeX output writes the combining mark U+{:04X} as \\char{}, past pdfTeX's 8-bit character codes",
+            u32::from(ch),
+            u32::from(ch)
+        )
+    });
 }
 
 /// TeX's character token. It is a single ordinary atom (the glyph's math code
@@ -295,8 +323,11 @@ mod tests {
         ),
         ("\u{2009}\u{205F}\u{2002}\u{A0}", "rrrrccrcfrr"),
         ("²₁", "tttttttrrrr"),
-        ("\u{301}\u{338}\u{E000}\u{F8FF}\u{2028}", "rrrccrrrrrr"),
-        ("é砀𝐀∑≤\u{20D7}\u{10FFFD}\u{FFFD}", "rrrrrrrrrrr"),
+        ("\u{E000}\u{F8FF}\u{2028}", "rrrccrrrrrr"),
+        // Combining marks, which draw over the glyph before them.
+        ("\u{301}\u{20D7}\u{3099}\u{20DD}", "cccccccrrrr"),
+        ("\u{338}", "fffcccfrrrr"),
+        ("é砀𝐀∑≤\u{10FFFD}\u{FFFD}", "rrrrrrrrrrr"),
     ];
 
     fn letter(ch: char, place: Place) -> char {

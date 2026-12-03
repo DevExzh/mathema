@@ -264,22 +264,36 @@ fn switch_or_line_break_is_no_script_argument() {
     );
 }
 
-// A bare combining mark would attach to whatever is written before it: KaTeX
-// rejects `̸x` and reads `x̋` as an accent on x. `\not`'s solidus is written
-// as `\not\relax` (which unicode-math's `\not` accepts too), a solidus closing
-// a list after an atom as `\centernot`, any other mark as its code.
+// A bare combining mark draws over whatever is written before it, which is
+// not its base there. `\not`'s solidus follows the atom it draws over in the
+// tree, as a combining character does: `\not x` reads as x and the solidus
+// after it, written back as `\not{x}`, `\not\relax` before a symbol (`\not=`
+// would be `≠`). KaTeX 0.16.47 and pdfLaTeX put the slash on x for each
+// spelling below; neither has `\centernot`, which is never written. Any other
+// mark is written as its code, in an atom of its class.
 #[test]
 fn combining_marks_are_not_written_bare() {
     for (input, latex) in [
-        (r"\not x", r"\not\relax x"),
-        (r"a\not x", r"a\not\relax x"),
+        (r"\not x", r"\not{x}"),
+        (r"a\not x", r"a\not{x}"),
+        (r"\not\relax x", r"\not{x}"),
+        (r"\not{ab}", r"\not{a}b"),
+        (r"\not x^2 y", r"\not{x^{2}}y"),
+        (r"\not\relax=", r"\not\relax="),
+        (r"\not\mid x", r"\not\relax\mid x"),
+        (r"\not=", r"\neq"),
         (r"x\char779", r"x\char779 "),
         (r"x\char779 1", r"x\char779 1"),
-        (r"\centernot x", r"\centernot{x}"),
-        (r"a\centernot{\frac ab}", r"a\centernot{\frac{a}{b}}"),
+        (r"\centernot x", r"\not{x}"),
+        (r"\centernot{x}y", r"\not{x}y"),
+        (r"a\centernot{\frac ab}", r"a\not{\frac{a}{b}}"),
+        (r"\centernot\intop", r"\not{\int}"),
+        (r"{\not}", r"{\not}"),
+        (r"\operatorname{x\not y}", r"\operatorname{x\not{y}}"),
     ] {
         let out = stable_latex(input, Format::LaTeX);
         assert_eq!(out, latex, "{input}");
+        assert!(!out.contains("centernot"), "{input}: {out}");
         assert!(
             !out.chars().any(|ch| matches!(ch, '\u{0300}'..='\u{036F}')),
             "{input}: {out}"
@@ -290,8 +304,51 @@ fn combining_marks_are_not_written_bare() {
         };
         assert_eq!(mathml(input), mathml(&out), "{input}");
     }
-    let mathml = "<math><mi>x</mi><mo>\u{030B}</mo></math>";
-    assert_eq!(stable_latex(mathml, Format::MathML), r"x\char779 ");
+    // A `\not` with nothing after it has nothing to draw over in TeX.
+    let (out, diagnostics) =
+        convert_with_config_and_diagnostics(r"x\not", Format::LaTeX, Format::LaTeX, &lenient())
+            .unwrap();
+    assert_eq!(out, r"\not{x}");
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.message.contains(r"\not with nothing after it")),
+        "{diagnostics:?}"
+    );
+    // Marks from MathML keep their class, in every Unicode block of marks.
+    for (mathml, latex) in [
+        ("<math><mi>x</mi><mo>\u{030B}</mo></math>", r"x\char779 "),
+        ("<math><mn>\u{030B}</mn></math>", r"\char779 "),
+        ("<math><mo>\u{3099}</mo></math>", r"\char12441 "),
+        ("<math><mi>\u{20DD}</mi></math>", r"\char8413 "),
+        ("<math><mn>\u{0338}</mn></math>", r"{\not}"),
+        (
+            "<math><mo data-mjx-texclass=\"REL\">&#x338;</mo></math>",
+            r"\mathrel{\char824 }",
+        ),
+        (
+            "<math><mo data-mjx-texclass=\"BIN\">&#x338;</mo></math>",
+            r"\mathbin{\char824 }",
+        ),
+        (
+            "<math><mo data-mjx-texclass=\"OPEN\">&#x338;</mo></math>",
+            r"\mathopen{\char824 }",
+        ),
+        (
+            "<math><mo data-mjx-texclass=\"PUNCT\">&#x338;</mo></math>",
+            r"\mathpunct{\char824 }",
+        ),
+        (
+            "<math><mi>a</mi><mo>&#x338;</mo><mi>b</mi></math>",
+            r"\not{a}b",
+        ),
+        (
+            "<math><mn>1</mn><mn>&#x301;</mn><mn>2</mn></math>",
+            r"1\char769 2",
+        ),
+    ] {
+        assert_eq!(stable_latex(mathml, Format::MathML), latex, "{mathml}");
+    }
 }
 
 #[test]

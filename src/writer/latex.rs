@@ -4,6 +4,7 @@ use crate::ast::style::MathStyle;
 use crate::ast::*;
 use crate::error::{Config, Diagnostic, DiagnosticKind, LatexProfile, Result, TypesettingPolicy};
 use crate::unicode::fonts::style_to_latex_font;
+use crate::unicode::marks::is_combining_mark;
 use crate::unicode::symbols::{
     UNNAMED_NARY, is_latex_nary, latex_to_unicode, mapped_symbol_kind, nary_op_to_latex,
     unicode_to_latex,
@@ -499,16 +500,16 @@ fn write_sequence(
             .take()
             .or_else(|| i.checked_sub(1).map(|j| children[j]));
 
-        if let Some(cmd) = scalar_negation_command(arena, &children[i..]) {
-            buf.push_str("\\centernot");
-            buf.command(cmd);
-            ends_with_command = true;
-            i += 2;
-            continue;
-        }
-        if is_centernot_pair(arena, &children[i..]) {
-            write_centernot(buf, arena, id);
-            ends_with_command = false;
+        // An atom and `\not`'s solidus after it, which draws over it.
+        if let Some(&next) = children.get(i + 1)
+            && is_not_solidus(arena, next)
+            && crate::ast::normalize::can_be_negated(arena, id)
+        {
+            let output_start = buf.len();
+            write_negation(buf, arena, id);
+            ends_with_command =
+                appended_ends_with_letter_command(buf, output_start, ends_with_command);
+            spacing_prev = Some(id);
             i += 2;
             continue;
         }
@@ -604,7 +605,8 @@ fn write_sequence(
                     && !buf.ends_with(' ')
                     && !prescript_has_non_attachable_base(arena, id))
                 || (ends_with_command && node_starts_with_ascii_letter(arena, id));
-            if space {
+            // A character code already ends in its space (`\char769 `).
+            if space && !buf.ends_with(' ') {
                 buf.push(' ');
             }
         }
@@ -802,7 +804,11 @@ fn adjacent_number_nodes_need_separator(
     else {
         return false;
     };
-    !crate::ast::normalize::can_merge_number_text(arena.str_val(previous), arena.str_val(current))
+    let current = arena.str_val(current);
+    // A number that begins with a character code (a combining mark) does not
+    // continue the one before.
+    current.starts_with(|ch: char| !crate::unicode::marks::is_combining_mark(ch))
+        && !crate::ast::normalize::can_merge_number_text(arena.str_val(previous), current)
 }
 
 /// True if the node is, or its LaTeX ends with, a Nary operator with an
@@ -1720,30 +1726,12 @@ fn write_number_chars(buf: &mut LatexBuffer, s: &str) {
     }
 }
 
-/// An unbraced centernot argument is one TeX token. Bracing a scalar large
-/// operator would turn it into an n-ary expression with a body on reparse.
-fn scalar_negation_command(arena: &AstArena, children: &[NodeId]) -> Option<&'static str> {
-    let &[base, slash, ..] = children else {
-        return None;
-    };
-    let CompactNode::Symbol(SymbolKind::Ordinary, mark) = *arena.node(slash) else {
-        return None;
-    };
-    let CompactNode::Symbol(SymbolKind::LargeOp, symbol) = *arena.node(base) else {
-        return None;
-    };
-    if arena.str_val(mark) != "\u{0338}" {
-        return None;
-    }
-    let glyph = arena.str_val(symbol);
-    let ch = glyph.chars().next()?;
-    if glyph.len() != ch.len_utf8() {
-        return None;
-    }
-    match ch {
-        '∫' => Some("intop"),
-        _ => nary_op_to_latex(ch),
-    }
+/// Whether `id` is `\not`'s solidus: U+0338 as an ordinary symbol. It
+/// follows the atom it draws over, as a combining character does.
+#[inline]
+fn is_not_solidus(arena: &AstArena, id: NodeId) -> bool {
+    matches!(*arena.node(id), CompactNode::Symbol(SymbolKind::Ordinary, sid)
+        if arena.str_val(sid) == "\u{0338}")
 }
 
 /// A cell that is all a cell background: the box, its background color and
@@ -1777,42 +1765,37 @@ fn cell_background<'a>(arena: &'a AstArena, nodes: &[NodeId]) -> Option<(NodeId,
     Some((*only, background, content))
 }
 
-/// Whether `tail` is the last two items of a list, an atom and the
-/// combining solidus after it: what `\centernot{x}` reads as. (A solidus with
-/// an atom after it is `\not`'s, written as such.) An atom with a
-/// precomposed negation is left out: `\centernot{=}` reads as `≠`.
-fn is_centernot_pair(arena: &AstArena, tail: &[NodeId]) -> bool {
-    let &[base, slash] = tail else {
-        return false;
-    };
-    let CompactNode::Symbol(SymbolKind::Ordinary, mark) = *arena.node(slash) else {
-        return false;
-    };
-    if arena.str_val(mark) != "\u{0338}" {
-        return false;
+/// `\not` and its operand `base`, which TeX and KaTeX draw the solidus over.
+/// `\relax` keeps a symbol from being read as its precomposed negation
+/// (`\not=` is `≠`); anything else is braced, a single atom.
+#[cold]
+#[inline(never)]
+fn write_negation(buf: &mut LatexBuffer, arena: &AstArena, base: NodeId) {
+    // Letters of an identifier read back as atoms of their own: the solidus
+    // is the last one's.
+    if let CompactNode::Identifier(sid) = *arena.node(base)
+        && let text = arena.str_val(sid)
+        && let Some(last) = text.chars().next_back()
+        && text.len() > last.len_utf8()
+        && text.chars().all(|ch| ch.is_ascii_alphabetic())
+    {
+        let (before, last) = text.split_at(text.len() - 1);
+        write_identifier_text(buf, before);
+        buf.command("not");
+        buf.push('{');
+        write_identifier_text(buf, last);
+        buf.push('}');
+        return;
     }
-    let text = match *arena.node(base) {
-        CompactNode::Identifier(sid) | CompactNode::Number(sid) => arena.str_val(sid),
-        CompactNode::Symbol(kind, sid) if kind != SymbolKind::LargeOp => arena.str_val(sid),
-        CompactNode::Symbol(..) | CompactNode::Newline | CompactNode::Space(_) => return false,
-        CompactNode::Row(span) => return !arena.children(span).is_empty(),
-        // Any other atom (`\centernot{\frac{a}{b}}`), group or not.
-        _ => return true,
-    };
-    let mut chars = text.chars();
-    match (chars.next(), chars.next()) {
-        (None, _) => false,
-        (Some(ch), None) => {
-            !is_combining_mark(ch) && crate::latex::parse::centernot_precomposed(ch).is_none()
-        },
-        (Some(ch), Some(_)) => !is_combining_mark(ch),
+    buf.command("not");
+    if matches!(*arena.node(base), CompactNode::Symbol(kind, _) if kind != SymbolKind::LargeOp) {
+        buf.command("relax");
+        write_node(buf, arena, base);
+    } else {
+        buf.push('{');
+        write_node(buf, arena, base);
+        buf.push('}');
     }
-}
-
-fn write_centernot(buf: &mut LatexBuffer, arena: &AstArena, base: NodeId) {
-    buf.push_str("\\centernot{");
-    write_node(buf, arena, base);
-    buf.push('}');
 }
 
 fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
@@ -1843,17 +1826,6 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
 
         CompactNode::Row(span) => {
             let children = arena.children(span);
-            if children.len() == 2
-                && let Some(cmd) = scalar_negation_command(arena, children)
-            {
-                buf.push_str("\\centernot");
-                buf.command(cmd);
-                return;
-            }
-            if is_centernot_pair(arena, children) {
-                write_centernot(buf, arena, children[0]);
-                return;
-            }
             if is_idotsint_row(arena, id) {
                 write_idotsint(buf);
                 return;
@@ -3489,7 +3461,8 @@ fn write_operator_name_content(buf: &mut LatexBuffer, name: &str, plain: bool) {
         return;
     }
     // A character token makes the reader take the name as a math list.
-    if name.starts_with(is_joining_mark) || name.contains(['\\', '^', '~']) {
+    // So does `\not` (U+0338), which draws over the atom after it.
+    if name.starts_with(is_joining_mark) || name.contains(['\\', '^', '~', '\u{0338}']) {
         let start = buf.len();
         write_operator_name_list(buf, name);
         separate_leading_mark(buf, start);
@@ -3521,6 +3494,26 @@ fn write_operator_name_list(buf: &mut LatexBuffer, name: &str) {
             })
             .unwrap_or(rest.len());
         let (run, after) = rest.split_at(if letters > 0 { letters } else { ch.len_utf8() });
+        // An atom and the solidus after it: `\not` and the atom.
+        if let Some(negated) = after.strip_prefix('\u{0338}')
+            && let Some(last) = run.chars().next_back()
+            && !is_combining_mark(last)
+            && !last.is_whitespace()
+        {
+            let (before, base) = run.split_at(run.len() - last.len_utf8());
+            if !before.is_empty() {
+                // The letters before it: the run without its last letter.
+                rest = &rest[before.len()..];
+                if ch.is_ascii() && appended_ends_with_letter_command(buf, start, false) {
+                    buf.push(' ');
+                }
+                write_identifier_text(buf, before);
+                continue;
+            }
+            write_name_negation(buf, base);
+            rest = negated;
+            continue;
+        }
         rest = after;
         if letters > 0 {
             if ch.is_ascii() && appended_ends_with_letter_command(buf, start, false) {
@@ -3536,6 +3529,28 @@ fn write_operator_name_list(buf: &mut LatexBuffer, name: &str) {
         }
     }
     buf.in_operator_name = outer;
+}
+
+/// One character of a function name and the solidus after it, spelled as
+/// the list item [`write_negation`] writes for it.
+#[cold]
+fn write_name_negation(buf: &mut LatexBuffer, base: &str) {
+    buf.command("not");
+    let ch = base.chars().next().unwrap_or_default();
+    if ch.is_ascii_digit() {
+        buf.push('{');
+        buf.push(ch);
+        buf.push('}');
+    } else if ch.is_alphabetic()
+        && matches!(mapped_symbol_kind(ch), None | Some(SymbolKind::Alphabetic))
+    {
+        buf.push('{');
+        write_identifier_text(buf, base);
+        buf.push('}');
+    } else {
+        buf.command("relax");
+        write_symbol_text(buf, SymbolKind::Ordinary, base);
+    }
 }
 
 fn write_symbol(buf: &mut LatexBuffer, arena: &AstArena, kind: SymbolKind, sid: compact::StrId) {
@@ -3927,40 +3942,26 @@ fn write_compound_symbol(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) {
     }
 }
 
-/// A combining mark on its own: `\not`'s solidus as `\not\relax`, which
-/// draws over what follows in TeX (unicode-math's `\not` included, which
-/// rejects `\not{}`) and KaTeX and reads back as itself, any other mark as
-/// its character code.
+/// A combining mark with no atom of its own before it to draw over:
+/// `\not`'s solidus as `{\not}`, which negates nothing, any other mark as its
+/// character code in an atom of its class.
 #[cold]
 #[inline(never)]
 fn write_combining_mark(buf: &mut LatexBuffer, kind: SymbolKind, ch: char) {
     if ch == '\u{0338}' && kind == SymbolKind::Ordinary {
-        buf.push_str(r"\not\relax");
+        buf.push_str(r"{\not}");
     } else {
-        if buf.latex_profile == LatexProfile::PdfLaTeX {
-            buf.report.add(|| {
-                format!(
-                    "pdfLaTeX output writes the combining mark U+{:04X} as \\char{}, past pdfTeX's 8-bit character codes",
-                    u32::from(ch),
-                    u32::from(ch)
-                )
-            });
+        let wrapper = if kind == SymbolKind::LargeOp {
+            Some("\\mathop{")
+        } else {
+            explicit_class_wrapper(kind)
+        };
+        buf.push_str(wrapper.unwrap_or_default());
+        write_char(buf, ch, Place::Class);
+        if wrapper.is_some() {
+            buf.push('}');
         }
-        write_char_code(buf, ch, " ");
     }
-}
-
-/// Combining diacritical marks, which would attach to whatever precedes them
-/// if written outside an explicit atom.
-fn is_combining_mark(ch: char) -> bool {
-    matches!(
-        ch,
-        '\u{0300}'..='\u{036F}'
-            | '\u{1AB0}'..='\u{1AFF}'
-            | '\u{1DC0}'..='\u{1DFF}'
-            | '\u{20D0}'..='\u{20FF}'
-            | '\u{FE20}'..='\u{FE2F}'
-    )
 }
 
 fn single_math_space(text: &str) -> Option<char> {

@@ -1234,9 +1234,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the list.
 - LaTeX: a large operator is no `\genfrac` delimiter (`\genfrac\intop{}{}{}{a}{b}`
   is `\frac{a}{b}`, with a warning), so the output reads back the same.
-- LaTeX: a combining mark standing alone is no longer written bare:
-  `\not x` is `\not\relax x`, `\centernot x` is `\centernot{x}`, and
-  another mark is its character code (`\char779`).
+- LaTeX: `\not`'s solidus follows the atom it draws over, as a combining
+  character does (`\not x` reads as x̸, as TeX draws it), and is written
+  `\not{x}` (`\not\relax` before a symbol), never `\centernot`, which KaTeX
+  lacks: `\centernot{x}y` keeps the slash on x. A `\not` with nothing after
+  it is reported. Any other combining mark (General Category Mn or Me) in
+  math is written as its character code in an atom of its class
+  (`\mathrel{\char824 }`), never bare.
 - The published crate builds its own tests: `tests/fixtures/` ships, and
   `scripts/verify_package.sh` builds every target of the extracted archive.
 - The npm packages built from the WASM bindings ship `NOTICE-FONTS.txt`, the

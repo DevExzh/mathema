@@ -2396,6 +2396,10 @@ pub(crate) struct LatexCompactParser {
     /// nested group clears it. Elsewhere a row separator is a line break in
     /// the list, and the switch stays in force after it, as in KaTeX.
     break_ends_switch: bool,
+    /// The solidus of a `\not` with no precomposed negation, until the
+    /// element after it, its operand, goes before it in the list: the mark
+    /// follows its base in the tree, as a combining character does.
+    pending_not: Option<NodeId>,
     /// Recovery policy for the current parser buffer. Generated rewrites use
     /// strict syntax so their owner can issue a format-specific loss report.
     recovery_context: RecoveryContext,
@@ -2480,6 +2484,7 @@ impl LatexCompactParser {
             in_left_right: false,
             fence_list: false,
             break_ends_switch: false,
+            pending_not: None,
             recovery_context: RecoveryContext::UserSource,
             color_at_middle: None,
             command_depth: 0,
@@ -2953,7 +2958,12 @@ impl LatexCompactParser {
         self.depth += 1;
         let fence_list = std::mem::replace(&mut self.fence_list, false);
         let break_ends_switch = std::mem::replace(&mut self.break_ends_switch, false);
+        let pending_not = self.pending_not.take();
         let mut result = self.parse_node_list_inner(input);
+        if self.pending_not.is_some() {
+            self.unnegated_not(&result);
+        }
+        self.pending_not = pending_not;
         self.break_ends_switch = break_ends_switch;
         self.fence_list = fence_list;
         self.depth -= 1;
@@ -3012,6 +3022,9 @@ impl LatexCompactParser {
     /// the preceding atom, as in TeX white space does not separate them; an
     /// explicit empty group (`{}^2 L`) stays a base of its own.
     fn push_element(&mut self, ids: &mut SmallVec<[NodeId; 8]>, id: NodeId) {
+        if self.pending_not.is_some_and(|mark| mark != id) && self.negate_element(ids, id) {
+            return;
+        }
         let implicit = self.implicit_base_script.take() == Some(id)
             && matches!(
                 *self.arena.node(id),
@@ -3036,6 +3049,62 @@ impl LatexCompactParser {
             return;
         }
         ids.push(id);
+    }
+
+    /// Put the element after `\not`'s solidus before it, if it is an atom
+    /// for the solidus to draw over: TeX's `\not x` slashes x.
+    #[cold]
+    #[inline(never)]
+    fn negate_element(&mut self, ids: &mut SmallVec<[NodeId; 8]>, id: NodeId) -> bool {
+        let Some(mark) = self.pending_not.take() else {
+            return false;
+        };
+        if ids.last() != Some(&mark)
+            || self.implicit_base_script == Some(id)
+            || self.spliced_row == Some(id)
+            || self.is_infix_marker_id(id)
+            || !crate::ast::normalize::can_be_negated(&self.arena, id)
+        {
+            return false;
+        }
+        ids.pop();
+        // The solidus draws over a group's first atom.
+        if let CompactNode::Row(span) = *self.arena.node(id)
+            && let [first, rest @ ..] = self.arena.children(span)
+            && !rest.is_empty()
+            && crate::ast::normalize::can_be_negated(&self.arena, *first)
+        {
+            let mut children: SmallVec<[NodeId; 8]> = SmallVec::with_capacity(rest.len() + 2);
+            children.push(*first);
+            children.push(mark);
+            children.extend_from_slice(rest);
+            let span = self.arena.push_children_deferred(&children);
+            *self.arena.node_mut_in_place(id) = CompactNode::Row(span);
+            ids.push(id);
+            return true;
+        }
+        ids.push(id);
+        ids.push(mark);
+        true
+    }
+
+    /// A `\not` that ends its list has nothing to draw over in TeX. Mathema
+    /// draws a solidus over the atom before it.
+    #[cold]
+    #[inline(never)]
+    fn unnegated_not(&mut self, result: &IResult<&str, SmallVec<[NodeId; 8]>>) {
+        let Some(mark) = self.pending_not.take() else {
+            return;
+        };
+        if let Ok((_, ids)) = result
+            && ids.len() > 1
+            && ids.last() == Some(&mark)
+        {
+            self.warn_with_code(
+                "\\not with nothing after it negates the atom before it",
+                DiagnosticCode::ReaderInterpretation,
+            );
+        }
     }
 
     /// Join the items of the row standing for a macro's expansion to `ids`,
@@ -6699,13 +6768,19 @@ impl LatexCompactParser {
                 }
             }
         }
-        // Fallback: combining solidus overlay
+        // Fallback: a combining solidus overlay on the element after it,
+        // which the list puts before it (see `negate_element`). `\relax`
+        // between them is nothing.
+        let mut input = input;
+        while let Some(rest) = strip_control_word(input, "relax") {
+            input = ws(rest)?.0;
+        }
         let sid = self.arena.push_str("\u{0338}");
-        Ok((
-            input,
-            self.arena
-                .push_node(CompactNode::Symbol(SymbolKind::Ordinary, sid)),
-        ))
+        let mark = self
+            .arena
+            .push_node(CompactNode::Symbol(SymbolKind::Ordinary, sid));
+        self.pending_not = Some(mark);
+        Ok((input, mark))
     }
 
     /// amsmath's `\mod#1`: the space, `{\operator@font mod}`, which is an

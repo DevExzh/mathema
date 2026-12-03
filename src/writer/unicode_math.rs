@@ -5745,16 +5745,17 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
         if std::mem::take(&mut struck) {
             continue;
         }
-        if let MathNode::Symbol(_, glyph) = node
-            && glyph == "\u{0338}"
-            && let Some(next) = nodes.get(index + 1).map(std::borrow::Borrow::borrow)
-            && let MathNode::Symbol(_, next) = select_mathchoice(next, current_style)
-            && let Some(negated) = negated_glyph(next)
+        if let MathNode::Symbol(_, glyph) = select_mathchoice(node, current_style)
+            && glyph != "\u{0338}"
+            && let Some(MathNode::Symbol(_, next)) =
+                nodes.get(index + 1).map(std::borrow::Borrow::borrow)
+            && next == "\u{0338}"
+            && let Some(negated) = negated_glyph(glyph)
         {
             let end = out.len();
             track_word(out, &mut word, end, false);
             out.push_str(&negated);
-            edge = symbol_edge(next);
+            edge = symbol_edge(glyph);
             previous = None;
             takes_prime = true;
             last = None;
@@ -8315,21 +8316,23 @@ fn write_nodes_c_tracking(
             current_style = MathStyle::branch_from_switch(value);
             continue;
         }
-        // LaTeX `\not` strikes the symbol after it: `≉`, or `≴`.
+        // LaTeX `\not` strikes the symbol before its solidus: `≉`, or `≴`.
         if std::mem::take(&mut struck) {
             continue;
         }
-        if let CompactNode::Symbol(_, sid) = *arena.node(id)
-            && arena.str_val(sid) == "\u{0338}"
+        if let CompactNode::Symbol(_, sid) =
+            *arena.node(select_mathchoice_c(arena, id, current_style))
+            && let glyph = arena.str_val(sid)
+            && glyph != "\u{0338}"
             && let Some(&next) = children.get(index + 1)
-            && let CompactNode::Symbol(_, next) =
-                *arena.node(select_mathchoice_c(arena, next, current_style))
-            && let Some(negated) = negated_glyph(arena.str_val(next))
+            && let CompactNode::Symbol(_, mark) = *arena.node(next)
+            && arena.str_val(mark) == "\u{0338}"
+            && let Some(negated) = negated_glyph(glyph)
         {
             let end = out.len();
             track_word(out, &mut word, end, false);
             out.push_str(&negated);
-            edge = symbol_edge(arena.str_val(next));
+            edge = symbol_edge(glyph);
             previous = None;
             takes_prime = true;
             last = None;

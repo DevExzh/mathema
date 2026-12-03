@@ -2191,6 +2191,31 @@ fn is_empty_script_base(arena: &AstArena, id: NodeId) -> bool {
     }
 }
 
+/// Whether `\not`'s solidus (U+0338 after its operand) can draw over `id`:
+/// an atom, not a combining mark of its own, a space, a line break, an empty
+/// group or a switch.
+pub(crate) fn can_be_negated(arena: &AstArena, id: NodeId) -> bool {
+    match *arena.node(id) {
+        CompactNode::Symbol(_, sid) | CompactNode::Identifier(sid) | CompactNode::Number(sid) => {
+            arena
+                .str_val(sid)
+                .chars()
+                .next()
+                .is_some_and(|ch| !crate::unicode::marks::is_combining_mark(ch))
+        },
+        CompactNode::Row(span) => !arena.children(span).is_empty(),
+        CompactNode::Space(_)
+        | CompactNode::Newline
+        | CompactNode::ColAlign(_)
+        | CompactNode::StyleSwitch(_)
+        | CompactNode::SizeScale(_)
+        | CompactNode::Middle(_)
+        | CompactNode::AlignedCell { .. }
+        | CompactNode::SpannedCell { .. } => false,
+        _ => true,
+    }
+}
+
 /// True for a node that can serve as the base of a sub/superscript.
 ///
 /// Script-marker nodes and spacing helpers are excluded because they cannot
