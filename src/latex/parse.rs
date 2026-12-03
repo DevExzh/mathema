@@ -2418,6 +2418,8 @@ pub(crate) struct LatexCompactParser {
     /// A combining solidus (U+0338) read as itself, until it is put on the
     /// letter or number before it.
     raw_solidus: Option<NodeId>,
+    /// Whether a solidus written as itself joined a letter or number's text.
+    solidus_attached: bool,
     /// Whether `pending_not` or `raw_solidus` holds anything, so that a list
     /// with neither reads no more than this.
     solidus: bool,
@@ -2509,6 +2511,7 @@ impl LatexCompactParser {
             table_cells: 0,
             pending_not: SmallVec::new(),
             raw_solidus: None,
+            solidus_attached: false,
             solidus: false,
             recovery_context: RecoveryContext::UserSource,
             color_at_middle: None,
@@ -3062,7 +3065,11 @@ impl LatexCompactParser {
             && !self.is_infix_marker_id(prev)
         {
             ids.pop();
-            let prev = self.detach_raw_solidus(ids, prev);
+            let prev = if self.solidus_attached {
+                self.detach_raw_solidus(ids, prev)
+            } else {
+                prev
+            };
             ids.push(crate::ast::normalize::make_script_with_base(
                 &mut self.arena,
                 prev,
@@ -3222,6 +3229,7 @@ impl LatexCompactParser {
                 _ => return false,
             }
         };
+        self.solidus_attached = true;
         let mut text = self.arena.str_val(sid).to_owned();
         text.push('\u{0338}');
         let sid = self.arena.push_str(&text);
@@ -3236,6 +3244,8 @@ impl LatexCompactParser {
     /// A solidus written as itself is the base of the scripts after it
     /// (`x̸'`), as when no white space parts them: split it from the letter
     /// or number whose text it joined.
+    #[cold]
+    #[inline(never)]
     fn detach_raw_solidus(&mut self, ids: &mut SmallVec<[NodeId; 8]>, prev: NodeId) -> NodeId {
         let (CompactNode::Identifier(sid) | CompactNode::Number(sid)) = *self.arena.node(prev)
         else {
