@@ -527,7 +527,9 @@ fn standardize_start(
         }
         if matches!(key, "mathcolor" | "mathbackground")
             && !is_mathml_color(&value)
-            && !(key == "mathbackground" && value.eq_ignore_ascii_case("transparent"))
+            && !(key == "mathbackground"
+                && (value.eq_ignore_ascii_case("transparent")
+                    || value.eq_ignore_ascii_case("currentcolor")))
         {
             if let Some(color) = crate::css_colors::paint::concrete(&value) {
                 if key == "mathbackground" && color.alpha == 0 {

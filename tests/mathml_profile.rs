@@ -56,6 +56,27 @@ fn standard_profile_canonicalizes_css_colors_and_drops_unknown_values() {
 }
 
 #[test]
+fn standard_profile_keeps_rule_ink() {
+    for input in [
+        r"a\rule{2em}{0.4pt}b",
+        r"\begin{prooftree}\AxiomC{A}\UnaryInfC{B}\end{prooftree}",
+    ] {
+        let result = from_latex(input).unwrap();
+        let (xml, diagnostics) = result
+            .to_mathml_with_options_and_diagnostics(&MathmlOptions::standard())
+            .unwrap();
+        let tree = roxmltree::Document::parse(&xml).unwrap();
+        assert!(
+            tree.descendants().any(|el| {
+                el.has_tag_name("mspace") && el.attribute("mathbackground") == Some("currentcolor")
+            }),
+            "{xml}"
+        );
+        assert!(!diagnostics.iter().any(|d| d.message.contains("color")));
+    }
+}
+
+#[test]
 fn standard_profile_preserves_smallmatrix_scriptlevel() {
     let result = from_latex(r"\begin{smallmatrix}a&b\\c&d\end{smallmatrix}").unwrap();
     let (standard, diagnostics) = result
