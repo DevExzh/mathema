@@ -1691,30 +1691,42 @@ impl<'a> MathmlCompactParser<'a> {
     /// `\smash`, `\hphantom` and `\vphantom` as their zeroed dimensions, and
     /// a rule raised by `voffset`, and the symmetric padding of a color box.
     fn padded(&mut self, start: &quick_xml::events::BytesStart<'_>, content: NodeId) -> NodeId {
-        if start.attributes_raw().contains("mathbackground")
+        // `\colorbox`: a padded background, or the padding alone when its
+        // color was not written.
+        if start.attributes_raw().contains("style")
             && borrowed_attr(start, "style")
                 .is_some_and(|v| v.trim().trim_end_matches(';').trim_end() == COLORBOX_PADDING)
             && ["width", "height", "depth", "lspace", "voffset"]
                 .iter()
                 .all(|key| borrowed_attr(start, key).is_none())
-            && let Some(bg) = borrowed_attr(start, "mathbackground")
-            && let Some(bg) = self.mathml_paint("mathbackground", Some(&bg))
         {
-            let bg_color = self.arena.push_str(bg);
-            let content =
-                self.apply_mathcolor(content, borrowed_attr(start, "mathcolor").as_deref());
-            return self.arena.push_css_paint(CompactNode::Boxed {
-                content,
-                bg_color,
-                border_color: StrId::EMPTY,
-                // The padding is what it says unless this crate's writer
-                // marked the box otherwise.
-                shape: match borrowed_attr(start, "data-mathema-box").as_deref() {
-                    Some("cell") => BoxShape::CellBackground,
-                    Some("auto") => BoxShape::Auto,
-                    _ => BoxShape::Padded,
-                },
-            });
+            let background = borrowed_attr(start, "mathbackground");
+            let bg = match background.as_deref() {
+                None => Some(None),
+                Some(bg) => self.mathml_paint("mathbackground", Some(bg)).map(Some),
+            };
+            if let Some(bg) = bg {
+                let content =
+                    self.apply_mathcolor(content, borrowed_attr(start, "mathcolor").as_deref());
+                let marked = borrowed_attr(start, "data-mathema-box");
+                let boxed = CompactNode::Boxed {
+                    content,
+                    bg_color: bg.map_or(StrId::EMPTY, |bg| self.arena.push_str(bg)),
+                    border_color: StrId::EMPTY,
+                    // The padding is what it says unless this crate's writer
+                    // marked the box otherwise.
+                    shape: match marked.as_deref() {
+                        Some("cell") => BoxShape::CellBackground,
+                        Some("auto") if bg.is_some() => BoxShape::Auto,
+                        _ => BoxShape::Padded,
+                    },
+                };
+                return if bg.is_some() {
+                    self.arena.push_css_paint(boxed)
+                } else {
+                    self.arena.push_node(boxed)
+                };
+            }
         }
         if let CompactNode::Rule {
             width,

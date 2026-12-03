@@ -488,6 +488,8 @@ fn readers_apply_it_directly() {
 fn mathml_keeps_every_box_shape() {
     use mathema::ast::compact::CompactExpr;
     use mathema::ast::{BoxShape, MathExpr, MathNode};
+    use mathema::writer::mathml::{MathmlOptions, MathmlProfile};
+    let standard = MathmlOptions::default().with_profile(MathmlProfile::Standard);
     let shapes = [
         BoxShape::Auto,
         BoxShape::Framed,
@@ -526,9 +528,44 @@ fn mathml_keeps_every_box_shape() {
                 panic!("{heap}: {reread:?}");
             };
             assert_eq!(*read, expected, "{shape:?} {bg:?} {border:?}: {heap}");
-            if bg == Some("red") && border.is_none() && !shape.is_framed(true, false) {
-                assert!(heap.contains("<mpadded"), "{heap}");
+            // Without the private marker (the Standard profile, or any other
+            // consumer) a box keeps its frame or its lack of one: an unframed
+            // box is padding, painted or not.
+            let framed = shape.is_framed(bg.is_some(), border.is_some());
+            let standard = mathema::from_mathml(&heap)
+                .unwrap()
+                .to_mathml_with_options(&standard)
+                .unwrap();
+            assert!(!standard.contains("data-"), "{standard}");
+            for xml in [&heap, &standard] {
+                assert_eq!(xml.contains("<menclose"), framed, "{xml}");
+                assert_eq!(xml.contains("<mpadded"), !framed, "{xml}");
             }
+            let reread = mathema::from_mathml(&standard).unwrap().expr();
+            let [MathNode::Boxed { shape: read, .. }] = reread.nodes.as_slice() else {
+                panic!("{standard}: {reread:?}");
+            };
+            assert_eq!(
+                *read,
+                if framed {
+                    BoxShape::Framed
+                } else {
+                    BoxShape::Padded
+                }
+            );
         }
+    }
+    // `\colorbox` without its color stays unframed padding everywhere.
+    let result = from_latex_with(r"\colorbox{yellow}{x}", &ignoring()).unwrap();
+    for options in [MathmlOptions::default(), standard] {
+        let xml = result.to_mathml_with_options(&options).unwrap();
+        assert!(
+            xml.contains(r#"<mpadded style="padding: 0.3em"><mi>x</mi></mpadded>"#),
+            "{xml}"
+        );
+        assert_eq!(
+            mathema::from_mathml(&xml).unwrap().to_latex().unwrap(),
+            r"\colorbox{transparent}{$x$}"
+        );
     }
 }

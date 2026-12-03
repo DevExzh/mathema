@@ -100,9 +100,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   colortbl backgrounds are cell backgrounds, so a `\colorbox` that is all of
   a cell keeps its padding instead of being read as `\cellcolor`. LaTeX
   writes a cell background as `\cellcolor` (inside `\multicolumn`, where it
-  is now read, too). MathML writes an unframed box with a background as the
-  padded `mpadded` background it reads as `\colorbox`, and marks the other
-  boxes that are not framed with `data-mathema-box`; OMML, MTEF and UnicodeMath report a box they can
+  is now read, too). MathML writes every unframed box as the padded `mpadded`
+  it reads as `\colorbox`, with its background if it has one (so a
+  `\colorbox` without its color is never read back framed, also without
+  the private marker), and marks the other boxes that are not framed with
+  `data-mathema-box`; OMML, MTEF and UnicodeMath report a box they can
   only write framed. A cell background in a `\multicolumn` is drawn as one
   (0.1em past its content), not padded like `\colorbox`.
 - Fractions keep an explicit rule thickness (`ast::RuleThickness`, with

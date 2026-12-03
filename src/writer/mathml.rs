@@ -2305,16 +2305,17 @@ fn write_node_in(
                 [written_bg.unwrap_or(""), written_border.unwrap_or("")],
             );
             let (bg_color, border_color) = (written_bg, written_border);
-            if let Some(bg) = bg_color
-                && border_color.is_none()
-                && !shape.is_framed(true, false)
-            {
+            // A box without a frame is padding with its background, if any;
+            // it draws no border color.
+            if !shape.is_framed(bg_color.is_some(), border_color.is_some()) {
                 let mut padded = BytesStart::new("mpadded");
                 if let Some(shape) = padded_shape_attr(*shape) {
                     padded.push_attribute(("data-mathema-box", shape));
                 }
                 padded.push_attribute(("style", COLORBOX_PADDING));
-                padded.push_attribute(("mathbackground", bg));
+                if let Some(bg) = bg_color {
+                    padded.push_attribute(("mathbackground", bg));
+                }
                 w.write_event(Event::Start(padded)).map_err(to_err)?;
                 write_node(w, inner, display_style)?;
                 return w.close("mpadded");
@@ -4278,7 +4279,9 @@ fn write_bare_node_fast(
                 [arena.str_val(bg_color), arena.str_val(border_color)],
                 [bg, border],
             );
-            if !bg.is_empty() && border.is_empty() && !shape.is_framed(true, false) {
+            // A box without a frame is padding with its background, if any;
+            // it draws no border color.
+            if !shape.is_framed(!bg.is_empty(), !border.is_empty()) {
                 buf.push_str("<mpadded");
                 if let Some(shape) = padded_shape_attr(shape) {
                     buf.push_str(" data-mathema-box=\"");
@@ -4287,8 +4290,10 @@ fn write_bare_node_fast(
                 }
                 buf.push_str(" style=\"");
                 buf.push_str(COLORBOX_PADDING);
-                buf.push_str("\" mathbackground=\"");
-                xml_escape_into(buf, bg);
+                if !bg.is_empty() {
+                    buf.push_str("\" mathbackground=\"");
+                    xml_escape_into(buf, bg);
+                }
                 buf.push_str("\">");
                 write_node_fast(buf, arena, inner, display_style);
                 return close_tag(buf, "mpadded");
