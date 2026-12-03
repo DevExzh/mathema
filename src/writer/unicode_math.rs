@@ -13,6 +13,7 @@ trait UnicodeSink: std::ops::Deref<Target = str> {
     fn push(&mut self, value: char);
     fn push_str(&mut self, value: &str);
     fn insert(&mut self, at: usize, value: char);
+    fn insert_str(&mut self, at: usize, value: &str);
     fn truncate(&mut self, at: usize);
     fn replace_range(&mut self, range: std::ops::Range<usize>, value: &str);
     fn repeat_char(&mut self, value: char, count: usize);
@@ -28,6 +29,9 @@ impl UnicodeSink for String {
     }
     fn insert(&mut self, at: usize, value: char) {
         String::insert(self, at, value);
+    }
+    fn insert_str(&mut self, at: usize, value: &str) {
+        String::insert_str(self, at, value);
     }
     fn truncate(&mut self, at: usize) {
         String::truncate(self, at);
@@ -54,6 +58,9 @@ impl UnicodeSink for OutputBuffer {
     }
     fn insert(&mut self, at: usize, value: char) {
         self.insert_str(at, value.encode_utf8(&mut [0; 4]));
+    }
+    fn insert_str(&mut self, at: usize, value: &str) {
+        self.insert_str(at, value);
     }
     fn truncate(&mut self, at: usize) {
         self.truncate(at);
@@ -1825,7 +1832,6 @@ fn write_styled_children(
         // and digits, which written bare would be syntax or recovered text.
         let run = styled_text_run(&children[index..], |node| match node {
             MathNode::Text(_, text) => Some((true, text.as_str())),
-            MathNode::Styled(_, inner) => styled_single_text(inner).map(|text| (true, text)),
             MathNode::Identifier(name) | MathNode::Number(name) => {
                 Some((quotes_name(name), name.as_str()))
             },
@@ -1842,9 +1848,6 @@ fn write_styled_children(
                     | MathNode::Identifier(text)
                     | MathNode::Number(text)
                     | MathNode::Symbol(_, text) => Some((text_style, text.as_str())),
-                    MathNode::Styled(nested, inner) => {
-                        styled_single_text(inner).map(|text| (*nested, text))
-                    },
                     _ => None,
                 });
             let written = write_styled_run(out, texts, run.quoted);
@@ -1927,8 +1930,9 @@ fn styled_text_run<'a, T: 'a>(
             break;
         }
         has_text |= is_text;
-        // Text that is a function name would be read as the function.
-        run.quoted |= !value.chars().all(is_run_char) || (is_text && is_unicode_function(value));
+        // Text with a function name in its letters would be read as the
+        // function (`"(""sin"`, not `"("sin`).
+        run.quoted |= !value.chars().all(is_run_char) || (is_text && names_function(value));
         if !value.is_empty() {
             run.takes_prime = text_takes_prime(value);
         }
@@ -1944,35 +1948,19 @@ fn styled_text_run<'a, T: 'a>(
     run
 }
 
+/// Whether the letters of `text`, written bare, hold a function name the
+/// reader would take apart (`sin`, `xsin`).
+#[cold]
+fn names_function(text: &str) -> bool {
+    text.char_indices().any(|(index, _)| {
+        crate::unicode::symbols::unicode_math_operator_prefix(&text[index..]).is_some()
+    })
+}
+
 /// Whether a name or symbol in a styled run has a character the reader keeps
 /// as text (`☃`), which joins the run of text it is next to.
 fn is_text_like(value: &str) -> bool {
     recovers_text(value)
-}
-
-/// The text of a styled scope that holds just one text (the `sin` of
-/// `\mathrm{\text{(}\mathrm{\text{sin}}}`), which joins the run of text it
-/// is next to: written apart after a quoted run, its letters would be read as
-/// a name.
-fn styled_single_text(children: &[MathNode]) -> Option<&str> {
-    match children {
-        [MathNode::Text(_, text)] => Some(text),
-        // Scopes of the same text (`\mathrm{\mathrm{\text{sin}}}`).
-        [MathNode::Styled(_, inner)] => styled_single_text(inner),
-        _ => None,
-    }
-}
-
-/// [`styled_single_text`] in the compact AST.
-fn styled_single_text_c(arena: &AstArena, span: crate::ast::compact::NodeSpan) -> Option<&str> {
-    match *arena.children(span) {
-        [id] => match *arena.node(id) {
-            CompactNode::Text(_, sid) => Some(arena.str_val(sid)),
-            CompactNode::Styled(_, inner) => styled_single_text_c(arena, inner),
-            _ => None,
-        },
-        _ => None,
-    }
 }
 
 /// Write the text of a styled run, each piece in its style, quoted (with
@@ -2102,21 +2090,17 @@ fn may_group_script_c(arena: &AstArena, id: NodeId) -> bool {
     }
 }
 
-/// Whether the node `id` at `index` of `children` is a script on nothing
-/// written in a group of its own (see [`grouped_scripts`]), found for the
-/// whole list (`grouped`) when the first is asked about.
+/// Whether the node at `index` of `children` is a script on nothing written
+/// in a group of its own (see [`grouped_scripts`], which finds only those),
+/// found for the whole list (`grouped`) when the first is asked about.
 #[inline(never)]
 fn groups_script_c(
     arena: &AstArena,
     children: &[NodeId],
-    id: NodeId,
     index: usize,
     grouped: &mut Option<SmallVec<[usize; 2]>>,
 ) -> bool {
-    matches!(
-        lead_kind_c(arena, id),
-        LeadKind::Script | LeadKind::Switched
-    ) && next_grouped(
+    next_grouped(
         grouped.get_or_insert_with(|| {
             let kinds: SmallVec<[LeadKind; 8]> =
                 children.iter().map(|&id| lead_kind_c(arena, id)).collect();
@@ -2158,8 +2142,7 @@ fn write_grouped_script(
 ) -> bool {
     write(out);
     if out[start..].starts_with("〖〗") {
-        out.insert(start + '〖'.len_utf8(), '\u{200B}');
-        out.insert(start + '〖'.len_utf8(), '\u{200B}');
+        out.insert_str(start + '〖'.len_utf8(), "\u{200B}\u{200B}");
         true
     } else {
         out.insert(start, '〖');
@@ -6024,9 +6007,6 @@ fn write_styled_children_c(
         // As in `write_styled_children`.
         let leaf = |id: &NodeId| match *arena.node(*id) {
             CompactNode::Text(_, sid) => Some((true, arena.str_val(sid))),
-            CompactNode::Styled(_, span) => {
-                styled_single_text_c(arena, span).map(|text| (true, text))
-            },
             CompactNode::Identifier(sid) | CompactNode::Number(sid) => {
                 let name = arena.str_val(sid);
                 Some((quotes_name(name), name))
@@ -6045,7 +6025,6 @@ fn write_styled_children_c(
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric()),
             CompactNode::Text(..) => false,
-            CompactNode::Styled(_, span) => styled_single_text_c(arena, span).is_none(),
             _ => true,
         };
         let run = if plain {
@@ -6058,13 +6037,9 @@ fn write_styled_children_c(
             styled_text_run(&children[index..], leaf)
         };
         if run.len > 1 || run.quoted {
-            let texts = children[index..index + run.len].iter().filter_map(|id| {
-                let style = match *arena.node(*id) {
-                    CompactNode::Styled(nested, _) => nested,
-                    _ => text_style,
-                };
-                leaf(id).map(|(_, text)| (style, text))
-            });
+            let texts = children[index..index + run.len]
+                .iter()
+                .filter_map(|id| leaf(id).map(|(_, text)| (text_style, text)));
             let written = write_styled_run(out, texts, run.quoted);
             separate_after_script(
                 out,
@@ -7539,7 +7514,7 @@ fn write_nodes_c_tracking(
                 middle = write_symbol_c(out, arena, selected, current_style, within > 0);
             }
         } else if may_group_script_c(arena, id)
-            && groups_script_c(arena, children, id, index, &mut grouped_at)
+            && groups_script_c(arena, children, index, &mut grouped_at)
         {
             script_grouped = write_grouped_script(out, start, &mut |out| {
                 write_node_c(out, arena, selected, current_style);
