@@ -1701,6 +1701,18 @@ fn braced_text(input: &str) -> IResult<&str, &str> {
     }
 }
 
+/// The body of an xcolor frame that restores the saved ink inside its fbox.
+fn restored_frame_body<'a>(group: &'a str, saved: &str) -> Option<(&'a str, &'a str)> {
+    let restore = group.strip_prefix(r"{\fbox{\color")?;
+    let (body, ink) = super::capture_braced(restore)?;
+    if ink != saved {
+        return None;
+    }
+    let math = body.strip_prefix(r"\ensuremath")?;
+    let (after, _) = super::capture_braced(math)?;
+    Some((after.strip_prefix("}}")?, math))
+}
+
 /// Trim the whitespace around a braced text argument (a color spec) as TeX
 /// would skip it, but keep a whitespace character escaped by an odd run of
 /// backslashes: `a\ ` is a control space, and trimming it to `a\` would
@@ -7180,6 +7192,25 @@ impl LatexCompactParser {
         let (input, name) = braced_text(input)?;
         let (input, _) = ws(input)?;
         let (input, expr) = braced_text(input)?;
+        // xcolor draws an unfilled colored frame by saving the surrounding
+        // ink and restoring it inside the fbox. The saved ink can come from
+        // outside this fragment, so it has no RGB value to register here.
+        if expr.trim() == "."
+            && let Some(args) = input.trim_start().strip_prefix(r"\textcolor")
+            && let Ok((body, frame)) = self.parse_color_arg(args)
+            && let Some((rest, math)) = restored_frame_body(body, name)
+        {
+            let (_, content) = self.parse_required_group(math)?;
+            let border_color = self.arena.push_str(&frame);
+            return Ok((
+                rest,
+                self.arena.push_node(CompactNode::Boxed {
+                    content,
+                    bg_color: StrId::EMPTY,
+                    border_color,
+                }),
+            ));
+        }
         if let Some(rgb) = self.resolve_color_rgb(expr) {
             self.colors.insert(trim_tex_text(name).to_string(), rgb);
         }

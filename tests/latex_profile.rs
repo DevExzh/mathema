@@ -43,6 +43,33 @@ fn portable_symbols_keep_their_atom_class_and_report_unmapped_text() {
 }
 
 #[test]
+fn portable_unfilled_frame_preserves_inherited_ink_on_reread() {
+    let pdf = Config::default().with_latex_profile(LatexProfile::PdfLaTeX);
+    let expected = mathema::from_mathml(
+        "<mstyle mathcolor='blue'><menclose notation='box' style='border-color: red'><mi>x</mi></menclose></mstyle>",
+    )
+    .unwrap();
+    for fill in [
+        "transparent",
+        "#ffffff00",
+        "var(--fill)",
+        "url(#missing)",
+        "#fg0",
+    ] {
+        let source = format!(r"\textcolor{{blue}}{{\fcolorbox{{red}}{{{fill}}}{{x}}}}");
+        let parsed = from_latex_with(&source, &pdf).unwrap();
+        let (latex, losses) = parsed.to_latex_with_diagnostics().unwrap();
+        assert!(!losses.is_empty(), "{source}");
+        let reread = from_latex_with(&latex, &pdf).unwrap();
+        assert_eq!(reread.expr(), expected.expr(), "{latex}");
+        assert!(reread.diagnostics().is_empty());
+        let (second, diagnostics) = reread.to_latex_with_diagnostics().unwrap();
+        assert_eq!(second, latex);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    }
+}
+
+#[test]
 fn portable_colored_math_compiles_and_reimports() {
     let probe = Command::new("pdflatex").arg("--version").output();
     if probe.is_err() {
@@ -50,14 +77,16 @@ fn portable_colored_math_compiles_and_reimports() {
     }
 
     let config = Config::default().with_latex_profile(LatexProfile::PdfLaTeX);
-    let directory = tempfile::tempdir().expect("temporary LaTeX directory");
     for input in [
         r"\colorbox{red}{x^2+\frac{a}{b}}",
         r"\fcolorbox{red}{#ff0000}{x^2+\frac{a}{b}}",
         r"\fcolorbox{#ff0000}{green}{x^2}",
         r"\colorbox{red}{\fcolorbox{#f00}{blue}{x^2+\frac{a}{b}}}",
         r"\fcolorbox{#f00}{green}{\colorbox{blue}{\frac{a_1}{b^2}}}",
+        r"\textcolor{blue}{\fcolorbox{red}{transparent}{\frac ab}}",
+        r"\fcolorbox{#f03}{var(--fill)}{\fcolorbox{red}{#ff00}{x^2}}",
     ] {
+        let directory = tempfile::tempdir().expect("temporary LaTeX directory");
         let result = from_latex_with(input, &config).expect(input);
         let latex = result.to_latex_with(&config).expect(input);
         let reread = from_latex_with(&latex, &config)
@@ -72,6 +101,7 @@ fn portable_colored_math_compiles_and_reimports() {
         let tex = directory.path().join("profile.tex");
         fs::write(&tex, source).expect("write LaTeX profile fixture");
         let output = Command::new("pdflatex")
+            .current_dir(directory.path())
             .args([
                 "-interaction=nonstopmode",
                 "-halt-on-error",

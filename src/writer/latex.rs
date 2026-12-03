@@ -2719,11 +2719,11 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
             } else if portable && let Some((model, border)) = border_spec {
                 // xcolor's fcolorbox always fills. Save the enclosing colour
                 // so only the unfilled fbox frame uses the requested ink.
-                buf.push_str(r"{\colorlet{mathemaFrameInk}{.}\textcolor");
+                buf.push_str(r"{\colorlet{mathema@frame@ink}{.}\textcolor");
                 buf.push_str(model);
                 buf.push('{');
                 buf.push_str(&border);
-                buf.push_str(r"}{\fbox{\color{mathemaFrameInk}");
+                buf.push_str(r"}{\fbox{\color{mathema@frame@ink}");
                 write_box_content(buf, arena, inner);
                 buf.push_str("}}}");
             } else if portable
