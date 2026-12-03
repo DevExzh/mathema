@@ -1219,8 +1219,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Latin Modern and LPPL licences, the upstream manifests, `LICENSE-UNICODE`,
   `LICENSE-W3C` and the mhchem `NOTICE`
   (CI checks the packed tarball), and the static
-- LaTeX: an empty symbol (`<mo/>`) is written as nothing, or `{}` where a
-  slot needs one, instead of `?`.
+  web site serves them under `notices/`.
 - LaTeX: an empty symbol (`<mo/>`) is written as nothing instead of `?`;
   between two numbers that would join (`1<mo/>2`) it is `\mathord{}`, and as
   a script base `{\mathord{}}`, which no reader takes for an empty base.
@@ -1254,15 +1253,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lacks: `\centernot{x}y` keeps the slash on x. A `\not` with nothing after
   it is reported. On a number TeX's solidus is on the first digit
   (`\not{12}` is `\not{1}2`); a solidus in a leaf's text is written on the
-  character before it (`<mi>p&#x338;</mi>` is `\not{p}`). Any other combining mark (General Category Mn or Me) in
-  math is written as its character code in an atom of its class
-  (`\mathrel{\char824 }`), never bare.
-- The published crate builds its own tests: `tests/fixtures/` ships, and
-  `scripts/verify_package.sh` builds every target of the extracted archive.
-- The npm packages built from the WASM bindings ship `NOTICE-FONTS.txt`, the
-  Latin Modern and LPPL licences, the upstream manifests and `LICENSE-UNICODE`
-  (`wasm/package-notices.mjs`; CI checks `npm pack --dry-run`), and the static
-  web site serves them under `notices/`.
+  character before it (`<mi>p&#x338;</mi>` is `\not{p}`). Any other
+  combining mark (General Category Mn or Me) in math is written as its
+  character code in an atom of its class (`\mathrel{\char824 }`), never bare.
 - Colour boxes keep their meaning across targets: a fully transparent fill is
   omitted when the target can only draw a frame, an unfilled xcolor frame keeps
   the surrounding ink on reread, and MathML writes uniform colour-box padding
