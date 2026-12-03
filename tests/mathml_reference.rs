@@ -2010,6 +2010,39 @@ fn latex_color_profiles_preserve_names_and_transparent_frames() {
 }
 
 #[test]
+fn rule_backgrounds_validate_paint_and_preserve_transparent_dimensions() {
+    for bad in [
+        "var(--p, red) }extra{",
+        "url(#fill)",
+        "attr(color)",
+        "rgb(50%, 0, 0)",
+    ] {
+        let xml = format!("<mspace width='2em' height='1em' mathbackground='{bad}'/>");
+        let result = from_mathml(&xml).unwrap();
+        assert!(
+            result
+                .diagnostics()
+                .iter()
+                .any(|d| d.message.contains("unsupported mathbackground"))
+        );
+        assert!(!result.to_latex().unwrap().contains(r"\rule"));
+        #[cfg(feature = "render")]
+        assert!(!result.drawing().contains(bad));
+    }
+    let rule = from_mathml("<mspace width='2em' height='1em' mathbackground='black'/>").unwrap();
+    for color in ["transparent", "#ff00", "rgba(1, 2, 3, 0)"] {
+        let result = from_mathml(&format!(
+            "<mspace width='2em' height='1em' mathbackground='{color}'/>"
+        ))
+        .unwrap();
+        assert_eq!(
+            result.to_latex().unwrap(),
+            format!(r"\phantom{{{}}}", rule.to_latex().unwrap())
+        );
+    }
+}
+
+#[test]
 fn zero_alpha_preserves_content_and_inherited_office_ink() {
     let result = from_mathml(
         "<math><mstyle mathcolor='red'><mi mathcolor='#ff00'>x</mi><mi>y</mi></mstyle></math>",

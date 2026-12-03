@@ -1615,8 +1615,10 @@ impl<'a> MathmlCompactParser<'a> {
         };
         let (width, above, below) = (ems(&attrs.width), ems(&attrs.height), ems(&attrs.depth));
         let height = above.plus(below)?;
-        let color = attrs.background.as_deref().map_or("", str::trim);
-        let filled = !color.is_empty() && !color.eq_ignore_ascii_case("transparent");
+        let color = self
+            .mathml_paint("mathbackground", attrs.background.as_deref())
+            .unwrap_or("");
+        let filled = !color.is_empty();
         let strut = !filled && attrs.width.is_some();
         if height.num <= 0 || width.num > 0 && !filled || width.num <= 0 && !strut {
             return None;
@@ -1626,6 +1628,13 @@ impl<'a> MathmlCompactParser<'a> {
             height,
             lift: below.negated()?,
         });
+        if crate::css_colors::paint::concrete(color).is_some_and(|paint| paint.alpha == 0) {
+            // An invisible rule still contributes its width, height and depth.
+            return Some(
+                self.arena
+                    .push_node(CompactNode::Phantom(rule, PhantomKind::Full)),
+            );
+        }
         // Black is what KaTeX and MathJax give a rule without a colour.
         let inherited = !filled
             || ["currentcolor", "black", "#000", "#000000"]
