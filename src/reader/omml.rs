@@ -296,13 +296,16 @@ enum Ns {
 struct Elem<'i> {
     ns: Ns,
     start: BytesStart<'i>,
+    /// Byte offset of the local name within the qualified name, found once
+    /// when the start tag is read.
+    local_start: usize,
     /// Byte offset of the opening event in the caller's original input.
     source_start: usize,
 }
 
 impl Elem<'_> {
     fn local(&self) -> &str {
-        self.start.local_name().into_inner()
+        self.qname().get(self.local_start..).unwrap_or_default()
     }
 
     fn qname(&self) -> &str {
@@ -766,15 +769,24 @@ impl<'i> Parser<'i> {
             self.event_start = self.reader.buffer_position() as usize;
             self.last_error_offset = Some(self.event_start);
             let read = self.reader.read_resolved_event();
-            let (ns, event) = match read {
+            let (ns, local_start, event) = match read {
                 Ok((res, event)) => {
-                    let ns = match &event {
+                    let (ns, local_start) = match &event {
                         Event::Start(s) => {
-                            classify_ns(&res, s.name().prefix().map(|p| p.into_inner()))
+                            let name = s.name();
+                            let (local, prefix) = name.decompose();
+                            let local_start = name
+                                .into_inner()
+                                .len()
+                                .saturating_sub(local.into_inner().len());
+                            (
+                                classify_ns(&res, prefix.map(|p| p.into_inner())),
+                                local_start,
+                            )
                         },
-                        _ => Ns::Other,
+                        _ => (Ns::Other, 0),
                     };
-                    (ns, event)
+                    (ns, local_start, event)
                 },
                 Err(e) => {
                     self.last_error_offset = Some(self.reader.error_position() as usize);
@@ -808,6 +820,7 @@ impl<'i> Parser<'i> {
                     return Ok(Item::Start(Elem {
                         ns,
                         start,
+                        local_start,
                         source_start: self.event_start + self.source_lead,
                     }));
                 },
