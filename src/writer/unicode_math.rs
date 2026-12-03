@@ -18,6 +18,11 @@ trait UnicodeSink: std::ops::Deref<Target = str> {
     fn replace_range(&mut self, range: std::ops::Range<usize>, value: &str);
     fn repeat_char(&mut self, value: char, count: usize);
     fn stopped(&self) -> bool;
+    /// What is found once about the compact expression being written, if
+    /// this is its output.
+    fn written_expression(&mut self) -> Option<&mut WrittenExpression> {
+        None
+    }
 }
 
 impl UnicodeSink for String {
@@ -48,6 +53,57 @@ impl UnicodeSink for String {
 }
 
 use super::buffer::OutputBuffer;
+
+/// The output of a compact expression, with what is found once about it.
+struct CompactOutput {
+    buffer: OutputBuffer,
+    expression: WrittenExpression,
+}
+
+/// What a write finds once about the compact expression it writes.
+struct WrittenExpression {
+    roots: crate::ast::compact::NodeSpan,
+    /// Whether every node has room for a grouped base, and the depth of each
+    /// (see [`grouped_base_room`]), once asked.
+    depths: Option<(bool, Vec<u8>)>,
+}
+
+impl std::ops::Deref for CompactOutput {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.buffer
+    }
+}
+
+impl UnicodeSink for CompactOutput {
+    fn push(&mut self, value: char) {
+        self.buffer.push(value);
+    }
+    fn push_str(&mut self, value: &str) {
+        self.buffer.push_str(value);
+    }
+    fn insert(&mut self, at: usize, value: char) {
+        self.buffer.insert_str(at, value.encode_utf8(&mut [0; 4]));
+    }
+    fn insert_str(&mut self, at: usize, value: &str) {
+        self.buffer.insert_str(at, value);
+    }
+    fn truncate(&mut self, at: usize) {
+        self.buffer.truncate(at);
+    }
+    fn replace_range(&mut self, range: std::ops::Range<usize>, value: &str) {
+        self.buffer.replace_range(range, value);
+    }
+    fn repeat_char(&mut self, value: char, count: usize) {
+        UnicodeSink::repeat_char(&mut self.buffer, value, count);
+    }
+    fn stopped(&self) -> bool {
+        self.buffer.stopped()
+    }
+    fn written_expression(&mut self) -> Option<&mut WrittenExpression> {
+        Some(&mut self.expression)
+    }
+}
 
 impl UnicodeSink for OutputBuffer {
     fn push(&mut self, value: char) {
@@ -859,56 +915,53 @@ impl MathWriter for UnicodeMathWriter {
 }
 
 fn write_compact_limited_validated(expr: &CompactExpr, limits: OutputLimits) -> Result<String> {
-    let mut out = OutputBuffer::new(256, limits);
+    let mut out = CompactOutput {
+        buffer: OutputBuffer::new(256, limits),
+        expression: WrittenExpression {
+            roots: expr.roots,
+            depths: None,
+        },
+    };
     let arena = &expr.arena;
-    WRITTEN_ROOTS.set(Some(expr.roots));
     write_nodes_c_with_style(&mut out, arena, expr.roots, MathStyle::from(expr.display));
-    out.finish()
+    out.buffer.finish()
 }
 
-/// Whether the script on nothing `id` lies shallow enough in the expression
-/// being written that it may take a base of two empty atoms (see
-/// [`group_script`]), which the reader nests [`GROUPED_BASE_ROOM`] levels
-/// below the script: output of an expression within the depth limit reads
-/// back. Otherwise the script is written as it is. The depth of every node is
-/// found once per write, and only for an arena that could be that deep.
+/// The levels of room below the depth limit of the script on nothing `id`
+/// in the expression being written: with [`GROUPED_BASE_ROOM`] it takes a
+/// base of two empty atoms (see [`group_script`]), with one a group around
+/// it, and with none it is written as it is, so that output of an
+/// expression within the limit reads back. The depth of every node is found
+/// once per write, and only for an arena that could be that deep.
 #[cold]
 #[inline(never)]
-fn grouped_base_room(arena: &AstArena, id: NodeId) -> usize {
+fn grouped_base_room(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId) -> usize {
     let limit = crate::error::DEFAULT_MAX_DEPTH;
     let count = arena.nodes().len();
     if count + GROUPED_BASE_ROOM <= limit {
         return GROUPED_BASE_ROOM;
     }
-    // Found once for the arena being written (a write starts by naming its
-    // roots), and looked up only when some node is deep.
-    if let Some(roots) = WRITTEN_ROOTS.take() {
-        let deepest =
-            NODE_DEPTHS.with_borrow_mut(|depths| node_depths(arena, roots, limit, depths));
-        ALL_HAVE_ROOM.set(usize::from(deepest) + GROUPED_BASE_ROOM <= limit);
-    }
-    if ALL_HAVE_ROOM.get() {
+    // Only the output of a whole expression knows its roots.
+    let Some(expression) = out.written_expression() else {
+        return 0;
+    };
+    let roots = expression.roots;
+    let (all, depths) = expression.depths.get_or_insert_with(|| {
+        let mut depths = Vec::new();
+        let deepest = node_depths(arena, roots, limit, &mut depths);
+        (usize::from(deepest) + GROUPED_BASE_ROOM <= limit, depths)
+    });
+    if *all {
         return GROUPED_BASE_ROOM;
     }
-    NODE_DEPTHS.with_borrow(|depths| match depths.get(id.index()) {
+    match depths.get(id.index()) {
         Some(&depth) if depths.len() == count => limit.saturating_sub(usize::from(depth)),
         _ => 0,
-    })
+    }
 }
 
 /// Levels the reader nests the base of two empty atoms below its script.
 const GROUPED_BASE_ROOM: usize = 2;
-
-thread_local! {
-    /// The roots of the expression being written, until the depths of its
-    /// nodes are found (see [`grouped_base_room`]).
-    static WRITTEN_ROOTS: std::cell::Cell<Option<crate::ast::compact::NodeSpan>> =
-        const { std::cell::Cell::new(None) };
-    /// Whether every node of the expression being written has room.
-    static ALL_HAVE_ROOM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// The depth of each node of the expression being written, if found.
-    static NODE_DEPTHS: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
-}
 
 /// The deepest each node of `arena` lies below `roots` (a root at 1), into
 /// `depths`; past `limit` (or unreached) a node counts as too deep. A node is
@@ -7690,7 +7743,7 @@ fn write_nodes_c_tracking(
             }
         } else if may_group_script_c(arena, id)
             && groups_script_c(arena, children, index, &mut grouped_at)
-            && let room = grouped_base_room(arena, id)
+            && let room = grouped_base_room(out, arena, id)
             && room > 0
         {
             write_node_c(out, arena, selected, current_style);
