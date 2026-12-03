@@ -215,20 +215,15 @@ fn emit_defs(svg: &mut impl SvgSink, glyphs: &GlyphSet) {
     if svg.stopped() {
         return;
     }
-    let has_glyphs = glyphs.fonts.values().any(|f| !f.glyphs.is_empty());
-    if !has_glyphs && glyphs.variants.is_empty() {
+    if glyphs.fonts.is_empty() && glyphs.variants.is_empty() {
         return;
     }
 
     svg.push_str("<defs>");
 
     // Per-font glyph outlines, ordered by font index then codepoint.
-    let mut font_entries: Vec<_> = glyphs.fonts.iter().collect();
-    font_entries.sort_by_key(|(font, _)| font.index());
-    for (font, fg) in font_entries {
-        let mut entries: Vec<_> = fg.glyphs.iter().collect();
-        entries.sort_by_key(|(ch, _)| **ch as u32);
-        for (ch, outline) in entries {
+    for (font, fg) in &glyphs.fonts {
+        for (ch, outline) in &fg.glyphs {
             svg.push_str(r#"<path id=""#);
             push_glyph_id(svg, *font, *ch as u32);
             svg.push_str(r#"" d=""#);
@@ -238,9 +233,7 @@ fn emit_defs(svg: &mut impl SvgSink, glyphs: &GlyphSet) {
     }
 
     // MATH-table size variants (delimiters / large operators), keyed by glyph id.
-    let mut var_entries: Vec<_> = glyphs.variants.iter().collect();
-    var_entries.sort_by_key(|(id, _)| **id);
-    for (id, outline) in var_entries {
+    for (id, outline) in &glyphs.variants {
         svg.push_str(r#"<path id=""#);
         svg.push_id_prefix();
         svg.push_str("vg");
@@ -1080,6 +1073,30 @@ mod tests {
         let svg = render_embedded(vec![MathNode::Identifier("x".into())]);
         assert!(svg.contains("<defs>"), "should have <defs> section");
         assert!(svg.contains("</defs>"), "should close </defs>");
+    }
+
+    #[test]
+    fn defs_follow_font_codepoint_and_variant_order() {
+        let options = RenderOptions {
+            display_mode: Some(true),
+            ..RenderOptions::default()
+        };
+        let svg = crate::from_latex(r"\sum+\int+\mathbf{zA}+19+x")
+            .unwrap()
+            .to_svg_with(&options)
+            .unwrap();
+        let ids: Vec<_> = svg
+            .split(r#"<path id=""#)
+            .skip(1)
+            .filter_map(|path| path.split_once('"').map(|(id, _)| id))
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "g43", "g49", "g57", "g65", "g120", "g122", "g119909", "gf1_49", "gf1_57",
+                "gf2_65", "gf2_122", "vg3063", "vg3074",
+            ]
+        );
     }
 
     #[test]

@@ -22,8 +22,9 @@ use super::metrics::{GlyphMetrics, glyph_metrics, glyph_metrics_upright};
 /// Logical font identity used by glyph boxes and the emitters.
 ///
 /// `Math` is the default for ordinary mathematics and is the only face that
-/// carries an OpenType MATH table.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// carries an OpenType MATH table. Declaration order is the font index order
+/// used for glyph definitions in standalone SVG.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum FontId {
     /// Latin Modern Math (primary math font, carries the MATH table).
     Math,
@@ -91,24 +92,7 @@ impl FontId {
     /// namespace embedded `<symbol>` ids per font in the standalone SVG writer.
     #[inline]
     pub const fn index(self) -> usize {
-        match self {
-            FontId::Math => 0,
-            FontId::RomanRegular => 1,
-            FontId::RomanBold => 2,
-            FontId::RomanItalic => 3,
-            FontId::RomanBoldItalic => 4,
-            FontId::SansRegular => 5,
-            FontId::SansBold => 6,
-            FontId::SansItalic => 7,
-            FontId::SansBoldItalic => 8,
-            FontId::MonoRegular => 9,
-            FontId::MonoItalic => 10,
-            FontId::MonoBold => 11,
-            FontId::MonoBoldItalic => 12,
-            FontId::MathScript => 13,
-            FontId::MathScriptScript => 14,
-            FontId::MathDisplay => 15,
-        }
+        self as usize
     }
 
     pub(super) const fn physical(self) -> Self {

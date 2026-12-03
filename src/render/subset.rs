@@ -1,7 +1,7 @@
 //! Font subsetting: collect the unique `(font, char)` pairs referenced by a
 //! layout tree and extract only the glyph outlines needed for the SVG output.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
 use super::arena::{ArenaBoxKind, LayoutArena, LayoutBoxId};
 use super::font_embed::{
@@ -14,7 +14,7 @@ use super::layout::{BoxKind, LayoutBox};
 #[derive(Debug)]
 pub struct FontGlyphs {
     /// Registered outline for each character used by this document.
-    pub glyphs: HashMap<char, OutlineHandle>,
+    pub glyphs: BTreeMap<char, OutlineHandle>,
     /// Font-level metrics (units per em) for this face.
     pub font_info: FontInfo,
 }
@@ -24,11 +24,11 @@ pub struct FontGlyphs {
 #[derive(Debug)]
 pub struct GlyphSet {
     /// Per-font extracted outlines.
-    pub fonts: HashMap<FontId, FontGlyphs>,
+    pub fonts: BTreeMap<FontId, FontGlyphs>,
     /// MATH-table size-variant outlines keyed by font glyph id (large operators,
     /// stretchy delimiters). Mirrors what the raster backend draws so the
     /// standalone SVG matches the PNG.
-    pub variants: HashMap<u16, OutlineHandle>,
+    pub variants: BTreeMap<u16, OutlineHandle>,
     /// Math-font metrics (used for variants and as the default).
     pub font_info: FontInfo,
 }
@@ -187,13 +187,13 @@ fn collect_chars_arena_inner(
 /// Glyphs not found in the chosen font are silently skipped (the emitters fall
 /// back to the Math font or a `<text>` element).
 pub fn build_glyph_set(chars: &HashSet<(FontId, char)>) -> GlyphSet {
-    let mut fonts: HashMap<FontId, FontGlyphs> = HashMap::new();
+    let mut fonts = BTreeMap::new();
     for &(font, ch) in chars {
         if let Some(outline) = extract_glyph(font, ch) {
             fonts
                 .entry(font)
                 .or_insert_with(|| FontGlyphs {
-                    glyphs: HashMap::new(),
+                    glyphs: BTreeMap::new(),
                     font_info: font_info(font),
                 })
                 .glyphs
@@ -202,7 +202,7 @@ pub fn build_glyph_set(chars: &HashSet<(FontId, char)>) -> GlyphSet {
     }
     GlyphSet {
         fonts,
-        variants: HashMap::new(),
+        variants: BTreeMap::new(),
         font_info: font_info(FontId::Math),
     }
 }
