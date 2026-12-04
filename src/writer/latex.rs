@@ -3560,9 +3560,9 @@ fn write_symbol_spelling(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) {
         buf.push_str("\\mathord{}");
         return;
     }
-    // An empty symbol (`<mo/>`) draws nothing. It is written as main writes
-    // its stand-in `?`, a closing atom whatever its class, without the glyph,
-    // so it keeps `?`'s spacing (`?` again before a combining mark).
+    // An empty symbol (`<mo/>`) draws nothing. It is written as its old
+    // stand-in `?` would be, a closing atom whatever its class, without the
+    // glyph, so it keeps `?`'s spacing (`?` again before a combining mark).
     let Some(ch) = s.chars().next() else {
         buf.push_empty_atom();
         return;

@@ -25,8 +25,8 @@ fn written_with_messages(input: &str, from: Format, config: &Config) -> (String,
     (out, diagnostics.into_iter().map(|d| d.message).collect())
 }
 
-// An empty operator draws nothing: it is written as main wrote its stand-in
-// `?`, a closing atom in TeX, but empty (`\mathclose{}`), everywhere, so its
+// An empty operator draws nothing: it is written as its old stand-in `?`
+// would be, a closing atom in TeX, but empty (`\mathclose{}`), everywhere, so its
 // place and spacing stay and no two tokens around it join.
 #[test]
 fn empty_symbol_writes_no_placeholder_glyph() {
@@ -108,7 +108,7 @@ fn empty_symbol_writes_no_placeholder_glyph() {
     }
 }
 
-// Before a combining mark the empty operator stays main's `?`: after `}` the
+// Before a combining mark the empty operator stays a `?`: after `}` the
 // mark would make one token with the brace, which KaTeX cannot close.
 #[test]
 fn empty_symbol_before_a_combining_mark_is_a_question_mark() {
@@ -125,8 +125,8 @@ fn empty_symbol_before_a_combining_mark_is_a_question_mark() {
             "\\mathclose{}\\text{\\char769{}}",
         ),
     ] {
-        let main = convert_with(mathml, Format::MathML, Format::LaTeX, &Config::default()).unwrap();
-        assert_eq!(main, latex, "{mathml}");
+        let out = convert_with(mathml, Format::MathML, Format::LaTeX, &Config::default()).unwrap();
+        assert_eq!(out, latex, "{mathml}");
     }
 }
 
@@ -193,7 +193,8 @@ fn text_symbols_are_kept_in_text() {
         assert_eq!(out, latex, "{input}");
         assert!(diagnostics.is_empty(), "{input}: {diagnostics:?}");
     }
-    // A user macro in text keeps main's reading in every mode.
+    // A user macro in text is dropped with no report in every mode, its
+    // argument kept as text.
     let keep = Config::default().with_undefined_commands(mathema::UndefinedCommands::Keep);
     let out = convert_with(r"\text{\foo{x}}", Format::LaTeX, Format::LaTeX, &keep).unwrap();
     assert_eq!(out, r"\text{x}");

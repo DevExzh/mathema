@@ -1226,10 +1226,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a combining mark it is still `?`, which the mark can follow.
 - LaTeX: an old-style font declaration (`\bf`) or a `\color` switch stays
   in force after a line break, as in KaTeX (`{\bf a \\ b}` bolds both
-  lines, written `\mathbf{a\\ b}`). A row separator (`\\` or `\cr`) still ends it with its table cell:
-  `\begin{matrix}\color{red}a\cr b\end{matrix}` is two rows, b in black, as
-  in KaTeX and TeX. `\newline` anywhere in a table cell ends no row, as in
-  TeX (KaTeX starts a new row): the cell stays on one line, with a warning.
+  lines, written `\mathbf{a\\ b}`). A row separator (`\\` or `\cr`) still
+  ends it with its table cell: `\begin{matrix}\color{red}a\cr b\end{matrix}`
+  is two rows, b in black, as in KaTeX and TeX. `\newline` anywhere in a
+  table cell ends no row, as in TeX (KaTeX starts a new row): the cell stays
+  on one line, with a warning.
 - LaTeX: KaTeX's text symbols `\textbraceleft`, `\textbraceright`,
   `\textunderscore`, `\textbardbl` and `\dotsx` keep their characters in
   text (`\text{a\textunderscore b}` is `\text{a\_b}`) instead of being

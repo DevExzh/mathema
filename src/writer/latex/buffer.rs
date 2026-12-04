@@ -178,7 +178,7 @@ impl LatexBuffer {
         }
     }
 
-    /// Respell the empty atom just written as main's `?`: a combining mark
+    /// Respell the empty atom just written as `?`: a combining mark
     /// follows, and after `}` it would make one token with the brace.
     #[cold]
     #[inline(never)]
