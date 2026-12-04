@@ -131,8 +131,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `\colorbox` without its color is never read back framed, also without
   the private marker), and marks the other boxes that are not framed with
   `data-mathema-box`; OMML, MTEF and UnicodeMath report a box they can
-  only write framed. A cell background in a `\multicolumn` is drawn as one
-  (0.1em past its content), not padded like `\colorbox`.
+  only write framed. The marker only refines what the markup says: on a
+  `menclose` it never takes the frame away. The MathML reader takes a
+  `\colorbox`'s padding as a length (`.3em` too) from the last `padding`
+  declaration, lets inline CSS colors win over `mathbackground` and
+  `mathcolor`, and keeps the padding when the background is no color. A
+  cell background in a `\multicolumn` is drawn as one (0.1em past its
+  content), not padded like `\colorbox`.
 - Fractions keep an explicit rule thickness (`ast::RuleThickness`, with
   `ast::LengthUnit`): `\genfrac`'s third argument, the dimension of
   `\above` and `\abovewithdelims` (both drawn at the default thickness with

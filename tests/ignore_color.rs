@@ -328,6 +328,20 @@ fn mathml_css_and_style_colors_are_removed() {
             r#"<math><mpadded style="background-color: yellow;padding:0.3em;"><mi>x</mi></mpadded></math>"#,
             r"\colorbox{transparent}{$x$}",
         ),
+        // The padding is a length, and the last declaration of it counts.
+        (
+            r#"<math><mpadded style="padding: .3em; background-color: red"><mi>x</mi></mpadded></math>"#,
+            r"\colorbox{transparent}{$x$}",
+        ),
+        (
+            r#"<math><mpadded style="padding: 0; padding: 0.3em; color: red"><mi>x</mi></mpadded></math>"#,
+            r"\colorbox{transparent}{$x$}",
+        ),
+        // A background that is no color loses only itself.
+        (
+            r#"<math><mpadded style="padding: 0.3em; background-color: nonsense; color: red"><mi>x</mi></mpadded></math>"#,
+            r"\colorbox{transparent}{$x$}",
+        ),
         // Padding that is not a `\colorbox` stays without its color.
         (
             r#"<math><mpadded width="+1em" mathbackground="red"><mi>x</mi></mpadded></math>"#,
@@ -349,6 +363,23 @@ fn mathml_css_and_style_colors_are_removed() {
         assert_eq!(result.to_latex().unwrap(), expected, "{input}");
         assert_uncolored(input, &result);
     }
+    // Inline CSS wins over `mathbackground` and `mathcolor` (MathML Core).
+    let both = from_mathml_with(
+        r#"<math><mpadded style="padding: 0.3em; background-color: yellow; color: blue" mathbackground="red" mathcolor="green"><mi>x</mi></mpadded></math>"#,
+        &Config::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        both.to_latex().unwrap(),
+        r"\colorbox{yellow}{$\textcolor{blue}{x}$}"
+    );
+    // A later `padding: 0` takes the box's padding away.
+    let unpadded = from_mathml_with(
+        r#"<math><mpadded style="padding: 0.3em; padding: 0; color: red"><mi>x</mi></mpadded></math>"#,
+        &ignoring(),
+    )
+    .unwrap();
+    assert_eq!(unpadded.to_latex().unwrap(), "x");
     // Uncolored padding spelled another way is the same box, colors or not.
     let plain = from_mathml_with(
         r#"<math><mpadded style="padding:0.3em"><mi>x</mi></mpadded></math>"#,

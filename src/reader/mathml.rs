@@ -1704,15 +1704,19 @@ impl<'a> MathmlCompactParser<'a> {
                 .iter()
                 .all(|key| borrowed_attr(start, key).is_none())
         {
-            let background = borrowed_attr(start, "mathbackground")
-                .or_else(|| paint.background.map(Cow::Borrowed));
-            let bg = match background.as_deref() {
-                None => Some(None),
-                Some(bg) => self.mathml_paint("mathbackground", Some(bg)).map(Some),
-            };
-            if let Some(bg) = bg {
-                let color =
-                    borrowed_attr(start, "mathcolor").or_else(|| paint.color.map(Cow::Borrowed));
+            // Inline CSS wins over the presentation attributes, which are
+            // only hints (MathML Core); paint that is no color is dropped
+            // (with a warning) and the padding kept.
+            let background = paint
+                .background
+                .map(Cow::Borrowed)
+                .or_else(|| borrowed_attr(start, "mathbackground"));
+            let bg = self.mathml_paint("mathbackground", background.as_deref());
+            {
+                let color = paint
+                    .color
+                    .map(Cow::Borrowed)
+                    .or_else(|| borrowed_attr(start, "mathcolor"));
                 let content = self.apply_mathcolor(content, color.as_deref());
                 let marked = borrowed_attr(start, "data-mathema-box");
                 let boxed = CompactNode::Boxed {
@@ -5247,22 +5251,20 @@ struct ColorboxStyle<'a> {
 }
 
 fn colorbox_style(style: &str) -> Option<ColorboxStyle<'_>> {
-    let expected = COLORBOX_PADDING
-        .split_once(':')
-        .map_or("", |(_, value)| value.trim());
-    let mut padded = false;
+    let mut padding = None;
     let mut paint = ColorboxStyle {
         color: None,
         background: None,
     };
+    // A later declaration of a property replaces an earlier one, as in CSS.
     for declaration in style.split(';') {
         if declaration.trim().is_empty() {
             continue;
         }
         let (property, value) = declaration.split_once(':')?;
         let (property, value) = (property.trim(), value.trim());
-        if property.eq_ignore_ascii_case("padding") && value.eq_ignore_ascii_case(expected) {
-            padded = true;
+        if property.eq_ignore_ascii_case("padding") {
+            padding = Some(value);
         } else if property.eq_ignore_ascii_case("color") {
             paint.color = Some(value);
         } else if property.eq_ignore_ascii_case("background-color")
@@ -5273,7 +5275,11 @@ fn colorbox_style(style: &str) -> Option<ColorboxStyle<'_>> {
             return None;
         }
     }
-    padded.then_some(paint)
+    // The padding the writer spells, `0.3em`, by its value (`.3em`).
+    let expected = COLORBOX_PADDING
+        .split_once(':')
+        .and_then(|(_, value)| parse_length(value))?;
+    (padding.and_then(parse_length) == Some(expected)).then_some(paint)
 }
 
 /// An `mpadded` value that changes its dimension relatively (`+0.1em`).
