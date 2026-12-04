@@ -1807,3 +1807,36 @@ fn round_sixteen_marks_after_text_never_move_earlier_output() {
         }
     }
 }
+
+/// Round 16: quoted text that holds what looks like a character and a mark
+/// between null sides is text, never joined: only marks written bare are.
+#[test]
+fn round_sixteen_quoted_text_keeps_its_marks() {
+    for (input, from, text) in [
+        (
+            "{\u{59A}\u{302}x}+\\text{☃├0 ║\u{301}┤0 }",
+            Format::LaTeX,
+            "☃├0 ║\u{301}┤0 ",
+        ),
+        (
+            "├0║☃║\u{301}┤┤0)+\"☃├0 ║\u{301}┤0 \"",
+            Format::UnicodeMath,
+            "┤0)+\"☃├0 ║\u{301}┤0 \"",
+        ),
+        (
+            "{\u{59A}\u{302}x}+\\text{\\textbackslash☃├0 ║\u{301}┤0 \"}",
+            Format::LaTeX,
+            "\\☃├0 ║\u{301}┤0 \"",
+        ),
+    ] {
+        let unicode = convert(input, from, Format::UnicodeMath).unwrap();
+        let source = convert(input, from, Format::MathML).unwrap();
+        let back = convert(&unicode, Format::UnicodeMath, Format::MathML).unwrap();
+        // MathML keeps spaces of text as no-break spaces.
+        let spaced = |mathml: String| mathml.replace('\u{A0}', " ");
+        let (source, back) = (spaced(source), spaced(back));
+        let mtext = format!("<mtext>{}</mtext>", text.replace('"', "&quot;"));
+        assert!(source.contains(&mtext), "{input}: {source} lacks {mtext}");
+        assert!(back.contains(&mtext), "{input}: {unicode} reads {back}");
+    }
+}

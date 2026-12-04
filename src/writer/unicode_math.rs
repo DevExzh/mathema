@@ -183,20 +183,37 @@ fn settle_passes(out: &mut OutputBuffer, passes: u8) {
 /// (`"☃"́`). Done once the whole output is written, as it changes output
 /// written before the mark (see [`write_lone_middle`]); a character after a
 /// backslash is a literal, and one after another that starts text is the
-/// end of text that keeps the mark.
+/// end of text that keeps the mark. Quoted text and escaped characters are
+/// skipped as the quote pass skips them: what they hold is text.
 #[cold]
 #[inline(never)]
 fn join_text_marks(out: &mut OutputBuffer) {
     const SIDE: &str = "├0 ║";
     const CLOSE: &str = "┤0 ";
     let written = out.split_off(0);
+    let bytes = written.as_bytes();
     let mut copied = 0;
-    let mut from = 0;
-    while let Some(found) = written[from..].find(SIDE) {
-        let side = from + found;
-        from = side + SIDE.len();
-        let rest = &written[from..];
-        let mut marks = rest.chars();
+    let mut quoted = false;
+    let mut index = 0;
+    // Quoted text and escaped characters as the quote pass finds them:
+    // only null sides written bare are looked at.
+    while let Some(&byte) = bytes.get(index) {
+        if byte == b'\\' {
+            index = escaped_end(bytes, index);
+            continue;
+        }
+        if byte == b'"' {
+            quoted = !quoted;
+            index += 1;
+            continue;
+        }
+        let side = index;
+        index += utf8_len(byte);
+        if quoted || !written[side..].starts_with(SIDE) {
+            continue;
+        }
+        let from = side + SIDE.len();
+        let mut marks = written[from..].chars();
         let Some(mark) = marks.next() else {
             continue;
         };
@@ -218,9 +235,17 @@ fn join_text_marks(out: &mut OutputBuffer) {
         out.push(mark);
         out.push_str(CLOSE);
         copied = end;
-        from = end;
+        index = end;
     }
     out.push_str(&written[copied..]);
+}
+
+/// Where the character a backslash at `index` of `bytes` escapes ends:
+/// within quotes it escapes it, without them it makes it a literal (both
+/// passes over the written output skip it).
+fn escaped_end(bytes: &[u8], index: usize) -> usize {
+    let next = index + 1;
+    next + bytes.get(next).map_or(0, |&lead| utf8_len(lead))
 }
 
 /// Quote each run of characters the reader keeps as text that is written
@@ -272,13 +297,9 @@ fn quote_bare_text(out: &mut OutputBuffer) {
             }
         }
         if byte == b'\\' {
-            // Within quotes it escapes the next character, without them it
-            // makes it a literal.
-            let next = index + 1;
-            let len = bytes.get(next).map_or(0, |&lead| utf8_len(lead));
             // An escaped `║` is a literal, not a separator mark.
             after_mark = false;
-            index = next + len;
+            index = escaped_end(bytes, index);
             continue;
         }
         if byte == b'"' {
