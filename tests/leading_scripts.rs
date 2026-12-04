@@ -416,6 +416,11 @@ fn leading_scripts_on_a_space_are_written_as_a_fixed_point() {
             r"\sin \textcolor{red}{{}_{b}^{a}\ }",
         ),
         (r"\\\min\|\|\|\|\xRightarrow\|-|+\prescript.\c~i", ""),
+        // A base written `\mathord{…}` is spaced as an ordinary atom.
+        (
+            r"a\prescript{.}{x}{\prescript{.}{y}{*}}**",
+            r"a {{}_{x}^{.}\mathord{{{}_{y}^{.}*}}}* *",
+        ),
     ] {
         let first = write_raw(source);
         if !want.is_empty() {

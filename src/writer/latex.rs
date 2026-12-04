@@ -1370,7 +1370,13 @@ fn needs_space(arena: &AstArena, prev: Option<NodeId>, curr: NodeId) -> bool {
         // A sizing wrapper around a relation/binary-op atom behaves like the
         // wrapped atom for spacing decisions (e.g. \Big\ggg-).
         CompactNode::Scaled { content, .. } => needs_space(arena, Some(content), curr),
-        CompactNode::PreScripts { base, .. } => needs_space(arena, Some(base), curr),
+        // A base written as `\mathord{…}` is read back as an ordinary atom.
+        CompactNode::PreScripts { base, .. }
+            if !(has_visible_prescripts(arena, prev_id)
+                && prescript_base_is_mathord(arena, base)) =>
+        {
+            needs_space(arena, Some(base), curr)
+        },
         // Written as an operator atom and then its body, which is what `curr`
         // follows (see `write_unnamed_nary`).
         CompactNode::Nary { op, body, .. } => nary_needs_space(arena, op, body, curr),
@@ -2048,19 +2054,7 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
             // as one TeX atom. `\mathord` is a grouping atom with no visible
             // delimiters, ordinary as the group is, and gives the writer a
             // stable, package-free spelling.
-            let grouped_base = match *arena.node(base) {
-                CompactNode::Row(span) => {
-                    let children = arena.children(span);
-                    (children.len() > 1 && !is_idotsint_row(arena, base))
-                        || (children.len() <= 1 && prescript_base_needs_group(arena, base))
-                },
-                // A nested leading-script node begins with its own empty-base
-                // script. Without an atom boundary the outer script can be
-                // detached when TeX reparses the nested group.
-                CompactNode::PreScripts { .. } => has_visible_prescripts(arena, base),
-                _ if prescript_base_needs_group(arena, base) => true,
-                _ => false,
-            };
+            let grouped_base = prescript_base_is_mathord(arena, base);
             // Inside `\mathord{` the base needs no space from the script, and
             // its atom, read back, gets none.
             if scalar_last
@@ -4226,6 +4220,22 @@ fn prescript_base_needs_group(arena: &AstArena, base: NodeId) -> bool {
                 && !is_bare_space_prescript_base(arena, base)
                 && !crate::ast::normalize::is_effectively_empty_node(arena, base)
         },
+    }
+}
+
+/// Whether a visible `PreScripts` base is written as one `\mathord{…}` atom.
+fn prescript_base_is_mathord(arena: &AstArena, base: NodeId) -> bool {
+    match *arena.node(base) {
+        CompactNode::Row(span) => {
+            let children = arena.children(span);
+            (children.len() > 1 && !is_idotsint_row(arena, base))
+                || (children.len() <= 1 && prescript_base_needs_group(arena, base))
+        },
+        // A nested leading-script node begins with its own empty-base
+        // script. Without an atom boundary the outer script can be
+        // detached when TeX reparses the nested group.
+        CompactNode::PreScripts { .. } => has_visible_prescripts(arena, base),
+        _ => prescript_base_needs_group(arena, base),
     }
 }
 
