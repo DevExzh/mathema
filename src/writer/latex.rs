@@ -3554,31 +3554,17 @@ fn write_symbol_text(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) {
     write_symbol_spelling(buf, kind, s);
 }
 
-/// An empty symbol (`<mo/>`) draws nothing: it is written as `?` would be,
-/// an atom of its class, without the stand-in glyph (`\mathord{}` for a bare
-/// `?`), so it keeps its place and spacing in the formula.
-#[cold]
-#[inline(never)]
-fn write_empty_symbol(buf: &mut LatexBuffer, kind: SymbolKind) {
-    let start = buf.len();
-    write_symbol_spelling(buf, kind, "?");
-    let written = buf.get(start..).unwrap_or_default().to_owned();
-    buf.truncate_text(start);
-    if written == "?" {
-        buf.push_str("\\mathord{}");
-    } else {
-        buf.push_str(&written.replacen('?', "", 1));
-    }
-}
-
 fn write_symbol_spelling(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) {
     // A null `\middle.` below the fence's own list.
     if kind == SymbolKind::Fence && s.is_empty() {
         buf.push_str("\\mathord{}");
         return;
     }
+    // An empty symbol (`<mo/>`) draws nothing. It is written as main writes
+    // its stand-in `?`, a closing atom whatever its class, without the glyph,
+    // so it keeps `?`'s spacing (`?` again before a combining mark).
     let Some(ch) = s.chars().next() else {
-        write_empty_symbol(buf, kind);
+        buf.push_empty_atom();
         return;
     };
     let is_compound = s.len() > ch.len_utf8();
@@ -3892,7 +3878,7 @@ fn write_compound_symbol(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) {
 
 /// Combining diacritical marks, which would attach to whatever precedes them
 /// if written outside an explicit atom.
-fn is_combining_mark(ch: char) -> bool {
+pub(super) fn is_combining_mark(ch: char) -> bool {
     matches!(
         ch,
         '\u{0300}'..='\u{036F}'

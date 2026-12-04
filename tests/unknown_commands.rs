@@ -343,15 +343,11 @@ fn other_writers_spell_the_command_as_text() {
 }
 
 #[test]
-fn text_mode_keeps_and_reports_the_command() {
-    // As in math mode: kept between the text runs and reported once. The
-    // space after the control word is skipped, as TeX does.
-    assert_eq!(
-        latex_default(r"\text{a \foo b}"),
-        r"\text{a }\mathord{\text{\textbackslash{}foo}}\text{b}"
-    );
-    assert_eq!(latex(r"\text{a \foo b}"), r"\text{a }\foo\text{b}");
-    assert_eq!(reported(r"\text{a \foo b}").len(), 1);
+fn text_mode_is_unchanged() {
+    // Text runs keep their existing handling: an unknown command inside
+    // `\text` contributes nothing and is not reported.
+    assert_eq!(latex(r"\text{a \foo b}"), r"\text{a b}");
+    assert!(reported(r"\text{a \foo b}").is_empty());
 }
 
 #[test]

@@ -1220,22 +1220,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `LICENSE-W3C` and the mhchem `NOTICE`
   (CI checks the packed tarball), and the static
   web site serves them under `notices/`.
-- LaTeX: an empty symbol (`<mo/>`) is written `\mathord{}`, an empty ordinary
-  atom, instead of a stand-in `?`, everywhere it was written before
-  (`1<mo/>2` is `1\mathord{}2`), so it keeps its place and spacing.
+- LaTeX: an empty symbol (`<mo/>`) is written `\mathclose{}`, the closing
+  atom `?` is in TeX without its glyph, instead of a stand-in `?`
+  (`1<mo/>2` is `1\mathclose{}2`), so it keeps its place and spacing. Before
+  a combining mark it is still `?`, which the mark can follow.
 - LaTeX: an old-style font declaration (`\bf`) or a `\color` switch stays
   in force after a line break, as in KaTeX (`{\bf a \\ b}` bolds both
-  lines). A row separator (`\\` or `\cr`) still ends it with its table cell:
+  lines, written `\mathbf{a\\ b}`). A row separator (`\\` or `\cr`) still ends it with its table cell:
   `\begin{matrix}\color{red}a\cr b\end{matrix}` is two rows, b in black, as
   in KaTeX and TeX. `\newline` anywhere in a table cell ends no row, as in
   TeX (KaTeX starts a new row): the cell stays on one line, with a warning.
-- LaTeX: an undefined command in text mode (`\text{a\foo b}`) is reported and
-  kept like one in math mode, instead of being dropped without a word. The
-  text controls KaTeX defines are no such command: `\textbraceleft`,
-  `\textbraceright`, `\textunderscore`, `\textbardbl` and `\dotsx` are their
-  characters, and `\textcircled` (still drawn without its circle),
-  `\sixptsize` and the colour macros (`\blueA` … `\grayI`, `\kaBlue`,
-  `\kaGreen`) are dropped silently, their argument kept as text.
+- LaTeX: KaTeX's text symbols `\textbraceleft`, `\textbraceright`,
+  `\textunderscore`, `\textbardbl` and `\dotsx` keep their characters in
+  text (`\text{a\textunderscore b}` is `\text{a\_b}`) instead of being
+  dropped. An accent on one of them reads as before.
 - LaTeX: a line break (`\\`, `\newline`, `\cr`) anywhere in a `\sideset`
   group, a script or fraction in it included, is dropped with a warning (TeX
   draws nothing for it) instead of breaking the formula. Strict mode rejects

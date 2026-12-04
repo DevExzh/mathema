@@ -63,28 +63,6 @@ pub(super) fn text_symbol(name: &str) -> Option<&'static str> {
     })
 }
 
-/// A control word KaTeX accepts in text that changes only the look of what
-/// follows, which text runs here do not keep: the size `\sixptsize` and the
-/// Khan Academy colour macros (`\blueA{…}`, `\kaBlue{…}`), whose argument
-/// stays text. Dropped without a report, as before such reports existed.
-pub(super) fn text_ignored(name: &str) -> bool {
-    match name {
-        // `\textcircled` draws no circle in text runs (yet): its argument
-        // stays text, as before.
-        "sixptsize" | "kaBlue" | "kaGreen" | "textcircled" => true,
-        _ => {
-            let (hue, shade) = name.split_at(name.len().saturating_sub(1));
-            let shades = match hue {
-                "blue" | "teal" | "green" | "gold" | "red" | "maroon" | "purple" => "ABCDE",
-                "mint" => "ABC",
-                "gray" => "ABCDEFGHI",
-                _ => return false,
-            };
-            shades.contains(shade)
-        },
-    }
-}
-
 /// `(combining mark, bases, precomposed)`: the n-th char of `bases` combined
 /// with the mark is the n-th char of `precomposed`.
 const COMPOSE: &[(char, &str, &str)] = &[

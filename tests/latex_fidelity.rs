@@ -26,52 +26,56 @@ fn written_with_messages(input: &str, from: Format, config: &Config) -> (String,
 }
 
 // An empty operator draws nothing: it is written as main wrote its stand-in
-// `?`, an ordinary atom, but empty (`\mathord{}`), everywhere, so its place
-// and spacing stay and no two tokens around it join.
+// `?`, a closing atom in TeX, but empty (`\mathclose{}`), everywhere, so its
+// place and spacing stay and no two tokens around it join.
 #[test]
 fn empty_symbol_writes_no_placeholder_glyph() {
     for (mathml, latex) in [
-        ("<math><mi>a</mi><mo/><mi>b</mi></math>", r"a\mathord{}b"),
-        ("<math><mo/></math>", r"\mathord{}"),
+        ("<math><mi>a</mi><mo/><mi>b</mi></math>", r"a\mathclose{}b"),
+        ("<math><mo/></math>", r"\mathclose{}"),
         (
             "<math><msup><mo/><mn>2</mn></msup></math>",
-            r"{\mathord{}}^{2}",
+            r"{\mathclose{}}^{2}",
         ),
         (
             "<math><msup><mrow><mo/><mo/></mrow><mi>i</mi></msup></math>",
-            r"{\mathord{}\mathord{}}^i",
+            r"{\mathclose{}\mathclose{}}^i",
         ),
         (
             "<math><mn>1</mn><msup><mrow><mo/><mn>2</mn></mrow><mi>i</mi></msup></math>",
-            r"1{\mathord{}2}^i",
+            r"1{\mathclose{}2}^i",
         ),
         (
             "<math><msup><mrow><mo/><mo>=</mo></mrow><mi>i</mi></msup></math>",
-            r"{\mathord{}=}^i",
+            r"{\mathclose{}=}^i",
         ),
         (
             "<math><mn>1</mn><msub><mo/><mi>i</mi></msub><mn>1</mn></math>",
-            r"1{\mathord{}}_i1",
+            r"1{\mathclose{}}_i1",
         ),
-        ("<math><mn>1</mn><mo/><mn>2</mn></math>", r"1\mathord{}2"),
+        ("<math><mn>1</mn><mo/><mn>2</mn></math>", r"1\mathclose{}2"),
         (
             "<math><mn>.5</mn><mo></mo><mo/><mn>5.0</mn></math>",
-            r".5\mathord{}\mathord{}5.0",
+            r".5\mathclose{}\mathclose{}5.0",
         ),
-        ("<math><mn>1</mn><mo/><mi>2</mi></math>", r"1\mathord{}2"),
-        ("<math><mn>1</mn><mo/></math>", r"1\mathord{}"),
+        ("<math><mn>1</mn><mo/><mi>2</mi></math>", r"1\mathclose{}2"),
+        ("<math><mn>1</mn><mo/></math>", r"1\mathclose{}"),
         (
             "<math><mover><mi>x</mi><mo/></mover></math>",
-            r"\overset{\mathord{}}{x}",
+            r"\overset{\mathclose{}}{x}",
         ),
         (
             "<math><mi>sin</mi><mo/><mi>x</mi></math>",
-            r"\sin \mathord{}x",
+            r"\sin \mathclose{}x",
         ),
-        ("<math><mo>(</mo><mo/><mo>)</mo></math>", r"(\mathord{})"),
+        ("<math><mo>(</mo><mo/><mo>)</mo></math>", r"(\mathclose{})"),
         (
             "<math><mfenced separators=\"\"><mn>1</mn><mo/><mi>2</mi></mfenced></math>",
-            r"\left( 1\mathord{}2 \right)",
+            r"\left( 1\mathclose{}2 \right)",
+        ),
+        (
+            "<math><mo>sin</mo><mo/><mo>,</mo></math>",
+            r"\sin \mathclose{},",
         ),
     ] {
         let (out, diagnostics) = convert_with_config_and_diagnostics(
@@ -101,6 +105,28 @@ fn empty_symbol_writes_no_placeholder_glyph() {
             numbers(mathml, Format::MathML),
             "{mathml}"
         );
+    }
+}
+
+// Before a combining mark the empty operator stays main's `?`: after `}` the
+// mark would make one token with the brace, which KaTeX cannot close.
+#[test]
+fn empty_symbol_before_a_combining_mark_is_a_question_mark() {
+    for (mathml, latex) in [
+        ("<math><mo/><mo>&#x301;</mo></math>", "?\u{301}"),
+        ("<math><mo/><mi>&#x301;</mi></math>", "?\u{301}"),
+        ("<math><mo/><mn>&#x301;</mn></math>", "?\u{301}"),
+        (
+            "<math><mo/><mo>&#x20D7;</mo><mi>x</mi></math>",
+            "?\u{20D7}x",
+        ),
+        (
+            "<math><mo/><mtext>&#x301;</mtext></math>",
+            "\\mathclose{}\\text{\\char769{}}",
+        ),
+    ] {
+        let main = convert_with(mathml, Format::MathML, Format::LaTeX, &Config::default()).unwrap();
+        assert_eq!(main, latex, "{mathml}");
     }
 }
 
@@ -136,57 +162,26 @@ fn genfrac_large_operator_is_no_delimiter() {
     );
 }
 
-// An undefined command in text mode is reported and kept, as in math mode
-// (KaTeX: "Undefined control sequence"), not silently dropped.
+// KaTeX's text symbols `\textbraceleft`, `\textbraceright`,
+// `\textunderscore`, `\textbardbl` and `\dotsx` keep their characters in
+// text. Any other control word text runs do not decode is dropped without a
+// report, as before, and an accent on one of these symbols reads as before.
 #[test]
-fn undefined_command_in_text_is_reported_and_kept() {
-    for config in [Config::default(), lenient()] {
-        let (latex, diagnostics) = convert_with_config_and_diagnostics(
-            r"\text{a\foo b}",
-            Format::LaTeX,
-            Format::LaTeX,
-            &config,
-        )
-        .unwrap();
-        assert_eq!(
-            latex,
-            r"\text{a}\mathord{\text{\textbackslash{}foo}}\text{b}"
-        );
-        assert!(
-            diagnostics
-                .iter()
-                .any(|d| d.message == r"undefined control sequence \foo"),
-            "{diagnostics:?}"
-        );
-        let mathml = convert_with(
-            r"\textbf{a\foo{x} b}",
-            Format::LaTeX,
-            Format::MathML,
-            &config,
-        )
-        .unwrap();
-        assert!(
-            mathml.contains(
-                r#"<mtext mathvariant="bold">a</mtext><merror><mtext>\foo</mtext></merror><mtext mathvariant="bold">x b</mtext>"#
-            ),
-            "{mathml}"
-        );
-    }
-    stable_latex(r"\text{a\foo b}", Format::LaTeX);
-    // Every control word KaTeX accepts in text is defined: its symbol, its
-    // accent, or (a size or colour macro) nothing, without a report.
+fn text_symbols_are_kept_in_text() {
     for (input, latex) in [
         (r"\text{a\textbraceleft b}", r"\text{a\{b}"),
         (r"\text{a\textbraceright b}", r"\text{a\}b}"),
         (r"\text{a\textunderscore b}", r"\text{a\_b}"),
         (r"\text{a\textbardbl b}", "\\text{a\u{2016}b}"),
-        // Drawn without its circle, as before, and not reported.
-        (r"\text{a\textcircled{x} b}", r"\text{ax b}"),
-        (r"\text{a\textcircled{} b}", r"\text{a b}"),
         (r"\text{a\dotsx b}", "\\text{a\u{2026}\u{2009}b}"),
-        (r"\text{a\sixptsize b}", r"\text{ab}"),
+        (r"\text{a\textcircled{x} b}", r"\text{ax b}"),
+        (r"\text{a\foo b}", r"\text{ab}"),
+        (r"\text{A\normalfont B}", r"\text{AB}"),
+        (r"\text{A\bfseries B\itshape C\rmfamily D}", r"\text{ABCD}"),
+        (r"\text{A\strut B\ignorespaces C}", r"\text{ABC}"),
         (r"\text{a\kaBlue b}", r"\text{ab}"),
-        (r"\text{a\kaGreen b}", r"\text{ab}"),
+        (r"\text{\'{\textunderscore}}", r"\text{'}"),
+        (r"\text{\'\textunderscore}", r"\text{'}"),
     ] {
         let (out, diagnostics) = convert_with_config_and_diagnostics(
             input,
@@ -198,92 +193,48 @@ fn undefined_command_in_text_is_reported_and_kept() {
         assert_eq!(out, latex, "{input}");
         assert!(diagnostics.is_empty(), "{input}: {diagnostics:?}");
     }
-    for (hue, shades) in [
-        ("blue", "ABCDE"),
-        ("teal", "ABCDE"),
-        ("green", "ABCDE"),
-        ("gold", "ABCDE"),
-        ("red", "ABCDE"),
-        ("maroon", "ABCDE"),
-        ("purple", "ABCDE"),
-        ("mint", "ABC"),
-        ("gray", "ABCDEFGHI"),
-    ] {
-        for shade in shades.chars() {
-            let input = format!(r"\text{{a\{hue}{shade}{{b}}c}}");
-            let (out, diagnostics) = convert_with_config_and_diagnostics(
-                &input,
-                Format::LaTeX,
-                Format::LaTeX,
-                &Config::default(),
-            )
-            .unwrap();
-            assert_eq!(out, r"\text{abc}", "{input}");
-            assert!(diagnostics.is_empty(), "{input}: {diagnostics:?}");
-        }
-    }
-    // A shade past the palette is no colour macro.
-    for input in [r"\text{a\grayJ b}", r"\text{a\mintD b}"] {
-        let (_, diagnostics) =
-            convert_with_config_and_diagnostics(input, Format::LaTeX, Format::LaTeX, &lenient())
-                .unwrap();
-        assert!(
-            diagnostics
-                .iter()
-                .any(|d| d.message.starts_with("undefined control sequence")),
-            "{input}: {diagnostics:?}"
-        );
-    }
-    // A dangerous command is kept as inert text with its own warning.
-    let (latex, diagnostics) = convert_with_config_and_diagnostics(
-        r"\text{a\input b}",
-        Format::LaTeX,
-        Format::LaTeX,
-        &Config::default(),
-    )
-    .unwrap();
-    assert!(latex.contains(r"\textbackslash{}input"), "{latex}");
-    assert!(
-        diagnostics
-            .iter()
-            .any(|d| d.message.contains("not allowed"))
-    );
-    // A command math mode knows is not reported here.
-    let (latex, diagnostics) = convert_with_config_and_diagnostics(
-        r"\text{a\quad b}",
-        Format::LaTeX,
-        Format::LaTeX,
-        &Config::default(),
-    )
-    .unwrap();
-    assert_eq!(latex, r"\text{ab}");
-    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    // A user macro in text keeps main's reading in every mode.
+    let keep = Config::default().with_undefined_commands(mathema::UndefinedCommands::Keep);
+    let out = convert_with(r"\text{\foo{x}}", Format::LaTeX, Format::LaTeX, &keep).unwrap();
+    assert_eq!(out, r"\text{x}");
 }
 
 // A font or color switch stays in force after a line break in its list, as
-// in KaTeX; a table row separator still ends it with the cell.
+// in KaTeX, the break inside its group; a table row separator still ends it
+// with the cell.
 #[test]
 fn style_switches_apply_to_every_line() {
     for (input, latex, mathml) in [
         (
             r"{\bf a \\ b}",
-            r"\mathbf{a}\\ \mathbf{b}",
-            r#"<mstyle mathvariant="bold"><mi>a</mi></mstyle><mspace linebreak="newline"/><mstyle mathvariant="bold"><mi>b</mi></mstyle>"#,
+            r"\mathbf{a\\ b}",
+            r#"<mstyle mathvariant="bold"><mi>a</mi><mspace linebreak="newline"/><mi>b</mi></mstyle>"#,
         ),
         (
             r"\begin{matrix}{\color{red} a \\ b}\end{matrix}",
-            r"\begin{matrix} {\textcolor{red}{a}\\ \textcolor{red}{b}} \end{matrix}",
-            r#"<mstyle mathcolor="red"><mi>a</mi></mstyle><mspace linebreak="newline"/><mstyle mathcolor="red"><mi>b</mi></mstyle>"#,
+            r"\begin{matrix} \textcolor{red}{a\\ b} \end{matrix}",
+            r#"<mstyle mathcolor="red"><mrow><mi>a</mi><mspace linebreak="newline"/><mi>b</mi></mrow></mstyle>"#,
         ),
         (
             r"x\color{red} a \\ b \over c",
-            r"\frac{x\textcolor{red}{a}\\ \textcolor{red}{b}}{\textcolor{red}{c}}",
+            r"\frac{x\textcolor{red}{a\\ b}}{\textcolor{red}{c}}",
             r#"<mstyle mathcolor="red"><mi>c</mi></mstyle>"#,
         ),
         (
             r"\left(\bf a \\ b\right)",
-            r"\left( \mathbf{a}\\ \mathbf{b} \right)",
-            r#"<mspace linebreak="newline"/><mstyle mathvariant="bold"><mi>b</mi></mstyle>"#,
+            r"\left( \mathbf{a\\ b} \right)",
+            r#"<mspace linebreak="newline"/><mi>b</mi></mstyle>"#,
+        ),
+        // The operator after the break keeps its binary spacing.
+        (
+            r"\color{red}a\newline +b",
+            r"\textcolor{red}{a\\ + b}",
+            r#"<mspace linebreak="newline"/><mo>+</mo><mi>b</mi></mrow></mstyle>"#,
+        ),
+        (
+            r"{\bf a\\ +b}",
+            r"\mathbf{a\\ + b}",
+            r#"<mstyle mathvariant="bold"><mi>a</mi><mspace linebreak="newline"/><mo>+</mo><mi>b</mi></mstyle>"#,
         ),
         // A cell ends at its row separator, and the switch with it.
         (
@@ -354,9 +305,9 @@ fn style_switches_apply_to_every_line() {
             "{input}: {diagnostics:?}"
         );
     }
-    // Without normalization the lines join the enclosing list too.
+    // Without normalization too.
     let read = mathema::from_latex(r"x\bf a\\ b").unwrap();
-    assert_eq!(read.to_latex().unwrap(), r"x\mathbf{a}\\ \mathbf{b}");
+    assert_eq!(read.to_latex().unwrap(), r"x\mathbf{a\\ b}");
 }
 
 // amsmath sets a `\sideset` group in a box, where `\\` has no line to end:
@@ -415,6 +366,30 @@ fn sideset_line_break_does_not_escape() {
             .any(|m| m.contains(r"line break in \sideset")),
         "{messages:?}"
     );
+    // The reports cover the whole command, its backslash included.
+    let error = convert_with(
+        r"\sideset{\cr}{}\sum",
+        Format::LaTeX,
+        Format::LaTeX,
+        &Config::default(),
+    )
+    .expect_err("cr");
+    assert_eq!(error.span(), Some(mathema::error::Span::new(9, 12)));
+    for (input, span) in [
+        (r"\sideset{\\}{}\sum", (9, 11)),
+        (r"\sideset{\newline}{}\sum", (9, 17)),
+        (r"\sideset{\cr}{}\sum", (9, 12)),
+    ] {
+        let (_, diagnostics) =
+            convert_with_config_and_diagnostics(input, Format::LaTeX, Format::LaTeX, &lenient())
+                .unwrap();
+        let spans: Vec<_> = diagnostics.iter().map(|d| d.span).collect();
+        assert_eq!(
+            spans,
+            [Some(mathema::error::Span::new(span.0, span.1))],
+            "{input}"
+        );
+    }
     // In a table cell `\\` would reach the alignment from inside the box:
     // pdfLaTeX and XeLaTeX stop ("Missing } inserted"). Strict mode rejects
     // it; Lenient drops it with the warning. `\newline` they draw as

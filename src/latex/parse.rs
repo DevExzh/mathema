@@ -397,16 +397,14 @@ fn clean_text_content(raw: &str) -> String {
     out
 }
 
-/// Whether the text decoder ([`push_text_content`]) drops control word
-/// `name` (letters only) without a trace: it is no accent, special letter,
-/// logo, symbol or `\relax`.
-pub(super) fn text_drops_control_word(name: &str) -> bool {
-    text_accent::accent_mark(name).is_none()
-        && !matches!(name, "KaTeX" | "LaTeX" | "TeX" | "relax" | "char")
-        && text_control_word_char(name).is_none()
-        && super::packages::lookup_package_symbol(name).is_none()
-        && text_accent::text_symbol(name).is_none()
-        && !text_accent::text_ignored(name)
+/// Whether `raw` holds a control word [`text_accent::text_symbol`] reads.
+fn has_text_symbol(raw: &str) -> bool {
+    raw.split('\\').skip(1).any(|after| {
+        let end = after
+            .find(|ch: char| !ch.is_ascii_alphabetic())
+            .unwrap_or(after.len());
+        text_accent::text_symbol(&after[..end]).is_some()
+    })
 }
 
 /// Single character produced by a text-mode control word used as an accent
@@ -450,12 +448,14 @@ fn text_brace_pairs(raw: &str) -> Vec<(usize, usize)> {
 /// control word such as `\i`, or a single character. Returns the position
 /// after the argument, or `None` when there is no usable argument.
 /// Beyond [`MAX_TEXT_ACCENT_DEPTH`] the accent is dropped without consuming
-/// anything.
+/// anything. `unaccented` is what the accent command itself leaves when it
+/// gets no base (`'` for `\'`).
 fn push_text_accent(
     out: &mut String,
     raw: &str,
     pos: usize,
     mark: char,
+    unaccented: Option<char>,
     depth: usize,
     braces: &mut Option<Vec<(usize, usize)>>,
 ) -> Option<usize> {
@@ -478,6 +478,13 @@ fn push_text_accent(
             let mut base = String::new();
             push_text_content(&mut base, &raw[i + 1..close], depth + 1);
             if base.is_empty() {
+                // The text symbols the argument might hold take no accent:
+                // what the accent and its argument give stays as before
+                // those symbols were read (`\'{\textunderscore}` is `'`).
+                if has_text_symbol(&raw[i + 1..close]) {
+                    out.extend(unaccented);
+                    return Some(close + 1);
+                }
                 return None;
             }
             text_accent::push_accented(out, &base, mark);
@@ -490,8 +497,16 @@ fn push_text_accent(
             while end < bytes.len() && bytes[end].is_ascii_alphabetic() {
                 end += 1;
             }
-            let base = text_control_word_char(&raw[start..end])?;
-            text_accent::push_accented(out, base.encode_utf8(&mut [0; 4]), mark);
+            let name = &raw[start..end];
+            let base = text_control_word_char(name);
+            if base.is_none() && text_accent::text_symbol(name).is_none() {
+                return None;
+            }
+            match base {
+                Some(base) => text_accent::push_accented(out, base.encode_utf8(&mut [0; 4]), mark),
+                // A text symbol takes no accent, as above.
+                None => out.extend(unaccented),
+            }
             while end < bytes.len() && bytes[end].is_ascii_whitespace() {
                 end += 1;
             }
@@ -580,8 +595,15 @@ fn push_text_content(out: &mut String, raw: &str, depth: usize) {
                             let ch = raw[i..].chars().next().unwrap();
                             i += ch.len_utf8();
                             if let Some(mark) = text_accent::accent_mark(&raw[start..i])
-                                && let Some(next) =
-                                    push_text_accent(out, raw, i, mark, depth, &mut braces)
+                                && let Some(next) = push_text_accent(
+                                    out,
+                                    raw,
+                                    i,
+                                    mark,
+                                    Some(ch),
+                                    depth,
+                                    &mut braces,
+                                )
                             {
                                 i = next;
                             } else {
@@ -597,13 +619,17 @@ fn push_text_content(out: &mut String, raw: &str, depth: usize) {
                         }
                         if let Some(mark) = text_accent::accent_mark(name) {
                             if let Some(next) =
-                                push_text_accent(out, raw, i, mark, depth, &mut braces)
+                                push_text_accent(out, raw, i, mark, None, depth, &mut braces)
                             {
                                 i = next;
                             }
                         } else if let Some(ch) = text_accent::special_letter(name) {
                             out.push(ch);
-                        } else if let Some(text) = text_accent::text_symbol(name) {
+                        } else if let Some(text) = text_accent::text_symbol(name)
+                            && depth == 0
+                        {
+                            // Not in an accent's argument: no accent goes on
+                            // these where the writer could spell it.
                             out.push_str(text);
                         } else if name == "KaTeX" {
                             out.push_str("KaTeX");
@@ -6111,15 +6137,6 @@ impl LatexCompactParser {
         result
     }
 
-    /// Whether row `id` holds a line break: the lines of a switch in force
-    /// across it, which join the enclosing list.
-    fn splits_at_line_break(&self, id: NodeId) -> bool {
-        matches!(*self.arena.node(id), CompactNode::Row(span)
-        if self.arena.children(span).iter().any(|&child| {
-            matches!(self.arena.node(child), CompactNode::Newline)
-        }))
-    }
-
     fn parse_until_right_inner<'a>(
         &mut self,
         input: &'a str,
@@ -6165,12 +6182,7 @@ impl LatexCompactParser {
             let element_input = rest;
             let (r, id) = self.parse_element(rest)?;
             self.record_element_range(element_input, r, id);
-            if self.spliced_row == Some(id) && self.splits_at_line_break(id) {
-                // The lines of a switch in force across a line break.
-                self.splice_row(&mut ids, id);
-            } else {
-                ids.push(id);
-            }
+            ids.push(id);
             rest = r;
             color = self.take_color_at_middle(rest);
         }
@@ -7197,16 +7209,18 @@ impl LatexCompactParser {
         }
     }
 
-    /// A line break (`at` is its source: `\`, `newline` or `cr`) in a
-    /// `\sideset` group, which amsmath sets in a box. TeX draws nothing for
-    /// `\newline` there, nor for `\\` outside a table; `\\` in a table cell
-    /// reaches the alignment from inside the box, and `\cr` is misplaced
-    /// anywhere, both errors in TeX. Strict mode rejects those; otherwise the
-    /// break is dropped with a warning, at any depth in the group.
+    /// A line break (`at` is its source after the first backslash: `\`,
+    /// `newline` or `cr`) in a `\sideset` group, which amsmath sets in a
+    /// box. TeX draws nothing for `\newline` there, nor for `\\` outside a
+    /// table; `\\` in a table cell reaches the alignment from inside the box,
+    /// and `\cr` is misplaced anywhere, both errors in TeX. Strict mode
+    /// rejects those; otherwise the break is dropped with a warning, at any
+    /// depth in the group.
     #[cold]
     #[inline(never)]
     fn sideset_line_break(&mut self, at: &str) -> NodeId {
-        let span = self.source_span_of(at);
+        // With its backslash.
+        let span = self.source_span_of_command(at);
         let error = match at {
             "cr" => Some("\\cr in \\sideset is misplaced"),
             "newline" => None,
@@ -7308,43 +7322,15 @@ impl LatexCompactParser {
         // read inside this one has already split its own run: splice its
         // row so the command divides this list, not that run alone.
         let ids = self.flatten_infix_marker_rows(SmallVec::from_slice(ids));
-        let mut wrap = |this: &mut Self, run: &[NodeId]| {
+        // A line break in the run stays in the colored group: the color is
+        // in force on both lines, and each atom keeps its neighbours.
+        self.split_scope_at_infix(&ids, |this, run| {
             let content = this.flatten_single(run);
             this.arena.push_node(CompactNode::Color {
                 color: color_sid,
                 content,
             })
-        };
-        let newline = |this: &Self, id: NodeId| matches!(this.arena.node(id), CompactNode::Newline);
-        if !ids.iter().any(|&id| newline(self, id)) {
-            return self.split_scope_at_infix(&ids, wrap);
-        }
-        // The color stays in force after a line break (`{\color{red} a \\
-        // b}`): color each line, the breaks between them.
-        let mut parts: SmallVec<[NodeId; 8]> = SmallVec::new();
-        let mut start = 0;
-        for end in 0..=ids.len() {
-            let at_break = ids.get(end).is_some_and(|&id| newline(self, id));
-            if end < ids.len() && !at_break {
-                continue;
-            }
-            if start < end {
-                let part = self.split_scope_at_infix(&ids[start..end], &mut wrap);
-                if self.row_holds_infix_marker(part)
-                    && let CompactNode::Row(span) = *self.arena.node(part)
-                {
-                    parts.extend_from_slice(self.arena.children(span));
-                } else {
-                    parts.push(part);
-                }
-            }
-            if at_break {
-                parts.push(ids[end]);
-            }
-            start = end + 1;
-        }
-        // No group: the lines join the list the switch is read in.
-        self.spliced(&parts)
+        })
     }
 
     /// The content of a color. An operator alone in the group is the symbol: no
@@ -8077,11 +8063,7 @@ impl LatexCompactParser {
         self.font_scope_preserve_breaks = self.depth == 1;
         let scoped = self.parse_font_scope(input, style);
         self.font_scope_preserve_breaks = previous;
-        let (rest, (ids, line_broken)) = scoped?;
-        if line_broken {
-            // No group: the lines join the list the declaration is read in.
-            return Ok((rest, self.spliced(&ids)));
-        }
+        let (rest, ids) = scoped?;
         Ok((rest, self.flatten_single(&ids)))
     }
 
@@ -8094,7 +8076,7 @@ impl LatexCompactParser {
         &mut self,
         input: &'a str,
         mut style: TextStyle,
-    ) -> IResult<&'a str, (SmallVec<[NodeId; 8]>, bool)> {
+    ) -> IResult<&'a str, SmallVec<[NodeId; 8]>> {
         if self.depth >= MAX_PARSE_DEPTH {
             return Err(self.structural_limit(input));
         }
@@ -8103,8 +8085,6 @@ impl LatexCompactParser {
             let mut ids = SmallVec::new();
             let mut run = SmallVec::new();
             let mut rest = input;
-            // Whether a row separator read as a line break split the runs.
-            let mut line_broken = false;
             loop {
                 self.ensure_node_budget(rest)?;
                 if self.font_scope_preserve_breaks {
@@ -8151,18 +8131,13 @@ impl LatexCompactParser {
                     // remains in force for the denominator after the marker.
                     self.flush_font_run(style, &mut run, &mut ids);
                     ids.push(id);
-                } else if matches!(self.arena.node(id), CompactNode::Newline) {
-                    // Likewise it styles each line around a line break.
-                    self.flush_font_run(style, &mut run, &mut ids);
-                    ids.push(id);
-                    line_broken = true;
                 } else {
                     self.push_element(&mut run, id);
                 }
                 rest = after;
             }
             self.flush_font_run(style, &mut run, &mut ids);
-            Ok((rest, (ids, line_broken)))
+            Ok((rest, ids))
         })();
         self.depth -= 1;
         result

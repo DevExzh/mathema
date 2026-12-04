@@ -5,6 +5,7 @@
 //! in between, `\int` and an identifier `eractionmode` stay `\int eractionmode`.
 
 use super::LossReport;
+use super::is_combining_mark;
 use crate::ast::Rational;
 use crate::ast::compact::NodeId;
 use crate::ast::style::MathStyle;
@@ -26,6 +27,9 @@ pub(super) struct LatexBuffer {
     /// word ends. What the writer puts next is only known at the end: a group
     /// there would read back as another argument of the command.
     command_ends: Vec<usize>,
+    /// Where the output ends when it last ended with an empty symbol's
+    /// `\mathclose{}`; `usize::MAX` otherwise.
+    empty_atom_end: usize,
     /// What the output does not keep.
     pub(super) report: LossReport,
     /// The intended LaTeX consumer.
@@ -36,6 +40,9 @@ pub(super) struct LatexBuffer {
     #[cfg(debug_assertions)]
     words: std::collections::HashSet<String>,
 }
+
+/// The empty symbol: `?`'s closing atom without the glyph.
+const EMPTY_ATOM: &str = "\\mathclose{}";
 
 /// Whether `ch` after a control word is part of its name: in TeX a letter, in
 /// KaTeX also `@`, in XeTeX and LuaTeX also a letter outside ASCII.
@@ -120,6 +127,7 @@ impl LatexBuffer {
             in_operator_name: false,
             keep_undefined,
             command_ends: Vec::new(),
+            empty_atom_end: usize::MAX,
             report,
             latex_profile,
             fraction_styles: std::collections::HashMap::new(),
@@ -136,6 +144,9 @@ impl LatexBuffer {
     /// Write a character that is not the start of a control sequence.
     #[inline]
     pub(super) fn push(&mut self, ch: char) {
+        if self.empty_atom_end == self.text.len() && is_combining_mark(ch) {
+            self.reopen_empty_atom();
+        }
         let separator = self.word_end == self.text.len() && extends_word(ch);
         if separator {
             self.text.push(' ');
@@ -146,6 +157,9 @@ impl LatexBuffer {
     /// Write `text`, which holds the control words in it whole.
     #[inline]
     pub(super) fn push_str(&mut self, text: &str) {
+        if self.empty_atom_end == self.text.len() && text.starts_with(is_combining_mark) {
+            self.reopen_empty_atom();
+        }
         if self.word_end == self.text.len() && text.starts_with(extends_word) {
             self.text.push(' ');
         }
@@ -154,6 +168,31 @@ impl LatexBuffer {
         if ends_with_word(text) {
             self.word_end = self.text.len();
         }
+    }
+
+    /// Write an empty symbol: `?` without its glyph, a closing atom.
+    pub(super) fn push_empty_atom(&mut self) {
+        self.push_str(EMPTY_ATOM);
+        if self.text.ends_with(EMPTY_ATOM) {
+            self.empty_atom_end = self.text.len();
+        }
+    }
+
+    /// Respell the empty atom just written as main's `?`: a combining mark
+    /// follows, and after `}` it would make one token with the brace.
+    #[cold]
+    #[inline(never)]
+    fn reopen_empty_atom(&mut self) {
+        let start = self.empty_atom_end - EMPTY_ATOM.len();
+        self.empty_atom_end = usize::MAX;
+        self.text.truncate(start);
+        while self.command_ends.last().is_some_and(|&end| end > start) {
+            self.command_ends.pop();
+        }
+        if self.word_end != usize::MAX && self.word_end > start {
+            self.word_end = usize::MAX;
+        }
+        self.text.push('?');
     }
 
     /// Write `width` times `multiplier` as a decimal number.
@@ -224,6 +263,9 @@ impl LatexBuffer {
         if self.word_end != usize::MAX && self.word_end > at {
             self.word_end += text.len();
         }
+        if self.empty_atom_end != usize::MAX && self.empty_atom_end > at {
+            self.empty_atom_end += text.len();
+        }
     }
 
     /// [`Self::insert_text`] at each of the ascending offsets `at`, in one pass.
@@ -251,6 +293,9 @@ impl LatexBuffer {
         if self.word_end != usize::MAX {
             self.word_end += moved(self.word_end);
         }
+        if self.empty_atom_end != usize::MAX {
+            self.empty_atom_end += moved(self.empty_atom_end);
+        }
     }
 
     /// Replace the character at byte offset `at` by `text`, which is at least
@@ -269,6 +314,7 @@ impl LatexBuffer {
             .command_ends
             .iter_mut()
             .chain(Some(&mut self.word_end).filter(|end| **end != usize::MAX))
+            .chain(Some(&mut self.empty_atom_end).filter(|end| **end != usize::MAX))
         {
             if *end > at + len {
                 *end += text.len() - len;
@@ -284,6 +330,9 @@ impl LatexBuffer {
         }
         self.text.truncate(len);
         self.command_ends.retain(|&end| end <= len);
+        if self.empty_atom_end != usize::MAX && self.empty_atom_end > len {
+            self.empty_atom_end = usize::MAX;
+        }
         self.word_end = if ends_with_word(&self.text) {
             len
         } else {
@@ -421,6 +470,44 @@ mod tests {
         buf.replace_char(0, &crate::writer::latex::escape::char_code('\u{301}', " "));
         buf.push('y');
         assert_eq!(&buf[..], r"\char769 \sum y");
+    }
+
+    /// An empty atom before a combining mark is `?`, after an edit too, and
+    /// an undefined command before it keeps its end.
+    #[test]
+    fn an_empty_atom_is_a_question_mark_before_a_combining_mark() {
+        let mut buf = buffer();
+        buf.push_empty_atom();
+        buf.push('x');
+        buf.push_empty_atom();
+        buf.push('\u{301}');
+        buf.push_empty_atom();
+        buf.push_str("\u{20D7}y");
+        assert_eq!(buf.finish(), "\\mathclose{}x?\u{301}?\u{20D7}y");
+
+        let mut buf = buffer();
+        buf.push('x');
+        buf.push_empty_atom();
+        buf.insert_text(0, "{");
+        buf.push('\u{301}');
+        assert_eq!(buf.finish(), "{x?\u{301}");
+
+        let mut buf = buffer();
+        buf.push_empty_atom();
+        buf.truncate_text(buf.len() - 1);
+        buf.push_str("}");
+        buf.push('\u{301}');
+        assert_eq!(buf.finish(), "\\mathclose{}\u{301}");
+
+        let mut buf = undefined("x");
+        buf.push_empty_atom();
+        buf.push('\u{301}');
+        buf.push_str("{a}");
+        assert_eq!(buf.finish(), "x\\foo?\u{301}{a}");
+        let mut buf = undefined("x");
+        buf.push_empty_atom();
+        buf.push_str("{a}");
+        assert_eq!(buf.finish(), "x\\foo\\mathclose{}{a}");
     }
 
     /// A buffer with the undefined command `\foo` after `before`.
