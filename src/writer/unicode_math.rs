@@ -1242,14 +1242,15 @@ fn write_compact_limited_validated(
         .as_ref()
         .is_some_and(|expression| expression.base == Some(None));
     out.settle();
-    let text = buffer.finish()?;
     if too_deep {
+        // An output past its byte limit reports that limit first.
+        buffer.finish()?;
         return Err(crate::error::Error::LimitExceeded {
             kind: crate::error::LimitKind::Depth,
             limit: depth_limit,
         });
     }
-    Ok(text)
+    buffer.finish()
 }
 
 /// The base of the node at `index` of `children`, a script on nothing,
