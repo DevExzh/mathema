@@ -297,8 +297,9 @@ fn latex_writer_spells_genfrac() {
     }
 }
 
-/// pdfLaTeX's `\genfrac` takes a dimension, not math units; a CSS pixel is
-/// three quarters of a big point in both profiles.
+/// pdfLaTeX's `\genfrac` takes a dimension, not math units; a MathML length
+/// TeX does not scan to its nearest scaled point (a CSS pixel, 0.75bp) is
+/// written as that point in both profiles.
 #[test]
 fn latex_profiles_spell_units_their_consumer_reads() {
     let pdf = Config::default().with_latex_profile(LatexProfile::PdfLaTeX);
@@ -306,7 +307,7 @@ fn latex_profiles_spell_units_their_consumer_reads() {
     assert_eq!(parsed.to_latex().unwrap(), r"\genfrac{}{}{9mu}{}{a}{b}");
     assert_eq!(
         parsed.to_latex_with(&pdf).unwrap(),
-        r"\genfrac{}{}{0.5em}{}{a}{b}"
+        r"\genfrac{}{}{5pt}{}{a}{b}"
     );
     let parsed =
         from_mathml(r#"<math><mfrac linethickness="2px"><mi>a</mi><mi>b</mi></mfrac></math>"#)
@@ -314,7 +315,7 @@ fn latex_profiles_spell_units_their_consumer_reads() {
     for config in [Config::default(), pdf] {
         assert_eq!(
             parsed.to_latex_with(&config).unwrap(),
-            r"\genfrac{}{}{1.5bp}{}{a}{b}"
+            r"\genfrac{}{}{1.50563pt}{}{a}{b}"
         );
     }
     // A rule beyond TeX's largest dimension is written as the default rule,
@@ -340,9 +341,9 @@ fn latex_profiles_spell_units_their_consumer_reads() {
             );
         }
     }
-    // The rule is spelled for the text size it is under: in ems, which
-    // scale with the size as the rule does, where they are exact, else in
-    // its points there; and TeX's limit is checked at that size.
+    // The rule is spelled for the text size it is under: in its points
+    // there, as an em under a size declaration is not the same in TeX
+    // (a rounded quad) and KaTeX; and TeX's limit is checked at that size.
     let sized = |mathsize: &str, thickness: &str| {
         from_mathml(&format!(
             r#"<math><mstyle mathsize="{mathsize}"><mfrac linethickness="{thickness}"><mi>a</mi><mi>b</mi></mfrac></mstyle></math>"#
@@ -350,11 +351,15 @@ fn latex_profiles_spell_units_their_consumer_reads() {
         .unwrap()
     };
     for (mathsize, thickness, latex) in [
-        ("2.488em", ".25em", r"\Huge \genfrac{}{}{0.25em}{}{a}{b}"),
+        ("2.488em", ".25em", r"\Huge \genfrac{}{}{6.22pt}{}{a}{b}"),
         // 0.1 of `\Huge`'s 24.88pt quad.
         ("2.488em", ".1em", r"\Huge \genfrac{}{}{2.488pt}{}{a}{b}"),
-        ("0.5em", "2000em", r"\tiny \genfrac{}{}{2000em}{}{a}{b}"),
-        ("2.488em", "1pt", r"\Huge \genfrac{}{}{1bp}{}{a}{b}"),
+        ("0.5em", "2000em", r"\tiny \genfrac{}{}{10000pt}{}{a}{b}"),
+        ("0.5em", "2500em", r"\tiny \genfrac{}{}{12500pt}{}{a}{b}"),
+        ("0.5em", ".25em", r"\tiny \genfrac{}{}{1.25pt}{}{a}{b}"),
+        // 144pt exactly, not ten of `\Large`'s rounded quad.
+        ("144%", "10em", r"\Large \genfrac{}{}{144pt}{}{a}{b}"),
+        ("2.488em", "1pt", r"\Huge \genfrac{}{}{1.00375pt}{}{a}{b}"),
     ] {
         for config in [Config::default(), pdf] {
             let (written, diagnostics) = mathema::write_expr_with_diagnostics(
@@ -399,9 +404,9 @@ fn latex_profiles_spell_units_their_consumer_reads() {
     // A multiple multiplies the font's rule at the fraction's own size:
     // 0.028em in a script; an em of MathML is the script font's.
     for (value, latex) in [
-        ("200%", r"x^{\genfrac{}{}{0.056em}{}{a}{b}}"),
+        ("200%", r"x^{\genfrac{}{}{0.56pt}{}{a}{b}}"),
         ("0.1em", r"x^{\genfrac{}{}{0.7pt}{}{a}{b}}"),
-        ("2px", r"x^{\genfrac{}{}{1.5bp}{}{a}{b}}"),
+        ("2px", r"x^{\genfrac{}{}{1.50563pt}{}{a}{b}}"),
     ] {
         let input = format!(
             r#"<math><msup><mi>x</mi><mfrac linethickness="{value}"><mi>a</mi><mi>b</mi></mfrac></msup></math>"#
@@ -693,6 +698,45 @@ fn mathml_writer_and_reader_keep_the_thickness() {
                 "{marker}"
             );
         }
+    }
+    // A marker is scanned and bounded at the fraction's text size: under
+    // `\Huge` -800em is too large for TeX, and the visible zero stays.
+    let huge = |visible: &str, marker: &str| {
+        let xml = format!(
+            r#"<math><mstyle mathsize="248.8%"><mfrac linethickness="{visible}" data-mathema-linethickness="{marker}"><mi>a</mi><mi>b</mi></mfrac></mstyle></math>"#
+        );
+        fraction(&from_mathml(&xml).unwrap().expr().nodes)
+    };
+    assert_eq!(huge("0", "-800em"), Some((FractionKind::NoBar, None)));
+    assert!(matches!(
+        huge("0", "-600em"),
+        Some((FractionKind::Normal, Some(RuleThickness::Length { .. })))
+    ));
+    // `1em` there is 1630536sp, 1.3sp from `1.000001em`.
+    assert!(matches!(
+        huge("1.000001em", "1em"),
+        Some((_, Some(RuleThickness::Css { .. })))
+    ));
+    assert!(matches!(
+        huge("1em", "1em"),
+        Some((_, Some(RuleThickness::Length { .. })))
+    ));
+    // The digits are scanned as TeX scans them: `0.9999999999sp` is 0sp,
+    // no rule beside a visible one.
+    for (marker, visible) in [
+        ("0.9999999999sp", "0.00002pt"),
+        ("32.999999999999sp", ".00051pt"),
+    ] {
+        let xml = format!(
+            r#"<math><mfrac linethickness="{visible}" data-mathema-linethickness="{marker}"><mi>a</mi><mi>b</mi></mfrac></math>"#
+        );
+        assert!(
+            matches!(
+                fraction(&from_mathml(&xml).unwrap().expr().nodes),
+                Some((_, Some(RuleThickness::Css { .. })))
+            ),
+            "{marker} beside {visible}"
+        );
     }
     // The largest math dimension TeX holds is kept for KaTeX.
     let largest = from_mathml(

@@ -110,6 +110,27 @@ impl OutputBuffer {
         }
     }
 
+    /// Append what `write` writes, in place where `max` more bytes fit the
+    /// allocation and the authorized output, else through a temporary
+    /// string.
+    #[inline]
+    pub(crate) fn push_with<R>(&mut self, max: usize, write: impl FnOnce(&mut String) -> R) -> R {
+        let start = self.text.len();
+        if start + max > self.writable_end || self.stopped() {
+            let mut text = String::new();
+            let result = write(&mut text);
+            self.push_str(&text);
+            return result;
+        }
+        let result = write(&mut self.text);
+        if self.text.len() > self.writable_end {
+            // Longer than promised: charge it as any other write.
+            let tail = self.text.split_off(start);
+            self.write_slow(&tail, None);
+        }
+        result
+    }
+
     #[inline]
     pub(crate) fn push(&mut self, value: char) {
         if self.text.len() + value.len_utf8() <= self.writable_end {

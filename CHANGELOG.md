@@ -133,11 +133,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `data-mathema-box`; OMML, MTEF and UnicodeMath report a box they can
   only write framed. The marker only refines what the markup says: on a
   `menclose` it never takes the frame away, and a cell marker without a
-  background never takes the padding away. The MathML reader selects each
-  inline CSS declaration as CSS does (an invalid one is dropped, then an
-  `!important` one wins, then the last), takes a `\colorbox`'s padding as
-  one to four equal lengths in CSS units (`.3em`, `.3em .3em`; not `mu`),
-  lets inline colors win over `mathbackground` and `mathcolor`, and keeps
+  background never takes the padding away. The MathML reader reads an
+  inline `style` as CSS does: its tokens (comments, strings, escapes,
+  `!important` after a comment) and its declarations, split only at
+  semicolons outside blocks and functions; then, for each longhand a
+  declaration sets, an invalid declaration is dropped, an `!important` one
+  wins, then the last (a later `padding:0px` takes the padding away,
+  `background:none` the paint). A `\colorbox`'s padding is a cascaded
+  padding of 0.3em on every side, in CSS units (`.3em`, `.3em .3em`,
+  `3e-1em`; not `mu`), inline colors win over `mathbackground` and
+  `mathcolor`, on `mpadded` and `menclose` alike, and the reader keeps
   the padding when no background is a color. A cell background in a
   `\multicolumn` is drawn as one (0.1em past its content), not padded like
   `\colorbox`.
@@ -153,7 +158,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are kept apart, and every writer converts between them for the fraction's
   style: a TeX `2pt` is `1.99253pt` in MathML and stays physical under a size
   change, `18mu` in a script is `8.197pt` for pdfLaTeX, and MathML's `200%`
-  in a script is `0.056em` in LaTeX. One rule decides whether there is a
+  in a script is `0.56pt` in LaTeX. One rule decides whether there is a
   rule: a thickness of zero scaled points is none. A TeX dimension is
   scanned as pdfTeX and XeTeX scan it, rounding its decimal fraction to
   2^-16 before the unit multiplies it, so `\above 0.000001pt`, `0.000001in`,
@@ -166,24 +171,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   MTEF and UnicodeMath write the fraction without a rule and report it. A
   negative MathML length is no rule (MathML Core). The LaTeX writer spells a
   thickness as `\genfrac{…}{…}{<dimen>}{…}` in the fraction's own style
-  (also a style `\genfrac` forces) and under the text size in force
-  (`\Huge`'s em is 24.88pt). The dimension it writes is what TeX scans, with
-  that em, to the rule's scaled points there, checked exactly: those of a TeX
-  dimension or any whole number of them, otherwise one of the two around
-  it. A rule relative to the font is written in ems, which scale with the
-  size as the rule does, where one scans to it; otherwise in the points TeX
-  itself prints for the rule (`linethickness="0.00001373291015625em"` is
-  `0.00014pt`, 9sp, where `0.00001em` scans as 10sp; `.1em` under `\Huge`
-  is `2.488pt`), which scan back exactly. A rule TeX cannot hold there
-  (16384 whole units or more, beyond 16383.99998pt, in math units for `mu`,
-  so 800em under `\Huge`) is written as the default rule with a note. The
-  renderer draws a TeX dimension at the scaled points TeX scans at its size
-  (`0.000008in` is 72sp). MathML writes `linethickness` as that length, to
-  half a scaled point (`0.0011pt`), with the TeX dimension in
-  `data-mathema-linethickness` for the reader, which keeps it only beside
-  the length it stands for (equal in size, `0.1in` beside `9.6px`, or within
-  a scaled point of TeX's scan of it, compared exactly) and only where TeX
-  can hold it. OMML, MTEF
+  (also a style `\genfrac` forces) and under the text size in force. Every
+  writer spells the one width the renderer draws, computed exactly in one
+  place: a TeX `em` or `ex` with TeX's quad of the
+  size (`\Huge`'s is 24.88pt as TeX scans it), a physical TeX unit as TeX
+  scans it (`0.000008in` is 72sp), a TeX `mu` as TeX scans its coefficient
+  in the math quad of the style and size, and a MathML length exactly at
+  the fraction's own size. LaTeX keeps a TeX dimension's own spelling where
+  TeX and KaTeX read it so: a physical one, `mu` where the profile has it,
+  and `em` or `ex` at the normal size, where no size command changes the em
+  (an em under `\tiny` is another in KaTeX, and `\Large`'s quad in TeX is
+  rounded). A MathML length keeps its spelling where TeX scans it to the
+  rule's nearest scaled point. Anything else is that scaled point in points,
+  the shortest decimal TeX scans back to it (`linethickness=".1em"` under
+  `\Huge` is `2.488pt`, `10em` at 144% is `144pt`, `2500em` under
+  `\tiny` is `12500pt`, a CSS `2px` is `1.50563pt`). A rule TeX cannot hold
+  there (16384 whole units or more, beyond 16383.99998pt, in math units for
+  `mu`, so 800em under `\Huge`) is written as the default rule with a
+  note. MathML writes `linethickness` as the drawn width to half a scaled
+  point (`0.0011pt`; `\Huge`'s `100ex` in ems of the `\Huge` font), with
+  the TeX dimension in `data-mathema-linethickness` for the reader. The
+  reader scans that dimension as TeX does (17 digits, `0.9999999999sp` is
+  0sp) and keeps it only where TeX can hold it at the fraction's size and
+  it refines the visible length: both draw no rule (a negative dimension
+  beside `0`), or both are lengths of one kind and the same, the length its
+  digits name equal to the visible one (`0.1in` beside `9.6px`) or what it
+  draws within half a scaled point of it, compared exactly at that size. A
+  marker never brings a rule the visible value lacks. OMML, MTEF
   and UnicodeMath have no thickness and report its loss. Rendering follows
   TeXBook Rule 15 for a TeX dimension: the rule is θ thick and clears the
   numerator and denominator by 3θ in display style and θ otherwise, as TeX

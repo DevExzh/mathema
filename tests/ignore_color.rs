@@ -423,6 +423,28 @@ fn mathml_css_and_style_colors_are_removed() {
             "",
             r"\colorbox{yellow}{$x$}",
         ),
+        // Declarations are read as CSS tokens: a comment, an escape and
+        // `!important` after a comment.
+        (
+            "padding:.3em;background:red;background:blue/**/!important",
+            "",
+            r"\colorbox{blue}{$x$}",
+        ),
+        (
+            r"padding:.3em;backgrou\6e d-color:blue",
+            "",
+            r"\colorbox{blue}{$x$}",
+        ),
+        (
+            "padding:.3em;background-color:blue;/*;background-color:red;*/",
+            "",
+            r"\colorbox{blue}{$x$}",
+        ),
+        (
+            "padding:.3em;padding-left:.3em;background-color:blue",
+            "",
+            r"\colorbox{blue}{$x$}",
+        ),
     ] {
         let input =
             format!(r#"<math><mpadded style="{style}"{attributes}><mi>x</mi></mpadded></math>"#);
@@ -434,6 +456,9 @@ fn mathml_css_and_style_colors_are_removed() {
         "background-color:blue!important;background-color:green",
         "background-color:blue;background-color:bogus",
         "border-color:green;border-color:blue;background-color:yellow",
+        "background-color:blue;/*;background-color:green;*/",
+        r"backgrou\6e d-color:blue",
+        "background:green;background-color:blue",
     ] {
         let input = format!(
             r#"<math><menclose notation="box" style="{style}"><mi>x</mi></menclose></math>"#
@@ -454,10 +479,28 @@ fn mathml_css_and_style_colors_are_removed() {
         "padding:.3em .2em",
         "padding:.3em .3em .3em .3em .3em",
         "padding:-.3em",
+        // The winning declaration is valid CSS, if no `\colorbox` padding.
+        "padding:.3em;padding:0px",
+        "padding:0 1em!important;padding:.3em",
+        "padding:.3em;padding-left:2px",
     ] {
         let input = format!(r#"<math><mpadded style="{style}"><mi>x</mi></mpadded></math>"#);
         let read = from_mathml_with(&input, &Config::default()).unwrap();
         assert!(!read.to_latex().unwrap().contains("colorbox"), "{style}");
+    }
+    // `background: none` resets the paint, whatever came before it or the
+    // attribute says.
+    for (style, attributes) in [
+        ("padding:.3em;background:blue;background:none", ""),
+        ("padding:.3em;background:none", r#" mathbackground="blue""#),
+    ] {
+        let input =
+            format!(r#"<math><mpadded style="{style}"{attributes}><mi>x</mi></mpadded></math>"#);
+        let latex = from_mathml_with(&input, &Config::default())
+            .unwrap()
+            .to_latex()
+            .unwrap();
+        assert!(!latex.contains("blue"), "{style}: {latex}");
     }
     // A later `padding: 0` takes the box's padding away.
     let unpadded = from_mathml_with(

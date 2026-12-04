@@ -251,11 +251,11 @@ impl RuleThickness {
         }
     }
 
-    /// The thickness in ems of the current size.
+    /// The thickness in ems of the current size: [`rendered_sp`] at the
+    /// text size `size_scale` times the normal one, or, for a multiple of
+    /// the default rule, that multiple of `default`.
     ///
-    /// `default` is the default rule thickness there, `size_scale` the
-    /// current text-size factor (an em is the text font's quad, a point is
-    /// absolute).
+    /// [`rendered_sp`]: Self::rendered_sp
     #[cfg(feature = "render")]
     pub(crate) fn resolve_em(
         self,
@@ -263,144 +263,206 @@ impl RuleThickness {
         style: super::style::MathStyle,
         size_scale: f64,
     ) -> f64 {
-        use super::SpaceBasis;
         match self {
-            // The dimension TeX scans at this size, which the LaTeX writer
-            // spells: a TeX em is the current size's quad.
-            Self::Length { value, unit } if matches!(unit, LengthUnit::Em | LengthUnit::Ex) => {
-                tex_sp_in(value, unit, quad_at_scale(size_scale)) as f64 / NOMINAL_QUAD as f64
-            },
-            Self::Length { value, unit } => {
-                let em = tex_sp(value, unit) as f64 / NOMINAL_QUAD as f64;
-                super::style::space_width_in_em_f64(em, unit.tex_basis(), style, size_scale)
-            },
-            Self::Css { value, unit } => {
-                let em = value.as_f64() * unit.per_unit().as_f64();
-                if unit.is_font_relative() {
-                    em * style.size_multiplier() * size_scale
-                } else {
-                    super::style::space_width_in_em_f64(em, SpaceBasis::Physical, style, size_scale)
-                }
-            },
+            Self::Length { .. } | Self::Css { .. } => self
+                .rendered_sp(style, TextSize::of_scale(size_scale))
+                .map_or(default, |sp| sp.as_f64() / NOMINAL_QUAD as f64),
             other => other
                 .relative()
                 .map_or(default, |factor| factor.as_f64() * default),
         }
     }
 
-    /// The thickness in ems of the text font (TeX's `em`) in `style`,
-    /// exactly, for one that is relative to a font and written so: a MathML
-    /// `em`, `ex` or `mu` (an em of the fraction's own font), a multiple of
-    /// the default rule, or a TeX `mu` where `mu_as_em`.
-    pub(crate) fn em_coefficient(
+    /// The thickness the renderer draws in `style` at the text size `size`,
+    /// in scaled points of the nominal ten-point size, exactly: what every
+    /// writer spells and every marker is compared by.
+    ///
+    /// A TeX `em` or `ex` is TeX's scan with the quad of the size (`\Huge`'s
+    /// is 24.88pt as TeX scans it); a physical TeX unit is TeX's scan; a TeX
+    /// `mu` is TeX's scan of its coefficient in eighteenths of the math
+    /// quad of `style` at the size. A MathML `em`, `ex` or `mu` is one of
+    /// the fraction's own font, `style`'s factor of the size, exactly; a
+    /// physical MathML length is exact. A multiple of the default rule is
+    /// one of the font's, 0.04em of the fraction's font.
+    pub(crate) fn rendered_sp(
         self,
         style: super::style::MathStyle,
-        mu_as_em: bool,
+        size: TextSize,
     ) -> Option<Exact> {
+        let own_em = || {
+            style_ratio(style)
+                .times(size.ratio)?
+                .times(Exact::integer(NOMINAL_QUAD))
+        };
         match self {
-            Self::Length {
-                value,
-                unit: LengthUnit::Mu,
-            } if mu_as_em => Exact::of(value)
-                .times(Exact::of(LengthUnit::Mu.per_unit()))?
-                .times(mu_quad_ratio(style))?
-                .times(style_ratio(style)),
+            Self::Length { value, unit } => match unit {
+                LengthUnit::Em | LengthUnit::Ex => {
+                    Some(Exact::integer(tex_sp_in(value, unit, size.quad)))
+                },
+                LengthUnit::Mu => Exact::integer(tex_sp(value, unit))
+                    .times(mu_quad_ratio(style))?
+                    .times(style_ratio(style))?
+                    .times(size.ratio),
+                _ => Some(Exact::integer(tex_sp(value, unit))),
+            },
             Self::Css { value, unit } if unit.is_font_relative() => Exact::of(value)
                 .times(Exact::of(unit.per_unit()))?
-                .times(style_ratio(style)),
-            Self::Length { .. } | Self::Css { .. } => None,
-            other => Exact::of(other.relative()?)
-                .times(Exact { num: 1, den: 25 })?
-                .times(style_ratio(style)),
-        }
-    }
-
-    /// A physical MathML length in scaled points, exactly.
-    pub(crate) fn physical_sp(self) -> Option<Exact> {
-        match self {
-            Self::Css { value, unit } if !unit.is_font_relative() => Exact::of(value)
+                .times(own_em()?),
+            Self::Css { value, unit } => Exact::of(value)
                 .times(Exact::of(unit.per_unit()))?
                 .times(Exact::integer(NOMINAL_QUAD)),
-            _ => None,
+            other => Exact::of(other.relative()?)
+                .times(Exact { num: 1, den: 25 })?
+                .times(own_em()?),
         }
     }
 
-    /// Whether a TeX dimension is one TeX can hold, in its own unit
-    /// ([`tex_dimen_in`]) at the nominal size; anything else is not a TeX
-    /// dimension.
-    pub(crate) fn is_tex_dimension(self) -> bool {
+    /// Whether TeX can hold the TeX dimension at the text size `size`, in
+    /// its own unit ([`tex_dimen_in`]); anything else is no TeX dimension.
+    pub(crate) fn fits_tex(self, size: TextSize) -> bool {
         match self {
-            Self::Length { value, unit } => tex_dimen_in(value, unit, NOMINAL_QUAD).is_some(),
+            Self::Length { value, unit } => tex_dimen_in(value, unit, size.quad).is_some(),
             _ => false,
         }
     }
 
     /// Whether the TeX dimension `self`, kept beside a MathML
-    /// `linethickness` of `visible` in `style`, is that length: a physical
-    /// length for a physical one and a font-relative one for a
-    /// font-relative one, either the same size as its digits say (`0.1in`
-    /// beside `9.6px`, `7.2pt` or `0.254cm`) or less than a scaled point
-    /// from what TeX scans of them (TeX's `.1em` beside `0.100006em`),
-    /// compared exactly at the nominal size.
-    pub(crate) fn is_scanned_from(self, visible: Self, style: super::style::MathStyle) -> bool {
+    /// `linethickness` of `visible` for a fraction in `style` at the text
+    /// size `size`, only refines it. Either both draw no rule (a negative
+    /// TeX dimension keeps a ruled fraction's shifts where MathML has none),
+    /// or both are lengths of the same kind, physical or font-relative, and
+    /// the same: the length the marker's digits name is the visible one
+    /// exactly (`0.1in` beside `9.6px`), or what the renderer draws of it
+    /// ([`rendered_sp`](Self::rendered_sp), TeX's scan) is less than half a
+    /// scaled point from the visible one, as the MathML writer spells it.
+    /// A marker never brings a rule the visible value does not draw, nor
+    /// takes one away.
+    pub(crate) fn refines(
+        self,
+        visible: Self,
+        style: super::style::MathStyle,
+        size: TextSize,
+    ) -> bool {
         let Self::Length { value, unit } = self else {
             return false;
         };
-        let nominal = Exact::integer(NOMINAL_QUAD);
-        // In scaled points: the marker's digits, TeX's scan of them, and the
-        // visible length.
-        let (digits, scanned, shown) = match visible {
-            Self::Css { unit: shown, .. } if !shown.is_font_relative() => {
-                if unit.is_font_relative() {
-                    return false;
-                }
-                (
-                    Exact::of(value)
-                        .times(Exact::of(unit.per_unit()))
-                        .and_then(|em| em.times(nominal)),
-                    Some(Exact::integer(tex_sp(value, unit))),
-                    visible.physical_sp(),
-                )
-            },
-            Self::Css { .. } if unit.is_font_relative() => {
-                let digits = if unit == LengthUnit::Mu {
-                    self.em_coefficient(style, true)
-                } else {
-                    Exact::of(value).times(Exact::of(unit.per_unit()))
-                }
-                .and_then(|em| em.times(nominal));
-                let scanned = if unit == LengthUnit::Mu {
-                    digits
-                } else {
-                    Some(Exact::integer(tex_sp(value, unit)))
-                };
-                let shown = visible
-                    .em_coefficient(style, false)
-                    .and_then(|em| em.times(nominal));
-                (digits, scanned, shown)
-            },
-            _ => return false,
-        };
-        let Some(shown) = shown else {
+        if !self.draws_rule() || !visible.draws_rule() {
+            return !self.draws_rule() && !visible.draws_rule();
+        }
+        let Self::Css { unit: shown, .. } = visible else {
             return false;
         };
-        // |a - b| < limit, exactly.
-        let within = |a: Exact, limit: i128| {
+        if unit.is_font_relative() != shown.is_font_relative() {
+            return false;
+        }
+        let Some(shown) = visible.rendered_sp(style, size) else {
+            return false;
+        };
+        // The length the digits name: TeX's em of the text font at the size,
+        // its math unit an eighteenth of the math quad, exactly.
+        let named = Exact::of(value)
+            .times(Exact::of(unit.per_unit()))
+            .and_then(|em| match unit {
+                LengthUnit::Em | LengthUnit::Ex => em.times(size.ratio),
+                LengthUnit::Mu => em
+                    .times(mu_quad_ratio(style))?
+                    .times(style_ratio(style))?
+                    .times(size.ratio),
+                _ => Some(em),
+            })
+            .and_then(|em| em.times(Exact::integer(NOMINAL_QUAD)));
+        // 2 |a - shown| compared with `limit` (0: equal; 1: below half).
+        let within = |a: Exact, half: bool| {
             a.num
                 .checked_mul(shown.den)
                 .zip(shown.num.checked_mul(a.den))
                 .and_then(|(a, b)| a.checked_sub(b))
+                .and_then(|difference| difference.checked_mul(2))
                 .zip(a.den.checked_mul(shown.den))
                 .is_some_and(|(difference, den)| {
-                    if limit == 0 {
-                        difference == 0
-                    } else {
+                    if half {
                         difference.abs() < den
+                    } else {
+                        difference == 0
                     }
                 })
         };
-        digits.is_some_and(|digits| within(digits, 0))
-            || scanned.is_some_and(|scanned| within(scanned, 1))
+        named.is_some_and(|named| within(named, false))
+            || self
+                .rendered_sp(style, size)
+                .is_some_and(|drawn| within(drawn, true))
+    }
+}
+
+/// The text size a rule is drawn at: its ratio to the normal size, exactly,
+/// and TeX's em there.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TextSize {
+    ratio: Exact,
+    quad: i64,
+}
+
+impl TextSize {
+    /// The normal size.
+    #[cfg(feature = "render")]
+    pub(crate) const NORMAL: Self = Self {
+        ratio: Exact { num: 1, den: 1 },
+        quad: NOMINAL_QUAD,
+    };
+
+    /// The size of the text-size declaration `size` (`\tiny` 0 … `\Huge`
+    /// 9, an index past the last read as `\Huge`).
+    pub(crate) fn declared(size: u8) -> Self {
+        let sizes = super::SIZE_SCALE_PER_MILLE;
+        let per_mille = sizes[usize::from(size).min(sizes.len() - 1)];
+        Self {
+            ratio: Exact {
+                num: i128::from(per_mille),
+                den: 1000,
+            },
+            quad: tex_quad(size),
+        }
+    }
+
+    /// The size `per_mille` thousandths of the normal one: a declaration's
+    /// where it is one, otherwise that ratio with the em of that size to the
+    /// nearest scaled point.
+    pub(crate) fn per_mille(per_mille: u16) -> Self {
+        if let Some(index) = super::SIZE_SCALE_PER_MILLE
+            .iter()
+            .position(|&declared| declared == per_mille)
+        {
+            return Self::declared(index as u8);
+        }
+        let ratio = Exact {
+            num: i128::from(per_mille),
+            den: 1000,
+        };
+        Self {
+            ratio,
+            quad: (i64::from(per_mille) * NOMINAL_QUAD + 500) / 1000,
+        }
+    }
+
+    /// The size `scale` times the normal one: a declaration's where it is
+    /// one, otherwise `scale` exactly (as the binary fraction it is), with
+    /// the em of that size to the nearest scaled point.
+    #[cfg(feature = "render")]
+    pub(crate) fn of_scale(scale: f64) -> Self {
+        if let Some(index) = super::SIZE_SCALE_PER_MILLE
+            .iter()
+            .position(|&per_mille| (f64::from(per_mille) / 1000.0 - scale).abs() < 1e-9)
+        {
+            return Self::declared(index as u8);
+        }
+        let Some(ratio) = Exact::from_f64(scale) else {
+            return Self::NORMAL;
+        };
+        let quad = ratio
+            .times(Exact::integer(NOMINAL_QUAD))
+            .and_then(|quad| i64::try_from(quad.nearest()).ok())
+            .unwrap_or(NOMINAL_QUAD);
+        Self { ratio, quad }
     }
 }
 
@@ -408,16 +470,6 @@ impl LengthUnit {
     /// Whether the unit is relative to a font (`em`, `ex`, `mu`).
     pub(crate) const fn is_font_relative(self) -> bool {
         matches!(self, Self::Em | Self::Ex | Self::Mu)
-    }
-
-    /// How TeX scales a dimension in this unit.
-    #[cfg(feature = "render")]
-    const fn tex_basis(self) -> super::SpaceBasis {
-        match self {
-            Self::Em | Self::Ex => super::SpaceBasis::TextEm,
-            Self::Mu => super::SpaceBasis::MathMu,
-            _ => super::SpaceBasis::Physical,
-        }
     }
 }
 
@@ -505,6 +557,32 @@ pub(crate) fn tex_scanned(decimal: &str, negative: bool, unit: LengthUnit) -> Op
     Some(Rational::new(num, u32::try_from(den / gcd).ok()?))
 }
 
+/// The value of a TeX dimension's unsigned `decimal` digits in `unit`: the
+/// decimal as written, unless reducing it to a bounded fraction changed what
+/// TeX scans from it (`0.9999999999sp` would become 1sp, where TeX reads
+/// 0sp), in which case TeX's coefficient ([`tex_scanned`]). `None` where
+/// neither fits.
+pub(crate) fn tex_digits(decimal: &str, negative: bool, unit: LengthUnit) -> Option<Rational> {
+    let sign = Rational::new(if negative { -1 } else { 1 }, 1);
+    let scanned = tex_scanned(decimal, negative, unit);
+    // TeX keeps the whole part and the fraction to 2^-16 (none in `sp`),
+    // whatever the unit multiplies them by.
+    let kept = |value: Rational| {
+        tex_sp(
+            value,
+            if unit == LengthUnit::Sp {
+                unit
+            } else {
+                LengthUnit::Pt
+            },
+        )
+    };
+    match Rational::from_scaled_decimal(decimal, sign) {
+        Some(value) if scanned.is_none_or(|scanned| kept(value) == kept(scanned)) => Some(value),
+        _ => scanned,
+    }
+}
+
 /// Append `scaled` 2^-16ths as TeX prints a dimension, without a unit: the
 /// shortest decimal that TeX scans back to exactly `scaled`.
 pub(crate) fn push_scaled(buf: &mut String, sp: i64) {
@@ -536,27 +614,12 @@ pub(crate) fn push_scaled(buf: &mut String, sp: i64) {
 /// TeX's em at the nominal ten-point size, in scaled points.
 pub(crate) const NOMINAL_QUAD: i64 = 655_360;
 
-/// TeX's em in scaled points at a text size `scale` times the normal one:
-/// that of the size declaration of the scale, if there is one.
-#[cfg(feature = "render")]
-fn quad_at_scale(scale: f64) -> i64 {
-    match super::SIZE_SCALE_PER_MILLE
-        .iter()
-        .position(|&per_mille| (f64::from(per_mille) / 1000.0 - scale).abs() < 1e-9)
-    {
-        Some(index) => tex_quad(index as u8),
-        None => (scale * NOMINAL_QUAD as f64).round() as i64,
-    }
-}
-
 /// TeX's em in scaled points under the text-size declaration `size`
 /// (`\tiny` 0 … `\Huge` 9): its point size (`\Huge` is 24.88pt) as TeX
 /// scans it.
 pub(crate) fn tex_quad(size: u8) -> i64 {
-    let per_mille = super::SIZE_SCALE_PER_MILLE
-        .get(usize::from(size))
-        .copied()
-        .unwrap_or(1000);
+    let sizes = super::SIZE_SCALE_PER_MILLE;
+    let per_mille = sizes[usize::from(size).min(sizes.len() - 1)];
     tex_sp(Rational::new(i32::from(per_mille), 100), LengthUnit::Pt)
 }
 
@@ -629,6 +692,41 @@ impl Exact {
         })
     }
 
+    /// A finite `value` exactly, as the binary fraction it is.
+    #[cfg(feature = "render")]
+    pub(crate) fn from_f64(value: f64) -> Option<Self> {
+        if !value.is_finite() {
+            return None;
+        }
+        if value == 0.0 {
+            return Some(Self::integer(0));
+        }
+        let bits = value.to_bits();
+        let exponent = ((bits >> 52) & 0x7ff) as i32;
+        let fraction = i128::from(bits & ((1 << 52) - 1));
+        let (mantissa, exponent) = if exponent == 0 {
+            (fraction, -1074)
+        } else {
+            (fraction | (1 << 52), exponent - 1075)
+        };
+        let mantissa = if value < 0.0 { -mantissa } else { mantissa };
+        if exponent >= 0 {
+            Some(Self {
+                num: mantissa.checked_mul(1_i128.checked_shl(exponent as u32)?)?,
+                den: 1,
+            })
+        } else {
+            let shift = (-exponent) as u32;
+            // Small binary fractions reduce; anything finer is no size.
+            let zeros = mantissa.trailing_zeros().min(shift);
+            let shift = shift - zeros;
+            (shift < 120).then(|| Self {
+                num: mantissa >> zeros,
+                den: 1 << shift,
+            })
+        }
+    }
+
     pub(crate) fn of(value: Rational) -> Self {
         Self {
             num: i128::from(value.num()),
@@ -651,25 +749,18 @@ impl Exact {
         Self::ratio(a.num.checked_mul(b.num)?, a.den.checked_mul(b.den)?)
     }
 
-    pub(crate) fn is_integer(self) -> bool {
-        self.num % self.den == 0
-    }
-
     pub(crate) fn signum(self) -> i128 {
         self.num.signum()
     }
 
-    /// For choosing a spelling to check exactly, not for comparing.
+    /// For drawing, not for comparing.
+    #[cfg(feature = "render")]
     pub(crate) fn as_f64(self) -> f64 {
         self.num as f64 / self.den as f64
     }
 
     pub(crate) fn floor(self) -> i128 {
         self.num.div_euclid(self.den)
-    }
-
-    pub(crate) fn ceil(self) -> i128 {
-        -(-self.num).div_euclid(self.den)
     }
 
     /// The nearest integer, a half away from zero.
@@ -684,17 +775,6 @@ impl Exact {
     /// Whether `self` is less than a half in magnitude.
     pub(crate) fn below_half(self) -> bool {
         2 * self.num.abs() < self.den
-    }
-
-    /// Whether `scanned` stands for `self` scaled points: equal to it, or,
-    /// for a size between two scaled points, one of them, not zero.
-    pub(crate) fn accepts(self, scanned: i64) -> bool {
-        let scanned = i128::from(scanned);
-        if self.is_integer() {
-            scanned == self.floor()
-        } else {
-            scanned != 0 && (scanned == self.floor() || scanned == self.ceil())
-        }
     }
 }
 
@@ -748,41 +828,6 @@ fn split_number(text: &str) -> (&str, &str) {
     text.split_at(end)
 }
 
-/// Append `value` rounded to five decimals, without trailing zeros; a value
-/// that would round to zero keeps its first significant digits instead.
-pub(crate) fn push_decimal(buf: &mut String, value: f64) {
-    let scaled = (value * 100_000.0).round();
-    if scaled == 0.0 && value != 0.0 && value.is_finite() {
-        // At most 15 decimals: nothing smaller is a length.
-        let text = format!("{value:.15}");
-        let digits = text.trim_end_matches('0');
-        if digits.bytes().any(|byte| matches!(byte, b'1'..=b'9')) {
-            buf.push_str(digits);
-            return;
-        }
-    }
-    if !scaled.is_finite() || scaled.abs() >= 9.0e15 {
-        let _ = std::fmt::Write::write_fmt(buf, format_args!("{value}"));
-        return;
-    }
-    let scaled = scaled as i64;
-    if scaled < 0 {
-        buf.push('-');
-    }
-    let magnitude = scaled.unsigned_abs();
-    super::decimal::push_u64(buf, magnitude / 100_000);
-    let mut fraction = magnitude % 100_000;
-    if fraction != 0 {
-        buf.push('.');
-        let mut divisor = 10_000;
-        while fraction != 0 {
-            buf.push(char::from(b'0' + (fraction / divisor) as u8));
-            fraction %= divisor;
-            divisor /= 10;
-        }
-    }
-}
-
 /// The MathML 3 named spaces (§2.1.5.2), in eighteenths of an em.
 pub(crate) fn named_space(name: &str) -> Option<i32> {
     let (negative, name) = match name.strip_prefix("negative") {
@@ -804,12 +849,19 @@ pub(crate) fn named_space(name: &str) -> Option<i32> {
 
 impl RuleThickness {
     /// A TeX length as [`write_tex_length`](Self::write_tex_length) spells
-    /// it: a decimal number and a unit (`px` the CSS pixel).
+    /// it: a decimal number and a unit (`px` the CSS pixel), with the value
+    /// TeX scans from the digits as written ([`tex_digits`]).
     pub(crate) fn parse_tex_length(text: &str) -> Option<Self> {
         let (number, unit) = split_number(text.trim());
         let unit = LengthUnit::from_name(unit)?;
-        let value = Rational::from_scaled_decimal(number, Rational::one())?;
-        Some(Self::length(value, unit))
+        let (negative, decimal) = match number.strip_prefix('-') {
+            Some(rest) => (true, rest),
+            None => (false, number.strip_prefix('+').unwrap_or(number)),
+        };
+        if decimal.is_empty() || decimal == "." {
+            return None;
+        }
+        Some(Self::length(tex_digits(decimal, negative, unit)?, unit))
     }
 
     /// Write `value` `unit` as a decimal and the unit's name.
@@ -855,15 +907,17 @@ impl RuleThickness {
     }
 
     /// Write the thickness as a MathML `linethickness` value for a fraction
-    /// in `style`. A TeX dimension is written in the CSS unit that means the
-    /// same there (a physical one in points, a font-relative one in ems of
-    /// the fraction's font; a negative one as `0`, MathML's meaning), and is
-    /// returned for the writer to keep beside it: MathML would clear the
-    /// rule by the font's gaps, not by multiples of it.
+    /// in `style` at the text size `size`. A TeX dimension is written as the
+    /// width the renderer draws ([`rendered_sp`](Self::rendered_sp)) in the
+    /// CSS unit of its kind (a physical one in points, a font-relative one in
+    /// ems of the fraction's font; a negative one as `0`, MathML's meaning),
+    /// and is returned for the writer to keep beside it: MathML would clear
+    /// the rule by the font's gaps, not by multiples of it.
     pub(crate) fn write_mathml(
         self,
         buf: &mut String,
         style: super::style::MathStyle,
+        size: TextSize,
     ) -> Option<(Rational, LengthUnit)> {
         match self {
             Self::Thin => buf.push_str("thin"),
@@ -877,61 +931,50 @@ impl RuleThickness {
                     value.write_scaled_decimal(buf, 1);
                     buf.push_str("pt");
                 },
-                LengthUnit::Mu => {
-                    // An eighteenth of an em, to half a scaled point.
-                    let per_em = Exact::integer(NOMINAL_QUAD);
-                    let sp = Exact::of(value)
-                        .times(Exact::of(LengthUnit::Mu.per_unit()))
-                        .and_then(|em| em.times(per_em));
-                    push_near(buf, sp.unwrap_or(Exact::integer(0)), Some(per_em));
-                    buf.push_str("em");
-                },
                 LengthUnit::Em
                 | LengthUnit::Ex
                 | LengthUnit::Px
                 | LengthUnit::In
                 | LengthUnit::Cm
                 | LengthUnit::Mm => Self::write_tex_length(buf, value, unit),
-                _ => {
-                    // In CSS points, to half a scaled point.
-                    let sp = self.physical_sp().unwrap_or(Exact::integer(0));
-                    push_near(buf, sp, Some(CSS_POINT));
-                    buf.push_str("pt");
-                },
+                // An eighteenth of an em, or a physical unit CSS lacks: what
+                // is drawn, to half a scaled point.
+                _ => self.write_rendered(buf, style, size),
             },
             Self::Length { value, unit } => {
                 if value.num() < 0 {
                     buf.push('0');
-                    return Some((value, unit));
-                }
-                // The TeX dimension is always kept: MathML clears a rule
-                // otherwise. The visible length is the one TeX scans, to
-                // half a scaled point (`0.000008in` is 72sp).
-                let sp = Exact::integer(tex_sp(value, unit));
-                match unit {
-                    LengthUnit::Mu | LengthUnit::Em | LengthUnit::Ex => {
-                        // In ems of the fraction's own font.
-                        let sp = if unit == LengthUnit::Mu {
-                            self.em_coefficient(style, true)
-                                .and_then(|em| em.times(Exact::integer(NOMINAL_QUAD)))
-                                .unwrap_or(sp)
-                        } else {
-                            sp
-                        };
-                        let per_em = style_ratio(style).times(Exact::integer(NOMINAL_QUAD));
-                        push_near(buf, sp, per_em);
-                        buf.push_str("em");
-                    },
-                    _ => {
-                        // CSS points (big points), 65781.76sp each.
-                        push_near(buf, sp, Some(CSS_POINT));
-                        buf.push_str("pt");
-                    },
+                } else {
+                    // The TeX dimension is always kept: MathML clears a rule
+                    // otherwise. The visible length is the one drawn
+                    // (`0.000008in` is 72sp, `\Huge`'s 100ex 70276100sp).
+                    self.write_rendered(buf, style, size);
                 }
                 return Some((value, unit));
             },
         }
         None
+    }
+
+    /// Write [`rendered_sp`](Self::rendered_sp) as the shortest MathML
+    /// length within half a scaled point of it: in ems of the fraction's own
+    /// font for a font-relative length, in CSS points otherwise.
+    fn write_rendered(self, buf: &mut String, style: super::style::MathStyle, size: TextSize) {
+        let sp = self.rendered_sp(style, size).unwrap_or(Exact::integer(0));
+        let font_relative = match self {
+            Self::Length { unit, .. } | Self::Css { unit, .. } => unit.is_font_relative(),
+            _ => true,
+        };
+        if font_relative {
+            let per_em = style_ratio(style)
+                .times(size.ratio)
+                .and_then(|ratio| ratio.times(Exact::integer(NOMINAL_QUAD)));
+            push_near(buf, sp, per_em);
+            buf.push_str("em");
+        } else {
+            push_near(buf, sp, Some(CSS_POINT));
+            buf.push_str("pt");
+        }
     }
 }
 
@@ -968,84 +1011,130 @@ pub(crate) fn without_thickness(
 /// Append the shortest decimal number of units of `per_unit` scaled points
 /// that is within half a scaled point of `sp`, by long division.
 fn push_near(buf: &mut String, sp: Exact, per_unit: Option<Exact>) {
-    // units = a / b, b > 0.
-    let fraction = per_unit.filter(|unit| unit.num > 0).and_then(|unit| {
+    // units = a / b. Rounded at `places` decimals the error is
+    // min(rest, b - rest) / (b 10^places) units, which is less than half a
+    // scaled point where 2 min(rest, b - rest) < sp.den unit.den 10^places
+    // (b is sp.den unit.num).
+    let Some(unit) = per_unit.filter(|unit| unit.num > 0) else {
+        buf.push('0');
+        return;
+    };
+    let mut digits = [0_u8; 16];
+    // A whole number of scaled points in a unit of small terms, as every
+    // TeX dimension is: in 64 bits, with no checks.
+    if sp.den == 1
+        && let (Ok(n), Ok(num), Ok(den)) = (
+            i32::try_from(sp.num),
+            u32::try_from(unit.num),
+            u16::try_from(unit.den),
+        )
+    {
+        let a = u64::from(n.unsigned_abs()) * u64::from(den);
+        let (whole, places) = near_digits(a, u64::from(num), u64::from(den), &mut digits);
+        return push_digits(buf, n < 0, whole, &digits[..places]);
+    }
+    let fraction = Some(unit).and_then(|unit| {
         Some((
             sp.num.checked_mul(unit.den)?,
             sp.den.checked_mul(unit.num)?,
-            unit,
+            sp.den.checked_mul(unit.den)?,
         ))
     });
-    let Some((a, b, unit)) = fraction else {
+    let Some((a, b, bound)) = fraction else {
         buf.push('0');
         return;
     };
     let negative = a < 0;
-    let (a, b) = (a.unsigned_abs(), b.unsigned_abs());
-    let (unit_num, unit_den) = (unit.num.unsigned_abs(), unit.den.unsigned_abs());
-    let mut digits = [0_u8; 16];
-    // Long division to the first number of places where, rounded, the error
-    // min(rest, b - rest) / (b * 10^places) units is within half a scaled
-    // point: min(rest, b - rest) * 2 * unit_num < b * unit_den * 10^places.
-    // Rounded a half up, carrying. In 64 bits where everything fits, as it
-    // does for any length up to TeX's limit.
-    macro_rules! divide {
-        ($t:ty, $a:expr, $b:expr, $num:expr, $den:expr) => {{
-            let (a, b): ($t, $t) = ($a, $b);
-            let (mut whole, mut rest) = (a / b, a % b);
-            let factor = $num.saturating_mul(2);
-            let mut bound = b.saturating_mul($den);
-            let mut places = 0;
-            while rest.min(b - rest).saturating_mul(factor) >= bound && places < digits.len() {
-                rest *= 10;
-                digits[places] = (rest / b) as u8;
-                rest %= b;
-                places += 1;
-                bound = bound.saturating_mul(10);
-            }
-            if rest.saturating_mul(2) >= b {
-                let mut carry = true;
-                for digit in digits[..places].iter_mut().rev() {
-                    if *digit == 9 {
-                        *digit = 0;
-                    } else {
-                        *digit += 1;
-                        carry = false;
-                        break;
-                    }
-                }
-                if carry {
-                    whole += 1;
-                }
-            }
-            (u64::try_from(whole).unwrap_or(u64::MAX), places)
-        }};
-    }
-    let small = (
-        u64::try_from(a),
-        u64::try_from(b).ok().filter(|&b| b < 1 << 59),
-        u64::try_from(unit_num).ok().filter(|&n| n < 1 << 62),
-        u64::try_from(unit_den),
-    );
-    let (whole, mut places) = match small {
-        (Ok(a), Some(b), Some(num), Ok(den)) => divide!(u64, a, b, num, den),
-        _ => divide!(u128, a, b, unit_num, unit_den),
+    let (a, b, bound) = (a.unsigned_abs(), b.unsigned_abs(), bound.unsigned_abs());
+    // In 64 bits where everything fits.
+    let (whole, places) = match (u64::try_from(a), u64::try_from(b), u64::try_from(bound)) {
+        (Ok(a), Ok(b), Ok(bound)) if b < 1 << 59 => near_digits(a, b, bound, &mut digits),
+        _ => near_digits(a, b, bound, &mut digits),
     };
+    push_digits(buf, negative, whole, &digits[..places]);
+}
+
+/// Append a decimal of `whole` and the decimal `digits` after it, with the
+/// sign where it is not zero.
+fn push_digits(buf: &mut String, negative: bool, whole: u128, digits: &[u8]) {
+    // The sign, 20 digits of a u64 (no length has more), the point and 16
+    // decimals.
+    let mut text = [0_u8; 38];
+    let mut at = 21;
+    let mut rest = u64::try_from(whole).unwrap_or(u64::MAX);
+    loop {
+        at -= 1;
+        text[at] = b'0' + (rest % 10) as u8;
+        rest /= 10;
+        if rest == 0 {
+            break;
+        }
+    }
+    if negative && (whole != 0 || !digits.is_empty()) {
+        at -= 1;
+        text[at] = b'-';
+    }
+    let mut end = 21;
+    if !digits.is_empty() {
+        text[end] = b'.';
+        end += 1;
+        for &digit in digits {
+            text[end] = b'0' + digit;
+            end += 1;
+        }
+    }
+    // ASCII.
+    buf.push_str(std::str::from_utf8(&text[at..end]).unwrap_or_default());
+}
+
+/// The whole part of `a / b` and its first decimals, by long division, to
+/// the first number of places where rounding (a half up, carried) is
+/// within `bound` ([`push_near`]); trailing zeros dropped.
+fn near_digits<T>(a: T, b: T, bound: T, digits: &mut [u8; 16]) -> (u128, usize)
+where
+    T: Copy
+        + Ord
+        + Into<u128>
+        + From<u8>
+        + std::ops::Div<Output = T>
+        + std::ops::Rem<Output = T>
+        + std::ops::Sub<Output = T>
+        + std::ops::Mul<Output = T>
+        + std::ops::Add<Output = T>,
+{
+    let (ten, two) = (T::from(10), T::from(2));
+    let (whole, mut rest) = (a / b, a % b);
+    let mut whole: u128 = whole.into();
+    // bound 10^places, saturated: once past 2b it holds whatever follows.
+    let mut bound = bound;
+    let cap = b * two;
+    let mut places = 0;
+    while two * rest.min(b - rest) >= bound.min(cap) && places < digits.len() {
+        let next = rest * ten;
+        digits[places] = (next / b).into() as u8;
+        rest = next % b;
+        places += 1;
+        bound = if bound >= cap { cap } else { bound * ten };
+    }
+    if two * rest >= b {
+        let mut carry = true;
+        for digit in digits[..places].iter_mut().rev() {
+            if *digit == 9 {
+                *digit = 0;
+            } else {
+                *digit += 1;
+                carry = false;
+                break;
+            }
+        }
+        if carry {
+            whole += 1;
+        }
+    }
     while places > 0 && digits[places - 1] == 0 {
         places -= 1;
     }
-    if negative && (whole != 0 || places != 0) {
-        buf.push('-');
-    }
-    super::decimal::push_u64(buf, whole);
-    if places != 0 {
-        let mut text = [b'.'; 17];
-        for (byte, digit) in text[1..].iter_mut().zip(&digits[..places]) {
-            *byte = b'0' + digit;
-        }
-        // ASCII digits.
-        buf.push_str(std::str::from_utf8(&text[..=places]).unwrap_or_default());
-    }
+    (whole, places)
 }
 
 /// The exact product of two rationals, if it fits.
@@ -1111,23 +1200,6 @@ mod tests {
         assert!(!tex("-1pt").draws_rule());
         let css = RuleThickness::parse_mathml("0.0000000001in").unwrap();
         assert!(css.is_zero());
-    }
-
-    #[test]
-    fn decimals_are_rounded_and_trimmed() {
-        for (value, text) in [
-            (0.996_264, "0.99626"),
-            (1.0, "1"),
-            (-0.05, "-0.05"),
-            // What would round to zero keeps its significant digits.
-            (0.000_001, "0.000001"),
-            (-0.000_004_2, "-0.0000042"),
-            (0.0, "0"),
-        ] {
-            let mut buf = String::new();
-            push_decimal(&mut buf, value);
-            assert_eq!(buf, text);
-        }
     }
 }
 

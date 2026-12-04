@@ -4044,3 +4044,119 @@ fn fraction_rule_has_the_given_thickness_on_heap_and_arena() {
     assert!((relative(MathStyle::Script) - 3.0 * font_rule * 0.7).abs() < 1e-9);
     assert!((relative(MathStyle::Text) - 3.0 * font_rule).abs() < 1e-9);
 }
+
+/// The thickness of the first rule drawn, in nominal ems.
+fn first_rule(layout: &LayoutBox) -> Option<f64> {
+    match &layout.kind {
+        BoxKind::Rule { thickness } => Some(*thickness),
+        BoxKind::HBox { children } | BoxKind::VBox { children } => {
+            children.iter().find_map(|child| first_rule(&child.layout))
+        },
+        _ => None,
+    }
+}
+
+/// Every writer spells the rule the renderer draws: standard MathML to
+/// half a scaled point of it, MathML with its TeX length and LaTeX exactly
+/// or to its nearest scaled point, over units, sizes, styles and math
+/// units, from LaTeX and from MathML.
+#[test]
+fn writers_spell_the_rule_layout_draws() {
+    use crate::{Config, LatexProfile, MathmlOptions};
+    let options = default_options();
+    let drawn = |expr: &MathExpr| {
+        let style = if expr.display == crate::ast::DisplayStyle::Block {
+            MathStyle::Display
+        } else {
+            MathStyle::Text
+        };
+        first_rule(&layout_expr(expr, style, &options)).expect("a rule") * 655_360.0
+    };
+    let pdf = Config::default().with_latex_profile(LatexProfile::PdfLaTeX);
+    let katex = Config::default().with_latex_profile(LatexProfile::KaTeX);
+    let check = |source: crate::ConvertResult, what: &str| {
+        let sp = drawn(&source.expr());
+        let standard = source
+            .to_mathml_with_options(&MathmlOptions::standard())
+            .unwrap();
+        let reread = drawn(&crate::from_mathml(&standard).unwrap().expr());
+        assert!(
+            (reread - sp).abs() <= 0.5 + 1e-6,
+            "{what}: {sp}sp drawn, {reread}sp from {standard}"
+        );
+        let marked = source.to_mathml().unwrap();
+        let reread = drawn(&crate::from_mathml(&marked).unwrap().expr());
+        assert!(
+            (reread - sp).abs() < 1e-6,
+            "{what}: {sp}sp, {reread}sp from {marked}"
+        );
+        for config in [&pdf, &katex] {
+            let latex = source.to_latex_with(config).unwrap();
+            let reread = drawn(&crate::from_latex(&latex).unwrap().expr());
+            assert!(
+                (reread - sp).abs() <= 0.5 + 1e-6,
+                "{what}: {sp}sp drawn, {reread}sp from {latex}"
+            );
+        }
+    };
+    let sizes = [
+        "",
+        r"\tiny",
+        r"\scriptsize",
+        r"\small",
+        r"\large",
+        r"\Large",
+        r"\Huge",
+    ];
+    let dimensions = [
+        "1mu",
+        "3.5mu",
+        "18mu",
+        "0.1em",
+        "1.000001em",
+        "100ex",
+        "2.5ex",
+        "1pt",
+        "0.000008in",
+        "3sp",
+        "1.5bp",
+        "0.3cm",
+        "7dd",
+    ];
+    for size in sizes {
+        for dimension in dimensions {
+            for (template, display) in [
+                ("{SIZE{a\\above DIM b}}", false),
+                ("{SIZE{a\\above DIM b}}", true),
+                ("{SIZE x^{a\\above DIM b}}", false),
+                ("{SIZE x^{y^{a\\above DIM b}}}", false),
+            ] {
+                let input = template.replace("SIZE", size).replace("DIM", dimension);
+                let input = if display {
+                    format!("\\displaystyle {input}")
+                } else {
+                    input
+                };
+                check(crate::from_latex(&input).unwrap(), &input);
+            }
+        }
+    }
+    for mathsize in ["", "50%", "144%", "248.8%"] {
+        for value in [
+            "0.1em", ".25em", "10em", "3px", "0.7pt", "0.1in", "200%", "thick",
+        ] {
+            for script in [false, true] {
+                let fraction =
+                    format!(r#"<mfrac linethickness="{value}"><mi>a</mi><mi>b</mi></mfrac>"#);
+                let body = if script {
+                    format!("<msup><mi>x</mi>{fraction}</msup>")
+                } else {
+                    fraction
+                };
+                let input =
+                    format!(r#"<math><mstyle mathsize="{mathsize}">{body}</mstyle></math>"#);
+                check(crate::from_mathml(&input).unwrap(), &input);
+            }
+        }
+    }
+}

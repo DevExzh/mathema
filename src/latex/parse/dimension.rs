@@ -136,21 +136,13 @@ pub(super) fn thickness(
     let too_large =
         || nom::Err::Failure(nom::error::Error::new(input, nom::error::ErrorKind::Verify));
     let (decimal, negative, _) = coefficient(input).ok_or_else(too_large)?;
-    let sign = Rational::new(if negative { -1 } else { 1 }, 1);
-    let mut value = Rational::from_scaled_decimal(decimal, sign).ok_or_else(too_large)?;
     let unit = match dimension.unit {
         None => LengthUnit::Pt,
         Some("px") => LengthUnit::Bp,
         Some(name) => LengthUnit::from_name(name).ok_or_else(too_large)?,
     };
-    // A long decimal reduced to the bounded fraction can land on the other
-    // side of a rounding boundary (`0.9999999999sp` became 1sp, where TeX
-    // reads 0sp): keep what TeX scans from the digits as written.
-    if let Some(scanned) = crate::ast::length::tex_scanned(decimal, negative, unit)
-        && crate::ast::length::tex_sp(value, unit) != crate::ast::length::tex_sp(scanned, unit)
-    {
-        value = scanned;
-    }
+    // What TeX scans from the digits as written.
+    let value = crate::ast::length::tex_digits(decimal, negative, unit).ok_or_else(too_large)?;
     Ok((
         rest,
         (

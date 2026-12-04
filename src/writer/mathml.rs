@@ -1969,7 +1969,7 @@ fn write_node_in(
             } else if *kind == FractionKind::Skewed {
                 elem.push_attribute(("bevelled", "true"));
             } else if let Some(thickness) = thickness {
-                let thickness = linethickness(*thickness, style);
+                let thickness = linethickness(*thickness, style, w.size_per_mille);
                 elem.push_attribute(("linethickness", thickness.value()));
                 if let Some(tex) = thickness.tex() {
                     elem.push_attribute((LINETHICKNESS_ATTRIBUTE, tex));
@@ -2836,9 +2836,13 @@ pub(crate) const LINETHICKNESS_ATTRIBUTE: &str = "data-mathema-linethickness";
 /// `\left`…`\right`.
 pub(crate) const FRACTION_ATTRIBUTE: &str = "data-mathema-fraction";
 
-/// The `linethickness` of a rule in a fraction in `style`, and the TeX
-/// length to keep beside it.
-fn linethickness(thickness: crate::ast::RuleThickness, style: MathStyle) -> LineThickness {
+/// The `linethickness` of a rule in a fraction in `style` at the text size
+/// `size_per_mille`, and the TeX length to keep beside it.
+fn linethickness(
+    thickness: crate::ast::RuleThickness,
+    style: MathStyle,
+    size_per_mille: u16,
+) -> LineThickness {
     if thickness.is_zero() || (thickness.is_negative() && !thickness.clears_by_multiples()) {
         return LineThickness {
             text: String::from("0"),
@@ -2847,12 +2851,40 @@ fn linethickness(thickness: crate::ast::RuleThickness, style: MathStyle) -> Line
     }
     // Both values in one buffer: the `linethickness`, then the TeX length.
     let mut text = String::with_capacity(24);
-    let tex = thickness.write_mathml(&mut text, style);
+    let size = crate::ast::length::TextSize::per_mille(size_per_mille);
+    let tex = thickness.write_mathml(&mut text, style, size);
     let split = text.len();
     if let Some((length, unit)) = tex {
         crate::ast::RuleThickness::write_tex_length(&mut text, length, unit);
     }
     LineThickness { text, split }
+}
+
+/// [`linethickness`] written in place: the value, then the TeX length's
+/// attribute, up to its closing quote.
+fn write_linethickness_fast(
+    buf: &mut XmlBuffer,
+    thickness: crate::ast::RuleThickness,
+    style: MathStyle,
+) {
+    // Room for any length's decimals.
+    const ROOM: usize = 64;
+    if thickness.is_zero() || (thickness.is_negative() && !thickness.clears_by_multiples()) {
+        buf.push('0');
+        return;
+    }
+    let size = crate::ast::length::TextSize::per_mille(buf.size_per_mille);
+    let tex = buf
+        .target
+        .push_with(ROOM, |text| thickness.write_mathml(text, style, size));
+    if let Some((length, unit)) = tex {
+        buf.push_str("\" ");
+        buf.push_str(LINETHICKNESS_ATTRIBUTE);
+        buf.push_str("=\"");
+        buf.target.push_with(ROOM, |text| {
+            crate::ast::RuleThickness::write_tex_length(text, length, unit);
+        });
+    }
 }
 
 /// A fraction's `linethickness` and the TeX length kept beside it.
@@ -4001,15 +4033,8 @@ fn write_bare_node_fast(
             } else if kind == FractionKind::Skewed {
                 buf.push_str("<mfrac bevelled=\"true\">");
             } else if let Some(thickness) = thickness {
-                let thickness = linethickness(thickness, style);
                 buf.push_str("<mfrac linethickness=\"");
-                buf.push_str(thickness.value());
-                if let Some(tex) = thickness.tex() {
-                    buf.push_str("\" ");
-                    buf.push_str(LINETHICKNESS_ATTRIBUTE);
-                    buf.push_str("=\"");
-                    buf.push_str(tex);
-                }
+                write_linethickness_fast(buf, thickness, style);
                 buf.push_str(if delimited {
                     "\" data-mathema-fraction=\"delimited\">"
                 } else {
