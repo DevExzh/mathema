@@ -152,6 +152,75 @@ fn convert_stdin_latex_to_mathml() {
 }
 
 #[test]
+fn dash_is_stdout_for_output_and_stdin_for_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let expected = mathema()
+        .args(["convert", "--from", "latex", "--to", "mathml", "x^2"])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    mathema()
+        .current_dir(dir.path())
+        .args(["convert", "-f", "latex", "-t", "mathml", "-o", "-", "x^2"])
+        .assert()
+        .success()
+        .stdout(expected.clone());
+    mathema()
+        .current_dir(dir.path())
+        .args(["convert", "-f", "latex", "-t", "mathml", "-o", "-", "-"])
+        .write_stdin("x^2")
+        .assert()
+        .success()
+        .stdout(expected);
+    // `--inline` keeps `-` as an expression.
+    mathema()
+        .args(["convert", "-f", "latex", "-t", "mathml", "--inline", "-"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("<mo>−</mo>"));
+    assert!(!dir.path().join("-").exists(), "-o - wrote a file named -");
+}
+
+#[cfg(feature = "render")]
+#[test]
+fn render_dash_output_is_stdout() {
+    let dir = tempfile::tempdir().unwrap();
+    mathema()
+        .current_dir(dir.path())
+        .args(["render", "-f", "latex", "-o", "-", "-"])
+        .write_stdin("x^2")
+        .assert()
+        .success()
+        .stdout(predicate::str::starts_with("<svg"));
+    assert!(!dir.path().join("-").exists(), "-o - wrote a file named -");
+}
+
+#[test]
+fn dash_is_refused_for_a_batch() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["a.tex", "b.tex"] {
+        std::fs::write(dir.path().join(name), "x").unwrap();
+    }
+    mathema()
+        .current_dir(dir.path())
+        .args(["convert", "-f", "latex", "-t", "mathml", "-o", "-"])
+        .args(["a.tex", "b.tex"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("single input"));
+    mathema()
+        .current_dir(dir.path())
+        .args(["convert", "-f", "latex", "-t", "mathml", "a.tex", "-"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("cannot be combined"));
+    assert!(!dir.path().join("-").exists());
+    assert!(!dir.path().join("a.mml").exists());
+}
+
+#[test]
 fn convert_stdin_latex_preserves_control_space() {
     mathema()
         .args(["convert", "--from", "latex", "--to", "latex"])

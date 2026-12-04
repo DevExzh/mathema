@@ -115,12 +115,11 @@ fn sideset_implicit_body_marker_is_scoped_to_its_operator() {
     assert!(!adjacent.contains("<mrow></mrow>"), "{adjacent}");
 
     // An authored empty body remains a distinct atom and is not mistaken for
-    // the parser's implicit n-ary placeholder.
-    let authored = mathema::from_latex(r"\sideset{_a}{}\sum{}")
-        .unwrap()
-        .to_mathml()
-        .unwrap();
-    assert!(authored.contains("<mrow></mrow>"), "{authored}");
+    // the parser's implicit n-ary placeholder. MathML normalization drops
+    // the empty group; the renderer keeps it as an atom.
+    let authored = mathema::from_latex(r"\sideset{_a}{}\sum{}").unwrap();
+    let nodes = format!("{:?}", authored.expr().nodes);
+    assert!(nodes.contains("Row([])"), "{nodes}");
 }
 
 #[cfg(feature = "render")]

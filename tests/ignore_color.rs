@@ -84,7 +84,7 @@ fn assert_uncolored(what: &str, result: &mathema::ConvertResult) {
 fn latex_colors_are_removed() {
     let cases = [
         // A color is a group of its content, as in the renderer.
-        (r"\color{red}x+y", "{x+ y}"),
+        (r"\color{red}x+y", "x+ y"),
         (r"a\textcolor{red}{+}b", "a+ b"),
         (r"\textcolor{blue}{\frac{a}{b}}", r"\frac{a}{b}"),
         (r"{\color{red} a \over b}", r"\frac{a}{b}"),
@@ -237,7 +237,7 @@ fn mathml_colors_are_removed() {
     let cases = [
         (
             r#"<math><mstyle mathcolor="red"><mi>x</mi><mo>+</mo><mi>y</mi></mstyle></math>"#,
-            "{x+ y}",
+            "x+ y",
         ),
         (r##"<math><mi mathcolor="#00ff00">x</mi></math>"##, "x"),
         (r#"<math><mi color="blue">x</mi></math>"#, "x"),
@@ -287,7 +287,7 @@ fn mathml_css_and_style_colors_are_removed() {
         ),
         (
             r##"<math><mrow mathcolor="#0000ff80"><mi>x</mi><mo>+</mo><mi>y</mi></mrow></math>"##,
-            "{x+ y}",
+            "x+ y",
         ),
         (
             r#"<math><mi mathbackground="rebeccapurple" mathcolor="currentcolor">x</mi></math>"#,
@@ -345,11 +345,11 @@ fn mathml_css_and_style_colors_are_removed() {
         // Padding that is not a `\colorbox` stays without its color.
         (
             r#"<math><mpadded width="+1em" mathbackground="red"><mi>x</mi></mpadded></math>"#,
-            r"{x\quad }",
+            r"x\quad ",
         ),
         (
             r#"<math><mpadded lspace="1em" width="+1em" style="background-color: red"><mi>x</mi></mpadded></math>"#,
-            r"{\quad x}",
+            r"\quad x",
         ),
     ];
     for (input, expected) in cases {

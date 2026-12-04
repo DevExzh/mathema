@@ -146,7 +146,9 @@ fn generated_sized_and_fenced_trees_are_written_as_normalized() {
         let Ok(read) = from_latex(&latex) else {
             continue;
         };
-        let written = read.to_mathml().unwrap();
+        // The tree as read, from the public compact writer: `to_mathml`
+        // writes it normalized, as `convert` does.
+        let written = MathmlWriter::write_compact(read.compact_expr(), &Config::default()).unwrap();
         let normalized = convert(&latex, Format::LaTeX, Format::MathML).unwrap();
         let heap = MathmlWriter::write(&read.expr(), &Config::default()).unwrap();
         assert_eq!(heap, written, "{latex}");
@@ -212,7 +214,9 @@ fn heap_trees_lead_as_compact_ones() {
         r"a{}_2\mathrm{}\mathrm{}(b)",
     ] {
         let read = from_latex(latex).unwrap();
-        let written = read.to_mathml().unwrap();
+        // The tree as read, from the public compact writer: `to_mathml`
+        // writes it normalized, as `convert` does.
+        let written = MathmlWriter::write_compact(read.compact_expr(), &Config::default()).unwrap();
         let heap = MathmlWriter::write(&read.expr(), &Config::default()).unwrap();
         assert_eq!(heap, written, "{latex}");
         let normalized = convert(latex, Format::LaTeX, Format::MathML).unwrap();

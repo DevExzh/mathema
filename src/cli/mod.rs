@@ -145,7 +145,7 @@ pub struct ConvertArgs {
     #[command(flatten)]
     metadata: SvgMetadataArgs,
 
-    /// Output file or directory (stdout if omitted)
+    /// Output file or directory (stdout if omitted or `-`)
     #[arg(short, long)]
     pub output: Option<PathBuf>,
 
@@ -182,7 +182,8 @@ pub struct ConvertArgs {
     #[arg(long, conflicts_with = "mtef_binary")]
     pub inline: bool,
 
-    /// Input: file paths or an inline expression (reads stdin if omitted)
+    /// Input: file paths, `-` for stdin, or an inline expression (reads stdin
+    /// if omitted)
     pub input: Vec<String>,
 }
 
@@ -209,7 +210,8 @@ pub struct ValidateArgs {
     #[arg(long, conflicts_with = "mtef_binary")]
     pub inline: bool,
 
-    /// Input: file paths or an inline expression (reads stdin if omitted)
+    /// Input: file paths, `-` for stdin, or an inline expression (reads stdin
+    /// if omitted)
     pub input: Vec<String>,
 }
 
@@ -277,7 +279,7 @@ pub struct RenderArgs {
     #[arg(long)]
     pub force: bool,
 
-    /// Output file or directory (stdout if omitted)
+    /// Output file or directory (stdout if omitted or `-`)
     #[arg(short, long)]
     pub output: Option<PathBuf>,
 
@@ -302,7 +304,8 @@ pub struct RenderArgs {
     #[arg(long, conflicts_with = "mtef_binary")]
     pub inline: bool,
 
-    /// Input: file paths or an inline expression (reads stdin if omitted)
+    /// Input: file paths, `-` for stdin, or an inline expression (reads stdin
+    /// if omitted)
     pub input: Vec<String>,
 }
 
@@ -440,11 +443,12 @@ fn run_convert(args: ConvertArgs) -> Result<(), CliError> {
     #[cfg(feature = "render")]
     validate_svg_mode(args.svg_mode, args.to)?;
     let is_batch = inputs.len() > 1;
+    let output = output_path(args.output, is_batch)?;
 
     if is_batch {
         return run_convert_batch(
             inputs,
-            args.output,
+            output,
             &config,
             ConvertOptions {
                 from: args.from,
@@ -463,7 +467,7 @@ fn run_convert(args: ConvertArgs) -> Result<(), CliError> {
 
     // Single input. Check the output path before doing any work.
     let input = &inputs[0];
-    let plan = single_output_plan(input, args.output.as_deref(), format_extension(args.to))?;
+    let plan = single_output_plan(input, output.as_deref(), format_extension(args.to))?;
     let source_name = input_source_name(input);
     let (result, diagnostics) = if args.mtef_binary {
         let bytes = read_binary_input(input, &config)?;
@@ -787,11 +791,12 @@ fn run_render(args: RenderArgs) -> Result<(), CliError> {
             .map_err(CliError::from_render)?;
     }
 
+    let output = output_path(args.output, is_batch)?;
     if is_batch {
         return run_render_batch(
             inputs,
             args.format,
-            args.output,
+            output,
             &config,
             &svg_opts,
             args.svg_mode,
@@ -807,8 +812,7 @@ fn run_render(args: RenderArgs) -> Result<(), CliError> {
 
     // Single input. Check where the output goes before doing any work.
     let input = &inputs[0];
-    let mut output =
-        single_output_plan(input, args.output.as_deref(), format_extension(args.format))?;
+    let mut output = single_output_plan(input, output.as_deref(), format_extension(args.format))?;
     if args.format != Format::Svg {
         // Stdout, or an explicit terminal device such as `-o /dev/stdout`.
         let to_terminal = match &output {
@@ -1617,8 +1621,28 @@ impl ConvertOptions {
     }
 }
 
+/// The `-o` path, with `-` meaning stdout as if `-o` were omitted. A batch
+/// writes one file per input, so it cannot write to stdout.
+fn output_path(output: Option<PathBuf>, is_batch: bool) -> Result<Option<PathBuf>, CliError> {
+    match output {
+        Some(path) if path.as_os_str() == "-" => {
+            if is_batch {
+                Err(CliError::Unsupported(
+                    "-o - writes to stdout, which takes a single input; give a directory for a batch"
+                        .into(),
+                ))
+            } else {
+                Ok(None)
+            }
+        },
+        output => Ok(output),
+    }
+}
+
 /// Resolve the `input` positional args into a list of `Input` items.
 ///
+/// A lone `-` is stdin, as are no arguments at all; `--inline -` reads it as
+/// an expression.
 /// A single argument is a file when one of that name exists. Otherwise it is
 /// an expression, unless it looks like a path (see [`looks_like_path`]): a
 /// mistyped file name is reported rather than converted as text. `--inline`
@@ -1636,8 +1660,13 @@ fn resolve_inputs(input: Vec<String>, inline: bool) -> Result<Vec<Input>, CliErr
             )),
         };
     }
-    if input.is_empty() {
+    if input.is_empty() || input == ["-"] {
         return Ok(vec![Input::Stdin]);
+    }
+    if input.iter().any(|arg| arg == "-") {
+        return Err(CliError::Unsupported(
+            "`-` (stdin) cannot be combined with other inputs".into(),
+        ));
     }
     if input.len() == 1 {
         let s = &input[0];

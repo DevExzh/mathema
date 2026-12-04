@@ -336,12 +336,6 @@ fn dropped_size_message(host: OmmlRunProperties) -> &'static str {
     }
 }
 
-/// Whether there is a color to drop.
-pub(crate) fn has_colors(expr: &CompactExpr) -> bool {
-    let is_color = |node: &CompactNode| matches!(node, CompactNode::Color { .. });
-    expr.arena.nodes().iter().any(is_color)
-}
-
 /// Drop every color, so that normalization joins what a color kept apart as
 /// it joins it in the OMML read back. (Nesting is bounded: a chain of colors
 /// is at most as long as the tree is deep.)

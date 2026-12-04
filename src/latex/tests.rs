@@ -2719,11 +2719,11 @@ fn structured_operatorname_decorations_preserve_operator_semantics() {
     let spaced_side = spaced_result.to_mathml().unwrap();
     assert!(spaced_side.contains("<msub>"), "{spaced_side}");
     assert!(
-        spaced_side.contains(r#"<mi mathvariant="normal">l</mi>"#),
+        spaced_side.contains(r#"<mi mathvariant="normal">lim</mi>"#),
         "{spaced_side}"
     );
     assert!(
-        spaced_side.contains(r#"<mi mathvariant="normal">s</mi>"#),
+        spaced_side.contains(r#"<mi mathvariant="normal">sup</mi>"#),
         "{spaced_side}"
     );
     assert!(spaced_side.contains("mspace"), "{spaced_side}");
@@ -4507,12 +4507,12 @@ fn separated_decimal_numbers_after_a_leading_script_are_stable() {
     let first = imported.to_latex().unwrap();
     let second = crate::from_latex(&first).unwrap().to_latex().unwrap();
     assert_eq!(first, second);
-    assert_eq!(first, "{1.2 3.4}");
+    assert_eq!(first, "1.2 3.4");
 
     let non_decimal =
         crate::from_mathml(r#"<math><mrow><mn>1e3</mn><mn>4.5</mn></mrow></math>"#).unwrap();
     let first = non_decimal.to_latex().unwrap();
-    assert_eq!(first, "{1e3 4.5}");
+    assert_eq!(first, "1e3 4.5");
 }
 
 #[test]

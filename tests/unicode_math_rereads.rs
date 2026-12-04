@@ -113,7 +113,9 @@ fn leading_scripts_lead_the_whole_group_in_mathml() {
         let mathml = read.to_mathml().unwrap();
         assert!(mathml.contains("<mprescripts/>"), "{input}: {mathml}");
         let heap = MathmlWriter::write(&read.expr(), &Config::default()).unwrap();
-        assert_eq!(heap, mathml, "{input}");
+        let compact = MathmlWriter::write_compact(read.compact_expr(), &Config::default()).unwrap();
+        assert_eq!(heap, compact, "{input}");
+        assert!(compact.contains("<mprescripts/>"), "{input}: {compact}");
         assert_eq!(
             mathema::from_mathml(&mathml).unwrap().to_mathml().unwrap(),
             mathml,

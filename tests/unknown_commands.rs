@@ -431,15 +431,15 @@ fn merror_reads_only_undefined_names_as_commands() {
         ),
         (
             "<merror><mtext>\\begin</mtext><mrow><mi>x</mi></mrow></merror>",
-            r"{\text{\textbackslash{}begin}x}",
+            r"\text{\textbackslash{}begin}x",
         ),
         (
             "<merror><mtext>\\def</mtext><mrow><mi>x</mi></mrow></merror>",
-            r"{\text{\textbackslash{}def}x}",
+            r"\text{\textbackslash{}def}x",
         ),
         (
             "<merror><mtext>\\frac</mtext><mrow><mi>a</mi></mrow><mrow><mi>b</mi></mrow></merror>",
-            r"{\text{\textbackslash{}frac}ab}",
+            r"\text{\textbackslash{}frac}ab",
         ),
         (
             "<merror><mtext>\\alpha</mtext></merror>",
@@ -447,24 +447,24 @@ fn merror_reads_only_undefined_names_as_commands() {
         ),
         (
             "<merror><mtext>\\mathbf</mtext><mrow><mi>x</mi></mrow></merror>",
-            r"{\text{\textbackslash{}mathbf}x}",
+            r"\text{\textbackslash{}mathbf}x",
         ),
         (
             "<merror><mtext>\\text</mtext><mrow><mi>x</mi></mrow></merror>",
-            r"{\text{\textbackslash{}text}x}",
+            r"\text{\textbackslash{}text}x",
         ),
         (
             "<merror><mtext>\\sqrt</mtext></merror><mrow><mi>a</mi><mi>b</mi></mrow>",
-            r"\text{\textbackslash{}sqrt}{ab}",
+            r"\text{\textbackslash{}sqrt}ab",
         ),
         (
             "<merror><mtext>\\immediate</mtext></merror><merror><mtext>\\write</mtext></merror>\
              <mn>18</mn><mrow><mi>l</mi><mi>s</mi></mrow>",
-            r"\text{\textbackslash{}immediate}\text{\textbackslash{}write}18{ls}",
+            r"\text{\textbackslash{}immediate\textbackslash{}write}18ls",
         ),
         (
             "<merror><mtext>\\input</mtext><mrow><mo>/</mo><mi>e</mi></mrow></merror>",
-            r"{\text{\textbackslash{}input}{/e}}",
+            r"\text{\textbackslash{}input}/e",
         ),
         // Undefined and misplaced names do read back as commands.
         ("<merror><mtext>\\foo</mtext></merror>", r"\foo"),
@@ -482,11 +482,11 @@ fn a_group_after_a_nested_command_is_set_apart() {
     for (mathml, expected) in [
         (
             "<mrow><merror><mtext>\\foo</mtext></merror></mrow><mrow><mi>a</mi><mi>b</mi></mrow>",
-            r"\foo\relax {ab}",
+            r"\foo ab",
         ),
         (
             "<merror><mtext>\\foo</mtext></merror><mrow><mo>{</mo><mi>a</mi><mo>}</mo></mrow>",
-            r"\foo\relax{\{a\}}",
+            r"\foo\{a\}",
         ),
     ] {
         let tex = mathml_to_latex(&format!("<math>{mathml}</math>"), &keep());

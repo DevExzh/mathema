@@ -3,9 +3,11 @@
 
 use crate::ast::MathExpr;
 use crate::ast::compact::CompactExpr;
+#[cfg(feature = "render")]
+use crate::ast::normalize::normalize_compact_expr_leading_scripts;
 use crate::ast::normalize::{
-    normalize_compact_expr_keeping_identifiers, normalize_compact_expr_leading_scripts,
-    normalize_compact_expr_opening_arguments, normalize_compact_expr_trusted,
+    normalize_compact_expr_keeping_identifiers, normalize_compact_expr_opening_arguments,
+    normalize_compact_expr_trusted,
 };
 use crate::error::{
     CompactParseResult, Config, Diagnostic, DiagnosticCode, DiagnosticRecord, Format, LocatedError,
@@ -387,21 +389,21 @@ fn convert_bounded(
     control.scope(|| {
         limits.check_cancelled()?;
         let mut parsed = parse_checked(input, from, config)?;
-        if report
-            && to == Format::LaTeX
-            && has_loss_dropped_by_target_normalization(&parsed.expr, to)
-        {
-            let (output, writer) = LatexWriter::write_after_normalization(
-                &mut parsed.expr,
-                config,
-                Some(&limits),
-                |expr| normalize_for(expr, from, to),
-            )?;
-            parsed.diagnostics.extend(writer);
-            return Ok((output, parsed.diagnostics));
-        }
         let before = if report {
-            pre_normalization_diagnostics(&parsed.expr, to, config, &limits)?
+            match target_losses(&parsed.expr, to, config, &limits)? {
+                TargetLosses::Lowered => {
+                    let (output, writer) = LatexWriter::write_after_normalization(
+                        &mut parsed.expr,
+                        config,
+                        Some(&limits),
+                        |expr| normalize_for(expr, from, to),
+                    )?;
+                    parsed.diagnostics.extend(writer);
+                    return Ok((output, parsed.diagnostics));
+                },
+                TargetLosses::Before(losses) => Some(losses),
+                TargetLosses::Written => None,
+            }
         } else {
             None
         };
@@ -609,18 +611,51 @@ fn write_converted_with_diagnostics(
     to: Format,
     config: &Config,
 ) -> Result<(String, Vec<Diagnostic>)> {
+    match target_losses(expr, to, config, &OutputLimits::unlimited())? {
+        TargetLosses::Lowered => {
+            LatexWriter::write_after_normalization(expr, config, None, |expr| {
+                normalize_for(expr, from, to)
+            })
+        },
+        TargetLosses::Before(losses) => {
+            normalize_for(expr, from, to)?;
+            Ok((write_compact(expr, to, config)?, losses))
+        },
+        TargetLosses::Written => {
+            normalize_for(expr, from, to)?;
+            write_compact_with_diagnostics(expr, to, config)
+        },
+    }
+}
+
+/// Where the losses of a target are reported from. Both conversion routes ask
+/// this of the tree as read, before [`normalize_for`] changes it.
+enum TargetLosses {
+    /// LaTeX drops colors or lowers sizes: the writer reports them while it
+    /// lowers the tree as read, then normalizes it.
+    Lowered,
+    /// Reported from the tree as read, which still holds what target
+    /// normalization removes.
+    Before(Vec<Diagnostic>),
+    /// The writer reports them from the normalized tree it writes.
+    Written,
+}
+
+fn target_losses(
+    expr: &CompactExpr,
+    to: Format,
+    config: &Config,
+    limits: &OutputLimits,
+) -> Result<TargetLosses> {
     if to == Format::LaTeX && has_loss_dropped_by_target_normalization(expr, to) {
-        return LatexWriter::write_after_normalization(expr, config, None, |expr| {
-            normalize_for(expr, from, to)
-        });
+        return Ok(TargetLosses::Lowered);
     }
-    let before = pre_normalization_diagnostics(expr, to, config, &OutputLimits::unlimited())?;
-    normalize_for(expr, from, to)?;
-    if let Some(records) = before {
-        Ok((write_compact(expr, to, config)?, records))
-    } else {
-        write_compact_with_diagnostics(expr, to, config)
-    }
+    Ok(
+        match pre_normalization_diagnostics(expr, to, config, limits)? {
+            Some(losses) => TargetLosses::Before(losses),
+            None => TargetLosses::Written,
+        },
+    )
 }
 
 // The source tree still holds any formatting that target normalization will
@@ -667,6 +702,10 @@ pub fn convert_with_config_and_diagnostics_control(
 /// What the target does not write goes first: it must not keep apart what
 /// normalization joins.
 fn normalize_for(expr: &mut CompactExpr, from: Format, to: Format) -> Result<()> {
+    #[cfg(feature = "render")]
+    if to == Format::Svg {
+        return normalize_for_render(expr, from);
+    }
     let normalize = if from == Format::Mtef || to == Format::Mtef {
         normalize_compact_expr_keeping_identifiers
     } else if to == Format::LaTeX {
@@ -682,6 +721,22 @@ fn normalize_for(expr: &mut CompactExpr, from: Format, to: Format) -> Result<()>
     }
     drop_unwritten(expr, to)?;
     normalize(expr)
+}
+
+/// Normalize a freshly read expression for the renderer, as
+/// [`ConvertResult`] renders it. The renderer sets atoms as TeX does, so a
+/// group stays one atom (`x={}` keeps the space after `=`, `{a,}b` has none
+/// after the comma): only scripts on an empty base are attached to what they
+/// lead, after MTEF is normalized as it is when it is read.
+#[cfg(feature = "render")]
+fn normalize_for_render(expr: &mut CompactExpr, from: Format) -> Result<()> {
+    if from == Format::Mtef {
+        normalize_compact_expr_keeping_identifiers(expr)?;
+    }
+    if crate::ast::normalize::compact_has_empty_base_script(expr) {
+        normalize_compact_expr_leading_scripts(expr)?;
+    }
+    Ok(())
 }
 
 /// Drop what `target` does not write, before normalization: the font sizes and
@@ -810,16 +865,28 @@ fn write_compact_with_diagnostics(
 pub struct ConvertResult {
     #[cfg(feature = "render")]
     svg_source: OnceLock<Arc<SvgSource>>,
+    /// The tree the renderer sets, as [`normalize_for_render`] leaves it.
+    #[cfg(feature = "render")]
     with_leading_scripts: OnceLock<Option<Arc<CompactExpr>>>,
-    /// Cached compact tree for pure OMML, which cannot carry colors or
-    /// typesetting attributes. Colored builder calls otherwise clone and
-    /// normalize the whole arena on every repeated write.
-    pure_omml: OnceLock<Option<Box<CompactExpr>>>,
+    /// The tree each text format is written from: the parsed tree normalized
+    /// for that target by [`normalize_for`], as [`convert`] normalizes it, so
+    /// both routes write the same text. Built on the first write of a target.
+    targets: [OnceLock<CompactExpr>; TEXT_TARGETS.len()],
     compact: Arc<CompactParseResult>,
     config: Config,
+    from: Format,
     mtef: Option<MtefInfo>,
     input_bytes: usize,
 }
+
+/// The text formats a [`ConvertResult`] caches a normalized tree for.
+const TEXT_TARGETS: [Format; 5] = [
+    Format::LaTeX,
+    Format::MathML,
+    Format::Omml,
+    Format::UnicodeMath,
+    Format::Mtef,
+];
 
 impl fmt::Debug for ConvertResult {
     fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -835,9 +902,11 @@ impl fmt::Debug for ConvertResult {
 }
 
 impl ConvertResult {
-    /// Keep the parsed tree available to AST clients. All outputs share the
-    /// same attachment of empty-base scripts to following atoms. Ordinary
-    /// inputs reuse the original arena.
+    /// The tree the renderer sets: the parsed tree with only its empty-base
+    /// scripts attached to what they lead, as [`normalize_for_render`] leaves
+    /// it (MTEF was normalized when it was read). Ordinary inputs reuse the
+    /// original arena.
+    #[cfg(feature = "render")]
     fn output_expr(&self) -> Result<&CompactExpr> {
         let raw = &self.compact.expr;
         let cached = if let Some(cached) = self.with_leading_scripts.get() {
@@ -860,47 +929,44 @@ impl ConvertResult {
         Ok(cached.as_deref().unwrap_or(raw))
     }
 
-    /// How the expression was normalized when it was read, if it was.
-    fn normalization(&self) -> Option<crate::writer::latex::Normalize> {
-        self.mtef
-            .is_some()
-            .then_some(normalize_compact_expr_keeping_identifiers as _)
+    /// The tree `to`, a text format, is written from: the parsed tree
+    /// normalized as [`convert`] normalizes it for that target.
+    fn target_expr(&self, to: Format) -> Result<&CompactExpr> {
+        let slot = TEXT_TARGETS
+            .iter()
+            .position(|&target| target == to)
+            .expect("a text target");
+        if let Some(expr) = self.targets[slot].get() {
+            return Ok(expr);
+        }
+        let mut expr = self.compact.expr.clone();
+        normalize_for(&mut expr, self.from, to)?;
+        Ok(self.targets[slot].get_or_init(|| expr))
     }
 
-    /// The expression without its font sizes, for a format that writes none.
-    fn without_sizes(&self) -> Result<Option<CompactExpr>> {
-        if !self.compact.expr.arena.has_sizes() {
-            return Ok(None);
+    /// Write a text target and report what it loses, as
+    /// [`convert_with_config_and_diagnostics`] does after the reader's
+    /// diagnostics.
+    fn write_with_diagnostics(
+        &self,
+        to: Format,
+        config: &Config,
+    ) -> Result<(String, Vec<Diagnostic>)> {
+        let read = &self.compact.expr;
+        match target_losses(read, to, config, &OutputLimits::unlimited())? {
+            TargetLosses::Lowered => {
+                let mut expr = read.clone();
+                LatexWriter::write_after_normalization(&mut expr, config, None, |expr| {
+                    normalize_for(expr, self.from, to)
+                })
+            },
+            TargetLosses::Before(losses) => {
+                Ok((write_compact(self.target_expr(to)?, to, config)?, losses))
+            },
+            TargetLosses::Written => {
+                write_compact_with_diagnostics(self.target_expr(to)?, to, config)
+            },
         }
-        let mut plain = self.compact.expr.clone();
-        plain.arena.clear_attrs();
-        if let Some(normalize) = self.normalization() {
-            normalize(&mut plain)?;
-        }
-        normalize_compact_expr_leading_scripts(&mut plain)?;
-        Ok(Some(plain))
-    }
-
-    /// The expression without sizes and colors that pure OMML cannot carry.
-    fn in_pure_omml(&self) -> Result<Option<&CompactExpr>> {
-        if let Some(cached) = self.pure_omml.get() {
-            return Ok(cached.as_deref());
-        }
-
-        let expr = &self.compact.expr;
-        if !expr.arena.has_sizes() && !crate::writer::omml::has_colors(expr) {
-            let cached = self.pure_omml.get_or_init(|| None);
-            return Ok(cached.as_deref());
-        }
-
-        let mut plain = expr.clone();
-        drop_unwritten(&mut plain, Format::Omml)?;
-        if let Some(normalize) = self.normalization() {
-            normalize(&mut plain)?;
-        }
-        normalize_compact_expr_leading_scripts(&mut plain)?;
-        let cached = self.pure_omml.get_or_init(|| Some(Box::new(plain)));
-        Ok(cached.as_deref())
     }
 
     fn write_omml(
@@ -908,28 +974,48 @@ impl ConvertResult {
         config: &Config,
         options: &crate::writer::omml::OmmlOptions,
     ) -> Result<(String, Vec<crate::error::Diagnostic>)> {
-        let expr = self.output_expr()?;
-        if options.run_properties == crate::writer::omml::OmmlRunProperties::None
-            && let Some(plain) = self.in_pure_omml()?
-        {
-            let diagnostics =
-                OmmlWriter::compact_diagnostics_only(expr, config, &OutputLimits::unlimited())?;
-            let (output, _) = OmmlWriter::write_with_options_trusted(plain, config, options)?;
-            return Ok((output, diagnostics));
+        if options.run_properties != crate::writer::omml::OmmlRunProperties::None {
+            // Host run properties carry the colors and sizes pure OMML drops:
+            // write the tree normalized for a format that keeps them.
+            return OmmlWriter::write_with_options_trusted(
+                self.target_expr(Format::MathML)?,
+                config,
+                options,
+            );
         }
-        OmmlWriter::write_with_options_trusted(expr, config, options)
+        let losses = target_losses(
+            &self.compact.expr,
+            Format::Omml,
+            config,
+            &OutputLimits::unlimited(),
+        )?;
+        let written = OmmlWriter::write_with_options_trusted(
+            self.target_expr(Format::Omml)?,
+            config,
+            options,
+        )?;
+        Ok(match losses {
+            TargetLosses::Before(losses) => (written.0, losses),
+            TargetLosses::Lowered | TargetLosses::Written => written,
+        })
     }
 
     /// Serialize the parsed expression to LaTeX.
     pub fn to_latex(&self) -> Result<String> {
-        let expr = self.output_expr()?;
-        LatexWriter::write_read(expr, &self.config, self.normalization())
+        write_compact(
+            self.target_expr(Format::LaTeX)?,
+            Format::LaTeX,
+            &self.config,
+        )
     }
 
     /// Serialize the parsed expression to Presentation MathML.
     pub fn to_mathml(&self) -> Result<String> {
-        let expr = self.output_expr()?;
-        crate::writer::mathml::write_compact_limited_validated(expr, &self.config.output_limits())
+        write_compact(
+            self.target_expr(Format::MathML)?,
+            Format::MathML,
+            &self.config,
+        )
     }
 
     /// Serialize to Presentation MathML using an explicit output profile.
@@ -953,7 +1039,7 @@ impl ConvertResult {
         options: &crate::writer::mathml::MathmlOptions,
     ) -> Result<(String, Vec<crate::error::Diagnostic>)> {
         crate::writer::mathml::write_with_options_validated(
-            self.output_expr()?,
+            self.target_expr(Format::MathML)?,
             options,
             &self.config.output_limits(),
         )
@@ -963,29 +1049,19 @@ impl ConvertResult {
     /// that is no color in a color, control characters in text, font sizes.
     /// See [`to_mathml_with_diagnostics`](Self::to_mathml_with_diagnostics).
     pub fn to_latex_with_diagnostics(&self) -> Result<(String, Vec<crate::error::Diagnostic>)> {
-        let expr = self.output_expr()?;
-        LatexWriter::write_read_with_diagnostics(expr, &self.config, self.normalization())
+        self.write_with_diagnostics(Format::LaTeX, &self.config)
     }
 
     /// Serialize to LaTeX using the given configuration.
     pub fn to_latex_with(&self, config: &Config) -> Result<String> {
         let config = &config.for_input(self.input_bytes);
-        let expr = self.output_expr()?;
-        LatexWriter::write_read(expr, config, self.normalization())
+        write_compact(self.target_expr(Format::LaTeX)?, Format::LaTeX, config)
     }
 
     /// Serialize to Presentation MathML using the given configuration.
     pub fn to_mathml_with(&self, config: &Config) -> Result<String> {
         let config = &config.for_input(self.input_bytes);
-        let expr = self.output_expr()?;
-        if config.effective_max_depth() < self.config.effective_max_depth() {
-            crate::ast::validate_compact_depth_with(
-                &expr.arena,
-                expr.roots,
-                config.effective_max_depth(),
-            )?;
-        }
-        crate::writer::mathml::write_compact_limited_validated(expr, &config.output_limits())
+        write_compact(self.target_expr(Format::MathML)?, Format::MathML, config)
     }
 
     /// Serialize the parsed expression to OMML (Office MathML) in the **pure**
@@ -1017,10 +1093,7 @@ impl ConvertResult {
     /// configuration.
     pub fn to_omml_with(&self, config: &Config) -> Result<String> {
         let config = &config.for_input(self.input_bytes);
-        match self.in_pure_omml()? {
-            Some(plain) => OmmlWriter::write_compact_trusted(plain, config),
-            None => OmmlWriter::write_compact_trusted(self.output_expr()?, config),
-        }
+        write_compact(self.target_expr(Format::Omml)?, Format::Omml, config)
     }
 
     /// Serialize to OMML with writer options (host run-property dialect,
@@ -1045,15 +1118,14 @@ impl ConvertResult {
     /// [`to_mtef_bytes`](Self::to_mtef_bytes) returns with the default
     /// [`MtefWriteOptions`].
     pub fn to_mtef(&self) -> Result<String> {
-        let expr = self.output_expr()?;
-        MtefWriter::write_compact_trusted(expr, &self.config)
+        write_compact(self.target_expr(Format::Mtef)?, Format::Mtef, &self.config)
     }
 
     /// Serialize hexadecimal MTEF under a retained-byte budget. The budget
     /// counts the UTF-8 hex text, so it is twice the binary byte count.
     pub fn to_mtef_with_limits(&self, limits: &OutputLimits) -> Result<String> {
         MtefWriter::write_compact_with_limits(
-            self.output_expr()?,
+            self.target_expr(Format::Mtef)?,
             &self.config,
             &MtefWriteOptions::default(),
             limits,
@@ -1067,7 +1139,7 @@ impl ConvertResult {
         control: &RequestControl,
     ) -> Result<String> {
         MtefWriter::write_compact_with_control(
-            self.output_expr()?,
+            self.target_expr(Format::Mtef)?,
             &self.config,
             &MtefWriteOptions::default(),
             limits,
@@ -1099,7 +1171,7 @@ impl ConvertResult {
     ///
     /// See [`MtefWriter::write_bytes`].
     pub fn to_mtef_bytes(&self, options: &MtefWriteOptions) -> Result<Vec<u8>> {
-        let expr = self.output_expr()?;
+        let expr = self.target_expr(Format::Mtef)?;
         MtefWriter::write_bytes_with_diagnostics_trusted(expr, &self.config, options)
             .map(|(bytes, _)| bytes)
     }
@@ -1111,7 +1183,12 @@ impl ConvertResult {
         options: &MtefWriteOptions,
         limits: &OutputLimits,
     ) -> Result<Vec<u8>> {
-        MtefWriter::write_bytes_with_limits(self.output_expr()?, &self.config, options, limits)
+        MtefWriter::write_bytes_with_limits(
+            self.target_expr(Format::Mtef)?,
+            &self.config,
+            options,
+            limits,
+        )
     }
 
     /// Serialize to binary MTEF with cooperative cancellation and work
@@ -1123,7 +1200,7 @@ impl ConvertResult {
         control: &RequestControl,
     ) -> Result<Vec<u8>> {
         MtefWriter::write_bytes_with_control(
-            self.output_expr()?,
+            self.target_expr(Format::Mtef)?,
             &self.config,
             options,
             limits,
@@ -1138,15 +1215,14 @@ impl ConvertResult {
         &self,
         options: &MtefWriteOptions,
     ) -> Result<(Vec<u8>, Vec<crate::error::Diagnostic>)> {
-        let expr = self.output_expr()?;
+        let expr = self.target_expr(Format::Mtef)?;
         MtefWriter::write_bytes_with_diagnostics_trusted(expr, &self.config, options)
     }
 
     /// Serialize to MTEF using the given configuration.
     pub fn to_mtef_with(&self, config: &Config) -> Result<String> {
         let config = &config.for_input(self.input_bytes);
-        let expr = self.output_expr()?;
-        MtefWriter::write_compact_trusted(expr, config)
+        write_compact(self.target_expr(Format::Mtef)?, Format::Mtef, config)
     }
 
     /// Serialize the parsed expression to UnicodeMath linear notation.
@@ -1157,10 +1233,11 @@ impl ConvertResult {
     /// Serialize to UnicodeMath using the given configuration.
     pub fn to_unicode_math_with(&self, config: &Config) -> Result<String> {
         let config = &config.for_input(self.input_bytes);
-        match self.without_sizes()? {
-            Some(plain) => UnicodeMathWriter::write_compact_trusted(&plain, config),
-            None => UnicodeMathWriter::write_compact_trusted(self.output_expr()?, config),
-        }
+        write_compact(
+            self.target_expr(Format::UnicodeMath)?,
+            Format::UnicodeMath,
+            config,
+        )
     }
 
     /// Serialize to Presentation MathML, also returning diagnostics for any
@@ -1170,15 +1247,14 @@ impl ConvertResult {
     /// warnings from parsing — this surfaces *writer-side* loss (e.g. a node
     /// kind the target cannot express). Use it when round-trip fidelity matters.
     pub fn to_mathml_with_diagnostics(&self) -> Result<(String, Vec<crate::error::Diagnostic>)> {
-        let expr = self.output_expr()?;
-        crate::writer::mathml::write_limited_with_diagnostics(expr, &self.config.output_limits())
+        self.write_with_diagnostics(Format::MathML, &self.config)
     }
 
     /// Serialize to pure OMML (see [`to_omml`](Self::to_omml)), also returning
     /// writer-side loss diagnostics, such as dropped colour or font size.
     /// See [`to_mathml_with_diagnostics`](Self::to_mathml_with_diagnostics).
     pub fn to_omml_with_diagnostics(&self) -> Result<(String, Vec<crate::error::Diagnostic>)> {
-        self.write_omml(&self.config, &Default::default())
+        self.write_with_diagnostics(Format::Omml, &self.config)
     }
 
     /// Serialize to MTEF, also returning writer-side loss diagnostics. MTEF
@@ -1186,8 +1262,7 @@ impl ConvertResult {
     /// this is the recommended entry point when targeting MathType.
     /// See [`to_mathml_with_diagnostics`](Self::to_mathml_with_diagnostics).
     pub fn to_mtef_with_diagnostics(&self) -> Result<(String, Vec<crate::error::Diagnostic>)> {
-        let expr = self.output_expr()?;
-        MtefWriter::write_compact_with_diagnostics_trusted(expr, &self.config)
+        self.write_with_diagnostics(Format::Mtef, &self.config)
     }
 
     /// Serialize to UnicodeMath, also returning writer-side loss diagnostics.
@@ -1197,9 +1272,7 @@ impl ConvertResult {
     pub fn to_unicode_math_with_diagnostics(
         &self,
     ) -> Result<(String, Vec<crate::error::Diagnostic>)> {
-        let output = self.to_unicode_math()?;
-        let diagnostics = UnicodeMathWriter::compact_diagnostics(&self.compact.expr, &self.config);
-        Ok((output, diagnostics))
+        self.write_with_diagnostics(Format::UnicodeMath, &self.config)
     }
 
     // output_expr initializes the normalization cache before either SVG route.
@@ -1585,9 +1658,7 @@ impl ConvertResult {
             Format::MathML => self.to_mathml_with_diagnostics()?.1,
             Format::Omml => self.to_omml_with_diagnostics()?.1,
             Format::Mtef => self.to_mtef_with_diagnostics()?.1,
-            Format::UnicodeMath => {
-                UnicodeMathWriter::compact_diagnostics(&self.compact.expr, &self.config)
-            },
+            Format::UnicodeMath => self.to_unicode_math_with_diagnostics()?.1,
             #[cfg(feature = "render")]
             Format::Svg => {
                 let options = crate::render::RenderOptions::default();
@@ -1631,12 +1702,14 @@ pub fn from_latex_with(input: &str, config: &Config) -> Result<ConvertResult> {
     Ok(ConvertResult {
         #[cfg(feature = "render")]
         svg_source: OnceLock::from(SvgSource::latex(input)),
+        #[cfg(feature = "render")]
         with_leading_scripts: OnceLock::new(),
-        pure_omml: OnceLock::new(),
+        targets: Default::default(),
         compact: Arc::new(compact),
         config: config.for_input(input.len()),
         input_bytes: input.len(),
         mtef: None,
+        from: Format::LaTeX,
     })
 }
 
@@ -1671,12 +1744,14 @@ pub fn from_mathml_with_location(
     Ok(ConvertResult {
         #[cfg(feature = "render")]
         svg_source: OnceLock::new(),
+        #[cfg(feature = "render")]
         with_leading_scripts: OnceLock::new(),
-        pure_omml: OnceLock::new(),
+        targets: Default::default(),
         compact: Arc::new(compact),
         config: config.for_input(input.len()),
         input_bytes: input.len(),
         mtef: None,
+        from: Format::MathML,
     })
 }
 
@@ -1692,12 +1767,14 @@ pub fn from_unicode_math_with_location(
     Ok(ConvertResult {
         #[cfg(feature = "render")]
         svg_source: OnceLock::new(),
+        #[cfg(feature = "render")]
         with_leading_scripts: OnceLock::new(),
-        pure_omml: OnceLock::new(),
+        targets: Default::default(),
         compact: Arc::new(compact),
         config: config.for_input(input.len()),
         input_bytes: input.len(),
         mtef: None,
+        from: Format::UnicodeMath,
     })
 }
 
@@ -1732,12 +1809,14 @@ pub fn from_omml_with_location(
     Ok(ConvertResult {
         #[cfg(feature = "render")]
         svg_source: OnceLock::new(),
+        #[cfg(feature = "render")]
         with_leading_scripts: OnceLock::new(),
-        pure_omml: OnceLock::new(),
+        targets: Default::default(),
         compact: Arc::new(compact),
         config: config.for_input(input.len()),
         input_bytes: input.len(),
         mtef: None,
+        from: Format::Omml,
     })
 }
 
@@ -1872,12 +1951,14 @@ fn finish_mtef(
     Ok(ConvertResult {
         #[cfg(feature = "render")]
         svg_source: OnceLock::new(),
+        #[cfg(feature = "render")]
         with_leading_scripts: OnceLock::new(),
-        pure_omml: OnceLock::new(),
+        targets: Default::default(),
         compact: Arc::new(compact),
         config: config.for_input(input_bytes),
         input_bytes,
         mtef,
+        from: Format::Mtef,
     })
 }
 

@@ -510,7 +510,9 @@ fn dropped_colors_leave_a_stable_expression() {
         (r"a^'{\color{red_b}{}'}Ze", r"a^{\prime} {{}^{\prime}Z}e"),
         (r"1\textcolor{a=b}{2}3", "123"),
         (r"\alpha\textcolor{é}{x}", r"\alpha x"),
-        (r"a\textcolor{$}{b+}c", "a{b+}c"),
+        // Target normalization opens the group the color leaves, as
+        // `convert` always has, so `+` is binary here, as in `ab+c`.
+        (r"a\textcolor{$}{b+}c", "ab+ c"),
         (r"x^\textcolor{a=b}{22}", r"x^{22}"),
         (r"\textcolor{a=b}{\lim}_x", r"{\mathord{\lim}}_x"),
         (
@@ -519,7 +521,7 @@ fn dropped_colors_leave_a_stable_expression() {
         ),
         (
             r"\textcolor{a=b}{\textcolor{red}{x}\textcolor{=}{y}}z",
-            r"{\textcolor{red}{x}y}z",
+            r"\textcolor{red}{x}yz",
         ),
         (r"\textcolor{a=b}{\scriptstyle x}y", r"{\scriptstyle x}y"),
         (
@@ -1125,8 +1127,14 @@ fn large_dropped_colors_are_written_or_refused() {
     ] {
         let read = mathema::from_mathml(&input).unwrap();
         let colors = input.matches("mstyle").count() / 2;
+        // Both routes open the groups the colors leave: two runs make one
+        // list longer than the arena holds, which both refuse.
+        let built = read.to_latex();
+        let converted = mathema::convert(&input, MathML, LaTeX);
+        assert_eq!(built.as_ref().ok(), converted.as_ref().ok());
+        assert_eq!(built.is_ok(), colors == 1);
         for latex in [
-            Some(read.to_latex().unwrap()),
+            built.ok(),
             LatexWriter::write(&read.expr(), &Config::default()).ok(),
             LatexWriter::write_compact(read.compact_expr(), &Config::default()).ok(),
             mathema::convert(&input, MathML, LaTeX).ok(),
@@ -2488,79 +2496,73 @@ fn empheq_sides_are_math() {
         ),
         (r"left=\empheqlvert", r"\left| @ \right."),
         // Other delimiters are math at their own size, as in pdfTeX.
-        (r"left=\{", r"{\{\left. @ \right.}"),
-        (r"right=)", r"{\left. @ \right.)}"),
-        (r"left=(", r"{(\left. @ \right.}"),
-        (r"left={(}", r"{(\left. @ \right.}"),
-        (r"left={{(}}", r"{(\left. @ \right.}"),
-        (r"left=.", r"{.\left. @ \right.}"),
-        (r"left=\langle", r"{\langle\left. @ \right.}"),
-        (r"right={\rangle}", r"{\left. @ \right.\rangle}"),
-        (r"left={|}", r"{|\left. @ \right.}"),
-        (r"left={\|}", r"{\|\left. @ \right.}"),
-        (r"left={/}", r"{/\left. @ \right.}"),
-        (r"left={\uparrow}", r"{\uparrow \left. @ \right.}"),
-        (r"left={\lfloor}", r"{\lfloor\left. @ \right.}"),
-        (r"right=\Uparrow", r"{\left. @ \right.\Uparrow}"),
-        (r"left=\Rightarrow", r"{\Rightarrow \left. @ \right.}"),
-        (r"left={\int}", r"{\int{}\left. @ \right.}"),
-        (r"left=\sum", r"{\sum{}\left. @ \right.}"),
-        (r"left={{x=\empheqlbrace}}", r"{{x=}\left\{ @ \right.}"),
-        (r"left={ {x=\empheqlbrace} }", r"{{x=}\left\{ @ \right.}"),
+        (r"left=\{", r"\{\left. @ \right."),
+        (r"right=)", r"\left. @ \right.)"),
+        (r"left=(", r"(\left. @ \right."),
+        (r"left={(}", r"(\left. @ \right."),
+        (r"left={{(}}", r"(\left. @ \right."),
+        (r"left=.", r".\left. @ \right."),
+        (r"left=\langle", r"\langle\left. @ \right."),
+        (r"right={\rangle}", r"\left. @ \right.\rangle"),
+        (r"left={|}", r"|\left. @ \right."),
+        (r"left={\|}", r"\|\left. @ \right."),
+        (r"left={/}", r"/\left. @ \right."),
+        (r"left={\uparrow}", r"\uparrow \left. @ \right."),
+        (r"left={\lfloor}", r"\lfloor\left. @ \right."),
+        (r"right=\Uparrow", r"\left. @ \right.\Uparrow"),
+        (r"left=\Rightarrow", r"\Rightarrow \left. @ \right."),
+        (r"left={\int}", r"\int{}\left. @ \right."),
+        (r"left=\sum", r"\sum{}\left. @ \right."),
+        (r"left={{x=\empheqlbrace}}", r"x= \left\{ @ \right."),
+        (r"left={ {x=\empheqlbrace} }", r"x= \left\{ @ \right."),
         // A group of the command alone is the command.
         (r"left={{\empheqlbrace}}", r"\left\{ @ \right."),
         (r"left={\empheqlbrace}x", r"\left\{ x@ \right."),
         (
             r"right={{\empheqrbrace}\quad z}",
-            r"{\left. @ \right\}{\quad z}}",
+            r"\left. @ \right\}\quad z",
         ),
         ("left=", r"\left. @ \right."),
         // keyval takes off the braces around a whole value.
         (r"left={\empheqlbrace}", r"\left\{ @ \right."),
-        (r"left={x=\empheqlbrace}", r"{{x=}\left\{ @ \right.}"),
-        (
-            r"left={f(x)=\empheqbiglbrace}",
-            r"{{f(x)=}\left\{ @ \right.}",
-        ),
-        (
-            r"right={\empheqrbrace\quad z}",
-            r"{\left. @ \right\}{\quad z}}",
-        ),
-        (r"left={f(x)=}\empheqlbrace", r"{{f(x)=}\left\{ @ \right.}"),
-        (r"left={\{\empheqlbrace}", r"{\{\left\{ @ \right.}"),
-        (r"right=\empheqrceil z", r"{\left. @ \right\rceil z}"),
+        (r"left={x=\empheqlbrace}", r"x= \left\{ @ \right."),
+        (r"left={f(x)=\empheqbiglbrace}", r"f(x)= \left\{ @ \right."),
+        (r"right={\empheqrbrace\quad z}", r"\left. @ \right\}\quad z"),
+        (r"left={f(x)=}\empheqlbrace", r"f(x)= \left\{ @ \right."),
+        (r"left={\{\empheqlbrace}", r"\{\left\{ @ \right."),
+        (r"right=\empheqrceil z", r"\left. @ \right\rceil z"),
         // The delimiter next to the display, and what is inside of it.
         (r"left=\empheqlbrace\,", r"\left\{ \,@ \right."),
         (r"left=\empheqlbrace x", r"\left\{ x@ \right."),
-        (r"right=x\empheqrbrace y", r"{\left. @x \right\}y}"),
+        (r"right=x\empheqrbrace y", r"\left. @x \right\}y"),
         (
             r"right=\empheqrbrace\empheqrbrack",
-            r"{\left. @ \right\}\mathord{\text{\textbackslash{}empheqrbrack}}}",
+            r"\left. @ \right\}\mathord{\text{\textbackslash{}empheqrbrack}}",
         ),
         (
             r"left=\empheqlbrace\empheqlbrack",
-            r"{\mathord{\text{\textbackslash{}empheqlbrace}}\left[ @ \right.}",
+            r"\mathord{\text{\textbackslash{}empheqlbrace}}\left[ @ \right.",
         ),
         (
             r"left={x\empheqlbrace}y",
-            r"{{{x\mathord{\text{\textbackslash{}empheqlbrace}}}y}\left. @ \right.}",
+            r"x\mathord{\text{\textbackslash{}empheqlbrace}}y\left. @ \right.",
         ),
         (
             r"right=x\empheqfoo",
-            r"{\left. @ \right.{x\mathord{\text{\textbackslash{}empheqfoo}}}}",
+            r"\left. @ \right.x\mathord{\text{\textbackslash{}empheqfoo}}",
         ),
         // Math of its own, declarations too.
-        (r"left={a\over b}", r"{\frac{a}{b}\left. @ \right.}"),
-        (r"left=a\over b", r"{\frac{a}{b}\left. @ \right.}"),
-        (r"left=\uppi", r"{\mathrm{\pi}\left. @ \right.}"),
-        (r"left=\Large x", r"{{\Large x}\left. @ \right.}"),
+        (r"left={a\over b}", r"\frac{a}{b}\left. @ \right."),
+        (r"left=a\over b", r"\frac{a}{b}\left. @ \right."),
+        (r"left=\uppi", r"\mathrm{\pi}\left. @ \right."),
+        (r"left=\Large x", r"{\Large x}\left. @ \right."),
         (
             r"right=\empheqrbrace\displaystyle x",
-            r"{\left. @ \right\}{\displaystyle x}}",
+            r"\left. @ \right\}{\displaystyle x}",
         ),
-        ("left=3.", r"{{3 .}\left. @ \right.}"),
-        ("right=‖w", r"{\left. @ \right.{\lVert w}}"),
-        ("left=:w", r"{{: w}\left. @ \right.}"),
+        ("left=3.", r"3 .\left. @ \right."),
+        ("right=‖w", r"\left. @ \right.\lVert w"),
+        ("left=:w", r": w\left. @ \right."),
     ] {
         let input = format!(r"\begin{{empheq}}[{options}]{{align}}a&=b\end{{empheq}}");
         let written = mathema::from_latex(&input).unwrap().to_latex().unwrap();
@@ -2634,8 +2636,10 @@ fn empheq_sides_are_math() {
     let fenced = written(&format!(r"\left({alone}\middle|z\right)"));
     assert!(fenced.contains(&written(alone)), "{fenced}");
     assert!(fenced.contains(r"\middle| z"), "{fenced}");
+    // Normalization opens the group, so its `\middle` is the fence's then
+    // (TeX and KaTeX reject a `\middle` in a group of its own).
     let fenced = written(&format!(r"\left({alone}{{z\middle|w}}\right)"));
-    assert!(fenced.contains(r"{z\middle|w}"), "{fenced}");
+    assert!(fenced.contains(r"z \middle| w"), "{fenced}");
     // What is no math is an error, or dropped with a warning when lenient.
     let lenient = mathema::Config::default().with_strictness(mathema::Strictness::Lenient);
     for side in [
@@ -2657,7 +2661,7 @@ fn empheq_sides_are_math() {
     }
     let unbalanced = r"\begin{empheq}[left={a}{b}}]{align}c\end{empheq}";
     let read = mathema::from_latex_with(unbalanced, &lenient).unwrap();
-    assert!(read.to_latex().unwrap().starts_with("{{ab}"));
+    assert!(read.to_latex().unwrap().starts_with(r"ab\left."));
     for declaration in [r"\Large", r"\displaystyle"] {
         let input = format!(r"\begin{{empheq}}[left={declaration}]{{align}}a\end{{empheq}}");
         let written = written(&input);

@@ -209,8 +209,14 @@ mod tests {
             ),
         ] {
             assert_eq!(parse(input), parse(equivalent), "{input}");
+            // The written LaTeX reads back as the tree it was written from.
+            let normalized = |input: &str| {
+                let mut expr = LatexReader::parse(input, &Config::default()).unwrap().expr;
+                crate::ast::normalize::normalize_expr(&mut expr);
+                expr.nodes
+            };
             let first = crate::from_latex(input).unwrap().to_latex().unwrap();
-            assert_eq!(parse(&first), parse(input), "{first}");
+            assert_eq!(normalized(&first), normalized(input), "{first}");
         }
     }
 

@@ -797,10 +797,15 @@ fn a_function_after_a_large_operator_is_spaced_not_its_scripts() {
 #[test]
 fn an_empty_atom_beside_a_function_is_nothing() {
     // `〖〗` is an empty inner atom, written as an empty `<mrow>`, which
-    // reads back as nothing: no space for it.
+    // reads back as nothing: `sec` applies to `x`.
     let built = convert("sec〖〗x", UnicodeMath, MathML).unwrap();
     assert_eq!(inner(&built), "<mi>sec</mi><mrow></mrow><mi>x</mi>");
-    assert_eq!(from_mathml(&built).unwrap().to_mathml().unwrap(), built);
+    let again = from_mathml(&built).unwrap().to_mathml().unwrap();
+    assert_eq!(
+        inner(&again),
+        r#"<mi style="margin-inline-end:0.1667em">sec</mi><mi>x</mi>"#
+    );
+    assert_eq!(from_mathml(&again).unwrap().to_mathml().unwrap(), again);
 }
 
 #[test]
@@ -1005,8 +1010,8 @@ fn mpadded_dimensions_are_kept_or_reported() {
         (r#"height="0in" depth="0ex""#, r"\smash{g}", None),
         (r#"height="+0.5em""#, "g", Some("height")),
         (r#"voffset="0.2em""#, "g", Some("voffset")),
-        (r#"lspace="0.5em""#, r"{\enspace g\hspace{-0.5em}}", None),
-        (r#"width="+1em""#, r"{g\quad }", None),
+        (r#"lspace="0.5em""#, r"\enspace g\hspace{-0.5em}", None),
+        (r#"width="+1em""#, r"g\quad ", None),
         (r#"width="1em""#, "g", Some("width")),
         // Unsigned zero sets the width; only a signed zero changes nothing.
         (r#"width="0em""#, "g", Some("width")),
@@ -1039,7 +1044,7 @@ fn mpadded_dimensions_are_kept_or_reported() {
     let parsed = mathema::from_mathml_with(rule, &config).unwrap();
     assert_eq!(
         parsed.to_latex().unwrap(),
-        r"{\qquad \rule{1em}{1em}\hspace{4em}}"
+        r"\qquad \rule{1em}{1em}\hspace{4em}"
     );
     assert!(
         parsed.diagnostics().is_empty(),
@@ -1062,11 +1067,11 @@ fn mpadded_dimensions_are_kept_or_reported() {
     };
     assert_eq!(
         rule(r#"width="-2em""#),
-        (r"x{\rule{1em}{1em}\hspace{-1em}}y".to_owned(), vec![])
+        (r"x\rule{1em}{1em}\hspace{-1em}y".to_owned(), vec![])
     );
     assert_eq!(
         rule(r#"width="-0.5em""#),
-        (r"x{\rule{1em}{1em}\hspace{-0.5em}}y".to_owned(), vec![])
+        (r"x\rule{1em}{1em}\hspace{-0.5em}y".to_owned(), vec![])
     );
     let parsed = mathema::from_mathml_with(
         r#"<math><mpadded width="-0.2em"><mi>g</mi></mpadded></math>"#,
@@ -1410,23 +1415,23 @@ fn authored_operator_properties_are_kept() {
     for (spaces, latex, mathml) in [
         (
             r#"lspace="0em" rspace="0.25em""#,
-            r"a{{:}\ }b",
+            r"a{:}\ b",
             r#"<mspace width="0.25em"/>"#,
         ),
         (
             r#"lspace="0em" rspace="0.5em""#,
-            r"a{{:}\enspace }b",
+            r"a{:}\enspace b",
             r#"<mspace width="0.5em"/>"#,
         ),
         (
             r#"lspace="0em" rspace="1em""#,
-            r"a{{:}\quad }b",
+            r"a{:}\quad b",
             r#"<mspace width="1em"/>"#,
         ),
         (
             r#"lspace="1em" rspace="0em""#,
-            r"a{\quad {:}}b",
-            r#"<mrow><mspace width="1em"/><mo"#,
+            r"a\quad {:}b",
+            r#"<mspace width="1em"/><mo"#,
         ),
     ] {
         let colon = read(&format!(
@@ -1441,7 +1446,7 @@ fn authored_operator_properties_are_kept() {
             "{written}"
         );
         let again = read(&written);
-        assert_eq!(again.expr(), colon.expr(), "{spaces}");
+        assert_eq!(again.to_mathml().unwrap(), written, "{spaces}");
     }
 }
 

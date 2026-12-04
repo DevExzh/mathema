@@ -128,38 +128,6 @@ impl LatexWriter {
         let (latex, report) = write_expr_validated(expr, config, LossReport::collecting())?;
         Ok((latex, report.finish()))
     }
-
-    /// Write an expression that was just read and not normalized, without the
-    /// colors LaTeX cannot hold (see [`colors`]).
-    ///
-    /// `normalize` is how the expression was normalized all the same, if it
-    /// was: sizes that cannot be written kept apart what that joins.
-    pub(crate) fn write_read(
-        expr: &CompactExpr,
-        config: &Config,
-        normalize: Option<Normalize>,
-    ) -> Result<String> {
-        super::validate_compact_trusted(expr, config)?;
-        let grouped = colors::grouped(expr)?;
-        let report = LossReport::default();
-        write_lowered(grouped.as_ref().unwrap_or(expr), config, report, normalize)
-            .map(|(latex, _)| latex)
-    }
-
-    /// [`write_read`](Self::write_read) with loss diagnostics.
-    pub(crate) fn write_read_with_diagnostics(
-        expr: &CompactExpr,
-        config: &Config,
-        normalize: Option<Normalize>,
-    ) -> Result<(String, Vec<Diagnostic>)> {
-        super::validate_compact_trusted(expr, config)?;
-        let mut report = LossReport::collecting();
-        colors::report_dropped(expr, &mut report)?;
-        let grouped = colors::grouped(expr)?;
-        let expr = grouped.as_ref().unwrap_or(expr);
-        let (latex, report) = write_lowered(expr, config, report, normalize)?;
-        Ok((latex, report.finish()))
-    }
 }
 
 impl Writer for LatexWriter {
@@ -198,7 +166,7 @@ fn write_expr_validated(
 ) -> Result<(String, LossReport)> {
     colors::report_dropped(expr, &mut report)?;
     let with_atoms = colors::with_ordinary_atoms(expr);
-    write_lowered(with_atoms.as_ref().unwrap_or(expr), config, report, None)
+    write_lowered(with_atoms.as_ref().unwrap_or(expr), config, report)
 }
 
 fn write_expr_validated_with_limits(
@@ -209,17 +177,8 @@ fn write_expr_validated_with_limits(
 ) -> Result<(String, LossReport)> {
     colors::report_dropped(expr, &mut report)?;
     let with_atoms = colors::with_ordinary_atoms(expr);
-    write_lowered_with_limits(
-        with_atoms.as_ref().unwrap_or(expr),
-        config,
-        report,
-        None,
-        limits,
-    )
+    write_lowered_with_limits(with_atoms.as_ref().unwrap_or(expr), config, report, limits)
 }
-
-/// A way to normalize an expression.
-pub(crate) type Normalize = fn(&mut CompactExpr) -> Result<()>;
 
 /// `expr` with its font sizes as declarations, without those that have none.
 #[cold]
@@ -259,25 +218,20 @@ fn write_lowered(
     expr: &CompactExpr,
     config: &Config,
     report: LossReport,
-    normalize: Option<Normalize>,
 ) -> Result<(String, LossReport)> {
-    write_lowered_with_limits(expr, config, report, normalize, &config.output_limits())
+    write_lowered_with_limits(expr, config, report, &config.output_limits())
 }
 
 fn write_lowered_with_limits(
     expr: &CompactExpr,
     config: &Config,
     mut report: LossReport,
-    normalize: Option<Normalize>,
     limits: &OutputLimits,
 ) -> Result<(String, LossReport)> {
     if expr.arena.has_sizes() {
-        let mut lowered = lower(expr, &mut report, config.typesetting)?;
-        if let Some(normalize) = normalize {
-            normalize(&mut lowered)?;
-        }
+        let lowered = lower(expr, &mut report, config.typesetting)?;
         super::validate_compact_for_write(&lowered, config)?;
-        return write_lowered_with_limits(&lowered, config, report, None, limits);
+        return write_lowered_with_limits(&lowered, config, report, limits);
     }
     let mut buf = LatexBuffer::new_with_limits(
         config.undefined_commands == crate::UndefinedCommands::Keep,

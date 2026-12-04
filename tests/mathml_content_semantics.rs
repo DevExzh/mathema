@@ -607,7 +607,7 @@ fn content_qualified_nary_operators_become_big_operators() {
          </apply></condition><ci>x</ci></apply>",
     );
     let output = max.to_latex().unwrap();
-    assert!(output.contains("\\max_{x,{x\\in S}}"), "{output}");
+    assert!(output.contains("\\max_{x,x\\in S}"), "{output}");
     assert!(max.diagnostics().is_empty(), "{:?}", messages(&max));
 }
 

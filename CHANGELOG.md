@@ -396,6 +396,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `from_*(..).to_*()` and `convert()` write the same bytes and report the
+  same diagnostics for every reader and writer. Text outputs of a parsed
+  `ConvertResult` are now normalized for their target as `convert()`
+  normalizes them (groups opened, runs merged), so `\SI`, `\ce`, `\num`,
+  `\pu` and `\sideset` no longer gain an outer group in LaTeX or an outer
+  `<mrow>` in MathML. SVG, PNG and JPEG from `convert()` now set the parsed
+  tree as the builder does, keeping a group as one atom as TeX does
+  (`x={}`, `a{+b}`).
+- In the CLI, `-o -` writes to stdout, and a lone `-` input reads stdin. A
+  `-` among several inputs, or `-o -` for a batch, is an error.
 - MathML color conversion accepts CSS names, hex, RGB and HSL. Writers report
   color or opacity that the target cannot represent. LaTeX preserves native
   xcolor names and mixes, and the KaTeX profile keeps math inside color boxes

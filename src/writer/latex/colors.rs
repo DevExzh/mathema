@@ -265,24 +265,6 @@ fn group(arena: &mut AstArena, id: NodeId) {
     }
 }
 
-/// A copy of `expr` rewritten by [`to_groups`], or `None` when that changes
-/// nothing.
-///
-/// A script whose base was such a color is a script on nothing now, which
-/// leads what follows it as it does when the LaTeX is read back (and as the
-/// colors dropped before normalization do in `convert`).
-pub(super) fn grouped(expr: &CompactExpr) -> crate::error::Result<Option<CompactExpr>> {
-    if !has_uncolored(expr) {
-        return Ok(None);
-    }
-    let mut expr = expr.clone();
-    to_groups(&mut expr);
-    if crate::ast::normalize::compact_has_empty_base_script(&expr) {
-        crate::ast::normalize::normalize_compact_expr_leading_scripts(&mut expr)?;
-    }
-    Ok(Some(expr))
-}
-
 /// `expr` with an ordinary atom in the place of each node whose color is not
 /// written, or `None` when it has none. One that is all of its list or
 /// argument needs no atom.

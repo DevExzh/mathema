@@ -9090,7 +9090,7 @@ mod tests {
     fn content_apply_factorial() {
         assert_eq!(
             to_latex("<math><apply><factorial/><cn>3</cn></apply></math>"),
-            "{3!}"
+            "3!"
         );
     }
 
