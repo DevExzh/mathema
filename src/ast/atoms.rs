@@ -412,6 +412,22 @@ pub(crate) const CONTEXT: usize = 32;
 /// Only the atoms up to the nearest atom on each side that no neighbour can
 /// reclassify are looked at. A group with a line break is never opened: its
 /// lines would join the list's.
+/// Whether `id` is an ordinary atom in every style and either reading of
+/// invisible operators: no switch, space, group or style choice.
+fn is_plain_ord(arena: &AstArena, id: NodeId) -> bool {
+    match *arena.node(id) {
+        CompactNode::StyleSwitch(_)
+        | CompactNode::SizeScale(_)
+        | CompactNode::Space(_)
+        | CompactNode::Newline
+        | CompactNode::Row(_)
+        | CompactNode::Styled(..)
+        | CompactNode::MathChoice { .. } => false,
+        CompactNode::Symbol(_, text) if is_invisible(arena.str_val(text)) => false,
+        _ => classify_node_c_in(arena, id, MathStyle::Text) == AtomType::Ord,
+    }
+}
+
 pub(crate) fn opening_keeps_spacing(
     arena: &AstArena,
     left: &[NodeId],
@@ -428,6 +444,15 @@ pub(crate) fn opening_keeps_spacing(
     let is_break = |id: &NodeId| matches!(*arena.node(*id), CompactNode::Newline);
     if children.iter().any(is_break) {
         return false;
+    }
+    // A group that starts and ends with an ordinary atom opens alike in any
+    // list: each neighbour meets an Ord either way, and those atoms are
+    // anchors to what is inside.
+    if let (Some(&first), Some(&last)) = (children.first(), children.last())
+        && is_plain_ord(arena, first)
+        && is_plain_ord(arena, last)
+    {
+        return true;
     }
     let choices = |ids: &[NodeId]| {
         ids.iter()
