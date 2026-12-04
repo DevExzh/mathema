@@ -17,8 +17,8 @@ pub fn normalize_expr(expr: &mut MathExpr) {
     // The compact normalizer is the one conversion uses. Attributes have
     // their place in the compact tree: around a list they are those of what
     // it holds, and what leaves its node takes them along. A group opens
-    // where TeX spaces its atoms alike either way, which the compact tree
-    // decides. The heap pass is left for a tree the arena cannot hold.
+    // only if it holds ordinary atoms, which the compact tree decides. The
+    // heap pass is left for a tree the arena cannot hold.
     if super::validate_ast_depth(expr).is_ok()
         && let Ok(mut compact) = CompactExpr::from_math_expr_after_validation(expr)
         && normalize_compact_expr_trusted(&mut compact).is_ok()
@@ -51,11 +51,9 @@ struct Rules {
     /// reader grouping and token boundaries intact for parse-once writers
     /// while applying the semantic leading-script rule.
     leading_only: bool,
-    /// Whether an empty or one-node group in a list stays where TeX spaces it
-    /// as the atom it is (`x={}`, `{\sideset{_a}{}\sum}`). The LaTeX writer
-    /// writes an empty group as nothing (one also stands for `\relax` or a
-    /// dropped color) and one node without braces, so a tree for LaTeX has
-    /// them removed and unwrapped.
+    /// Whether a group of one node stays where it does not open
+    /// (`{\sideset{_a}{}\sum}`): markup writes it. The LaTeX writer writes
+    /// one node without braces, so a tree for LaTeX has it unwrapped.
     keeps_spacing_groups: bool,
 }
 
@@ -855,6 +853,7 @@ pub fn normalize_compact_expr(expr: &mut CompactExpr) -> crate::error::Result<()
 /// establish that all handles, spans and strings are valid before using it.
 pub(crate) fn normalize_compact_expr_trusted(expr: &mut CompactExpr) -> crate::error::Result<()> {
     expr.roots = normalize_compact_span(&mut expr.arena, expr.roots, 0)?;
+    expr.roots = open_lone_group(&expr.arena, expr.roots);
     expr.drop_unreachable_attrs();
     expr.arena.check_limits()
 }
@@ -875,6 +874,7 @@ pub(crate) fn normalize_compact_expr_keeping_identifiers(
             keeps_spacing_groups: false,
         },
     )?;
+    expr.roots = open_lone_group(&expr.arena, expr.roots);
     expr.drop_unreachable_attrs();
     expr.arena.check_limits()
 }
@@ -958,8 +958,7 @@ pub(crate) fn math_expr_has_empty_base_script(expr: &MathExpr) -> bool {
 }
 
 /// [`normalize_compact_expr`] on the way to markup (MathML, OMML and
-/// UnicodeMath), which writes an empty group: one that TeX spaces as an atom
-/// stays (`x={}`).
+/// UnicodeMath), which writes a group of one node.
 pub(crate) fn normalize_compact_expr_for_markup(
     expr: &mut CompactExpr,
 ) -> crate::error::Result<()> {
@@ -972,6 +971,7 @@ pub(crate) fn normalize_compact_expr_for_markup(
             ..Rules::DEFAULT
         },
     )?;
+    expr.roots = open_lone_group(&expr.arena, expr.roots);
     expr.drop_unreachable_attrs();
     expr.arena.check_limits()
 }
@@ -990,6 +990,7 @@ pub(crate) fn normalize_compact_expr_opening_arguments(
             ..Rules::DEFAULT
         },
     )?;
+    expr.roots = open_lone_group(&expr.arena, expr.roots);
     expr.drop_unreachable_attrs();
     expr.arena.check_limits()
 }
@@ -1039,7 +1040,7 @@ fn normalize_span_keeping_breaks(
     } else {
         for &id in &child_ids {
             match *arena.node(id) {
-                // Phase 2 unwraps a group of one node where it may open.
+                // Phase 2 decides whether a group of one node opens.
                 CompactNode::Row(span) if rules.keeps_spacing_groups && !rules.leading_only => {
                     crate::error::request_checkpoint(1)?;
                     if d <= super::MAX_AST_DEPTH {
@@ -1058,52 +1059,10 @@ fn normalize_span_keeping_breaks(
     // into separate `\int \cdots \int` nodes (e.g. inside `\left\langle ...
     // \right\rangle`) makes the triple unrecognizable across a round-trip.
     let mut flattened: SmallVec<[NodeId; 8]> = SmallVec::new();
-    // Groups whose neighbours may still change: Phase 4 attaches a script
-    // without a base in their context, or a group there may open. Whether
-    // they open is decided on the settled list.
-    let mut deferred: SmallVec<[NodeId; 2]> = SmallVec::new();
-    let groups = !rules.leading_only
-        && child_ids
-            .iter()
-            .any(|&id| matches!(*arena.node(id), CompactNode::Row(_)));
-    if !groups {
+    if rules.leading_only {
         flattened.extend(child_ids.iter().copied());
     } else {
-        for (index, &id) in child_ids.iter().enumerate() {
-            if rules.keeps_spacing_groups
-                && let CompactNode::Row(span) = *arena.node(id)
-                && let [only] = *arena.children(span)
-                && matches!(
-                    *arena.node(only),
-                    CompactNode::Identifier(_) | CompactNode::Number(_)
-                )
-            {
-                // An ordinary atom alone in a group opens alike anywhere.
-                arena.replace_from(id, only);
-                flattened.push(id);
-                continue;
-            }
-            if rules.keeps_spacing_groups
-                && let CompactNode::Row(span) = *arena.node(id)
-                && let [only] = *arena.children(span)
-                && !keeps_its_group(arena, only, keep_break_groups)
-                && !unsettled(arena, &flattened, &child_ids, index)
-            {
-                // The LaTeX writer spells every leading-script node as a group
-                // (`{{}_{a}\sum}`), which reads back as that node.
-                let prescripts = matches!(*arena.node(only), CompactNode::PreScripts { .. });
-                if !prescripts
-                    && !opens_alike(arena, &flattened, id, &child_ids[index + 1..], rules)
-                {
-                    // TeX spaces the group as an atom of its own.
-                    if near_group(arena, &flattened, &child_ids, index) {
-                        deferred.push(id);
-                    }
-                    flattened.push(id);
-                    continue;
-                }
-                arena.replace_from(id, only);
-            }
+        for &id in &child_ids {
             match *arena.node(id) {
                 CompactNode::Row(_)
                     if rules.keeps_arguments
@@ -1113,17 +1072,7 @@ fn normalize_span_keeping_breaks(
                 {
                     flattened.push(id);
                 },
-                CompactNode::Row(inner)
-                    if inner.is_empty()
-                        && !(rules.keeps_spacing_groups
-                            && !opens_alike(
-                                arena,
-                                &flattened,
-                                id,
-                                &child_ids[index + 1..],
-                                rules,
-                            )) =>
-                {
+                CompactNode::Row(inner) if inner.is_empty() => {
                     // Remove empty Row: one also stands for what writes
                     // nothing (`\relax`, a dropped color).
                 },
@@ -1141,27 +1090,8 @@ fn normalize_span_keeping_breaks(
                 {
                     flattened.push(id);
                 },
-                CompactNode::Row(span)
-                    if !span.is_empty() && unsettled(arena, &flattened, &child_ids, index) =>
-                {
-                    flattened.push(id);
-                    deferred.push(id);
-                },
-                CompactNode::Row(_)
-                    if !opens_alike_before(
-                        arena,
-                        &flattened,
-                        id,
-                        &child_ids[index + 1..],
-                        rules,
-                    ) =>
-                {
-                    // TeX would space what was in the group, or its
-                    // neighbours, otherwise, or a `\middle` in it would
-                    // become the enclosing fence's.
-                    if near_group(arena, &flattened, &child_ids, index) {
-                        deferred.push(id);
-                    }
+                CompactNode::Row(inner) if !opens_plainly(arena, inner) => {
+                    // TeX sets the group as an atom of its own.
                     flattened.push(id);
                 },
                 CompactNode::Row(inner) => {
@@ -1176,18 +1106,10 @@ fn normalize_span_keeping_breaks(
     }
 
     let mut settled = settle_list(arena, flattened, rules)?;
-    // Settling what opened can change atoms a kept group is decided on: look
-    // again, a bounded number of times.
-    for _ in 0..3 {
-        if deferred.is_empty() || !open_deferred(arena, &mut settled, &deferred, rules) {
-            break;
-        }
-        settled = settle_list(arena, settled, rules)?;
-    }
     let (mut all, mut passes) = (false, 0);
     while !rules.leading_only
         && rules.keeps_arguments
-        && open_groups(arena, &mut settled, keep_break_groups, all, rules)
+        && open_groups(arena, &mut settled, keep_break_groups, all)
     {
         if rules.identifiers == Identifiers::Joined {
             // In a name what was in an argument is now in the name.
@@ -1201,116 +1123,6 @@ fn normalize_span_keeping_breaks(
         all = passes == OPENING_PASSES;
     }
     arena.push_children(&settled)
-}
-
-/// Whether the neighbours of the group at `index` of `ids` are not settled
-/// before Phase 4, which attaches each script without a base: it leads what
-/// follows it, or becomes the limit of an operator before it. Any such script
-/// in the context a group is decided on (see `opening_keeps_spacing`) can
-/// change its atoms. (A group right after one, though, is its base.)
-// The Phase 2 helpers stay out of line: inlined, they slow the loop for
-// every list, which rarely needs them.
-#[inline(never)]
-fn unsettled(arena: &AstArena, flattened: &[NodeId], ids: &[NodeId], index: usize) -> bool {
-    let window = crate::ast::atoms::CONTEXT + 1;
-    let limit = matches!(*flattened, [.., operator, script]
-        if is_empty_base_script(arena, script)
-            && takes_limits(arena, *arena.node(operator)));
-    let led = !limit
-        && flattened
-            .last()
-            .is_some_and(|&last| is_empty_base_script(arena, last));
-    let scripted = |ids: &[NodeId]| ids.iter().any(|&id| is_empty_base_script(arena, id));
-    let after = ids.get(index + 1..).unwrap_or_default();
-    limit
-        || !led
-            && (scripted(&flattened[flattened.len().saturating_sub(window)..])
-                || scripted(&after[..after.len().min(window)]))
-}
-
-/// Whether a group lies in the context a group at `index` of `ids` is decided
-/// on: it may yet open, and the group is decided again on the settled list.
-#[inline(never)]
-fn near_group(arena: &AstArena, flattened: &[NodeId], ids: &[NodeId], index: usize) -> bool {
-    let window = crate::ast::atoms::CONTEXT + 1;
-    let group = |ids: &[NodeId]| {
-        ids.iter()
-            .any(|&id| matches!(*arena.node(id), CompactNode::Row(_)))
-    };
-    let after = ids.get(index + 1..).unwrap_or_default();
-    group(&flattened[flattened.len().saturating_sub(window)..])
-        || group(&after[..after.len().min(window)])
-}
-
-/// [`opens_alike`] in Phase 2, where `right` still holds the empty groups the
-/// pass removes when it keeps none.
-#[inline(never)]
-fn opens_alike_before(
-    arena: &AstArena,
-    left: &[NodeId],
-    id: NodeId,
-    right: &[NodeId],
-    rules: Rules,
-) -> bool {
-    let window = &right[..right.len().min(crate::ast::atoms::CONTEXT + 1)];
-    let removed =
-        |next: &NodeId| matches!(*arena.node(*next), CompactNode::Row(span) if span.is_empty());
-    if rules.keeps_spacing_groups || !window.iter().any(removed) {
-        return opens_alike(arena, left, id, right, rules);
-    }
-    let kept: SmallVec<[NodeId; 8]> = window
-        .iter()
-        .copied()
-        .filter(|next| !removed(next))
-        .collect();
-    opens_alike(arena, left, id, &kept, rules)
-}
-
-/// Open the deferred groups (see Phase 2) of a settled list that open alike
-/// there. Returns whether one did.
-///
-/// A group that opens can let a kept group near it open, so after each
-/// opening the pass steps back over the context window and looks again. A
-/// group only ever goes from kept to opened, so there are at most as many
-/// openings as groups, each looking again at no more than the window: the
-/// pass is linear in the list.
-#[inline(never)]
-fn open_deferred(
-    arena: &AstArena,
-    settled: &mut SmallVec<[NodeId; 8]>,
-    deferred: &[NodeId],
-    rules: Rules,
-) -> bool {
-    let window = crate::ast::atoms::CONTEXT + 1;
-    let mut sorted: SmallVec<[u32; 8]> = deferred.iter().map(|id| id.raw()).collect();
-    sorted.sort_unstable();
-    // What is still to be looked at, last first.
-    let mut todo: SmallVec<[NodeId; 8]> = settled.iter().rev().copied().collect();
-    let mut done: SmallVec<[NodeId; 8]> = SmallVec::with_capacity(settled.len());
-    let mut any = false;
-    while let Some(id) = todo.pop() {
-        if sorted.binary_search(&id.raw()).is_ok()
-            && let CompactNode::Row(span) = *arena.node(id)
-        {
-            let right: SmallVec<[NodeId; 8]> = todo.iter().rev().take(window).copied().collect();
-            // A group of one leading-script node opens as Phase 2 opens it.
-            if matches!(*arena.children(span), [only]
-                if matches!(*arena.node(only), CompactNode::PreScripts { .. }))
-                || opens_alike(arena, &done, id, &right, rules)
-            {
-                let back = done.len().saturating_sub(window);
-                todo.extend(arena.children(span).iter().rev().copied());
-                todo.extend(done.drain(back..).rev());
-                any = true;
-                continue;
-            }
-        }
-        done.push(id);
-    }
-    if any {
-        *settled = done;
-    }
-    any
 }
 
 /// Normalize the nodes of a list in a name: the argument of a function there
@@ -1406,7 +1218,76 @@ fn opens(arena: &AstArena, id: NodeId, keep_break_groups: bool) -> bool {
     matches!(*arena.node(id), CompactNode::Row(span)
         if !is_idotsint_row(arena, span)
             && !has_direct_declaration(arena, span)
-            && !(keep_break_groups && has_direct_newline(arena, span)))
+            && !(keep_break_groups && has_direct_newline(arena, span))
+            && opens_plainly(arena, span))
+}
+
+/// Whether a group of `span` opens into its list as TeX would set it: it
+/// holds nothing, or ordinary atoms and spaces, which space alike in a group
+/// and beside its neighbours, and no `\middle` that would become the
+/// enclosing fence's. A group of one leading-script node is
+/// that node: the LaTeX writer spells it as a group (`{{}_{a}\sum}`).
+/// Anything else TeX sets as an atom of its own, and it stays a group.
+/// Opening may only let a font kern apply across its edges.
+fn opens_plainly(arena: &AstArena, span: NodeSpan) -> bool {
+    let children = arena.children(span);
+    match children {
+        [] => true,
+        [only] if matches!(*arena.node(*only), CompactNode::PreScripts { .. }) => true,
+        // Glue between atoms leaves their spacing as it is; a group of
+        // spaces alone is an atom of its own.
+        _ => {
+            children
+                .iter()
+                .all(|&id| is_space_node(arena, id) || is_ordinary(arena, id, 0))
+                && !children.iter().all(|&id| is_space_node(arena, id))
+        },
+    }
+}
+
+fn is_space_node(arena: &AstArena, id: NodeId) -> bool {
+    matches!(*arena.node(id), CompactNode::Space(_))
+}
+
+/// Whether `id` is an ordinary atom in every style: no switch, space, group,
+/// style choice or `\middle`; a font change only of such atoms; a script
+/// only on one. An invisible operator is written `\mathord{}`.
+fn is_ordinary(arena: &AstArena, id: NodeId, depth: usize) -> bool {
+    use crate::ast::atoms::{AtomType, classify_node_c_in, is_invisible};
+    use crate::ast::style::MathStyle;
+    if depth > 8 {
+        return false;
+    }
+    match *arena.node(id) {
+        CompactNode::Identifier(_) | CompactNode::Number(_) => true,
+        CompactNode::Styled(_, span) => {
+            let children = arena.children(span);
+            !children.is_empty()
+                && children
+                    .iter()
+                    .all(|&child| is_ordinary(arena, child, depth + 1))
+        },
+        CompactNode::Subscript { base, .. }
+        | CompactNode::Superscript { base, .. }
+        | CompactNode::SubSup { base, .. }
+        | CompactNode::PreScripts { base, .. } => match *arena.node(base) {
+            // A group base is an atom; an empty one leads what follows. A
+            // switch is written as a group.
+            CompactNode::Row(span) => !span.is_empty(),
+            CompactNode::StyleSwitch(_) | CompactNode::SizeScale(_) => true,
+            _ => is_ordinary(arena, base, depth + 1),
+        },
+        CompactNode::StyleSwitch(_)
+        | CompactNode::SizeScale(_)
+        | CompactNode::Space(_)
+        | CompactNode::Newline
+        | CompactNode::Row(_)
+        | CompactNode::MathChoice { .. }
+        | CompactNode::Middle(_) => false,
+        // Written `\mathord{}`.
+        CompactNode::Symbol(_, text) if is_invisible(arena.str_val(text)) => true,
+        _ => classify_node_c_in(arena, id, MathStyle::Text) == AtomType::Ord,
+    }
 }
 
 /// Open the groups of a list that are nobody's argument. With `all`, open every
@@ -1416,20 +1297,13 @@ fn open_groups(
     ids: &mut SmallVec<[NodeId; 8]>,
     keep_break_groups: bool,
     all: bool,
-    rules: Rules,
 ) -> bool {
     let is_row = |id: &NodeId| matches!(*arena.node(*id), CompactNode::Row(_));
     if !ids.iter().any(is_row) {
         return false;
     }
     let arguments = arguments(ids.iter().map(|&id| role(arena, id)));
-    // A group spacing keeps closed (see `opening_keeps_spacing`) is no stray:
-    // it stays, and does not make every other group open.
-    let stray = |i: usize, id: NodeId| {
-        !arguments[i]
-            && opens(arena, id, keep_break_groups)
-            && opens_alike(arena, &ids[..i], id, &ids[i + 1..], rules)
-    };
+    let stray = |i: usize, id: NodeId| !arguments[i] && opens(arena, id, keep_break_groups);
     if !ids.iter().enumerate().any(|(i, &id)| stray(i, id)) {
         return false;
     }
@@ -1442,21 +1316,8 @@ fn open_groups(
         }
         pending.push((id, true));
         while let Some((id, outer)) = pending.pop() {
-            let spaced_alike = || {
-                // What follows the group, as far as spacing looks.
-                let right: SmallVec<[NodeId; 16]> = pending
-                    .iter()
-                    .rev()
-                    .map(|&(id, _)| id)
-                    .chain(ids[i + 1..].iter().copied())
-                    .take(crate::ast::atoms::CONTEXT + 1)
-                    .collect();
-                opens_alike(arena, &opened, id, &right, rules)
-            };
             match *arena.node(id) {
-                CompactNode::Row(span)
-                    if (outer || all) && opens(arena, id, keep_break_groups) && spaced_alike() =>
-                {
+                CompactNode::Row(span) if (outer || all) && opens(arena, id, keep_break_groups) => {
                     pending.extend(arena.children(span).iter().rev().map(|&id| (id, false)));
                 },
                 _ => opened.push(id),
@@ -1837,6 +1698,17 @@ fn normalize_compact_node_with_identifiers(
             // empty-base scripts to the preceding atom.  Middle delimiters are
             // leaves and pass through untouched.
             let new_content = normalize_compact_span_with_identifiers(arena, content, d, rules)?;
+            // A group that is all of the body opens: nothing spaces after an
+            // Open atom, and only punctuation before a Close one.
+            let new_content = match *arena.children(new_content) {
+                [only]
+                    if matches!(*arena.node(only), CompactNode::Row(inner)
+                    if !ends_in_punctuation(arena, inner)) =>
+                {
+                    open_lone_group(arena, new_content)
+                },
+                _ => new_content,
+            };
             *arena.node_mut_in_place(id) = CompactNode::Fenced {
                 open,
                 close,
@@ -2342,6 +2214,11 @@ fn normalize_row_node(
     unwrap: bool,
 ) -> crate::error::Result<()> {
     let new_span = normalize_span_keeping_breaks(arena, span, depth, rules, keep_break_groups)?;
+    let new_span = if rules.leading_only {
+        new_span
+    } else {
+        open_lone_group(arena, new_span)
+    };
     let children = arena.children(new_span);
     if unwrap
         && let [only] = children
@@ -2355,6 +2232,29 @@ fn normalize_row_node(
     Ok(())
 }
 
+/// The list of the group that is all of `span`, where nothing is beside the
+/// group's edges (the whole formula, or a group's own list): TeX sets its
+/// atoms alike either way. Otherwise `span`. (Not in a fence's body, whose
+/// list starts and ends with the fences.)
+fn open_lone_group(arena: &AstArena, span: NodeSpan) -> NodeSpan {
+    match *arena.children(span) {
+        [only] => match *arena.node(only) {
+            CompactNode::Row(inner)
+                if !inner.is_empty()
+                    && arena.attrs(only).is_none()
+                    && !is_idotsint_row(arena, inner)
+                    && !has_direct_declaration(arena, inner)
+                    && !has_direct_middle(arena, inner)
+                    && !has_direct_newline(arena, inner) =>
+            {
+                inner
+            },
+            _ => span,
+        },
+        _ => span,
+    }
+}
+
 /// Whether the one node of a group keeps the group around it: a declaration
 /// would apply to what follows the group, and a break group in a cell list
 /// would be a row separator.
@@ -2366,41 +2266,38 @@ fn keeps_its_group(arena: &AstArena, only: NodeId, keep_break_groups: bool) -> b
     }
 }
 
-/// Whether the group `id` between `left` and `right` may open into its list:
-/// TeX spaces its atoms and theirs alike (see
-/// [`crate::ast::atoms::opening_keeps_spacing`]), and no `\middle` in it would
-/// become the enclosing fence's.
-///
-/// An invisible operator (U+2061 to U+2064) is read as markup or LaTeX
-/// writes it (see `opening_keeps_spacing`): the targets that keep spacing
-/// groups are markup.
-fn opens_alike(
-    arena: &AstArena,
-    left: &[NodeId],
-    id: NodeId,
-    right: &[NodeId],
-    rules: Rules,
-) -> bool {
-    match *arena.node(id) {
-        CompactNode::Row(span) => {
-            !has_direct_middle(arena, span)
-                && crate::ast::atoms::opening_keeps_spacing(
-                    arena,
-                    left,
-                    id,
-                    right,
-                    rules.keeps_spacing_groups,
-                )
-        },
-        _ => true,
-    }
-}
-
 fn has_direct_middle(arena: &AstArena, span: NodeSpan) -> bool {
     arena
         .children(span)
         .iter()
         .any(|&id| matches!(*arena.node(id), CompactNode::Middle(_)))
+}
+
+/// Whether TeX may space the end of `span` before a Close atom otherwise than
+/// at the end of a group: it ends in punctuation, or in what is not an atom.
+fn ends_in_punctuation(arena: &AstArena, span: NodeSpan) -> bool {
+    use crate::ast::atoms::{AtomType, classify_node_c_in, is_invisible};
+    use crate::ast::style::MathStyle;
+    let mut span = span;
+    for _ in 0..8 {
+        let Some(&last) = arena.children(span).last() else {
+            return true;
+        };
+        match *arena.node(last) {
+            CompactNode::Styled(_, inner) => span = inner,
+            CompactNode::Space(_)
+            | CompactNode::StyleSwitch(_)
+            | CompactNode::SizeScale(_)
+            | CompactNode::MathChoice { .. }
+            | CompactNode::Newline
+            | CompactNode::Middle(_)
+            | CompactNode::Color { .. } => return true,
+            // Written `\mathord{}`.
+            CompactNode::Symbol(_, text) if is_invisible(arena.str_val(text)) => return false,
+            _ => return classify_node_c_in(arena, last, MathStyle::Text) == AtomType::Punct,
+        }
+    }
+    true
 }
 
 fn has_direct_newline(arena: &AstArena, span: NodeSpan) -> bool {

@@ -336,9 +336,6 @@ fn dropped_size_message(host: OmmlRunProperties) -> &'static str {
     }
 }
 
-/// Drop every color, so that normalization joins what a color kept apart as
-/// it joins it in the OMML read back. (Nesting is bounded: a chain of colors
-/// is at most as long as the tree is deep.)
 /// Whether the expression holds a color, which pure OMML drops.
 pub(crate) fn has_colors(expr: &CompactExpr) -> bool {
     expr.arena
@@ -347,6 +344,9 @@ pub(crate) fn has_colors(expr: &CompactExpr) -> bool {
         .any(|node| matches!(node, CompactNode::Color { .. }))
 }
 
+/// Drop every color, so that normalization joins what a color kept apart as
+/// it joins it in the OMML read back. (Nesting is bounded: a chain of colors
+/// is at most as long as the tree is deep.)
 pub(crate) fn drop_colors(expr: &mut CompactExpr) {
     for raw in 0..expr.arena.nodes().len() as u32 {
         let id = NodeId::new(raw);

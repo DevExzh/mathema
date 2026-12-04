@@ -1601,7 +1601,7 @@ fn scripts_and_limits_with_nothing_beside_them_are_stable() {
             r"\overset{\mathord{\char778 }}{\rightarrow}",
         ),
         (r"\sideset{_1}{}'", r"{}_{1}{}^{\prime}"),
-        (r"\sideset{_1}{}{!(}", r"{{}_{1}!}("),
+        (r"\sideset{_1}{}{!(}", r"{{}_{1}\mathord{!(}}"),
         (r"\sideset{_1}{}\,", r"{}_{1}\,"),
         (r"\sideset{_1}{}\\^{{}}", r"{{}_{1}\\ }"),
     ] {
@@ -2560,8 +2560,8 @@ fn empheq_sides_are_math() {
             r"\left. @ \right\}{\displaystyle x}",
         ),
         ("left=3.", r"3 .\left. @ \right."),
-        ("right=‖w", r"\left. @ \right.\lVert w"),
-        ("left=:w", r": w\left. @ \right."),
+        ("right=‖w", r"\left. @ \right.{\lVert w}"),
+        ("left=:w", r"{: w}\left. @ \right."),
     ] {
         let input = format!(r"\begin{{empheq}}[{options}]{{align}}a&=b\end{{empheq}}");
         let written = mathema::from_latex(&input).unwrap().to_latex().unwrap();

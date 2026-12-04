@@ -19,11 +19,11 @@ fn is_list_limit<T>(result: &mathema::Result<T>) -> bool {
 fn omml_rows_flattened_by_normalization_are_refused() {
     // Each m:e holds fewer nodes than the limit; normalizing the delimiter
     // content joins them into one list of 80 003 nodes. (Alternating
-    // operators keep adjacent letters from being merged into one node; a
-    // run ends with a letter, so opening it spaces its `+` alike.)
+    // numbers keep adjacent letters from being merged into one node; the
+    // runs are ordinary atoms, so their groups open.)
     let runs = format!(
         "{}<m:r><m:t>x</m:t></m:r>",
-        "<m:r><m:t>x</m:t></m:r><m:r><m:t>+</m:t></m:r>".repeat(20_000)
+        "<m:r><m:t>x</m:t></m:r><m:r><m:t>1</m:t></m:r>".repeat(20_000)
     );
     let omml = format!(
         "<m:oMath xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\">\

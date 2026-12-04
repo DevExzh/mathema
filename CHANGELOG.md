@@ -404,15 +404,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `<mrow>` in MathML. SVG, PNG and JPEG from `convert()` now set the parsed
   tree as the builder does, keeping a group as one atom as TeX does
   (`x={}`, `a{+b}`).
-- Normalization opens a group only where TeX spaces its atoms alike either
-  way (the atom classes and spacing table the renderer uses, in
-  `ast::atoms`): `a{+b}`, `{a+}b`, `a{b+}c`, `{a,}b` and `{x=}a` keep their
-  group in every text output, as does a group holding a line break
-  (`\left( a\\ {b\\ c}\right)`) or a `\middle`. MathML, OMML and
-  UnicodeMath also keep an empty group after a relation (`x={}`) and a group
-  of one operator (`<mrow><mo>∑</mo></mrow>` between atoms); LaTeX still
-  drops an empty group, which also stands for `\relax`. The public
-  `normalize_expr` now normalizes through the compact tree whenever it fits.
+- Normalization opens a group only if it holds nothing but ordinary atoms
+  (letters, digits, ordinary symbols, font changes and scripts of them,
+  invisible operators, which LaTeX writes `\mathord{}`) and spaces. Any other
+  group is an atom of its own in TeX and stays one in every text output:
+  `a{+b}`, `{a+}b`, `{a,}b`, `{x=}a`, `{\sin x}z`, a group holding a line
+  break (`\left( a\\ {b\\ c}\right)`) or a `\middle`. A group that is the
+  whole formula, all of a group, or all of a fence's body not ending in
+  punctuation opens too, as nothing spaces at its edges. MathML, OMML and
+  UnicodeMath keep a group of one operator (`<mrow><mo>∑</mo></mrow>`);
+  every output still drops an empty group, as before (it also stands for
+  `\relax` and a dropped color). The public `normalize_expr` now normalizes
+  through the compact tree whenever it fits. One width difference remains
+  by design: opening a group of ordinary atoms lets a font kern apply across
+  its edges, which TeX does not apply across a group boundary
+  (`found{found}` → `foundfound` gains the −1.667pt `d`–`f` kern of cmmi10,
+  `{FIXTURES}/{name}` the `S`–`/` kern).
+- `\sideset{}{}\sum` with nothing on either side is the operator itself, not
+  a group of it and what follows.
 - The LaTeX writer spells a leading-script base of several atoms as
   `\mathord{…}` instead of `\mathinner{…}` (`{}^{a}\mathord{V+c}`): one
   atom still, ordinary as TeX sets the group `{V+c}`, so it reads back as the

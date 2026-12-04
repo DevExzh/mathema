@@ -486,7 +486,7 @@ fn a_group_after_a_nested_command_is_set_apart() {
         ),
         (
             "<merror><mtext>\\foo</mtext></merror><mrow><mo>{</mo><mi>a</mi><mo>}</mo></mrow>",
-            r"\foo\{a\}",
+            r"\foo\relax{\{a\}}",
         ),
         // A group that sets its `+` apart stays a group, after `\relax`.
         (

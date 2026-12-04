@@ -6281,6 +6281,16 @@ impl LatexCompactParser {
             }),
         };
         let op_body_is_implicit = self.last_implicit_nary == Some(op_id);
+        // With nothing beside it, `\sideset{}{}\sum` is the operator: no
+        // group of it and what follows.
+        if [l_sub, l_sup, r_sub, r_sup]
+            .iter()
+            .all(|&id| id == NodeId::NONE)
+            && l_rest.is_empty()
+            && r_rest.is_empty()
+        {
+            return Ok((input, op_id));
+        }
 
         // Decompose the parsed operator so the four corner scripts hug the bare
         // operator glyph (like amsmath / MathJax) rather than scattering around

@@ -557,7 +557,7 @@ fn content_multi_bvar_sum_keeps_every_index() {
         "<apply><sum/><bvar><ci>i</ci></bvar><bvar><ci>j</ci></bvar>\
          <lowlimit><cn>1</cn></lowlimit><uplimit><ci>n</ci></uplimit><ci>a</ci></apply>",
     );
-    assert!(bounded.contains("i,j= 1"), "{bounded}");
+    assert!(bounded.contains("{i,j}= 1"), "{bounded}");
     assert!(bounded.contains("^n"), "{bounded}");
 }
 
@@ -607,7 +607,7 @@ fn content_qualified_nary_operators_become_big_operators() {
          </apply></condition><ci>x</ci></apply>",
     );
     let output = max.to_latex().unwrap();
-    assert!(output.contains("\\max_{x,x\\in S}"), "{output}");
+    assert!(output.contains("\\max_{x,{x\\in S}}"), "{output}");
     assert!(max.diagnostics().is_empty(), "{:?}", messages(&max));
 }
 
@@ -632,13 +632,13 @@ fn content_set_builder_lambda_and_bind_keep_their_qualifiers() {
         "<set><bvar><ci>x</ci></bvar><condition><apply><lt/><ci>x</ci><cn>5</cn></apply>\
          </condition></set>",
     );
-    assert!(set.contains("x\\mid x<5"), "{set}");
+    assert!(set.contains("x\\mid {x< 5}"), "{set}");
 
     let lambda = latex(
         "<lambda><bvar><ci>x</ci></bvar><domainofapplication><reals/></domainofapplication>\
          <apply><sin/><ci>x</ci></apply></lambda>",
     );
-    assert!(lambda.contains("\\lambda x\\in"), "{lambda}");
+    assert!(lambda.contains("\\lambda {x\\in"), "{lambda}");
     assert!(lambda.contains("\\sin"), "{lambda}");
 
     let bind = lenient(
@@ -653,7 +653,7 @@ fn content_set_builder_lambda_and_bind_keep_their_qualifiers() {
         "<apply><exists/><bvar><ci>x</ci></bvar><domainofapplication><reals/>\
          </domainofapplication><apply><eq/><ci>x</ci><cn>0</cn></apply></apply>",
     );
-    assert!(quantified.contains("\\exists x\\in"), "{quantified}");
+    assert!(quantified.contains("\\exists {x\\in"), "{quantified}");
 }
 
 #[test]

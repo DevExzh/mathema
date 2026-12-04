@@ -605,12 +605,12 @@ fn arguments_of_functions() {
             "{written}"
         );
     }
-    // UnicodeMath groups it where it is several nodes; LaTeX has none, and a
-    // group would be an atom of its own.
+    // UnicodeMath groups it where it is several nodes. In LaTeX the
+    // application is a group of an operator, which TeX sets apart.
     for (argument, unicode, latex) in [
-        ("x", "sin\u{2061}xz", r"\sin \mathord{}xz"),
-        ("xy", "sin\u{2061}〖xy〗z", r"\sin \mathord{}xyz"),
-        ("a+b", "sin\u{2061}〖a+b〗z", r"\sin \mathord{}a+ bz"),
+        ("x", "sin\u{2061}xz", r"{\sin \mathord{}x}z"),
+        ("xy", "sin\u{2061}〖xy〗z", r"{\sin \mathord{}xy}z"),
+        ("a+b", "sin\u{2061}〖a+b〗z", r"{\sin \mathord{}{a+ b}}z"),
     ] {
         let source = omml(&(func(sin, &run(argument, "")) + &run("z", "")));
         let to = |format| convert(&source, Format::Omml, format).unwrap();
