@@ -977,31 +977,29 @@ fn round_eleven_spellings_read_back_on_every_route() {
     }
 }
 
-/// Output of an input at the depth limit reads back: primes after an n-ary
-/// operator nest no deeper than the source, and the base of a script on
-/// nothing, two levels deeper, is written only where there is room.
+/// Output of an input near the depth limit reads back, or the write fails as
+/// too deep: primes after an n-ary operator nest no deeper than the source,
+/// and the base of a script on nothing is written only where a bound on
+/// the depth of the reader proves there is room for it.
 #[test]
 fn round_eleven_output_at_the_depth_limit_reads_back() {
     // Inputs this deep need more than a test thread's stack in debug builds.
     std::thread::Builder::new()
         .stack_size(16 << 20)
         .spawn(|| {
+            let config = Config::default();
             let nested = format!("{}i{}", "(".repeat(63), ")".repeat(63));
             for input in [
                 format!(r"z^{{\sum+\prime_{{{nested}}}}}"),
                 format!(r"z^{{{{}}^{{{nested}}}{{}}^j{{\tiny{{}}^m}}a}}"),
             ] {
-                let unicode = written_on_every_route(&input, Format::LaTeX);
-                assert!(
-                    convert(&unicode, Format::UnicodeMath, Format::MathML).is_ok(),
-                    "{input}: {unicode}"
-                );
+                let result = mathema::from_latex(&input).unwrap();
+                written_within(&result, &config);
             }
-            // Near the limit a script on nothing takes the base of two empty
-            // atoms while it has room, then a group, which nests it one
-            // level less; it never takes the letter after it.
-            for (depth, spelling) in [(124, "〖\u{200B}\u{200B}〗^m a"), (125, "〖〖〗^m〗a")]
-            {
+            // A script on nothing takes the base of two empty atoms where
+            // there is room; near the limit the write may fail, but never
+            // reads with the letter after it as a base.
+            for depth in [30, 124, 125] {
                 for wrap in [r"\sqrt{", r"x^{", r"\frac{"] {
                     let close = if wrap == r"\frac{" { "}{b}" } else { "}" };
                     let input = format!(
@@ -1009,16 +1007,64 @@ fn round_eleven_output_at_the_depth_limit_reads_back() {
                         wrap.repeat(depth),
                         close.repeat(depth)
                     );
-                    let unicode = written_on_every_route(&input, Format::LaTeX);
-                    assert!(unicode.contains(spelling), "{depth} {wrap}: {unicode}");
-                    let reread = convert(&unicode, Format::UnicodeMath, Format::MathML);
-                    assert!(reread.is_ok(), "{depth} {wrap}: {unicode}");
+                    let result = mathema::from_latex(&input).unwrap();
+                    let unicode = written_within(&result, &config);
+                    if depth == 30 {
+                        let unicode = unicode.as_deref().expect("written");
+                        assert!(unicode.contains("〖\u{200B}\u{200B}〗^m a"), "{unicode}");
+                    }
+                    if let Some(unicode) = unicode {
+                        let reread = convert(&unicode, Format::UnicodeMath, Format::MathML);
+                        assert!(!reread.unwrap().contains("mprescripts"), "{unicode}");
+                    }
                 }
             }
         })
         .unwrap()
         .join()
         .unwrap();
+}
+
+/// Writes `result` under `config` on every route (builder, heap and compact
+/// writer), checks that each writes the same, and returns it. Output that is
+/// written reads back within the configured depth, and its reading written
+/// again is the same; a write that is not fails as too deep.
+fn written_within(result: &mathema::ConvertResult, config: &Config) -> Option<String> {
+    use mathema::{write_compact_expr, write_expr};
+    let builder = result.to_unicode_math_with(config);
+    for written in [
+        write_expr(&result.expr(), Format::UnicodeMath, config),
+        write_compact_expr(result.compact_expr(), Format::UnicodeMath, config),
+    ] {
+        assert_eq!(
+            written.as_ref().map_err(ToString::to_string),
+            builder.as_ref().map_err(ToString::to_string)
+        );
+    }
+    match builder {
+        Ok(unicode) => {
+            let reread = mathema::from_unicode_math_with(&unicode, config)
+                .unwrap_or_else(|error| panic!("{unicode}: {error}"));
+            let again = reread
+                .to_unicode_math_with(config)
+                .unwrap_or_else(|error| panic!("{unicode}: saved again: {error}"));
+            assert_eq!(again, unicode, "saved again");
+            Some(unicode)
+        },
+        Err(error) => {
+            assert!(
+                matches!(
+                    error,
+                    mathema::Error::LimitExceeded {
+                        kind: mathema::LimitKind::Depth,
+                        ..
+                    }
+                ),
+                "{error}"
+            );
+            None
+        },
+    }
 }
 
 /// A long chain of scripts on nothing before a dropped size is written in
@@ -1063,8 +1109,8 @@ fn round_eleven_spellings_keep_ordinary_spacing() {
 }
 
 /// A script on nothing shared by a shallow and a deep path of a compact
-/// expression keeps its own base at each: the base is chosen by reading the
-/// output back, not by the depth of the shared node.
+/// expression keeps its own base at each: the bound on the depth of the
+/// reader follows each path, so the output reads back or the write fails.
 #[test]
 fn round_twelve_shared_scripts_keep_their_bases() {
     use mathema::ast::{DisplayStyle, arena::AstArena};
@@ -1082,7 +1128,7 @@ fn round_twelve_shared_scripts_keep_their_bases() {
     std::thread::Builder::new()
         .stack_size(16 << 20)
         .spawn(|| {
-            for depth in [124, 125, 126, 127] {
+            for depth in [8, 30, 124, 125, 126, 127] {
                 for shared in [false, true] {
                     let mut arena = AstArena::new();
                     let i = script(&mut arena, "i");
@@ -1095,8 +1141,16 @@ fn round_twelve_shared_scripts_keep_their_bases() {
                     }
                     let roots = arena.push_children(&[i, switched, deep]).unwrap();
                     let expr = CompactExpr::new(arena, roots, DisplayStyle::Inline);
-                    let unicode =
-                        write_compact_expr(&expr, Format::UnicodeMath, &Config::default()).unwrap();
+                    let written =
+                        write_compact_expr(&expr, Format::UnicodeMath, &Config::default());
+                    let unicode = match written {
+                        Ok(unicode) => unicode,
+                        Err(mathema::Error::LimitExceeded {
+                            kind: mathema::LimitKind::Depth,
+                            ..
+                        }) if depth > 30 => continue,
+                        Err(error) => panic!("{depth} {shared}: {error}"),
+                    };
                     let reread = convert(&unicode, Format::UnicodeMath, Format::MathML)
                         .unwrap_or_else(|error| panic!("{depth} {shared}: {unicode}: {error}"));
                     assert_eq!(
@@ -1117,35 +1171,40 @@ fn round_twelve_shared_scripts_keep_their_bases() {
 }
 
 /// A script on nothing is written so that its output reads back within the
-/// configured depth limit, not only the default one.
+/// configured depth limit, not only the default one, or the write fails.
 #[test]
 fn round_twelve_grouped_bases_respect_the_configured_depth() {
-    let mut parsed_at = Vec::new();
-    for depth in 2..6 {
+    let mut written_at = Vec::new();
+    for depth in 2..16 {
         let config = Config::default().with_max_depth(depth);
         let Ok(parsed) = mathema::from_latex_with(r"{{}^m\tiny}a", &config) else {
             continue;
         };
-        parsed_at.push(depth);
-        let unicode = parsed.to_unicode_math_with(&config).unwrap();
-        mathema::from_unicode_math_with(&unicode, &config)
-            .unwrap_or_else(|error| panic!("{depth}: {unicode}: {error}"));
+        if written_within(&parsed, &config).is_some() {
+            written_at.push(depth);
+        }
     }
-    assert_eq!(parsed_at.first(), Some(&2));
+    // Each depth limit past the first written one writes too.
+    let first = written_at[0];
+    assert!(first <= 12, "{written_at:?}");
+    assert_eq!(written_at, (first..16).collect::<Vec<_>>());
     // Inside growing fences at the default limit.
     std::thread::Builder::new()
         .stack_size(16 << 20)
         .spawn(|| {
-            for pairs in [124, 125] {
+            for pairs in [30, 124, 125] {
                 let input = format!(
                     r"{}{{{{}}^m\tiny}}a{}",
                     r"\left(".repeat(pairs),
                     r"\right)".repeat(pairs)
                 );
-                let unicode = convert(&input, Format::LaTeX, Format::UnicodeMath).unwrap();
-                let reread = convert(&unicode, Format::UnicodeMath, Format::MathML)
-                    .unwrap_or_else(|error| panic!("{pairs}: {error}"));
-                assert!(reread.contains("<mi>a</mi>"), "{pairs}: {unicode}");
+                let result = mathema::from_latex(&input).unwrap();
+                let unicode = written_within(&result, &Config::default());
+                assert!(unicode.is_some() || pairs > 30, "{pairs}");
+                if let Some(unicode) = unicode {
+                    let reread = convert(&unicode, Format::UnicodeMath, Format::MathML).unwrap();
+                    assert!(reread.contains("<mi>a</mi>"), "{pairs}: {unicode}");
+                }
             }
         })
         .unwrap()
@@ -1275,26 +1334,23 @@ fn round_thirteen_failed_classification_is_not_kept() {
 
 #[test]
 fn round_thirteen_too_deep_output_keeps_its_scripts_or_fails() {
-    for (input, depth, written) in [
-        // Brackets of fixed size written flat (`\(`) take no reader level.
-        (
-            r"{{}^m\tiny}a+((i))",
-            3,
-            "〖\u{200B}\u{200B}〗^m a+\\(\\(i\\)\\)",
-        ),
-        (
-            r"{{}^i\tiny}a+({{}^m\tiny}b)",
-            2,
-            "〖〖〗^i〗a+\\(〖〖〗^m〗b\\)",
-        ),
+    for (input, depth) in [
+        (r"{{}^m\tiny}a+((i))", 3),
+        (r"{{}^i\tiny}a+({{}^m\tiny}b)", 2),
+        (r"{{}^m\tiny}a+\frac{\frac{x}{y}}{z}", 2),
     ] {
+        // Output the reader may not take within the depth is an error; no
+        // other spelling (brackets written flat, `\(`) is tried.
         let config = Config::default().with_max_depth(depth);
         let result = mathema::from_latex_with(input, &config).unwrap();
-        let unicode = result.to_unicode_math_with(&config).unwrap();
-        assert_eq!(unicode, written, "{input}");
-        // Read back within the depth, each script on nothing and leading
-        // nothing (`a` and `b` no base of a prescript).
-        let back = mathema::from_unicode_math_with(&unicode, &config).unwrap();
+        assert_eq!(written_within(&result, &config), None, "{input}");
+        // Within the default limit, each script on nothing reads back on
+        // its own base and leads nothing (`a` and `b` no base of a
+        // prescript).
+        let config = Config::default();
+        let unicode = written_within(&result, &config).unwrap();
+        assert!(!unicode.contains('\\'), "{unicode}");
+        let back = mathema::from_unicode_math(&unicode).unwrap();
         let back = back.to_mathml().unwrap();
         let source = result.to_mathml().unwrap();
         assert_eq!(
@@ -1307,16 +1363,51 @@ fn round_thirteen_too_deep_output_keeps_its_scripts_or_fails() {
             "{input}: {back}"
         );
     }
-    // Output the reader cannot take within the depth is an error.
-    let config = Config::default().with_max_depth(2);
-    let result = mathema::from_latex_with(r"{{}^m\tiny}a+\frac{\frac{x}{y}}{z}", &config);
-    if let Ok(result) = result
-        && let Ok(unicode) = result.to_unicode_math_with(&config)
-    {
-        assert!(
-            mathema::from_unicode_math_with(&unicode, &config).is_ok(),
-            "{unicode}"
-        );
+}
+
+/// Round 14: every write that succeeds, at any depth limit, reads back
+/// within that limit, and its reading written again is the same output.
+/// A sum of absolute values is no deeper for its bars, and a script on a
+/// closing bracket closes it.
+#[test]
+fn round_fourteen_written_output_reads_back_and_saves_again() {
+    let terms = |term: &str| {
+        (1..=32)
+            .map(|i| term.replace('#', &i.to_string()))
+            .collect::<Vec<_>>()
+            .join("+")
+    };
+    let inputs = [
+        r"{{}^m\tiny}a".to_owned(),
+        r"{{}^m\tiny}a+((i))".to_owned(),
+        r"{{}^i\tiny}a+({{}^m\tiny}b)".to_owned(),
+        r"{}^i{}^j{{}^m\tiny}\text{t}".to_owned(),
+        r"x^{{{}^m\tiny}a}+\frac{{{}^m\tiny}a}{(b)}".to_owned(),
+        r"{{}^m\tiny}a+|x|+|y+|z||".to_owned(),
+        r"\mathrm{{{}^2\tiny}\text{t}}".to_owned(),
+        format!(
+            r"{{\scriptstyle{{}}^{{14}}}}\mathrm{{C}}+{}",
+            terms("|x_{#}|")
+        ),
+        format!(
+            r"{{\scriptstyle{{}}^{{14}}}}\mathrm{{C}}+{}",
+            terms("(x_{#}+1)^2")
+        ),
+        format!(
+            r"{{\scriptstyle{{}}^{{14}}}}\mathrm{{C}}+{}",
+            terms("|x_{#}|^2")
+        ),
+    ];
+    for input in &inputs {
+        let parsed = mathema::from_latex(input).unwrap();
+        // Shallow sums are written at the default limit.
+        written_within(&parsed, &Config::default()).expect(input);
+        for depth in 1..24 {
+            let config = Config::default().with_max_depth(depth);
+            if let Ok(parsed) = mathema::from_latex_with(input, &config) {
+                written_within(&parsed, &config);
+            }
+        }
     }
 }
 
@@ -1380,8 +1471,8 @@ fn round_thirteen_bare_text_is_quoted_at_any_offset() {
 
 #[test]
 fn round_thirteen_empty_atoms_take_three_levels() {
-    // The writer gives grouped scripts a group for a base below a depth
-    // limit of three, where two empty atoms never read.
+    // Two empty atoms never read below a depth limit of three, and the
+    // writer gives none there.
     let reads = |depth| {
         mathema::from_unicode_math_with(
             "〖\u{200B}\u{200B}〗^m a",
@@ -1391,33 +1482,216 @@ fn round_thirteen_empty_atoms_take_three_levels() {
     };
     assert!(!reads(2));
     assert!(reads(3));
+    for depth in 2..3 {
+        let config = Config::default().with_max_depth(depth);
+        let result = mathema::from_latex_with(r"{{}^m\tiny}a", &config).unwrap();
+        assert_eq!(written_within(&result, &config), None);
+    }
 }
 
 #[test]
 fn round_thirteen_byte_limits_never_change_the_spelling() {
-    // A spelling tried past the depth limit is read only if written in full:
-    // under every byte limit the output is that of none, or an output
-    // limit error.
+    use mathema::CompactExpr;
+    // Under every byte limit the output is that of none, or an output
+    // limit error, and one that fits exactly is written.
+    let mut cases = Vec::new();
     for (input, depth) in [
-        (r"{{}^m\tiny}a", 3),
-        (r"{{}^m\tiny}a+((i))", 2),
-        (r"{{}^m\tiny}a+((i))", 3),
-        (r"{{}^m\tiny}a+((i))", 4),
-        (r"{{}^i\tiny}a+({{}^m\tiny}b)", 2),
-        (r"{{}^i\tiny}a+({{}^m\tiny}b)", 3),
+        (r"{{}^m\tiny}a", 12),
+        (r"{{}^m\tiny}a", 128),
+        (r"{{}^m\tiny}a+((i))", 12),
+        (r"{{}^m\tiny}a+((i))", 128),
+        (r"{{}^i\tiny}a+({{}^m\tiny}b)", 12),
+        (r"{{}^i\tiny}a+({{}^m\tiny}b)", 128),
     ] {
         let config = Config::default().with_max_depth(depth);
         let result = mathema::from_latex_with(input, &config).unwrap();
-        let full = result.to_unicode_math_with(&config).unwrap();
+        cases.push((input.to_owned(), config, result.compact_expr().clone()));
+    }
+    // A compact expression that writes a list of its nodes twice, which a
+    // write counts at each use (round 14).
+    for depth in [12, 128] {
+        let config = Config::default().with_max_depth(depth);
+        let result = mathema::from_latex_with(r"{{}^m\tiny}a+((x))", &config).unwrap();
+        let expr = result.compact_expr();
+        let mut arena = expr.arena.clone();
+        let roots = arena.children(expr.roots).to_vec();
+        let mut shared = roots.clone();
+        shared.extend_from_slice(&roots[roots.len() - 5..]);
+        let span = arena.push_children(&shared).unwrap();
+        let mut dag = CompactExpr::new(arena, span, expr.display);
+        dag.meta = expr.meta.clone();
+        cases.push(("shared".to_owned(), config, dag));
+    }
+    for (input, config, expr) in cases {
+        let write =
+            |config: &Config| mathema::write_compact_expr(&expr, Format::UnicodeMath, config);
+        let full = write(&config).unwrap_or_else(|error| panic!("{input}: {error}"));
         for limit in 0..full.len() + 3 {
-            let limited = result.to_unicode_math_with(&config.with_max_output_bytes(Some(limit)));
+            let limited = write(&config.with_max_output_bytes(Some(limit)));
             if limit >= full.len() {
-                assert_eq!(limited.unwrap(), full, "{input} {depth} {limit}");
+                assert_eq!(limited.unwrap(), full, "{input} {limit}");
             } else {
                 assert!(
                     matches!(limited, Err(mathema::Error::OutputLimit { limit: l }) if l == limit),
-                    "{input} {depth} {limit}: {limited:?}"
+                    "{input} {limit}: {limited:?}"
                 );
+            }
+        }
+    }
+}
+
+/// The least time of a few runs of `run`, in nanoseconds.
+fn least_time(mut run: impl FnMut()) -> u128 {
+    (0..5)
+        .map(|_| {
+            let start = std::time::Instant::now();
+            run();
+            start.elapsed().as_nanos()
+        })
+        .min()
+        .unwrap_or_default()
+        .max(1)
+}
+
+/// Round 14: quoting bare text before a run of empty atoms and finding the
+/// pairs around marked symbols take time linear in the output: eight times
+/// the input takes far less than 64 times as long.
+#[test]
+fn round_fourteen_quotes_and_marked_pairs_scale_linearly() {
+    let quoted = |n: usize| {
+        let input = format!(
+            r"\mathrm{{☃{}x\rm\text{{a}}}}{}",
+            "\u{200B}".repeat(n),
+            r"+\text{a}".repeat(n)
+        );
+        let parsed = mathema::from_latex(&input).unwrap();
+        let unicode = parsed.to_unicode_math().unwrap();
+        assert!(unicode.starts_with("\"☃\""), "{}", &unicode[..16]);
+        least_time(|| {
+            std::hint::black_box(parsed.to_unicode_math().unwrap());
+        })
+    };
+    let marked = |n: usize| {
+        let input = format!(
+            "<math>{}</math>",
+            "<mo>(</mo><mo>a</mo><mo>)</mo>".repeat(n)
+        );
+        let parsed = mathema::from_mathml(&input).unwrap();
+        least_time(|| {
+            std::hint::black_box(parsed.to_unicode_math_with_diagnostics().unwrap());
+        })
+    };
+    for (name, time) in [
+        ("quoted", &quoted as &dyn Fn(usize) -> u128),
+        ("marked", &marked),
+    ] {
+        let (small, large) = (time(512), time(4096));
+        assert!(
+            large < 24 * small,
+            "{name}: {small} ns for 512, {large} ns for 4096"
+        );
+    }
+}
+
+/// Round 14: a structure sign that takes no operand where it is written
+/// (`■` before no bracket, `┬` after no base) and a character after an
+/// escaped `║` start text the reader keeps to the end of the list: they are
+/// quoted, never shown with the quotes of the text after them.
+#[test]
+fn round_fourteen_literal_prefixes_before_quoted_text_are_quoted() {
+    for (input, written, reread) in [
+        (
+            r"\mathrm{■\rm\text{x}}",
+            r#""■""x""#,
+            "<mtext>■</mtext><mtext>x</mtext>",
+        ),
+        (
+            r"\mathrm{║☃\rm\text{x}}",
+            r#"\║"☃""x""#,
+            "<mi>║</mi><mtext>☃</mtext><mtext>x</mtext>",
+        ),
+        (
+            r"■\mathrm{☃\rm\text{ln}}",
+            r#""■☃""ln""#,
+            "<mtext>■☃</mtext><mtext>ln</mtext>",
+        ),
+        (
+            r"█\mathrm{☃\rm\text{ln}}",
+            r#""█☃""ln""#,
+            "<mtext>█☃</mtext><mtext>ln</mtext>",
+        ),
+        (
+            r"✎\mathrm{☃\rm\text{ln}}",
+            r#""✎☃""ln""#,
+            "<mtext>✎☃</mtext><mtext>ln</mtext>",
+        ),
+        (
+            r"┬\mathrm{☃\rm\text{ln}}",
+            r#""┬☃""ln""#,
+            "<mtext>┬☃</mtext><mtext>ln</mtext>",
+        ),
+        (
+            r"┴\mathrm{☃\rm\text{ln}}",
+            r#""┴☃""ln""#,
+            "<mtext>┴☃</mtext><mtext>ln</mtext>",
+        ),
+        // Where they take an operand they are structure, not text.
+        (
+            r"\boxed{\text{x}}",
+            r#"▭("x")"#,
+            "<menclose notation=\"box\"><mtext>x</mtext>",
+        ),
+        (
+            r"\mathrm{☃\rm\text{ln}}+\textcolor{red}{\text{x}}",
+            r#""☃""ln"+✎(red&"x")"#,
+            "<mstyle mathcolor=\"red\"><mtext>x</mtext></mstyle>",
+        ),
+        (
+            r"\mathrm{☃\rm\text{ln}}+\begin{matrix}\text{x}&y\end{matrix}",
+            r#""☃""ln"+■("x"&y)"#,
+            "<mtd columnalign=\"center\"><mtext>x</mtext></mtd>",
+        ),
+        (
+            r"\mathrm{☃\rm\text{ln}}+\overset{\text{x}}{a}",
+            r#""☃""ln"+a┴"x""#,
+            "<mover><mi>a</mi><mtext>x</mtext></mover>",
+        ),
+    ] {
+        let unicode = written_on_every_route(input, Format::LaTeX);
+        assert_eq!(unicode, written, "{input}");
+        // Adjacent texts may read back as one.
+        let back = convert(&unicode, Format::UnicodeMath, Format::MathML).unwrap();
+        let joined = |mathml: &str| mathml.replace("</mtext><mtext>", "");
+        assert!(joined(&back).contains(&joined(reread)), "{input}: {back}");
+        assert!(!back.contains("&quot;"), "{input}: {back}");
+    }
+}
+
+/// Round 14: a combining mark of its own after a symbol the reader keeps as
+/// text is no accent on that symbol once it is quoted: the two are written
+/// between null sides (`├0 ║☃║́┤0 `), which read back as both symbols.
+#[test]
+fn round_fourteen_marks_after_text_symbols_stay_marks() {
+    for symbol in ['☃', '☀', '\u{10FFFF}'] {
+        for input in [
+            format!("├0║{symbol}║\u{301}┤┤0)"),
+            format!("├0 ║{symbol}║\u{301}┤0 \"┤0)\""),
+            format!("├0 ║{symbol}║\u{301}┤0 \"x\""),
+        ] {
+            let unicode = written_on_every_route(&input, Format::UnicodeMath);
+            assert!(
+                unicode.starts_with(&format!("├0 ║{symbol}║\u{301}┤0 ")),
+                "{input}: {unicode}"
+            );
+            let source = convert(&input, Format::UnicodeMath, Format::MathML).unwrap();
+            let reread = convert(&unicode, Format::UnicodeMath, Format::MathML).unwrap();
+            assert_eq!(reread, source, "{input}: {unicode}");
+            assert!(!reread.contains("<mover"), "{input}: {reread}");
+            assert_eq!(unicode_math(&unicode), unicode, "{input}: saved again");
+            #[cfg(feature = "render")]
+            {
+                let svg = |mathml: &str| convert(mathml, Format::MathML, Format::Svg).unwrap();
+                assert_eq!(svg(&reread), svg(&source), "{input}: {unicode}");
             }
         }
     }

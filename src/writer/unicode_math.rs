@@ -70,14 +70,11 @@ struct WrittenExpression {
     roots: crate::ast::compact::NodeSpan,
     /// The depth the reader of the output allows.
     depth_limit: usize,
-    /// How a script on nothing written in a group of its own takes a base.
-    base: GroupedBase,
-    /// Whether the expression may be too deep for the output of its grouped
-    /// scripts to read back, once asked (see [`grouped_base`]).
-    deep: Option<bool>,
-    /// Whether a grouped script was written in an expression that may be
-    /// too deep: the output is then read back before it is kept.
-    unchecked: bool,
+    /// How a script on nothing written in a group of its own takes a base,
+    /// once one is written (see [`grouped_base`]): `None` until then, and
+    /// `Some(None)` when its output is not surely read within the depth
+    /// limit.
+    base: Option<Option<GroupedBase>>,
 }
 
 /// How a script on nothing written in a group of its own (see
@@ -174,6 +171,8 @@ fn quote_bare_text(out: &mut OutputBuffer) {
     let mut quoted = false;
     // Whether the character before is a separator mark (`║`).
     let mut after_mark = false;
+    // Where the run of empty atoms (U+200B) that ends here starts.
+    let mut blank_from = 0;
     let text: &str = out;
     // Bare text after the last quote is not followed by one: its runs stay
     // pending.
@@ -196,6 +195,7 @@ fn quote_bare_text(out: &mut OutputBuffer) {
             if special == 0 {
                 after_mark = false;
                 index += 8;
+                blank_from = index;
                 continue;
             }
         }
@@ -204,14 +204,22 @@ fn quote_bare_text(out: &mut OutputBuffer) {
             // makes it a literal.
             let next = index + 1;
             let len = bytes.get(next).map_or(0, |&lead| utf8_len(lead));
-            after_mark = !quoted && text.get(next..next + len) == Some("║");
+            // An escaped `║` is a literal, not a separator mark.
+            after_mark = false;
             index = next + len;
+            blank_from = index;
             continue;
         }
         if byte == b'"' {
             if !quoted {
                 for (start, c) in pending.drain(..) {
-                    if starts_bare_text(c) {
+                    let starts = match STRUCTURE_PREFIXES.contains(&c) {
+                        true => {
+                            prefix_starts_text(c, &text[..start], &text[start + c.len_utf8()..])
+                        },
+                        false => starts_bare_text(c),
+                    };
+                    if starts {
                         let end = start + c.len_utf8();
                         match runs.last_mut() {
                             Some(run) if run.1 == start => run.1 = end,
@@ -223,7 +231,7 @@ fn quote_bare_text(out: &mut OutputBuffer) {
                 // (`☃\u{200B}` of one text node): quoted with it.
                 if let Some(run) = runs.last_mut()
                     && run.1 < index
-                    && text[run.1..index].chars().all(|c| c == '\u{200B}')
+                    && run.1 >= blank_from
                 {
                     run.1 = index;
                 }
@@ -231,11 +239,13 @@ fn quote_bare_text(out: &mut OutputBuffer) {
             quoted = !quoted;
             after_mark = false;
             index += 1;
+            blank_from = index;
             continue;
         }
         if byte.is_ascii() || quoted {
             after_mark = false;
             index += 1;
+            blank_from = index;
             continue;
         }
         let len = utf8_len(byte);
@@ -245,6 +255,9 @@ fn quote_bare_text(out: &mut OutputBuffer) {
         }
         after_mark = c == '║';
         index += len;
+        if c != '\u{200B}' {
+            blank_from = index;
+        }
     }
     if runs.is_empty() {
         return;
@@ -307,9 +320,30 @@ fn bare_text_uncached(c: char) -> Option<bool> {
     bare_text_read(c)
 }
 
-/// Operators the reader takes before a bracketed operand (`■(…)`, `✎(…)`),
-/// which start no bare text (see `bare_text_read`, which reads them so).
+/// Operators the reader takes before an operand (`■(…)`, `✎(…)`, `▭x`,
+/// `√x`) or after a base (`a┬x`), which start bare text only where they
+/// take none (see [`prefix_starts_text`]).
 const STRUCTURE_PREFIXES: [char; 9] = ['▭', '■', '█', '✎', '√', '∛', '∜', '┬', '┴'];
+
+/// Whether the structure prefix `c`, written bare between `before` and
+/// `after`, starts text the reader keeps to the end of its list: a matrix,
+/// an equation array or a colour sign not before its bracket (`■"x"`), a box
+/// not before its operand (`▭ "x"`), or an over- or underscript sign with no
+/// base before it (`┬"x"`, `a ┬"x"`). A radical takes any operand.
+fn prefix_starts_text(c: char, before: &str, after: &str) -> bool {
+    match c {
+        '■' | '█' | '✎' => !after.starts_with('('),
+        '▭' => after.chars().next().is_none_or(char::is_whitespace),
+        '┬' | '┴' => before.chars().next_back().is_none_or(|previous| {
+            previous.is_whitespace()
+                || matches!(
+                    previous,
+                    '(' | '[' | '{' | '〖' | '&' | '@' | '/' | '^' | '_'
+                )
+        }),
+        _ => false,
+    }
+}
 
 /// The reader's answer for [`starts_bare_text`].
 fn bare_text_read(c: char) -> Option<bool> {
@@ -835,6 +869,8 @@ impl UnicodeMathLossVisitor {
             .then(|| fixed_pairs_c(arena, ids));
         // Whether a bracket that may open a pair came before.
         let mut opened = paired.is_some();
+        // The pairs around the node visited, followed once through the list.
+        let mut around = PairsAround::default();
         for (index, &id) in ids.iter().enumerate() {
             if self.error.is_some() {
                 return;
@@ -847,7 +883,7 @@ impl UnicodeMathLossVisitor {
                     let glyph = arena.str_val(sid);
                     if opened
                         && marks_in_pair(kind, glyph)
-                        && within_pair(
+                        && around.within(
                             arena,
                             ids,
                             paired.get_or_insert_with(|| fixed_pairs_c(arena, ids)),
@@ -1187,9 +1223,7 @@ fn write_compact_limited_validated(
         Some(WrittenExpression {
             roots: expr.roots,
             depth_limit,
-            base: first_base(depth_limit),
-            deep: None,
-            unchecked: false,
+            base: None,
         }),
     );
     write_nodes_c_with_style(
@@ -1198,227 +1232,19 @@ fn write_compact_limited_validated(
         expr.roots,
         MathStyle::from(expr.display),
     );
-    let unchecked = out
+    let too_deep = out
         .expression
         .as_ref()
-        .is_some_and(|expression| expression.unchecked);
+        .is_some_and(|expression| expression.base == Some(None));
     out.settle();
-    if unchecked {
-        return write_compact_checked(expr, buffer, depth_limit, first_base(depth_limit));
+    let text = buffer.finish()?;
+    if too_deep {
+        return Err(crate::error::Error::LimitExceeded {
+            kind: crate::error::LimitKind::Depth,
+            limit: depth_limit,
+        });
     }
-    buffer.finish()
-}
-
-/// The base of the grouped scripts written first: two empty atoms, which
-/// the reader nests [`EMPTY_ATOMS_DEPTH`] levels deep even at the top, only
-/// where the depth limit allows them.
-fn first_base(depth_limit: usize) -> GroupedBase {
-    if depth_limit < EMPTY_ATOMS_DEPTH {
-        GroupedBase::Group
-    } else {
-        GroupedBase::EmptyAtoms
-    }
-}
-
-/// Levels the reader takes for a script on two empty atoms (`〖\u{200B}\u{200B}〗^m`)
-/// at the top of an expression.
-const EMPTY_ATOMS_DEPTH: usize = 3;
-
-/// Write `expr` with its grouped scripts on bases of `base`.
-fn write_compact_with_base(
-    expr: &CompactExpr,
-    limits: OutputLimits,
-    depth_limit: usize,
-    base: GroupedBase,
-) -> Result<String> {
-    let mut buffer = OutputBuffer::new(256, limits);
-    let mut out = UnicodeOutput::new(
-        &mut buffer,
-        Some(WrittenExpression {
-            roots: expr.roots,
-            depth_limit,
-            base,
-            deep: Some(false),
-            unchecked: false,
-        }),
-    );
-    write_nodes_c_with_style(
-        &mut out,
-        &expr.arena,
-        expr.roots,
-        MathStyle::from(expr.display),
-    );
-    out.settle();
-    buffer.finish()
-}
-
-/// Keep the output of `expr` in `written`, whose grouped scripts may take
-/// it past `depth_limit`, if the reader takes it within that depth; else
-/// the first other spelling it takes: a group for each grouped script, then
-/// either spelling with its brackets of fixed size written flat (`\(` for
-/// `├0(`), kept only if read back and written again it is the spelling it
-/// stands for. If none, the output is too deep for the reader: an error,
-/// never output the reader rejects or reads with other scripts.
-///
-/// Under a byte limit a spelling is read to be rejected only if written in
-/// full, so each is written within that limit and [`spelling_room`] more,
-/// the most by which a spelling tried may be longer than one after it: a
-/// spelling past that is past the limit, and so is every one after it.
-/// The output is so that of no byte limit or an output limit error.
-#[cold]
-#[inline(never)]
-fn write_compact_checked(
-    expr: &CompactExpr,
-    written: OutputBuffer,
-    depth_limit: usize,
-    written_base: GroupedBase,
-) -> Result<String> {
-    use crate::error::Error;
-    let (first, limits) = written.finish_keeping_limits();
-    let ceiling = limits.max_bytes;
-    let within_ceiling = |text: String| match ceiling {
-        Some(limit) if text.len() > limit => Err(Error::OutputLimit { limit }),
-        _ => Ok(text),
-    };
-    let trial = limits
-        .with_byte_ceiling(ceiling.map(|limit| limit.saturating_add(spelling_room(&expr.arena))));
-    let mut first = Some(first);
-    let mut deep = SmallVec::<[(GroupedBase, String); 2]>::new();
-    let bases = [GroupedBase::EmptyAtoms, GroupedBase::Group];
-    for base in bases.into_iter().skip_while(|&base| base != written_base) {
-        let text = match first.take() {
-            // Past the limit itself: written again within the room.
-            Some(Err(Error::OutputLimit { .. })) | None => {
-                write_compact_with_base(expr, trial.clone(), depth_limit, base)
-            },
-            Some(text) => text,
-        };
-        match text {
-            Ok(text) => {
-                if reads_back_within(&text, depth_limit)? {
-                    return within_ceiling(text);
-                }
-                deep.push((base, text));
-            },
-            Err(Error::OutputLimit { .. }) => {
-                return Err(Error::OutputLimit {
-                    limit: ceiling.unwrap_or_default(),
-                });
-            },
-            Err(error) => return Err(error),
-        }
-    }
-    for (base, text) in &deep {
-        if let Some(flat) = flat_fixed_sides(text)
-            && reads_back_within(&flat, depth_limit)?
-            && rewrites_as(&flat, text, *base, depth_limit)?
-        {
-            return within_ceiling(flat);
-        }
-    }
-    Err(Error::LimitExceeded {
-        kind: crate::error::LimitKind::Depth,
-        limit: depth_limit,
-    })
-}
-
-/// The most bytes by which a spelling [`write_compact_checked`] tries may
-/// be longer than one it tries after it: two empty atoms and a blank
-/// (`〖\u{200B}\u{200B}〗^m `) take a byte more than a group (`〖〖〗^m〗`)
-/// for each script, and a bracket of fixed size (`├0(`) three more than a
-/// flat one (`\(`).
-fn spelling_room(arena: &AstArena) -> usize {
-    arena
-        .nodes()
-        .iter()
-        .map(|node| match *node {
-            CompactNode::Subscript { .. }
-            | CompactNode::Superscript { .. }
-            | CompactNode::SubSup { .. } => 4,
-            CompactNode::Symbol(_, sid)
-                if FixedDelimiter::bracket(arena.str_val(sid)).is_some() =>
-            {
-                3
-            },
-            _ => 0,
-        })
-        .sum()
-}
-
-/// Whether the reader takes `text` within `depth_limit`. A request out of
-/// work or cancelled stops here; output the reader rejects for its syntax
-/// does so whatever the bases of its scripts.
-fn reads_back_within(text: &str, depth_limit: usize) -> Result<bool> {
-    let config = Config::default().with_max_depth(depth_limit);
-    match crate::convert::from_unicode_math_with(text, &config) {
-        Ok(_) => Ok(true),
-        Err(error) => match error {
-            crate::error::Error::LimitExceeded {
-                kind: crate::error::LimitKind::Depth,
-                ..
-            } => Ok(false),
-            error @ (crate::error::Error::RequestCancelled
-            | crate::error::Error::LimitExceeded { .. }) => Err(error),
-            _ => Ok(true),
-        },
-    }
-}
-
-/// `text` with each bracket of fixed size of size 0 written flat, as a
-/// literal (`\(` for `├0(`, `\)` for `┤0)`), which the reader does not
-/// nest; `None` if it has none.
-fn flat_fixed_sides(text: &str) -> Option<String> {
-    let mut flat = String::with_capacity(text.len());
-    let mut changed = false;
-    let mut quoted = false;
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        flat.push(c);
-        match c {
-            '\\' => {
-                if let Some(next) = chars.next() {
-                    flat.push(next);
-                }
-            },
-            '"' => quoted = !quoted,
-            '├' | '┤' if !quoted && chars.peek() == Some(&'0') => {
-                let mut after = chars.clone();
-                after.next();
-                let bracket = after.next();
-                if bracket.is_some_and(|b| {
-                    if c == '├' {
-                        matches!(b, '(' | '[' | '{')
-                    } else {
-                        matches!(b, ')' | ']' | '}')
-                    }
-                }) {
-                    flat.pop();
-                    flat.push('\\');
-                    chars.next();
-                    changed = true;
-                }
-            },
-            _ => {},
-        }
-    }
-    changed.then_some(flat)
-}
-
-/// Whether `flat`, read back within `depth_limit` and written again with
-/// grouped scripts on bases of `base`, is `spelling`: the same scripts on
-/// the same bases, and the same pairs.
-fn rewrites_as(flat: &str, spelling: &str, base: GroupedBase, depth_limit: usize) -> Result<bool> {
-    let config = Config::default().with_max_depth(depth_limit);
-    let Ok(read) = crate::convert::from_unicode_math_with(flat, &config) else {
-        return Ok(false);
-    };
-    let again = write_compact_with_base(
-        read.compact_expr(),
-        OutputLimits::unlimited(),
-        depth_limit,
-        base,
-    )?;
-    Ok(again == spelling)
+    Ok(text)
 }
 
 /// The base of the node at `index` of `children`, a script on nothing,
@@ -1440,32 +1266,42 @@ fn grouped_script_base(
 }
 
 /// How a script on nothing written in a group of its own takes a base in the
-/// expression being written (see [`GroupedBase`]). An expression whose output
-/// might not read back within the depth limit with such bases is read back
-/// before it is kept (see [`write_compact_checked`]).
+/// expression being written (see [`GroupedBase`]): two empty atoms, where a
+/// bound on the depth of each path of the reader proves the output within
+/// the depth limit (see [`reads_within`]). Else the write fails as too deep
+/// once done, so no output the reader may reject is kept. A group around
+/// the script is no spelling to fall back on: it reads back as an inner
+/// atom, spaced and written again apart from what follows, and nested in
+/// prescripts (`(^(^〖〖〗^m〗a)x)x`) it is read past the reader's node limit.
 #[cold]
 #[inline(never)]
 fn grouped_base(out: &mut dyn UnicodeSink, arena: &AstArena) -> GroupedBase {
+    // An output past its byte limit is not kept, whatever its depth.
+    if out.stopped() {
+        return GroupedBase::Group;
+    }
     // Only the output of a whole expression knows its roots.
     let Some(expression) = out.written_expression() else {
         return GroupedBase::Group;
     };
     let (roots, limit) = (expression.roots, expression.depth_limit);
-    let deep = *expression.deep.get_or_insert_with(|| {
-        !reads_within(arena, roots, limit.saturating_sub(GROUPED_BASE_ROOM))
+    let base = *expression.base.get_or_insert_with(|| {
+        reads_within(arena, roots, limit.saturating_sub(EMPTY_ATOMS_ROOM))
+            .then_some(GroupedBase::EmptyAtoms)
     });
-    expression.unchecked |= deep;
-    expression.base
+    base.unwrap_or(GroupedBase::Group)
 }
 
-/// Levels the reader nests the base of two empty atoms below its script.
-const GROUPED_BASE_ROOM: usize = 2;
+/// Levels the reader may take for a script on two empty atoms past one on
+/// an operand: `〖\u{200B}\u{200B}〗^m` takes three where `x^m` takes one.
+const EMPTY_ATOMS_ROOM: usize = 2;
 
 /// Whether the reader surely takes the output of the nodes under `roots`
 /// of `arena` within `limit` levels: a bound on its depth for each path,
-/// [`READ_LEVELS`] for each node and two for each bracket written before
-/// a node in its list (which the reader may nest), stays within it. A node
-/// shared by paths is followed again only when found deeper.
+/// [`READ_LEVELS`] for each node (one for a list) and two for each bracket
+/// written before a node in its list (which the reader may nest), stays
+/// within it. A node shared by paths is followed again only when found
+/// deeper.
 fn reads_within(arena: &AstArena, roots: crate::ast::compact::NodeSpan, limit: usize) -> bool {
     let count = arena.nodes().len();
     // Each node adds at most its levels and two for a bracket.
@@ -1496,12 +1332,22 @@ fn reads_within(arena: &AstArena, roots: crate::ast::compact::NodeSpan, limit: u
     // In a list, a bracket not yet closed may nest what follows it.
     let list = |stack: &mut Vec<(NodeId, usize)>, children: &[NodeId], depth: usize| {
         let mut open: SmallVec<[char; 8]> = SmallVec::new();
-        for &child in children {
+        // The sides of fixed size the writer pairs (`├0[a,b┤0)`), which the
+        // reader pairs as written, whatever their glyphs.
+        let paired = fixed_pairs_c(arena, children);
+        let mut sides = paired.iter().peekable();
+        for (index, &child) in children.iter().enumerate() {
             if !meet(stack, child, depth + 2 * open.len()) {
                 return false;
             }
-            if let Some(&CompactNode::Symbol(kind, sid)) = arena.try_node(child) {
-                read_bracket(&mut open, kind, arena.str_val(sid));
+            if sides.next_if_eq(&&index).is_some() {
+                if fixed_delimiter_c(arena, child).is_some_and(|side| side.opens == Some(true)) {
+                    open.push('├');
+                } else if let Some(side) = open.iter().rposition(|&c| c == '├') {
+                    open.truncate(side);
+                }
+            } else if let Some((kind, glyph)) = bracket_symbol(arena, child) {
+                read_bracket(&mut open, kind, glyph);
             }
         }
         true
@@ -1521,9 +1367,12 @@ fn reads_within(arena: &AstArena, roots: crate::ast::compact::NodeSpan, limit: u
         *seen = depth as u8;
         let below = depth + READ_LEVELS;
         let within = match *arena.node(id) {
+            // A list takes at most the one level of a group around it.
             CompactNode::Row(span) | CompactNode::Styled(_, span) => {
-                list(&mut stack, arena.children(span), below)
+                list(&mut stack, arena.children(span), depth + 1)
             },
+            // A fence's content is a list in its sides.
+            CompactNode::Fenced { content, .. } => list(&mut stack, arena.children(content), below),
             CompactNode::Subscript { base, sub: script }
             | CompactNode::Superscript { base, sup: script } => {
                 meet(&mut stack, base, below) && meet(&mut stack, script, below)
@@ -1539,16 +1388,48 @@ fn reads_within(arena: &AstArena, roots: crate::ast::compact::NodeSpan, limit: u
     true
 }
 
-/// Reader levels a node of the source may take in a bound on the depth of
-/// its output (see [`reads_within`]).
-const READ_LEVELS: usize = 3;
+/// Reader levels a node of the source other than a list may take in a
+/// bound on the depth of its output (see [`reads_within`]): two, as one
+/// written in a bracket of its own does (`✎(red&a)`, `▭(a)`, `├|a┤|`),
+/// where most take one.
+const READ_LEVELS: usize = 2;
+
+/// The symbol of the node `id` of a list that may open or close a bracket:
+/// a symbol, one of a size or class of its own (`\bigl|`), or the base of a
+/// script on one (`┤0)^2`, `|^2`).
+fn bracket_symbol(arena: &AstArena, mut id: NodeId) -> Option<(SymbolKind, &str)> {
+    loop {
+        match *arena.try_node(id)? {
+            CompactNode::Symbol(kind, sid) => return Some((kind, arena.str_val(sid))),
+            CompactNode::Subscript { base, .. }
+            | CompactNode::Superscript { base, .. }
+            | CompactNode::SubSup { base, .. } => id = base,
+            CompactNode::Scaled { content, .. } | CompactNode::MathAtom { content, .. } => {
+                id = content;
+            },
+            _ => return None,
+        }
+    }
+}
 
 /// Follow the brackets of a list that are not yet closed in `open`, given
-/// its next symbol: an opening bracket or a bar is pushed (a bar may open),
-/// a closing bracket pops its own opening one only, so `open` holds at least
-/// the brackets the reader may nest what follows in.
+/// its next symbol, so that `open` holds at least the brackets the reader
+/// may nest what follows in. An opening bracket is pushed, and a closing
+/// bracket pops its own opening one only. A bar (`|`, `‖`) pops one on top
+/// and is pushed otherwise: the reader never nests a pair of bars in a list
+/// (`|a+|b||` reads within one level); it nests one only where a script or
+/// an operand starts with it (`x^|a|`, `|a|/b`), which is a node of its own
+/// and so counted for itself.
 fn read_bracket(open: &mut SmallVec<[char; 8]>, kind: SymbolKind, glyph: &str) {
     let c = single_char(glyph);
+    if let Some(bar @ ('|' | '\u{2016}')) = c {
+        if open.last() == Some(&bar) {
+            open.pop();
+        } else {
+            open.push(bar);
+        }
+        return;
+    }
     let opening = match c {
         Some('〗') => Some('〖'),
         Some(c) => crate::reader::unicode_math::opening_fence(c).filter(|&o| o != c),
@@ -1562,7 +1443,7 @@ fn read_bracket(open: &mut SmallVec<[char; 8]>, kind: SymbolKind, glyph: &str) {
         || c.is_some_and(|c| {
             matches!(
                 c,
-                '(' | '[' | '{' | '〖' | '|' | '\u{2016}' | '\u{27E8}' | '\u{2308}' | '\u{230A}'
+                '(' | '[' | '{' | '〖' | '\u{27E8}' | '\u{2308}' | '\u{230A}'
             )
         })
     {
@@ -2137,6 +2018,9 @@ fn fixed_middle(kind: SymbolKind, glyph: &str) -> Option<char> {
 fn ordinary_middle(glyph: &str) -> Option<char> {
     single_char(glyph).filter(|&c| match c {
         c if c.is_ascii() => c.is_ascii_alphanumeric(),
+        // A combining mark of its own, which written bare would be an
+        // accent on what is before it (`x́`).
+        '\u{0300}'..='\u{036F}' | '\u{20D0}'..='\u{20FF}' => true,
         // Punctuation, arrows, operators, technical signs, shapes: no
         // letter or digit, and most ordinary symbols (a quick answer). The
         // dingbat digits (`❶`, U+2776 to U+2793) are numbers.
@@ -2153,18 +2037,41 @@ fn ordinary_middle(glyph: &str) -> Option<char> {
 ///
 /// After a character the reader keeps as text (`☃`, not a literal `\├`)
 /// the input from it on is recovered as text, which would show the marks:
-/// there the glyph is written alone, as part of that text (`☃0`).
+/// there the glyph is written alone, as part of that text (`☃0`). A
+/// combining mark, which on that text would be an accent once it is quoted
+/// (`"☃"́`), takes that character into its null sides instead, as a symbol
+/// after its mark (`├0 ║☃║́┤0 `), unless text is recovered before it too.
 #[cold]
 #[inline(never)]
 fn write_lone_middle(out: &mut dyn UnicodeSink, glyph: &str) {
     let mut tail = out.chars().rev();
-    if tail.next().is_some_and(starts_text) && tail.next() != Some('\\') {
-        out.push_str(glyph);
-        return;
+    let last = tail.next();
+    if let Some(last) = last.filter(|&c| starts_text(c)) {
+        let before = tail.next();
+        if before == Some('\\') {
+            // A literal: the glyph goes between null sides below.
+        } else if is_combining_mark(glyph) && !before.is_some_and(starts_text) {
+            out.truncate(out.len() - last.len_utf8());
+            out.push_str("├0 ║");
+            out.push(last);
+            out.push('║');
+            out.push_str(glyph);
+            out.push_str("┤0 ");
+            return;
+        } else {
+            out.push_str(glyph);
+            return;
+        }
     }
     out.push_str("├0 ║");
     out.push_str(glyph);
     out.push_str("┤0 ");
+}
+
+/// Whether `glyph` is a combining mark of its own (see [`ordinary_middle`]).
+fn is_combining_mark(glyph: &str) -> bool {
+    single_char(glyph)
+        .is_some_and(|c| matches!(c, '\u{0300}'..='\u{036F}' | '\u{20D0}'..='\u{20FF}'))
 }
 
 /// A separator glyph in a pair of delimiters of fixed size: a letter or
@@ -2936,15 +2843,36 @@ fn next_grouped(grouped: &mut SmallVec<[usize; 2]>, index: usize) -> bool {
 }
 
 /// Give the script on nothing written from `start` on, in a run of a math
-/// alphabet with more after it, a base of its own (see [`group_script`]),
-/// ended by a blank where that base is two empty atoms.
+/// alphabet with `rest` after it, a base of its own (see [`group_script`]),
+/// ended by a blank where that base is two empty atoms, or where text is
+/// next, as a list sets text apart from a group before it (`〖〖〗^2〗 "t"`).
+/// Returns whether that base is a group around the script, which ends as
+/// a group does.
 #[cold]
 #[inline(never)]
-fn group_styled_script(out: &mut dyn UnicodeSink, arena: &AstArena, start: usize) {
+fn group_styled_script(
+    out: &mut dyn UnicodeSink,
+    arena: &AstArena,
+    start: usize,
+    rest: &[NodeId],
+) -> bool {
     let base = grouped_base(out, arena);
-    if group_script(out, start, base == GroupedBase::EmptyAtoms) {
+    let text_next = || {
+        rest.iter()
+            .map(|&id| arena.node(id))
+            .find(|node| {
+                !matches!(
+                    node,
+                    CompactNode::StyleSwitch(_) | CompactNode::SizeScale(_)
+                )
+            })
+            .is_some_and(|node| matches!(node, CompactNode::Text(..)))
+    };
+    let empty_atoms = group_script(out, start, base == GroupedBase::EmptyAtoms);
+    if empty_atoms || text_next() {
         out.push(' ');
     }
+    !empty_atoms
 }
 
 /// Write a script on nothing in a group of its own (see
@@ -2975,20 +2903,35 @@ fn writes_bare_symbol(kind: SymbolKind, glyph: &str) -> bool {
         && !quotes_name(glyph)
 }
 
-/// Whether the node at `index` of `ids` is between a pair of delimiters of
-/// fixed size of `paired`, the pairs of the list.
-#[cold]
-#[inline(never)]
-fn within_pair(arena: &AstArena, ids: &[NodeId], paired: &Pairs, index: usize) -> bool {
-    let mut within = 0_usize;
-    for &side in paired.iter().take_while(|&&side| side < index) {
-        if fixed_delimiter_c(arena, ids[side]).is_some_and(|side| side.opens == Some(true)) {
-            within += 1;
-        } else {
-            within = within.saturating_sub(1);
+/// The pairs of delimiters of fixed size of a list around its nodes, asked
+/// of each in order (see [`PairsAround::within`]).
+#[derive(Default)]
+struct PairsAround {
+    /// The sides of the pairs followed, in order.
+    sides: usize,
+    /// The pairs open after them.
+    open: usize,
+}
+
+impl PairsAround {
+    /// Whether the node at `index` of `ids`, at or past every node asked
+    /// before, is between a pair of delimiters of fixed size of `paired`,
+    /// the pairs of the list. Each side is followed once.
+    #[cold]
+    #[inline(never)]
+    fn within(&mut self, arena: &AstArena, ids: &[NodeId], paired: &Pairs, index: usize) -> bool {
+        while let Some(&side) = paired.get(self.sides)
+            && side < index
+        {
+            if fixed_delimiter_c(arena, ids[side]).is_some_and(|side| side.opens == Some(true)) {
+                self.open += 1;
+            } else {
+                self.open = self.open.saturating_sub(1);
+            }
+            self.sides += 1;
         }
+        self.open > 0
     }
-    within > 0
 }
 
 /// Whether a symbol of a list, between a pair of delimiters of fixed size,
@@ -6920,7 +6863,7 @@ fn write_styled_children_c(
             index += run.len;
             continue;
         }
-        let terminates = needs_operator_terminator_c(arena, child_id, current_style);
+        let mut terminates = needs_operator_terminator_c(arena, child_id, current_style);
         match child {
             CompactNode::Identifier(sid) | CompactNode::Number(sid) | CompactNode::Text(_, sid) => {
                 for ch in arena.str_val(sid).chars() {
@@ -6950,8 +6893,9 @@ fn write_styled_children_c(
                     CompactNode::StyleSwitch(_) | CompactNode::SizeScale(_)
                 )
             })
+            && group_styled_script(out, arena, start, &children[index + 1..])
         {
-            group_styled_script(out, arena, start);
+            terminates = false;
         }
         separate_after_script(
             out,
@@ -8350,6 +8294,9 @@ fn write_nodes_c_tracking(
         // A script on nothing whose base is written as a group of its own
         // (see [`group_script`]): it ends as the script does.
         let mut script_grouped = false;
+        // A script on nothing in a group around it (`〖〖〗^m〗`): it ends
+        // as a group does.
+        let mut group_closed = false;
         let mut grouped_script = None;
         let identifier_like = matches!(node, CompactNode::Identifier(_) | CompactNode::Number(_));
         let paired_here = !identifier_like
@@ -8396,6 +8343,7 @@ fn write_nodes_c_tracking(
         {
             write_node_c(out, arena, selected, current_style);
             script_grouped = group_script(out, start, base == GroupedBase::EmptyAtoms);
+            group_closed = !script_grouped;
         } else if identifier {
             write_word_c(out, arena, selected);
         } else if grouped {
@@ -8487,6 +8435,9 @@ fn write_nodes_c_tracking(
         previous = (!atom).then_some((selected, current_style));
         if let Some(script) = grouped_script {
             previous = Some((script, current_style));
+        }
+        if group_closed {
+            previous = None;
         }
         takes_prime = !opened;
         let written = if fenced_here {
@@ -8646,13 +8597,13 @@ mod tests {
     }
 
     #[test]
-    fn separator_glyphs_are_the_letters_and_digits() {
+    fn separator_glyphs_are_the_letters_digits_and_marks() {
         for c in (0..=0x2FFF_u32).filter_map(char::from_u32) {
             let glyph = c.encode_utf8(&mut [0; 4]).to_owned();
             let expected = if c.is_ascii() {
                 c.is_ascii_alphanumeric()
             } else {
-                c.is_alphanumeric()
+                c.is_alphanumeric() || super::is_combining_mark(&glyph)
             };
             assert_eq!(ordinary_middle(&glyph).is_some(), expected, "{c:?}");
         }

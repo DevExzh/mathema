@@ -251,19 +251,6 @@ impl OutputBuffer {
             None => Ok(self.text),
         }
     }
-
-    /// [`Self::finish`], with the limits this output was written under, for
-    /// another write.
-    pub(crate) fn finish_keeping_limits(mut self) -> (Result<String>, OutputLimits) {
-        if !self.stopped() && self.poll_at != usize::MAX {
-            self.poll();
-        }
-        let text = match self.failure {
-            Some(failure) => Err(failure.into_error()),
-            None => Ok(self.text),
-        };
-        (text, self.control.limits)
-    }
 }
 
 impl std::ops::Deref for OutputBuffer {
