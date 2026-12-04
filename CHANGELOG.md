@@ -413,6 +413,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of one operator (`<mrow><mo>∑</mo></mrow>` between atoms); LaTeX still
   drops an empty group, which also stands for `\relax`. The public
   `normalize_expr` now normalizes through the compact tree whenever it fits.
+- The LaTeX writer spells a leading-script base of several atoms as
+  `\mathord{…}` instead of `\mathinner{…}` (`{}^{a}\mathord{V+c}`): one
+  atom still, ordinary as TeX sets the group `{V+c}`, so it reads back as the
+  tree it was written from.
 - A parsed `ConvertResult` shares one normalized tree among the targets that
   normalize alike (OMML and UnicodeMath without colors or attributes, and
   every target read from MTEF) instead of building one per target.

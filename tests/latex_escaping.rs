@@ -2741,3 +2741,21 @@ fn leading_scripts_of_a_word_are_on_its_first_letter() {
         assert_eq!(mathema::convert(&written, LaTeX, LaTeX).unwrap(), written);
     }
 }
+
+/// Whether a group opens is decided on what its neighbours are once scripts
+/// without a base have settled, past the empty groups that go, and a font
+/// command's lone group opens: each output reads back as itself.
+#[test]
+fn kept_groups_are_written_as_a_fixed_point() {
+    for source in [
+        r"\left({\lim\sum}{}_1{\middle|a}\right)",
+        r"\rm{*\\ x}",
+        r"z{aZ+}$$?",
+        r"{}^a{V+c}",
+    ] {
+        use mathema::{Format, convert};
+        let first = convert(source, Format::LaTeX, Format::LaTeX).unwrap();
+        let second = convert(&first, Format::LaTeX, Format::LaTeX).unwrap();
+        assert_eq!(second, first, "{source}");
+    }
+}

@@ -191,7 +191,7 @@ fn non_attachable_prescript_bases_keep_their_fixed_point() {
     ] {
         let first = from_latex(source).unwrap().to_latex().unwrap();
         assert!(
-            first.contains(r"\mathinner{"),
+            first.contains(r"\mathord{"),
             "non-attachable prescript base lost its atom boundary: {source:?} -> {first:?}"
         );
         assert_eq!(

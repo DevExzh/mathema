@@ -119,7 +119,9 @@ fn empty_base_script_after_a_big_operator_is_its_limit() {
     assert!(bases(&normalized(integral)).is_empty());
     assert_eq!(
         convert(integral, Format::MathML, Format::LaTeX).unwrap(),
-        r"{\int}_C(z)"
+        // The group stays one atom: after the operator `(` would not be
+        // set apart by the thin space an ordinary atom is.
+        r"{\int}_C{(z)}"
     );
     let power =
         "<math><mo>∫</mo><msub><mrow/><mi>C</mi></msub><msup><mi>z</mi><mi>n</mi></msup></math>";

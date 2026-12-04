@@ -360,15 +360,25 @@ impl Reading {
         }
     }
 
+    /// The class of `id`: an invisible operator read as an atom is the
+    /// ordinary atom `\mathord{}`.
+    fn class(self, arena: &AstArena, id: NodeId) -> AtomType {
+        if is_invisible_symbol(arena, id) {
+            AtomType::Ord
+        } else {
+            classify_node_c_in(arena, id, self.style)
+        }
+    }
+
     /// The atom of the node at the start of `ids`, which a binary operator
     /// is only before an atom it can be binary to (as `first_atom_c`).
     fn first_atom(self, arena: &AstArena, ids: &[NodeId]) -> AtomType {
-        let atom = classify_node_c_in(arena, ids[0], self.style);
+        let atom = self.class(arena, ids[0]);
         if atom != AtomType::Bin {
             return atom;
         }
         let next = ids[1..].iter().find(|&&id| !self.skips(arena, id));
-        bin_before(next.map(|&id| classify_node_c_in(arena, id, self.style)))
+        bin_before(next.map(|&id| self.class(arena, id)))
     }
 }
 
@@ -388,30 +398,28 @@ fn gaps(arena: &AstArena, ids: &[NodeId], reading: Reading) -> SmallVec<[Gap; 16
         if let Some(left) = left {
             found.push(gap(SPACING_TABLE[left as usize][current as usize]));
         }
-        previous = Some(right_atom_c(arena, id, current, style));
+        previous = Some(if is_invisible_symbol(arena, id) {
+            current
+        } else {
+            right_atom_c(arena, id, current, style)
+        });
     }
     found
+}
+
+fn is_invisible_symbol(arena: &AstArena, id: NodeId) -> bool {
+    matches!(*arena.node(id), CompactNode::Symbol(_, text) if is_invisible(arena.str_val(text)))
 }
 
 /// Whether `id` is an atom whose class no neighbour changes: what spaces the
 /// atoms after it is the same whatever comes before it.
 fn is_anchor(arena: &AstArena, id: NodeId, reading: Reading) -> bool {
-    !reading.skips(arena, id) && classify_node_c_in(arena, id, reading.style) != AtomType::Bin
+    !reading.skips(arena, id) && reading.class(arena, id) != AtomType::Bin
 }
 
 /// How far the context of a group is looked at before it is kept unopened.
 pub(crate) const CONTEXT: usize = 32;
 
-/// Whether opening the group `group` (a `Row`, possibly empty) between the
-/// nodes `left` and `right` of its list leaves every space TeX puts between
-/// atoms as it was: whether the list then sets as wide, with each atom where
-/// it was. A group is an ordinary atom whose own list starts afresh, so
-/// opening it may turn a binary operator or relation at its edge, or its
-/// neighbours, into another class (`a{+b}`, `{a,}b`, `x={}`).
-///
-/// Only the atoms up to the nearest atom on each side that no neighbour can
-/// reclassify are looked at. A group with a line break is never opened: its
-/// lines would join the list's.
 /// Whether `id` is an ordinary atom in every style and either reading of
 /// invisible operators: no switch, space, group or style choice.
 fn is_plain_ord(arena: &AstArena, id: NodeId) -> bool {
@@ -428,11 +436,27 @@ fn is_plain_ord(arena: &AstArena, id: NodeId) -> bool {
     }
 }
 
+/// Whether opening the group `group` (a `Row`, possibly empty) between the
+/// nodes `left` and `right` of its list leaves every space TeX puts between
+/// atoms as it was: whether the list then sets as wide, with each atom where
+/// it was. A group is an ordinary atom whose own list starts afresh, so
+/// opening it may turn a binary operator or relation at its edge, or its
+/// neighbours, into another class (`a{+b}`, `{a,}b`, `x={}`).
+///
+/// Only the atoms up to the nearest atom on each side that no neighbour can
+/// reclassify are looked at. A group with a line break is never opened: its
+/// lines would join the list's.
+///
+/// An invisible operator (U+2061 to U+2064) is no atom to the renderer, and
+/// may be one in markup that writes it: with `markup` the group opens alike
+/// under both readings. LaTeX writes it as `\mathord{}`, an ordinary atom,
+/// and without `markup` it is read as that.
 pub(crate) fn opening_keeps_spacing(
     arena: &AstArena,
     left: &[NodeId],
     group: NodeId,
     right: &[NodeId],
+    markup: bool,
 ) -> bool {
     let CompactNode::Row(span) = *arena.node(group) else {
         return false;
@@ -478,7 +502,10 @@ pub(crate) fn opening_keeps_spacing(
         &[MathStyle::Text]
     };
     let readings = styles.iter().flat_map(|&style| {
-        [false, true].map(|invisible_atoms| Reading {
+        // The renderer skips an invisible operator, which markup may also
+        // write as an atom; LaTeX writes it as the atom `\mathord{}`.
+        let readings: &[bool] = if markup { &[false, true] } else { &[true] };
+        readings.iter().map(move |&invisible_atoms| Reading {
             style,
             invisible_atoms,
         })
