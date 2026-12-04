@@ -1265,7 +1265,8 @@ fn is_space_node(arena: &AstArena, id: NodeId) -> bool {
 
 /// Whether `id` is an ordinary atom in every style: no switch, space, group,
 /// style choice or `\middle`; a font change only of such atoms; a script
-/// only on one. An invisible operator is written `\mathord{}`.
+/// only on one. An invisible operator is written `\mathord{}`, and a color
+/// as one atom.
 fn is_ordinary(arena: &AstArena, id: NodeId, depth: usize) -> bool {
     use crate::ast::atoms::{AtomType, classify_node_c_in, is_invisible};
     use crate::ast::style::MathStyle;
@@ -1300,6 +1301,9 @@ fn is_ordinary(arena: &AstArena, id: NodeId, depth: usize) -> bool {
         | CompactNode::Middle(_) => false,
         // Written `\mathord{}`.
         CompactNode::Symbol(_, text) if is_invisible(arena.str_val(text)) => true,
+        // Written as one atom: a color group (`{\color{red}+}`), or, where its
+        // color is dropped, `\mathord{\{}`.
+        CompactNode::Color { .. } => true,
         _ => classify_node_c_in(arena, id, MathStyle::Text) == AtomType::Ord,
     }
 }

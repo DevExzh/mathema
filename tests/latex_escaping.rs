@@ -2756,6 +2756,13 @@ fn kept_groups_are_written_as_a_fixed_point() {
         r"r-'_2'-\color{})r{}",
         // `{-:}` opens once `{)d}` has.
         r"{-:}{)d}",
+        // A color is written as one atom (`\mathord{\{}` where its color is
+        // dropped), so the group is decided on it as written.
+        r"*{r\color{}\{}",
+        r"*{r\textcolor{}{\{}}",
+        r"a{r\color{red}(}+",
+        r"={+\textcolor{red}{}\langle}x",
+        r"*{r\large\{}",
     ] {
         use mathema::{Format, convert};
         let first = convert(source, Format::LaTeX, Format::LaTeX).unwrap();
