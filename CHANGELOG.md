@@ -1232,9 +1232,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   table cell ends no row, as in TeX (KaTeX starts a new row): the cell stays
   on one line, with a warning.
 - LaTeX: KaTeX's text symbols `\textbraceleft`, `\textbraceright`,
-  `\textunderscore`, `\textbardbl` and `\dotsx` keep their characters in
-  text (`\text{a\textunderscore b}` is `\text{a\_b}`) instead of being
-  dropped. An accent on one of them reads as before.
+  `\textunderscore` and `\textbardbl` keep their characters in text
+  (`\text{a\textunderscore b}` is `\text{a\_b}`) instead of being dropped.
+  An accent on one of them reads as before.
 - LaTeX: a line break (`\\`, `\newline`, `\cr`) anywhere in a `\sideset`
   group, a script or fraction in it included, is dropped with a warning (TeX
   draws nothing for it) instead of breaking the formula. Strict mode rejects

@@ -50,15 +50,13 @@ pub(super) fn special_letter(name: &str) -> Option<char> {
 }
 
 /// The text of a text-mode symbol command KaTeX knows that no math table
-/// has: `\textbraceleft` is `{`, `\dotsx` (KaTeX's `\ldots\,`) an ellipsis
-/// and a thin space.
+/// has: `\textbraceleft` is `{`.
 pub(super) fn text_symbol(name: &str) -> Option<&'static str> {
     Some(match name {
         "textbraceleft" => "{",
         "textbraceright" => "}",
         "textunderscore" => "_",
         "textbardbl" => "\u{2016}",
-        "dotsx" => "\u{2026}\u{2009}",
         _ => return None,
     })
 }

@@ -163,9 +163,9 @@ fn genfrac_large_operator_is_no_delimiter() {
 }
 
 // KaTeX's text symbols `\textbraceleft`, `\textbraceright`,
-// `\textunderscore`, `\textbardbl` and `\dotsx` keep their characters in
-// text. Any other control word text runs do not decode is dropped without a
-// report, as before, and an accent on one of these symbols reads as before.
+// `\textunderscore` and `\textbardbl` keep their characters in text. Any
+// other control word text runs do not decode is dropped without a report, as
+// before, and an accent on one of these symbols reads as before.
 #[test]
 fn text_symbols_are_kept_in_text() {
     for (input, latex) in [
@@ -173,7 +173,8 @@ fn text_symbols_are_kept_in_text() {
         (r"\text{a\textbraceright b}", r"\text{a\}b}"),
         (r"\text{a\textunderscore b}", r"\text{a\_b}"),
         (r"\text{a\textbardbl b}", "\\text{a\u{2016}b}"),
-        (r"\text{a\dotsx b}", "\\text{a\u{2026}\u{2009}b}"),
+        // KaTeX's `\ldots\,`, which pdfLaTeX cannot spell in text: as before.
+        (r"\text{a\dotsx b}", r"\text{ab}"),
         (r"\text{a\textcircled{x} b}", r"\text{ax b}"),
         (r"\text{a\foo b}", r"\text{ab}"),
         (r"\text{A\normalfont B}", r"\text{AB}"),
