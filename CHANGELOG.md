@@ -144,7 +144,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   MathML length (`RuleThickness::Css`: its `em` is the fraction's own font's)
   are kept apart, and every writer converts between them for the fraction's
   style: a TeX `2pt` is `1.99253pt` in MathML and stays physical under a size
-  change, `18mu` in a script is `0.8197em` for pdfLaTeX, and MathML's `200%`
+  change, `18mu` in a script is `8.197pt` for pdfLaTeX, and MathML's `200%`
   in a script is `0.056em` in LaTeX. One rule decides whether there is a
   rule: a thickness of zero scaled points is none. A TeX dimension is
   scanned as pdfTeX and XeTeX scan it, rounding its decimal fraction to
@@ -158,11 +158,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   MTEF and UnicodeMath write the fraction without a rule and report it. A
   negative MathML length is no rule (MathML Core). The LaTeX writer spells a
   thickness as `\genfrac{…}{…}{<dimen>}{…}` in the fraction's own style
-  (also a style `\genfrac` forces). A rule that a short decimal would not
-  give exactly in TeX's scaled points it spells in scaled points
-  (`linethickness="0.000006103515625em"` is `4sp`, where `0.00001em` scans
-  as 10sp, and a tiny negative rule keeps its sign), with a note when the
-  rule is not a whole number of them. MathML writes `linethickness` with the
+  (also a style `\genfrac` forces). The dimension it writes is what TeX
+  scans to the rule's scaled points (exactly, for a TeX dimension or any
+  whole number of them; otherwise one of the two around it); where a short
+  decimal of the rule's unit would scan to another size
+  (`linethickness="0.00001373291015625em"` is 9sp, but `0.00001em` scans as
+  10sp; a tiny negative rule would scan as none), it writes the points TeX
+  itself prints for the rule (`0.00014pt`), which scan back exactly. A rule
+  beyond TeX's largest dimension, 16383.99998pt, is written as the default
+  rule with a note. The renderer draws a TeX dimension at the scaled points
+  TeX scans (`0.000008in` is 72sp). MathML writes `linethickness` with the
   TeX dimension in `data-mathema-linethickness` for the reader. OMML, MTEF
   and UnicodeMath have no thickness and report its loss. Rendering follows
   TeXBook Rule 15 for a TeX dimension: the rule is θ thick and clears the

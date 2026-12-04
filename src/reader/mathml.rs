@@ -5448,11 +5448,16 @@ fn rule_thickness(
     let visible = RuleThickness::parse_mathml(value);
     if let Some(tex) = get_attr(start, crate::writer::mathml::LINETHICKNESS_ATTRIBUTE)
         && let Some(tex) = RuleThickness::parse_tex_length(&tex)
+        // A dimension TeX could hold, as the reader of LaTeX requires.
+        && tex.scaled_points(style, false).is_some()
     {
         let mut written = String::new();
         tex.write_mathml(&mut written, style);
         if written == value.trim()
-            || visible.is_some() && RuleThickness::parse_mathml(&written) == visible
+            || visible.is_some_and(|visible| {
+                RuleThickness::parse_mathml(&written)
+                    .is_some_and(|written| written.same_css_length(visible))
+            })
         {
             return Some(tex);
         }

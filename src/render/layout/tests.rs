@@ -3993,14 +3993,20 @@ fn fraction_rule_has_the_given_thickness_on_heap_and_arena() {
     }
 
     let default_script = TexParams::for_size_class(1).rule_thickness * 0.7;
+    // A TeX dimension is drawn as TeX scans it: the scaled points pdfTeX
+    // and XeTeX store, in ten-point ems.
+    let sp = |sp: i32| f64::from(sp) / 655_360.0;
     let cases = [
-        (r"\genfrac{}{}{2pt}{}{a}{b}", 0.2),
-        (r"\scriptstyle\genfrac{}{}{2pt}{}{a}{b}", 0.2),
-        (r"\scriptstyle\genfrac{}{}{.1em}{}{a}{b}", 0.1),
+        (r"\genfrac{}{}{2pt}{}{a}{b}", sp(131_072)),
+        (r"\scriptstyle\genfrac{}{}{2pt}{}{a}{b}", sp(131_072)),
+        (r"\scriptstyle\genfrac{}{}{.1em}{}{a}{b}", sp(65_540)),
         (r"\genfrac{}{}{18mu}{}{a}{b}", 1.0),
         (r"\scriptstyle\genfrac{}{}{18mu}{}{a}{b}", 1.171 * 0.7),
-        (r"\genfrac{}{}{1in}{}{a}{b}", 7.227),
-        (r"\genfrac{}{}{2px}{}{a}{b}", 0.2 * 803.0 / 800.0),
+        (r"\genfrac{}{}{1in}{}{a}{b}", sp(4_736_286)),
+        // pdfTeX's px is the big point.
+        (r"\genfrac{}{}{2px}{}{a}{b}", sp(131_563)),
+        (r"{a\above 0.000008in b}", sp(72)),
+        (r"{a\above 1.99sp b}", sp(1)),
         (r"\genfrac{}{}{-1pt}{}{a}{b}", f64::NAN),
         (r"\scriptstyle\frac{a}{b}", default_script),
     ];

@@ -252,16 +252,13 @@ fn negative_tex_rules_keep_their_shifts_where_they_can() {
         "{diagnostics:?}"
     );
     // A tiny negative rule keeps its sign for pdfLaTeX, which reads
-    // `-0.000001666666667em` as 0sp: it is spelled in scaled points.
+    // `-0.000001666666667em` as 0sp: it is spelled as TeX prints -1sp.
     let pdf = Config::default().with_latex_profile(LatexProfile::PdfLaTeX);
     let tiny = from_latex(r"\textstyle{a\above -0.00003mu b}").unwrap();
     let (latex, diagnostics) =
         mathema::write_expr_with_diagnostics(&tiny.expr(), mathema::Format::LaTeX, &pdf).unwrap();
-    assert!(latex.contains("{-1sp}"), "{latex}");
-    assert!(
-        diagnostics.iter().any(|d| d.message.contains("-1sp")),
-        "{diagnostics:?}"
-    );
+    assert!(latex.contains("{-0.00002pt}"), "{latex}");
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let (kind, thickness) = latex_fraction(&latex);
     assert_eq!(kind, FractionKind::Normal, "{latex}");
     assert!(thickness.is_some_and(RuleThickness::is_negative), "{latex}");
@@ -320,17 +317,49 @@ fn latex_profiles_spell_units_their_consumer_reads() {
             r"\genfrac{}{}{1.5bp}{}{a}{b}"
         );
     }
-    // 18mu in a script is the script font's quad: 8.197pt, not 10pt.
+    // A rule beyond TeX's largest dimension is written as the default rule,
+    // with a note, as it was before thicknesses were kept.
+    for value in ["16384pt", "3000em"] {
+        let parsed = from_mathml(&format!(
+            r#"<math><mfrac linethickness="{value}"><mi>a</mi><mi>b</mi></mfrac></math>"#
+        ))
+        .unwrap();
+        for config in [Config::default(), pdf] {
+            let (latex, diagnostics) = mathema::write_expr_with_diagnostics(
+                &parsed.expr(),
+                mathema::Format::LaTeX,
+                &config,
+            )
+            .unwrap();
+            assert_eq!(latex, r"\genfrac{}{}{}{}{a}{b}", "{value}");
+            assert!(
+                diagnostics
+                    .iter()
+                    .any(|d| d.message.contains("largest dimension")),
+                "{value}: {diagnostics:?}"
+            );
+        }
+    }
+    // A coefficient in `sp` above 32767 is read as TeX reads it.
+    assert_eq!(
+        from_latex(r"{a\above 32768.999999999999sp b}")
+            .unwrap()
+            .to_latex()
+            .unwrap(),
+        r"\genfrac{}{}{32768sp}{}{a}{b}"
+    );
+    // 18mu in a script is the script font's quad: 8.197pt, not 10pt, which
+    // no decimal of ems (a multiple of 10sp) is.
     let script = from_latex(r"x^{\genfrac{}{}{18mu}{}{a}{b}}").unwrap();
     assert_eq!(
         script.to_latex_with(&pdf).unwrap(),
-        r"x^{\genfrac{}{}{0.8197em}{}{a}{b}}"
+        r"x^{\genfrac{}{}{8.197pt}{}{a}{b}}"
     );
     // A multiple multiplies the font's rule at the fraction's own size:
     // 0.028em in a script; an em of MathML is the script font's.
     for (value, latex) in [
         ("200%", r"x^{\genfrac{}{}{0.056em}{}{a}{b}}"),
-        ("0.1em", r"x^{\genfrac{}{}{0.07em}{}{a}{b}}"),
+        ("0.1em", r"x^{\genfrac{}{}{0.7pt}{}{a}{b}}"),
         ("2px", r"x^{\genfrac{}{}{1.5bp}{}{a}{b}}"),
     ] {
         let input = format!(
@@ -456,7 +485,7 @@ fn every_spelling_keeps_the_effective_width() {
     // (`0.00001em`) would scan as 10sp.
     let exact = from_mathml(&mfrac("0.000006103515625em")).unwrap();
     let (latex, diagnostics) = exact.to_latex_with_diagnostics().unwrap();
-    assert_eq!(latex, r"\genfrac{}{}{4sp}{}{a}{b}");
+    assert_eq!(latex, r"\genfrac{}{}{0.00006pt}{}{a}{b}");
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     for value in ["0.000004em", "0.002%", "0.00002px", "0.00001pt"] {
         let parsed = from_mathml(&mfrac(value)).unwrap();
@@ -576,6 +605,37 @@ fn mathml_writer_and_reader_keep_the_thickness() {
             .contains("{1em}"),
         "{nested}"
     );
+    // A marker beyond TeX's largest dimension is ignored: TeX could not
+    // read it. A negative one TeX can read is kept beside a zero rule.
+    let pdf = Config::default().with_latex_profile(LatexProfile::PdfLaTeX);
+    for (marker, latex) in [
+        ("-20000pt", r"\genfrac{}{}{0pt}{}{a}{b}"),
+        ("-1pt", r"\genfrac{}{}{-1pt}{}{a}{b}"),
+    ] {
+        let xml = format!(
+            r#"<math><mfrac linethickness="0" data-mathema-linethickness="{marker}"><mi>a</mi><mi>b</mi></mfrac></math>"#
+        );
+        let parsed = from_mathml(&xml).unwrap();
+        for config in [Config::default(), pdf] {
+            assert_eq!(
+                mathema::write_expr(&parsed.expr(), mathema::Format::LaTeX, &config).unwrap(),
+                latex,
+                "{marker}"
+            );
+        }
+    }
+    // Absolute lengths are compared by their size: each of these is the
+    // `0.1in` the marker was written for, so the TeX length stays.
+    for visible in ["0.1in", "9.6px", "7.2pt", "0.254cm", "2.54mm", "0.6pc"] {
+        let xml = format!(
+            r#"<math display="block"><mfrac linethickness="{visible}" data-mathema-linethickness="0.1in"><mi>a</mi><mi>b</mi></mfrac></math>"#
+        );
+        assert_eq!(
+            fraction(&from_mathml(&xml).unwrap().expr().nodes),
+            Some((FractionKind::Normal, length(1, 10, LengthUnit::In))),
+            "{visible}"
+        );
+    }
     // A spelling of the same number keeps the TeX length, in display style
     // too.
     for math in ["<math>", r#"<math display="block">"#] {
@@ -635,12 +695,13 @@ fn mathml_reader_reads_lengths_percentages_and_names() {
         let again = from_mathml(&parsed.to_mathml().unwrap()).unwrap();
         assert_eq!(again.expr(), parsed.expr(), "{value}");
     }
-    // Multiples of the default rule (0.04em in text style) are ems in LaTeX.
+    // Multiples of the default rule (0.04em in text style) in LaTeX: in
+    // points as TeX prints them where no decimal of ems scans to the rule.
     for (value, latex) in [
-        ("200%", r"\genfrac{}{}{0.08em}{}{a}{b}"),
-        ("thin", r"\genfrac{}{}{0.02em}{}{a}{b}"),
-        ("thick", r"\genfrac{}{}{0.08em}{}{a}{b}"),
-        ("thinmathspace", r"\genfrac{}{}{0.16667em}{}{a}{b}"),
+        ("200%", r"\genfrac{}{}{0.8pt}{}{a}{b}"),
+        ("thin", r"\genfrac{}{}{0.2pt}{}{a}{b}"),
+        ("thick", r"\genfrac{}{}{0.8pt}{}{a}{b}"),
+        ("thinmathspace", r"\genfrac{}{}{1.66667pt}{}{a}{b}"),
     ] {
         let input =
             format!(r#"<math><mfrac linethickness="{value}"><mi>a</mi><mi>b</mi></mfrac></math>"#);

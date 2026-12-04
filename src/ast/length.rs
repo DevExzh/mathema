@@ -183,6 +183,9 @@ const DEFAULT_RULE_PT: f64 = 0.4;
 /// Scaled points per nominal ten-point em.
 const SP_PER_EM: f64 = 655_360.0;
 
+/// TeX's largest dimension, 16383.99998pt, in scaled points.
+pub(crate) const MAX_SP: i64 = (1 << 30) - 1;
+
 /// The rule a MathML multiple (`100%`, `thin`) multiplies: Latin Modern
 /// Math's `FractionRuleThickness`, in ems of the fraction's own size at every
 /// size (MathML Core), where TeX's script fonts would give 0.049.
@@ -273,7 +276,8 @@ impl RuleThickness {
         use super::SpaceBasis;
         match self {
             Self::Length { value, unit } => {
-                let em = value.as_f64() * unit.per_unit().as_f64();
+                // The dimension TeX scans, which the LaTeX writer spells.
+                let em = tex_sp(value, unit) as f64 / SP_PER_EM;
                 super::style::space_width_in_em_f64(em, unit.tex_basis(), style, size_scale)
             },
             Self::Css { value, unit } => {
@@ -290,17 +294,41 @@ impl RuleThickness {
         }
     }
 
-    /// The scaled points a LaTeX spelling of the thickness in `style` stands
-    /// for at the nominal ten-point size: a TeX dimension as TeX scans it in
-    /// its own unit, otherwise its exact size (`mu_as_em` when `mu` is
-    /// spelled in the text font's ems).
-    pub(crate) fn intended_sp(self, style: super::style::MathStyle, mu_as_em: bool) -> f64 {
-        match self {
+    /// The thickness in TeX's scaled points at the nominal ten-point size in
+    /// `style`, the one value the LaTeX writer spells and the renderer
+    /// draws: a TeX dimension as TeX scans it in its own unit, a whole
+    /// number (`mu_as_em` when `mu` is spelled in the text font's ems); any
+    /// other its exact size. `None` beyond TeX's largest dimension,
+    /// 16383.99998pt.
+    pub(crate) fn scaled_points(
+        self,
+        style: super::style::MathStyle,
+        mu_as_em: bool,
+    ) -> Option<f64> {
+        let sp = match self {
             Self::Length { value, unit } if unit != LengthUnit::Mu || !mu_as_em => {
                 tex_sp(value, unit) as f64
             },
             Self::Css { unit, .. } if !unit.is_font_relative() => self.nominal_sp(),
             _ => self.text_em(style) * SP_PER_EM,
+        };
+        (sp.is_finite() && sp.abs() <= MAX_SP as f64).then_some(sp)
+    }
+
+    /// Whether two MathML thicknesses are the same length: equal, or both
+    /// absolute and equal once converted (`0.1in`, `9.6px`, `7.2pt`,
+    /// `2.54mm`).
+    pub(crate) fn same_css_length(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Css { value: a, unit: ua }, Self::Css { value: b, unit: ub })
+                if !ua.is_font_relative() && !ub.is_font_relative() =>
+            {
+                match (product(a, ua.per_unit()), product(b, ub.per_unit())) {
+                    (Some(a), Some(b)) => a == b,
+                    _ => self == other,
+                }
+            },
+            _ => self == other,
         }
     }
 
@@ -416,9 +444,46 @@ pub(crate) fn tex_scanned(decimal: &str, negative: bool, unit: LengthUnit) -> Op
         }
         (a + 1) / 2
     };
-    let scaled = whole.checked_mul(UNITY)?.checked_add(fraction)?;
-    let scaled = i32::try_from(if negative { -scaled } else { scaled }).ok()?;
-    Some(Rational::new(scaled, UNITY as u32))
+    // Reduced before narrowing: a coefficient in `sp` up to TeX's limit
+    // is a whole number, and any other up to 16383 units fits.
+    let (scaled, den) = if unit == LengthUnit::Sp {
+        (whole, 1)
+    } else {
+        (whole.checked_mul(UNITY)?.checked_add(fraction)?, UNITY)
+    };
+    let gcd = gcd_u64(scaled.unsigned_abs(), den as u64).max(1) as i64;
+    let num = i32::try_from(if negative { -scaled } else { scaled } / gcd).ok()?;
+    Some(Rational::new(num, u32::try_from(den / gcd).ok()?))
+}
+
+/// Append `sp` scaled points in points as TeX prints a dimension
+/// (`print_scaled`, TeX: The Program §103): the shortest decimal that TeX
+/// scans back to exactly `sp`.
+pub(crate) fn push_scaled_pt(buf: &mut String, sp: i64) {
+    const UNITY: i64 = 0x10000;
+    if sp < 0 {
+        buf.push('-');
+    }
+    let sp = sp.abs();
+    super::decimal::push_u64(buf, (sp / UNITY) as u64);
+    if sp % UNITY != 0 {
+        buf.push('.');
+        let mut s = 10 * (sp % UNITY) + 5;
+        let mut delta = 10;
+        loop {
+            if delta > UNITY {
+                // Round the last digit.
+                s += 0x8000 - 50000;
+            }
+            buf.push(char::from(b'0' + (s / UNITY) as u8));
+            s = 10 * (s % UNITY);
+            delta *= 10;
+            if s <= delta {
+                break;
+            }
+        }
+    }
+    buf.push_str("pt");
 }
 
 /// The scaled points TeX scans from a dimension as written (`-0.5em`), at
@@ -773,10 +838,25 @@ mod tex_scan_tests {
             ("0.0000076293945313pt", 1),
             ("0.0000076293945312in", 0),
             ("0.000008in", 72),
+            ("32768.999999999999sp", 32_768),
+            ("40000.99999999999999sp", 40_000),
+            ("1073741823sp", 1_073_741_823),
         ] {
             assert_eq!(super::scan_tex_sp(text), Some(sp), "{text}");
         }
         assert_eq!(super::scan_tex_sp("1.2.3pt"), None);
+        // TeX's own printing of a dimension scans back exactly.
+        let sizes = (0..70_000).chain((0..40).map(|k| (1_i64 << 30) - 1 - k * 104_729));
+        for sp in sizes {
+            for sp in [sp, -sp] {
+                let mut text = String::new();
+                super::push_scaled_pt(&mut text, sp);
+                assert_eq!(super::scan_tex_sp(&text), Some(sp), "{text}");
+            }
+        }
+        let mut text = String::new();
+        super::push_scaled_pt(&mut text, 9);
+        assert_eq!(text, "0.00014pt");
     }
 
     #[test]
