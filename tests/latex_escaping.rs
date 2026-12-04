@@ -2780,6 +2780,35 @@ fn kept_groups_are_written_as_a_fixed_point() {
     }
 }
 
+/// The path `fuzz_latex_roundtrip` takes, which keeps colors `convert` drops
+/// first: strict parse, normalize, write, twice over.
+#[test]
+fn kept_groups_are_written_as_a_fixed_point_with_colors() {
+    use mathema::ast::normalize::normalize_compact_expr;
+    use mathema::reader::Reader;
+    use mathema::reader::latex::LatexReader;
+    let write = |source: &str| {
+        let config = Config::default();
+        let mut parsed = LatexReader::parse_compact(source, &config).unwrap();
+        normalize_compact_expr(&mut parsed.expr).unwrap();
+        LatexWriter::write_compact(&parsed.expr, &config).unwrap()
+    };
+    for source in [
+        // A color is one ordinary atom where a group's opening is decided,
+        r"*{r\color{}\{}",
+        // a leading script's base written `\mathord{…}` needs no space,
+        r"_\int\color{}l)",
+        // and a fence body ending in a color ends in an ordinary atom.
+        r"\left({+\color{}x}\right)",
+        r"\left({=\color{}x}\right)",
+        r"\left({(\color{}x}\right)",
+        r"\left({a+{\color{}x}}\right)",
+    ] {
+        let first = write(source);
+        assert_eq!(write(&first), first, "{source}");
+    }
+}
+
 /// A group that opens lets the kept groups near it be decided again: over a
 /// long run of groups that open or stay, in turn or in a chain, that stays
 /// linear.
