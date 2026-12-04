@@ -25,6 +25,9 @@ trait UnicodeSink: std::ops::Deref<Target = str> {
     }
     /// Note that quoted text was opened (see [`open_quote`]).
     fn opened_quote(&mut self) {}
+    /// Note that a combining mark was written between null sides after a
+    /// character that starts text (see [`join_text_marks`]).
+    fn wrote_text_mark(&mut self) {}
 }
 
 impl UnicodeSink for String {
@@ -63,6 +66,9 @@ struct UnicodeOutput<'a> {
     expression: Option<WrittenExpression>,
     /// Whether quoted text was opened (see [`open_quote`]).
     quoted: bool,
+    /// Whether a combining mark follows text between null sides (see
+    /// [`join_text_marks`]).
+    text_marks: bool,
 }
 
 /// What a write finds once about the compact expression it writes.
@@ -96,13 +102,20 @@ impl<'a> UnicodeOutput<'a> {
             buffer,
             expression,
             quoted: false,
+            text_marks: false,
         }
     }
 
     /// Quote bare text before quoted text, once all is written.
     #[inline]
     fn settle(self) {
-        if self.quoted && !self.buffer.stopped() {
+        if self.buffer.stopped() {
+            return;
+        }
+        if self.text_marks {
+            join_text_marks(self.buffer);
+        }
+        if self.quoted {
             quote_bare_text(self.buffer);
         }
     }
@@ -146,6 +159,56 @@ impl UnicodeSink for UnicodeOutput<'_> {
     fn opened_quote(&mut self) {
         self.quoted = true;
     }
+    fn wrote_text_mark(&mut self) {
+        self.text_marks = true;
+    }
+}
+
+/// Take the character that starts text before a combining mark written
+/// between null sides (`☃├0 ║́┤0 `) into those sides, as a symbol after its
+/// own mark (`├0 ║☃║́┤0 `): the reader would keep `☃` and all after it as
+/// text, and the mark written on `☃` once it is quoted would be its accent
+/// (`"☃"́`). Done once the whole output is written, as it changes output
+/// written before the mark (see [`write_lone_middle`]); a character after a
+/// backslash is a literal, and one after another that starts text is the
+/// end of text that keeps the mark.
+#[cold]
+#[inline(never)]
+fn join_text_marks(out: &mut OutputBuffer) {
+    const SIDE: &str = "├0 ║";
+    const CLOSE: &str = "┤0 ";
+    let written = out.split_off(0);
+    let mut copied = 0;
+    let mut from = 0;
+    while let Some(found) = written[from..].find(SIDE) {
+        let side = from + found;
+        from = side + SIDE.len();
+        let rest = &written[from..];
+        let mut marks = rest.chars();
+        let Some(mark) = marks.next() else {
+            continue;
+        };
+        if !marks.as_str().starts_with(CLOSE) || !is_combining_mark(mark.encode_utf8(&mut [0; 4])) {
+            continue;
+        }
+        let mut before = written[copied..side].chars().rev();
+        let Some(last) = before.next().filter(|&c| starts_text(c)) else {
+            continue;
+        };
+        if before.next().is_some_and(|c| c == '\\' || starts_text(c)) {
+            continue;
+        }
+        let end = from + mark.len_utf8() + CLOSE.len();
+        out.push_str(&written[copied..side - last.len_utf8()]);
+        out.push_str(SIDE);
+        out.push(last);
+        out.push('║');
+        out.push(mark);
+        out.push_str(CLOSE);
+        copied = end;
+        from = end;
+    }
+    out.push_str(&written[copied..]);
 }
 
 /// Quote each run of characters the reader keeps as text that is written
@@ -2052,25 +2115,20 @@ fn ordinary_middle(glyph: &str) -> Option<char> {
 /// the input from it on is recovered as text, which would show the marks:
 /// there the glyph is written alone, as part of that text (`☃0`). A
 /// combining mark, which on that text would be an accent once it is quoted
-/// (`"☃"́`), takes that character into its null sides instead, as a symbol
-/// after its mark (`├0 ║☃║́┤0 `), unless text is recovered before it too.
+/// (`"☃"́`), is written between its null sides, and that character joins
+/// it there once all is written (`├0 ║☃║́┤0 `, see [`join_text_marks`]):
+/// the output before the mark is not changed while others may still refer
+/// to where they wrote.
 #[cold]
 #[inline(never)]
 fn write_lone_middle(out: &mut dyn UnicodeSink, glyph: &str) {
     let mut tail = out.chars().rev();
-    let last = tail.next();
-    if let Some(last) = last.filter(|&c| starts_text(c)) {
+    if tail.next().is_some_and(starts_text) {
         let before = tail.next();
         if before == Some('\\') {
             // A literal: the glyph goes between null sides below.
         } else if is_combining_mark(glyph) && !before.is_some_and(starts_text) {
-            out.truncate(out.len() - last.len_utf8());
-            out.push_str("├0 ║");
-            out.push(last);
-            out.push('║');
-            out.push_str(glyph);
-            out.push_str("┤0 ");
-            return;
+            out.wrote_text_mark();
         } else {
             out.push_str(glyph);
             return;

@@ -1762,3 +1762,47 @@ fn round_fifteen_repeated_brackets_count_at_each_use() {
         }
     }
 }
+
+/// Round 16: a combining mark of its own after a character that starts text
+/// is joined with that character between null sides once all is written,
+/// never by changing output a caller still refers to: `{֚̂x}` (U+059A, then
+/// U+0302) wrote `├0 ║` inside the character before a recorded offset and
+/// panicked. Every route writes it, under every byte limit, and it reads
+/// back as both symbols.
+#[test]
+fn round_sixteen_marks_after_text_never_move_earlier_output() {
+    use mathema::{OutputLimits, RequestControl, convert_with_config_and_control_and_limits};
+    for input in [
+        "{\u{59A}\u{302}x}",
+        "{\u{59A}\u{302}{{}}}",
+        "\u{59A}\u{302}{{}}",
+        "a+{\u{59A}\u{302}x}\\text{t}",
+        "1.{\u{59A}\u{302}}\\text{kg}(.356)",
+    ] {
+        let unicode = convert(input, Format::LaTeX, Format::UnicodeMath).unwrap();
+        assert!(
+            unicode.contains("├0 ║\u{59A}║\u{302}┤0 "),
+            "{input}: {unicode}"
+        );
+        let back = convert(&unicode, Format::UnicodeMath, Format::MathML).unwrap();
+        assert!(!back.contains("<mover"), "{input}: {back}");
+        assert_eq!(unicode_math(&unicode), unicode, "{input}: saved again");
+        for limit in 0..unicode.len() + 2 {
+            let written = convert_with_config_and_control_and_limits(
+                input,
+                Format::LaTeX,
+                Format::UnicodeMath,
+                &Config::default(),
+                &RequestControl::new(),
+                &OutputLimits::with_max_bytes(limit),
+            );
+            match written {
+                Ok((text, _)) => assert_eq!(text, unicode, "{input} at {limit}"),
+                Err(error) => assert!(
+                    limit < unicode.len() && matches!(error, mathema::Error::OutputLimit { .. }),
+                    "{input} at {limit}: {error:?}"
+                ),
+            }
+        }
+    }
+}
