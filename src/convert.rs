@@ -6,8 +6,8 @@ use crate::ast::compact::CompactExpr;
 #[cfg(feature = "render")]
 use crate::ast::normalize::normalize_compact_expr_leading_scripts;
 use crate::ast::normalize::{
-    normalize_compact_expr_keeping_identifiers, normalize_compact_expr_opening_arguments,
-    normalize_compact_expr_trusted,
+    normalize_compact_expr_for_markup, normalize_compact_expr_keeping_identifiers,
+    normalize_compact_expr_opening_arguments,
 };
 use crate::error::{
     CompactParseResult, Config, Diagnostic, DiagnosticCode, DiagnosticRecord, Format, LocatedError,
@@ -711,7 +711,7 @@ fn normalize_for(expr: &mut CompactExpr, from: Format, to: Format) -> Result<()>
     } else if to == Format::LaTeX {
         normalize_compact_expr_opening_arguments
     } else {
-        normalize_compact_expr_trusted
+        normalize_compact_expr_for_markup
     };
     if from == Format::Mtef && to == Format::LaTeX && expr.arena.has_sizes() {
         // As it is normalized when it is read for a `ConvertResult`: sizes are
@@ -882,8 +882,8 @@ pub struct ConvertResult {
 /// A tree normalized for one text target.
 struct TargetTree {
     expr: CompactExpr,
-    /// Whether the tree is within the depth limit it was read under, so a
-    /// write allowing as deep a tree need not walk it again.
+    /// For MathML's tree, whether it is within the depth limit it was read
+    /// under, so a write allowing as deep a tree need not walk it again.
     within_read_depth: bool,
 }
 
@@ -943,7 +943,31 @@ impl ConvertResult {
         Ok(&self.target(to)?.expr)
     }
 
+    /// The target whose tree `to` is written from: MathML's wherever
+    /// [`normalize_for`] would give `to` the same tree. OMML drops colors and
+    /// attributes, UnicodeMath attributes, and LaTeX turns colors into groups
+    /// and lowers sizes; without these, OMML and UnicodeMath are normalized
+    /// as MathML. From MTEF every target is normalized alike (LaTeX opening
+    /// no arguments of its own), so all but a colored or sized LaTeX share.
+    fn shared_target(&self, to: Format) -> Format {
+        let expr = &self.compact.expr;
+        let from_mtef = self.from == Format::Mtef;
+        let shares = match to {
+            Format::Omml => !expr.arena.has_attrs() && !crate::writer::omml::has_colors(expr),
+            Format::UnicodeMath => !expr.arena.has_attrs(),
+            Format::Mtef => from_mtef,
+            Format::LaTeX => {
+                from_mtef
+                    && !expr.arena.has_sizes()
+                    && !crate::writer::latex::colors::has_uncolored(expr)
+            },
+            _ => false,
+        };
+        if shares { Format::MathML } else { to }
+    }
+
     fn target(&self, to: Format) -> Result<&TargetTree> {
+        let to = self.shared_target(to);
         let slot = TEXT_TARGETS
             .iter()
             .position(|&target| target == to)
@@ -953,12 +977,14 @@ impl ConvertResult {
         }
         let mut expr = self.compact.expr.clone();
         normalize_for(&mut expr, self.from, to)?;
-        let within_read_depth = crate::ast::validate_compact_depth_with(
-            &expr.arena,
-            expr.roots,
-            self.config.effective_max_depth(),
-        )
-        .is_ok();
+        // Only a MathML write skips the depth walk (`mathml_within_depth`).
+        let within_read_depth = to == Format::MathML
+            && crate::ast::validate_compact_depth_with(
+                &expr.arena,
+                expr.roots,
+                self.config.effective_max_depth(),
+            )
+            .is_ok();
         Ok(self.targets[slot].get_or_init(|| TargetTree {
             expr,
             within_read_depth,

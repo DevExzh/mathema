@@ -204,6 +204,11 @@ LaTeX), and a relative path without an extension that contains whitespace
 expression. A bare word such as `x2` is still read as an expression when no
 file of that name exists.
 
+A lone `-` reads stdin (`mathema convert -t mathml - < eq.tex`), and `-o -`
+writes to stdout. To convert the expression `-` itself, pass `--inline -`; to
+read a file named `-`, write `./-`. A `-` among several inputs, or `-o -` with
+several inputs, is an error.
+
 `-o <dir>` with a single input writes `<dir>/<stem>.<ext>` (`formula.<ext>` for
 an expression or stdin). Before anything is written, every output is checked:
 

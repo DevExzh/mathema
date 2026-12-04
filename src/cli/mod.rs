@@ -183,7 +183,8 @@ pub struct ConvertArgs {
     pub inline: bool,
 
     /// Input: file paths, `-` for stdin, or an inline expression (reads stdin
-    /// if omitted)
+    /// if omitted). A lone `-` reads stdin, not the expression `-`: pass
+    /// `--inline -` for that, and `./-` for a file named `-`
     pub input: Vec<String>,
 }
 
@@ -211,7 +212,8 @@ pub struct ValidateArgs {
     pub inline: bool,
 
     /// Input: file paths, `-` for stdin, or an inline expression (reads stdin
-    /// if omitted)
+    /// if omitted). A lone `-` reads stdin, not the expression `-`: pass
+    /// `--inline -` for that, and `./-` for a file named `-`
     pub input: Vec<String>,
 }
 
@@ -305,7 +307,8 @@ pub struct RenderArgs {
     pub inline: bool,
 
     /// Input: file paths, `-` for stdin, or an inline expression (reads stdin
-    /// if omitted)
+    /// if omitted). A lone `-` reads stdin, not the expression `-`: pass
+    /// `--inline -` for that, and `./-` for a file named `-`
     pub input: Vec<String>,
 }
 

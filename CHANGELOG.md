@@ -404,8 +404,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `<mrow>` in MathML. SVG, PNG and JPEG from `convert()` now set the parsed
   tree as the builder does, keeping a group as one atom as TeX does
   (`x={}`, `a{+b}`).
-- In the CLI, `-o -` writes to stdout, and a lone `-` input reads stdin. A
-  `-` among several inputs, or `-o -` for a batch, is an error.
+- Normalization opens a group only where TeX spaces its atoms alike either
+  way (the atom classes and spacing table the renderer uses, in
+  `ast::atoms`): `a{+b}`, `{a+}b`, `a{b+}c`, `{a,}b` and `{x=}a` keep their
+  group in every text output, as does a group holding a line break
+  (`\left( a\\ {b\\ c}\right)`) or a `\middle`. MathML, OMML and
+  UnicodeMath also keep an empty group after a relation (`x={}`) and a group
+  of one operator (`<mrow><mo>∑</mo></mrow>` between atoms); LaTeX still
+  drops an empty group, which also stands for `\relax`. The public
+  `normalize_expr` now normalizes through the compact tree whenever it fits.
+- A parsed `ConvertResult` shares one normalized tree among the targets that
+  normalize alike (OMML and UnicodeMath without colors or attributes, and
+  every target read from MTEF) instead of building one per target.
+- In the CLI, `-o -` writes to stdout, and a lone `-` input reads stdin:
+  `mathema convert -` used to convert the expression `-` and now reads stdin.
+  Pass `--inline -` to convert the expression `-`, and `./-` to read a file
+  named `-`. A `-` among several inputs, or `-o -` for a batch, is an error.
 - MathML color conversion accepts CSS names, hex, RGB and HSL. Writers report
   color or opacity that the target cannot represent. LaTeX preserves native
   xcolor names and mixes, and the KaTeX profile keeps math inside color boxes

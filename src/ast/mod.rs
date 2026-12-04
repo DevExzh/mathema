@@ -7,6 +7,7 @@
 
 /// Arena-backed storage for the compact AST representation.
 pub mod arena;
+pub(crate) mod atoms;
 /// Typesetting attributes of nodes and expressions.
 pub mod attrs;
 /// Compact, `Copy`-able arena-indexed AST node representation.

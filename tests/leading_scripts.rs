@@ -369,8 +369,8 @@ fn leading_script_before_a_cell_group_with_a_break_is_stable() {
             r"\begin{array}{c}{}^a{9\displaystyle\\x}\end{array}",
             r"\begin{array}{c} {{{}^{a}9}\displaystyle \\ x} \end{array}",
         ),
-        // Outside a cell the group is flattened, as before.
-        (r"{}'{9\\x}", r"{{}^{\prime}9}\\ x"),
+        // Outside a cell the group is kept too: its lines are a stack.
+        (r"{}'{9\\x}", r"{{{}^{\prime}9}\\ x}"),
         // Found by fuzz_latex_roundtrip (an `\xymatrix` cell).
         (
             "\\xymatrix{dd$' {9*~S\\\\x}}",

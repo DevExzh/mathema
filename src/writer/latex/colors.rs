@@ -139,7 +139,7 @@ fn uncolored_content(arena: &AstArena, node: &CompactNode) -> Option<NodeId> {
 }
 
 /// Whether the expression has a node whose color is not written.
-fn has_uncolored(expr: &CompactExpr) -> bool {
+pub(crate) fn has_uncolored(expr: &CompactExpr) -> bool {
     // Most expressions have no color at all.
     expr.arena.nodes().iter().any(|node| {
         matches!(node, CompactNode::Color { .. } | CompactNode::Boxed { .. })

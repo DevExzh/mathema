@@ -488,6 +488,11 @@ fn a_group_after_a_nested_command_is_set_apart() {
             "<merror><mtext>\\foo</mtext></merror><mrow><mo>{</mo><mi>a</mi><mo>}</mo></mrow>",
             r"\foo\{a\}",
         ),
+        // A group that sets its `+` apart stays a group, after `\relax`.
+        (
+            "<mrow><merror><mtext>\\foo</mtext></merror></mrow><mrow><mo>+</mo><mi>a</mi></mrow>",
+            r"\foo\relax{+ a}",
+        ),
     ] {
         let tex = mathml_to_latex(&format!("<math>{mathml}</math>"), &keep());
         assert_eq!(tex, expected, "{mathml}");

@@ -2,65 +2,14 @@
 
 use super::style::MathStyle;
 use crate::ast::arena::AstArena;
-use crate::ast::compact::{CompactNode, NodeId};
-use crate::ast::{MathAtomType, MathNode, SymbolKind};
-
-/// TeX atom types for spacing classification.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum AtomType {
-    /// Ordinary atom (e.g. a variable or number).
-    Ord,
-    /// Large operator (e.g. summation, integral).
-    Op,
-    /// Binary operator (e.g. `+`, `-`).
-    Bin,
-    /// Relation (e.g. `=`, `<`).
-    Rel,
-    /// Opening delimiter (e.g. `(`).
-    Open,
-    /// Closing delimiter (e.g. `)`).
-    Close,
-    /// Punctuation (e.g. `,`).
-    Punct,
-    /// Inner atom (e.g. fractions, fenced groups).
-    Inner,
-}
-
-/// The atom of a symbol. `\ldots`, `\cdots` and `\ddots` are inner atoms.
-fn symbol_atom(kind: SymbolKind, text: &str) -> AtomType {
-    match kind {
-        SymbolKind::Ordinary if matches!(text, "…" | "⋯" | "⋱" | "⋰") => AtomType::Inner,
-        // amsmath's `\colon` has its own space around an ordinary colon.
-        SymbolKind::Punctuation if text == ":" => AtomType::Ord,
-        // TeX's math codes of these are closing ones.
-        SymbolKind::Ordinary if matches!(text, "!" | "?") => AtomType::Close,
-        SymbolKind::Ordinary | SymbolKind::Alphabetic | SymbolKind::Fence => AtomType::Ord,
-        SymbolKind::LargeOp => AtomType::Op,
-        SymbolKind::BinaryOp => AtomType::Bin,
-        SymbolKind::Relation => AtomType::Rel,
-        SymbolKind::Open => AtomType::Open,
-        SymbolKind::Close => AtomType::Close,
-        SymbolKind::Punctuation => AtomType::Punct,
-    }
-}
-
-/// The atom of an accented node: `\underbrace`, `\overbracket` and the like
-/// are operators.
-fn accent_atom(accent: char) -> AtomType {
-    match accent {
-        '⏞' | '⏟' | '⎴' | '⎵' => AtomType::Op,
-        _ => AtomType::Ord,
-    }
-}
-
-/// The atom of a node with the mark `node` over or under it, `\underbrace` or
-/// `\overline`, unless it is a label.
-fn mark_atom(text: &str) -> Option<AtomType> {
-    super::layout::canonical_stretchy_overunder(text)
-        .and_then(|mark| mark.chars().next())
-        .map(accent_atom)
-}
+use crate::ast::atoms::SPACING_TABLE;
+pub use crate::ast::atoms::{AtomType, adjust_bin_context};
+use crate::ast::atoms::{accent_atom, is_invisible, mark_atom, symbol_atom};
+pub(crate) use crate::ast::atoms::{
+    bin_before, classify_node_c_in, first_atom_c, is_space_c, nary_body_atom_c, right_atom_c,
+};
+use crate::ast::compact::NodeId;
+use crate::ast::{MathAtomType, MathNode};
 
 /// Spaces and invisible operators are no atoms: the ones on their sides are still
 /// adjacent.
@@ -68,21 +17,6 @@ pub(super) fn is_space(node: &MathNode) -> bool {
     match node {
         MathNode::Space(_) | MathNode::ExplicitSpace { .. } => true,
         MathNode::Symbol(_, text) => is_invisible(text),
-        _ => false,
-    }
-}
-
-#[inline]
-fn is_invisible(text: &str) -> bool {
-    // U+2061 to U+2064 alone.
-    matches!(text.as_bytes(), [0xE2, 0x81, 0xA1..=0xA4])
-}
-
-/// Compact-AST version of `is_space`.
-pub(super) fn is_space_c(arena: &AstArena, id: NodeId) -> bool {
-    match *arena.node(id) {
-        CompactNode::Space(_) => true,
-        CompactNode::Symbol(_, text) => is_invisible(arena.str_val(text)),
         _ => false,
     }
 }
@@ -99,30 +33,6 @@ pub(super) fn first_atom(nodes: &[MathNode], style: MathStyle) -> AtomType {
         !is_space(node) && !matches!(node, MathNode::StyleSwitch(_) | MathNode::SizeSwitch(_))
     });
     bin_before(next.map(|node| classify_node_in(node, style)))
-}
-
-/// Compact-AST version of `first_atom`.
-pub(super) fn first_atom_c(arena: &AstArena, ids: &[NodeId], style: MathStyle) -> AtomType {
-    let atom = classify_node_c_in(arena, ids[0], style);
-    if atom != AtomType::Bin {
-        return atom;
-    }
-    let next = ids[1..].iter().find(|&&id| {
-        !is_space_c(arena, id)
-            && !matches!(
-                arena.node(id),
-                CompactNode::StyleSwitch(_) | CompactNode::SizeScale(_)
-            )
-    });
-    bin_before(next.map(|&id| classify_node_c_in(arena, id, style)))
-}
-
-/// What a binary operator is before `next`.
-pub(super) fn bin_before(next: Option<AtomType>) -> AtomType {
-    match next {
-        None | Some(AtomType::Rel | AtomType::Close | AtomType::Punct) => AtomType::Ord,
-        Some(_) => AtomType::Bin,
-    }
 }
 
 /// The atom that what follows a node is spaced against. A big operator holds
@@ -144,41 +54,6 @@ pub(super) fn nary_body_atom(body: &MathNode, style: MathStyle) -> Option<AtomTy
         return None;
     }
     adjust_bin_context(Some(AtomType::Op), Some(classify_node_in(body, style))).1
-}
-
-/// Compact-AST version of `right_atom`.
-pub(super) fn right_atom_c(
-    arena: &AstArena,
-    id: NodeId,
-    atom: AtomType,
-    style: MathStyle,
-) -> AtomType {
-    let (mut id, mut atom) = (id, atom);
-    while let CompactNode::Nary { body, .. } = *arena.node(id) {
-        let Some(next) = nary_body_atom_c(arena, body, style) else {
-            break;
-        };
-        (id, atom) = (body, next);
-    }
-    atom
-}
-
-/// Compact-AST version of `nary_body_atom`.
-pub(super) fn nary_body_atom_c(
-    arena: &AstArena,
-    body: NodeId,
-    style: MathStyle,
-) -> Option<AtomType> {
-    if is_space_c(arena, body)
-        || matches!(*arena.node(body), CompactNode::Row(span) if span.is_empty())
-    {
-        return None;
-    }
-    adjust_bin_context(
-        Some(AtomType::Op),
-        Some(classify_node_c_in(arena, body, style)),
-    )
-    .1
 }
 
 /// Classify a MathNode into its atom type for spacing purposes.
@@ -286,174 +161,9 @@ pub fn classify_node_c(arena: &AstArena, id: NodeId) -> AtomType {
     classify_node_c_in(arena, id, MathStyle::Display)
 }
 
-pub(super) fn classify_node_c_in(arena: &AstArena, id: NodeId, style: MathStyle) -> AtomType {
-    classify_node_c_depth(arena, id, style, 0)
-}
-
-fn classify_node_c_depth(arena: &AstArena, id: NodeId, style: MathStyle, depth: usize) -> AtomType {
-    if depth > crate::ast::MAX_AST_DEPTH {
-        return AtomType::Ord;
-    }
-    match *arena.node(id) {
-        CompactNode::Number(_) => AtomType::Ord,
-        CompactNode::Identifier(_) => AtomType::Ord,
-        CompactNode::Operator { .. } | CompactNode::StructuredOperator { .. } => AtomType::Op,
-        CompactNode::Symbol(kind, sid) => symbol_atom(kind, arena.str_val(sid)),
-        CompactNode::Text(..) | CompactNode::UndefinedCommand { .. } => AtomType::Ord,
-        CompactNode::Space(_) => AtomType::Ord,
-        // A group is ordinary, and LaTeX's `\frac` and `\boxed` are groups.
-        CompactNode::Row(_) | CompactNode::Fraction { .. } => AtomType::Ord,
-        CompactNode::Boxed { .. } | CompactNode::Actuarial { .. } => AtomType::Ord,
-        CompactNode::Fenced { .. } => AtomType::Inner,
-        CompactNode::Sqrt(_) | CompactNode::Root { .. } => AtomType::Ord,
-        CompactNode::Nary { .. } => AtomType::Op,
-        CompactNode::Subscript { base, .. }
-        | CompactNode::Superscript { base, .. }
-        | CompactNode::SubSup { base, .. }
-        | CompactNode::PreScripts { base, .. } => {
-            classify_node_c_depth(arena, base, style, depth + 1)
-        },
-        CompactNode::Overscript {
-            base, over: mark, ..
-        }
-        | CompactNode::Underscript {
-            base, under: mark, ..
-        } => match *arena.node(mark) {
-            CompactNode::Symbol(_, sid) => mark_atom(arena.str_val(sid)),
-            _ => None,
-        }
-        .unwrap_or_else(|| classify_node_c_depth(arena, base, style, depth + 1)),
-        CompactNode::UnderOver { base, .. } => classify_node_c_depth(arena, base, style, depth + 1),
-        CompactNode::Accent { accent, .. } => accent_atom(accent),
-        // Keep heap and compact classification identical. Native tables are
-        // ordinary noads until a fence or explicit MathAtom wrapper changes
-        // their class.
-        CompactNode::Array { .. } => AtomType::Ord,
-        CompactNode::AlignedCell { content, .. } | CompactNode::SpannedCell { content, .. } => {
-            classify_node_c_depth(arena, content, style, depth + 1)
-        },
-        CompactNode::Phantom(..) => AtomType::Ord,
-        CompactNode::Reflect { .. } => AtomType::Ord,
-        CompactNode::Cancel { content, .. } => {
-            classify_node_c_depth(arena, content, style, depth + 1)
-        },
-        // TeX's `\big` boxes its delimiter, so the result is an ordinary
-        // atom; `\bigl`/`\bigr`/`\bigm` add an explicit MathAtom class.
-        CompactNode::Scaled { .. } => AtomType::Ord,
-        CompactNode::RaiseBox { content, .. } => {
-            classify_node_c_depth(arena, content, style, depth + 1)
-        },
-        CompactNode::Color { content, .. } => {
-            classify_node_c_depth(arena, content, style, depth + 1)
-        },
-        CompactNode::Styled(_, span) => {
-            let children = arena.children(span);
-            if let Some(&first) = children.first() {
-                classify_node_c_depth(arena, first, style, depth + 1)
-            } else {
-                AtomType::Ord
-            }
-        },
-        CompactNode::MathChoice {
-            display,
-            text,
-            script,
-            script_script,
-        } => classify_node_c_depth(
-            arena,
-            style.choose(display, text, script, script_script),
-            style,
-            depth + 1,
-        ),
-        CompactNode::MathAtom { atom_type, .. } => match atom_type {
-            MathAtomType::Ord => AtomType::Ord,
-            MathAtomType::Op => AtomType::Op,
-            MathAtomType::Bin => AtomType::Bin,
-            MathAtomType::Rel => AtomType::Rel,
-            MathAtomType::Open => AtomType::Open,
-            MathAtomType::Close => AtomType::Close,
-            MathAtomType::Punct => AtomType::Punct,
-            MathAtomType::Inner => AtomType::Inner,
-        },
-        CompactNode::Middle(sid) => {
-            let s = arena.str_val(sid);
-            symbol_atom(crate::ast::compact::middle_symbol_kind(s), s)
-        },
-        CompactNode::ColAlign(_)
-        | CompactNode::Rule { .. }
-        | CompactNode::StyleSwitch(_)
-        | CompactNode::SizeScale(_)
-        | CompactNode::Newline => AtomType::Ord,
-    }
-}
-
-/// TeXBook spacing table values in mu (1 mu = 1/18 em).
-/// 0 = no space, 1 = thin space (3mu), 2 = medium space (4mu), 3 = thick space (5mu).
-/// Negative values indicate spacing only in display/text styles.
-/// Entry: SPACING_TABLE[left][right]
-const SPACING_TABLE: [[i8; 8]; 8] = [
-    //         Ord  Op  Bin  Rel  Open Close Punct Inner
-    /* Ord   */
-    [0, 1, -2, -3, 0, 0, 0, -1],
-    /* Op    */ [1, 1, 0, -3, 0, 0, 0, -1],
-    /* Bin   */ [-2, -2, 0, 0, -2, 0, 0, -2],
-    /* Rel   */ [-3, -3, 0, 0, -3, 0, 0, -3],
-    /* Open  */ [0, 0, 0, 0, 0, 0, 0, 0],
-    /* Close */ [0, 1, -2, -3, 0, 0, 0, -1],
-    /* Punct */ [-1, -1, 0, -1, -1, -1, -1, -1],
-    /* Inner */ [-1, 1, -2, -3, -1, 0, -1, -1],
-];
-
 /// Pre-computed mu-to-em spacing values.
 /// 0→0.0, 1→3/18, 2→4/18, 3→5/18
 const MU_TO_EM: [f64; 4] = [0.0, 3.0 / 18.0, 4.0 / 18.0, 5.0 / 18.0];
-
-/// Reclassify binary operators based on context (TeXBook Ch. 26).
-///
-/// In TeX, a `Bin` atom is reclassified as `Ord` in certain contexts:
-///
-///   * **Right atom is `Bin`**: becomes `Ord` when the left atom is
-///     `None` (start of expression), `Bin`, `Op`, `Rel`, `Open`, or `Punct`.
-///   * **Left atom is `Bin`**: becomes `Ord` when the right atom is
-///     `Rel`, `Close`, `Punct`, or `None` (end of expression).
-///
-/// Returns the adjusted `(left, right)` atom types to be used for the
-/// spacing-table lookup.
-#[inline]
-pub fn adjust_bin_context(
-    left: Option<AtomType>,
-    right: Option<AtomType>,
-) -> (Option<AtomType>, Option<AtomType>) {
-    let mut l = left;
-    let mut r = right;
-
-    // Right atom is Bin and context says it should be Ord
-    if r == Some(AtomType::Bin) {
-        match l {
-            None
-            | Some(AtomType::Bin)
-            | Some(AtomType::Op)
-            | Some(AtomType::Rel)
-            | Some(AtomType::Open)
-            | Some(AtomType::Punct) => {
-                r = Some(AtomType::Ord);
-            },
-            _ => {},
-        }
-    }
-
-    // Left atom is Bin and context says it should be Ord
-    if l == Some(AtomType::Bin) {
-        match r {
-            None | Some(AtomType::Rel) | Some(AtomType::Close) | Some(AtomType::Punct) => {
-                l = Some(AtomType::Ord);
-            },
-            _ => {},
-        }
-    }
-
-    (l, r)
-}
 
 /// Get the inter-atom spacing in em units.
 #[inline]
@@ -485,6 +195,7 @@ pub fn inter_atom_space(left: AtomType, right: AtomType, style: MathStyle) -> f6
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ast::SymbolKind;
 
     #[test]
     fn ord_bin_spacing() {

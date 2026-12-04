@@ -324,10 +324,10 @@ fn combining_mark_after_a_text_control_symbol_is_a_code() {
 #[test]
 fn sideset_line_break_is_reported() {
     for (input, latex) in [
-        (r"\sideset{_1 \\ 2}{}\sum", r"{}_{1}\\ 2\sum"),
-        (r"\sideset{\\}{}\sum", r"\\ \sum"),
-        (r"\sideset{_1 \\[2pt] 2}{}\sum", r"{}_{1}\\ 2\sum"),
-        (r"\sideset{_1 \newline 2}{}\sum", r"{}_{1}\\ 2\sum"),
+        (r"\sideset{_1 \\ 2}{}\sum", r"{{}_{1}\\ 2\sum}"),
+        (r"\sideset{\\}{}\sum", r"{\\ \sum}"),
+        (r"\sideset{_1 \\[2pt] 2}{}\sum", r"{{}_{1}\\ 2\sum}"),
+        (r"\sideset{_1 \newline 2}{}\sum", r"{{}_{1}\\ 2\sum}"),
     ] {
         let (out, messages) = written_with_messages(input, Format::LaTeX, &Config::default());
         assert_eq!(out, latex, "{input}");
@@ -353,7 +353,7 @@ fn sideset_line_break_is_reported() {
         .to_string();
     assert!(error.contains(r"\cr in \sideset"), "{error}");
     let (out, messages) = written_with_messages(input, Format::LaTeX, &lenient());
-    assert_eq!(out, r"{}_{1}\\ 2\sum");
+    assert_eq!(out, r"{{}_{1}\\ 2\sum}");
     assert!(
         messages
             .iter()

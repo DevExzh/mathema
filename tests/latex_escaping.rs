@@ -510,9 +510,7 @@ fn dropped_colors_leave_a_stable_expression() {
         (r"a^'{\color{red_b}{}'}Ze", r"a^{\prime} {{}^{\prime}Z}e"),
         (r"1\textcolor{a=b}{2}3", "123"),
         (r"\alpha\textcolor{é}{x}", r"\alpha x"),
-        // Target normalization opens the group the color leaves, as
-        // `convert` always has, so `+` is binary here, as in `ab+c`.
-        (r"a\textcolor{$}{b+}c", "ab+ c"),
+        (r"a\textcolor{$}{b+}c", "a{b+}c"),
         (r"x^\textcolor{a=b}{22}", r"x^{22}"),
         (r"\textcolor{a=b}{\lim}_x", r"{\mathord{\lim}}_x"),
         (
@@ -1519,7 +1517,8 @@ fn fenced_content_is_normalized_as_a_list() {
             r"\left( ab \middle| c \right)",
         ),
         (r"\left( '{}x \right)", r"\left( {{}^{\prime}x} \right)"),
-        (r"\left( a\\ {b\\ c} \right)", r"\left( a\\ b\\ c \right)"),
+        // The group is a stack of its own.
+        (r"\left( a\\ {b\\ c} \right)", r"\left( a\\ {b\\ c} \right)"),
         (
             r"\left( {\large x}{y} \right)",
             r"\left( {\large x}y \right)",
@@ -1604,7 +1603,7 @@ fn scripts_and_limits_with_nothing_beside_them_are_stable() {
         (r"\sideset{_1}{}'", r"{}_{1}{}^{\prime}"),
         (r"\sideset{_1}{}{!(}", r"{{}_{1}!}("),
         (r"\sideset{_1}{}\,", r"{}_{1}\,"),
-        (r"\sideset{_1}{}\\^{{}}", r"{}_{1}\\ "),
+        (r"\sideset{_1}{}\\^{{}}", r"{{}_{1}\\ }"),
     ] {
         use mathema::Format::LaTeX;
         assert_eq!(mathema::convert(source, LaTeX, LaTeX).unwrap(), latex);
@@ -2513,8 +2512,8 @@ fn empheq_sides_are_math() {
         (r"left=\Rightarrow", r"\Rightarrow \left. @ \right."),
         (r"left={\int}", r"\int{}\left. @ \right."),
         (r"left=\sum", r"\sum{}\left. @ \right."),
-        (r"left={{x=\empheqlbrace}}", r"x= \left\{ @ \right."),
-        (r"left={ {x=\empheqlbrace} }", r"x= \left\{ @ \right."),
+        (r"left={{x=\empheqlbrace}}", r"{x=}\left\{ @ \right."),
+        (r"left={ {x=\empheqlbrace} }", r"{x=}\left\{ @ \right."),
         // A group of the command alone is the command.
         (r"left={{\empheqlbrace}}", r"\left\{ @ \right."),
         (r"left={\empheqlbrace}x", r"\left\{ x@ \right."),
@@ -2525,10 +2524,10 @@ fn empheq_sides_are_math() {
         ("left=", r"\left. @ \right."),
         // keyval takes off the braces around a whole value.
         (r"left={\empheqlbrace}", r"\left\{ @ \right."),
-        (r"left={x=\empheqlbrace}", r"x= \left\{ @ \right."),
-        (r"left={f(x)=\empheqbiglbrace}", r"f(x)= \left\{ @ \right."),
+        (r"left={x=\empheqlbrace}", r"{x=}\left\{ @ \right."),
+        (r"left={f(x)=\empheqbiglbrace}", r"{f(x)=}\left\{ @ \right."),
         (r"right={\empheqrbrace\quad z}", r"\left. @ \right\}\quad z"),
-        (r"left={f(x)=}\empheqlbrace", r"f(x)= \left\{ @ \right."),
+        (r"left={f(x)=}\empheqlbrace", r"{f(x)=}\left\{ @ \right."),
         (r"left={\{\empheqlbrace}", r"\{\left\{ @ \right."),
         (r"right=\empheqrceil z", r"\left. @ \right\rceil z"),
         // The delimiter next to the display, and what is inside of it.
@@ -2636,10 +2635,8 @@ fn empheq_sides_are_math() {
     let fenced = written(&format!(r"\left({alone}\middle|z\right)"));
     assert!(fenced.contains(&written(alone)), "{fenced}");
     assert!(fenced.contains(r"\middle| z"), "{fenced}");
-    // Normalization opens the group, so its `\middle` is the fence's then
-    // (TeX and KaTeX reject a `\middle` in a group of its own).
     let fenced = written(&format!(r"\left({alone}{{z\middle|w}}\right)"));
-    assert!(fenced.contains(r"z \middle| w"), "{fenced}");
+    assert!(fenced.contains(r"{z\middle|w}"), "{fenced}");
     // What is no math is an error, or dropped with a warning when lenient.
     let lenient = mathema::Config::default().with_strictness(mathema::Strictness::Lenient);
     for side in [
