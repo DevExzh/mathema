@@ -4,7 +4,7 @@
 //! one too deep for its scripts on nothing allocates none for a second.
 //! Finding which scripts on nothing are grouped, and the bound on the depth
 //! of the output, take a byte per node of a list, as a buffer that doubles,
-//! whatever the byte limit.
+//! once for each list met while the output is within its byte limit.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};

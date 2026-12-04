@@ -1259,7 +1259,8 @@ fn grouped_script_base(
     index: usize,
     grouped: &mut Option<SmallVec<[usize; 2]>>,
 ) -> Option<GroupedBase> {
-    if !groups_script_c(arena, children, index, grouped) {
+    // An output past its byte limit is not kept: no list is looked at.
+    if out.stopped() || !groups_script_c(arena, children, index, grouped) {
         return None;
     }
     Some(grouped_base(out, arena))
