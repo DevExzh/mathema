@@ -216,15 +216,38 @@ fn text_symbols_are_kept_in_text() {
         (r"\text{\'{a\textunderscore}}", r"\text{á}"),
         (r"\text{\'{\c{}\textunderscore}}", r"\text{'}"),
         (r"\text{\'{\c{}{\textbraceleft}}}", r"\text{'}"),
-        // Before a character that might be a combining mark: as before.
-        (r"\text{\textunderscore\char769}", r"\text{\char769{}}"),
-        (r"\text{\textbraceleft\char769 x}", r"\text{\char769{}x}"),
-        (r"\text{a\textunderscore é}", r"\text{aé}"),
+        (
+            r"\text{\'{\textbf{\textbraceleft}}}",
+            r"\text{'}\textbf{\{}",
+        ),
+        (r"\text{\_\char769}", r"\text{\_\char769{}}"),
+        (r"\text{\&\char768 x}", r"\text{\&\char768{}x}"),
+        // A combining mark after one is written by its code: it would join
+        // the control symbol.
+        (r"\text{\textunderscore\char769}", r"\text{\_\char769{}}"),
+        (r"\text{\textbraceleft\char769 x}", r"\text{\{\char769{}x}"),
+        (r"\text{a\textunderscore é}", r"\text{a\_é}"),
         (
             r"\text{a\textunderscore\textunderscore\char769}",
-            "\\text{a\u{301}}",
+            r"\text{a\_\_\char769{}}",
         ),
         (r"\text{\textunderscore\textbraceright}", r"\text{\_\}}"),
+        (
+            r"\text{\textunderscore}\text{\char769}",
+            r"\text{\_\char769{}}",
+        ),
+        (
+            r"\text{\textunderscore\text{\char769}}",
+            r"\text{\_\char769{}}",
+        ),
+        (
+            r"\textbf{\textunderscore}\textbf{\char769}",
+            r"\textbf{\_\char769{}}",
+        ),
+        (
+            r"\text{a\textunderscore}\text{\char769 b}",
+            r"\text{a\_\char769{}b}",
+        ),
     ] {
         let (out, diagnostics) = convert_with_config_and_diagnostics(
             input,
@@ -241,6 +264,57 @@ fn text_symbols_are_kept_in_text() {
     let keep = Config::default().with_undefined_commands(mathema::UndefinedCommands::Keep);
     let out = convert_with(r"\text{\foo{x}}", Format::LaTeX, Format::LaTeX, &keep).unwrap();
     assert_eq!(out, r"\text{x}");
+}
+
+// A combining mark after a control symbol in text (`\_`) would join it, so it
+// is written by its code, wherever the text came from.
+#[test]
+fn combining_mark_after_a_text_control_symbol_is_a_code() {
+    let symbols = [
+        r"\_",
+        r"\{",
+        r"\}",
+        r"\&",
+        r"\%",
+        r"\#",
+        r"\$",
+        r"\textunderscore",
+        r"\textbraceleft",
+        r"\textbraceright",
+        r"\textbackslash",
+        r"\textasciitilde",
+        r"\textasciicircum",
+    ];
+    let marks = [0x300, 0x301, 0x20D7, 0xFE20, 0x1AB0, 0x1DC0];
+    let forms: [fn(&str, &str) -> String; 7] = [
+        |s, m| format!(r"\text{{{s}{m}}}"),
+        |s, m| format!(r"\text{{{s}}}\text{{{m}}}"),
+        |s, m| format!(r"\text{{{s}\text{{{m}}}}}"),
+        |s, m| format!(r"\textbf{{{s}}}\textbf{{{m}}}"),
+        |s, m| format!(r"\mbox{{{s}}}\mbox{{{m}}}"),
+        |s, m| format!(r"\text{{{s}{{}}{m}}}"),
+        |s, m| format!(r"\text{{{s}\relax{m}}}"),
+    ];
+    for symbol in symbols {
+        for mark in marks {
+            let literal = char::from_u32(mark).unwrap().to_string();
+            for spelled in [format!(r"\char{mark}"), format!(r"{{{literal}}}")] {
+                for form in forms {
+                    let input = form(symbol, &spelled);
+                    let out =
+                        convert_with(&input, Format::LaTeX, Format::LaTeX, &Config::default())
+                            .unwrap_or_else(|error| panic!("{input}: {error}"));
+                    if (0x300..=0x36F).contains(&mark) {
+                        assert!(!out.contains(&literal), "{input}: {out}");
+                    }
+                    let again =
+                        convert_with(&out, Format::LaTeX, Format::LaTeX, &Config::default())
+                            .unwrap_or_else(|error| panic!("{input}: {out}: {error}"));
+                    assert_eq!(again, out, "{input}");
+                }
+            }
+        }
+    }
 }
 
 // amsmath sets a `\sideset` group in a box, where `\\` has no line to end:
@@ -320,7 +394,7 @@ fn sideset_line_break_is_reported() {
                 .expect_err(&input)
                 .to_string();
             assert!(
-                error.contains(r"line break in \sideset"),
+                error.contains(r"line break in a table cell and a \sideset group"),
                 "{input}: {error}"
             );
             let (_, messages) = written_with_messages(&input, Format::LaTeX, &lenient());

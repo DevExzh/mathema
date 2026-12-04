@@ -1230,9 +1230,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in its spacing next to an operator, relation or inner atom.)
 - LaTeX: KaTeX's text symbols `\textbraceleft`, `\textbraceright` and
   `\textunderscore` keep their characters in text instead of being dropped:
-  `\text{a\textunderscore b}` is `\text{a\_b}`. An accent on one of them,
-  or one before a character other than ASCII or a space (which might be a
-  combining mark), reads as before.
+  `\text{a\textunderscore b}` is `\text{a\_b}`. One in an accent's
+  argument is dropped as before, unless a text command of its own holds it
+  (`\'{\textbf{\textbraceleft}}` keeps `\{` after the accent).
+- LaTeX output of a combining mark after a control symbol in text
+  (`\text{\_\char769}`) spells the mark by its code, `\text{\_\char769{}}`;
+  as itself it joined the control symbol, which KaTeX rejects.
 - LaTeX: a line break (`\\`, `\newline`, `\cr`) anywhere in a `\sideset`
   group, a script or fraction in it included, gets a warning (TeX draws
   nothing for it). Strict mode rejects what TeX stops at: `\\` in a table

@@ -528,8 +528,6 @@ fn push_text_content(out: &mut String, raw: &str, depth: usize) {
     let mut braces = None;
     // Where the arguments of the accents that took none end.
     let mut plain_until = 0;
-    // Where the text symbols were written in `out`.
-    let mut symbols: SmallVec<[(usize, usize); 2]> = SmallVec::new();
     let bytes = raw.as_bytes();
     let len = bytes.len();
     let mut i = 0;
@@ -642,7 +640,6 @@ fn push_text_content(out: &mut String, raw: &str, depth: usize) {
                         {
                             // Not in an accent's argument, which reads as
                             // before: no accent goes on these.
-                            symbols.push((out.len(), out.len() + text.len()));
                             out.push_str(text);
                         } else if name == "KaTeX" {
                             out.push_str("KaTeX");
@@ -688,18 +685,6 @@ fn push_text_content(out: &mut String, raw: &str, depth: usize) {
                 out.push(ch);
                 i += ch.len_utf8();
             },
-        }
-    }
-    // A text symbol before a character other than ASCII or a space, which
-    // might be a combining mark (`\textunderscore\char769`), is dropped as
-    // before: the mark would join the symbol's spelling.
-    for &(start, end) in symbols.iter().rev() {
-        if out[end..]
-            .chars()
-            .next()
-            .is_some_and(|next| !next.is_ascii() && !next.is_whitespace())
-        {
-            out.replace_range(start..end, "");
         }
     }
 }
@@ -7234,7 +7219,7 @@ impl LatexCompactParser {
             "cr" => Some("\\cr in \\sideset is misplaced"),
             "newline" => None,
             _ if self.table_cells > 0 => {
-                Some("a line break in \\sideset in a table cell ends neither line nor row")
+                Some("a line break in a table cell and a \\sideset group ends neither line nor row")
             },
             _ => None,
         };

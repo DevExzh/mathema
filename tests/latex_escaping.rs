@@ -1471,7 +1471,8 @@ fn dropped_text_between_inline_math() {
             "\\angl{$x\\char`\\\\$\\r\0}",
             r"\angl{$x\char`\\$\char778{}}",
         ),
-        ("\\angl{\\$\\r\0}", "\\angl{\\$\u{30a}}"),
+        // As itself the mark would join `\$`.
+        ("\\angl{\\$\\r\0}", r"\angl{\$\char778{}}"),
         (
             "\\angl{\\verb5d5\0\\verb\\{}",
             r"\angl{\texttt{d\char123{}}}",

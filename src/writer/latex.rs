@@ -3409,6 +3409,20 @@ fn ends_with_brace(text: &str) -> bool {
     ends_with_token(text, &['{', '}'])
 }
 
+/// Whether `text` ends with a control symbol (`\_`, `\&`), which a combining
+/// mark after it would join.
+fn ends_with_control_symbol(text: &str) -> bool {
+    let Some(last) = text.chars().next_back() else {
+        return false;
+    };
+    if last.is_ascii_alphabetic() {
+        return false;
+    }
+    let before = &text[..text.len() - last.len_utf8()];
+    let backslashes = before.len() - before.trim_end_matches('\\').len();
+    !backslashes.is_multiple_of(2)
+}
+
 /// Whether `text` ends with one of `tokens` that is not part of a control
 /// symbol.
 fn ends_with_token(text: &str, tokens: &[char]) -> bool {
@@ -4803,10 +4817,11 @@ fn write_text_content(buf: &mut LatexBuffer, text: &str, monospace: bool) {
         if previous == Some(ch) && matches!(ch, '-' | '`' | '\'') {
             buf.push_str("{}");
         }
-        // A combining mark would join the brace or math shift before it. In
-        // literal source text (what `\verb` reads) it is a character like any
-        // other.
-        let joins = |buf: &LatexBuffer| buf.ends_with(['{', '}']) || ends_with_token(buf, &['$']);
+        // A combining mark would join the brace, math shift or control symbol
+        // (`\_`) before it. In literal source text (what `\verb` reads) it is
+        // a character like any other.
+        let joins =
+            |buf: &LatexBuffer| buf.ends_with(['{', '}', '$']) || ends_with_control_symbol(buf);
         if is_joining_mark(ch) && (literal_marks || joins(buf)) {
             write_char_code(buf, ch, "{}");
         } else if !write_char(buf, ch, place) {
