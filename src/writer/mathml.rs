@@ -2312,7 +2312,7 @@ fn write_node_in(
             // it draws no border color.
             if !shape.is_framed(bg_color.is_some(), border_color.is_some()) {
                 let mut padded = BytesStart::new("mpadded");
-                if let Some(shape) = padded_shape_attr(*shape) {
+                if let Some(shape) = padded_shape_attr(*shape, bg_color.is_some()) {
                     padded.push_attribute(("data-mathema-box", shape));
                 }
                 padded.push_attribute(("style", COLORBOX_PADDING));
@@ -4316,7 +4316,7 @@ fn write_bare_node_fast(
             // it draws no border color.
             if !shape.is_framed(!bg.is_empty(), !border.is_empty()) {
                 buf.push_str("<mpadded");
-                if let Some(shape) = padded_shape_attr(shape) {
+                if let Some(shape) = padded_shape_attr(shape, !bg.is_empty()) {
                     buf.push_str(" data-mathema-box=\"");
                     buf.push_str(shape);
                     buf.push('"');
@@ -5498,11 +5498,13 @@ fn written_box_shape(shape: BoxShape, colors: [&str; 2], written: [&str; 2]) -> 
 }
 
 /// The shape of an unframed box written as a padded background, which
-/// reads back as [`BoxShape::Padded`] unless marked.
-fn padded_shape_attr(shape: BoxShape) -> Option<&'static str> {
+/// reads back as [`BoxShape::Padded`] unless marked. The marker says what
+/// the written background is, so a box written without one is the padding
+/// it shows.
+fn padded_shape_attr(shape: BoxShape, background: bool) -> Option<&'static str> {
     match shape {
-        BoxShape::CellBackground => Some("cell"),
-        BoxShape::Auto => Some("auto"),
+        BoxShape::CellBackground if background => Some("cell"),
+        BoxShape::Auto if background => Some("auto"),
         _ => None,
     }
 }

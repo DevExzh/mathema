@@ -1705,8 +1705,18 @@ impl<'a> MathmlCompactParser<'a> {
                 .all(|key| borrowed_attr(start, key).is_none())
         {
             // Inline CSS wins over the presentation attributes, which are
-            // only hints (MathML Core); paint that is no color is dropped
-            // (with a warning) and the padding kept.
+            // only hints (MathML Core); a declaration that is no color is
+            // dropped (with a warning), as CSS drops it, and the padding kept.
+            for (property, value) in [
+                ("background-color", paint.invalid_background),
+                ("color", paint.invalid_color),
+            ] {
+                if let Some(value) = value
+                    && !self.ignore_color
+                {
+                    self.style_warning(format!("unsupported {property} {value:?} was ignored"));
+                }
+            }
             let background = paint
                 .background
                 .map(Cow::Borrowed)
@@ -1724,9 +1734,11 @@ impl<'a> MathmlCompactParser<'a> {
                     bg_color: bg.map_or(StrId::EMPTY, |bg| self.arena.push_str(bg)),
                     border_color: StrId::EMPTY,
                     // The padding is what it says unless this crate's writer
-                    // marked the box otherwise.
+                    // marked a background as a cell's or a frame's; a marker
+                    // only refines the box, so without a background (none
+                    // to stand for the padding) it is ignored.
                     shape: match marked.as_deref() {
-                        Some("cell") => BoxShape::CellBackground,
+                        Some("cell") if bg.is_some() => BoxShape::CellBackground,
                         Some("auto") if bg.is_some() => BoxShape::Auto,
                         _ => BoxShape::Padded,
                     },
@@ -2075,11 +2087,26 @@ impl<'a> MathmlCompactParser<'a> {
         }
         if full_box {
             let style = borrowed_attr(start, "style").unwrap_or_default();
-            let background = style_property(&style, "background-color")
+            let paint = |property| {
+                css_declaration(&style, &[property], crate::css_colors::paint::is_css_color)
+            };
+            let (background, invalid_background) = paint("background-color");
+            let (border, invalid_border) = paint("border-color");
+            for (property, value) in [
+                ("background-color", invalid_background),
+                ("border-color", invalid_border),
+            ] {
+                if let Some(value) = value
+                    && !self.ignore_color
+                {
+                    self.style_warning(format!("unsupported {property} {value:?} was ignored"));
+                }
+            }
+            let background = background
                 .map(Cow::Borrowed)
                 .or_else(|| borrowed_attr(start, "mathbackground"));
             let bg = self.mathml_paint("background-color", background.as_deref());
-            let border = self.mathml_paint("border-color", style_property(&style, "border-color"));
+            let border = self.mathml_paint("border-color", border);
             // `notation="box"` is a frame. This crate's writer marks a box
             // whose frame follows from its colors (`\fcolorbox`); a marker
             // only refines the frame, so one that would remove it is ignored.
@@ -5116,22 +5143,54 @@ fn has_horizontal_reflection(style: &str) -> bool {
     reflected
 }
 
-/// Read a CSS declaration from an element's inline `style` attribute. The
-/// MathML writer uses `border-color` and `background-color` on `menclose` for
-/// the two colors carried by a boxed AST node. Keep the authored value so the
-/// next MathML write can reproduce it without resolving CSS names or hex
-/// spellings.
-fn style_property<'a>(style: &'a str, wanted: &str) -> Option<&'a str> {
-    for declaration in style.rsplit(';') {
-        let Some((property, value)) = declaration.split_once(':') else {
+/// The value of a property in an inline `style`, under any of the names in
+/// `properties` (a longhand and its shorthand of the same value; the MathML writer puts
+/// `border-color` and `background-color` on `menclose`, the colors of a
+/// boxed AST node), as CSS selects it: a declaration whose value is not
+/// `valid` is dropped, an `!important` one wins over the others, and the
+/// last of the rest wins (CSS Cascade 5, §4 and §6). The authored value is
+/// kept, so the next write reproduces it. Also the last value dropped as
+/// invalid, for a warning.
+fn css_declaration<'a>(
+    style: &'a str,
+    properties: &[&str],
+    valid: impl Fn(&str) -> bool,
+) -> (Option<&'a str>, Option<&'a str>) {
+    let mut chosen: Option<(&str, bool)> = None;
+    let mut invalid = None;
+    for declaration in style.split(';') {
+        let Some((name, value)) = declaration.split_once(':') else {
             continue;
         };
-        let value = value.trim();
-        if property.trim().eq_ignore_ascii_case(wanted) && !value.is_empty() {
-            return Some(value);
+        let name = name.trim();
+        if !properties
+            .iter()
+            .any(|property| name.eq_ignore_ascii_case(property))
+        {
+            continue;
         }
+        let (value, important) = css_priority(value);
+        if !valid(value) {
+            invalid = Some(value);
+            continue;
+        }
+        if chosen.is_some_and(|(_, earlier)| earlier && !important) {
+            continue;
+        }
+        chosen = Some((value, important));
     }
-    None
+    (chosen.map(|(value, _)| value), invalid)
+}
+
+/// A declaration's value without its `!important`, and whether it had one.
+fn css_priority(value: &str) -> (&str, bool) {
+    let value = value.trim();
+    if let Some((rest, priority)) = value.rsplit_once('!')
+        && priority.trim().eq_ignore_ascii_case("important")
+    {
+        return (rest.trim(), true);
+    }
+    (value, false)
 }
 
 #[derive(Default)]
@@ -5251,38 +5310,78 @@ fn only_colors(style: &str) -> bool {
 struct ColorboxStyle<'a> {
     color: Option<&'a str>,
     background: Option<&'a str>,
+    /// Declarations dropped as no color, for a warning.
+    invalid_color: Option<&'a str>,
+    invalid_background: Option<&'a str>,
 }
 
+/// The paint of an inline `style` that is the writer's `\colorbox` padding
+/// (`padding: 0.3em`) with colors at most, each property as CSS selects it
+/// ([`css_declaration`]).
 fn colorbox_style(style: &str) -> Option<ColorboxStyle<'_>> {
-    let mut padding = None;
-    let mut paint = ColorboxStyle {
-        color: None,
-        background: None,
-    };
-    // A later declaration of a property replaces an earlier one, as in CSS.
     for declaration in style.split(';') {
         if declaration.trim().is_empty() {
             continue;
         }
-        let (property, value) = declaration.split_once(':')?;
-        let (property, value) = (property.trim(), value.trim());
-        if property.eq_ignore_ascii_case("padding") {
-            padding = Some(value);
-        } else if property.eq_ignore_ascii_case("color") {
-            paint.color = Some(value);
-        } else if property.eq_ignore_ascii_case("background-color")
-            || property.eq_ignore_ascii_case("background")
+        let (property, _) = declaration.split_once(':')?;
+        let property = property.trim();
+        if !["padding", "color", "background-color", "background"]
+            .iter()
+            .any(|known| property.eq_ignore_ascii_case(known))
         {
-            paint.background = Some(value);
-        } else {
             return None;
         }
     }
-    // The padding the writer spells, `0.3em`, by its value (`.3em`).
+    let (padding, _) = css_declaration(style, &["padding"], |value| css_padding(value).is_some());
     let expected = COLORBOX_PADDING
         .split_once(':')
-        .and_then(|(_, value)| parse_length(value))?;
-    (padding.and_then(parse_length) == Some(expected)).then_some(paint)
+        .and_then(|(_, value)| css_padding(value));
+    if padding.and_then(css_padding) != expected {
+        return None;
+    }
+    let is_color = crate::css_colors::paint::is_css_color;
+    let (color, invalid_color) = css_declaration(style, &["color"], is_color);
+    // `background` with only a color sets it as `background-color` does.
+    let (background, invalid_background) =
+        css_declaration(style, &["background-color", "background"], is_color);
+    Some(ColorboxStyle {
+        color,
+        background,
+        invalid_color,
+        invalid_background,
+    })
+}
+
+/// The padding of a CSS `padding` value of one to four lengths that are all
+/// the same number of ems, or `None` for any other value. Only CSS units
+/// are lengths (no `mu`); a padding is not negative.
+fn css_padding(value: &str) -> Option<Rational> {
+    let mut sides = value.split_ascii_whitespace();
+    let first = css_em_length(sides.next()?)?;
+    let mut count = 1;
+    for side in sides {
+        count += 1;
+        if count > 4 || css_em_length(side)? != first {
+            return None;
+        }
+    }
+    Some(first)
+}
+
+/// A non-negative CSS length in ems (`0` is one), exactly.
+fn css_em_length(text: &str) -> Option<Rational> {
+    let split = text
+        .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '+'))
+        .unwrap_or(text.len());
+    let (number, unit) = text.split_at(split);
+    if number.is_empty() || number == "." || number == "+" {
+        return None;
+    }
+    let value = Rational::from_scaled_decimal(number, Rational::one())?;
+    if unit.is_empty() {
+        return (value.num() == 0).then_some(value);
+    }
+    unit.eq_ignore_ascii_case("em").then_some(value)
 }
 
 /// An `mpadded` value that changes its dimension relatively (`+0.1em`).

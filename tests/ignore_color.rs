@@ -373,6 +373,92 @@ fn mathml_css_and_style_colors_are_removed() {
         both.to_latex().unwrap(),
         r"\colorbox{yellow}{$\textcolor{blue}{x}$}"
     );
+    // CSS selects a declaration: one that is not valid is dropped, an
+    // `!important` one wins, then the last; with no valid one the
+    // presentation attribute is used.
+    for (style, attributes, latex) in [
+        (
+            "padding:.3em;background-color:blue!important;background-color:green",
+            "",
+            r"\colorbox{blue}{$x$}",
+        ),
+        (
+            "padding:.3em;background-color:blue;background-color:bogus",
+            "",
+            r"\colorbox{blue}{$x$}",
+        ),
+        (
+            "padding:.3em;background-color:bogus",
+            r#" mathbackground="red""#,
+            r"\colorbox{red}{$x$}",
+        ),
+        (
+            "padding:.3em;background-color:blue !IMPORTANT;background:green",
+            "",
+            r"\colorbox{blue}{$x$}",
+        ),
+        (
+            "padding:.3em;color:blue;color:bogus;background-color:yellow",
+            r#" mathcolor="red""#,
+            r"\colorbox{yellow}{$\textcolor{blue}{x}$}",
+        ),
+        (
+            "padding:.3em!important;padding:0;background-color:yellow",
+            "",
+            r"\colorbox{yellow}{$x$}",
+        ),
+        (
+            "padding:.3em;padding:bogus;background-color:yellow",
+            "",
+            r"\colorbox{yellow}{$x$}",
+        ),
+        // Equal sides of the shorthand are one padding.
+        (
+            "padding:.3em .3em;background-color:yellow",
+            "",
+            r"\colorbox{yellow}{$x$}",
+        ),
+        (
+            "padding:0.3em 0.3EM .3em 0.30em;background-color:yellow",
+            "",
+            r"\colorbox{yellow}{$x$}",
+        ),
+    ] {
+        let input =
+            format!(r#"<math><mpadded style="{style}"{attributes}><mi>x</mi></mpadded></math>"#);
+        let read = from_mathml_with(&input, &Config::default()).unwrap();
+        assert_eq!(read.to_latex().unwrap(), latex, "{style}");
+    }
+    // So too on a framed box.
+    for style in [
+        "background-color:blue!important;background-color:green",
+        "background-color:blue;background-color:bogus",
+        "border-color:green;border-color:blue;background-color:yellow",
+    ] {
+        let input = format!(
+            r#"<math><menclose notation="box" style="{style}"><mi>x</mi></menclose></math>"#
+        );
+        let latex = from_mathml_with(&input, &Config::default())
+            .unwrap()
+            .to_latex()
+            .unwrap();
+        assert!(
+            latex.contains("blue") && !latex.contains("green"),
+            "{style}: {latex}"
+        );
+    }
+    // A padding in TeX's `mu`, which CSS has not, or of unequal sides is
+    // not the `\colorbox` padding.
+    for style in [
+        "padding:5.4mu",
+        "padding:.3em .2em",
+        "padding:.3em .3em .3em .3em .3em",
+        "padding:-.3em",
+    ] {
+        let input = format!(r#"<math><mpadded style="{style}"><mi>x</mi></mpadded></math>"#);
+        let read = from_mathml_with(&input, &Config::default()).unwrap();
+        assert!(!read.to_latex().unwrap().contains("colorbox"), "{style}");
+    }
     // A later `padding: 0` takes the box's padding away.
     let unpadded = from_mathml_with(
         r#"<math><mpadded style="padding: 0.3em; padding: 0; color: red"><mi>x</mi></mpadded></math>"#,
@@ -575,11 +661,12 @@ fn mathml_keeps_every_box_shape() {
                 shape,
             )]);
             // What the colors imply when MathML drops a color it cannot
-            // carry.
-            let expected = if bg == Some("cyan!50") && shape == BoxShape::Auto {
-                BoxShape::CellBackground
-            } else {
-                shape
+            // carry; a cell background written without a color is the
+            // padding it shows.
+            let expected = match (shape, bg) {
+                (BoxShape::Auto, Some("cyan!50")) => BoxShape::Padded,
+                (BoxShape::CellBackground, None | Some("cyan!50")) => BoxShape::Padded,
+                _ => shape,
             };
             let compact = CompactExpr::from_math_expr(&expr).unwrap();
             let heap = mathema::write_expr(&expr, Format::MathML, &Config::default()).unwrap();
@@ -666,4 +753,35 @@ fn mathml_keeps_every_box_shape() {
             r"\colorbox{transparent}{$x$}"
         );
     }
+}
+
+/// A cell marker cannot take away the padding of a box with no background:
+/// alone in a table cell, without colors, it stays padded.
+#[cfg(feature = "render")]
+#[test]
+fn a_cell_marker_keeps_visible_padding() {
+    let options = mathema::RenderOptions::default().with_font_size_px(10.0);
+    let width = |input: &str| {
+        let read = from_mathml_with(input, &ignoring()).unwrap();
+        mathema::prepare_render(&read.expr(), &options)
+            .unwrap()
+            .geometry(&options)
+            .unwrap()
+            .width_px
+    };
+    let cell = |marker: &str| {
+        format!(
+            r#"<math><mtable><mtr><mtd><mpadded style="padding:.3em"{marker}><mi>x</mi></mpadded></mtd></mtr></mtable></math>"#
+        )
+    };
+    let marked = cell(r#" data-mathema-box="cell""#);
+    assert!((width(&marked) - width(&cell(""))).abs() < 1e-9);
+    assert!(
+        from_mathml_with(&marked, &ignoring())
+            .unwrap()
+            .to_latex()
+            .unwrap()
+            .contains("colorbox"),
+        "{marked}"
+    );
 }
