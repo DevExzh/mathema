@@ -2090,6 +2090,12 @@ impl<'a> MathmlCompactParser<'a> {
         }
         if full_box {
             let style = borrowed_attr(start, "style").unwrap_or_default();
+            if style.len() > css::MAX_STYLE_BYTES && !self.ignore_color {
+                self.style_warning(format!(
+                    "menclose style of {} bytes is not represented; it was ignored",
+                    style.len()
+                ));
+            }
             let cascaded = css::cascade(&style);
             for (property, value) in [
                 ("background-color", &cascaded.invalid_background),

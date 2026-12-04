@@ -503,6 +503,20 @@ fn mathml_css_and_style_colors_are_removed() {
             read.diagnostics()
         );
     }
+    // A style too long to read is reported too.
+    let long = format!(
+        r#"<math><menclose notation="box" mathbackground="red" style="background:blue;{}"><mi>x</mi></menclose></math>"#,
+        " ".repeat(65 * 1024)
+    );
+    let framed = from_mathml_with(&long, &Config::default()).unwrap();
+    assert!(
+        framed
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("not represented")),
+        "{:?}",
+        framed.diagnostics()
+    );
     // In a frame, such a paint is none, and reported.
     let framed = from_mathml_with(
         r#"<math><menclose notation="box" style="background:red;background:var(--c)"><mi>x</mi></menclose></math>"#,

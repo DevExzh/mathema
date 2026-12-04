@@ -403,6 +403,8 @@ fn decode(raw: &str) -> Cow<'_, str> {
 struct Component<'a> {
     kind: Kind<'a>,
     text: &'a str,
+    /// The blocks the style's end closes in it (`rgb(0,0,255` at the end).
+    unclosed: usize,
 }
 
 /// One declaration: its name, its first component values without
@@ -485,10 +487,11 @@ impl<'a> Iterator for Declarations<'a> {
             let mut depth = 0_usize;
             let mut current: Option<(Kind<'a>, usize)> = None;
             let text = self.lexer.text;
-            let mut finish = |kind: Kind<'a>, start: usize, stop: usize| {
+            let mut finish = |kind: Kind<'a>, start: usize, stop: usize, unclosed: usize| {
                 let component = Component {
                     kind,
                     text: &text[start..stop],
+                    unclosed,
                 };
                 count += 1;
                 if value.len() < MAX_COMPONENTS {
@@ -501,7 +504,7 @@ impl<'a> Iterator for Declarations<'a> {
             loop {
                 let Some((kind, start)) = self.lexer.next() else {
                     if let Some((kind, start)) = current.take() {
-                        finish(kind, start, self.lexer.at);
+                        finish(kind, start, self.lexer.at, depth);
                         ends = [ends[1], ends[2], self.lexer.at];
                     }
                     break;
@@ -518,7 +521,7 @@ impl<'a> Iterator for Declarations<'a> {
                         if depth == 0
                             && let Some((kind, start)) = current.take()
                         {
-                            finish(kind, start, self.lexer.at);
+                            finish(kind, start, self.lexer.at, 0);
                             ends = [ends[1], ends[2], self.lexer.at];
                         }
                     }
@@ -532,7 +535,7 @@ impl<'a> Iterator for Declarations<'a> {
                     depth = 1;
                     current = Some((kind, start));
                 } else {
-                    finish(kind, start, self.lexer.at);
+                    finish(kind, start, self.lexer.at, 0);
                     ends = [ends[1], ends[2], self.lexer.at];
                 }
             }
@@ -885,7 +888,17 @@ fn paint<'a>(parts: &[Component<'a>], inherited: bool) -> Option<Paint<'a>> {
 fn color<'a>(part: &Component<'a>) -> Option<Paint<'a>> {
     let text: Cow<'a, str> = match &part.kind {
         Kind::Ident(name) => name.clone(),
-        Kind::Hash(_) | Kind::Function(_) => Cow::Borrowed(part.text),
+        // The name decoded (`#\30 0f` is `#00f`).
+        Kind::Hash(Cow::Owned(name)) => Cow::Owned(format!("#{name}")),
+        Kind::Hash(_) => Cow::Borrowed(part.text),
+        // Closed where the style ends; a color nests a few functions at most.
+        Kind::Function(_) if part.unclosed > 4 => return Some(Paint::Other("")),
+        Kind::Function(_) if part.unclosed > 0 => Cow::Owned(format!(
+            "{}{}",
+            part.text.trim_end(),
+            ")".repeat(part.unclosed)
+        )),
+        Kind::Function(_) => Cow::Borrowed(part.text),
         _ => return None,
     };
     if crate::css_colors::paint::is_css_color(&text) {
@@ -1034,6 +1047,16 @@ mod tests {
         // Not a declaration: dropped, the next one kept.
         let cascaded = cascade("@media x { color: red; } ; 3: red; color:blue; color");
         assert_eq!(cascaded.color, color("blue"));
+        let cascaded = cascade(r"background:#\30 0f");
+        assert_eq!(
+            cascaded.background,
+            Some(Paint::Color(Cow::Owned("#00f".into())))
+        );
+        let cascaded = cascade("background:blue;background:rgb(0,0,255");
+        assert_eq!(
+            cascaded.background,
+            Some(Paint::Color(Cow::Owned("rgb(0,0,255)".into())))
+        );
         let cascaded = cascade(r"color: bl\75 e");
         assert_eq!(
             cascaded.color,
