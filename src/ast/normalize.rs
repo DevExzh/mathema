@@ -1345,6 +1345,10 @@ fn scope_style_runs(
         },
         node => is_declaration(node),
     };
+    // A list without a switch or empty color is as it is.
+    if !ids.iter().any(|&id| declaration(arena, id)) {
+        return Ok(None);
+    }
     let Some(last) = ids.iter().rposition(|&id| !declaration(arena, id)) else {
         // Switches alone switch nothing.
         return Ok((!ids.is_empty()).then(SmallVec::new));
