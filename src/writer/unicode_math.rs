@@ -2019,9 +2019,6 @@ fn fixed_middle(kind: SymbolKind, glyph: &str) -> Option<char> {
 fn ordinary_middle(glyph: &str) -> Option<char> {
     single_char(glyph).filter(|&c| match c {
         c if c.is_ascii() => c.is_ascii_alphanumeric(),
-        // A combining mark of its own, which written bare would be an
-        // accent on what is before it (`x́`).
-        '\u{0300}'..='\u{036F}' | '\u{20D0}'..='\u{20FF}' => true,
         // Punctuation, arrows, operators, technical signs, shapes: no
         // letter or digit, and most ordinary symbols (a quick answer). The
         // dingbat digits (`❶`, U+2776 to U+2793) are numbers.
@@ -2029,7 +2026,9 @@ fn ordinary_middle(glyph: &str) -> Option<char> {
         | '\u{2190}'..='\u{245F}'
         | '\u{2500}'..='\u{2775}'
         | '\u{2794}'..='\u{2BFF}' => false,
-        c => c.is_alphanumeric(),
+        // Or a combining mark of its own, which written bare would be an
+        // accent on what is before it (`x́`).
+        c => c.is_alphanumeric() || matches!(c, '\u{0300}'..='\u{036F}' | '\u{20D0}'..='\u{20FF}'),
     })
 }
 
@@ -8295,9 +8294,6 @@ fn write_nodes_c_tracking(
         // A script on nothing whose base is written as a group of its own
         // (see [`group_script`]): it ends as the script does.
         let mut script_grouped = false;
-        // A script on nothing in a group around it (`〖〖〗^m〗`): it ends
-        // as a group does.
-        let mut group_closed = false;
         let mut grouped_script = None;
         let identifier_like = matches!(node, CompactNode::Identifier(_) | CompactNode::Number(_));
         let paired_here = !identifier_like
@@ -8344,7 +8340,6 @@ fn write_nodes_c_tracking(
         {
             write_node_c(out, arena, selected, current_style);
             script_grouped = group_script(out, start, base == GroupedBase::EmptyAtoms);
-            group_closed = !script_grouped;
         } else if identifier {
             write_word_c(out, arena, selected);
         } else if grouped {
@@ -8436,9 +8431,6 @@ fn write_nodes_c_tracking(
         previous = (!atom).then_some((selected, current_style));
         if let Some(script) = grouped_script {
             previous = Some((script, current_style));
-        }
-        if group_closed {
-            previous = None;
         }
         takes_prime = !opened;
         let written = if fenced_here {
