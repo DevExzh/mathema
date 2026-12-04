@@ -333,7 +333,7 @@ fn scripted_closing_brackets_fit_an_exact_output_limit() {
         Config, OutputLimits, RequestControl, convert, convert_with_config_and_control_and_limits,
     };
 
-    for latex in [r"(a\}_Y", r"(1m\}_Y", r"[a\}^2", r"m_\\Y(1m\}_Y"] {
+    for latex in [r"(a\}_Y", r"(1m\}_Y", r"[a\}^2", r"m_{\\}Y(1m\}_Y"] {
         let mtef = convert(latex, Format::LaTeX, Format::Mtef).unwrap();
         for (input, from) in [(latex, Format::LaTeX), (mtef.as_str(), Format::Mtef)] {
             let (plain, diagnostics) =
