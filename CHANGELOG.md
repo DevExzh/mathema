@@ -139,7 +139,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   semicolons outside blocks and functions; then, for each longhand a
   declaration sets, an invalid declaration is dropped, an `!important` one
   wins, then the last (a later `padding:0px` takes the padding away,
-  `background:none` the paint). A `\colorbox`'s padding is a cascaded
+  `background:none` the paint). A valid value the reader does not compute
+  (`calc(0em)`, `var(--p)`, `inherit`) wins as well and is reported as not
+  represented. A style longer than 64 KiB is not read, and a shorter one
+  is read in place. A `\colorbox`'s padding is a cascaded
   padding of 0.3em on every side, in CSS units (`.3em`, `.3em .3em`,
   `3e-1em`; not `mu`), inline colors win over `mathbackground` and
   `mathcolor`, on `mpadded` and `menclose` alike, and the reader keeps

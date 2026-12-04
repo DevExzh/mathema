@@ -483,11 +483,41 @@ fn mathml_css_and_style_colors_are_removed() {
         "padding:.3em;padding:0px",
         "padding:0 1em!important;padding:.3em",
         "padding:.3em;padding-left:2px",
+        // A value Mathema does not compute is valid, and wins; it is
+        // reported, not dropped for the earlier padding.
+        "padding:.3em;background:red;padding:calc(0em)",
+        "padding:.3em;background:red;padding:var(--p)",
+        "padding:.3em;background:red;padding:inherit",
+        "padding:.3em;background:red;padding-top:max(0em, 1px)",
+        "padding:.3em;background:red;background:var(--c)",
+        "padding:.3em;color:red;color:var(--c)",
     ] {
         let input = format!(r#"<math><mpadded style="{style}"><mi>x</mi></mpadded></math>"#);
         let read = from_mathml_with(&input, &Config::default()).unwrap();
         assert!(!read.to_latex().unwrap().contains("colorbox"), "{style}");
+        assert!(
+            read.diagnostics()
+                .iter()
+                .any(|diagnostic| diagnostic.message.contains("not represented")),
+            "{style}: {:?}",
+            read.diagnostics()
+        );
     }
+    // In a frame, such a paint is none, and reported.
+    let framed = from_mathml_with(
+        r#"<math><menclose notation="box" style="background:red;background:var(--c)"><mi>x</mi></menclose></math>"#,
+        &Config::default(),
+    )
+    .unwrap();
+    assert!(!framed.to_latex().unwrap().contains("red"));
+    assert!(
+        framed
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("not represented")),
+        "{:?}",
+        framed.diagnostics()
+    );
     // `background: none` resets the paint, whatever came before it or the
     // attribute says.
     for (style, attributes) in [

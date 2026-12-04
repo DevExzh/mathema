@@ -738,6 +738,20 @@ fn mathml_writer_and_reader_keep_the_thickness() {
             "{marker} beside {visible}"
         );
     }
+    // A marked `px` whose big points do not fit a fraction is written in
+    // points, the rule it is, without a note.
+    let xml = r#"<math><mfrac linethickness="1073.741823px" data-mathema-linethickness="1073.741823px"><mi>a</mi><mi>b</mi></mfrac></math>"#;
+    let parsed = from_mathml(xml).unwrap();
+    for config in [Config::default(), pdf] {
+        let (latex, diagnostics) =
+            mathema::write_expr_with_diagnostics(&parsed.expr(), mathema::Format::LaTeX, &config)
+                .unwrap();
+        assert!(
+            latex.starts_with(r"\genfrac{}{}{808.") && latex.ends_with(r"pt}{}{a}{b}"),
+            "{latex}"
+        );
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    }
     // The largest math dimension TeX holds is kept for KaTeX.
     let largest = from_mathml(
         r#"<math><mfrac linethickness="0" data-mathema-linethickness="-16383.99999mu"><mi>a</mi><mi>b</mi></mfrac></math>"#,

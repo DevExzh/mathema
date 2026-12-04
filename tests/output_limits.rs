@@ -188,9 +188,62 @@ fn source_scaled_budget_has_a_floor_a_ceiling_and_an_explicit_override() {
     }
 }
 
-#[cfg(feature = "render")]
+// `large_byte_buffer` is used by the rendering tests only.
+#[cfg_attr(not(feature = "render"), allow(dead_code))]
 #[path = "support/allocations.rs"]
 mod allocations;
+
+/// The bytes requested while reading a MathML document, leniently.
+fn mathml_read_allocations(source: &str) -> usize {
+    thread_local! {
+        static TOTAL: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+    TOTAL.set(0);
+    let config = mathema::Config::default().with_strictness(mathema::Strictness::Lenient);
+    let parsed = allocations::observe(
+        |_, size| TOTAL.set(TOTAL.get() + size),
+        || mathema::from_mathml_with(source, &config),
+    );
+    if let Err(error) = parsed {
+        panic!("{error}");
+    }
+    TOTAL.get()
+}
+
+/// An inline `style` is read in place: a long one costs about what the
+/// same bytes in another attribute cost, whether one attribute holds them
+/// or many do.
+#[test]
+fn reading_inline_styles_allocates_as_other_attributes_do() {
+    const SIZE: usize = 4 * 1024 * 1024 - 4096;
+    let check = |source: String| {
+        let total = mathml_read_allocations(&source);
+        let baseline = mathml_read_allocations(&source.replace(" style=", " class="));
+        assert!(
+            total <= 2 * baseline,
+            "{}…: {total} bytes, {baseline} as a class",
+            &source[..60]
+        );
+    };
+    for (prefix, unit) in [
+        ("color:", "("),
+        ("padding:.3em;background:", "red "),
+        ("", "a;"),
+        ("padding:.3em;color:", "rgb( "),
+        ("padding:.3em;color:", "var(--c) "),
+    ] {
+        for length in [60 * 1024, SIZE] {
+            let style = format!("{prefix}{}", unit.repeat(length / unit.len()));
+            let element = format!("<mpadded style=\"{style}\"><mi>x</mi></mpadded>");
+            let count = (SIZE / element.len()).max(1);
+            check(format!("<math>{}</math>", element.repeat(count)));
+        }
+    }
+    check(format!(
+        "<math><menclose notation=\"box\" style=\"{}\"><mi>x</mi></menclose></math>",
+        "a;".repeat(SIZE / 2)
+    ));
+}
 
 #[cfg(feature = "render")]
 #[test]

@@ -1721,13 +1721,13 @@ impl<'a> MathmlCompactParser<'a> {
             // A paint the style resets (`background: none`) is none, whatever
             // the attribute says.
             let background = match paint.background {
-                Some(css) => css.map(Cow::Owned),
+                Some(css) => css,
                 None => borrowed_attr(start, "mathbackground"),
             };
             let bg = self.mathml_paint("mathbackground", background.as_deref());
             {
                 let color = match paint.color {
-                    Some(css) => css.map(Cow::Owned),
+                    Some(css) => css,
                     None => borrowed_attr(start, "mathcolor"),
                 };
                 let content = self.apply_mathcolor(content, color.as_deref());
@@ -2101,11 +2101,28 @@ impl<'a> MathmlCompactParser<'a> {
                     self.style_warning(format!("unsupported {property} {value:?} was ignored"));
                 }
             }
+            // A valid paint the box cannot draw (`var(--c)`) is none.
+            for (property, paint) in [
+                ("background-color", &cascaded.background),
+                ("border-color", &cascaded.border_color),
+            ] {
+                if let Some(css::Paint::Other(value)) = paint
+                    && !self.ignore_color
+                {
+                    self.style_warning(format!(
+                        "menclose {property} {value:?} is not represented; no color was used"
+                    ));
+                }
+            }
             let background = match cascaded.background {
-                Some(css) => css.map(Cow::Owned),
+                Some(css::Paint::Color(css)) => Some(css),
+                Some(_) => None,
                 None => borrowed_attr(start, "mathbackground"),
             };
-            let border = cascaded.border_color.flatten();
+            let border = match cascaded.border_color {
+                Some(css::Paint::Color(css)) => Some(css),
+                _ => None,
+            };
             let bg = self.mathml_paint("background-color", background.as_deref());
             let border = self.mathml_paint("border-color", border.as_deref());
             // `notation="box"` is a frame. This crate's writer marks a box
@@ -5257,15 +5274,30 @@ fn only_colors(style: &str) -> bool {
 /// padding Mathema's writer spells (`padding: 0.3em`) on every side, with
 /// colors at most, each as CSS selects it ([`css::cascade`]). A paint of
 /// `None` is not set; `Some(None)` is reset to none.
-struct ColorboxStyle {
-    color: Option<Option<String>>,
-    background: Option<Option<String>>,
+struct ColorboxStyle<'a> {
+    color: Option<Option<Cow<'a, str>>>,
+    background: Option<Option<Cow<'a, str>>>,
     /// Declarations dropped as no color, for a warning.
-    invalid_color: Option<String>,
-    invalid_background: Option<String>,
+    invalid_color: Option<&'a str>,
+    invalid_background: Option<&'a str>,
 }
 
-fn colorbox_style(style: &str) -> Option<ColorboxStyle> {
+/// A paint the cascade selects: `None` for one it does not set,
+/// `Some(None)` for none, and an `Err` for a valid value no color box
+/// represents (`var(--c)`).
+#[allow(clippy::option_option)]
+fn selected_paint(
+    paint: Option<css::Paint<'_>>,
+) -> std::result::Result<Option<Option<Cow<'_, str>>>, ()> {
+    Ok(match paint {
+        None => None,
+        Some(css::Paint::None) => Some(None),
+        Some(css::Paint::Color(color)) => Some(Some(color)),
+        Some(css::Paint::Other(_)) => return Err(()),
+    })
+}
+
+fn colorbox_style(style: &str) -> Option<ColorboxStyle<'_>> {
     let cascaded = css::cascade(style);
     let expected = COLORBOX_PADDING
         .split_once(':')
@@ -5274,8 +5306,8 @@ fn colorbox_style(style: &str) -> Option<ColorboxStyle> {
         return None;
     }
     Some(ColorboxStyle {
-        color: cascaded.color,
-        background: cascaded.background,
+        color: selected_paint(cascaded.color).ok()?,
+        background: selected_paint(cascaded.background).ok()?,
         invalid_color: cascaded.invalid_color,
         invalid_background: cascaded.invalid_background,
     })

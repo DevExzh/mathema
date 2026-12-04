@@ -4144,12 +4144,16 @@ fn rule_spelling(
             // TeX's limits apply to the coefficient.
             return tex_dimen_in(value, unit, quad).and_then(|_| spelled(value, unit));
         },
+        // A spelling the fraction cannot hold (`px` as `bp`) is the
+        // nearest scaled point's, below.
         RuleThickness::Length { value, unit }
             if unit != LengthUnit::Mu
                 && (normal || !unit.is_font_relative())
                 && tex_dimen_in(value, unit, quad).is_some() =>
         {
-            return spelled(value, unit);
+            if let Some(text) = spelled(value, unit) {
+                return Some(text);
+            }
         },
         _ => {},
     }
@@ -5361,6 +5365,96 @@ mod tests {
             super::rule_spelling(mu, MathStyle::Text, 4, false).as_deref(),
             Some("-16383mu")
         );
+    }
+
+    /// A TeX length near TeX's largest dimension, or with a value whose
+    /// spelling in another unit does not fit a fraction (`px` as `bp`), is
+    /// written as its nearest scaled point wherever TeX holds it.
+    #[test]
+    fn rule_spellings_near_the_limits_scan_to_the_rule() {
+        use crate::ast::length::{MAX_SP, TextSize, scan_tex_dimen, tex_quad};
+        use crate::ast::{LengthUnit, RuleThickness};
+        let units = [
+            LengthUnit::Pt,
+            LengthUnit::Pc,
+            LengthUnit::In,
+            LengthUnit::Bp,
+            LengthUnit::Cm,
+            LengthUnit::Mm,
+            LengthUnit::Dd,
+            LengthUnit::Cc,
+            LengthUnit::Nd,
+            LengthUnit::Nc,
+            LengthUnit::Sp,
+            LengthUnit::Px,
+            LengthUnit::Em,
+            LengthUnit::Ex,
+        ];
+        let max = i32::MAX;
+        let values = [
+            (max, u32::MAX),
+            (1_073_741_823, 1_000_003),
+            (1_073_741_823, 1_000_000),
+            (max, 1),
+            (max, 3),
+            (max, 65_536),
+            (max, 131_072),
+            (max, 65_536 * 4),
+            (16_383, 1),
+            (16_384, 1),
+            (1_073_741_823, 65_536),
+            (1_073_741_824, 65_536),
+        ];
+        for unit in units {
+            // The largest value of the unit TeX holds, and its neighbours.
+            let per_unit =
+                crate::ast::length::tex_sp_in(Rational::new(1, 1), unit, tex_quad(4)).max(1);
+            let largest = i32::try_from(MAX_SP / per_unit).unwrap_or(max);
+            let near = [
+                (largest, 1),
+                (largest.saturating_add(1), 1),
+                (
+                    i32::try_from(MAX_SP).unwrap(),
+                    u32::try_from(per_unit).unwrap_or(1),
+                ),
+            ];
+            for (num, den) in values.into_iter().chain(near) {
+                for sign in [1, -1] {
+                    let thickness = RuleThickness::length(Rational::new(num * sign, den), unit);
+                    if thickness.is_negative() && !thickness.clears_by_multiples() {
+                        continue;
+                    }
+                    for size in [0, 4, 9] {
+                        let Some(exact) =
+                            thickness.rendered_sp(MathStyle::Text, TextSize::declared(size))
+                        else {
+                            continue;
+                        };
+                        let nearest = match exact.nearest() {
+                            0 => exact.signum(),
+                            nearest => nearest,
+                        };
+                        let text = super::rule_spelling(thickness, MathStyle::Text, size, true);
+                        if nearest.abs() > i128::from(MAX_SP) {
+                            assert_eq!(text, None, "{thickness:?} size {size}");
+                            continue;
+                        }
+                        let text = text.unwrap_or_else(|| panic!("{thickness:?} size {size}"));
+                        let (scanned, _) = scan_tex_dimen(&text, tex_quad(size))
+                            .unwrap_or_else(|| panic!("{thickness:?}: {text}"));
+                        assert_eq!(
+                            i128::from(scanned),
+                            nearest,
+                            "{thickness:?} size {size}: {text}"
+                        );
+                    }
+                }
+            }
+        }
+        // The review's case: 808.30626pt, not the default rule.
+        let px = RuleThickness::length(Rational::new(1_073_741_823, 1_000_000), LengthUnit::Px);
+        let text = super::rule_spelling(px, MathStyle::Text, 4, true).unwrap();
+        assert!(text.ends_with("pt"), "{text}");
     }
 
     use super::*;
