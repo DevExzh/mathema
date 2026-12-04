@@ -1349,6 +1349,7 @@ fn write_sized_sequence<T, W>(
     spaced: impl Fn(&T) -> bool,
     beside: impl Fn(&T) -> Beside,
     applies: impl Fn(&[T], usize, (bool, bool)) -> bool,
+    transparent: impl Fn(&T) -> bool,
     emit: impl Fn(&mut MathOutput<W>, &T, MathStyle) -> Result<()>,
 ) -> Result<()>
 where
@@ -1443,7 +1444,15 @@ where
         };
         let leads = sized && adjoins(index.checked_sub(1).map(|index| &runs[index]), <[T]>::last);
         let trails = sized && adjoins(runs.get(index + 1), <[T]>::first);
-        let edges = (index > 0, index + 1 < runs.len());
+        // As the MathML reader sees the row: a run in a style is in an
+        // `mstyle` of its own with the runs beside it in that style (a size
+        // `mstyle` is read back into its row), while the runs before any
+        // style are in the row with all that follows.
+        let edges = (
+            index > 0 && runs[index - 1].style == run.style,
+            runs.get(index + 1)
+                .is_some_and(|next| next.style == run.style || run.style.is_none()),
+        );
         let mut applied = None;
         for (position, node) in run.nodes.iter().enumerate() {
             let at = w.written();
@@ -1455,7 +1464,9 @@ where
             if edge && matches!(classify(node), RowItem::Infix) {
                 w.force_infix(at)?;
             }
-            if let Some(head) = applied.take() {
+            if matches!(classify(node), RowItem::Size(_) | RowItem::Style(_)) || transparent(node) {
+                // Nothing is written for it: the argument is still to come.
+            } else if let Some(head) = applied.take() {
                 mark_application(w, head, at)?;
             } else if applies(run.nodes, position, edges) {
                 applied = Some(at);
@@ -1542,6 +1553,7 @@ fn write_sequence<T>(
             spaced,
             beside,
             |run, index, edges| function_intent && is_applied_function(run, index, edges, &applied),
+            |node| function_intent && applied(node) == Applied::Switch,
             |w, node, style| emit(w, node, style),
         )?;
         return Ok(());
@@ -1564,7 +1576,7 @@ fn write_sequence<T>(
         // The function whose argument is being written, and where it starts.
         let mut application = None;
         let edges = if function_intent {
-            run_edges(nodes, run, switch)
+            run_edges(nodes, run, style.is_some(), switch)
         } else {
             (false, false)
         };
@@ -1574,7 +1586,7 @@ fn write_sequence<T>(
             if spaced(node) {
                 space_function(w, at, run, index, &beside)?;
             }
-            if function_intent {
+            if function_intent && applied(node) != Applied::Switch {
                 if let Some(head) = application.take() {
                     mark_application(w, head, at)?;
                 } else if is_applied_function(run, index, edges, &applied) {
@@ -1674,6 +1686,7 @@ fn write_sized_fast(
         |run, index, edges| {
             function_intent && is_applied_function(run, index, edges, |&id| applied_fast(arena, id))
         },
+        |&id| function_intent && applied_fast(arena, id) == Applied::Switch,
         |buf, &id, style| {
             emit(buf, arena, id, style);
             Ok(())
@@ -1713,7 +1726,7 @@ fn write_style_sequence_fast(
         // The function whose argument is being written, and where it starts.
         let mut applied = None;
         let edges = if function_intent {
-            run_edges(nodes, run, switch)
+            run_edges(nodes, run, style.is_some(), switch)
         } else {
             (false, false)
         };
@@ -1754,7 +1767,9 @@ fn note_application_fast(
     at: usize,
     applied: &mut Option<usize>,
 ) {
-    if let Some(head) = applied.take() {
+    if applied_fast(arena, run[index]) == Applied::Switch {
+        // The argument is still to come.
+    } else if let Some(head) = applied.take() {
         let _ = mark_application(buf, head, at);
     } else if is_applied_function(run, index, edges, |&id| applied_fast(arena, id)) {
         *applied = Some(at);
@@ -3958,6 +3973,9 @@ pub(crate) enum Applied {
     Operand,
     /// A closing bracket.
     Close,
+    /// A style or size switch, or an empty row: nothing between the nodes
+    /// around it.
+    Switch,
     /// A fence that may read back as a plain row: no argument, and what a
     /// function after it may be infix to.
     Bracketed,
@@ -4060,6 +4078,8 @@ pub(crate) fn applied_fast(arena: &AstArena, id: NodeId) -> Applied {
         CompactNode::Symbol(kind, _) => applied_symbol(kind),
         CompactNode::MathAtom { atom_type, .. } => applied_atom(atom_type),
         CompactNode::Newline => Applied::Ends,
+        CompactNode::StyleSwitch(_) | CompactNode::SizeScale(_) => Applied::Switch,
+        CompactNode::Row(span) if arena.children(span).is_empty() => Applied::Switch,
         CompactNode::Subscript { base, .. }
         | CompactNode::Superscript { base, .. }
         | CompactNode::SubSup { base, .. } => match applied_fast(arena, base) {
@@ -4114,6 +4134,8 @@ fn applied_heap(node: &MathNode) -> Applied {
         MathNode::Identifier(text) => applied_identifier(text),
         MathNode::Number(_) => Applied::Operand,
         MathNode::Fraction { .. } | MathNode::Sqrt(_) | MathNode::Root { .. } => Applied::Operand,
+        MathNode::StyleSwitch(_) | MathNode::SizeSwitch(_) => Applied::Switch,
+        MathNode::Row(children) if children.is_empty() => Applied::Switch,
         MathNode::Fenced { open, close, .. } => applied_fence(open, close),
         MathNode::Symbol(kind, _) => applied_symbol(*kind),
         MathNode::MathAtom { atom_type, .. } => applied_atom(*atom_type),
@@ -4173,22 +4195,29 @@ fn is_applied_function<T>(
     if row.get(index).map(&applied) != Some(Applied::Head) {
         return false;
     }
-    let previous = match index.checked_sub(1) {
-        Some(previous) => row.get(previous).map(&applied),
-        None if before => return false,
-        None => None,
-    };
-    if matches!(
+    // A style or size switch writes nothing here, and is not read back
+    // between the nodes around it.
+    let class = |node: &T| Some(applied(node)).filter(|&class| class != Applied::Switch);
+    let previous = row[..index].iter().rev().find_map(class);
+    if previous.is_none() && before {
+        return false;
+    }
+    // Only what a function plainly starts after: the start of the row, an
+    // operator, a relation, punctuation or another function. After anything
+    // else (an operand, a bracket, text, an ordinary symbol, which may read
+    // back as another of these) it may be infix.
+    if !matches!(
         previous,
-        Some(Applied::Operand | Applied::Fence | Applied::Close | Applied::Bracketed)
+        None | Some(Applied::Ends | Applied::Function | Applied::Head)
     ) {
         return false;
     }
     // What follows the argument must end it: an operand or a fence after it
     // is multiplied by it (`\operatorname{foo}(x) y`), which an application
     // would hide.
-    match row.get(index + 1).map(&applied) {
-        Some(Applied::Fence | Applied::Operand) => match row.get(index + 2).map(&applied) {
+    let mut following = row[index + 1..].iter().filter_map(class);
+    match following.next() {
+        Some(Applied::Fence | Applied::Operand) => match following.next() {
             Some(Applied::Head | Applied::Function | Applied::Close | Applied::Ends) => true,
             Some(_) => false,
             None => !after,
@@ -4197,15 +4226,22 @@ fn is_applied_function<T>(
     }
 }
 
-/// Whether `nodes` hold anything but style switches before `run`, and
-/// after it: a switch is no node the run meets.
-fn run_edges<T>(nodes: &[T], run: &[T], switch: impl Fn(&T) -> Option<u8>) -> (bool, bool) {
-    let start = (run.as_ptr() as usize - nodes.as_ptr() as usize) / std::mem::size_of::<T>().max(1);
-    let content = |nodes: &[T]| nodes.iter().any(|node| switch(node).is_none());
-    (
-        content(&nodes[..start]),
-        content(&nodes[start + run.len()..]),
-    )
+/// Whether the row of `nodes` has anything before `run`, and after it, as
+/// the MathML reader sees the row. A run in a style is written in its own
+/// `mstyle`, a row of its own, which nothing in it is beside; the run before
+/// any style starts the row, which goes on if anything but a style switch
+/// follows.
+fn run_edges<T>(
+    nodes: &[T],
+    run: &[T],
+    styled: bool,
+    switch: impl Fn(&T) -> Option<u8>,
+) -> (bool, bool) {
+    if styled {
+        return (false, false);
+    }
+    let rest = nodes.get(run.len()..).unwrap_or_default();
+    (false, rest.iter().any(|node| switch(node).is_none()))
 }
 
 /// The tags of MathML this writer wrote, in order: where each starts and

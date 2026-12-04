@@ -56,6 +56,12 @@ const UNMARKED: &[&str] = &[
     // (`fuzz_latex_roundtrip`).
     r"\int'40\operatorname{foo}0,1",
     r"\sum_i x_i \operatorname{foo} y + 1",
+    // An empty group is no argument.
+    r"\large \operatorname{foo} {} x",
+    r"\operatorname{foo} {} x",
+    // An ordinary symbol before: it may read back as an operand.
+    r"\mathbb{Z} \operatorname{foo} c",
+    r"\infty \operatorname{foo} c",
     // A name that is no word is written as an operator.
     "\\operatorname{\u{2062}} K",
     r"\operatorname{+} x",
@@ -385,6 +391,41 @@ fn marks_stay(mathml: &str) {
     }
 }
 
+/// A fuzz input (`fuzz_mathml`) with a function after `<integers/>`, an
+/// identifier written as `<mo>ℤ</mo>`, which reads back as an ordinary
+/// symbol: neither is something a function is marked after.
+const FUZZ_FUNCTION_AFTER_A_SET: &[u8] = b"\
+    g\x00OO\x01/\x01A<intforall\r<forall\r/>\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00<\x00<fo\
+    rall\r/>\nc f<orall\r<forall\r/>\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\
+    \x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00 < />OOOOOO\x01A\
+    <i.< < nt  />\x01-S\x01/\x01;< />\x01/\x01\x01.\x01/\x01\x01.< < ntegers  />\x01-S\x01/\
+    \x01;<]/>\x01/\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nforall\n\n\n\n\n1\n\n\n\n\n\n\n\n\n\n\n\n\
+    \n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\x01\x01.\x01/\x01\x01\
+    .< < />\x01/\x01 <  < < />\x01/\x01A<integers  \x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\
+    \x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\
+    \x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x11\x00\x00\x00\x00\x00\x00\x00\x00\x00\
+    \x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00<\x00\x00\x00\x00forall\r/6\nc <forall\r\
+    />\n<forall\r/>\nc <forall\r<forall\r/>\x00\x1c\x01\x00momentabout.<-z\x00\x00<\x00<for \
+    \x08\x00\x00\x00!\x00\x00'5\x00\x00\x00all\r/>\ncc `<forall\r/>\nc  \x08\x00'0\x00\x00\
+    \x00all\r/\x00\x00\x00fora<<ll\r/>\nc <forall\r/>\ncc `<forall\r/>\nc  \x08\x00\x00\x00!\
+    p'\x000\x00\x00\x00>\n~c <forall\r/>\ncc `<f<forall\r/>\nc <forall\r<forall\r/>\x00\x00\
+    \x00\x00\x00\x00\x00\x00\x00\x00<\x00\x00\x00=\x00\x00\x00\x00\x00\x00\x00\x00f\x00\x00\
+    \x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00<\x00\x00\x00\x00forall\r/6\nc <forall\r\
+    />\n<forall\r/>\nc <forall\r<forall\r/>\x00\x1c\x01\x00momentabout.<-z\x00\x00<\x00<for \
+    \x08\x00\x00\x00!\x00\x00'5\x00\x00\x00all\r/>\ncc `<forall\r/>\nc  \x08\x00'0\x00\x00\
+    \x00all\r/\x00\x00\x00fora<<ll\r/>\nc <forall\r/>\ncc `orall\r/7\nc <forall\r/>\ncc `<fo\
+    rall\r/>\nc  \x08\x00\x00\x00!\x00\x00'0orall\r/>\nc  \x08\x00\x00\x00!\x00\x00'5\x00\
+    \x00egers  />\x01-S\x01/g\x00\x00\x00\x00\x00\x00\x00\x01\x01";
+
+#[test]
+fn a_function_after_a_symbol_is_not_marked() {
+    let mathml =
+        r#"<math><mi>a</mi><mo>=</mo><apply><forall/><ci>c</ci></apply><integers/></math>"#;
+    marks_stay(mathml);
+    marks_stay(r#"<math><integers/><mi data-mathema-operator="name">foo</mi><mi>c</mi></math>"#);
+    marks_stay(&String::from_utf8_lossy(FUZZ_FUNCTION_AFTER_A_SET));
+}
+
 #[test]
 fn a_bar_is_no_argument() {
     let mathml = concat!(
@@ -428,6 +469,10 @@ fn only_the_shape_the_writer_writes_is_taken_apart() {
             r#"<math><mi>a</mi><mrow><mi data-mathema-operator="name">foo</mi><mtext>and</mtext></mrow><mi>b</mi></math>"#,
         ),
         (
+            r#"<math><mi>a</mi><mrow intent="$f:function($x)"><mo arg="f">foo</mo><mi arg="x">x</mi></mrow></math>"#,
+            r#"<math><mi>a</mi><mrow><mo>foo</mo><mi>x</mi></mrow></math>"#,
+        ),
+        (
             r#"<math><mi>a</mi><mrow intent="$f:function($x)"><mi arg="f">sin</mi><mo arg="x">-</mo></mrow><mi>b</mi></math>"#,
             r#"<math><mi>a</mi><mrow><mi>sin</mi><mo>-</mo></mrow><mi>b</mi></math>"#,
         ),
@@ -448,4 +493,139 @@ fn only_the_shape_the_writer_writes_is_taken_apart() {
             "{mathml}"
         );
     }
+}
+
+/// Marks of `latex` settle on the first write: read back, the MathML reads
+/// as the unmarked MathML does, and written again it marks the same, where
+/// unmarked MathML written again is the same. Whether it was checked.
+fn settles(latex: &str) -> bool {
+    let Ok(parsed) = from_latex(latex) else {
+        return false;
+    };
+    let (Ok(plain), Ok(once)) = (parsed.to_mathml(), parsed.to_mathml_with(&on())) else {
+        return false;
+    };
+    let reread_plain = from_mathml(&plain).unwrap();
+    if reread_plain.to_mathml().unwrap() != plain {
+        return false;
+    }
+    let reread = from_mathml(&once).unwrap();
+    assert_eq!(reread.expr(), reread_plain.expr(), "{latex}\n{once}");
+    assert_eq!(reread.to_mathml_with(&on()).unwrap(), once, "{latex}");
+    true
+}
+
+/// A `fuzz_latex_roundtrip` input whose marks changed on the second write.
+const FUZZ_STYLED_APPLICATIONS: &str = concat!(
+    r#"{\textstyle \operatorname{f}\left({\textstyle \operatorname{f}\left({\textstyle "#,
+    r#"\operatorname{f}\left({\textstyle \operatorname{f}\left({\textstyle \operatornam"#,
+    r#"e{f}\left({\textstyle \operatorname{f}\left({\textstyle \operatorname{f}\left({\"#,
+    r#"textstyle \operatorname{f}\left({\textstyle \operatorname{f}\left({\textstyle \o"#,
+    r#"peratorname{f}\left({\textstyle \operatorname{f}\left({\textstyle \operatorname{"#,
+    r#"f}\left({\textstyle \operatorname{f}\left({\textstyle \operatorname{f}\left({eee"#,
+    r#"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"#,
+    r#"eeeeeeeeeeeeeeeeeeeeeeeeeeee\textstyle \operatorname{f}\left({\textstyle \operat"#,
+    r#"orname{f}\left({\textstyle \operatorname{f}\left({\textstyle \operatorname{f}\le"#,
+    r#"ft({\textstyle \operatorname{f}\left({\textstyle \operatorname{f}\left(x\right)}"#,
+    r#"\right)}\right)}\right)}\right)}\right)}\right)}\right)}\right)}\right)}\right)}"#,
+    r#"\right)}\right)}\right)}\right)}\right)}\right)}\right)}\right)}\right)}"#,
+);
+
+#[test]
+fn a_style_switch_anywhere_leaves_the_marks_settled() {
+    // The fuzz input (`fuzz_latex_roundtrip`), and its least form: a run in a
+    // style is a row of its own in MathML.
+    assert!(settles(r"e\textstyle \operatorname{f}\left(x\right)"));
+    let nested = format!(
+        "{}x{}",
+        r"{\textstyle \operatorname{f}\left(".repeat(20),
+        r"\right)}".repeat(20)
+    );
+    settles(&nested);
+    assert!(settles(FUZZ_STYLED_APPLICATIONS));
+    let marked = from_latex(r"e\textstyle \operatorname{f}\left(x\right)")
+        .unwrap()
+        .to_mathml_with(&on())
+        .unwrap();
+    assert_eq!(applications(&marked), 1, "{marked}");
+
+    let switches = [
+        r"\textstyle",
+        r"\displaystyle",
+        r"\scriptstyle",
+        r"\scriptscriptstyle",
+        r"\large",
+        r"\small",
+        r"\color{red}",
+    ];
+    let arguments = ["x", r"\left(x\right)", r"\frac{a}{b}"];
+    let places = [
+        "{S} H A",
+        "e {S} H A",
+        "e H {S} A",
+        "H {S} A",
+        "e H A {S} + y",
+        "H A {S}",
+        "H A {S} y",
+        "{S} e H A {T} y",
+        "e {S} H A {T} H A",
+        "{e {S} H A} z",
+        "e {{S} H A} + z",
+        r"\frac{e {S} H A}{2}",
+        "e {S} H A, {T} H A",
+        "{S} H {T} A",
+    ];
+    let mut checked = 0;
+    let mut total = 0;
+    for s in switches {
+        for t in [r"\textstyle", r"\large", r"\color{blue}"] {
+            for argument in arguments {
+                for place in places {
+                    let latex = place
+                        .replace("{S}", s)
+                        .replace("{T}", t)
+                        .replace('H', r"\operatorname{foo}")
+                        .replace('A', argument);
+                    total += 1;
+                    checked += usize::from(settles(&latex));
+                }
+            }
+        }
+    }
+    // Nearly all are checked; only unmarked MathML that a second write
+    // changes is left out (792 of 882 are checked).
+    assert!(checked * 100 >= total * 85, "{checked} of {total}");
+}
+
+#[test]
+fn marking_a_row_of_style_runs_is_linear() {
+    // Many switches first, then many runs in a style, each with an
+    // application: a run that looked back over the row would make four times
+    // the row take sixteen times as long.
+    let row = |scale: usize| {
+        let latex = format!(
+            r"\mathord{{{}{}}}",
+            r"\displaystyle\textstyle".repeat(1_000 * scale),
+            r"\operatorname{f} x \scriptstyle".repeat(500 * scale)
+        );
+        from_latex(&latex).unwrap()
+    };
+    let time = |parsed: &mathema::ConvertResult| {
+        (0..3)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                let written = parsed.to_mathml_with(&on()).unwrap();
+                let elapsed = start.elapsed();
+                assert!(applications(&written) > 0);
+                elapsed
+            })
+            .min()
+            .unwrap()
+    };
+    let (small, large) = (row(1), row(4));
+    let (small, large) = (time(&small), time(&large));
+    assert!(
+        large < small * 8 + std::time::Duration::from_millis(50),
+        "{small:?} for one, {large:?} for four times as much"
+    );
 }

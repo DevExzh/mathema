@@ -5717,8 +5717,12 @@ struct ArgumentNames {
 
 impl ArgumentNames {
     fn see(&mut self, index: usize, start: &quick_xml::events::BytesStart<'_>) {
-        // As the writer writes it: `arg` first, and no `intent` of its own.
+        // As the writer writes it: `arg` first, no `intent` of its own, and
+        // never on an operator, text or a space.
         let named = |name: &str| {
+            if matches!(start.local_name().as_ref(), "mo" | "mtext" | "mspace") {
+                return false;
+            }
             let raw = start.attributes_raw();
             raw.strip_prefix(" arg=\"")
                 .and_then(|rest| rest.strip_prefix(name))
