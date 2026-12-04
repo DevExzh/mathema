@@ -3,6 +3,7 @@ use crate::ast::compact::{self, CompactExpr, CompactNode, NodeId, NodeSpan, StrI
 use crate::ast::style::MathStyle;
 use crate::ast::*;
 use crate::error::{Config, Diagnostic, DiagnosticKind, LatexProfile, Result, TypesettingPolicy};
+use crate::unicode::decode_script_scalar;
 use crate::unicode::fonts::style_to_latex_font;
 use crate::unicode::symbols::{
     UNNAMED_NARY, is_latex_nary, latex_to_unicode, mapped_symbol_kind, nary_op_to_latex,
@@ -1827,8 +1828,8 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                     den,
                     thickness,
                 } = *arena.node(*id)
-                && writes_as_delimiter(open_str)
-                && writes_as_delimiter(close_str)
+                && writes_as_genfrac_delimiter(open_str)
+                && writes_as_genfrac_delimiter(close_str)
             {
                 buf.push_str("\\genfrac");
                 for delim in [open_str, close_str] {
@@ -4154,6 +4155,15 @@ fn writes_as_delimiter(delim: &str) -> bool {
             !ch.is_whitespace() && !ch.is_control() && !ch.is_alphabetic() && !is_combining_mark(ch)
         }),
     }
+}
+
+/// [`writes_as_delimiter`] for a `\genfrac` delimiter, which is written in a
+/// group: there `'` and a Unicode superscript or subscript digit read as a
+/// script, not as the glyph.
+fn writes_as_genfrac_delimiter(delim: &str) -> bool {
+    writes_as_delimiter(delim)
+        && delim != "'"
+        && single_char(delim).is_none_or(|ch| decode_script_scalar(ch).is_none())
 }
 
 /// [`writes_as_delimiter`] for a `\middle` below the fence's own list, where the

@@ -5950,6 +5950,19 @@ impl LatexCompactParser {
                 self.warn_with_code(message, DiagnosticCode::ReaderInterpretation);
                 String::new()
             },
+            // Nor is a quote or a superscript digit (`\textquotesingle`,
+            // `\textthreesuperior`): TeX inserts the null one, and KaTeX
+            // drops it. Spelled in the group they read as a script.
+            text if text == "'"
+                || text
+                    .chars()
+                    .next()
+                    .is_some_and(|ch| crate::unicode::decode_script_scalar(ch).is_some()) =>
+            {
+                let message = format!("{text} is not a delimiter");
+                self.warn_with_code(message, DiagnosticCode::ReaderInterpretation);
+                String::new()
+            },
             text => text.to_string(),
         }
     }

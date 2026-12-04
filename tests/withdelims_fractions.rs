@@ -240,6 +240,42 @@ fn genfrac_operator_delimiter_is_kept_in_a_group() {
     assert_eq!(latex(r"\genfrac{}{\int_0}{}{}ab"), r"\frac{a}{b}");
 }
 
+/// A quote or a superscript digit is no `\genfrac` delimiter either (TeX has
+/// no delimiter code for it). Spelled in the delimiter group it would read
+/// back as a script, so one from another format is written in `\left`…
+/// `\right` instead.
+#[test]
+fn genfrac_quote_or_script_digit_is_no_delimiter() {
+    use mathema::ast::normalize::normalize_compact_expr;
+    use mathema::reader::Reader;
+    use mathema::reader::latex::LatexReader;
+    use mathema::writer::Writer;
+    use mathema::writer::latex::LatexWriter;
+    // The path `fuzz_latex_roundtrip` checks.
+    let raw = |source: &str| {
+        let config = Config::default();
+        let mut parsed = LatexReader::parse_compact(source, &config).unwrap();
+        normalize_compact_expr(&mut parsed.expr).unwrap();
+        LatexWriter::write_compact(&parsed.expr, &config).unwrap()
+    };
+    for input in [
+        r"\genfrac{}{\textquotesingle}{}{}{a}{b}",
+        r"\genfrac{}{\textthreesuperior}{}{}ab",
+        r"\genfrac{\textquotesingle}{}{}{}ab",
+    ] {
+        assert_eq!(raw(input), r"\frac{a}{b}", "{input}");
+        assert_eq!(latex(input), r"\frac{a}{b}", "{input}");
+    }
+    for close in ["'", "³"] {
+        let source = format!(
+            "<math><mfenced open=\"(\" close=\"{close}\"><mfrac data-mathema-fraction=\"delimited\"><mi>a</mi><mi>b</mi></mfrac></mfenced></math>"
+        );
+        let once = from_mathml(&source).unwrap().to_latex().unwrap();
+        assert!(!once.contains(r"\genfrac"), "{close}: {once}");
+        assert_eq!(raw(&once), once, "{close}");
+    }
+}
+
 /// A `\genfrac` between delimiters, whose delimiters TeX sizes as a
 /// fraction's, stays one through MathML, apart from the same fraction in
 /// `\left`…`\right`, with or without a rule thickness.
