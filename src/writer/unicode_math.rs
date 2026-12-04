@@ -64,12 +64,17 @@ struct UnicodeOutput<'a> {
     buffer: &'a mut OutputBuffer,
     /// The compact expression written, if any.
     expression: Option<WrittenExpression>,
-    /// Whether quoted text was opened (see [`open_quote`]).
-    quoted: bool,
-    /// Whether a combining mark follows text between null sides (see
+    /// The passes over the whole output it needs once written: whether
+    /// quoted text was opened ([`QUOTED`], see [`open_quote`]) and whether a
+    /// combining mark follows text between null sides ([`TEXT_MARKS`], see
     /// [`join_text_marks`]).
-    text_marks: bool,
+    passes: u8,
 }
+
+/// A pass of [`UnicodeOutput::passes`]: [`quote_bare_text`].
+const QUOTED: u8 = 1;
+/// A pass of [`UnicodeOutput::passes`]: [`join_text_marks`].
+const TEXT_MARKS: u8 = 2;
 
 /// What a write finds once about the compact expression it writes.
 struct WrittenExpression {
@@ -101,21 +106,15 @@ impl<'a> UnicodeOutput<'a> {
         Self {
             buffer,
             expression,
-            quoted: false,
-            text_marks: false,
+            passes: 0,
         }
     }
 
     /// Quote bare text before quoted text, once all is written.
     #[inline]
     fn settle(self) {
-        if (self.quoted | self.text_marks) && !self.buffer.stopped() {
-            if self.text_marks {
-                join_text_marks(self.buffer);
-            }
-            if self.quoted {
-                quote_bare_text(self.buffer);
-            }
+        if self.passes != 0 && !self.buffer.stopped() {
+            settle_passes(self.buffer, self.passes);
         }
     }
 }
@@ -156,10 +155,24 @@ impl UnicodeSink for UnicodeOutput<'_> {
         self.expression.as_mut()
     }
     fn opened_quote(&mut self) {
-        self.quoted = true;
+        self.passes |= QUOTED;
     }
     fn wrote_text_mark(&mut self) {
-        self.text_marks = true;
+        self.passes |= TEXT_MARKS;
+    }
+}
+
+/// The passes `passes` over the whole output `out` (see
+/// [`UnicodeOutput::passes`]), marks first: they take text characters out
+/// of the runs to quote.
+#[cold]
+#[inline(never)]
+fn settle_passes(out: &mut OutputBuffer, passes: u8) {
+    if passes & TEXT_MARKS != 0 {
+        join_text_marks(out);
+    }
+    if passes & QUOTED != 0 {
+        quote_bare_text(out);
     }
 }
 
