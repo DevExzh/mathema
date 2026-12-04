@@ -2405,8 +2405,9 @@ fn ends_in_punctuation(arena: &AstArena, span: NodeSpan) -> bool {
             | CompactNode::SizeScale(_)
             | CompactNode::MathChoice { .. }
             | CompactNode::Newline
-            | CompactNode::Middle(_)
-            | CompactNode::Color { .. } => return true,
+            | CompactNode::Middle(_) => return true,
+            // A color is one ordinary atom (see `is_ordinary`).
+            CompactNode::Color { .. } => return false,
             // Written `\mathord{}`.
             CompactNode::Symbol(_, text) if is_invisible(arena.str_val(text)) => return false,
             _ => return classify_node_c_in(arena, last, MathStyle::Text) == AtomType::Punct,

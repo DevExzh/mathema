@@ -2767,6 +2767,11 @@ fn kept_groups_are_written_as_a_fixed_point() {
         // `\int`, and has none read back.
         r"_\int\color{}l)",
         r"{}_\sum\color{}x)",
+        // A fence body ending in a color ends in an ordinary atom.
+        r"\left({+\color{}x}\right)",
+        r"\left({=\color{}x}\right)",
+        r"\left({(\color{}x}\right)",
+        r"\left({a+{\color{}x}}\right)",
     ] {
         use mathema::{Format, convert};
         let first = convert(source, Format::LaTeX, Format::LaTeX).unwrap();
