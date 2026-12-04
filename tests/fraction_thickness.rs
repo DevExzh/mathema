@@ -340,6 +340,47 @@ fn latex_profiles_spell_units_their_consumer_reads() {
             );
         }
     }
+    // The rule is spelled for the text size it is under: in ems, which
+    // scale with the size as the rule does, where they are exact, else in
+    // its points there; and TeX's limit is checked at that size.
+    let sized = |mathsize: &str, thickness: &str| {
+        from_mathml(&format!(
+            r#"<math><mstyle mathsize="{mathsize}"><mfrac linethickness="{thickness}"><mi>a</mi><mi>b</mi></mfrac></mstyle></math>"#
+        ))
+        .unwrap()
+    };
+    for (mathsize, thickness, latex) in [
+        ("2.488em", ".25em", r"\Huge \genfrac{}{}{0.25em}{}{a}{b}"),
+        // 0.1 of `\Huge`'s 24.88pt quad.
+        ("2.488em", ".1em", r"\Huge \genfrac{}{}{2.488pt}{}{a}{b}"),
+        ("0.5em", "2000em", r"\tiny \genfrac{}{}{2000em}{}{a}{b}"),
+        ("2.488em", "1pt", r"\Huge \genfrac{}{}{1bp}{}{a}{b}"),
+    ] {
+        for config in [Config::default(), pdf] {
+            let (written, diagnostics) = mathema::write_expr_with_diagnostics(
+                &sized(mathsize, thickness).expr(),
+                mathema::Format::LaTeX,
+                &config,
+            )
+            .unwrap();
+            assert_eq!(written, latex, "{mathsize} {thickness}");
+            assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        }
+    }
+    // 800em is too large for TeX under `\Huge`, though not at the normal size.
+    let (written, diagnostics) = mathema::write_expr_with_diagnostics(
+        &sized("2.488em", "800em").expr(),
+        mathema::Format::LaTeX,
+        &pdf,
+    )
+    .unwrap();
+    assert_eq!(written, r"\Huge \genfrac{}{}{}{}{a}{b}");
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.message.contains("largest dimension")),
+        "{diagnostics:?}"
+    );
     // A coefficient in `sp` above 32767 is read as TeX reads it.
     assert_eq!(
         from_latex(r"{a\above 32768.999999999999sp b}")
@@ -487,6 +528,25 @@ fn every_spelling_keeps_the_effective_width() {
     let (latex, diagnostics) = exact.to_latex_with_diagnostics().unwrap();
     assert_eq!(latex, r"\genfrac{}{}{0.00006pt}{}{a}{b}");
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    // In a script, 3/65536 of the script font's em is exactly 21sp, which
+    // `0.00003em` (20sp) is not; TeX's printed `0.00032pt` is.
+    let script = from_mathml(
+        r#"<math><msup><mi>x</mi><mfrac linethickness="0.0000457763671875em"><mi>a</mi><mi>b</mi></mfrac></msup></math>"#,
+    )
+    .unwrap();
+    for config in [Config::default(), pdf] {
+        assert_eq!(
+            mathema::write_expr(&script.expr(), mathema::Format::LaTeX, &config).unwrap(),
+            r"x^{\genfrac{}{}{0.00032pt}{}{a}{b}}"
+        );
+    }
+    // Standard MathML shows what TeX scans of a dimension, to half a scaled
+    // point: TeX's `0.000008in` is 72sp, 0.0011 CSS points.
+    let scanned = from_latex(r"{a\above 0.000008in b}")
+        .unwrap()
+        .to_mathml_with_options(&mathema::MathmlOptions::standard())
+        .unwrap();
+    assert!(scanned.contains(r#"linethickness="0.0011pt""#), "{scanned}");
     for value in ["0.000004em", "0.002%", "0.00002px", "0.00001pt"] {
         let parsed = from_mathml(&mfrac(value)).unwrap();
         let (kind, thickness) = fraction(&parsed.expr().nodes).unwrap();
@@ -517,14 +577,20 @@ fn every_spelling_keeps_the_effective_width() {
 /// with the TeX length kept beside it for the reader.
 #[test]
 fn mathml_writer_and_reader_keep_the_thickness() {
+    // The visible length is the one TeX scans, to half a scaled point:
+    // TeX's `.1em` is 6554/65536 em, and its `2bp` 131563sp.
     let cases = [
         (
             r"\genfrac{}{}{2pt}{}{a}{b}",
             r#"<mfrac linethickness="1.99253pt" data-mathema-linethickness="2pt">"#,
         ),
         (
+            r"{a\above 0.000008in b}",
+            r#"<mfrac linethickness="0.0011pt" data-mathema-linethickness="0.000008in">"#,
+        ),
+        (
             r"\genfrac{}{}{.1em}{}{a}{b}",
-            r#"<mfrac linethickness="0.1em" data-mathema-linethickness="0.1em">"#,
+            r#"<mfrac linethickness="0.100006em" data-mathema-linethickness="0.1em">"#,
         ),
         (
             r"\genfrac{}{}{1.5ex}{}{a}{b}",
@@ -534,7 +600,7 @@ fn mathml_writer_and_reader_keep_the_thickness() {
         // script font's ems.
         (
             r"x^{\genfrac{}{}{.1em}{}{a}{b}}",
-            r#"<mfrac linethickness="0.14286em" data-mathema-linethickness="0.1em">"#,
+            r#"<mfrac linethickness="0.142866em" data-mathema-linethickness="0.1em">"#,
         ),
         // A physical length stays one under a size change.
         (
@@ -543,11 +609,11 @@ fn mathml_writer_and_reader_keep_the_thickness() {
         ),
         (
             r"\genfrac{}{}{2bp}{}{a}{b}",
-            r#"<mfrac linethickness="2pt" data-mathema-linethickness="2bp">"#,
+            r#"<mfrac linethickness="1.99999pt" data-mathema-linethickness="2bp">"#,
         ),
         (
             r"\genfrac{}{}{1mm}{}{a}{b}",
-            r#"<mfrac linethickness="1mm" data-mathema-linethickness="1mm">"#,
+            r#"<mfrac linethickness="2.83463pt" data-mathema-linethickness="1mm">"#,
         ),
         (
             r"\genfrac{}{}{9mu}{}{a}{b}",
@@ -608,15 +674,19 @@ fn mathml_writer_and_reader_keep_the_thickness() {
     // A marker beyond TeX's largest dimension is ignored: TeX could not
     // read it. A negative one TeX can read is kept beside a zero rule.
     let pdf = Config::default().with_latex_profile(LatexProfile::PdfLaTeX);
+    // A math dimension is bounded in math units, as TeX bounds it.
+    let katex = Config::default().with_latex_profile(LatexProfile::KaTeX);
     for (marker, latex) in [
         ("-20000pt", r"\genfrac{}{}{0pt}{}{a}{b}"),
+        ("-20000mu", r"\genfrac{}{}{0pt}{}{a}{b}"),
+        ("-16384mu", r"\genfrac{}{}{0pt}{}{a}{b}"),
         ("-1pt", r"\genfrac{}{}{-1pt}{}{a}{b}"),
     ] {
         let xml = format!(
             r#"<math><mfrac linethickness="0" data-mathema-linethickness="{marker}"><mi>a</mi><mi>b</mi></mfrac></math>"#
         );
         let parsed = from_mathml(&xml).unwrap();
-        for config in [Config::default(), pdf] {
+        for config in [Config::default(), pdf, katex] {
             assert_eq!(
                 mathema::write_expr(&parsed.expr(), mathema::Format::LaTeX, &config).unwrap(),
                 latex,
@@ -624,16 +694,52 @@ fn mathml_writer_and_reader_keep_the_thickness() {
             );
         }
     }
+    // The largest math dimension TeX holds is kept for KaTeX.
+    let largest = from_mathml(
+        r#"<math><mfrac linethickness="0" data-mathema-linethickness="-16383.99999mu"><mi>a</mi><mi>b</mi></mfrac></math>"#,
+    )
+    .unwrap();
+    assert_eq!(
+        mathema::write_expr(&largest.expr(), mathema::Format::LaTeX, &katex).unwrap(),
+        r"\genfrac{}{}{-16383.99999mu}{}{a}{b}"
+    );
     // Absolute lengths are compared by their size: each of these is the
     // `0.1in` the marker was written for, so the TeX length stays.
-    for visible in ["0.1in", "9.6px", "7.2pt", "0.254cm", "2.54mm", "0.6pc"] {
+    // Equal sizes whose fractions do not fit 32 bits are compared exactly.
+    for (marker, visible) in [
+        ("0.1in", "0.1in"),
+        ("0.1in", "9.6px"),
+        ("0.1in", "7.2pt"),
+        ("0.1in", "0.254cm"),
+        ("0.1in", "2.54mm"),
+        ("0.1in", "0.6pc"),
+        ("0.300001in", "28.800096px"),
+        ("0.300001in", "21.600072pt"),
+        ("0.300001in", "0.76200254cm"),
+        // What TeX scans of `0.1in` (473657sp), as the writer spells it.
+        ("0.1in", "7.20043pt"),
+    ] {
         let xml = format!(
-            r#"<math display="block"><mfrac linethickness="{visible}" data-mathema-linethickness="0.1in"><mi>a</mi><mi>b</mi></mfrac></math>"#
+            r#"<math display="block"><mfrac linethickness="{visible}" data-mathema-linethickness="{marker}"><mi>a</mi><mi>b</mi></mfrac></math>"#
         );
-        assert_eq!(
-            fraction(&from_mathml(&xml).unwrap().expr().nodes),
-            Some((FractionKind::Normal, length(1, 10, LengthUnit::In))),
-            "{visible}"
+        let Some((FractionKind::Normal, Some(RuleThickness::Length { unit, .. }))) =
+            fraction(&from_mathml(&xml).unwrap().expr().nodes)
+        else {
+            panic!("{marker} beside {visible} was not kept");
+        };
+        assert_eq!(unit, LengthUnit::In, "{visible}");
+    }
+    // A marker is not kept beside another length, or one of another kind.
+    for (marker, visible) in [("0.1in", "7.3pt"), ("0.1in", "0.7em"), ("1em", "10pt")] {
+        let xml = format!(
+            r#"<math><mfrac linethickness="{visible}" data-mathema-linethickness="{marker}"><mi>a</mi><mi>b</mi></mfrac></math>"#
+        );
+        assert!(
+            matches!(
+                fraction(&from_mathml(&xml).unwrap().expr().nodes),
+                Some((_, Some(RuleThickness::Css { .. })))
+            ),
+            "{marker} beside {visible}"
         );
     }
     // A spelling of the same number keeps the TeX length, in display style

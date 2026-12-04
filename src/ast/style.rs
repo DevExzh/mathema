@@ -242,16 +242,20 @@ pub(crate) fn space_width_in_em_f64(
     }
 }
 
-/// The style of every fraction of a tree, by TeX's rules: what a writer
-/// needs to spell a rule thickness whose meaning depends on the style. The
-/// common constructs are followed (style switches in a row, scripts,
-/// limits, fractions, radical indices, array cells, which start in text
-/// style); any other node keeps the style around it.
+/// The style of every fraction of a tree, by TeX's rules, and the
+/// text-size declaration in force there (`\tiny` 0 … `\Huge` 9, normal 4):
+/// what a writer needs to spell a rule thickness whose meaning depends on
+/// them. The common constructs are followed (style and size switches in a
+/// row, scripts, limits, fractions, radical indices, array cells, which
+/// start in text style); any other node keeps the style and size around it.
+/// The index of `\normalsize` among the text-size declarations.
+const NORMAL_SIZE: u8 = 4;
+
 pub(crate) fn fraction_styles(
     arena: &super::arena::AstArena,
     roots: super::compact::NodeSpan,
     display: super::DisplayStyle,
-) -> std::collections::HashMap<super::compact::NodeId, MathStyle> {
+) -> std::collections::HashMap<super::compact::NodeId, (MathStyle, u8)> {
     use super::compact::{CompactNode, NodeId};
     let start = if display == super::DisplayStyle::Block {
         MathStyle::Display
@@ -259,43 +263,52 @@ pub(crate) fn fraction_styles(
         MathStyle::Text
     };
     let mut styles = std::collections::HashMap::new();
-    let mut stack: Vec<(NodeId, MathStyle)> = Vec::new();
-    let push_row = |stack: &mut Vec<(NodeId, MathStyle)>, ids: &[NodeId], mut style: MathStyle| {
+    let mut stack: Vec<(NodeId, MathStyle, u8)> = Vec::new();
+    let push_row = |stack: &mut Vec<(NodeId, MathStyle, u8)>,
+                    ids: &[NodeId],
+                    mut style: MathStyle,
+                    mut size: u8| {
         let mut row = Vec::with_capacity(ids.len());
         for &id in ids {
-            if let CompactNode::StyleSwitch(marker) = *arena.node(id) {
-                style = MathStyle::from_switch(marker);
+            match *arena.node(id) {
+                CompactNode::StyleSwitch(marker) => style = MathStyle::from_switch(marker),
+                CompactNode::SizeScale(index) => size = index,
+                _ => {},
             }
-            row.push((id, style));
+            row.push((id, style, size));
         }
         stack.extend(row.into_iter().rev());
     };
-    push_row(&mut stack, arena.children(roots), start);
-    while let Some((id, style)) = stack.pop() {
+    push_row(&mut stack, arena.children(roots), start, NORMAL_SIZE);
+    while let Some((id, style, size)) = stack.pop() {
         if !id.is_some() {
             continue;
         }
         let script = style.sup();
         match *arena.node(id) {
             CompactNode::Row(span) | CompactNode::Styled(_, span) => {
-                push_row(&mut stack, arena.children(span), style);
+                push_row(&mut stack, arena.children(span), style, size);
             },
             CompactNode::Fraction { kind, num, den, .. } => {
                 // A forced style (`\genfrac`'s fourth argument) applies to
                 // the rule as well as the parts.
                 let style = kind.forced_style().unwrap_or(style);
-                styles.insert(id, style);
-                stack.push((den, style.fracden()));
-                stack.push((num, style.fracnum()));
+                styles.insert(id, (style, size));
+                stack.push((den, style.fracden(), size));
+                stack.push((num, style.fracnum(), size));
             },
             CompactNode::Subscript { base, sub } => {
-                stack.extend([(sub, style.sub()), (base, style)]);
+                stack.extend([(sub, style.sub(), size), (base, style, size)]);
             },
             CompactNode::Superscript { base, sup } => {
-                stack.extend([(sup, script), (base, style)]);
+                stack.extend([(sup, script, size), (base, style, size)]);
             },
             CompactNode::SubSup { base, sub, sup } => {
-                stack.extend([(sup, script), (sub, style.sub()), (base, style)]);
+                stack.extend([
+                    (sup, script, size),
+                    (sub, style.sub(), size),
+                    (base, style, size),
+                ]);
             },
             CompactNode::PreScripts {
                 base,
@@ -303,36 +316,51 @@ pub(crate) fn fraction_styles(
                 pre_sup,
                 ..
             } => {
-                stack.extend([(pre_sup, script), (pre_sub, style.sub()), (base, style)]);
+                stack.extend([
+                    (pre_sup, script, size),
+                    (pre_sub, style.sub(), size),
+                    (base, style, size),
+                ]);
             },
             CompactNode::Overscript { base, over, .. } => {
-                stack.extend([(over, script), (base, style)]);
+                stack.extend([(over, script, size), (base, style, size)]);
             },
             CompactNode::Underscript { base, under, .. } => {
-                stack.extend([(under, style.sub()), (base, style)]);
+                stack.extend([(under, style.sub(), size), (base, style, size)]);
             },
             CompactNode::UnderOver {
                 base, under, over, ..
             } => {
-                stack.extend([(over, script), (under, style.sub()), (base, style)]);
+                stack.extend([
+                    (over, script, size),
+                    (under, style.sub(), size),
+                    (base, style, size),
+                ]);
             },
             CompactNode::Root { index, radicand } => {
-                stack.extend([(radicand, style), (index, MathStyle::ScriptScript)]);
+                stack.extend([
+                    (radicand, style, size),
+                    (index, MathStyle::ScriptScript, size),
+                ]);
             },
             CompactNode::Nary { sub, sup, body, .. } => {
-                stack.extend([(body, style), (sup, script), (sub, style.sub())]);
+                stack.extend([
+                    (body, style, size),
+                    (sup, script, size),
+                    (sub, style.sub(), size),
+                ]);
             },
             CompactNode::Array { .. } => {
                 for child in super::compact_children(arena, arena.node(id))
                     .into_iter()
                     .rev()
                 {
-                    stack.push((child, MathStyle::Text));
+                    stack.push((child, MathStyle::Text, size));
                 }
             },
             ref node => {
                 for child in super::compact_children(arena, node).into_iter().rev() {
-                    stack.push((child, style));
+                    stack.push((child, style, size));
                 }
             },
         }

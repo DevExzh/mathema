@@ -5594,16 +5594,13 @@ fn rule_thickness(
     let visible = RuleThickness::parse_mathml(value);
     if let Some(tex) = marker
         && let Some(tex) = RuleThickness::parse_tex_length(tex)
-        // A dimension TeX could hold, as the reader of LaTeX requires.
-        && tex.scaled_points(style, false).is_some()
+        // A dimension TeX could hold, in its own unit.
+        && tex.is_tex_dimension()
     {
         let mut written = String::new();
         tex.write_mathml(&mut written, style);
         if written == value.trim()
-            || visible.is_some_and(|visible| {
-                RuleThickness::parse_mathml(&written)
-                    .is_some_and(|written| written.same_css_length(visible))
-            })
+            || visible.is_some_and(|visible| tex.is_scanned_from(visible, style))
         {
             return Some(tex);
         }

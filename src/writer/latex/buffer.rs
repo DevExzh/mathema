@@ -31,7 +31,7 @@ pub(super) struct LatexBuffer {
     /// The intended LaTeX consumer.
     pub(super) latex_profile: LatexProfile,
     /// The style of each fraction whose rule thickness depends on it.
-    pub(super) fraction_styles: std::collections::HashMap<NodeId, MathStyle>,
+    pub(super) fraction_styles: std::collections::HashMap<NodeId, (MathStyle, u8)>,
     /// Every control word the writer wrote.
     #[cfg(debug_assertions)]
     words: std::collections::HashSet<String>,

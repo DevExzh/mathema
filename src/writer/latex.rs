@@ -4076,13 +4076,13 @@ fn write_delim_with_class(buf: &mut LatexBuffer, delim: &str, kind: Option<Symbo
 /// are written in TeX's ems (the text font's) for the fraction's style, and
 /// one that draws no rule in MathML as `0pt`.
 fn write_rule_thickness(buf: &mut LatexBuffer, thickness: crate::ast::RuleThickness, id: NodeId) {
-    let style = buf
+    let (style, size) = buf
         .fraction_styles
         .get(&id)
         .copied()
-        .unwrap_or(MathStyle::Text);
+        .unwrap_or((MathStyle::Text, 4));
     let mu_as_em = buf.latex_profile == LatexProfile::PdfLaTeX;
-    match rule_spelling(thickness, style, mu_as_em) {
+    match rule_spelling(thickness, style, size, mu_as_em) {
         Some(text) => buf.push_str(&text),
         // Beyond TeX's largest dimension: the default rule, as before rule
         // thicknesses were kept.
@@ -4092,68 +4092,102 @@ fn write_rule_thickness(buf: &mut LatexBuffer, thickness: crate::ast::RuleThickn
     }
 }
 
-/// The TeX dimension of a fraction rule in `style` (`mu_as_em` when `mu`
-/// is spelled in ems, for pdfLaTeX), or `None` beyond TeX's largest
-/// dimension.
+/// The TeX dimension of a fraction rule in `style` under the text-size
+/// declaration `size` (`mu_as_em` when `mu` is spelled in ems, for
+/// pdfLaTeX), or `None` beyond TeX's largest dimension there.
+///
+/// What TeX scans from it, with the em of that size, is the rule's scaled
+/// points: exactly a whole number of them (a TeX dimension, or `9sp` given
+/// in ems), or, for a size between two, one of them. A rule relative to the
+/// font is spelled in ems, which scale with the size as the rule does;
+/// where no spelling of its own unit scans to the rule, it is written in
+/// points as TeX prints a dimension, which scan back exactly.
 fn rule_spelling(
     thickness: crate::ast::RuleThickness,
     style: MathStyle,
+    size: u8,
     mu_as_em: bool,
 ) -> Option<String> {
-    use crate::ast::length::{product, push_decimal};
+    use crate::ast::length::{
+        Exact, MAX_SP, product, push_decimal, push_scaled, scan_tex_dimen, tex_quad, tex_sp,
+        tex_sp_in,
+    };
     use crate::ast::{LengthUnit, RuleThickness};
-    let mut text = String::new();
-    let in_em = |text: &mut String| {
-        push_decimal(text, thickness.text_em(style));
-        text.push_str("em");
-    };
-    let physical = |text: &mut String, value: Rational, unit: LengthUnit| match unit {
-        LengthUnit::Px => match product(value, Rational::new(3, 4)) {
-            Some(value) => RuleThickness::write_tex_length(text, value, LengthUnit::Bp),
-            None => {
-                push_decimal(text, value.as_f64() * 0.75);
-                text.push_str("bp");
-            },
-        },
-        _ => RuleThickness::write_tex_length(text, value, unit),
-    };
     if thickness.is_zero() || (thickness.is_negative() && !thickness.clears_by_multiples()) {
         return Some(String::from("0pt"));
     }
-    // The one value TeX must scan from what is written.
-    let sp = thickness.scaled_points(style, mu_as_em)?;
-    match thickness {
-        RuleThickness::Length {
-            unit: LengthUnit::Mu,
-            ..
-        } if mu_as_em => in_em(&mut text),
-        RuleThickness::Length { value, unit } => physical(&mut text, value, unit),
-        RuleThickness::Css { value, unit } if !unit.is_font_relative() => {
-            physical(&mut text, value, unit);
+    let quad = tex_quad(size);
+    let mut candidates: smallvec::SmallVec<[String; 4]> = smallvec::SmallVec::new();
+    let spelled = |value: Rational, unit: LengthUnit| {
+        let mut text = String::new();
+        match unit {
+            // pdfTeX's px is a big point; a CSS pixel is 0.75 of one.
+            LengthUnit::Px => match product(value, Rational::new(3, 4)) {
+                Some(value) => RuleThickness::write_tex_length(&mut text, value, LengthUnit::Bp),
+                None => {
+                    push_decimal(&mut text, value.as_f64() * 0.75);
+                    text.push_str("bp");
+                },
+            },
+            _ => RuleThickness::write_tex_length(&mut text, value, unit),
+        }
+        text
+    };
+    // What TeX must scan, in scaled points (math units for `mu`), and the
+    // unit of the printed fallback.
+    let (target, fallback_unit) = match thickness {
+        RuleThickness::Length { value, unit } if unit != LengthUnit::Mu || !mu_as_em => {
+            candidates.push(spelled(value, unit));
+            // As TeX scans the dimension (one beyond its limits is written
+            // in points where its size is within them).
+            let sp = if unit == LengthUnit::Mu {
+                tex_sp(value, LengthUnit::Pt)
+            } else {
+                tex_sp_in(value, unit, quad)
+            };
+            let unit = if unit == LengthUnit::Mu { "mu" } else { "pt" };
+            (Exact::integer(sp), unit)
         },
-        _ => in_em(&mut text),
+        RuleThickness::Css { value, unit } if !unit.is_font_relative() => {
+            candidates.push(spelled(value, unit));
+            (thickness.physical_sp()?, "pt")
+        },
+        _ => {
+            let em = thickness.em_coefficient(style, mu_as_em)?;
+            let mut text = String::new();
+            push_decimal(&mut text, em.as_f64());
+            text.push_str("em");
+            candidates.push(text);
+            // The em spellings around the coefficient, as TeX prints them.
+            if let Some(scaled) = em.times(Exact::integer(0x10000)) {
+                for k in [scaled.nearest(), scaled.floor(), scaled.ceil()] {
+                    let Ok(k) = i64::try_from(k) else { continue };
+                    let mut text = String::new();
+                    push_scaled(&mut text, k);
+                    text.push_str("em");
+                    if !candidates.contains(&text) {
+                        candidates.push(text);
+                    }
+                }
+            }
+            (em.times(Exact::integer(quad))?, "pt")
+        },
+    };
+    if let Some(text) = candidates
+        .into_iter()
+        .find(|text| scan_tex_dimen(text, quad).is_some_and(|(scanned, _)| target.accepts(scanned)))
+    {
+        return Some(text);
     }
-    // TeX scans a decimal fraction to 2^-16 of its unit, so a short
-    // spelling can stand for another size (`0.00001em` is 10sp, and a tiny
-    // rule can scan as none). What TeX scans must be the rule's scaled
-    // points: exactly a whole number of them (a TeX dimension, or `9sp`
-    // given in ems), or one of the two around a size between them. Any
-    // other spelling is replaced by the nearest scaled point (at least one,
-    // of the rule's sign) in points as TeX prints a dimension, which scans
-    // back exactly.
-    let scanned = crate::ast::length::scan_tex_sp(&text);
-    if !scanned.is_some_and(|scanned| {
-        scanned.signum() == sp.signum() as i64 && (scanned as f64 - sp).abs() < 1.0
-    }) {
-        let nearest = sp.round() as i64;
-        let nearest = if nearest == 0 {
-            sp.signum() as i64
-        } else {
-            nearest
-        };
-        text.clear();
-        crate::ast::length::push_scaled_pt(&mut text, nearest);
-    }
+    // At least one scaled point of the rule's sign.
+    let nearest = match target.nearest() {
+        0 => target.signum(),
+        nearest => nearest,
+    };
+    let nearest = i64::try_from(nearest).ok().filter(|n| n.abs() <= MAX_SP)?;
+    let mut text = String::new();
+    push_scaled(&mut text, nearest);
+    text.push_str(fallback_unit);
     Some(text)
 }
 
@@ -5191,65 +5225,110 @@ fn is_underbrace(arena: &AstArena, id: NodeId) -> bool {
 
 #[cfg(test)]
 mod tests {
-    /// Every rule of a whole number of scaled points, given in any unit,
-    /// is written so that TeX scans exactly that number; nothing beyond
-    /// TeX's largest dimension is written.
+    /// Every rule, given in any unit, in every style and under every text
+    /// size, is written so that TeX scans exactly its scaled points there
+    /// (one of the two around a size between them); nothing beyond TeX's
+    /// largest dimension is written.
     #[test]
     fn rule_spellings_scan_to_the_rule() {
-        use crate::ast::length::{MAX_SP, scan_tex_sp};
+        use crate::ast::length::{Exact, MAX_SP, scan_tex_dimen, tex_quad};
         use crate::ast::{LengthUnit, RuleThickness};
-        let sizes = (1..=3000).chain([12_278, 65_535, 65_536, 655_359, 1 << 29, MAX_SP - 1]);
+        let styles = [MathStyle::Text, MathStyle::Script, MathStyle::ScriptScript];
+        let ratio = |style: MathStyle| match style {
+            MathStyle::Script => Exact::ratio(7, 10).unwrap(),
+            MathStyle::ScriptScript => Exact::ratio(1, 2).unwrap(),
+            _ => Exact::integer(1),
+        };
+        let sizes = (1..=400).chain([3000, 12_278, 65_535, 65_536, 655_359, 1 << 29, MAX_SP - 1]);
         for n in sizes {
             for sign in [1, -1] {
                 let n = i32::try_from(n).unwrap() * sign;
-                for (thickness, style) in [
-                    (
-                        RuleThickness::css(Rational::new(n, 655_360), LengthUnit::Em),
-                        MathStyle::Text,
-                    ),
-                    (
-                        RuleThickness::css(Rational::new(n, 65_536), LengthUnit::Bp),
-                        MathStyle::Text,
-                    ),
-                    (
-                        RuleThickness::length(Rational::new(n, 1), LengthUnit::Sp),
-                        MathStyle::Script,
-                    ),
-                ] {
-                    if thickness.is_zero()
-                        || (thickness.is_negative() && !thickness.clears_by_multiples())
-                    {
-                        continue;
-                    }
-                    let Some(exact) = thickness.scaled_points(style, true) else {
-                        assert_eq!(super::rule_spelling(thickness, style, true), None);
-                        continue;
-                    };
-                    let text = super::rule_spelling(thickness, style, true).unwrap();
-                    let scanned = scan_tex_sp(&text).unwrap();
-                    if exact.fract() == 0.0 {
-                        assert_eq!(scanned as f64, exact, "{thickness:?}: {text}");
-                    } else {
-                        assert!(
-                            (scanned as f64 - exact).abs() < 1.0,
-                            "{thickness:?}: {text}"
-                        );
+                for size in 0..=9_u8 {
+                    let quad = tex_quad(size);
+                    for style in styles {
+                        // (thickness, exact scaled points)
+                        let em = Rational::new(n, 655_360);
+                        let cases = [
+                            (
+                                RuleThickness::css(em, LengthUnit::Em),
+                                Exact::of(em)
+                                    .times(ratio(style))
+                                    .and_then(|em| em.times(Exact::integer(quad))),
+                            ),
+                            (
+                                RuleThickness::css(Rational::new(n, 65_536), LengthUnit::Bp),
+                                Exact::ratio(i128::from(n) * 7227, 7200),
+                            ),
+                            (
+                                RuleThickness::length(Rational::new(n, 1), LengthUnit::Sp),
+                                Some(Exact::integer(i64::from(n))),
+                            ),
+                        ];
+                        for (thickness, exact) in cases {
+                            if thickness.is_zero()
+                                || (thickness.is_negative() && !thickness.clears_by_multiples())
+                            {
+                                continue;
+                            }
+                            let exact = exact.unwrap();
+                            let text = super::rule_spelling(thickness, style, size, true);
+                            if exact.nearest().abs() > i128::from(MAX_SP) {
+                                assert_eq!(text, None, "{thickness:?}");
+                                continue;
+                            }
+                            let text = text.unwrap_or_else(|| panic!("{thickness:?} {size}"));
+                            let (scanned, _) = scan_tex_dimen(&text, quad)
+                                .unwrap_or_else(|| panic!("{thickness:?}: {text}"));
+                            assert!(
+                                exact.accepts(scanned),
+                                "{thickness:?} {style:?} size {size}: {text} is {scanned}sp"
+                            );
+                        }
                     }
                 }
             }
         }
+        let spelling = |thickness, style, size| super::rule_spelling(thickness, style, size, true);
         // Nine scaled points in ems is not `0.00001em` (10sp).
         let nine = RuleThickness::css(Rational::new(9, 655_360), LengthUnit::Em);
         assert_eq!(
-            super::rule_spelling(nine, MathStyle::Text, true).as_deref(),
+            spelling(nine, MathStyle::Text, 4).as_deref(),
             Some("0.00014pt")
         );
-        // TeX's largest dimension and beyond.
+        // Exactly 21sp in a script is not `0.00003em`, 20sp.
+        let three = RuleThickness::css(Rational::new(3, 65_536), LengthUnit::Em);
+        let text = spelling(three, MathStyle::Script, 4).unwrap();
+        assert_eq!(
+            scan_tex_dimen(&text, tex_quad(4)).map(|(sp, _)| sp),
+            Some(21),
+            "{text}"
+        );
+        // In ems, which scale with `\Huge` as the rule does, where they are
+        // exact; `.1em` is not, and is the rule's points at that size.
+        let quarter = RuleThickness::css(Rational::new(1, 4), LengthUnit::Em);
+        assert_eq!(
+            spelling(quarter, MathStyle::Text, 9).as_deref(),
+            Some("0.25em")
+        );
+        let tenth = RuleThickness::css(Rational::new(1, 10), LengthUnit::Em);
+        let text = spelling(tenth, MathStyle::Text, 9).unwrap();
+        assert_eq!(
+            scan_tex_dimen(&text, tex_quad(9)).map(|(sp, _)| sp),
+            Some(163_054),
+            "{text}"
+        );
+        // TeX's largest dimension, and beyond it at the size used.
         let largest = RuleThickness::length(
             Rational::new(i32::try_from(MAX_SP).unwrap(), 1),
             LengthUnit::Sp,
         );
-        assert!(super::rule_spelling(largest, MathStyle::Text, true).is_some());
+        assert!(spelling(largest, MathStyle::Text, 4).is_some());
+        let wide = RuleThickness::css(Rational::new(800, 1), LengthUnit::Em);
+        assert!(spelling(wide, MathStyle::Text, 4).is_some());
+        assert_eq!(spelling(wide, MathStyle::Text, 9), None);
+        let two_thousand = RuleThickness::css(Rational::new(2000, 1), LengthUnit::Em);
+        assert_eq!(spelling(two_thousand, MathStyle::Text, 4), None);
+        assert!(spelling(two_thousand, MathStyle::Text, 0).is_some());
         for (value, unit) in [
             (16_384, LengthUnit::Bp),
             (3_000, LengthUnit::Em),
@@ -5258,17 +5337,21 @@ mod tests {
             // A negative MathML length is no rule.
             let css = RuleThickness::css(Rational::new(value, 1), unit);
             assert_eq!(
-                super::rule_spelling(css, MathStyle::Text, true).as_deref(),
+                spelling(css, MathStyle::Text, 4).as_deref(),
                 (value < 0).then_some("0pt"),
                 "{css:?}"
             );
             let tex = RuleThickness::length(Rational::new(value, 1), unit);
-            assert_eq!(
-                super::rule_spelling(tex, MathStyle::Text, true),
-                None,
-                "{tex:?}"
-            );
+            assert_eq!(spelling(tex, MathStyle::Text, 4), None, "{tex:?}");
         }
+        // A math dimension is bounded in math units, as TeX bounds it.
+        let mu = RuleThickness::length(Rational::new(-20_000, 1), LengthUnit::Mu);
+        assert_eq!(super::rule_spelling(mu, MathStyle::Text, 4, false), None);
+        let mu = RuleThickness::length(Rational::new(-16_383, 1), LengthUnit::Mu);
+        assert_eq!(
+            super::rule_spelling(mu, MathStyle::Text, 4, false).as_deref(),
+            Some("-16383mu")
+        );
     }
 
     use super::*;

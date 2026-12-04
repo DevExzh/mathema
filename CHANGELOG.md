@@ -166,17 +166,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   MTEF and UnicodeMath write the fraction without a rule and report it. A
   negative MathML length is no rule (MathML Core). The LaTeX writer spells a
   thickness as `\genfrac{…}{…}{<dimen>}{…}` in the fraction's own style
-  (also a style `\genfrac` forces). The dimension it writes is what TeX
-  scans to the rule's scaled points (exactly, for a TeX dimension or any
-  whole number of them; otherwise one of the two around it); where a short
-  decimal of the rule's unit would scan to another size
-  (`linethickness="0.00001373291015625em"` is 9sp, but `0.00001em` scans as
-  10sp; a tiny negative rule would scan as none), it writes the points TeX
-  itself prints for the rule (`0.00014pt`), which scan back exactly. A rule
-  beyond TeX's largest dimension, 16383.99998pt, is written as the default
-  rule with a note. The renderer draws a TeX dimension at the scaled points
-  TeX scans (`0.000008in` is 72sp). MathML writes `linethickness` with the
-  TeX dimension in `data-mathema-linethickness` for the reader. OMML, MTEF
+  (also a style `\genfrac` forces) and under the text size in force
+  (`\Huge`'s em is 24.88pt). The dimension it writes is what TeX scans, with
+  that em, to the rule's scaled points there, checked exactly: those of a TeX
+  dimension or any whole number of them, otherwise one of the two around
+  it. A rule relative to the font is written in ems, which scale with the
+  size as the rule does, where one scans to it; otherwise in the points TeX
+  itself prints for the rule (`linethickness="0.00001373291015625em"` is
+  `0.00014pt`, 9sp, where `0.00001em` scans as 10sp; `.1em` under `\Huge`
+  is `2.488pt`), which scan back exactly. A rule TeX cannot hold there
+  (16384 whole units or more, beyond 16383.99998pt, in math units for `mu`,
+  so 800em under `\Huge`) is written as the default rule with a note. The
+  renderer draws a TeX dimension at the scaled points TeX scans at its size
+  (`0.000008in` is 72sp). MathML writes `linethickness` as that length, to
+  half a scaled point (`0.0011pt`), with the TeX dimension in
+  `data-mathema-linethickness` for the reader, which keeps it only beside
+  the length it stands for (equal in size, `0.1in` beside `9.6px`, or within
+  a scaled point of TeX's scan of it, compared exactly) and only where TeX
+  can hold it. OMML, MTEF
   and UnicodeMath have no thickness and report its loss. Rendering follows
   TeXBook Rule 15 for a TeX dimension: the rule is θ thick and clears the
   numerator and denominator by 3θ in display style and θ otherwise, as TeX
