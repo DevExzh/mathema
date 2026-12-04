@@ -5597,11 +5597,13 @@ fn rule_thickness(
         // A dimension TeX could hold, in its own unit.
         && tex.is_tex_dimension()
     {
+        if visible.is_some_and(|visible| tex.is_scanned_from(visible, style)) {
+            return Some(tex);
+        }
+        // What the writer shows for it otherwise (`0` for a negative one).
         let mut written = String::new();
         tex.write_mathml(&mut written, style);
-        if written == value.trim()
-            || visible.is_some_and(|visible| tex.is_scanned_from(visible, style))
-        {
+        if written == value.trim() {
             return Some(tex);
         }
     }

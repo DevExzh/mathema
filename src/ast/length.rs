@@ -596,8 +596,9 @@ pub(crate) fn scan_tex_dimen(text: &str, quad: i64) -> Option<(i64, LengthUnit)>
     Some((tex_dimen_in(value, unit, quad)?, unit))
 }
 
-/// An exact ratio of integers, for comparing lengths without rounding.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// An exact ratio of integers, for comparing lengths without rounding; not
+/// kept reduced, so compared by value, not by field.
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Exact {
     num: i128,
     /// Positive.
@@ -635,11 +636,19 @@ impl Exact {
         }
     }
 
+    /// The product, reduced only where it would not fit otherwise.
     pub(crate) fn times(self, other: Self) -> Option<Self> {
-        Self::ratio(
-            self.num.checked_mul(other.num)?,
-            self.den.checked_mul(other.den)?,
-        )
+        if let (Some(num), Some(den)) = (
+            self.num.checked_mul(other.num),
+            self.den.checked_mul(other.den),
+        ) {
+            return Some(Self { num, den });
+        }
+        let (a, b) = (
+            Self::ratio(self.num, self.den)?,
+            Self::ratio(other.num, other.den)?,
+        );
+        Self::ratio(a.num.checked_mul(b.num)?, a.den.checked_mul(b.den)?)
     }
 
     pub(crate) fn is_integer(self) -> bool {
@@ -697,6 +706,12 @@ const fn gcd_u128(mut a: u128, mut b: u128) -> u128 {
     }
     a
 }
+
+/// A CSS point (a TeX big point) in scaled points: 65781.76.
+const CSS_POINT: Exact = Exact {
+    num: 1_644_544,
+    den: 25,
+};
 
 /// The math-style factor of a font size (1, 0.7 or 0.5), exactly.
 fn style_ratio(style: super::style::MathStyle) -> Exact {
@@ -880,7 +895,7 @@ impl RuleThickness {
                 _ => {
                     // In CSS points, to half a scaled point.
                     let sp = self.physical_sp().unwrap_or(Exact::integer(0));
-                    push_near(buf, sp, Exact::ratio(1_644_544, 25));
+                    push_near(buf, sp, Some(CSS_POINT));
                     buf.push_str("pt");
                 },
             },
@@ -909,7 +924,7 @@ impl RuleThickness {
                     },
                     _ => {
                         // CSS points (big points), 65781.76sp each.
-                        push_near(buf, sp, Exact::ratio(1_644_544, 25));
+                        push_near(buf, sp, Some(CSS_POINT));
                         buf.push_str("pt");
                     },
                 }
@@ -951,53 +966,85 @@ pub(crate) fn without_thickness(
 }
 
 /// Append the shortest decimal number of units of `per_unit` scaled points
-/// that is within half a scaled point of `sp`.
+/// that is within half a scaled point of `sp`, by long division.
 fn push_near(buf: &mut String, sp: Exact, per_unit: Option<Exact>) {
-    let units = per_unit.filter(|unit| unit.num > 0).and_then(|unit| {
-        Exact::ratio(sp.num.checked_mul(unit.den)?, sp.den.checked_mul(unit.num)?)
+    // units = a / b, b > 0.
+    let fraction = per_unit.filter(|unit| unit.num > 0).and_then(|unit| {
+        Some((
+            sp.num.checked_mul(unit.den)?,
+            sp.den.checked_mul(unit.num)?,
+            unit,
+        ))
     });
-    let (Some(units), Some(per_unit)) = (units, per_unit) else {
+    let Some((a, b, unit)) = fraction else {
         buf.push('0');
         return;
     };
-    // The digits at each number of places, until they are close enough.
-    let digits_at = |scale: i128| -> Option<(i128, bool)> {
-        let digits = Exact::ratio(units.num.checked_mul(scale)?, units.den)?.nearest();
-        // |digits / scale - units| * per_unit < 1/2
-        let error = digits
-            .checked_mul(units.den)?
-            .checked_sub(units.num.checked_mul(scale)?)?
-            .checked_abs()?
-            .checked_mul(per_unit.num)?;
-        let bound = units.den.checked_mul(scale)?.checked_mul(per_unit.den)?;
-        Some((digits, error.checked_mul(2)? < bound))
-    };
-    let (mut best, mut scale) = (units.nearest(), 1_i128);
-    let mut next = 1_i128;
-    for _ in 0..=15 {
-        let Some((digits, close)) = digits_at(next) else {
-            break;
-        };
-        (best, scale) = (digits, next);
-        if close {
-            break;
-        }
-        next *= 10;
+    let negative = a < 0;
+    let (a, b) = (a.unsigned_abs(), b.unsigned_abs());
+    let (unit_num, unit_den) = (unit.num.unsigned_abs(), unit.den.unsigned_abs());
+    let mut digits = [0_u8; 16];
+    // Long division to the first number of places where, rounded, the error
+    // min(rest, b - rest) / (b * 10^places) units is within half a scaled
+    // point: min(rest, b - rest) * 2 * unit_num < b * unit_den * 10^places.
+    // Rounded a half up, carrying. In 64 bits where everything fits, as it
+    // does for any length up to TeX's limit.
+    macro_rules! divide {
+        ($t:ty, $a:expr, $b:expr, $num:expr, $den:expr) => {{
+            let (a, b): ($t, $t) = ($a, $b);
+            let (mut whole, mut rest) = (a / b, a % b);
+            let factor = $num.saturating_mul(2);
+            let mut bound = b.saturating_mul($den);
+            let mut places = 0;
+            while rest.min(b - rest).saturating_mul(factor) >= bound && places < digits.len() {
+                rest *= 10;
+                digits[places] = (rest / b) as u8;
+                rest %= b;
+                places += 1;
+                bound = bound.saturating_mul(10);
+            }
+            if rest.saturating_mul(2) >= b {
+                let mut carry = true;
+                for digit in digits[..places].iter_mut().rev() {
+                    if *digit == 9 {
+                        *digit = 0;
+                    } else {
+                        *digit += 1;
+                        carry = false;
+                        break;
+                    }
+                }
+                if carry {
+                    whole += 1;
+                }
+            }
+            (u64::try_from(whole).unwrap_or(u64::MAX), places)
+        }};
     }
-    if best < 0 {
+    let small = (
+        u64::try_from(a),
+        u64::try_from(b).ok().filter(|&b| b < 1 << 59),
+        u64::try_from(unit_num).ok().filter(|&n| n < 1 << 62),
+        u64::try_from(unit_den),
+    );
+    let (whole, mut places) = match small {
+        (Ok(a), Some(b), Some(num), Ok(den)) => divide!(u64, a, b, num, den),
+        _ => divide!(u128, a, b, unit_num, unit_den),
+    };
+    while places > 0 && digits[places - 1] == 0 {
+        places -= 1;
+    }
+    if negative && (whole != 0 || places != 0) {
         buf.push('-');
     }
-    let (magnitude, scale) = (best.unsigned_abs(), scale.unsigned_abs());
-    super::decimal::push_u64(buf, u64::try_from(magnitude / scale).unwrap_or(u64::MAX));
-    let mut fraction = magnitude % scale;
-    if fraction != 0 {
-        buf.push('.');
-        let mut divisor = scale / 10;
-        while fraction != 0 {
-            buf.push(char::from(b'0' + (fraction / divisor) as u8));
-            fraction %= divisor;
-            divisor /= 10;
+    super::decimal::push_u64(buf, whole);
+    if places != 0 {
+        let mut text = [b'.'; 17];
+        for (byte, digit) in text[1..].iter_mut().zip(&digits[..places]) {
+            *byte = b'0' + digit;
         }
+        // ASCII digits.
+        buf.push_str(std::str::from_utf8(&text[..=places]).unwrap_or_default());
     }
 }
 
@@ -1125,6 +1172,38 @@ mod tex_scan_tests {
         let mut text = String::new();
         super::push_scaled(&mut text, 9);
         assert_eq!(text, "0.00014");
+    }
+
+    /// The shortest decimal within half a scaled point, rounded and carried.
+    #[test]
+    fn near_spellings_are_shortest_within_half_a_point() {
+        use super::{CSS_POINT, Exact, push_near};
+        let pt = Some(CSS_POINT);
+        let em = Some(Exact::integer(655_360));
+        for (sp, per_unit, text) in [
+            (Exact::integer(72), pt, "0.0011"),
+            (Exact::integer(131_072), pt, "1.99253"),
+            (Exact::integer(-131_072), pt, "-1.99253"),
+            (Exact::integer(0), pt, "0"),
+            (Exact::integer(65_540), em, "0.100006"),
+            (Exact::integer(655_360), em, "1"),
+            (Exact::integer(655_359), em, "0.999998"),
+            (Exact::integer(1_073_741_823), em, "1638.399998"),
+        ] {
+            let mut buf = String::new();
+            push_near(&mut buf, sp, per_unit);
+            assert_eq!(buf, text);
+        }
+        // Each is within half a scaled point and no shorter one is.
+        for sp in (0..200_000).step_by(7) {
+            let mut buf = String::new();
+            push_near(&mut buf, Exact::integer(sp), pt);
+            let value: f64 = buf.parse().unwrap();
+            assert!(
+                (value * 65_781.76 - sp as f64).abs() < 0.5 + 1e-6,
+                "{sp}: {buf}"
+            );
+        }
     }
 
     /// TeX stops with "Dimension too large" at 16384 whole units (but `sp`)
