@@ -1311,8 +1311,15 @@ const EMPTY_ATOMS_ROOM: usize = 2;
 /// deeper.
 fn reads_within(arena: &AstArena, roots: crate::ast::compact::NodeSpan, limit: usize) -> bool {
     let count = arena.nodes().len();
-    // Each node adds at most its levels and two for a bracket.
-    if count.saturating_mul(READ_LEVELS + 2) <= limit {
+    // A path meets each node at most once and each list at most once, and
+    // the lists of one path hold apart children (a list shared with a node
+    // below would hold that node's ancestor): its depth is at most the
+    // levels of every node and two for every child listed, however often
+    // a node is listed (`((((x))))` from one `(`).
+    let bound = count
+        .saturating_mul(READ_LEVELS)
+        .saturating_add(arena.children_count().saturating_mul(2));
+    if bound <= limit {
         return true;
     }
     // Depths are kept in a byte: a limit past that is not told apart.

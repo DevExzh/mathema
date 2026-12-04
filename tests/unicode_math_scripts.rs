@@ -1713,3 +1713,52 @@ fn round_fourteen_marks_after_text_symbols_stay_marks() {
         }
     }
 }
+
+/// Round 15: a compact list that holds one bracket many times nests the
+/// reader at each one. The bound on the depth of the output counts each
+/// listed child, not each node, so such a write either reads back within
+/// its depth limit or fails as too deep.
+#[test]
+fn round_fifteen_repeated_brackets_count_at_each_use() {
+    use mathema::CompactExpr;
+    for (input, open) in [(r"{{}^m\tiny}a+(x)", "("), (r"{{}^m\tiny}a+[x]", "[")] {
+        let result = mathema::from_latex(input).unwrap();
+        let expr = result.compact_expr();
+        let roots = expr.arena.children(expr.roots).to_vec();
+        let n = roots.len();
+        let (side, x, close) = (roots[n - 3], roots[n - 2], roots[n - 1]);
+        for times in [1, 20, 40, 63, 64, 70, 120] {
+            let mut listed = roots[..n - 3].to_vec();
+            listed.extend(std::iter::repeat_n(side, times));
+            listed.push(x);
+            listed.extend(std::iter::repeat_n(close, times));
+            let mut arena = expr.arena.clone();
+            let span = arena.push_children(&listed).unwrap();
+            let mut dag = CompactExpr::new(arena, span, expr.display);
+            dag.meta = expr.meta.clone();
+            for depth in [96, 128] {
+                let config = Config::default().with_max_depth(depth);
+                let written = mathema::write_compact_expr(&dag, Format::UnicodeMath, &config);
+                match &written {
+                    Ok(unicode) => {
+                        let back = mathema::from_unicode_math_with(unicode, &config);
+                        assert!(back.is_ok(), "{open}×{times} at {depth}: {back:?}");
+                    },
+                    Err(error) => assert!(
+                        matches!(
+                            error,
+                            mathema::Error::LimitExceeded {
+                                kind: mathema::LimitKind::Depth,
+                                ..
+                            }
+                        ),
+                        "{open}×{times} at {depth}: {error:?}"
+                    ),
+                }
+                if times <= 20 {
+                    assert!(written.is_ok(), "{open}×{times} at {depth}");
+                }
+            }
+        }
+    }
+}
