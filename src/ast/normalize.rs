@@ -1034,7 +1034,7 @@ fn normalize_span_keeping_breaks(
 
     // Phase 1: recursively normalize each child node.
     // Collect IDs first to avoid borrow conflicts with arena.
-    let child_ids: SmallVec<[NodeId; 8]> = arena.children(span).into();
+    let mut child_ids: SmallVec<[NodeId; 8]> = arena.children(span).into();
     if rules.identifiers == Identifiers::Joined {
         normalize_in_name(arena, &child_ids, d, rules)?;
     } else {
@@ -1050,6 +1050,15 @@ fn normalize_span_keeping_breaks(
                 _ => normalize_compact_node_with_identifiers(arena, id, d, rules)?,
             }
         }
+    }
+
+    // Markup scopes each style switch's run (`<mstyle>`): decide on that.
+    if rules.keeps_spacing_groups
+        && !rules.leading_only
+        && !keep_break_groups
+        && let Some(scoped) = scope_style_runs(arena, &child_ids)?
+    {
+        child_ids = scoped;
     }
 
     // Phase 2: flatten Rows and remove empty Rows.
@@ -1070,6 +1079,11 @@ fn normalize_span_keeping_breaks(
                             .last()
                             .is_some_and(|&last| applies_to_next(arena, last)) =>
                 {
+                    flattened.push(id);
+                },
+                // An empty group after a function's name is no argument: the
+                // MathML writer marks no application across it.
+                CompactNode::Row(_) if no_argument(arena, flattened.last().copied(), id, rules) => {
                     flattened.push(id);
                 },
                 CompactNode::Row(inner) if inner.is_empty() => {
@@ -1109,7 +1123,7 @@ fn normalize_span_keeping_breaks(
     let (mut all, mut passes) = (false, 0);
     while !rules.leading_only
         && rules.keeps_arguments
-        && open_groups(arena, &mut settled, keep_break_groups, all)
+        && open_groups(arena, &mut settled, keep_break_groups, all, rules)
     {
         if rules.identifiers == Identifiers::Joined {
             // In a name what was in an argument is now in the name.
@@ -1290,6 +1304,90 @@ fn is_ordinary(arena: &AstArena, id: NodeId, depth: usize) -> bool {
     }
 }
 
+/// Whether `id` is an empty group after the function's name `previous`,
+/// which markup keeps: it is no argument, and the MathML writer marks no
+/// application across it.
+fn no_argument(arena: &AstArena, previous: Option<NodeId>, id: NodeId, rules: Rules) -> bool {
+    rules.keeps_spacing_groups
+        && matches!(*arena.node(id), CompactNode::Row(span) if span.is_empty())
+        && previous.is_some_and(|previous| names_a_function(arena, previous))
+}
+
+/// Whether `id` is a function's name, scripted or not, which what follows
+/// may be the argument of.
+fn names_a_function(arena: &AstArena, id: NodeId) -> bool {
+    match *arena.node(id) {
+        CompactNode::Operator { .. } => true,
+        CompactNode::Subscript { base, .. }
+        | CompactNode::Superscript { base, .. }
+        | CompactNode::SubSup { base, .. }
+        | CompactNode::Underscript { base, .. }
+        | CompactNode::Overscript { base, .. }
+        | CompactNode::UnderOver { base, .. } => {
+            matches!(*arena.node(base), CompactNode::Operator { .. })
+        },
+        _ => false,
+    }
+}
+
+/// The list `ids` with each style switch's run, up to the next one, made a
+/// group of its own, as markup writes it (`<mstyle>`) and reads it back, and
+/// without the switches, and colors, that have no atom after them. `None`
+/// when that is the list as it is.
+fn scope_style_runs(
+    arena: &mut AstArena,
+    ids: &[NodeId],
+) -> crate::error::Result<Option<SmallVec<[NodeId; 8]>>> {
+    // (A color switch with nothing after it colors an empty group.)
+    let declaration = |arena: &AstArena, id: NodeId| match *arena.node(id) {
+        CompactNode::Color { content, .. } => {
+            matches!(*arena.node(content), CompactNode::Row(span) if span.is_empty())
+        },
+        node => is_declaration(node),
+    };
+    let Some(last) = ids.iter().rposition(|&id| !declaration(arena, id)) else {
+        // Switches alone switch nothing.
+        return Ok((!ids.is_empty()).then(SmallVec::new));
+    };
+    // What a script without a base leads is decided on the list as it is.
+    if ids.iter().any(|&id| is_empty_base_script(arena, id)) {
+        return Ok(None);
+    }
+    let trimmed = &ids[..=last];
+    let is_style =
+        |arena: &AstArena, id: NodeId| matches!(*arena.node(id), CompactNode::StyleSwitch(_));
+    let first = trimmed.iter().position(|&id| is_style(arena, id));
+    // A switch before a line ends at the line's end in a table cell only.
+    let lines = || {
+        trimmed
+            .iter()
+            .any(|&id| matches!(*arena.node(id), CompactNode::Newline))
+    };
+    let Some(first) = first.filter(|_| !lines()) else {
+        return Ok((trimmed.len() < ids.len()).then(|| SmallVec::from_slice(trimmed)));
+    };
+    let starts: SmallVec<[usize; 4]> = (first..trimmed.len())
+        .filter(|&at| is_style(arena, trimmed[at]))
+        .collect();
+    let empty = |arena: &AstArena, run: &[NodeId]| run.iter().all(|&id| declaration(arena, id));
+    let mut scoped: SmallVec<[NodeId; 8]> = SmallVec::from_slice(&trimmed[..first]);
+    if first == 0 && starts.len() == 1 {
+        // A list that is one run already is that scope.
+        scoped.extend_from_slice(trimmed);
+    } else {
+        for (index, &start) in starts.iter().enumerate() {
+            let end = starts.get(index + 1).copied().unwrap_or(trimmed.len());
+            let run = &trimmed[start..end];
+            if empty(arena, run) {
+                continue;
+            }
+            let span = arena.push_children(run)?;
+            scoped.push(arena.push_node(CompactNode::Row(span)));
+        }
+    }
+    Ok((scoped.as_slice() != ids).then_some(scoped))
+}
+
 /// Open the groups of a list that are nobody's argument. With `all`, open every
 /// group if there is such a one. Returns whether there was.
 fn open_groups(
@@ -1297,13 +1395,18 @@ fn open_groups(
     ids: &mut SmallVec<[NodeId; 8]>,
     keep_break_groups: bool,
     all: bool,
+    rules: Rules,
 ) -> bool {
     let is_row = |id: &NodeId| matches!(*arena.node(*id), CompactNode::Row(_));
     if !ids.iter().any(is_row) {
         return false;
     }
     let arguments = arguments(ids.iter().map(|&id| role(arena, id)));
-    let stray = |i: usize, id: NodeId| !arguments[i] && opens(arena, id, keep_break_groups);
+    let stray = |i: usize, id: NodeId| {
+        !arguments[i]
+            && opens(arena, id, keep_break_groups)
+            && !no_argument(arena, ids[..i].last().copied(), id, rules)
+    };
     if !ids.iter().enumerate().any(|(i, &id)| stray(i, id)) {
         return false;
     }
@@ -1317,7 +1420,11 @@ fn open_groups(
         pending.push((id, true));
         while let Some((id, outer)) = pending.pop() {
             match *arena.node(id) {
-                CompactNode::Row(span) if (outer || all) && opens(arena, id, keep_break_groups) => {
+                CompactNode::Row(span)
+                    if (outer || all)
+                        && opens(arena, id, keep_break_groups)
+                        && !no_argument(arena, opened.last().copied(), id, rules) =>
+                {
                     pending.extend(arena.children(span).iter().rev().map(|&id| (id, false)));
                 },
                 _ => opened.push(id),

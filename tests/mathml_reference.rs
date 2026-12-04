@@ -795,17 +795,13 @@ fn a_function_after_a_large_operator_is_spaced_not_its_scripts() {
 }
 
 #[test]
-fn an_empty_atom_beside_a_function_is_nothing() {
-    // `〖〗` is an empty inner atom, written as an empty `<mrow>`, which
-    // reads back as nothing: `sec` applies to `x`.
+fn an_empty_atom_beside_a_function_is_kept() {
+    // `〖〗` is an empty inner atom, written as an empty `<mrow>`: after a
+    // function's name it is no argument, and it reads back as itself.
     let built = convert("sec〖〗x", UnicodeMath, MathML).unwrap();
     assert_eq!(inner(&built), "<mi>sec</mi><mrow></mrow><mi>x</mi>");
     let again = from_mathml(&built).unwrap().to_mathml().unwrap();
-    assert_eq!(
-        inner(&again),
-        r#"<mi style="margin-inline-end:0.1667em">sec</mi><mi>x</mi>"#
-    );
-    assert_eq!(from_mathml(&again).unwrap().to_mathml().unwrap(), again);
+    assert_eq!(again, built);
 }
 
 #[test]
