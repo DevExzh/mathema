@@ -1007,6 +1007,7 @@ impl ConvertResult {
         {
             return crate::writer::mathml::write_compact_limited_validated(
                 expr,
+                config.function_intent,
                 &config.output_limits(),
             );
         }
@@ -1036,6 +1037,7 @@ impl ConvertResult {
                 {
                     return crate::writer::mathml::write_limited_with_diagnostics(
                         expr,
+                        config.function_intent,
                         &config.output_limits(),
                     );
                 }
@@ -1108,6 +1110,7 @@ impl ConvertResult {
         crate::writer::mathml::write_with_options_validated(
             self.target_expr(Format::MathML)?,
             options,
+            self.config.function_intent,
             &self.config.output_limits(),
         )
     }

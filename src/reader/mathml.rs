@@ -18,7 +18,8 @@ use crate::reader::Reader as MathReader;
 use crate::unicode::fonts::{is_lone_greek_capital, italic_greek_capitals};
 use crate::unicode::operators::is_ordinary_symbol;
 use crate::writer::mathml::{
-    COLORBOX_PADDING, KERN_ATTRIBUTE, LOGICAL_SIZES, SIZE_ATTRIBUTE, size_attributes,
+    COLORBOX_PADDING, FUNCTION_INTENT, KERN_ATTRIBUTE, LOGICAL_SIZES, SIZE_ATTRIBUTE,
+    size_attributes,
 };
 
 /// Nodes the parser marks while it reads.
@@ -249,6 +250,10 @@ struct MathmlCompactParser<'a> {
     fence_marks: SmallVec<[(NodeId, FenceRole); 4]>,
     /// The U+2061 just read.
     application: Option<NodeId>,
+    /// The row just read from an `mrow` that only marks a function
+    /// application (see [`FUNCTION_INTENT`]), whose children a list it is
+    /// in takes for its own.
+    function_application: Option<NodeId>,
     /// The function names read from `<mi>`, which has no `movablelimits`.
     named_identifiers: NodeSet,
     /// Text size in force from enclosing `mathsize`, as a multiple of the
@@ -353,6 +358,7 @@ impl<'a> MathmlCompactParser<'a> {
             fence_depth: None,
             fence_marks: SmallVec::new(),
             application: None,
+            function_application: None,
             named_identifiers: NodeSet::default(),
             text_size: 1.0,
             text_points: None,
@@ -1161,6 +1167,15 @@ impl<'a> MathmlCompactParser<'a> {
                     } else {
                         self.applied_child(parent_tag, &nodes, id)
                     };
+                    if self.function_application.is_some()
+                        && self.function_application.take() == Some(id)
+                        && is_list(parent_tag)
+                        && nodes.len() + 2 <= max_children
+                        && let CompactNode::Row(span) = *self.arena.node(id)
+                    {
+                        nodes.extend_from_slice(self.arena.children(span));
+                        continue;
+                    }
                     nodes.push(id);
                 },
                 Event::End(e) => {
@@ -3548,7 +3563,10 @@ impl<'a> MathmlCompactParser<'a> {
         self.fence_depth = start
             .attributes()
             .all(|attribute| {
-                attribute.is_ok_and(|a| matches!(a.key.as_ref(), "mathcolor" | "mathbackground"))
+                attribute.is_ok_and(|a| {
+                    // `arg` names an argument of an `intent`, and nothing else.
+                    matches!(a.key.as_ref(), "mathcolor" | "mathbackground" | "arg")
+                })
             })
             .then_some(self.depth + 1);
         let previous_variant = self.mathvariant_style;
@@ -3567,7 +3585,14 @@ impl<'a> MathmlCompactParser<'a> {
         }
         self.splice_size_runs(&mut children, runs_start);
         self.size_runs.truncate(runs_start);
-        if reflected {
+        if attrs.function_application && children.len() == 2 {
+            // Mathema's mark of a function and its argument, which TeX does
+            // not group: the list around takes the two back.
+            let span = self.arena.push_children_deferred(&children);
+            let row = self.arena.push_node(CompactNode::Row(span));
+            self.function_application = Some(row);
+            Ok(row)
+        } else if reflected {
             let content = self.flatten_ids(&children);
             let text_mode =
                 attrs.reflect.as_deref() == Some("text") || sized || attrs.explicit_text_size;
@@ -5561,6 +5586,8 @@ struct MrowAttributes {
     structured_operator: Option<OperatorNameForm>,
     movable_limits: bool,
     explicit_text_size: bool,
+    /// The only attribute is the `intent` of a function application.
+    function_application: bool,
 }
 
 /// Read presentation attributes needed by an mrow in one pass. Unknown
@@ -5570,8 +5597,13 @@ fn mrow_attributes(start: &quick_xml::events::BytesStart<'_>) -> MrowAttributes 
     let mut result = MrowAttributes::default();
     let mut display = None;
     let mut scriptlevel = None;
+    let mut count = 0usize;
     for attr in start.attributes().flatten() {
+        count += 1;
         match attr.key.as_ref() {
+            "intent" => {
+                result.function_application = unescape_attr(&attr.value) == FUNCTION_INTENT;
+            },
             "data-mathema-reflect" if result.reflect.is_none() => {
                 result.reflect = Some(unescape_attr(&attr.value).into_owned());
             },
@@ -5623,6 +5655,7 @@ fn mrow_attributes(start: &quick_xml::events::BytesStart<'_>) -> MrowAttributes 
             let value = value.trim();
             !value.is_empty() && value.bytes().all(|byte| byte == b'0')
         });
+    result.function_application &= count == 1;
     result
 }
 
@@ -9399,5 +9432,75 @@ mod tests {
             crate::convert(rel, crate::Format::MathML, crate::Format::LaTeX).unwrap(),
             "x"
         );
+    }
+}
+
+#[cfg(test)]
+mod function_intent_tests {
+    use crate::ast::{MathNode, SymbolKind};
+
+    fn nodes(mathml: &str) -> Vec<MathNode> {
+        crate::from_mathml(mathml).unwrap().expr().nodes
+    }
+
+    const HEAD: &str = r#"<mi arg="f" data-mathema-operator="name">foo</mi>"#;
+
+    #[test]
+    fn reads_an_application_as_its_two_children() {
+        let marked = format!(
+            r#"<math><mi>a</mi><mo>=</mo><mrow intent="$f:function($x)">{HEAD}<mi arg="x">x</mi></mrow></math>"#
+        );
+        let plain = r#"<math><mi>a</mi><mo>=</mo><mi data-mathema-operator="name">foo</mi><mi>x</mi></math>"#;
+        assert_eq!(nodes(&marked), nodes(plain));
+        assert!(matches!(nodes(plain)[2], MathNode::Operator(_)));
+    }
+
+    #[test]
+    fn adds_no_function_application() {
+        let marked = format!(
+            r#"<math><mrow intent="$f:function($x)">{HEAD}<mi arg="x">x</mi></mrow></math>"#
+        );
+        let found = nodes(&marked)
+            .iter()
+            .any(|node| matches!(node, MathNode::Symbol(SymbolKind::Ordinary, text) if text == "\u{2061}"));
+        assert!(!found);
+    }
+
+    #[test]
+    fn an_argument_name_keeps_a_fenced_row() {
+        let marked = format!(
+            r#"<math><mrow intent="$f:function($x)">{HEAD}<mrow arg="x"><mo fence="true">(</mo><mi>x</mi><mo fence="true">)</mo></mrow></mrow></math>"#
+        );
+        assert!(
+            matches!(nodes(&marked)[1], MathNode::Fenced { .. }),
+            "{:?}",
+            nodes(&marked)
+        );
+    }
+
+    #[test]
+    fn a_fixed_argument_slot_keeps_the_row() {
+        let marked = format!(
+            r#"<math><mfrac><mrow intent="$f:function($x)">{HEAD}<mi arg="x">x</mi></mrow><mn>2</mn></mfrac></math>"#
+        );
+        let MathNode::Fraction { num, .. } = &nodes(&marked)[0] else {
+            panic!("{:?}", nodes(&marked));
+        };
+        assert!(matches!(**num, MathNode::Row(ref row) if row.len() == 2));
+    }
+
+    #[test]
+    fn other_rows_stay_rows() {
+        for mrow in [
+            r#"<mrow intent="$f($x)">"#,
+            r#"<mrow intent="$f:function($x)" class="c">"#,
+            r#"<mrow intent=" $f:function($x)">"#,
+        ] {
+            let mathml = format!(r#"<math>{mrow}<mi>f</mi><mi>x</mi></mrow></math>"#);
+            assert!(matches!(nodes(&mathml)[..], [MathNode::Row(_)]), "{mrow}");
+        }
+        let three =
+            r#"<math><mrow intent="$f:function($x)"><mi>f</mi><mi>x</mi><mi>y</mi></mrow></math>"#;
+        assert!(matches!(nodes(three)[..], [MathNode::Row(_)]));
     }
 }

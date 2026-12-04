@@ -8,6 +8,9 @@ use mathema::reader::latex::LatexReader;
 use mathema::writer::Writer;
 use mathema::writer::latex::LatexWriter;
 
+#[path = "../support/function_intent.rs"]
+mod function_intent;
+
 fuzz_target!(|data: &[u8]| {
     if let Ok(input) = std::str::from_utf8(data) {
         let config = Config::default();
@@ -27,6 +30,7 @@ fuzz_target!(|data: &[u8]| {
             return;
         }
         let once = format!("{:?}", r1.expr.to_math_expr().nodes);
+        function_intent::check(&r1.expr, &config);
         let Ok(out1) = LatexWriter::write_compact(&r1.expr, &config) else {
             return;
         };

@@ -173,9 +173,14 @@ impl MathWriter for MathmlWriter {
         if needs_compact {
             let mut compact = CompactExpr::from_math_expr_after_validation(expr)?;
             super::normalize_leading_scripts_for_write(&mut compact, config)?;
-            return write_compact_limited_validated(&compact, &config.output_limits());
+            return write_compact_limited_validated(
+                &compact,
+                config.function_intent,
+                &config.output_limits(),
+            );
         }
         let mut writer = MathOutput::new(Writer::new(XmlBytes::new(512, &config.output_limits())?));
+        writer.function_intent = config.function_intent;
 
         let mut math = BytesStart::new("math");
         math.push_attribute(("xmlns", "http://www.w3.org/1998/Math/MathML"));
@@ -192,7 +197,11 @@ impl MathWriter for MathmlWriter {
         write_nodes(&mut writer, &expr.nodes, expr.display.into(), false)?;
         if writer.met_attributes {
             let compact = CompactExpr::from_math_expr_after_validation(expr)?;
-            return write_compact_limited_validated(&compact, &config.output_limits());
+            return write_compact_limited_validated(
+                &compact,
+                config.function_intent,
+                &config.output_limits(),
+            );
         }
 
         writer
@@ -216,12 +225,12 @@ impl MathWriter for MathmlWriter {
         config: &Config,
     ) -> Result<(String, Vec<Diagnostic>)> {
         let prepared = super::prepare_leading_scripts(expr, config)?;
-        write_limited_with_diagnostics(&prepared, &config.output_limits())
+        write_limited_with_diagnostics(&prepared, config.function_intent, &config.output_limits())
     }
 
     fn write_compact(expr: &CompactExpr, config: &Config) -> Result<String> {
         let prepared = super::prepare_leading_scripts(expr, config)?;
-        write_compact_limited_validated(&prepared, &config.output_limits())
+        write_compact_limited_validated(&prepared, config.function_intent, &config.output_limits())
     }
 }
 
@@ -233,7 +242,7 @@ impl MathmlWriter {
         limits: &OutputLimits,
     ) -> Result<String> {
         let prepared = super::prepare_leading_scripts(expr, config)?;
-        write_compact_limited_validated(&prepared, limits)
+        write_compact_limited_validated(&prepared, config.function_intent, limits)
     }
 
     /// Write compact MathML with diagnostics and output controls.
@@ -243,7 +252,7 @@ impl MathmlWriter {
         limits: &OutputLimits,
     ) -> Result<(String, Vec<Diagnostic>)> {
         let prepared = super::prepare_leading_scripts(expr, config)?;
-        write_limited_with_diagnostics(&prepared, limits)
+        write_limited_with_diagnostics(&prepared, config.function_intent, limits)
     }
 
     pub(crate) fn write_compact_with_limits_trusted(
@@ -252,7 +261,7 @@ impl MathmlWriter {
         limits: &OutputLimits,
     ) -> Result<String> {
         let prepared = super::prepare_leading_scripts_trusted(expr, config)?;
-        write_compact_limited_validated(&prepared, limits)
+        write_compact_limited_validated(&prepared, config.function_intent, limits)
     }
 
     pub(crate) fn write_compact_with_diagnostics_and_limits_trusted(
@@ -261,13 +270,13 @@ impl MathmlWriter {
         limits: &OutputLimits,
     ) -> Result<(String, Vec<Diagnostic>)> {
         let prepared = super::prepare_leading_scripts_trusted(expr, config)?;
-        write_limited_with_diagnostics(&prepared, limits)
+        write_limited_with_diagnostics(&prepared, config.function_intent, limits)
     }
     /// Fast internal bridge for expressions returned by a parser or checked
     /// conversion result. Public trait calls retain strict arena validation.
     pub(crate) fn write_compact_trusted(expr: &CompactExpr, config: &Config) -> Result<String> {
         super::validate_compact_trusted(expr, config)?;
-        write_compact_limited_validated(expr, &config.output_limits())
+        write_compact_limited_validated(expr, config.function_intent, &config.output_limits())
     }
 
     /// Write a compact expression with an explicit MathML output profile.
@@ -280,7 +289,12 @@ impl MathmlWriter {
         options: &MathmlOptions,
     ) -> Result<(String, Vec<Diagnostic>)> {
         let prepared = super::prepare_leading_scripts(expr, config)?;
-        write_with_options_validated(&prepared, options, &config.output_limits())
+        write_with_options_validated(
+            &prepared,
+            options,
+            config.function_intent,
+            &config.output_limits(),
+        )
     }
 
     /// Trusted counterpart of [`Writer::write_compact_with_diagnostics`].
@@ -289,16 +303,17 @@ impl MathmlWriter {
         config: &Config,
     ) -> Result<(String, Vec<Diagnostic>)> {
         super::validate_compact_trusted(expr, config)?;
-        write_limited_with_diagnostics(expr, &config.output_limits())
+        write_limited_with_diagnostics(expr, config.function_intent, &config.output_limits())
     }
 }
 
 pub(crate) fn write_with_options_validated(
     expr: &CompactExpr,
     options: &MathmlOptions,
+    function_intent: bool,
     limits: &OutputLimits,
 ) -> Result<(String, Vec<Diagnostic>)> {
-    let (output, mut diagnostics) = write_limited_with_diagnostics(expr, limits)?;
+    let (output, mut diagnostics) = write_limited_with_diagnostics(expr, function_intent, limits)?;
     if options.profile == MathmlProfile::Standard {
         let standardized = standardize_mathml(&output, limits)?;
         diagnostics.extend(standardized.diagnostics);
@@ -309,9 +324,11 @@ pub(crate) fn write_with_options_validated(
 
 pub(crate) fn write_limited_with_diagnostics(
     prepared: &CompactExpr,
+    function_intent: bool,
     limits: &OutputLimits,
 ) -> Result<(String, Vec<Diagnostic>)> {
-    let (output, replaced) = write_compact_limited_validated_with_replacement(prepared, limits)?;
+    let (output, replaced) =
+        write_compact_limited_validated_with_replacement(prepared, function_intent, limits)?;
     let mut diagnostics = super::collect_loss_diagnostics(prepared, mathml_loss)?;
     if replaced {
         diagnostics.push(Diagnostic {
@@ -325,18 +342,21 @@ pub(crate) fn write_limited_with_diagnostics(
 
 pub(crate) fn write_compact_limited_validated(
     expr: &CompactExpr,
+    function_intent: bool,
     limits: &OutputLimits,
 ) -> Result<String> {
-    write_compact_limited_validated_with_replacement(expr, limits).map(|(output, _)| output)
+    write_compact_limited_validated_with_replacement(expr, function_intent, limits)
+        .map(|(output, _)| output)
 }
 
 fn write_compact_limited_validated_with_replacement(
     expr: &CompactExpr,
+    function_intent: bool,
     limits: &OutputLimits,
 ) -> Result<(String, bool)> {
-    let mut buf = write_math_fast(expr, expr.arena.has_size_scale(), limits);
+    let mut buf = write_math_fast(expr, expr.arena.has_size_scale(), function_intent, limits);
     if buf.missed_size && !buf.stopped() {
-        buf = write_math_fast(expr, true, limits);
+        buf = write_math_fast(expr, true, function_intent, limits);
     }
     let invalid_glyph = buf.invalid_glyph;
     let raw = buf.target.finish()?;
@@ -824,10 +844,16 @@ fn token_tag_len(element: &str) -> Option<usize> {
     one.then_some(name.len() + 1)
 }
 
-fn write_math_fast(expr: &CompactExpr, has_sizes: bool, limits: &OutputLimits) -> XmlBuffer {
+fn write_math_fast(
+    expr: &CompactExpr,
+    has_sizes: bool,
+    function_intent: bool,
+    limits: &OutputLimits,
+) -> XmlBuffer {
     let arena = &expr.arena;
     let mut buf = MathOutput::new(OutputBuffer::new(512, limits.clone()));
     buf.has_sizes = has_sizes;
+    buf.function_intent = function_intent;
 
     if expr.display == DisplayStyle::Block {
         buf.push_str("<math xmlns=\"http://www.w3.org/1998/Math/MathML\" display=\"block\">");
@@ -869,6 +895,9 @@ struct MathOutput<T> {
     /// of one that does not skip the size handling. Set by the arena writer
     /// only; the heap writer looks at each row.
     has_sizes: bool,
+    /// Whether a function and its argument are marked with `intent`
+    /// ([`Config::function_intent`](crate::Config::function_intent)).
+    function_intent: bool,
     /// Whether the heap writer met a node with attributes: the expression is
     /// then written from the compact representation, whose writer looks at
     /// nodes rather than at what carries their attributes.
@@ -889,6 +918,7 @@ impl<T> MathOutput<T> {
             base_pt: f64::from(crate::ast::attrs::DEFAULT_BASE_SIZE_PT),
             size_per_mille: 1000,
             has_sizes: false,
+            function_intent: false,
             missed_size: false,
             invalid_glyph: false,
             met_attributes: false,
@@ -1312,6 +1342,7 @@ fn write_sized_sequence<T, W>(
     classify: impl Fn(&T) -> RowItem,
     spaced: impl Fn(&T) -> bool,
     beside: impl Fn(&T) -> Beside,
+    applies: impl Fn(&[T], usize, (bool, bool)) -> bool,
     emit: impl Fn(&mut MathOutput<W>, &T, MathStyle) -> Result<()>,
 ) -> Result<()>
 where
@@ -1406,6 +1437,8 @@ where
         };
         let leads = sized && adjoins(index.checked_sub(1).map(|index| &runs[index]), <[T]>::last);
         let trails = sized && adjoins(runs.get(index + 1), <[T]>::first);
+        let edges = (index > 0, index + 1 < runs.len());
+        let mut applied = None;
         for (position, node) in run.nodes.iter().enumerate() {
             let at = w.written();
             emit(w, node, active)?;
@@ -1415,6 +1448,11 @@ where
             let edge = position == 0 && leads || position + 1 == run.nodes.len() && trails;
             if edge && matches!(classify(node), RowItem::Infix) {
                 w.force_infix(at)?;
+            }
+            if let Some(head) = applied.take() {
+                mark_application(w, head, at)?;
+            } else if applies(run.nodes, position, edges) {
+                applied = Some(at);
             }
         }
         w.size_per_mille = outer;
@@ -1479,8 +1517,10 @@ fn write_sequence<T>(
     classify: impl Fn(&T) -> RowItem,
     spaced: impl Fn(&T) -> bool,
     beside: impl Fn(&T) -> Beside,
+    applied: impl Fn(&T) -> Applied,
     emit: impl Fn(&mut XmlWriter, &T, MathStyle) -> Result<()>,
 ) -> Result<()> {
+    let function_intent = w.function_intent;
     if carried.is_some()
         || nodes
             .iter()
@@ -1495,6 +1535,7 @@ fn write_sequence<T>(
             classify,
             spaced,
             beside,
+            |run, index, edges| function_intent && is_applied_function(run, index, edges, &applied),
             |w, node, style| emit(w, node, style),
         )?;
         return Ok(());
@@ -1514,11 +1555,20 @@ fn write_sequence<T>(
         } else {
             inherited
         };
+        // The function whose argument is being written, and where it starts.
+        let mut application = None;
         for (index, node) in run.iter().enumerate() {
             let at = w.written();
             emit(w, node, active_style)?;
             if spaced(node) {
                 space_function(w, at, run, index, &beside)?;
+            }
+            if function_intent {
+                if let Some(head) = application.take() {
+                    mark_application(w, head, at)?;
+                } else if is_applied_function(run, index, run_edges(nodes, run), &applied) {
+                    application = Some(at);
+                }
             }
         }
         if style.is_some() {
@@ -1548,6 +1598,7 @@ fn write_nodes(
         row_item,
         may_be_spaced,
         beside,
+        applied_heap,
         write_node,
     )
 }
@@ -1599,6 +1650,7 @@ fn write_sized_fast(
     carried: &mut Option<u8>,
     emit: impl Fn(&mut XmlBuffer, &AstArena, NodeId, MathStyle),
 ) {
+    let function_intent = buf.function_intent;
     let written = write_sized_sequence(
         buf,
         nodes,
@@ -1608,6 +1660,9 @@ fn write_sized_fast(
         |&id| row_item_fast(arena, id),
         |&id| may_be_spaced_fast(arena, id),
         |&id| beside_fast(arena, id),
+        |run, index, edges| {
+            function_intent && is_applied_function(run, index, edges, |&id| applied_fast(arena, id))
+        },
         |buf, &id, style| {
             emit(buf, arena, id, style);
             Ok(())
@@ -1642,6 +1697,8 @@ fn write_style_sequence_fast(
         } else {
             inherited
         };
+        // The function whose argument is being written, and where it starts.
+        let mut applied = None;
         for (index, &id) in run.iter().enumerate() {
             if buf.stopped() {
                 return;
@@ -1651,6 +1708,15 @@ fn write_style_sequence_fast(
             if run.len() > 1 && is_spaced_by_neighbors(arena, run, index) {
                 // The buffer records its own failure.
                 let _ = space_function(buf, at, run, index, |&id| beside_fast(arena, id));
+            }
+            if buf.function_intent {
+                if let Some(head) = applied.take() {
+                    let _ = mark_application(buf, head, at);
+                } else if is_applied_function(run, index, run_edges(nodes, run), |&id| {
+                    applied_fast(arena, id)
+                }) {
+                    applied = Some(at);
+                }
             }
         }
         if style.is_some() {
@@ -1827,6 +1893,10 @@ fn write_node_in(
                     classify,
                     |item: &FencedItem| matches!(item, FencedItem::Element(node) if may_be_spaced(node)),
                     item_beside,
+                    |item: &FencedItem| match item {
+                        FencedItem::Element(node) => applied_heap(node),
+                        FencedItem::Middle(_) => Applied::Other,
+                    },
                     emit,
                 )?;
                 if let Some(delim) = middle {
@@ -3680,6 +3750,409 @@ where
         Some(Beside::Operand | Beside::Close | Beside::TailOperand)
     );
     w.space_around(at, before, after)
+}
+
+// ── Function application intent ──────────────────────────────────────
+//
+// Mathema keeps U+2061 FUNCTION APPLICATION where the input has it and
+// never invents it: TeX's `\sin x` has none. With
+// [`Config::function_intent`](crate::Config::function_intent) a named
+// function and its argument are written as a MathML 4 application instead,
+// which assistive technology that implements `intent` reads as one:
+//
+//     <mrow intent="$f:function($x)"><mi arg="f">Var</mi><mi arg="x">X</mi></mrow>
+//
+// `:function` is defined only for the head of an application (MathML 4
+// §5.3, "Applicability: intent function head"); on the name alone it means
+// nothing, so the `mrow` that holds both is what carries it. The reader
+// reads such an `mrow` back as its two children.
+
+/// The `intent` of the `mrow` around a function and its argument.
+pub(crate) const FUNCTION_INTENT: &str = "$f:function($x)";
+const FUNCTION_INTENT_OPEN: &str = "<mrow intent=\"$f:function($x)\">";
+const FUNCTION_ARG: &str = " arg=\"f\"";
+const ARGUMENT_ARG: &str = " arg=\"x\"";
+
+/// Function names that assistive technology reads as functions without
+/// help: the one-word names of MathCAT's `TrigFunctionNames` and
+/// `AdditionalFunctionNames` (Rules/definitions.yaml), which hold all of
+/// TeX's operator names. MathCAT, the reader that implements `intent`,
+/// compares them in lower case; spaces (`lim sup`) are ignored here. For
+/// these an application says less than the name alone: MathCAT reads
+/// `<mi>sin</mi><mi>x</mi>` as "sine x" but the application as "sin of x",
+/// and `tr A` as "trace of A" but "tr of A".
+fn is_known_function_name(name: &str) -> bool {
+    const NAMES: &[&str] = &[
+        "amp",
+        "amplitude",
+        "antilog",
+        "antilogarithm",
+        "arc",
+        "arccos",
+        "arccosec",
+        "arccosech",
+        "arccosh",
+        "arccot",
+        "arccotan",
+        "arccotanh",
+        "arccoth",
+        "arccsc",
+        "arccsch",
+        "arcsec",
+        "arcsech",
+        "arcsin",
+        "arcsinh",
+        "arctan",
+        "arctang",
+        "arctanh",
+        "arg",
+        "argument",
+        "cis",
+        "colog",
+        "cologarithm",
+        "cos",
+        "cosec",
+        "cosech",
+        "cosecant",
+        "cosh",
+        "cosine",
+        "cot",
+        "cotan",
+        "cotangent",
+        "cotanh",
+        "coth",
+        "covers",
+        "coversine",
+        "csc",
+        "csch",
+        "ctn",
+        "ctnh",
+        "deg",
+        "det",
+        "determinant",
+        "dim",
+        "div",
+        "erf",
+        "exp",
+        "exponential",
+        "expt",
+        "exsec",
+        "exsecant",
+        "gcd",
+        "grad",
+        "gradient",
+        "hav",
+        "haversine",
+        "hom",
+        "im",
+        "inf",
+        "injlim",
+        "ker",
+        "lcm",
+        "lg",
+        "lim",
+        "liminf",
+        "limit",
+        "limsup",
+        "ln",
+        "log",
+        "logarithm",
+        "max",
+        "maximum",
+        "min",
+        "minimum",
+        "pr",
+        "projlim",
+        "rank",
+        "re",
+        "rg",
+        "rot",
+        "sec",
+        "secant",
+        "sech",
+        "sgn",
+        "sin",
+        "sine",
+        "sinh",
+        "sup",
+        "supremum",
+        "tan",
+        "tang",
+        "tangent",
+        "tanh",
+        "tg",
+        "tr",
+        "vers",
+        "versine",
+        "\u{2111}",
+        "\u{211C}",
+        // An operator, not a function (`\pmod{n}`).
+        "mod",
+    ];
+    // The longest name has 13 letters.
+    let mut key = [0u8; 16];
+    let mut len = 0;
+    for ch in name.chars().filter(|ch| !ch.is_whitespace()) {
+        if !ch.is_ascii() {
+            let letters = || {
+                name.chars()
+                    .filter(|ch| !ch.is_whitespace())
+                    .map(|ch| ch.to_ascii_lowercase())
+            };
+            return NAMES.iter().any(|known| letters().eq(known.chars()));
+        }
+        let Some(slot) = key.get_mut(len) else {
+            return false;
+        };
+        *slot = ch.to_ascii_lowercase() as u8;
+        len += 1;
+    }
+    NAMES.iter().any(|known| known.as_bytes() == &key[..len])
+}
+
+/// What a node is to a function application.
+#[derive(Clone, Copy, PartialEq)]
+enum Applied {
+    /// A named function (perhaps with scripts) that is not
+    /// [known](is_known_function_name): what an application is written for.
+    Head,
+    /// Any other named function.
+    Function,
+    /// A fence, `\left(…\right)`: an argument by itself.
+    Fence,
+    /// One operand: an identifier, a number, a fraction, a root, or one of
+    /// these (or a fence) with scripts or an accent.
+    Operand,
+    /// A closing bracket.
+    Close,
+    /// A binary operator, a relation, punctuation or a line break, which
+    /// ends an operand before it.
+    Ends,
+    Other,
+}
+
+fn applied_name(name: &str) -> Applied {
+    if !name.trim().is_empty() && !is_known_function_name(name) {
+        Applied::Head
+    } else {
+        Applied::Function
+    }
+}
+
+fn applied_symbol(kind: SymbolKind) -> Applied {
+    match kind {
+        SymbolKind::Alphabetic => Applied::Operand,
+        SymbolKind::Close => Applied::Close,
+        SymbolKind::BinaryOp | SymbolKind::Relation | SymbolKind::Punctuation => Applied::Ends,
+        // An ordinary symbol, U+2061 among them, is no argument.
+        _ => Applied::Other,
+    }
+}
+
+fn applied_atom(atom: MathAtomType) -> Applied {
+    match atom {
+        MathAtomType::Close => Applied::Close,
+        MathAtomType::Bin | MathAtomType::Rel | MathAtomType::Punct => Applied::Ends,
+        _ => Applied::Other,
+    }
+}
+
+/// A node with scripts: a function with them is one, and an operand with
+/// them is one if its base is a plain one.
+fn applied_scripted(base: Applied) -> Applied {
+    match base {
+        Applied::Head | Applied::Function | Applied::Operand | Applied::Fence => base,
+        _ => Applied::Other,
+    }
+}
+
+fn applied_fast(arena: &AstArena, id: NodeId) -> Applied {
+    match *arena.node(id) {
+        CompactNode::Operator { name, .. } => applied_name(arena.str_val(name)),
+        CompactNode::Identifier(_) | CompactNode::Number(_) => Applied::Operand,
+        CompactNode::Fraction { .. } | CompactNode::Sqrt(_) | CompactNode::Root { .. } => {
+            Applied::Operand
+        },
+        CompactNode::Fenced { .. } => Applied::Fence,
+        CompactNode::Symbol(kind, _) => applied_symbol(kind),
+        CompactNode::MathAtom { atom_type, .. } => applied_atom(atom_type),
+        CompactNode::Newline => Applied::Ends,
+        CompactNode::Subscript { base, .. }
+        | CompactNode::Superscript { base, .. }
+        | CompactNode::SubSup { base, .. } => match applied_fast(arena, base) {
+            // A scripted fence is an operand, which what follows may continue.
+            Applied::Fence => Applied::Operand,
+            base => applied_scripted(base),
+        },
+        CompactNode::Underscript { base, .. }
+        | CompactNode::Overscript { base, .. }
+        | CompactNode::UnderOver { base, .. } => match applied_fast(arena, base) {
+            base @ (Applied::Head | Applied::Function) => base,
+            _ => Applied::Other,
+        },
+        CompactNode::Accent { base, .. } => match applied_fast(arena, base) {
+            Applied::Operand => Applied::Operand,
+            _ => Applied::Other,
+        },
+        _ => Applied::Other,
+    }
+}
+
+/// Heap counterpart of [`applied_fast`].
+fn applied_heap(node: &MathNode) -> Applied {
+    match node {
+        MathNode::Operator(attr) => applied_name(&attr.name),
+        MathNode::Identifier(_) | MathNode::Number(_) => Applied::Operand,
+        MathNode::Fraction { .. } | MathNode::Sqrt(_) | MathNode::Root { .. } => Applied::Operand,
+        MathNode::Fenced { .. } => Applied::Fence,
+        MathNode::Symbol(kind, _) => applied_symbol(*kind),
+        MathNode::MathAtom { atom_type, .. } => applied_atom(*atom_type),
+        MathNode::LineBreak => Applied::Ends,
+        MathNode::Subscript { base, .. }
+        | MathNode::Superscript { base, .. }
+        | MathNode::SubSup { base, .. } => match applied_heap(base) {
+            Applied::Fence => Applied::Operand,
+            base => applied_scripted(base),
+        },
+        MathNode::Underscript { base, .. }
+        | MathNode::Overscript { base, .. }
+        | MathNode::UnderOver { base, .. } => match applied_heap(base) {
+            base @ (Applied::Head | Applied::Function) => base,
+            _ => Applied::Other,
+        },
+        MathNode::Accent { base, .. } => match applied_heap(base) {
+            Applied::Operand => Applied::Operand,
+            _ => Applied::Other,
+        },
+        _ => Applied::Other,
+    }
+}
+
+/// Whether the node at `index` of `row` is a function applied to the node
+/// after it, with no U+2061 between them:
+/// - nothing it could be an infix operator after is before it (`a \bmod b`,
+///   `x \operatorname{xor} y`): an operand, a fence or a closing bracket;
+/// - the next node is a fence, or an operand that what follows it ends.
+///
+/// `before` and `after` say whether the line goes on past `row` (into
+/// another style) at either end, where it then decides nothing.
+#[inline(never)]
+fn is_applied_function<T>(
+    row: &[T],
+    index: usize,
+    (before, after): (bool, bool),
+    applied: impl Fn(&T) -> Applied,
+) -> bool {
+    if row.get(index).map(&applied) != Some(Applied::Head) {
+        return false;
+    }
+    let previous = match index.checked_sub(1) {
+        Some(previous) => row.get(previous).map(&applied),
+        None if before => return false,
+        None => None,
+    };
+    if matches!(
+        previous,
+        Some(Applied::Operand | Applied::Fence | Applied::Close)
+    ) {
+        return false;
+    }
+    match row.get(index + 1).map(&applied) {
+        Some(Applied::Fence) => true,
+        Some(Applied::Operand) => match row.get(index + 2).map(&applied) {
+            Some(Applied::Head | Applied::Function | Applied::Close | Applied::Ends) => true,
+            Some(_) => false,
+            None => !after,
+        },
+        _ => false,
+    }
+}
+
+/// Whether `run` starts and ends where `nodes` does.
+fn run_edges<T>(nodes: &[T], run: &[T]) -> (bool, bool) {
+    (
+        !std::ptr::eq(nodes.as_ptr(), run.as_ptr()),
+        !std::ptr::eq(nodes.as_ptr_range().end, run.as_ptr_range().end),
+    )
+}
+
+/// Whether `bytes` are one element, start tag to end tag.
+fn is_one_element(bytes: &[u8]) -> bool {
+    if !bytes.first().is_some_and(|&byte| byte == b'<')
+        || !bytes.get(1).is_some_and(u8::is_ascii_alphabetic)
+    {
+        return false;
+    }
+    let mut depth = 0usize;
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] != b'<' {
+            index += 1;
+            continue;
+        }
+        let closing = bytes.get(index + 1) == Some(&b'/');
+        // The end of the tag, past any quoted attribute value.
+        let mut quote = None;
+        let mut end = index + 1;
+        while end < bytes.len() {
+            match (quote, bytes[end]) {
+                (None, b'"' | b'\'') => quote = Some(bytes[end]),
+                (Some(open), byte) if byte == open => quote = None,
+                (None, b'>') => break,
+                _ => {},
+            }
+            end += 1;
+        }
+        if end == bytes.len() {
+            return false;
+        }
+        if closing {
+            depth = depth.saturating_sub(1);
+        } else if bytes[end - 1] != b'/' {
+            depth += 1;
+        }
+        // The first element closes at the end, and only there.
+        if depth == 0 {
+            return end + 1 == bytes.len();
+        }
+        index = end + 1;
+    }
+    false
+}
+
+/// Group the function written from byte `head` and its argument, written
+/// from byte `argument` to the end, in an application; output that is not
+/// one element each is left as it is.
+#[cold]
+#[inline(never)]
+fn mark_application<W>(w: &mut MathOutput<W>, head: usize, argument: usize) -> Result<()>
+where
+    MathOutput<W>: RowOutput,
+{
+    let bytes = w.bytes();
+    let end = bytes.len();
+    if head >= argument
+        || !is_one_element(&bytes[head..argument])
+        || !is_one_element(&bytes[argument..end])
+    {
+        return Ok(());
+    }
+    let tag_end = |at: usize| {
+        at + 1
+            + bytes[at + 1..]
+                .iter()
+                .take_while(|byte| byte.is_ascii_alphanumeric())
+                .count()
+    };
+    let (head_name, argument_name) = (tag_end(head), tag_end(argument));
+    w.insert(end, "</mrow>")?;
+    w.insert(argument_name, ARGUMENT_ARG)?;
+    w.insert(head_name, FUNCTION_ARG)?;
+    w.insert(head, FUNCTION_INTENT_OPEN)?;
+    if w.function_at == head {
+        w.function_at += FUNCTION_INTENT_OPEN.len();
+    }
+    Ok(())
 }
 
 fn single_operator_char(text: &str) -> Option<char> {
@@ -6813,5 +7286,181 @@ mod tests {
         // Sized delimiters and their classes round-trip without a loss diagnostic.
         let (_, diagnostics) = parsed.to_mathml_with_diagnostics().unwrap();
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    }
+}
+
+#[cfg(test)]
+mod function_intent_tests {
+    use super::*;
+
+    fn intent() -> Config {
+        Config::default().with_function_intent(true)
+    }
+
+    /// MathML of `latex` with the option, through both writers, which must
+    /// agree.
+    fn marked(latex: &str) -> String {
+        let parsed = crate::from_latex(latex).unwrap();
+        let compact = parsed.to_mathml_with(&intent()).unwrap();
+        let heap = MathmlWriter::write(&parsed.expr(), &intent()).unwrap();
+        assert_eq!(compact, heap, "{latex}");
+        compact
+    }
+
+    fn plain(latex: &str) -> String {
+        crate::from_latex(latex).unwrap().to_mathml().unwrap()
+    }
+
+    #[test]
+    fn one_element() {
+        assert!(is_one_element(b"<mi>x</mi>"));
+        assert!(is_one_element(b"<mspace width=\"1em\"/>"));
+        assert!(is_one_element(
+            br#"<msup a="x>y"><mi>x</mi><mn>2</mn></msup>"#
+        ));
+        assert!(!is_one_element(b"<mi>x</mi><mi>y</mi>"));
+        assert!(!is_one_element(b"<mi>x</mi> "));
+        assert!(!is_one_element(b"x"));
+        assert!(!is_one_element(b"<mi>x"));
+        assert!(!is_one_element(b""));
+    }
+
+    #[test]
+    fn known_names() {
+        for name in [
+            "sin",
+            "Sin",
+            "log",
+            "lim",
+            "lim\u{2009}sup",
+            "inj lim",
+            "tr",
+            "Tr",
+            "mod",
+            "\u{2111}",
+            " \u{211C} ",
+        ] {
+            assert!(is_known_function_name(name), "{name}");
+        }
+        for name in [
+            "foo",
+            "Var",
+            "argmax",
+            "sinx",
+            "s",
+            "\u{2111}m",
+            "abcdefghijklmnopqrstuvwxyz",
+        ] {
+            assert!(!is_known_function_name(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn off_by_default() {
+        assert!(!Config::default().function_intent);
+        assert!(!plain(r"\operatorname{foo} x").contains("intent"));
+    }
+
+    #[test]
+    fn marks_a_named_function_and_its_argument() {
+        assert_eq!(
+            marked(r"\operatorname{foo} x"),
+            concat!(
+                r#"<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">"#,
+                r#"<mrow intent="$f:function($x)">"#,
+                r#"<mi arg="f" style="margin-inline-end:0.1667em" data-mathema-operator="name">foo</mi>"#,
+                r#"<mi arg="x">x</mi></mrow></math>"#
+            )
+        );
+    }
+
+    #[test]
+    fn marks_scripted_heads_and_plain_arguments() {
+        for latex in [
+            r"\operatorname{foo}^2 x",
+            r"\operatorname*{argmax}_x f",
+            r"\operatorname{foo} x_1 + y",
+            r"\operatorname{foo} \frac{a}{b} = 0",
+            r"\operatorname{foo} \sqrt{x}, y",
+            r"\operatorname{foo} \hat{x}",
+            r"\operatorname{foo} \alpha \cos y",
+            r"\operatorname{foo}\left(x+1\right) y",
+            r"\left(\operatorname{foo} x\right)",
+            r"\frac{\operatorname{foo} x}{2}",
+        ] {
+            assert_eq!(marked(latex).matches("intent=").count(), 1, "{latex}");
+        }
+    }
+
+    #[test]
+    fn leaves_what_is_not_plainly_an_application() {
+        for latex in [
+            // Names a reader already knows.
+            r"\sin x",
+            r"\log x + 1",
+            r"\lim_{n} a_n",
+            r"\operatorname{tr} A",
+            // No argument that can be read off.
+            r"\operatorname{foo} 2x",
+            r"\operatorname{foo} x y",
+            r"\operatorname{foo}",
+            r"\operatorname{foo}\,x",
+            r"\operatorname{foo}(x)",
+            r"\operatorname{foo} \operatorname{bar}",
+            // Perhaps infix.
+            r"a \operatorname{xor} b",
+            r"(a) \operatorname{xor} b",
+            r"a \bmod b",
+            r"\pmod{n}",
+            // Not a named function.
+            r"\mathop{f} x",
+            r"f x",
+        ] {
+            assert_eq!(marked(latex), plain(latex), "{latex}");
+        }
+    }
+
+    #[test]
+    fn never_beside_an_explicit_function_application() {
+        let mathml =
+            r#"<math><mi data-mathema-operator="name">foo</mi><mo>&#x2061;</mo><mi>x</mi></math>"#;
+        let parsed = crate::from_mathml(mathml).unwrap();
+        let written = parsed.to_mathml_with(&intent()).unwrap();
+        assert!(!written.contains("intent"), "{written}");
+        assert_eq!(written.matches('\u{2061}').count(), 1);
+    }
+
+    #[test]
+    fn styles_and_sizes_bound_the_argument() {
+        // The row goes on in a size or a style the argument is not in.
+        for latex in [
+            r"\operatorname{foo} x \large y",
+            r"\operatorname{foo} x \textstyle y",
+        ] {
+            assert_eq!(marked(latex), plain(latex), "{latex}");
+        }
+        assert_eq!(
+            marked(r"\large\operatorname{foo} x")
+                .matches("intent=")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn standard_profile_keeps_the_intent() {
+        let parsed = crate::from_latex(r"\operatorname{foo} x").unwrap();
+        let options = MathmlOptions::default().with_profile(MathmlProfile::Standard);
+        let (written, _) = MathmlWriter::write_with_options(
+            &crate::ast::compact::CompactExpr::from_math_expr(&parsed.expr()).unwrap(),
+            &intent(),
+            &options,
+        )
+        .unwrap();
+        assert!(
+            written.contains(r#"<mrow intent="$f:function($x)"><mi arg="f""#),
+            "{written}"
+        );
+        assert!(!written.contains("data-"), "{written}");
     }
 }

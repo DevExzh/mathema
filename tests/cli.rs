@@ -2005,3 +2005,53 @@ fn render_png_compression_is_selectable() {
         .failure()
         .stderr(predicate::str::contains("PNG compression"));
 }
+
+#[test]
+fn convert_function_intent_marks_applications() {
+    mathema()
+        .args([
+            "convert",
+            "--from",
+            "latex",
+            "--to",
+            "mathml",
+            "--function-intent",
+            r"\operatorname{foo} x",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            r#"<mrow intent="$f:function($x)">"#,
+        ));
+    mathema()
+        .args([
+            "convert",
+            "--from",
+            "latex",
+            "--to",
+            "mathml",
+            r"\operatorname{foo} x",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("intent").not());
+}
+
+#[test]
+fn convert_function_intent_requires_mathml_output() {
+    mathema()
+        .args([
+            "convert",
+            "--from",
+            "latex",
+            "--to",
+            "latex",
+            "--function-intent",
+            r"\operatorname{foo} x",
+        ])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "--function-intent requires --to mathml",
+        ));
+}

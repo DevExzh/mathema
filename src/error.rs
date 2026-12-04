@@ -1093,6 +1093,10 @@ pub struct Config {
     /// colortbl's cells, MathML `mathcolor`, `mathbackground` and `color`, and
     /// OMML and MTEF colors. See [`Config::with_ignore_color`].
     pub ignore_color: bool,
+    /// Mark a function name and the argument it is applied to with MathML 4
+    /// `intent` where the input has no U+2061 FUNCTION APPLICATION between
+    /// them (default: `false`). See [`Config::with_function_intent`].
+    pub function_intent: bool,
     pub(crate) output_bytes: OutputBytes,
     #[cfg(feature = "raster")]
     pub(crate) raster_limits: crate::RasterLimits,
@@ -1111,6 +1115,7 @@ impl Default for Config {
             latex_profile: LatexProfile::KaTeX,
             source_ranges: false,
             ignore_color: false,
+            function_intent: false,
             output_bytes: OutputBytes::Automatic(crate::writer::limits::DEFAULT_MAX_OUTPUT_BYTES),
             #[cfg(feature = "raster")]
             raster_limits: crate::RasterLimits::default(),
@@ -1256,6 +1261,56 @@ impl Config {
     #[must_use]
     pub fn with_ignore_color(mut self, ignore_color: bool) -> Self {
         self.ignore_color = ignore_color;
+        self
+    }
+
+    /// Builder: mark function applications in MathML output for assistive
+    /// technology.
+    ///
+    /// U+2061 FUNCTION APPLICATION is kept where the input has it (MathML
+    /// `&ApplyFunction;`, an OMML `m:func`) and never invented: TeX's `\sin x`
+    /// has none. With this option the MathML writer instead groups a named
+    /// function and its argument in a MathML 4
+    /// [`intent`](https://www.w3.org/TR/mathml4/#mixing_intent) application:
+    ///
+    /// ```xml
+    /// <mrow intent="$f:function($x)"><mi arg="f">Var</mi><mi arg="x">X</mi></mrow>
+    /// ```
+    ///
+    /// which a reader that implements intent (MathCAT) speaks as "Var of X"
+    /// where it says "Var X" without. The `:function` property applies only
+    /// to the head of an application, so it cannot be a bare attribute of
+    /// the name: the `mrow` that holds both is needed.
+    ///
+    /// An application is written only where it adds something and the
+    /// argument is plain:
+    /// - the head is a named function (`\operatorname`, a declared operator,
+    ///   with or without scripts) that assistive technology does not already
+    ///   read as one. TeX's own names (`\sin`, `\log`, `\lim`, …) and the
+    ///   other common ones (`tr`, `sgn`, `rank`, …) are left alone, as a
+    ///   reader that knows them says more with no intent (MathCAT says "sine
+    ///   x", but "sin of x" for the application);
+    /// - nothing it could be an infix operator after (`a \operatorname{xor}
+    ///   b`) is before it: no operand, fence or closing bracket;
+    /// - its argument is the next node, which is a fence (`\left(…\right)`)
+    ///   or a single operand (an identifier, a number, a fraction, a root, or
+    ///   one of these with scripts or an accent) followed by the end of the
+    ///   row, a binary operator, a relation, punctuation, a closing bracket
+    ///   or another function. `\operatorname{foo} 2x` is not marked: TeX
+    ///   gives `\operatorname{foo}` no argument, and none can be read off;
+    /// - no U+2061 is there, which already says the same.
+    ///
+    /// The MathML reader reads such an `mrow` (whose only attribute is that
+    /// `intent`, with two children) as its two children in the row around
+    /// it, so MathML written with and without this option reads back the
+    /// same, and reading it adds no U+2061. Each application is one more
+    /// level of MathML nesting: applications nested in one another's
+    /// arguments some 64 deep make MathML deeper than the reader's limit of
+    /// 128 levels. Other formats and SVG are unchanged: OMML's `m:func`
+    /// would read back as U+2061, and an SVG label is flat text.
+    #[must_use]
+    pub fn with_function_intent(mut self, function_intent: bool) -> Self {
+        self.function_intent = function_intent;
         self
     }
 

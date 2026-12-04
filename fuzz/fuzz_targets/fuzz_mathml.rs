@@ -6,6 +6,8 @@ use mathema::reader::mathml::MathmlReader;
 use mathema::writer::Writer;
 use mathema::writer::mathml::MathmlWriter;
 
+#[path = "../support/function_intent.rs"]
+mod function_intent;
 #[path = "../support/latex_output.rs"]
 mod latex_output;
 
@@ -17,6 +19,7 @@ fuzz_target!(|data: &[u8]| {
                 let _ = MathmlReader::parse_compact(&xml, &config);
             }
             let _ = MathmlWriter::write(&parsed.expr.to_math_expr(), &config);
+            function_intent::check(&parsed.expr, &config);
             latex_output::write(parsed.expr, &config);
         }
     }

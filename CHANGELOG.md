@@ -117,6 +117,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   directly (`LatexReader`, `MathmlReader`, `OmmlReader` including
   `parse_paragraph`, and `MtefReader` for hex text, bytes and OLE
   equations).
+- `Config::function_intent` (`Config::with_function_intent`, CLI
+  `--function-intent`, off by default) gives screen readers the function
+  application that TeX leaves unsaid. U+2061 FUNCTION APPLICATION is still
+  kept where the input has it (MathML `&ApplyFunction;`, OMML `m:func`) and
+  never invented, so `\sin x` carries none; with the option the MathML writer
+  instead groups a named function and its argument in a MathML 4 `intent`
+  application, `<mrow intent="$f:function($x)"><mi arg="f">Var</mi><mi
+  arg="x">X</mi></mrow>`, which MathCAT reads as "Var of X" (it says "Var X"
+  without). `:function` is defined only for the head of an application, so a
+  bare `intent=":function"` on the name would do nothing (MathCAT ignores
+  it); the `mrow` around both is needed. Only a name a reader does not
+  already take for a function is marked (not TeX's `\sin`, `\log`, `\lim` and
+  the like, nor `tr`, `sgn`, `rank`, `mod`: MathCAT would then say "sin of x"
+  where it says "sine x"), only where nothing before it makes it an infix
+  operator, only before a fence or a single operand that what follows ends
+  (`\operatorname{foo} 2x` is not marked), and never beside a U+2061. The
+  MathML reader reads such an `mrow` (`intent="$f:function($x)"` its only
+  attribute, two children) as the two nodes in the row around it, so MathML
+  written with and without the option reads back the same expression and
+  LaTeX, and reads no U+2061 from it; an `arg` attribute no longer keeps an
+  `mrow` from being read as a fenced row. Other formats and SVG are
+  unchanged.
 - `MathNode::Boxed` and `CompactNode::Boxed` have a `shape`
   (`ast::BoxShape`: `Framed`, `Padded`, `CellBackground`, or `Auto`, the
   default for older documents, which infers it from the colors as before).

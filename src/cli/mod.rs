@@ -173,6 +173,11 @@ pub struct ConvertArgs {
     #[arg(long, value_enum)]
     mathml_profile: Option<MathmlProfileArg>,
 
+    /// Mark a named function and its argument with MathML 4 `intent` for
+    /// screen readers, where the input has no U+2061 between them.
+    #[arg(long)]
+    function_intent: bool,
+
     /// Read input as raw binary MTEF from a file or stdin. Implies `--from mtef`.
     #[arg(long = "mtef-binary", visible_alias = "binary")]
     pub mtef_binary: bool,
@@ -427,7 +432,9 @@ pub fn run() -> Result<(), CliError> {
 }
 
 fn run_convert(args: ConvertArgs) -> Result<(), CliError> {
-    let mut config = make_config(args.lenient).with_ignore_color(args.ignore_color);
+    let mut config = make_config(args.lenient)
+        .with_ignore_color(args.ignore_color)
+        .with_function_intent(args.function_intent);
     if let Some(Budget(limit)) = args.max_output_bytes {
         config = config.with_max_output_bytes(limit);
     }
@@ -443,6 +450,11 @@ fn run_convert(args: ConvertArgs) -> Result<(), CliError> {
     validate_mtef_binary(args.mtef_binary, args.from, &inputs)?;
     validate_omml_dialect(args.omml_dialect, args.to)?;
     validate_mathml_profile(args.mathml_profile, args.to)?;
+    if args.function_intent && args.to != Format::MathML {
+        return Err(CliError::Unsupported(
+            "--function-intent requires --to mathml".into(),
+        ));
+    }
     #[cfg(feature = "render")]
     validate_svg_mode(args.svg_mode, args.to)?;
     let is_batch = inputs.len() > 1;
