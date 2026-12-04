@@ -239,28 +239,106 @@ fn latex_never_gains_a_function_application() {
     }
 }
 
-#[test]
-fn each_application_is_a_level_of_nesting() {
-    let nested = |depth: usize| {
-        format!(
-            "{}x{}",
-            r"\operatorname{foo}\left(".repeat(depth),
-            r"\right)".repeat(depth)
-        )
+/// Read back as MathML written without the option is, wherever that is.
+fn reads_back_as_plain(latex: &str) -> bool {
+    let Ok(parsed) = from_latex(latex) else {
+        return false;
     };
-    let shallow = from_latex(&nested(63)).unwrap();
-    let marked = shallow.to_mathml_with(&on()).unwrap();
-    assert_eq!(applications(&marked), 63);
-    assert_eq!(
-        from_mathml(&marked).unwrap().expr(),
-        from_mathml(&shallow.to_mathml().unwrap()).unwrap().expr()
+    let plain = from_mathml(&parsed.to_mathml().unwrap()).map(|read| read.expr());
+    let marked = from_mathml(&parsed.to_mathml_with(&on()).unwrap()).map(|read| read.expr());
+    assert_eq!(marked.ok(), plain.ok(), "{latex}");
+    true
+}
+
+#[test]
+fn no_application_nests_mathml_past_what_reads_back() {
+    // Deep formulas recurse further than a test thread's stack allows.
+    std::thread::Builder::new()
+        .stack_size(256 << 20)
+        .spawn(|| {
+            for depth in [39, 40, 41, 63, 64, 65, 100] {
+                let fences = format!(
+                    "{}x{}",
+                    r"\operatorname{f}\left(".repeat(depth),
+                    r"\right)".repeat(depth)
+                );
+                assert!(reads_back_as_plain(&fences) || depth > 65, "{depth}");
+                let fractions = format!(
+                    "{}x{}",
+                    r"\operatorname{f}\left(\frac{1}{".repeat(depth),
+                    r"}\right)".repeat(depth)
+                );
+                assert!(reads_back_as_plain(&fractions) || depth > 41, "{depth}");
+            }
+            // All 63 fit. Of 64 the two outermost go: the writer counts
+            // elements, tokens included, one more than the reader counts.
+            let nested = |depth: usize| {
+                format!(
+                    "{}x{}",
+                    r"\operatorname{foo}\left(".repeat(depth),
+                    r"\right)".repeat(depth)
+                )
+            };
+            let marked = |depth| {
+                from_latex(&nested(depth))
+                    .unwrap()
+                    .to_mathml_with(&on())
+                    .unwrap()
+            };
+            assert_eq!(applications(&marked(63)), 63);
+            assert_eq!(applications(&marked(64)), 62);
+            assert!(marked(64).starts_with(concat!(
+                r#"<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">"#,
+                r#"<mi style="margin-inline-end:0.1667em" data-mathema-operator="name">foo</mi>"#
+            )));
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn a_second_write_marks_the_same() {
+    let mut formulas: Vec<&str> = MARKED.iter().map(|(latex, _)| *latex).collect();
+    formulas.extend(UNMARKED);
+    formulas.extend([
+        r"\operatorname{foo}\tfrac12",
+        r"\operatorname{foo}\dfrac{a}{b} + 1",
+        r"\operatorname{foo}\left(x+1\right) y",
+        r"\textstyle\operatorname{foo} x",
+        r"\operatorname{foo} {\displaystyle x}",
+    ]);
+    for latex in formulas {
+        let once = from_latex(latex).unwrap().to_mathml_with(&on()).unwrap();
+        let twice = from_mathml(&once).unwrap().to_mathml_with(&on()).unwrap();
+        assert_eq!(twice, once, "{latex}");
+    }
+}
+
+#[test]
+fn a_row_with_the_same_intent_that_mathema_did_not_write_stays_a_row() {
+    let negation =
+        r#"<math><mi>a</mi><mrow intent="$f:function($x)"><mo>-</mo><mi>x</mi></mrow></math>"#;
+    let plain = r#"<math><mi>a</mi><mrow><mo>-</mo><mi>x</mi></mrow></math>"#;
+    for config in [Config::default(), on()] {
+        let read = from_mathml_with(negation, &config).unwrap();
+        let expected = from_mathml_with(plain, &config).unwrap();
+        assert_eq!(read.expr(), expected.expr());
+        assert_eq!(read.to_latex().unwrap(), expected.to_latex().unwrap());
+        assert_eq!(read.to_mathml().unwrap(), expected.to_mathml().unwrap());
+    }
+}
+
+#[test]
+fn a_second_write_of_read_mathml_marks_the_same() {
+    // `cfro` is read as a normal-style identifier, which the writer writes
+    // as the identifier it was written from.
+    let mathml = concat!(
+        r#"<math><mi data-mathema-operator="name">foo</mi>"#,
+        r#"<mi mathvariant="normal">cfro</mi><mo>+</mo><mi>y</mi></math>"#
     );
-    // One more is deeper than the reader's limit, which the plain MathML is not.
-    let deep = from_latex(&nested(64)).unwrap();
-    assert!(from_mathml(&deep.to_mathml().unwrap()).is_ok());
-    let error = from_mathml(&deep.to_mathml_with(&on()).unwrap()).unwrap_err();
-    assert!(
-        error.to_string().contains("maximum nesting depth"),
-        "{error}"
-    );
+    let once = from_mathml(mathml).unwrap().to_mathml_with(&on()).unwrap();
+    assert_eq!(applications(&once), 1, "{once}");
+    let twice = from_mathml(&once).unwrap().to_mathml_with(&on()).unwrap();
+    assert_eq!(twice, once);
 }

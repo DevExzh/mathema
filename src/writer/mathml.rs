@@ -209,8 +209,11 @@ impl MathWriter for MathmlWriter {
             .map_err(to_err)?;
 
         let buf = writer.target.into_inner().finish()?;
-        let raw = String::from_utf8(buf)
+        let mut raw = String::from_utf8(buf)
             .map_err(|error| crate::Error::Unsupported(format!("invalid MathML UTF-8: {error}")))?;
+        if config.function_intent {
+            raw = fit_applications(raw);
+        }
         if xml_chars::has_non_xml_char(&raw) {
             let limits = config.output_limits();
             limits.check_bytes(repaired_xml_len(&raw, &limits)?)?;
@@ -359,7 +362,10 @@ fn write_compact_limited_validated_with_replacement(
         buf = write_math_fast(expr, true, function_intent, limits);
     }
     let invalid_glyph = buf.invalid_glyph;
-    let raw = buf.target.finish()?;
+    let mut raw = buf.target.finish()?;
+    if function_intent {
+        raw = fit_applications(raw);
+    }
     let suspect = invalid_glyph || xml_chars::has_non_xml_char(expr.arena.string_storage());
     if suspect && xml_chars::has_non_xml_char(&raw) {
         let repaired_len = repaired_xml_len(&raw, limits)?;
@@ -3912,7 +3918,7 @@ fn is_known_function_name(name: &str) -> bool {
 
 /// What a node is to a function application.
 #[derive(Clone, Copy, PartialEq)]
-enum Applied {
+pub(crate) enum Applied {
     /// A named function (perhaps with scripts) that is not
     /// [known](is_known_function_name): what an application is written for.
     Head,
@@ -3966,7 +3972,7 @@ fn applied_scripted(base: Applied) -> Applied {
     }
 }
 
-fn applied_fast(arena: &AstArena, id: NodeId) -> Applied {
+pub(crate) fn applied_fast(arena: &AstArena, id: NodeId) -> Applied {
     match *arena.node(id) {
         CompactNode::Operator { name, .. } => applied_name(arena.str_val(name)),
         CompactNode::Identifier(_) | CompactNode::Number(_) => Applied::Operand,
@@ -3992,6 +3998,17 @@ fn applied_fast(arena: &AstArena, id: NodeId) -> Applied {
         },
         CompactNode::Accent { base, .. } => match applied_fast(arena, base) {
             Applied::Operand => Applied::Operand,
+            _ => Applied::Other,
+        },
+        // A style around one operand, which may be how the reader reads
+        // what the writer wrote for the operand itself (`<mi
+        // mathvariant="normal">cfro</mi>`). Written as an `mstyle`, it is
+        // still not marked.
+        CompactNode::Styled(_, span) => match arena.children(span) {
+            &[only] => match applied_fast(arena, only) {
+                Applied::Operand => Applied::Operand,
+                _ => Applied::Other,
+            },
             _ => Applied::Other,
         },
         _ => Applied::Other,
@@ -4022,6 +4039,13 @@ fn applied_heap(node: &MathNode) -> Applied {
         },
         MathNode::Accent { base, .. } => match applied_heap(base) {
             Applied::Operand => Applied::Operand,
+            _ => Applied::Other,
+        },
+        MathNode::Styled(_, children) => match children.as_slice() {
+            [only] => match applied_heap(only) {
+                Applied::Operand => Applied::Operand,
+                _ => Applied::Other,
+            },
             _ => Applied::Other,
         },
         _ => Applied::Other,
@@ -4057,9 +4081,11 @@ fn is_applied_function<T>(
     ) {
         return false;
     }
+    // What follows the argument must end it: an operand or a fence after it
+    // is multiplied by it (`\operatorname{foo}(x) y`), which an application
+    // would hide.
     match row.get(index + 1).map(&applied) {
-        Some(Applied::Fence) => true,
-        Some(Applied::Operand) => match row.get(index + 2).map(&applied) {
+        Some(Applied::Fence | Applied::Operand) => match row.get(index + 2).map(&applied) {
             Some(Applied::Head | Applied::Function | Applied::Close | Applied::Ends) => true,
             Some(_) => false,
             None => !after,
@@ -4074,6 +4100,149 @@ fn run_edges<T>(nodes: &[T], run: &[T]) -> (bool, bool) {
         !std::ptr::eq(nodes.as_ptr(), run.as_ptr()),
         !std::ptr::eq(nodes.as_ptr_range().end, run.as_ptr_range().end),
     )
+}
+
+/// The tags of MathML this writer wrote, in order: where each starts and
+/// ends, and whether it opens (`Some(true)`), closes (`Some(false)`) or is
+/// empty (`None`). Text has no `<`, and a quoted attribute value may hold
+/// `>`.
+fn tags(bytes: &[u8]) -> impl Iterator<Item = (usize, usize, Option<bool>)> + '_ {
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        let start = at + bytes.get(at..)?.iter().position(|&byte| byte == b'<')?;
+        let mut quote = None;
+        let mut end = start + 1;
+        while let Some(&byte) = bytes.get(end) {
+            end += 1;
+            match (quote, byte) {
+                (None, b'"' | b'\'') => quote = Some(byte),
+                (Some(open), _) if open == byte => quote = None,
+                (None, b'>') => break,
+                _ => {},
+            }
+        }
+        at = end;
+        let kind = match bytes.get(start + 1) {
+            Some(b'/') => Some(false),
+            Some(b'?' | b'!') => None,
+            _ if bytes[..end].ends_with(b"/>") => None,
+            _ => Some(true),
+        };
+        Some((start, end, kind))
+    })
+}
+
+/// Remove the function applications that would nest `xml` deeper than the
+/// MathML reader reads, with the `arg` attributes of their children: an
+/// application is kept only if all it holds, with the elements around it,
+/// is at most [`MAX_PARSE_DEPTH`](crate::reader::mathml::MAX_PARSE_DEPTH)
+/// elements deep. Every element outside the applications kept is then as
+/// deep as without any, so the MathML reads back whenever unmarked MathML
+/// does. The reader nests no deeper than the elements do (it does not count
+/// a token like `<mi>`, so this errs by one level).
+fn fit_applications(xml: String) -> String {
+    const LIMIT: usize = crate::reader::mathml::MAX_PARSE_DEPTH as usize;
+    // Elements nested deeper than the limit take at least `<mi>` and
+    // `</mi>` each.
+    if xml.len() <= LIMIT * 9 || !xml.contains(FUNCTION_INTENT_OPEN) {
+        return xml;
+    }
+    let bytes = xml.as_bytes();
+    let is_application =
+        |start: usize, end: usize| &bytes[start..end] == FUNCTION_INTENT_OPEN.as_bytes();
+    let Some(heights) = application_heights(bytes, LIMIT) else {
+        return xml;
+    };
+    // Each open element: whether it is an application removed, and how many
+    // elements it holds so far.
+    let mut open: Vec<(bool, usize)> = Vec::new();
+    let mut depth = 0;
+    let mut applications = heights.into_iter();
+    let mut out = String::with_capacity(xml.len());
+    let mut copied = 0;
+    for (start, end, kind) in tags(bytes) {
+        if kind == Some(false) {
+            if open.pop().is_some_and(|(removed, _)| removed) {
+                out.push_str(&xml[copied..start]);
+                copied = end;
+            } else {
+                depth -= 1;
+            }
+            continue;
+        }
+        if let Some((true, children)) = open.last_mut() {
+            let arg = match *children {
+                0 => FUNCTION_ARG,
+                1 => ARGUMENT_ARG,
+                _ => "",
+            };
+            *children += 1;
+            let name = start
+                + 1
+                + bytes[start + 1..]
+                    .iter()
+                    .take_while(|byte| byte.is_ascii_alphanumeric())
+                    .count();
+            if !arg.is_empty() && bytes[name..].starts_with(arg.as_bytes()) {
+                out.push_str(&xml[copied..name]);
+                copied = name + arg.len();
+            }
+        }
+        if kind == Some(true) {
+            if is_application(start, end)
+                && applications
+                    .next()
+                    .is_some_and(|height| depth + height > LIMIT)
+            {
+                out.push_str(&xml[copied..start]);
+                copied = end;
+                open.push((true, 0));
+            } else {
+                depth += 1;
+                open.push((false, 0));
+            }
+        }
+    }
+    out.push_str(&xml[copied..]);
+    out
+}
+
+/// How many elements deep each function application in `bytes` is within,
+/// itself included, in order; `None` if no element is deeper than `limit`
+/// or the tags do not nest.
+fn application_heights(bytes: &[u8], limit: usize) -> Option<Vec<usize>> {
+    let mut heights = Vec::new();
+    let mut open: Vec<(Option<usize>, usize)> = Vec::new();
+    let mut deepest = 0;
+    for (start, end, kind) in tags(bytes) {
+        match kind {
+            Some(true) => {
+                let application =
+                    (&bytes[start..end] == FUNCTION_INTENT_OPEN.as_bytes()).then(|| {
+                        heights.push(0);
+                        heights.len() - 1
+                    });
+                open.push((application, 0));
+                deepest = deepest.max(open.len());
+            },
+            None => {
+                if let Some(parent) = open.last_mut() {
+                    parent.1 = parent.1.max(1);
+                }
+                deepest = deepest.max(open.len() + 1);
+            },
+            Some(false) => {
+                let (application, below) = open.pop()?;
+                if let Some(application) = application {
+                    heights[application] = below + 1;
+                }
+                if let Some(parent) = open.last_mut() {
+                    parent.1 = parent.1.max(below + 1);
+                }
+            },
+        }
+    }
+    (deepest > limit && open.is_empty()).then_some(heights)
 }
 
 /// Whether `bytes` are one element, start tag to end tag.
@@ -4131,9 +4300,14 @@ where
 {
     let bytes = w.bytes();
     let end = bytes.len();
+    // An `mstyle` (`\tfrac`, a style switch) reads back as a style around
+    // its content, which is no argument, so a second write would drop the
+    // mark: the marks stay the same from one write to the next without it.
     if head >= argument
         || !is_one_element(&bytes[head..argument])
         || !is_one_element(&bytes[argument..end])
+        || bytes[head..].starts_with(b"<mstyle")
+        || bytes[argument..].starts_with(b"<mstyle")
     {
         return Ok(());
     }
@@ -7384,7 +7558,7 @@ mod function_intent_tests {
             r"\operatorname{foo} \sqrt{x}, y",
             r"\operatorname{foo} \hat{x}",
             r"\operatorname{foo} \alpha \cos y",
-            r"\operatorname{foo}\left(x+1\right) y",
+            r"\operatorname{foo}\left(x+1\right) + y",
             r"\left(\operatorname{foo} x\right)",
             r"\frac{\operatorname{foo} x}{2}",
         ] {
@@ -7407,6 +7581,12 @@ mod function_intent_tests {
             r"\operatorname{foo}\,x",
             r"\operatorname{foo}(x)",
             r"\operatorname{foo} \operatorname{bar}",
+            // A product follows: what the application holds is a factor.
+            r"\operatorname{foo}\left(x+1\right) y",
+            r"\operatorname{foo}\left(x\right)\left(y\right)",
+            // Written as a style, which reads back as no argument.
+            r"\operatorname{foo}\tfrac12",
+            r"\operatorname{foo}\dfrac{a}{b}",
             // Perhaps infix.
             r"a \operatorname{xor} b",
             r"(a) \operatorname{xor} b",
@@ -7462,5 +7642,71 @@ mod function_intent_tests {
             "{written}"
         );
         assert!(!written.contains("data-"), "{written}");
+    }
+
+    #[test]
+    fn applications_too_deep_to_read_back_are_left_out() {
+        // Debug builds recurse deeper than the test threads' stacks allow.
+        std::thread::Builder::new()
+            .stack_size(64 << 20)
+            .spawn(too_deep)
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    fn too_deep() {
+        let limit = crate::reader::mathml::MAX_PARSE_DEPTH as usize;
+        let nested = |depth: usize| {
+            format!(
+                "{}x{}",
+                r"\operatorname{foo}\left(".repeat(depth),
+                r"\right)".repeat(depth)
+            )
+        };
+        // `<math>`, then two elements for each level: all fit up to 63.
+        assert_eq!(
+            marked(&nested(63)).matches(FUNCTION_INTENT_OPEN).count(),
+            63
+        );
+        for depth in [64, 65, 80] {
+            let written = marked(&nested(depth));
+            let kept = written.matches(FUNCTION_INTENT_OPEN).count();
+            assert!(kept > 0 && kept < depth, "{depth}: {kept}");
+            // The outer ones go, with the names of their children.
+            assert_eq!(written.matches(FUNCTION_ARG).count(), kept);
+            assert_eq!(written.matches(ARGUMENT_ARG).count(), kept);
+            // No deeper than the reader reads, and read back as without them.
+            assert!(
+                application_heights(written.as_bytes(), limit).is_none(),
+                "{depth}"
+            );
+            let read = |mathml: &str| crate::from_mathml(mathml).unwrap().expr();
+            assert_eq!(read(&written), read(&plain(&nested(depth))), "{depth}");
+        }
+    }
+
+    #[test]
+    fn fitting_keeps_what_is_not_an_application() {
+        let deep = format!(
+            "<math>{}<mi>x</mi>{}</math>",
+            "<mrow>".repeat(200),
+            "</mrow>".repeat(200)
+        );
+        assert_eq!(fit_applications(deep.clone()), deep);
+        let quoted = format!(
+            r#"<math><mi a="x>y">x</mi>{}{}<mi arg="f">f</mi><mi arg="x">x</mi></mrow>{}</math>"#,
+            "<mrow>".repeat(130),
+            FUNCTION_INTENT_OPEN,
+            "</mrow>".repeat(130)
+        );
+        assert_eq!(
+            fit_applications(quoted),
+            format!(
+                r#"<math><mi a="x>y">x</mi>{}<mi>f</mi><mi>x</mi>{}</math>"#,
+                "<mrow>".repeat(130),
+                "</mrow>".repeat(130)
+            )
+        );
     }
 }

@@ -132,13 +132,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the like, nor `tr`, `sgn`, `rank`, `mod`: MathCAT would then say "sin of x"
   where it says "sine x"), only where nothing before it makes it an infix
   operator, only before a fence or a single operand that what follows ends
-  (`\operatorname{foo} 2x` is not marked), and never beside a U+2061. The
-  MathML reader reads such an `mrow` (`intent="$f:function($x)"` its only
-  attribute, two children) as the two nodes in the row around it, so MathML
-  written with and without the option reads back the same expression and
-  LaTeX, and reads no U+2061 from it; an `arg` attribute no longer keeps an
-  `mrow` from being read as a fenced row. Other formats and SVG are
-  unchanged.
+  (`\operatorname{foo} 2x` and the product `\operatorname{foo}(x) y` are not
+  marked), never around an `mstyle` (`\tfrac`), never beside a U+2061, and
+  never so deep that the MathML reader would refuse what it reads without
+  the marks. The MathML reader reads exactly such an `mrow`
+  (`intent="$f:function($x)"` its only attribute, two children, the first a
+  named function with `arg="f"`, the second with `arg="x"`) as the two nodes
+  in the row around it, so MathML written with and without the option reads
+  back the same expression and LaTeX, marks the same when written again, and
+  reads no U+2061 from it; any other `mrow` with that `intent` stays a row
+  (`<mrow intent="$f:function($x)"><mo>-</mo><mi>x</mi></mrow>` is a
+  negation). An `arg` attribute no longer keeps an `mrow` from being read as
+  a fenced row. Other formats and SVG are unchanged.
 - `MathNode::Boxed` and `CompactNode::Boxed` have a `shape`
   (`ast::BoxShape`: `Framed`, `Padded`, `CellBackground`, or `Auto`, the
   default for older documents, which infers it from the colors as before).

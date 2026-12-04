@@ -18,8 +18,8 @@ use crate::reader::Reader as MathReader;
 use crate::unicode::fonts::{is_lone_greek_capital, italic_greek_capitals};
 use crate::unicode::operators::is_ordinary_symbol;
 use crate::writer::mathml::{
-    COLORBOX_PADDING, FUNCTION_INTENT, KERN_ATTRIBUTE, LOGICAL_SIZES, SIZE_ATTRIBUTE,
-    size_attributes,
+    Applied, COLORBOX_PADDING, FUNCTION_INTENT, KERN_ATTRIBUTE, LOGICAL_SIZES, SIZE_ATTRIBUTE,
+    applied_fast, size_attributes,
 };
 
 /// Nodes the parser marks while it reads.
@@ -156,7 +156,7 @@ impl MathmlReader {
     }
 }
 
-const MAX_PARSE_DEPTH: u32 = 128;
+pub(crate) const MAX_PARSE_DEPTH: u32 = 128;
 
 fn is_limit(error: &Error) -> bool {
     matches!(
@@ -254,6 +254,9 @@ struct MathmlCompactParser<'a> {
     /// application (see [`FUNCTION_INTENT`]), whose children a list it is
     /// in takes for its own.
     function_application: Option<NodeId>,
+    /// The `arg` names of the first two children of such an `mrow`, while
+    /// they are read.
+    argument_names: Option<ArgumentNames>,
     /// The function names read from `<mi>`, which has no `movablelimits`.
     named_identifiers: NodeSet,
     /// Text size in force from enclosing `mathsize`, as a multiple of the
@@ -359,6 +362,7 @@ impl<'a> MathmlCompactParser<'a> {
             fence_marks: SmallVec::new(),
             application: None,
             function_application: None,
+            argument_names: None,
             named_identifiers: NodeSet::default(),
             text_size: 1.0,
             text_points: None,
@@ -1133,6 +1137,11 @@ impl<'a> MathmlCompactParser<'a> {
             let empty = matches!(event, Event::Empty(_));
             match event {
                 Event::Start(e) | Event::Empty(e) => {
+                    if let Some(names) = &mut self.argument_names
+                        && names.depth == self.depth
+                    {
+                        names.see(nodes.len(), &e);
+                    }
                     let name = self.local_name(e.name());
                     let child_style = script_modes
                         .and_then(|modes| modes.get(nodes.len()).copied())
@@ -3573,7 +3582,16 @@ impl<'a> MathmlCompactParser<'a> {
         if attrs.atom_type == Some(MathAtomType::Op) && attrs.structured_operator.is_some() {
             self.mathvariant_style = Some(TextStyle::Normal);
         }
+        let enclosing_names = std::mem::replace(
+            &mut self.argument_names,
+            attrs.function_application.then_some(ArgumentNames {
+                depth: self.depth + 1,
+                function: false,
+                argument: false,
+            }),
+        );
         let result = self.read_children("mrow", reflected);
+        let names = std::mem::replace(&mut self.argument_names, enclosing_names);
         self.mathvariant_style = previous_variant;
         let (mut children, sized) = result?;
         self.fence_depth = enclosing;
@@ -3585,9 +3603,17 @@ impl<'a> MathmlCompactParser<'a> {
         }
         self.splice_size_runs(&mut children, runs_start);
         self.size_runs.truncate(runs_start);
-        if attrs.function_application && children.len() == 2 {
+        if let [head, _] = children[..]
+            && names.is_some_and(|names| names.function && names.argument)
+            && matches!(
+                applied_fast(&self.arena, head),
+                Applied::Head | Applied::Function
+            )
+        {
             // Mathema's mark of a function and its argument, which TeX does
-            // not group: the list around takes the two back.
+            // not group: the list around takes the two back. Any other row
+            // stays one, as grouping can decide what its operators are
+            // (`<mrow><mo>-</mo><mi>x</mi></mrow>` is a negation).
             let span = self.arena.push_children_deferred(&children);
             let row = self.arena.push_node(CompactNode::Row(span));
             self.function_application = Some(row);
@@ -5655,8 +5681,41 @@ fn mrow_attributes(start: &quick_xml::events::BytesStart<'_>) -> MrowAttributes 
             let value = value.trim();
             !value.is_empty() && value.bytes().all(|byte| byte == b'0')
         });
-    result.function_application &= count == 1;
+    // Malformed and repeated attributes, which the loop above skips, count.
+    if result.function_application {
+        let mut attributes = start.attributes();
+        result.function_application =
+            count == 1 && matches!((attributes.next(), attributes.next()), (Some(Ok(_)), None));
+    }
     result
+}
+
+/// What the children of an `mrow` that may mark a function application are
+/// named: the writer names the function `f` and its argument `x`.
+#[derive(Clone, Copy)]
+struct ArgumentNames {
+    /// The reader's depth inside the `mrow`.
+    depth: u32,
+    /// Whether the first child is named `f`.
+    function: bool,
+    /// Whether the second child is named `x`.
+    argument: bool,
+}
+
+impl ArgumentNames {
+    fn see(&mut self, index: usize, start: &quick_xml::events::BytesStart<'_>) {
+        let named = |name: &str| {
+            start
+                .attributes()
+                .flatten()
+                .any(|attr| attr.key.as_ref() == "arg" && attr.value.as_ref() == name)
+        };
+        match index {
+            0 => self.function = named("f"),
+            1 => self.argument = named("x"),
+            _ => {},
+        }
+    }
 }
 
 fn has_mathsize(start: &quick_xml::events::BytesStart<'_>) -> bool {
@@ -9502,5 +9561,58 @@ mod function_intent_tests {
         let three =
             r#"<math><mrow intent="$f:function($x)"><mi>f</mi><mi>x</mi><mi>y</mi></mrow></math>"#;
         assert!(matches!(nodes(three)[..], [MathNode::Row(_)]));
+    }
+
+    fn spliced(mrow_and_children: &str) -> bool {
+        let mathml = format!("<math><mi>a</mi>{mrow_and_children}</mrow></math>");
+        nodes(&mathml).len() == 3
+    }
+
+    #[test]
+    fn only_the_mark_mathema_writes_is_taken_apart() {
+        let open = r#"<mrow intent="$f:function($x)">"#;
+        assert!(spliced(&format!(r#"{open}{HEAD}<mi arg="x">x</mi>"#)));
+        assert!(spliced(&format!(
+            r#"{open}<msup arg="f"><mi data-mathema-operator="name">foo</mi><mn>2</mn></msup><mi arg="x">x</mi>"#
+        )));
+        // A row may decide what its operators are: this is a negation.
+        let negation =
+            r#"<math><mi>a</mi><mrow intent="$f:function($x)"><mo>-</mo><mi>x</mi></mrow></math>"#;
+        assert!(
+            matches!(nodes(negation)[..], [_, MathNode::Row(_)]),
+            "{:?}",
+            nodes(negation)
+        );
+        assert_eq!(
+            crate::from_mathml(negation).unwrap().to_latex().unwrap(),
+            crate::from_mathml("<math><mi>a</mi><mrow><mo>-</mo><mi>x</mi></mrow></math>")
+                .unwrap()
+                .to_latex()
+                .unwrap()
+        );
+        for row in [
+            // Unnamed children.
+            format!(r#"{open}<mi data-mathema-operator="name">foo</mi><mi>x</mi>"#),
+            format!(r#"{open}{HEAD}<mi>x</mi>"#),
+            format!(r#"{open}<mi data-mathema-operator="name">foo</mi><mi arg="x">x</mi>"#),
+            // Other names, or the names swapped.
+            format!(r#"{open}<mi arg="g" data-mathema-operator="name">foo</mi><mi arg="x">x</mi>"#),
+            format!(r#"{open}<mi arg="x" data-mathema-operator="name">foo</mi><mi arg="f">x</mi>"#),
+            // No function first.
+            format!(r#"{open}<mo arg="f">-</mo><mi arg="x">x</mi>"#),
+            format!(r#"{open}<mi arg="f">g</mi><mi arg="x">x</mi>"#),
+            // Text between the two.
+            format!(r#"{open}{HEAD}y<mi arg="x">x</mi>"#),
+            // Another attribute, malformed or repeated ones among them.
+            r#"<mrow intent="$f:function($x)" bogus>"#.to_owned() + HEAD + r#"<mi arg="x">x</mi>"#,
+            r#"<mrow intent="$f:function($x)" intent="$f:function($x)">"#.to_owned()
+                + HEAD
+                + r#"<mi arg="x">x</mi>"#,
+            r#"<mrow arg="xf" intent="$f:function($x)">"#.to_owned()
+                + HEAD
+                + r#"<mi arg="x">x</mi>"#,
+        ] {
+            assert!(!spliced(&row), "{row}");
+        }
     }
 }

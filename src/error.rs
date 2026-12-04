@@ -1294,20 +1294,28 @@ impl Config {
     ///   b`) is before it: no operand, fence or closing bracket;
     /// - its argument is the next node, which is a fence (`\left(…\right)`)
     ///   or a single operand (an identifier, a number, a fraction, a root, or
-    ///   one of these with scripts or an accent) followed by the end of the
-    ///   row, a binary operator, a relation, punctuation, a closing bracket
-    ///   or another function. `\operatorname{foo} 2x` is not marked: TeX
-    ///   gives `\operatorname{foo}` no argument, and none can be read off;
-    /// - no U+2061 is there, which already says the same.
+    ///   one of these with scripts or an accent), not written as an
+    ///   `mstyle` (`\tfrac`), and followed by the end of the row, a binary
+    ///   operator, a relation, punctuation, a closing bracket or another
+    ///   function. `\operatorname{foo} 2x` is not marked: TeX gives
+    ///   `\operatorname{foo}` no argument, and none can be read off; nor is
+    ///   `\operatorname{foo}(x) y`, a product;
+    /// - no U+2061 is there, which already says the same;
+    /// - the MathML stays as deep as the MathML reader reads: an application
+    ///   is one more level of nesting, so of applications nested in one
+    ///   another's arguments past that (about 63 fences deep) the outer ones
+    ///   are left out, and marked MathML reads back wherever unmarked MathML
+    ///   does.
     ///
-    /// The MathML reader reads such an `mrow` (whose only attribute is that
-    /// `intent`, with two children) as its two children in the row around
-    /// it, so MathML written with and without this option reads back the
-    /// same, and reading it adds no U+2061. Each application is one more
-    /// level of MathML nesting: applications nested in one another's
-    /// arguments some 64 deep make MathML deeper than the reader's limit of
-    /// 128 levels. Other formats and SVG are unchanged: OMML's `m:func`
-    /// would read back as U+2061, and an SVG label is flat text.
+    /// The MathML reader reads exactly such an `mrow` (that `intent` its
+    /// only attribute, two children, the first a named function with
+    /// `arg="f"` and the second with `arg="x"`) as its two children in the
+    /// row around it, so MathML written with and without this option reads
+    /// back the same, and reading it adds no U+2061. Any other `mrow` stays
+    /// a row whatever its `intent`, as grouping can decide what its
+    /// operators are. Writing marked MathML read back marks the same.
+    /// Other formats and SVG are unchanged: OMML's `m:func` would read back
+    /// as U+2061, and an SVG label is flat text.
     #[must_use]
     pub fn with_function_intent(mut self, function_intent: bool) -> Self {
         self.function_intent = function_intent;
