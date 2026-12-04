@@ -113,9 +113,19 @@ fn depth_limit_follows_the_config() {
         ));
     }
     // The reader accepts exactly the nesting the AST depth check accepts.
-    assert!(convert(&nested_parens(128), Format::UnicodeMath, Format::LaTeX).is_ok());
+    assert!(convert(&nested_parens(128), Format::UnicodeMath, Format::MathML).is_ok());
     assert!(matches!(
-        convert(&nested_parens(129), Format::UnicodeMath, Format::LaTeX),
+        convert(&nested_parens(129), Format::UnicodeMath, Format::MathML),
+        Err(Error::LimitExceeded {
+            kind: LimitKind::Depth,
+            ..
+        })
+    ));
+    // LaTeX is written only as deep as its reader reads it back: each
+    // `\left( … \right)` is a level below the list it is in.
+    assert!(convert(&nested_parens(127), Format::UnicodeMath, Format::LaTeX).is_ok());
+    assert!(matches!(
+        convert(&nested_parens(128), Format::UnicodeMath, Format::LaTeX),
         Err(Error::LimitExceeded {
             kind: LimitKind::Depth,
             ..

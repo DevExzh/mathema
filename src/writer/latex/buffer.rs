@@ -40,6 +40,9 @@ pub(super) struct LatexBuffer {
     pub(super) latex_profile: LatexProfile,
     /// The style of each fraction whose rule thickness depends on it.
     pub(super) fraction_styles: std::collections::HashMap<NodeId, (MathStyle, u8)>,
+    /// How many nodes and lists the writer is inside, and the most it was.
+    nesting: u32,
+    pub(super) deepest: u32,
     /// Every control word the writer wrote.
     #[cfg(debug_assertions)]
     words: std::collections::HashSet<String>,
@@ -136,9 +139,24 @@ impl LatexBuffer {
             report,
             latex_profile,
             fraction_styles: std::collections::HashMap::new(),
+            nesting: 0,
+            deepest: 0,
             #[cfg(debug_assertions)]
             words: std::collections::HashSet::new(),
         }
+    }
+
+    /// Enter a node or a list.
+    #[inline]
+    pub(super) fn enter(&mut self) {
+        self.nesting += 1;
+        self.deepest = self.deepest.max(self.nesting);
+    }
+
+    /// Leave what [`enter`](Self::enter) entered.
+    #[inline]
+    pub(super) fn leave(&mut self) {
+        self.nesting -= 1;
     }
 
     #[inline]

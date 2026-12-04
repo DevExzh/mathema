@@ -259,7 +259,11 @@ fn write_lowered_with_limits(
         false,
     );
     let report = std::mem::take(&mut buf.report);
+    let deepest = buf.deepest;
     let output = buf.finish_result()?;
+    if deepest > READ_BACK_DEPTH {
+        check_read_back_depth(&output)?;
+    }
     let mut report = report;
     if config.latex_profile == LatexProfile::PdfLaTeX
         && report.is_collecting()
@@ -271,6 +275,32 @@ fn write_lowered_with_limits(
         ));
     }
     Ok((output, report))
+}
+
+/// The writer nesting (nodes and lists entered) past which the output is read
+/// back, to find whether it nests deeper than the reader reads. A node writes
+/// a few groups around what it holds (`{{}_{a}\mathord{…}}` for leading
+/// scripts, `\mathord{\text{…}}` for an undefined command): output found
+/// too deep took at least 87 levels of writer nesting, two thirds of the
+/// reader's limit, so up to a quarter of it the output is well within.
+const READ_BACK_DEPTH: u32 = crate::latex::parse::MAX_PARSE_DEPTH / 4;
+
+/// Fail with the reader's depth limit when `output` nests deeper than it
+/// reads: the groups the writer adds can take a tree at the limit past it.
+#[cold]
+fn check_read_back_depth(output: &str) -> Result<()> {
+    use crate::error::{Error, LimitKind};
+    use crate::reader::Reader;
+    match crate::reader::latex::LatexReader::parse_compact(output, &Config::default()) {
+        Err(
+            error @ (Error::LimitExceeded {
+                kind: LimitKind::Depth | LimitKind::Work,
+                ..
+            }
+            | Error::RequestCancelled),
+        ) => Err(error),
+        _ => Ok(()),
+    }
 }
 
 /// What the output does not keep, when the caller asked for it. Reports are
@@ -416,7 +446,9 @@ fn write_node_slice(
     children: &[NodeId],
     ends_with_command: bool,
 ) {
+    buf.enter();
     write_sequence(buf, arena, children, ends_with_command);
+    buf.leave();
 }
 
 fn write_sequence(
@@ -1743,6 +1775,12 @@ fn scalar_negation_command(arena: &AstArena, children: &[NodeId]) -> Option<&'st
 }
 
 fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
+    buf.enter();
+    write_node_entered(buf, arena, id);
+    buf.leave();
+}
+
+fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
     if buf.stopped() {
         return;
     }

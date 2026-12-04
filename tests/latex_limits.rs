@@ -206,3 +206,74 @@ fn malformed_scoped_recovery_stays_within_node_budget() {
             .any(|diagnostic| diagnostic.message.contains("recovery work limit reached"))
     );
 }
+
+/// The groups the LaTeX writer adds (`{{}_{b}^{a}\mathord{…}}` for leading
+/// scripts, `\mathord{\text{…}}` for an undefined command) can take a tree
+/// the reader read to past its depth limit. Then the write fails with that
+/// limit; whatever it writes reads back, on the path `fuzz_latex_roundtrip`
+/// checks.
+#[test]
+fn latex_output_reads_back_within_the_depth_limit() {
+    std::thread::Builder::new()
+        .stack_size(64 << 20)
+        .spawn(output_reads_back_within_the_depth_limit)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+fn output_reads_back_within_the_depth_limit() {
+    use mathema::ast::normalize::normalize_compact_expr;
+    use mathema::ast::validate_compact_depth_with;
+    use mathema::writer::Writer;
+    use mathema::writer::latex::LatexWriter;
+    let config = Config::default();
+    let nested = |open: &str, middle: &str, close: &str, depth: usize| {
+        format!("{}{middle}{}", open.repeat(depth), close.repeat(depth))
+    };
+    let mut refused = 0;
+    for (open, middle, close) in [
+        (r"\prescript{a}{b}{", "x", "}"),
+        (r"\sqrt{", r"\foo", "}"),
+        (r"\sqrt{", r"x\right)", "}"),
+        (
+            r"\begin{pmatrix}\operatorname{f}\left(",
+            r"\begin{pmatrix}\operatorname{f}Xleft(x\right)\end{pmatrix}",
+            r"\right)\end{pmatrix}",
+        ),
+    ] {
+        for depth in [16, 30, 31, 42, 43, 62, 63, 64, 100, 126] {
+            let source = nested(open, middle, close, depth);
+            let Ok(mut parsed) = LatexReader::parse_compact(&source, &config) else {
+                continue;
+            };
+            let limit = config.effective_max_depth();
+            if validate_compact_depth_with(&parsed.expr.arena, parsed.expr.roots, limit).is_err()
+                || normalize_compact_expr(&mut parsed.expr).is_err()
+            {
+                continue;
+            }
+            match LatexWriter::write_compact(&parsed.expr, &config) {
+                Ok(written) => {
+                    let again = LatexReader::parse_compact(&written, &config);
+                    assert!(again.is_ok(), "{depth} {open}: {again:?}");
+                },
+                Err(error) => {
+                    assert!(
+                        matches!(
+                            error,
+                            Error::LimitExceeded {
+                                kind: LimitKind::Depth,
+                                ..
+                            }
+                        ),
+                        "{depth} {open}: {error}"
+                    );
+                    refused += 1;
+                },
+            }
+        }
+    }
+    // Some trees the reader read are written past its limit.
+    assert!(refused > 0);
+}
