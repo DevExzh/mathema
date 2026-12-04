@@ -542,15 +542,22 @@ fn write_sequence(
         }
 
         let output_start = buf.len();
-        if i > 0 {
+        // Leading scripts on a bare space are written as an empty-base script
+        // and the space, `{}_{b}^{a}\ `, and read back as those two nodes: no
+        // separator before them, as before any empty-base script. After a node
+        // that takes limits the script would be read as its limit, so the
+        // pair is written as a group there (`\sin {{}_{b}^{a}\ }`).
+        let bare_space_scripts = prescript_has_non_attachable_base(arena, id);
+        let group_bare_space_scripts = bare_space_scripts
+            && prev
+                .is_some_and(|prev| crate::ast::normalize::takes_limits(arena, *arena.node(prev)));
+        if i > 0 && (!bare_space_scripts || group_bare_space_scripts) {
             // A leading-script group is always set off by a space, so that the
             // spacing does not depend on how the node before is classified
             // (a minus read back as a binary operator gets one anyway).
             let space = needs_space(arena, prev, id)
                 || prev.is_some_and(|prev| adjacent_number_nodes_need_separator(arena, prev, id))
-                || (is_leading_script_group(arena, prev, id)
-                    && !buf.ends_with(' ')
-                    && !prescript_has_non_attachable_base(arena, id))
+                || (is_leading_script_group(arena, prev, id) && !buf.ends_with(' '))
                 || (ends_with_command && node_starts_with_ascii_letter(arena, id));
             if space {
                 buf.push(' ');
@@ -573,6 +580,10 @@ fn write_sequence(
         }
         if is_script_node(arena, id) && !is_script_with_empty_base(arena, id) {
             write_script_node(buf, arena, id);
+        } else if group_bare_space_scripts {
+            buf.push('{');
+            write_node(buf, arena, id);
+            buf.push('}');
         } else {
             write_node(buf, arena, id);
             // An empty-body nary operator followed by another node needs an

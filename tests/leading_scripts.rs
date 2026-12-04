@@ -385,3 +385,48 @@ fn leading_script_before_a_cell_group_with_a_break_is_stable() {
         assert_eq!(first, second, "{input}");
     }
 }
+
+/// Strict parse, normalize and write: the path `fuzz_latex_roundtrip`
+/// checks, which keeps the colors `convert` drops first.
+fn write_raw(source: &str) -> String {
+    use mathema::ast::normalize::normalize_compact_expr;
+    use mathema::reader::Reader;
+    use mathema::reader::latex::LatexReader;
+    use mathema::writer::Writer;
+    use mathema::writer::latex::LatexWriter;
+    let config = mathema::Config::default();
+    let mut parsed = LatexReader::parse_compact(source, &config).unwrap();
+    normalize_compact_expr(&mut parsed.expr).unwrap();
+    LatexWriter::write_compact(&parsed.expr, &config).unwrap()
+}
+
+/// Leading scripts on a bare space are written as an empty-base script and
+/// the space, and read back as those two nodes: they are spaced as any
+/// empty-base script, and grouped after a node that would take the script as
+/// its limit.
+#[test]
+fn leading_scripts_on_a_space_are_written_as_a_fixed_point() {
+    for (source, want) in [
+        (r"+\prescript{a}{b}{~}", r"+{}_{b}^{a}\ "),
+        (r"x=\prescript{a}{b}{\,}y", r"x={}_{b}^{a}\,y"),
+        (r"\sin\prescript{a}{b}{~}", r"\sin {{}_{b}^{a}\ }"),
+        (r"\lim\prescript{a}{b}{\,}x", r"\lim {{}_{b}^{a}\,}x"),
+        (
+            r"\sin\color{red}\prescript{a}{b}{~}",
+            r"\sin \textcolor{red}{{}_{b}^{a}\ }",
+        ),
+        (r"\\\min\|\|\|\|\xRightarrow\|-|+\prescript.\c~i", ""),
+    ] {
+        let first = write_raw(source);
+        if !want.is_empty() {
+            assert_eq!(first, want, "{source}");
+        }
+        assert_eq!(write_raw(&first), first, "{source}");
+        let converted = convert(source, Format::LaTeX, Format::LaTeX).unwrap();
+        assert_eq!(
+            convert(&converted, Format::LaTeX, Format::LaTeX).unwrap(),
+            converted,
+            "{source}"
+        );
+    }
+}
