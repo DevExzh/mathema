@@ -871,12 +871,20 @@ pub struct ConvertResult {
     /// The tree each text format is written from: the parsed tree normalized
     /// for that target by [`normalize_for`], as [`convert`] normalizes it, so
     /// both routes write the same text. Built on the first write of a target.
-    targets: [OnceLock<CompactExpr>; TEXT_TARGETS.len()],
+    targets: [OnceLock<TargetTree>; TEXT_TARGETS.len()],
     compact: Arc<CompactParseResult>,
     config: Config,
     from: Format,
     mtef: Option<MtefInfo>,
     input_bytes: usize,
+}
+
+/// A tree normalized for one text target.
+struct TargetTree {
+    expr: CompactExpr,
+    /// Whether the tree is within the depth limit it was read under, so a
+    /// write allowing as deep a tree need not walk it again.
+    within_read_depth: bool,
 }
 
 /// The text formats a [`ConvertResult`] caches a normalized tree for.
@@ -932,16 +940,51 @@ impl ConvertResult {
     /// The tree `to`, a text format, is written from: the parsed tree
     /// normalized as [`convert`] normalizes it for that target.
     fn target_expr(&self, to: Format) -> Result<&CompactExpr> {
+        Ok(&self.target(to)?.expr)
+    }
+
+    fn target(&self, to: Format) -> Result<&TargetTree> {
         let slot = TEXT_TARGETS
             .iter()
             .position(|&target| target == to)
             .expect("a text target");
-        if let Some(expr) = self.targets[slot].get() {
-            return Ok(expr);
+        if let Some(target) = self.targets[slot].get() {
+            return Ok(target);
         }
         let mut expr = self.compact.expr.clone();
         normalize_for(&mut expr, self.from, to)?;
-        Ok(self.targets[slot].get_or_init(|| expr))
+        let within_read_depth = crate::ast::validate_compact_depth_with(
+            &expr.arena,
+            expr.roots,
+            self.config.effective_max_depth(),
+        )
+        .is_ok();
+        Ok(self.targets[slot].get_or_init(|| TargetTree {
+            expr,
+            within_read_depth,
+        }))
+    }
+
+    /// The MathML tree, when `config` allows a tree as deep as the read did
+    /// and the tree is within that, so writing it needs no depth walk.
+    fn mathml_within_depth(&self, config: &Config) -> Result<Option<&CompactExpr>> {
+        let target = self.target(Format::MathML)?;
+        Ok((target.within_read_depth
+            && config.effective_max_depth() >= self.config.effective_max_depth())
+        .then_some(&target.expr))
+    }
+
+    /// Write a text target from its normalized tree.
+    fn write_target(&self, to: Format, config: &Config) -> Result<String> {
+        if to == Format::MathML
+            && let Some(expr) = self.mathml_within_depth(config)?
+        {
+            return crate::writer::mathml::write_compact_limited_validated(
+                expr,
+                &config.output_limits(),
+            );
+        }
+        write_compact(self.target_expr(to)?, to, config)
     }
 
     /// Write a text target and report what it loses, as
@@ -960,10 +1003,16 @@ impl ConvertResult {
                     normalize_for(expr, self.from, to)
                 })
             },
-            TargetLosses::Before(losses) => {
-                Ok((write_compact(self.target_expr(to)?, to, config)?, losses))
-            },
+            TargetLosses::Before(losses) => Ok((self.write_target(to, config)?, losses)),
             TargetLosses::Written => {
+                if to == Format::MathML
+                    && let Some(expr) = self.mathml_within_depth(config)?
+                {
+                    return crate::writer::mathml::write_limited_with_diagnostics(
+                        expr,
+                        &config.output_limits(),
+                    );
+                }
                 write_compact_with_diagnostics(self.target_expr(to)?, to, config)
             },
         }
@@ -1002,20 +1051,12 @@ impl ConvertResult {
 
     /// Serialize the parsed expression to LaTeX.
     pub fn to_latex(&self) -> Result<String> {
-        write_compact(
-            self.target_expr(Format::LaTeX)?,
-            Format::LaTeX,
-            &self.config,
-        )
+        self.write_target(Format::LaTeX, &self.config)
     }
 
     /// Serialize the parsed expression to Presentation MathML.
     pub fn to_mathml(&self) -> Result<String> {
-        write_compact(
-            self.target_expr(Format::MathML)?,
-            Format::MathML,
-            &self.config,
-        )
+        self.write_target(Format::MathML, &self.config)
     }
 
     /// Serialize to Presentation MathML using an explicit output profile.
@@ -1055,13 +1096,13 @@ impl ConvertResult {
     /// Serialize to LaTeX using the given configuration.
     pub fn to_latex_with(&self, config: &Config) -> Result<String> {
         let config = &config.for_input(self.input_bytes);
-        write_compact(self.target_expr(Format::LaTeX)?, Format::LaTeX, config)
+        self.write_target(Format::LaTeX, config)
     }
 
     /// Serialize to Presentation MathML using the given configuration.
     pub fn to_mathml_with(&self, config: &Config) -> Result<String> {
         let config = &config.for_input(self.input_bytes);
-        write_compact(self.target_expr(Format::MathML)?, Format::MathML, config)
+        self.write_target(Format::MathML, config)
     }
 
     /// Serialize the parsed expression to OMML (Office MathML) in the **pure**
@@ -1093,7 +1134,7 @@ impl ConvertResult {
     /// configuration.
     pub fn to_omml_with(&self, config: &Config) -> Result<String> {
         let config = &config.for_input(self.input_bytes);
-        write_compact(self.target_expr(Format::Omml)?, Format::Omml, config)
+        self.write_target(Format::Omml, config)
     }
 
     /// Serialize to OMML with writer options (host run-property dialect,
@@ -1118,7 +1159,7 @@ impl ConvertResult {
     /// [`to_mtef_bytes`](Self::to_mtef_bytes) returns with the default
     /// [`MtefWriteOptions`].
     pub fn to_mtef(&self) -> Result<String> {
-        write_compact(self.target_expr(Format::Mtef)?, Format::Mtef, &self.config)
+        self.write_target(Format::Mtef, &self.config)
     }
 
     /// Serialize hexadecimal MTEF under a retained-byte budget. The budget
@@ -1222,7 +1263,7 @@ impl ConvertResult {
     /// Serialize to MTEF using the given configuration.
     pub fn to_mtef_with(&self, config: &Config) -> Result<String> {
         let config = &config.for_input(self.input_bytes);
-        write_compact(self.target_expr(Format::Mtef)?, Format::Mtef, config)
+        self.write_target(Format::Mtef, config)
     }
 
     /// Serialize the parsed expression to UnicodeMath linear notation.
@@ -1233,11 +1274,7 @@ impl ConvertResult {
     /// Serialize to UnicodeMath using the given configuration.
     pub fn to_unicode_math_with(&self, config: &Config) -> Result<String> {
         let config = &config.for_input(self.input_bytes);
-        write_compact(
-            self.target_expr(Format::UnicodeMath)?,
-            Format::UnicodeMath,
-            config,
-        )
+        self.write_target(Format::UnicodeMath, config)
     }
 
     /// Serialize to Presentation MathML, also returning diagnostics for any
