@@ -423,13 +423,26 @@ pub(crate) const CONTEXT: usize = 32;
 /// Whether `id` is an ordinary atom in every style and either reading of
 /// invisible operators: no switch, space, group or style choice.
 fn is_plain_ord(arena: &AstArena, id: NodeId) -> bool {
+    is_plain_ord_depth(arena, id, 0)
+}
+
+fn is_plain_ord_depth(arena: &AstArena, id: NodeId, depth: usize) -> bool {
     match *arena.node(id) {
+        // A font change is classed by its first atom and set as its atoms
+        // are: ordinary atoms at both ends make it one on either side.
+        CompactNode::Styled(_, span) => {
+            let children = arena.children(span);
+            depth < 8
+                && matches!((children.first(), children.last()), (Some(&first), Some(&last))
+                    if is_plain_ord_depth(arena, first, depth + 1)
+                        && (last == first || is_plain_ord_depth(arena, last, depth + 1)))
+        },
+        CompactNode::Identifier(_) | CompactNode::Number(_) => true,
         CompactNode::StyleSwitch(_)
         | CompactNode::SizeScale(_)
         | CompactNode::Space(_)
         | CompactNode::Newline
         | CompactNode::Row(_)
-        | CompactNode::Styled(..)
         | CompactNode::MathChoice { .. } => false,
         CompactNode::Symbol(_, text) if is_invisible(arena.str_val(text)) => false,
         _ => classify_node_c_in(arena, id, MathStyle::Text) == AtomType::Ord,
@@ -469,12 +482,24 @@ pub(crate) fn opening_keeps_spacing(
     if children.iter().any(is_break) {
         return false;
     }
+    // The whole list: its atoms are the group's either way.
+    if left.is_empty() && right.is_empty() {
+        return true;
+    }
     // A group that starts and ends with an ordinary atom opens alike in any
     // list: each neighbour meets an Ord either way, and those atoms are
     // anchors to what is inside.
     if let (Some(&first), Some(&last)) = (children.first(), children.last())
         && is_plain_ord(arena, first)
-        && is_plain_ord(arena, last)
+        && (last == first || is_plain_ord(arena, last))
+    {
+        return true;
+    }
+    // An empty group next to an ordinary atom: no space parts the two, and
+    // the atom on its other side meets an Ord either way.
+    if children.is_empty()
+        && (left.last().is_some_and(|&id| is_plain_ord(arena, id))
+            || right.first().is_some_and(|&id| is_plain_ord(arena, id)))
     {
         return true;
     }
@@ -501,10 +526,13 @@ pub(crate) fn opening_keeps_spacing(
     } else {
         &[MathStyle::Text]
     };
-    let readings = styles.iter().flat_map(|&style| {
-        // The renderer skips an invisible operator, which markup may also
-        // write as an atom; LaTeX writes it as the atom `\mathord{}`.
-        let readings: &[bool] = if markup { &[false, true] } else { &[true] };
+    // The renderer skips an invisible operator, which markup may also write
+    // as an atom; LaTeX writes it as the atom `\mathord{}`. Without one both
+    // readings are the same.
+    let invisible = |ids: &[NodeId]| ids.iter().any(|&id| is_invisible_symbol(arena, id));
+    let both = markup && (invisible(children) || invisible(left) || invisible(right));
+    let readings = styles.iter().flat_map(move |&style| {
+        let readings: &[bool] = if both { &[false, true] } else { &[true] };
         readings.iter().map(move |&invisible_atoms| Reading {
             style,
             invisible_atoms,

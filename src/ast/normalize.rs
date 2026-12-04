@@ -1066,42 +1066,22 @@ fn normalize_span_keeping_breaks(
     if rules.leading_only {
         flattened.extend(child_ids.iter().copied());
     } else {
-        // What follows a group, without the empty groups this pass removes.
-        let following = |arena: &AstArena, index: usize| -> SmallVec<[NodeId; 8]> {
-            child_ids[index + 1..]
-                .iter()
-                .copied()
-                .filter(|&next| {
-                    rules.keeps_spacing_groups
-                        || !matches!(*arena.node(next), CompactNode::Row(span) if span.is_empty())
-                })
-                .take(crate::ast::atoms::CONTEXT + 1)
-                .collect()
-        };
         for (index, &id) in child_ids.iter().enumerate() {
-            // (A group after a leading script is that script's base.)
-            let limit = matches!(*flattened, [.., operator, script]
-                if is_empty_base_script(arena, script)
-                    && takes_limits(arena, *arena.node(operator)));
-            let led = !limit
-                && flattened
-                    .last()
-                    .is_some_and(|&last| is_empty_base_script(arena, last));
-            let unsettled = limit
-                || !led
-                    && child_ids
-                        .get(index + 1)
-                        .is_some_and(|&next| is_empty_base_script(arena, next));
             if rules.keeps_spacing_groups
-                && !unsettled
                 && let CompactNode::Row(span) = *arena.node(id)
                 && let [only] = *arena.children(span)
                 && !keeps_its_group(arena, only, keep_break_groups)
+                && !unsettled(arena, &flattened, &child_ids, index)
             {
                 // The LaTeX writer spells every leading-script node as a group
                 // (`{{}_{a}\sum}`), which reads back as that node.
                 let prescripts = matches!(*arena.node(only), CompactNode::PreScripts { .. });
+                // (An ordinary atom alone in a group opens alike anywhere.)
                 if !prescripts
+                    && !matches!(
+                        *arena.node(only),
+                        CompactNode::Identifier(_) | CompactNode::Number(_)
+                    )
                     && !opens_alike(arena, &flattened, id, &child_ids[index + 1..], rules)
                 {
                     // TeX spaces the group as an atom of its own.
@@ -1147,12 +1127,20 @@ fn normalize_span_keeping_breaks(
                 {
                     flattened.push(id);
                 },
-                CompactNode::Row(span) if unsettled && !span.is_empty() => {
+                CompactNode::Row(span)
+                    if !span.is_empty() && unsettled(arena, &flattened, &child_ids, index) =>
+                {
                     flattened.push(id);
                     deferred.push(id);
                 },
                 CompactNode::Row(_)
-                    if !opens_alike(arena, &flattened, id, &following(arena, index), rules) =>
+                    if !opens_alike_before(
+                        arena,
+                        &flattened,
+                        id,
+                        &child_ids[index + 1..],
+                        rules,
+                    ) =>
                 {
                     // TeX would space what was in the group, or its
                     // neighbours, otherwise, or a `\middle` in it would
@@ -1193,8 +1181,58 @@ fn normalize_span_keeping_breaks(
     arena.push_children(&settled)
 }
 
+/// Whether the neighbours of the group at `index` of `ids` are not settled
+/// before Phase 4, which attaches each script without a base: it leads what
+/// follows it, or becomes the limit of an operator before it. Any such script
+/// in the context a group is decided on (see `opening_keeps_spacing`) can
+/// change its atoms. (A group right after one, though, is its base.)
+// The Phase 2 helpers stay out of line: inlined, they slow the loop for
+// every list, which rarely needs them.
+#[inline(never)]
+fn unsettled(arena: &AstArena, flattened: &[NodeId], ids: &[NodeId], index: usize) -> bool {
+    let window = crate::ast::atoms::CONTEXT + 1;
+    let limit = matches!(*flattened, [.., operator, script]
+        if is_empty_base_script(arena, script)
+            && takes_limits(arena, *arena.node(operator)));
+    let led = !limit
+        && flattened
+            .last()
+            .is_some_and(|&last| is_empty_base_script(arena, last));
+    let scripted = |ids: &[NodeId]| ids.iter().any(|&id| is_empty_base_script(arena, id));
+    let after = ids.get(index + 1..).unwrap_or_default();
+    limit
+        || !led
+            && (scripted(&flattened[flattened.len().saturating_sub(window)..])
+                || scripted(&after[..after.len().min(window)]))
+}
+
+/// [`opens_alike`] in Phase 2, where `right` still holds the empty groups the
+/// pass removes when it keeps none.
+#[inline(never)]
+fn opens_alike_before(
+    arena: &AstArena,
+    left: &[NodeId],
+    id: NodeId,
+    right: &[NodeId],
+    rules: Rules,
+) -> bool {
+    let window = &right[..right.len().min(crate::ast::atoms::CONTEXT + 1)];
+    let removed =
+        |next: &NodeId| matches!(*arena.node(*next), CompactNode::Row(span) if span.is_empty());
+    if rules.keeps_spacing_groups || !window.iter().any(removed) {
+        return opens_alike(arena, left, id, right, rules);
+    }
+    let kept: SmallVec<[NodeId; 8]> = window
+        .iter()
+        .copied()
+        .filter(|next| !removed(next))
+        .collect();
+    opens_alike(arena, left, id, &kept, rules)
+}
+
 /// Open the deferred groups (see Phase 2) of a settled list that open alike
 /// there. Returns whether one did.
+#[inline(never)]
 fn open_deferred(
     arena: &AstArena,
     settled: &mut SmallVec<[NodeId; 8]>,
@@ -1204,9 +1242,12 @@ fn open_deferred(
     let mut opened: SmallVec<[NodeId; 8]> = SmallVec::with_capacity(settled.len());
     let mut any = false;
     for (index, &id) in settled.iter().enumerate() {
+        // A group of one leading-script node opens as Phase 2 opens it.
         if deferred.contains(&id)
             && let CompactNode::Row(span) = *arena.node(id)
-            && opens_alike(arena, &opened, id, &settled[index + 1..], rules)
+            && (matches!(*arena.children(span), [only]
+                if matches!(*arena.node(only), CompactNode::PreScripts { .. }))
+                || opens_alike(arena, &opened, id, &settled[index + 1..], rules))
         {
             opened.extend_from_slice(arena.children(span));
             any = true;

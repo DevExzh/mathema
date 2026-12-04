@@ -2752,6 +2752,8 @@ fn kept_groups_are_written_as_a_fixed_point() {
         r"\rm{*\\ x}",
         r"z{aZ+}$$?",
         r"{}^a{V+c}",
+        // The script two atoms before the group joins the `-` it leads.
+        r"r-'_2'-\color{})r{}",
     ] {
         use mathema::{Format, convert};
         let first = convert(source, Format::LaTeX, Format::LaTeX).unwrap();
