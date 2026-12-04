@@ -209,7 +209,7 @@ fn quote_bare_text(out: &mut OutputBuffer) {
         if byte == b'"' {
             if !quoted {
                 for (start, c) in pending.drain(..) {
-                    let starts = match STRUCTURE_PREFIXES.contains(&c) {
+                    let starts = match is_structure_prefix(c) {
                         true => {
                             prefix_starts_text(c, &text[..start], &text[start + c.len_utf8()..])
                         },
@@ -316,6 +316,11 @@ fn bare_text_uncached(c: char) -> Option<bool> {
 /// `√x`) or after a base (`a┬x`), which start bare text only where they
 /// take none (see [`prefix_starts_text`]).
 const STRUCTURE_PREFIXES: [char; 9] = ['▭', '■', '█', '✎', '√', '∛', '∜', '┬', '┴'];
+
+/// Whether `c` is one of [`STRUCTURE_PREFIXES`].
+fn is_structure_prefix(c: char) -> bool {
+    matches!(c, '▭' | '■' | '█' | '✎' | '√' | '∛' | '∜' | '┬' | '┴')
+}
 
 /// Whether the structure prefix `c`, written bare between `before` and
 /// `after`, starts text the reader keeps to the end of its list: a matrix,
@@ -8584,6 +8589,13 @@ mod tests {
     /// those the reader reads as starting no bare text.
     #[test]
     fn structure_prefixes_start_no_bare_text() {
+        for c in (0..=0x2FFF_u32).filter_map(char::from_u32) {
+            assert_eq!(
+                super::is_structure_prefix(c),
+                super::STRUCTURE_PREFIXES.contains(&c),
+                "{c:?}"
+            );
+        }
         for c in super::STRUCTURE_PREFIXES {
             assert_eq!(super::bare_text_read(c), Some(false), "{c:?}");
         }
