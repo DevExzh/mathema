@@ -184,6 +184,11 @@ impl OutputBuffer {
         }
     }
 
+    /// How many more bytes the limit allows.
+    pub(crate) fn room(&self) -> usize {
+        self.max_bytes - self.logical_len()
+    }
+
     pub(crate) fn fits(&mut self, additional: usize) -> bool {
         if self.stopped() {
             return false;

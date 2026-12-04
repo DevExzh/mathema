@@ -526,8 +526,10 @@ fn push_text_accent(
 
 fn push_text_content(out: &mut String, raw: &str, depth: usize) {
     let mut braces = None;
-    // Where the argument of the last accent that took none ends.
+    // Where the arguments of the accents that took none end.
     let mut plain_until = 0;
+    // Where the text symbols were written in `out`.
+    let mut symbols: SmallVec<[(usize, usize); 2]> = SmallVec::new();
     let bytes = raw.as_bytes();
     let len = bytes.len();
     let mut i = 0;
@@ -607,7 +609,11 @@ fn push_text_content(out: &mut String, raw: &str, depth: usize) {
                                 i = next;
                             } else {
                                 if text_accent::accent_mark(&raw[start..i]).is_some() {
-                                    plain_until = text_accent_argument_end(raw, i, &mut braces);
+                                    plain_until = plain_until.max(text_accent_argument_end(
+                                        raw,
+                                        i,
+                                        &mut braces,
+                                    ));
                                 }
                                 out.push(ch);
                             }
@@ -625,7 +631,8 @@ fn push_text_content(out: &mut String, raw: &str, depth: usize) {
                             {
                                 i = next;
                             } else {
-                                plain_until = text_accent_argument_end(raw, i, &mut braces);
+                                plain_until =
+                                    plain_until.max(text_accent_argument_end(raw, i, &mut braces));
                             }
                         } else if let Some(ch) = text_accent::special_letter(name) {
                             out.push(ch);
@@ -635,6 +642,7 @@ fn push_text_content(out: &mut String, raw: &str, depth: usize) {
                         {
                             // Not in an accent's argument, which reads as
                             // before: no accent goes on these.
+                            symbols.push((out.len(), out.len() + text.len()));
                             out.push_str(text);
                         } else if name == "KaTeX" {
                             out.push_str("KaTeX");
@@ -680,6 +688,18 @@ fn push_text_content(out: &mut String, raw: &str, depth: usize) {
                 out.push(ch);
                 i += ch.len_utf8();
             },
+        }
+    }
+    // A text symbol before a character other than ASCII or a space, which
+    // might be a combining mark (`\textunderscore\char769`), is dropped as
+    // before: the mark would join the symbol's spelling.
+    for &(start, end) in symbols.iter().rev() {
+        if out[end..]
+            .chars()
+            .next()
+            .is_some_and(|next| !next.is_ascii() && !next.is_whitespace())
+        {
+            out.replace_range(start..end, "");
         }
     }
 }
@@ -7228,12 +7248,16 @@ impl LatexCompactParser {
                 });
             }
         } else {
+            let message = match error {
+                // TeX stops here; recovered, the break stays.
+                Some(error) => format!("{error}; the line break in \\sideset is kept"),
+                None => "a line break in \\sideset has no line to end; TeX draws nothing for it"
+                    .to_owned(),
+            };
             self.push_diagnostic_with_code(
                 Diagnostic {
                     kind: DiagnosticKind::Warning,
-                    message: "a line break in \\sideset has no line to end; TeX draws nothing \
-                              for it"
-                        .to_owned(),
+                    message,
                     span,
                 },
                 DiagnosticCode::ReaderInterpretation,

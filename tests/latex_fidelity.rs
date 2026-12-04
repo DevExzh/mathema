@@ -124,10 +124,34 @@ fn empty_symbol_before_a_combining_mark_is_a_question_mark() {
             "<math><mo/><mtext>&#x301;</mtext></math>",
             "\\mathclose{}\\text{\\char769{}}",
         ),
+        // Another mark follows the empty atom.
+        ("<math><mo/><mo>&#x5B0;</mo></math>", "\\mathclose{}\u{5B0}"),
     ] {
         let out = convert_with(mathml, Format::MathML, Format::LaTeX, &Config::default()).unwrap();
         assert_eq!(out, latex, "{mathml}");
+        // The output fits a limit of its own length, and not one byte less.
+        let at = |bytes| {
+            convert_with(
+                mathml,
+                Format::MathML,
+                Format::LaTeX,
+                &Config::default().with_max_output_bytes(Some(bytes)),
+            )
+        };
+        assert_eq!(at(latex.len()).unwrap(), latex, "{mathml}");
+        assert!(at(latex.len() - 1).is_err(), "{mathml}");
     }
+    // An empty atom that is no `?` does not fit in less than its spelling.
+    let mathml = "<math><mo/></math>";
+    for bytes in 0..12 {
+        let config = Config::default().with_max_output_bytes(Some(bytes));
+        assert!(convert_with(mathml, Format::MathML, Format::LaTeX, &config).is_err());
+    }
+    let config = Config::default().with_max_output_bytes(Some(12));
+    assert_eq!(
+        convert_with(mathml, Format::MathML, Format::LaTeX, &config).unwrap(),
+        r"\mathclose{}"
+    );
 }
 
 // A large operator is no `\genfrac` delimiter (TeX inserts the null one,
@@ -190,6 +214,17 @@ fn text_symbols_are_kept_in_text() {
         (r"\text{a\v{\textbraceleft}b}", r"\text{ab}"),
         (r"\text{\'{}\textunderscore}", r"\text{'\_}"),
         (r"\text{\'{a\textunderscore}}", r"\text{á}"),
+        (r"\text{\'{\c{}\textunderscore}}", r"\text{'}"),
+        (r"\text{\'{\c{}{\textbraceleft}}}", r"\text{'}"),
+        // Before a character that might be a combining mark: as before.
+        (r"\text{\textunderscore\char769}", r"\text{\char769{}}"),
+        (r"\text{\textbraceleft\char769 x}", r"\text{\char769{}x}"),
+        (r"\text{a\textunderscore é}", r"\text{aé}"),
+        (
+            r"\text{a\textunderscore\textunderscore\char769}",
+            "\\text{a\u{301}}",
+        ),
+        (r"\text{\textunderscore\textbraceright}", r"\text{\_\}}"),
     ] {
         let (out, diagnostics) = convert_with_config_and_diagnostics(
             input,

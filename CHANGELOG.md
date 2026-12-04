@@ -1223,13 +1223,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - LaTeX: an empty symbol (`<mo/>`) is written `\mathclose{}`, the closing
   atom `?` is in TeX without its glyph, instead of a stand-in `?`
   (`1<mo/>2` is `1\mathclose{}2`), so it keeps its place and spacing. Before
-  a combining mark it is still `?`, which the mark can follow. (XeLaTeX and
-  LuaLaTeX with unicode-math make `?` ordinary, so there the empty atom can
-  differ from `?` in its spacing next to an operator, relation or inner atom.)
+  a combining diacritical mark (U+0300–U+036F, U+1AB0–U+1AFF, U+1DC0–U+1DFF,
+  U+20D0–U+20FF, U+FE20–U+FE2F) it is still `?`, which the mark can follow;
+  any other mark follows `\mathclose{}`. (XeLaTeX and LuaLaTeX with
+  unicode-math make `?` ordinary, so there the empty atom can differ from `?`
+  in its spacing next to an operator, relation or inner atom.)
 - LaTeX: KaTeX's text symbols `\textbraceleft`, `\textbraceright` and
   `\textunderscore` keep their characters in text instead of being dropped:
-  `\text{a\textunderscore b}` is `\text{a\_b}`. An accent on one of them
-  reads as before.
+  `\text{a\textunderscore b}` is `\text{a\_b}`. An accent on one of them,
+  or one before a character other than ASCII or a space (which might be a
+  combining mark), reads as before.
 - LaTeX: a line break (`\\`, `\newline`, `\cr`) anywhere in a `\sideset`
   group, a script or fraction in it included, gets a warning (TeX draws
   nothing for it). Strict mode rejects what TeX stops at: `\\` in a table

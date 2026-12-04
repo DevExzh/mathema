@@ -30,6 +30,10 @@ pub(super) struct LatexBuffer {
     /// Where the output ends when it last ended with an empty symbol's
     /// `\mathclose{}`; `usize::MAX` otherwise.
     empty_atom_end: usize,
+    /// Where a `?` stands for an empty symbol whose `\mathclose{}` exceeds
+    /// the byte limit: kept if a combining mark follows, else the limit is
+    /// hit; `usize::MAX` otherwise.
+    short_atom_at: usize,
     /// What the output does not keep.
     pub(super) report: LossReport,
     /// The intended LaTeX consumer.
@@ -128,6 +132,7 @@ impl LatexBuffer {
             keep_undefined,
             command_ends: Vec::new(),
             empty_atom_end: usize::MAX,
+            short_atom_at: usize::MAX,
             report,
             latex_profile,
             fraction_styles: std::collections::HashMap::new(),
@@ -147,6 +152,9 @@ impl LatexBuffer {
         if self.empty_atom_end == self.text.len() && is_combining_mark(ch) {
             self.reopen_empty_atom();
         }
+        if self.short_atom_at != usize::MAX {
+            self.settle_short_atom(Some(ch));
+        }
         let separator = self.word_end == self.text.len() && extends_word(ch);
         if separator {
             self.text.push(' ');
@@ -160,6 +168,9 @@ impl LatexBuffer {
         if self.empty_atom_end == self.text.len() && text.starts_with(is_combining_mark) {
             self.reopen_empty_atom();
         }
+        if self.short_atom_at != usize::MAX {
+            self.settle_short_atom(text.chars().next());
+        }
         if self.word_end == self.text.len() && text.starts_with(extends_word) {
             self.text.push(' ');
         }
@@ -172,9 +183,37 @@ impl LatexBuffer {
 
     /// Write an empty symbol: `?` without its glyph, a closing atom.
     pub(super) fn push_empty_atom(&mut self) {
+        if self.short_atom_at != usize::MAX {
+            self.settle_short_atom(None);
+        }
+        if !self.text.stopped() && self.text.room() < EMPTY_ATOM.len() {
+            // Only `?` before a combining mark can fit; which it is waits
+            // for what follows.
+            self.text.push('?');
+            if !self.text.stopped() {
+                self.short_atom_at = self.text.len() - 1;
+            }
+            return;
+        }
         self.push_str(EMPTY_ATOM);
         if self.text.ends_with(EMPTY_ATOM) {
             self.empty_atom_end = self.text.len();
+        }
+    }
+
+    /// Settle the `?` at [`Self::short_atom_at`] before `next` is written:
+    /// it stays before a combining mark; otherwise the empty atom's
+    /// `\mathclose{}` is written, which exceeds the byte limit.
+    #[cold]
+    #[inline(never)]
+    fn settle_short_atom(&mut self, next: Option<char>) {
+        let at = std::mem::replace(&mut self.short_atom_at, usize::MAX);
+        if at + 1 == self.text.len() && next.is_some_and(is_combining_mark) {
+            return;
+        }
+        if at < self.text.len() {
+            self.text.truncate(at);
+            self.text.push_str(EMPTY_ATOM);
         }
     }
 
@@ -210,6 +249,9 @@ impl LatexBuffer {
 
     /// Write the control sequence `\name` + `suffix`.
     pub(super) fn command_with_suffix(&mut self, name: &str, suffix: &str) {
+        if self.short_atom_at != usize::MAX {
+            self.settle_short_atom(None);
+        }
         let extra = 1 + name.len() + suffix.len();
         if !self.text.fits(extra) {
             return;
@@ -249,6 +291,9 @@ impl LatexBuffer {
     /// control word, at byte offset `at`, keeping the recorded ends on the
     /// same output.
     pub(super) fn insert_text(&mut self, at: usize, text: &str) {
+        if self.short_atom_at != usize::MAX {
+            self.settle_short_atom(None);
+        }
         if !self.text.fits(text.len()) {
             return;
         }
@@ -270,6 +315,9 @@ impl LatexBuffer {
 
     /// [`Self::insert_text`] at each of the ascending offsets `at`, in one pass.
     pub(super) fn insert_text_at_each(&mut self, at: &[usize], text: &str) {
+        if self.short_atom_at != usize::MAX {
+            self.settle_short_atom(None);
+        }
         let Some(&first) = at.first() else {
             return;
         };
@@ -301,6 +349,9 @@ impl LatexBuffer {
     /// Replace the character at byte offset `at` by `text`, which is at least
     /// as long.
     pub(super) fn replace_char(&mut self, at: usize, text: &str) {
+        if self.short_atom_at != usize::MAX {
+            self.settle_short_atom(None);
+        }
         if self.text.stopped() || at > self.text.len() {
             return;
         }
@@ -328,6 +379,9 @@ impl LatexBuffer {
         if self.text.stopped() || len > self.text.len() {
             return;
         }
+        if self.short_atom_at != usize::MAX && self.short_atom_at >= len {
+            self.short_atom_at = usize::MAX;
+        }
         self.text.truncate(len);
         self.command_ends.retain(|&end| end <= len);
         if self.empty_atom_end != usize::MAX && self.empty_atom_end > len {
@@ -349,6 +403,9 @@ impl LatexBuffer {
     }
 
     pub(super) fn finish_result(mut self) -> crate::Result<String> {
+        if self.short_atom_at != usize::MAX {
+            self.settle_short_atom(None);
+        }
         if self.stopped() {
             return self.text.finish();
         }
