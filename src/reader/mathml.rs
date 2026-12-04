@@ -3543,14 +3543,18 @@ impl<'a> MathmlCompactParser<'a> {
     #[inline(never)]
     fn parse_mfrac(&mut self, start: &quick_xml::events::BytesStart<'_>) -> Result<NodeId> {
         let children = self.parse_children("mfrac")?;
-        let bevelled =
-            get_attr(start, "bevelled").is_some_and(|value| is_true_mathml_boolean(&value));
-        let thickness =
-            get_attr(start, "linethickness").or_else(|| self.inherited_linethickness.clone());
-        for attribute in ["numalign", "denomalign"] {
-            if get_attr(start, attribute)
-                .is_some_and(|value| !value.trim().eq_ignore_ascii_case("center"))
-            {
+        let attrs = fraction_attributes(start);
+        let bevelled = attrs
+            .bevelled
+            .is_some_and(|value| is_true_mathml_boolean(&value));
+        let thickness = attrs
+            .linethickness
+            .or_else(|| self.inherited_linethickness.clone().map(Cow::Owned));
+        for (attribute, value) in [
+            ("numalign", attrs.numalign),
+            ("denomalign", attrs.denomalign),
+        ] {
+            if value.is_some_and(|value| !value.trim().eq_ignore_ascii_case("center")) {
                 self.style_warning(format!(
                     "mfrac {attribute} is not represented; the fraction alignment was approximated"
                 ));
@@ -3564,7 +3568,7 @@ impl<'a> MathmlCompactParser<'a> {
         } else {
             match thickness.as_deref() {
                 Some(value) if !value.trim().eq_ignore_ascii_case("medium") => {
-                    match rule_thickness(start, value, self.own_style()) {
+                    match rule_thickness(attrs.tex.as_deref(), value, self.own_style()) {
                         // No rule: zero (to the scaled point) or, natively,
                         // negative. A TeX dimension keeps its sign.
                         Some(given) if given.is_zero() => FractionKind::NoBar,
@@ -3589,8 +3593,7 @@ impl<'a> MathmlCompactParser<'a> {
         };
         // A ruled `\genfrac` between delimiters this crate's writer marked.
         let kind = if kind == FractionKind::Normal
-            && get_attr(start, crate::writer::mathml::FRACTION_ATTRIBUTE)
-                .is_some_and(|value| value == "delimited")
+            && attrs.fraction.is_some_and(|value| value == "delimited")
         {
             FractionKind::Delimited
         } else {
@@ -5445,15 +5448,53 @@ fn operator_attributes(
 /// counts only while the visible value still equals that spelling as a
 /// number (`1.0em` for `1em`), so an edited `linethickness` wins over a
 /// stale marker.
+/// The attributes `<mfrac>` reads, decoded in one pass; each keeps the
+/// first of a repeated name, as `get_attr` does.
+#[derive(Default)]
+struct FractionAttributes<'a> {
+    bevelled: Option<Cow<'a, str>>,
+    linethickness: Option<Cow<'a, str>>,
+    numalign: Option<Cow<'a, str>>,
+    denomalign: Option<Cow<'a, str>>,
+    /// The TeX dimension this crate's writer keeps beside `linethickness`.
+    tex: Option<Cow<'a, str>>,
+    /// The fraction kind this crate's writer marked.
+    fraction: Option<Cow<'a, str>>,
+}
+
+fn fraction_attributes<'a>(start: &'a quick_xml::events::BytesStart<'_>) -> FractionAttributes<'a> {
+    let mut result = FractionAttributes::default();
+    if start.attributes_raw().is_empty() {
+        return result;
+    }
+    for attr in start.attributes().with_checks(false).flatten() {
+        let slot = match attr.key.as_ref() {
+            "bevelled" => &mut result.bevelled,
+            "linethickness" => &mut result.linethickness,
+            "numalign" => &mut result.numalign,
+            "denomalign" => &mut result.denomalign,
+            crate::writer::mathml::LINETHICKNESS_ATTRIBUTE => &mut result.tex,
+            crate::writer::mathml::FRACTION_ATTRIBUTE => &mut result.fraction,
+            _ => continue,
+        };
+        if slot.is_none() {
+            *slot = Some(attr_text(attr.value));
+        }
+    }
+    result
+}
+
+/// The rule thickness of `<mfrac linethickness="value">`, or the TeX
+/// dimension in `marker` where it is what `value` shows.
 fn rule_thickness(
-    start: &quick_xml::events::BytesStart<'_>,
+    marker: Option<&str>,
     value: &str,
     style: crate::ast::style::MathStyle,
 ) -> Option<crate::ast::RuleThickness> {
     use crate::ast::RuleThickness;
     let visible = RuleThickness::parse_mathml(value);
-    if let Some(tex) = get_attr(start, crate::writer::mathml::LINETHICKNESS_ATTRIBUTE)
-        && let Some(tex) = RuleThickness::parse_tex_length(&tex)
+    if let Some(tex) = marker
+        && let Some(tex) = RuleThickness::parse_tex_length(tex)
         // A dimension TeX could hold, as the reader of LaTeX requires.
         && tex.scaled_points(style, false).is_some()
     {
