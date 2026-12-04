@@ -962,6 +962,11 @@ pub(crate) fn math_expr_has_empty_base_script(expr: &MathExpr) -> bool {
 pub(crate) fn normalize_compact_expr_for_markup(
     expr: &mut CompactExpr,
 ) -> crate::error::Result<()> {
+    // Scoping is skipped in an arena without a switch or color.
+    debug_assert!(
+        expr.arena.has_switches() || !expr.arena.scan_switches(),
+        "a style switch, size switch or color is in the arena but was not counted"
+    );
     expr.roots = normalize_compact_span_with_identifiers(
         &mut expr.arena,
         expr.roots,
@@ -1053,9 +1058,11 @@ fn normalize_span_keeping_breaks(
     }
 
     // Markup scopes each style switch's run (`<mstyle>`): decide on that.
+    // A formula without a switch or color has none to scope.
     if rules.keeps_spacing_groups
         && !rules.leading_only
         && !keep_break_groups
+        && arena.has_switches()
         && let Some(scoped) = scope_style_runs(arena, &child_ids)?
     {
         child_ids = scoped;
@@ -2940,5 +2947,70 @@ mod tests {
                 den: Box::new(MathNode::Row(vec![MathNode::Number("2".into())])), // unwrap,
             },
         ]));
+    }
+
+    /// Markup normalization scopes switches only in an arena that counted
+    /// one: every reader, macro and package translation pushes them.
+    #[test]
+    fn switches_are_counted_by_every_reader() {
+        const SOURCES: &[&str] = &[
+            r"a + b",
+            r"\sin{} x",
+            r"\displaystyle x \textstyle y",
+            r"\scriptscriptstyle x",
+            r"\large x \small y",
+            r"\color{red} x",
+            r"\textcolor{blue}{x} + y",
+            r"{\color{red}}x",
+            r"\colorbox{yellow}{x}",
+            r"\newcommand{\hl}[1]{{\color{red}#1}} \hl{x} y",
+            r"\def\big{\displaystyle} \big x",
+            r"\ce{H2O ->[\color{red} heat] H2 + O2}",
+            r"\SI{9.8}{m/s^2}",
+            r"\begin{pmatrix} \color{red} a & \scriptstyle b \\ c & d \end{pmatrix}",
+            r"\frac{\displaystyle a}{\Large b}",
+            r"\boxed{\color{green} x}",
+        ];
+        let check = |what: &str, result: crate::Result<crate::ConvertResult>| {
+            let Ok(result) = result else { return };
+            let arena = &result.compact_expr().arena;
+            assert_eq!(arena.has_switches(), arena.scan_switches(), "{what}");
+        };
+        for source in SOURCES {
+            let parsed = crate::from_latex(source);
+            check(source, crate::from_latex(source));
+            let Ok(parsed) = parsed else { continue };
+            if let Ok(mathml) = parsed.to_mathml() {
+                check(&mathml, crate::from_mathml(&mathml));
+            }
+            if let Ok(omml) = parsed.to_omml() {
+                check(&omml, crate::from_omml(&omml));
+            }
+            if let Ok(unicode) = parsed.to_unicode_math() {
+                check(&unicode, crate::from_unicode_math(&unicode));
+            }
+            if let Ok(mtef) = parsed.to_mtef() {
+                check(&mtef, crate::from_mtef(&mtef));
+            }
+        }
+        for mathml in [
+            r#"<math><mstyle displaystyle="true"><mi>x</mi></mstyle><mi>y</mi></math>"#,
+            r#"<math><mstyle mathsize="big"><mi>x</mi></mstyle></math>"#,
+            r#"<math><mi mathcolor="red">x</mi><mi>y</mi></math>"#,
+            r#"<math><mstyle scriptlevel="1"><mi>x</mi></mstyle></math>"#,
+        ] {
+            check(mathml, crate::from_mathml(mathml));
+        }
+        let counted = |source: &str| {
+            crate::from_latex(source)
+                .unwrap()
+                .compact_expr()
+                .arena
+                .has_switches()
+        };
+        assert!(!counted("a + b"));
+        assert!(counted(r"\color{red} x"));
+        assert!(counted(r"\large x"));
+        assert!(counted(r"\displaystyle x"));
     }
 }

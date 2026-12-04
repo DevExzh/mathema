@@ -450,10 +450,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   punctuation opens too, as nothing spaces at its edges. MathML, OMML and
   UnicodeMath keep a group of one operator (`<mrow><mo>∑</mo></mrow>`);
   every output still drops an empty group, as before (it also stands for
-  `\relax` and a dropped color). The public `normalize_expr` now normalizes
-  through the compact tree whenever it fits. One width difference remains
-  by design: opening a group of ordinary atoms lets a font kern apply across
-  its edges, which TeX does not apply across a group boundary
+  `\relax` and a dropped color), except that MathML keeps one after a
+  function's name (`\sin{} x` → `<mi>sin</mi><mrow></mrow><mi>x</mi>`),
+  where it marks that no argument follows. The public `normalize_expr` now
+  normalizes through the compact tree whenever it fits. One width difference
+  remains by design: opening a group of ordinary atoms lets a font kern
+  apply across its edges, which TeX does not apply across a group boundary
   (`found{found}` → `foundfound` gains the −1.667pt `d`–`f` kern of cmmi10,
   `{FIXTURES}/{name}` the `S`–`/` kern).
 - `\sideset{}{}\sum` with nothing on either side is the operator itself, not

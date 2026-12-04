@@ -153,6 +153,8 @@ pub struct AstArena {
     size_overflow: bool,
     /// See [`has_size_scale`](Self::has_size_scale).
     has_size_scale: bool,
+    /// See [`has_switches`](Self::has_switches).
+    has_switches: bool,
     /// [`MAX_ENTRIES`](Self::MAX_ENTRIES), lowered by tests.
     entry_limit: usize,
 }
@@ -175,6 +177,7 @@ impl AstArena {
             list_overflow: false,
             size_overflow: false,
             has_size_scale: false,
+            has_switches: false,
             entry_limit: Self::MAX_ENTRIES,
         }
     }
@@ -199,6 +202,7 @@ impl AstArena {
             list_overflow: false,
             size_overflow: false,
             has_size_scale: false,
+            has_switches: false,
             entry_limit: Self::MAX_ENTRIES,
         }
     }
@@ -265,6 +269,10 @@ impl AstArena {
         let id = self.nodes.len();
         if id < self.node_limit.min(self.entry_limit) {
             self.has_size_scale |= matches!(node, CompactNode::SizeScale(_));
+            self.has_switches |= matches!(
+                node,
+                CompactNode::StyleSwitch(_) | CompactNode::SizeScale(_) | CompactNode::Color { .. }
+            );
             self.nodes.push(node);
             return NodeId::new(id as u32);
         }
@@ -299,6 +307,28 @@ impl AstArena {
     /// [`node_mut`](Self::node_mut) is not counted.
     pub(crate) fn has_size_scale(&self) -> bool {
         self.has_size_scale
+    }
+
+    /// Whether a style switch, size switch or color was pushed: without one,
+    /// markup normalization has no switch's run to scope. Only
+    /// [`push_node`](Self::push_node) adds nodes, and the crate writes none
+    /// of these through [`node_mut`](Self::node_mut) (a copy of a node already
+    /// in the arena is counted), so in an arena a reader built this is set
+    /// whenever the arena holds one; see [`scan_switches`](Self::scan_switches).
+    #[inline]
+    pub(crate) fn has_switches(&self) -> bool {
+        self.has_switches
+    }
+
+    /// Whether the arena holds a style switch, size switch or color, found by
+    /// a full scan: what [`has_switches`](Self::has_switches) stands for.
+    pub(crate) fn scan_switches(&self) -> bool {
+        self.nodes.iter().any(|node| {
+            matches!(
+                node,
+                CompactNode::StyleSwitch(_) | CompactNode::SizeScale(_) | CompactNode::Color { .. }
+            )
+        })
     }
 
     /// Push a spacing node while retaining its source unit basis.
