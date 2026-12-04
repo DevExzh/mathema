@@ -136,13 +136,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   marked), never around an `mstyle` (`\tfrac`), never beside a U+2061, and
   never so deep that the MathML reader would refuse what it reads without
   the marks. The MathML reader reads exactly such an `mrow`
-  (`intent="$f:function($x)"` its only attribute, two children, the first a
-  named function with `arg="f"`, the second with `arg="x"`) as the two nodes
-  in the row around it, so MathML written with and without the option reads
+  (`intent="$f:function($x)"` its only attribute, two children without an
+  `intent` of their own: a name the option marks with `arg="f"`, then an
+  argument it marks with `arg="x"`) as the two nodes in the row around it, so MathML written with and without the option reads
   back the same expression and LaTeX, marks the same when written again, and
   reads no U+2061 from it; any other `mrow` with that `intent` stays a row
   (`<mrow intent="$f:function($x)"><mo>-</mo><mi>x</mi></mrow>` is a
-  negation). An `arg` attribute no longer keeps an `mrow` from being read as
+  negation, and a trailing `<mo arg="x">-</mo>` is postfix). An `arg` attribute no longer keeps an `mrow` from being read as
   a fenced row. Other formats and SVG are unchanged.
 - `MathNode::Boxed` and `CompactNode::Boxed` have a `shape`
   (`ast::BoxShape`: `Framed`, `Padded`, `CellBackground`, or `Auto`, the

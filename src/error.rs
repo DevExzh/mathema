@@ -1308,9 +1308,9 @@ impl Config {
     ///   does.
     ///
     /// The MathML reader reads exactly such an `mrow` (that `intent` its
-    /// only attribute, two children, the first a named function with
-    /// `arg="f"` and the second with `arg="x"`) as its two children in the
-    /// row around it, so MathML written with and without this option reads
+    /// only attribute, two children without an `intent` of their own: first
+    /// a name this option marks, with `arg="f"`, then an argument it marks,
+    /// with `arg="x"`) as its two children in the row around it, so MathML written with and without this option reads
     /// back the same, and reading it adds no U+2061. Any other `mrow` stays
     /// a row whatever its `intent`, as grouping can decide what its
     /// operators are. Writing marked MathML read back marks the same.

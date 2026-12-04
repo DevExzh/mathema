@@ -48,6 +48,17 @@ const UNMARKED: &[&str] = &[
     r"a \bmod b",
     r"\mathop{f} x",
     r"f(x)",
+    // Delimiters that are no pair may read back as a plain row
+    // (`fuzz_latex_roundtrip`).
+    r"\operatorname{foo}^2 \left*x\right| \cos y",
+    r"\operatorname{foo} \left(x\right]",
+    // After a large operator's body, written beside it
+    // (`fuzz_latex_roundtrip`).
+    r"\int'40\operatorname{foo}0,1",
+    r"\sum_i x_i \operatorname{foo} y + 1",
+    // A name that is no word is written as an operator.
+    "\\operatorname{\u{2062}} K",
+    r"\operatorname{+} x",
 ];
 
 #[test]
@@ -309,6 +320,11 @@ fn a_second_write_marks_the_same() {
         r"\operatorname{foo} {\displaystyle x}",
     ]);
     for latex in formulas {
+        // Where writing the MathML read back gives the same MathML.
+        let plain = from_latex(latex).unwrap().to_mathml().unwrap();
+        if from_mathml(&plain).unwrap().to_mathml().unwrap() != plain {
+            continue;
+        }
         let once = from_latex(latex).unwrap().to_mathml_with(&on()).unwrap();
         let twice = from_mathml(&once).unwrap().to_mathml_with(&on()).unwrap();
         assert_eq!(twice, once, "{latex}");
@@ -341,4 +357,95 @@ fn a_second_write_of_read_mathml_marks_the_same() {
     assert_eq!(applications(&once), 1, "{once}");
     let twice = from_mathml(&once).unwrap().to_mathml_with(&on()).unwrap();
     assert_eq!(twice, once);
+}
+
+/// A fuzz input (`fuzz_mathml`) whose MathML has `<mi>|</mi>` after a
+/// function: that reads back as a bar, no argument, so it is not marked.
+const FUZZ_BAR_AFTER_A_FUNCTION: &[u8] = b"\
+    \x18merror\x00<ci><subset \x01o\x00/>|<da\r/>\nc\x1c~><lambda\r/>\nc\x1c <~<dl\r/>\nc?d?\
+    >; l\x04\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00i><sub,et < />\
+    \x01o\x00/>|?d?>; l\x01/> $< /\nc\x01 < />\x01/\x01\x01d?>; \x00\x00\x00o\x00\x00\x00\
+    \x00\x00i>\x01\x01.\x01/\x01\x01; < / />\x01\x01\x04\x00\x00\x00\x00\x00\x00\x00\x00\x00\
+    \x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x04\x00\x00\x00<piecewise>\
+    \x00\x00\x00\x00\x00\x00M\ne Aqi>q<ci>\x01\x01.\x01/\x01\x01; < / />\x01\x01 < />\x01/\
+    \x01\x01*\x01/> < />\x01\x01\x00\x01";
+
+/// Written with the option, read back and written again with it: the same.
+fn marks_stay(mathml: &str) {
+    let Ok(read) = from_mathml(mathml) else {
+        return;
+    };
+    let (Ok(plain), Ok(once)) = (read.to_mathml(), read.to_mathml_with(&on())) else {
+        return;
+    };
+    let reread = from_mathml(&once).unwrap();
+    assert_eq!(reread.expr(), from_mathml(&plain).unwrap().expr(), "{once}");
+    if from_mathml(&plain).unwrap().to_mathml().unwrap() == plain {
+        assert_eq!(reread.to_mathml_with(&on()).unwrap(), once);
+    }
+}
+
+#[test]
+fn a_bar_is_no_argument() {
+    let mathml = concat!(
+        r#"<math><mi data-mathema-operator="name">subset</mi><mi>|</mi>"#,
+        r#"<mi data-mathema-operator="name">da</mi></math>"#
+    );
+    let once = from_mathml(mathml).unwrap().to_mathml_with(&on()).unwrap();
+    assert_eq!(applications(&once), 0, "{once}");
+    marks_stay(mathml);
+    marks_stay(&String::from_utf8_lossy(FUZZ_BAR_AFTER_A_FUNCTION));
+    if let Ok(text) = std::str::from_utf8(FUZZ_BAR_AFTER_A_FUNCTION) {
+        marks_stay(text);
+    }
+}
+
+#[test]
+fn only_the_shape_the_writer_writes_is_taken_apart() {
+    // Each is a row on main, and stays one: the argument is an operator,
+    // a space or text, which the writer never marks, or the function is a
+    // name it does not mark; taking the row apart would change what the
+    // operator is (a postfix `-` would become infix).
+    for (mathml, plain) in [
+        (
+            r#"<math><mi>a</mi><mo>=</mo><mrow intent="$f:function($x)"><mi arg="f" data-mathema-operator="name">foo</mi><mo arg="x">-</mo></mrow><mi>b</mi></math>"#,
+            r#"<math><mi>a</mi><mo>=</mo><mrow><mi data-mathema-operator="name">foo</mi><mo>-</mo></mrow><mi>b</mi></math>"#,
+        ),
+        (
+            r#"<math><mrow intent="$f:function($x)"><mi arg="f" data-mathema-operator="name">foo</mi><mo arg="x">(</mo></mrow><mi>y</mi><mo>)</mo></math>"#,
+            r#"<math><mrow><mi data-mathema-operator="name">foo</mi><mo>(</mo></mrow><mi>y</mi><mo>)</mo></math>"#,
+        ),
+        (
+            r#"<math><mi>a</mi><mrow intent="$f:function($x)"><mi arg="f" data-mathema-operator="name">foo</mi><mo arg="x">=</mo></mrow><mi>b</mi></math>"#,
+            r#"<math><mi>a</mi><mrow><mi data-mathema-operator="name">foo</mi><mo>=</mo></mrow><mi>b</mi></math>"#,
+        ),
+        (
+            r#"<math><mi>a</mi><mrow intent="$f:function($x)"><mi arg="f" data-mathema-operator="name">foo</mi><mspace arg="x" width="1em"/></mrow><mi>b</mi></math>"#,
+            r#"<math><mi>a</mi><mrow><mi data-mathema-operator="name">foo</mi><mspace width="1em"/></mrow><mi>b</mi></math>"#,
+        ),
+        (
+            r#"<math><mi>a</mi><mrow intent="$f:function($x)"><mi arg="f" data-mathema-operator="name">foo</mi><mtext arg="x">and</mtext></mrow><mi>b</mi></math>"#,
+            r#"<math><mi>a</mi><mrow><mi data-mathema-operator="name">foo</mi><mtext>and</mtext></mrow><mi>b</mi></math>"#,
+        ),
+        (
+            r#"<math><mi>a</mi><mrow intent="$f:function($x)"><mi arg="f">sin</mi><mo arg="x">-</mo></mrow><mi>b</mi></math>"#,
+            r#"<math><mi>a</mi><mrow><mi>sin</mi><mo>-</mo></mrow><mi>b</mi></math>"#,
+        ),
+        (
+            r#"<math><mi>a</mi><mrow intent="$f:function($x)"><mi arg="f" data-mathema-operator="name">foo</mi><mi arg="x" intent="velocity">x</mi></mrow></math>"#,
+            r#"<math><mi>a</mi><mrow><mi data-mathema-operator="name">foo</mi><mi>x</mi></mrow></math>"#,
+        ),
+        (
+            r#"<math><mi>a</mi><mrow intent="$f:function($x)"><mi arg="f">sin</mi><mi arg="x">x</mi></mrow></math>"#,
+            r#"<math><mi>a</mi><mrow><mi>sin</mi><mi>x</mi></mrow></math>"#,
+        ),
+    ] {
+        let (read, expected) = (from_mathml(mathml).unwrap(), from_mathml(plain).unwrap());
+        assert_eq!(read.expr(), expected.expr(), "{mathml}");
+        assert_eq!(
+            read.to_latex().unwrap(),
+            expected.to_latex().unwrap(),
+            "{mathml}"
+        );
+    }
 }

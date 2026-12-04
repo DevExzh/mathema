@@ -1563,6 +1563,11 @@ fn write_sequence<T>(
         };
         // The function whose argument is being written, and where it starts.
         let mut application = None;
+        let edges = if function_intent {
+            run_edges(nodes, run, switch)
+        } else {
+            (false, false)
+        };
         for (index, node) in run.iter().enumerate() {
             let at = w.written();
             emit(w, node, active_style)?;
@@ -1572,7 +1577,7 @@ fn write_sequence<T>(
             if function_intent {
                 if let Some(head) = application.take() {
                     mark_application(w, head, at)?;
-                } else if is_applied_function(run, index, run_edges(nodes, run), &applied) {
+                } else if is_applied_function(run, index, edges, &applied) {
                     application = Some(at);
                 }
             }
@@ -1697,6 +1702,8 @@ fn write_style_sequence_fast(
     if grouped {
         open_tag(buf, "mrow");
     }
+    // Read once: `emit` may change the buffer, but never this.
+    let function_intent = buf.function_intent;
     for (style, run) in style_runs(nodes, switch) {
         let active_style = if let Some(marker) = style {
             start_math_style_marker_fast(buf, marker)
@@ -1705,6 +1712,11 @@ fn write_style_sequence_fast(
         };
         // The function whose argument is being written, and where it starts.
         let mut applied = None;
+        let edges = if function_intent {
+            run_edges(nodes, run, switch)
+        } else {
+            (false, false)
+        };
         for (index, &id) in run.iter().enumerate() {
             if buf.stopped() {
                 return;
@@ -1715,14 +1727,8 @@ fn write_style_sequence_fast(
                 // The buffer records its own failure.
                 let _ = space_function(buf, at, run, index, |&id| beside_fast(arena, id));
             }
-            if buf.function_intent {
-                if let Some(head) = applied.take() {
-                    let _ = mark_application(buf, head, at);
-                } else if is_applied_function(run, index, run_edges(nodes, run), |&id| {
-                    applied_fast(arena, id)
-                }) {
-                    applied = Some(at);
-                }
+            if function_intent {
+                note_application_fast(buf, arena, run, index, edges, at, &mut applied);
             }
         }
         if style.is_some() {
@@ -1731,6 +1737,27 @@ fn write_style_sequence_fast(
     }
     if grouped {
         close_tag(buf, "mrow");
+    }
+}
+
+/// After the node at `index` of `run` is written from `at`: mark the
+/// application it is the argument of, or note that it is a function whose
+/// argument comes next. Out of line, so that a row loop without the option
+/// stays as it was.
+#[inline(never)]
+fn note_application_fast(
+    buf: &mut XmlBuffer,
+    arena: &AstArena,
+    run: &[NodeId],
+    index: usize,
+    edges: (bool, bool),
+    at: usize,
+    applied: &mut Option<usize>,
+) {
+    if let Some(head) = applied.take() {
+        let _ = mark_application(buf, head, at);
+    } else if is_applied_function(run, index, edges, |&id| applied_fast(arena, id)) {
+        *applied = Some(at);
     }
 }
 
@@ -3931,6 +3958,9 @@ pub(crate) enum Applied {
     Operand,
     /// A closing bracket.
     Close,
+    /// A fence that may read back as a plain row: no argument, and what a
+    /// function after it may be infix to.
+    Bracketed,
     /// A binary operator, a relation, punctuation or a line break, which
     /// ends an operand before it.
     Ends,
@@ -3938,10 +3968,50 @@ pub(crate) enum Applied {
 }
 
 fn applied_name(name: &str) -> Applied {
-    if !name.trim().is_empty() && !is_known_function_name(name) {
+    // A name with no letter or digit (an invisible operator, a symbol) is
+    // written as an operator, which reads back as none.
+    if !name.chars().any(char::is_alphanumeric) {
+        Applied::Other
+    } else if !is_known_function_name(name) {
         Applied::Head
     } else {
         Applied::Function
+    }
+}
+
+/// A fence is an argument when the MathML reader reads it back as one
+/// whatever it holds: its delimiters are a pair (`(` and `)`), or the same
+/// bar twice. Others (`\left*x\right|`) may read back as a plain row, so
+/// they are no argument, but still nothing a function follows.
+fn applied_fence(open: &str, close: &str) -> Applied {
+    let pair = crate::unicode::operators::closing_fence(open) == Some(close)
+        || matches!((open, close), ("|", "|") | ("\u{2016}", "\u{2016}"));
+    if pair {
+        Applied::Fence
+    } else {
+        Applied::Bracketed
+    }
+}
+
+/// What a large operator is beside what follows, given what its body,
+/// written after it, ends with: never an argument, but an operand or a
+/// bracket there keeps a function after it from being marked, as it would
+/// once the MathML is read back with the body beside it.
+fn applied_nary_body(last: Applied) -> Applied {
+    match last {
+        Applied::Operand | Applied::Fence | Applied::Close | Applied::Bracketed => {
+            Applied::Bracketed
+        },
+        _ => Applied::Other,
+    }
+}
+
+/// An identifier is an operand, unless the MathML reader reads it back as a
+/// bracket (`<mi>|</mi>` is a fence, as in TeX).
+fn applied_identifier(text: &str) -> Applied {
+    match text.trim() {
+        "|" | "\u{2223}" | "\u{2016}" | "\u{2225}" => Applied::Other,
+        _ => Applied::Operand,
     }
 }
 
@@ -3967,7 +4037,11 @@ fn applied_atom(atom: MathAtomType) -> Applied {
 /// them is one if its base is a plain one.
 fn applied_scripted(base: Applied) -> Applied {
     match base {
-        Applied::Head | Applied::Function | Applied::Operand | Applied::Fence => base,
+        Applied::Head
+        | Applied::Function
+        | Applied::Operand
+        | Applied::Fence
+        | Applied::Bracketed => base,
         _ => Applied::Other,
     }
 }
@@ -3975,11 +4049,14 @@ fn applied_scripted(base: Applied) -> Applied {
 pub(crate) fn applied_fast(arena: &AstArena, id: NodeId) -> Applied {
     match *arena.node(id) {
         CompactNode::Operator { name, .. } => applied_name(arena.str_val(name)),
-        CompactNode::Identifier(_) | CompactNode::Number(_) => Applied::Operand,
+        CompactNode::Identifier(text) => applied_identifier(arena.str_val(text)),
+        CompactNode::Number(_) => Applied::Operand,
         CompactNode::Fraction { .. } | CompactNode::Sqrt(_) | CompactNode::Root { .. } => {
             Applied::Operand
         },
-        CompactNode::Fenced { .. } => Applied::Fence,
+        CompactNode::Fenced { open, close, .. } => {
+            applied_fence(arena.str_val(open), arena.str_val(close))
+        },
         CompactNode::Symbol(kind, _) => applied_symbol(kind),
         CompactNode::MathAtom { atom_type, .. } => applied_atom(atom_type),
         CompactNode::Newline => Applied::Ends,
@@ -4000,6 +4077,21 @@ pub(crate) fn applied_fast(arena: &AstArena, id: NodeId) -> Applied {
             Applied::Operand => Applied::Operand,
             _ => Applied::Other,
         },
+        // Written as the operator and then its body, beside it: what is
+        // before a function is then what the body ends with.
+        CompactNode::Nary { body, .. } => {
+            let mut last = body;
+            while !last.is_none()
+                && let CompactNode::Row(span) = *arena.node(last)
+            {
+                last = arena.children(span).last().copied().unwrap_or(NodeId::NONE);
+            }
+            if last.is_none() {
+                Applied::Other
+            } else {
+                applied_nary_body(applied_fast(arena, last))
+            }
+        },
         // A style around one operand, which may be how the reader reads
         // what the writer wrote for the operand itself (`<mi
         // mathvariant="normal">cfro</mi>`). Written as an `mstyle`, it is
@@ -4019,9 +4111,10 @@ pub(crate) fn applied_fast(arena: &AstArena, id: NodeId) -> Applied {
 fn applied_heap(node: &MathNode) -> Applied {
     match node {
         MathNode::Operator(attr) => applied_name(&attr.name),
-        MathNode::Identifier(_) | MathNode::Number(_) => Applied::Operand,
+        MathNode::Identifier(text) => applied_identifier(text),
+        MathNode::Number(_) => Applied::Operand,
         MathNode::Fraction { .. } | MathNode::Sqrt(_) | MathNode::Root { .. } => Applied::Operand,
-        MathNode::Fenced { .. } => Applied::Fence,
+        MathNode::Fenced { open, close, .. } => applied_fence(open, close),
         MathNode::Symbol(kind, _) => applied_symbol(*kind),
         MathNode::MathAtom { atom_type, .. } => applied_atom(*atom_type),
         MathNode::LineBreak => Applied::Ends,
@@ -4040,6 +4133,16 @@ fn applied_heap(node: &MathNode) -> Applied {
         MathNode::Accent { base, .. } => match applied_heap(base) {
             Applied::Operand => Applied::Operand,
             _ => Applied::Other,
+        },
+        MathNode::Nary { body, .. } => {
+            let mut last: &MathNode = body;
+            while let MathNode::Row(children) = last {
+                match children.last() {
+                    Some(child) => last = child,
+                    None => return Applied::Other,
+                }
+            }
+            applied_nary_body(applied_heap(last))
         },
         MathNode::Styled(_, children) => match children.as_slice() {
             [only] => match applied_heap(only) {
@@ -4077,7 +4180,7 @@ fn is_applied_function<T>(
     };
     if matches!(
         previous,
-        Some(Applied::Operand | Applied::Fence | Applied::Close)
+        Some(Applied::Operand | Applied::Fence | Applied::Close | Applied::Bracketed)
     ) {
         return false;
     }
@@ -4094,11 +4197,14 @@ fn is_applied_function<T>(
     }
 }
 
-/// Whether `run` starts and ends where `nodes` does.
-fn run_edges<T>(nodes: &[T], run: &[T]) -> (bool, bool) {
+/// Whether `nodes` hold anything but style switches before `run`, and
+/// after it: a switch is no node the run meets.
+fn run_edges<T>(nodes: &[T], run: &[T], switch: impl Fn(&T) -> Option<u8>) -> (bool, bool) {
+    let start = (run.as_ptr() as usize - nodes.as_ptr() as usize) / std::mem::size_of::<T>().max(1);
+    let content = |nodes: &[T]| nodes.iter().any(|node| switch(node).is_none());
     (
-        !std::ptr::eq(nodes.as_ptr(), run.as_ptr()),
-        !std::ptr::eq(nodes.as_ptr_range().end, run.as_ptr_range().end),
+        content(&nodes[..start]),
+        content(&nodes[start + run.len()..]),
     )
 }
 
@@ -4306,8 +4412,13 @@ where
     if head >= argument
         || !is_one_element(&bytes[head..argument])
         || !is_one_element(&bytes[argument..end])
-        || bytes[head..].starts_with(b"<mstyle")
-        || bytes[argument..].starts_with(b"<mstyle")
+        || [&bytes[head..], &bytes[argument..]].iter().any(|element| {
+            // Nor an operator, text or a space, which the reader never
+            // reads as a function or its argument.
+            [&b"<mstyle"[..], b"<mo ", b"<mo>", b"<mtext", b"<mspace"]
+                .iter()
+                .any(|tag| element.starts_with(tag))
+        })
     {
         return Ok(());
     }
@@ -7608,6 +7719,22 @@ mod function_intent_tests {
         let written = parsed.to_mathml_with(&intent()).unwrap();
         assert!(!written.contains("intent"), "{written}");
         assert_eq!(written.matches('\u{2061}').count(), 1);
+    }
+
+    #[test]
+    fn both_writers_agree_on_sizes_in_a_style() {
+        for latex in [
+            r"{\textstyle \operatorname{f}\left({\large x}\right)}",
+            r"{\textstyle \operatorname{f}\left({\large x}\right) + 1}",
+            r"\textstyle \operatorname{f}\left({\large x}\right)",
+            r"{\scriptstyle \operatorname{f}\left(x {\small y}\right)}",
+        ] {
+            assert_eq!(
+                marked(latex).matches(FUNCTION_INTENT_OPEN).count(),
+                1,
+                "{latex}"
+            );
+        }
     }
 
     #[test]

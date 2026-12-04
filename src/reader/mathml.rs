@@ -1110,6 +1110,18 @@ impl<'a> MathmlCompactParser<'a> {
         )
     }
 
+    /// Note the `arg` of a child of an `mrow` that may mark a function
+    /// application, if the child is one of its own.
+    #[cold]
+    #[inline(never)]
+    fn see_argument_name(&mut self, index: usize, start: &quick_xml::events::BytesStart<'_>) {
+        if let Some(names) = &mut self.argument_names
+            && names.depth == self.depth
+        {
+            names.see(index, start);
+        }
+    }
+
     fn read_children_with_script_modes_bounded(
         &mut self,
         parent_tag: &str,
@@ -1137,10 +1149,8 @@ impl<'a> MathmlCompactParser<'a> {
             let empty = matches!(event, Event::Empty(_));
             match event {
                 Event::Start(e) | Event::Empty(e) => {
-                    if let Some(names) = &mut self.argument_names
-                        && names.depth == self.depth
-                    {
-                        names.see(nodes.len(), &e);
+                    if self.argument_names.is_some() {
+                        self.see_argument_name(nodes.len(), &e);
                     }
                     let name = self.local_name(e.name());
                     let child_style = script_modes
@@ -3603,11 +3613,13 @@ impl<'a> MathmlCompactParser<'a> {
         }
         self.splice_size_runs(&mut children, runs_start);
         self.size_runs.truncate(runs_start);
-        if let [head, _] = children[..]
+        // Exactly what the writer marks: a name it marks, and an argument.
+        if let [head, argument] = children[..]
             && names.is_some_and(|names| names.function && names.argument)
+            && applied_fast(&self.arena, head) == Applied::Head
             && matches!(
-                applied_fast(&self.arena, head),
-                Applied::Head | Applied::Function
+                applied_fast(&self.arena, argument),
+                Applied::Operand | Applied::Fence
             )
         {
             // Mathema's mark of a function and its argument, which TeX does
@@ -5624,11 +5636,17 @@ fn mrow_attributes(start: &quick_xml::events::BytesStart<'_>) -> MrowAttributes 
     let mut display = None;
     let mut scriptlevel = None;
     let mut count = 0usize;
-    for attr in start.attributes().flatten() {
+    // Malformed and repeated attributes, otherwise skipped, count.
+    for attr in start.attributes() {
         count += 1;
+        let Ok(attr) = attr else {
+            continue;
+        };
         match attr.key.as_ref() {
             "intent" => {
-                result.function_application = unescape_attr(&attr.value) == FUNCTION_INTENT;
+                let value: &str = attr.value.as_ref();
+                result.function_application = value == FUNCTION_INTENT
+                    || value.contains('&') && unescape_attr(value) == FUNCTION_INTENT;
             },
             "data-mathema-reflect" if result.reflect.is_none() => {
                 result.reflect = Some(unescape_attr(&attr.value).into_owned());
@@ -5681,12 +5699,7 @@ fn mrow_attributes(start: &quick_xml::events::BytesStart<'_>) -> MrowAttributes 
             let value = value.trim();
             !value.is_empty() && value.bytes().all(|byte| byte == b'0')
         });
-    // Malformed and repeated attributes, which the loop above skips, count.
-    if result.function_application {
-        let mut attributes = start.attributes();
-        result.function_application =
-            count == 1 && matches!((attributes.next(), attributes.next()), (Some(Ok(_)), None));
-    }
+    result.function_application &= count == 1;
     result
 }
 
@@ -5704,11 +5717,13 @@ struct ArgumentNames {
 
 impl ArgumentNames {
     fn see(&mut self, index: usize, start: &quick_xml::events::BytesStart<'_>) {
+        // As the writer writes it: `arg` first, and no `intent` of its own.
         let named = |name: &str| {
-            start
-                .attributes()
-                .flatten()
-                .any(|attr| attr.key.as_ref() == "arg" && attr.value.as_ref() == name)
+            let raw = start.attributes_raw();
+            raw.strip_prefix(" arg=\"")
+                .and_then(|rest| rest.strip_prefix(name))
+                .is_some_and(|rest| rest.starts_with('"'))
+                && !raw.contains("intent")
         };
         match index {
             0 => self.function = named("f"),
