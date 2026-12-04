@@ -506,8 +506,7 @@ fn color_arguments_are_inert() {
 #[test]
 fn dropped_colors_leave_a_stable_expression() {
     for (input, latex) in [
-        // The switch stays in force after the line break.
-        (r"\color{}\int\\ x", r"{\int{}\\ x}"),
+        (r"\color{}\int\\ x", r"\int{}\\ x"),
         (r"a^'{\color{red_b}{}'}Ze", r"a^{\prime} {{}^{\prime}Z}e"),
         (r"1\textcolor{a=b}{2}3", "123"),
         (r"\alpha\textcolor{é}{x}", r"\alpha x"),

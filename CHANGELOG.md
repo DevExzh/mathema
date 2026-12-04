@@ -1223,22 +1223,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - LaTeX: an empty symbol (`<mo/>`) is written `\mathclose{}`, the closing
   atom `?` is in TeX without its glyph, instead of a stand-in `?`
   (`1<mo/>2` is `1\mathclose{}2`), so it keeps its place and spacing. Before
-  a combining mark it is still `?`, which the mark can follow.
-- LaTeX: an old-style font declaration (`\bf`) or a `\color` switch stays
-  in force after a line break, as in KaTeX (`{\bf a \\ b}` bolds both
-  lines, written `\mathbf{a\\ b}`). A row separator (`\\` or `\cr`) still
-  ends it with its table cell: `\begin{matrix}\color{red}a\cr b\end{matrix}`
-  is two rows, b in black, as in KaTeX and TeX. `\newline` anywhere in a
-  table cell ends no row, as in TeX (KaTeX starts a new row): the cell stays
-  on one line, with a warning.
-- LaTeX: KaTeX's text symbols `\textbraceleft`, `\textbraceright`,
-  `\textunderscore` and `\textbardbl` keep their characters in text
-  (`\text{a\textunderscore b}` is `\text{a\_b}`) instead of being dropped.
-  An accent on one of them reads as before.
+  a combining mark it is still `?`, which the mark can follow. (XeLaTeX and
+  LuaLaTeX with unicode-math make `?` ordinary, so there the empty atom can
+  differ from `?` in its spacing next to an operator, relation or inner atom.)
+- LaTeX: KaTeX's text symbols `\textbraceleft`, `\textbraceright` and
+  `\textunderscore` keep their characters in text instead of being dropped:
+  `\text{a\textunderscore b}` is `\text{a\_b}`. An accent on one of them
+  reads as before.
 - LaTeX: a line break (`\\`, `\newline`, `\cr`) anywhere in a `\sideset`
-  group, a script or fraction in it included, is dropped with a warning (TeX
-  draws nothing for it) instead of breaking the formula. Strict mode rejects
-  what TeX stops at: `\\` in a table cell, and `\cr` anywhere.
+  group, a script or fraction in it included, gets a warning (TeX draws
+  nothing for it). Strict mode rejects what TeX stops at: `\\` in a table
+  cell, and `\cr` anywhere.
 - LaTeX: a `\color` switch or a line break as an unbraced script argument
   (`x^\color{red}a b`, `x^\\`) is an error in Strict mode, as in KaTeX; Lenient
   mode warns, colours the one argument after it and keeps the line break in

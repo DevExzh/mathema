@@ -162,19 +162,20 @@ fn genfrac_large_operator_is_no_delimiter() {
     );
 }
 
-// KaTeX's text symbols `\textbraceleft`, `\textbraceright`,
-// `\textunderscore` and `\textbardbl` keep their characters in text. Any
-// other control word text runs do not decode is dropped without a report, as
-// before, and an accent on one of these symbols reads as before.
+// KaTeX's text symbols `\textbraceleft`, `\textbraceright` and
+// `\textunderscore` keep their characters in text. Any other control word
+// text runs do not decode is dropped without a report, as before, and an
+// accent on one of these symbols reads as before.
 #[test]
 fn text_symbols_are_kept_in_text() {
     for (input, latex) in [
         (r"\text{a\textbraceleft b}", r"\text{a\{b}"),
         (r"\text{a\textbraceright b}", r"\text{a\}b}"),
         (r"\text{a\textunderscore b}", r"\text{a\_b}"),
-        (r"\text{a\textbardbl b}", "\\text{a\u{2016}b}"),
-        // KaTeX's `\ldots\,`, which pdfLaTeX cannot spell in text: as before.
+        // KaTeX's `\ldots\,` (pdfLaTeX cannot spell it in text) and `∥` (not
+        // allowed in text by strict KaTeX): as before.
         (r"\text{a\dotsx b}", r"\text{ab}"),
+        (r"\text{a\textbardbl b}", r"\text{ab}"),
         (r"\text{a\textcircled{x} b}", r"\text{ax b}"),
         (r"\text{a\foo b}", r"\text{ab}"),
         (r"\text{A\normalfont B}", r"\text{AB}"),
@@ -183,6 +184,12 @@ fn text_symbols_are_kept_in_text() {
         (r"\text{a\kaBlue b}", r"\text{ab}"),
         (r"\text{\'{\textunderscore}}", r"\text{'}"),
         (r"\text{\'\textunderscore}", r"\text{'}"),
+        (r"\text{a\' \textunderscore b}", r"\text{a' b}"),
+        (r"\text{a\'{ \textunderscore} b}", "\\text{a \u{301} b}"),
+        (r"\text{a\v \textunderscore b}", r"\text{ab}"),
+        (r"\text{a\v{\textbraceleft}b}", r"\text{ab}"),
+        (r"\text{\'{}\textunderscore}", r"\text{'\_}"),
+        (r"\text{\'{a\textunderscore}}", r"\text{á}"),
     ] {
         let (out, diagnostics) = convert_with_config_and_diagnostics(
             input,
@@ -201,167 +208,43 @@ fn text_symbols_are_kept_in_text() {
     assert_eq!(out, r"\text{x}");
 }
 
-// A font or color switch stays in force after a line break in its list, as
-// in KaTeX, the break inside its group; a table row separator still ends it
-// with the cell.
-#[test]
-fn style_switches_apply_to_every_line() {
-    for (input, latex, mathml) in [
-        (
-            r"{\bf a \\ b}",
-            r"\mathbf{a\\ b}",
-            r#"<mstyle mathvariant="bold"><mi>a</mi><mspace linebreak="newline"/><mi>b</mi></mstyle>"#,
-        ),
-        (
-            r"\begin{matrix}{\color{red} a \\ b}\end{matrix}",
-            r"\begin{matrix} \textcolor{red}{a\\ b} \end{matrix}",
-            r#"<mstyle mathcolor="red"><mrow><mi>a</mi><mspace linebreak="newline"/><mi>b</mi></mrow></mstyle>"#,
-        ),
-        (
-            r"x\color{red} a \\ b \over c",
-            r"\frac{x\textcolor{red}{a\\ b}}{\textcolor{red}{c}}",
-            r#"<mstyle mathcolor="red"><mi>c</mi></mstyle>"#,
-        ),
-        (
-            r"\left(\bf a \\ b\right)",
-            r"\left( \mathbf{a\\ b} \right)",
-            r#"<mspace linebreak="newline"/><mi>b</mi></mstyle>"#,
-        ),
-        // The operator after the break keeps its binary spacing.
-        (
-            r"\color{red}a\newline +b",
-            r"\textcolor{red}{a\\ + b}",
-            r#"<mspace linebreak="newline"/><mo>+</mo><mi>b</mi></mrow></mstyle>"#,
-        ),
-        (
-            r"{\bf a\\ +b}",
-            r"\mathbf{a\\ + b}",
-            r#"<mstyle mathvariant="bold"><mi>a</mi><mspace linebreak="newline"/><mo>+</mo><mi>b</mi></mstyle>"#,
-        ),
-        // A cell ends at its row separator, and the switch with it.
-        (
-            r"\begin{matrix}\bf a \\ b\end{matrix}",
-            r"\begin{matrix} \mathbf{a} \\ b \end{matrix}",
-            r#"<mtd columnalign="center"><mi>b</mi></mtd>"#,
-        ),
-        (
-            r"\begin{matrix}\color{red} a \\ b\end{matrix}",
-            r"\begin{matrix} \textcolor{red}{a} \\ b \end{matrix}",
-            r#"<mtd columnalign="center"><mi>b</mi></mtd>"#,
-        ),
-        // `\cr` too, as in KaTeX, pdfLaTeX and XeLaTeX: two rows, b in black.
-        (
-            r"\begin{matrix}\color{red}a\cr b\end{matrix}",
-            r"\begin{matrix} \textcolor{red}{a} \\ b \end{matrix}",
-            r#"<mtd columnalign="center"><mi>b</mi></mtd>"#,
-        ),
-        (
-            r"\begin{aligned}\color{red}a&=b\cr c&=d\end{aligned}",
-            r"\begin{aligned} \textcolor{red}{a} & = b \\ c & = d \end{aligned}",
-            r#"<mtd columnalign="right"><mstyle displaystyle="true" scriptlevel="0"><mi>c</mi>"#,
-        ),
-        (
-            r"\begin{cases}\color{red}a&b\cr c&d\end{cases}",
-            r"\begin{cases} \textcolor{red}{a} & b \\ c & d \end{cases}",
-            r#"<mtd columnalign="left"><mi>c</mi></mtd>"#,
-        ),
-    ] {
-        assert_eq!(stable_latex(input, Format::LaTeX), latex, "{input}");
-        let out = convert_with(input, Format::LaTeX, Format::MathML, &Config::default()).unwrap();
-        assert!(out.contains(mathml), "{input}: {out}");
-    }
-    // `\newline` ends no row of a table: TeX keeps the cell on one line,
-    // the switch in force over it. (KaTeX, whose `\newline` is `\\`, starts
-    // a new row; TeX is followed.)
-    for (input, latex) in [
-        (
-            r"\begin{matrix}\color{red}a\newline b\end{matrix}",
-            r"\begin{matrix} \textcolor{red}{ab} \end{matrix}",
-        ),
-        (
-            r"\begin{matrix}\bf a\newline b\end{matrix}",
-            r"\begin{matrix} \mathbf{ab} \end{matrix}",
-        ),
-        (
-            r"\begin{matrix}a\newline b\end{matrix}",
-            r"\begin{matrix} ab \end{matrix}",
-        ),
-        // At any depth in the cell (pdfLaTeX: both letters red, on one line).
-        (
-            r"\begin{matrix}{\color{red}a\newline b}\end{matrix}",
-            r"\begin{matrix} \textcolor{red}{ab} \end{matrix}",
-        ),
-        (
-            r"\begin{matrix}\frac{a\newline b}{c}\end{matrix}",
-            r"\begin{matrix} \frac{ab}{c} \end{matrix}",
-        ),
-    ] {
-        let (out, diagnostics) =
-            convert_with_config_and_diagnostics(input, Format::LaTeX, Format::LaTeX, &lenient())
-                .unwrap();
-        assert_eq!(out, latex, "{input}");
-        assert!(
-            diagnostics
-                .iter()
-                .any(|d| d.message.contains(r"\newline in a table cell")),
-            "{input}: {diagnostics:?}"
-        );
-    }
-    // Without normalization too.
-    let read = mathema::from_latex(r"x\bf a\\ b").unwrap();
-    assert_eq!(read.to_latex().unwrap(), r"x\mathbf{a\\ b}");
-}
-
 // amsmath sets a `\sideset` group in a box, where `\\` has no line to end:
-// TeX draws nothing for it. It must not escape as a line break of the
-// formula.
+// TeX draws nothing for it, and stops at it in a table cell. Outside a cell
+// the break is read as before, with a warning; Strict mode rejects what TeX
+// stops at.
 #[test]
-fn sideset_line_break_does_not_escape() {
+fn sideset_line_break_is_reported() {
     for (input, latex) in [
-        (r"\sideset{_1 \\ 2}{}\sum", r"{{}_{1}2}\sum"),
-        (r"\sideset{_1 {a\\b}}{}\sum", r"{{}_{1}a}b\sum"),
-        (r"\sideset{\\}{}\sum", r"\sum"),
-        // At any depth in the group, as pdfLaTeX draws it.
-        (r"\sideset{_{a\\b}}{}\sum", r"{{}_{ab}\sum}"),
-        (r"\sideset{}{^1 \\ 2}\sum", r"{\sum}^{1}2"),
-        (r"\sideset{\frac{a\\b}{c}}{}\sum", r"\frac{ab}{c}\sum"),
-        (r"\sideset{_1 \\[2pt] 2}{}\sum", r"{{}_{1}2}\sum"),
-        (r"\sideset{_1 \newline 2}{}\sum", r"{{}_{1}2}\sum"),
+        (r"\sideset{_1 \\ 2}{}\sum", r"{}_{1}\\ 2\sum"),
+        (r"\sideset{\\}{}\sum", r"\\ \sum"),
+        (r"\sideset{_1 \\[2pt] 2}{}\sum", r"{}_{1}\\ 2\sum"),
+        (r"\sideset{_1 \newline 2}{}\sum", r"{}_{1}\\ 2\sum"),
     ] {
-        let (out, diagnostics) = convert_with_config_and_diagnostics(
-            input,
-            Format::LaTeX,
-            Format::LaTeX,
-            &Config::default(),
-        )
-        .unwrap();
+        let (out, messages) = written_with_messages(input, Format::LaTeX, &Config::default());
         assert_eq!(out, latex, "{input}");
-        assert!(!out.contains(r"\\"), "{input}");
         assert!(
-            diagnostics
+            messages
                 .iter()
-                .any(|d| d.message.contains(r"line break in \sideset")),
-            "{input}: {diagnostics:?}"
+                .any(|m| m.contains(r"line break in \sideset")),
+            "{input}: {messages:?}"
         );
-        assert_eq!(stable_latex(input, Format::LaTeX), latex);
     }
     // A table's row separator in the group is no line break.
-    assert_eq!(
-        stable_latex(
-            r"\sideset{\begin{matrix}a\\b\end{matrix}}{}\sum",
-            Format::LaTeX
-        ),
-        r"\begin{matrix} a \\ b \end{matrix}\sum"
+    let (_, messages) = written_with_messages(
+        r"\sideset{\begin{matrix}a\\b\end{matrix}}{}\sum",
+        Format::LaTeX,
+        &Config::default(),
     );
+    assert!(messages.is_empty(), "{messages:?}");
     // `\cr` is misplaced there (TeX: "Misplaced \cr"): Strict mode rejects
-    // it; Lenient drops it with the warning.
+    // it; Lenient reads it as before, with the warning.
     let input = r"\sideset{_1 \cr 2}{}\sum";
     let error = convert_with(input, Format::LaTeX, Format::LaTeX, &Config::default())
         .expect_err(input)
         .to_string();
     assert!(error.contains(r"\cr in \sideset"), "{error}");
     let (out, messages) = written_with_messages(input, Format::LaTeX, &lenient());
-    assert_eq!(out, r"{{}_{1}2}\sum");
+    assert_eq!(out, r"{}_{1}\\ 2\sum");
     assert!(
         messages
             .iter()
@@ -394,8 +277,7 @@ fn sideset_line_break_does_not_escape() {
     }
     // In a table cell `\\` would reach the alignment from inside the box:
     // pdfLaTeX and XeLaTeX stop ("Missing } inserted"). Strict mode rejects
-    // it; Lenient drops it with the warning. `\newline` they draw as
-    // nothing there too.
+    // it; Lenient warns.
     for env in ["matrix", "aligned", "cases", "gathered"] {
         for group in [r"_1 \\ 2", r"_{a\\b}", r"\frac{a\\b}{x}"] {
             let input = format!(r"\begin{{{env}}}\sideset{{{group}}}{{}}\sum\end{{{env}}}");
@@ -406,30 +288,14 @@ fn sideset_line_break_does_not_escape() {
                 error.contains(r"line break in \sideset"),
                 "{input}: {error}"
             );
-            let (out, diagnostics) = convert_with_config_and_diagnostics(
-                &input,
-                Format::LaTeX,
-                Format::LaTeX,
-                &lenient(),
-            )
-            .unwrap();
-            assert!(!out.contains(r"\\"), "{input}: {out}");
+            let (_, messages) = written_with_messages(&input, Format::LaTeX, &lenient());
             assert!(
-                diagnostics
+                messages
                     .iter()
-                    .any(|d| d.message.contains(r"line break in \sideset")),
-                "{input}: {diagnostics:?}"
+                    .any(|m| m.contains(r"line break in \sideset")),
+                "{input}: {messages:?}"
             );
         }
-        let input = format!(r"\begin{{{env}}}\sideset{{_1 \newline 2}}{{}}\sum\end{{{env}}}");
-        let (out, messages) = written_with_messages(&input, Format::LaTeX, &Config::default());
-        assert!(out.contains(r"{{}_{1}2}\sum"), "{input}: {out}");
-        assert!(
-            messages
-                .iter()
-                .any(|m| m.contains(r"line break in \sideset")),
-            "{input}: {messages:?}"
-        );
     }
 }
 

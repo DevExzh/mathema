@@ -56,7 +56,6 @@ pub(super) fn text_symbol(name: &str) -> Option<&'static str> {
         "textbraceleft" => "{",
         "textbraceright" => "}",
         "textunderscore" => "_",
-        "textbardbl" => "\u{2016}",
         _ => return None,
     })
 }
