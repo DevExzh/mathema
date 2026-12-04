@@ -254,10 +254,11 @@ fn mathml_colors_are_removed() {
             r#"<math><menclose notation="box" mathbackground="transparent"><mi>x</mi></menclose></math>"#,
             r"\boxed{x}",
         ),
-        // This crate's writer marks a `\colorbox`, which has none.
+        // A private marker cannot take away the frame `notation="box"`
+        // draws (this crate writes a `\colorbox` as `mpadded`).
         (
             r#"<math><menclose notation="box" data-mathema-box="padded" style="background-color: red"><mi>x</mi></menclose></math>"#,
-            r"\colorbox{transparent}{$x$}",
+            r"\boxed{x}",
         ),
         (
             r#"<math><menclose notation="box" style="border-color: blue; background-color: red"><mi>x</mi></menclose></math>"#,
@@ -585,6 +586,41 @@ fn mathml_keeps_every_box_shape() {
                 }
             );
         }
+    }
+    // A marker never removes the frame `notation="box"` draws: a `padded` or
+    // `cell` marker on it, or `auto` where the colors mean no frame, is
+    // ignored, with paint or without.
+    for (attributes, config) in [
+        (r#"data-mathema-box="padded""#, Config::default()),
+        (r#"data-mathema-box="cell""#, Config::default()),
+        (
+            r#"data-mathema-box="cell" mathbackground="red""#,
+            ignoring(),
+        ),
+        (
+            r#"data-mathema-box="auto" style="background-color: red""#,
+            Config::default(),
+        ),
+    ] {
+        let xml =
+            format!(r#"<math><menclose notation="box" {attributes}><mi>x</mi></menclose></math>"#);
+        let reread = mathema::from_mathml_with(&xml, &config).unwrap();
+        let latex = reread.to_latex().unwrap();
+        assert!(
+            latex.contains(r"\boxed") || latex.contains(r"\fcolorbox"),
+            "{xml}: {latex}"
+        );
+        let in_cell = format!(
+            r#"<math><mtable><mtr><mtd><menclose notation="box" {attributes}><mi>x</mi></menclose></mtd></mtr></mtable></math>"#
+        );
+        let latex = mathema::from_mathml_with(&in_cell, &config)
+            .unwrap()
+            .to_latex()
+            .unwrap();
+        assert!(
+            latex.contains(r"\boxed") || latex.contains(r"\fcolorbox"),
+            "{in_cell}: {latex}"
+        );
     }
     // `\colorbox` without its color stays unframed padding everywhere.
     let result = from_latex_with(r"\colorbox{yellow}{x}", &ignoring()).unwrap();

@@ -2076,12 +2076,13 @@ impl<'a> MathmlCompactParser<'a> {
                 .or_else(|| borrowed_attr(start, "mathbackground"));
             let bg = self.mathml_paint("background-color", background.as_deref());
             let border = self.mathml_paint("border-color", style_property(&style, "border-color"));
-            // `notation="box"` is a frame; this crate's writer marks the
-            // boxes that are not.
+            // `notation="box"` is a frame. This crate's writer marks a box
+            // whose frame follows from its colors (`\fcolorbox`); a marker
+            // only refines the frame, so one that would remove it is ignored.
             let shape = match borrowed_attr(start, "data-mathema-box").as_deref() {
-                Some("padded") => BoxShape::Padded,
-                Some("cell") => BoxShape::CellBackground,
-                Some("auto") => BoxShape::Auto,
+                Some("auto") if BoxShape::Auto.is_framed(bg.is_some(), border.is_some()) => {
+                    BoxShape::Auto
+                },
                 _ => BoxShape::Framed,
             };
             let boxed = CompactNode::Boxed {

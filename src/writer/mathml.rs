@@ -5507,12 +5507,12 @@ fn padded_shape_attr(shape: BoxShape) -> Option<&'static str> {
     }
 }
 
+/// The `data-mathema-box` value of a framed box written as `menclose`: only
+/// a frame that follows from its colors is marked.
 fn box_shape_attr(shape: BoxShape) -> Option<&'static str> {
     match shape {
-        BoxShape::Framed => None,
-        BoxShape::Padded => Some("padded"),
-        BoxShape::CellBackground => Some("cell"),
-        _ => Some("auto"),
+        BoxShape::Auto => Some("auto"),
+        _ => None,
     }
 }
 
