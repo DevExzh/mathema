@@ -171,8 +171,6 @@ fn quote_bare_text(out: &mut OutputBuffer) {
     let mut quoted = false;
     // Whether the character before is a separator mark (`║`).
     let mut after_mark = false;
-    // Where the run of empty atoms (U+200B) that ends here starts.
-    let mut blank_from = 0;
     let text: &str = out;
     // Bare text after the last quote is not followed by one: its runs stay
     // pending.
@@ -195,7 +193,6 @@ fn quote_bare_text(out: &mut OutputBuffer) {
             if special == 0 {
                 after_mark = false;
                 index += 8;
-                blank_from = index;
                 continue;
             }
         }
@@ -207,7 +204,6 @@ fn quote_bare_text(out: &mut OutputBuffer) {
             // An escaped `║` is a literal, not a separator mark.
             after_mark = false;
             index = next + len;
-            blank_from = index;
             continue;
         }
         if byte == b'"' {
@@ -231,7 +227,8 @@ fn quote_bare_text(out: &mut OutputBuffer) {
                 // (`☃\u{200B}` of one text node): quoted with it.
                 if let Some(run) = runs.last_mut()
                     && run.1 < index
-                    && run.1 >= blank_from
+                    // From the quote back, so a run is scanned once.
+                    && text[run.1..index].chars().rev().all(|c| c == '\u{200B}')
                 {
                     run.1 = index;
                 }
@@ -239,13 +236,11 @@ fn quote_bare_text(out: &mut OutputBuffer) {
             quoted = !quoted;
             after_mark = false;
             index += 1;
-            blank_from = index;
             continue;
         }
         if byte.is_ascii() || quoted {
             after_mark = false;
             index += 1;
-            blank_from = index;
             continue;
         }
         let len = utf8_len(byte);
@@ -255,9 +250,6 @@ fn quote_bare_text(out: &mut OutputBuffer) {
         }
         after_mark = c == '║';
         index += len;
-        if c != '\u{200B}' {
-            blank_from = index;
-        }
     }
     if runs.is_empty() {
         return;
