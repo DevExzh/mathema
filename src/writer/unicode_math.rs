@@ -329,20 +329,37 @@ const STRUCTURE_PREFIXES: [char; 9] = ['▭', '■', '█', '✎', '√', '∛',
 /// `after`, starts text the reader keeps to the end of its list: a matrix,
 /// an equation array or a colour sign not before its bracket (`■"x"`), a box
 /// not before its operand (`▭ "x"`), or an over- or underscript sign with no
-/// base before it (`┬"x"`, `a ┬"x"`). A radical takes any operand.
+/// base before it (`┬"x"`, `a ┬"x"`, but not `∑ ┬i`). A radical takes any
+/// operand.
 fn prefix_starts_text(c: char, before: &str, after: &str) -> bool {
     match c {
         '■' | '█' | '✎' => !after.starts_with('('),
         '▭' => after.chars().next().is_none_or(char::is_whitespace),
-        '┬' | '┴' => before.chars().next_back().is_none_or(|previous| {
-            previous.is_whitespace()
-                || matches!(
-                    previous,
-                    '(' | '[' | '{' | '〖' | '&' | '@' | '/' | '^' | '_'
-                )
-        }),
+        '┬' | '┴' => {
+            let spaced = before.ends_with(char::is_whitespace);
+            before
+                .trim_end()
+                .chars()
+                .next_back()
+                .is_none_or(|previous| {
+                    matches!(previous, '(' | '[' | '{' | '〖' | '&' | '@' | '/' | '^' | '_')
+                    // A space ends an operand, not an operator: the reader
+                    // takes the space after `∑` or `=` with the operator,
+                    // which is still the sign's base (`∑ ┬i`).
+                    || spaced && ends_operand(previous)
+                })
+        },
         _ => false,
     }
+}
+
+/// Whether `c` surely ends an operand, which a space keeps apart from a
+/// sign after it (`a ┬"x"` is text, `∑ ┬i` a bound of `∑`). Any other
+/// character is taken as an operator the sign binds to.
+fn ends_operand(c: char) -> bool {
+    crate::reader::unicode_math::is_alphanumeric(c)
+        || crate::reader::unicode_math::is_prime(c)
+        || matches!(c, ')' | ']' | '}' | '〗' | '"')
 }
 
 /// The reader's answer for [`starts_bare_text`].

@@ -1667,6 +1667,23 @@ fn round_fourteen_literal_prefixes_before_quoted_text_are_quoted() {
     }
 }
 
+/// Round 14: an over- or underscript sign after an operator and a space
+/// still binds to the operator, which the reader takes with the space: it
+/// is never quoted as text.
+#[test]
+fn round_fourteen_spaced_signs_after_operators_stay_bounds() {
+    for input in ["∏┬i▒′", "∑┬( \"(\" ′)q", "a+┬\"x\"", "∫┴b x"] {
+        let unicode = written_on_every_route(input, Format::UnicodeMath);
+        assert!(
+            !unicode.contains("\"┬\"") && !unicode.contains("\"┴\""),
+            "{input}: {unicode}"
+        );
+        let source = convert(input, Format::UnicodeMath, Format::MathML).unwrap();
+        let reread = convert(&unicode, Format::UnicodeMath, Format::MathML).unwrap();
+        assert_eq!(reread, source, "{input}: {unicode}");
+    }
+}
+
 /// Round 14: a combining mark of its own after a symbol the reader keeps as
 /// text is no accent on that symbol once it is quoted: the two are written
 /// between null sides (`├0 ║☃║́┤0 `), which read back as both symbols.
