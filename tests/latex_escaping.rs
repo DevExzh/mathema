@@ -2763,6 +2763,10 @@ fn kept_groups_are_written_as_a_fixed_point() {
         r"a{r\color{red}(}+",
         r"={+\textcolor{red}{}\langle}x",
         r"*{r\large\{}",
+        // A leading script's base written `\mathord{…}` needs no space from
+        // `\int`, and has none read back.
+        r"_\int\color{}l)",
+        r"{}_\sum\color{}x)",
     ] {
         use mathema::{Format, convert};
         let first = convert(source, Format::LaTeX, Format::LaTeX).unwrap();

@@ -2020,9 +2020,6 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                     scalar_last = write_script_arg(buf, arena, script, ScriptArgGroup::Always);
                 }
             }
-            if scalar_last && node_starts_with_ascii_letter(arena, base) {
-                buf.push(' ');
-            }
             // An identifier of several letters is read back as one letter
             // each, the scripts on the first only: `{{}^{\prime}v}a`.
             let word = match *arena.node(base) {
@@ -2033,14 +2030,6 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                     .map(|(at, _)| arena.str_val(sid).split_at(at)),
                 _ => None,
             };
-            if let Some((first, rest)) = word {
-                write_identifier_text(buf, first);
-                if !bare_space_base {
-                    buf.push('}');
-                }
-                write_identifier_text(buf, rest);
-                return;
-            }
             // `{}^a{V+c}` attaches the empty-base script to `V` when TeX
             // reads the group as an ordinary math list. A `PreScripts` base
             // can contain several atoms because it came from a command
@@ -2061,6 +2050,22 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                 _ if prescript_base_needs_group(arena, base) => true,
                 _ => false,
             };
+            // Inside `\mathord{` the base needs no space from the script, and
+            // its atom, read back, gets none.
+            if scalar_last
+                && (word.is_some() || !grouped_base)
+                && node_starts_with_ascii_letter(arena, base)
+            {
+                buf.push(' ');
+            }
+            if let Some((first, rest)) = word {
+                write_identifier_text(buf, first);
+                if !bare_space_base {
+                    buf.push('}');
+                }
+                write_identifier_text(buf, rest);
+                return;
+            }
             if grouped_base {
                 buf.push_str("\\mathord{");
             }
