@@ -109,14 +109,13 @@ impl<'a> UnicodeOutput<'a> {
     /// Quote bare text before quoted text, once all is written.
     #[inline]
     fn settle(self) {
-        if self.buffer.stopped() {
-            return;
-        }
-        if self.text_marks {
-            join_text_marks(self.buffer);
-        }
-        if self.quoted {
-            quote_bare_text(self.buffer);
+        if (self.quoted | self.text_marks) && !self.buffer.stopped() {
+            if self.text_marks {
+                join_text_marks(self.buffer);
+            }
+            if self.quoted {
+                quote_bare_text(self.buffer);
+            }
         }
     }
 }

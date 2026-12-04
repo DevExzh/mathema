@@ -1542,7 +1542,7 @@ fn round_thirteen_byte_limits_never_change_the_spelling() {
 
 /// The least time of a few runs of `run`, in nanoseconds.
 fn least_time(mut run: impl FnMut()) -> u128 {
-    (0..5)
+    (0..9)
         .map(|_| {
             let start = std::time::Instant::now();
             run();
@@ -1554,8 +1554,9 @@ fn least_time(mut run: impl FnMut()) -> u128 {
 }
 
 /// Round 14: quoting bare text before a run of empty atoms and finding the
-/// pairs around marked symbols take time linear in the output: eight times
-/// the input takes far less than 64 times as long.
+/// pairs around marked symbols take time linear in the output: sixteen
+/// times the input takes far less than 256 times as long (the least of a
+/// few runs, so that a loaded machine does not decide).
 #[test]
 fn round_fourteen_quotes_and_marked_pairs_scale_linearly() {
     let quoted = |n: usize| {
@@ -1585,10 +1586,10 @@ fn round_fourteen_quotes_and_marked_pairs_scale_linearly() {
         ("quoted", &quoted as &dyn Fn(usize) -> u128),
         ("marked", &marked),
     ] {
-        let (small, large) = (time(512), time(4096));
+        let (small, large) = (time(256), time(4096));
         assert!(
-            large < 24 * small,
-            "{name}: {small} ns for 512, {large} ns for 4096"
+            large < 64 * small,
+            "{name}: {small} ns for 256, {large} ns for 4096"
         );
     }
 }
