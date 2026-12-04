@@ -2754,10 +2754,37 @@ fn kept_groups_are_written_as_a_fixed_point() {
         r"{}^a{V+c}",
         // The script two atoms before the group joins the `-` it leads.
         r"r-'_2'-\color{})r{}",
+        // `{-:}` opens once `{)d}` has.
+        r"{-:}{)d}",
     ] {
         use mathema::{Format, convert};
         let first = convert(source, Format::LaTeX, Format::LaTeX).unwrap();
         let second = convert(&first, Format::LaTeX, Format::LaTeX).unwrap();
         assert_eq!(second, first, "{source}");
+    }
+}
+
+/// A group that opens lets the kept groups near it be decided again: over a
+/// long run of groups that open or stay, in turn or in a chain, that stays
+/// linear.
+#[test]
+fn deciding_runs_of_groups_is_linear() {
+    use mathema::Format::{LaTeX, MathML};
+    for unit in [r"{-:}{)d}", r"{a+}{-:}", r"{-:}{+}{)d}{}", r"{-:}"] {
+        for to in [LaTeX, MathML] {
+            let time = |n: usize| {
+                // A chain: the last group opens first.
+                let source = format!(r"{}{{)d}}", unit.repeat(n));
+                let start = std::time::Instant::now();
+                mathema::convert(&source, LaTeX, to).unwrap();
+                start.elapsed()
+            };
+            time(200);
+            let (small, large) = (time(500), time(2_000));
+            assert!(
+                large < 8 * small + std::time::Duration::from_millis(50),
+                "{unit} {to:?}: {small:?} {large:?}"
+            );
+        }
     }
 }

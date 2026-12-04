@@ -1058,15 +1058,31 @@ fn normalize_span_keeping_breaks(
     // into separate `\int \cdots \int` nodes (e.g. inside `\left\langle ...
     // \right\rangle`) makes the triple unrecognizable across a round-trip.
     let mut flattened: SmallVec<[NodeId; 8]> = SmallVec::new();
-    // Groups whose neighbours Phase 4 still changes: a script without a base
-    // after the group leads what follows it, and one before it becomes the
-    // limit of the operator before that. Whether they open is decided on the
-    // settled list.
+    // Groups whose neighbours may still change: Phase 4 attaches a script
+    // without a base in their context, or a group there may open. Whether
+    // they open is decided on the settled list.
     let mut deferred: SmallVec<[NodeId; 2]> = SmallVec::new();
-    if rules.leading_only {
+    let groups = !rules.leading_only
+        && child_ids
+            .iter()
+            .any(|&id| matches!(*arena.node(id), CompactNode::Row(_)));
+    if !groups {
         flattened.extend(child_ids.iter().copied());
     } else {
         for (index, &id) in child_ids.iter().enumerate() {
+            if rules.keeps_spacing_groups
+                && let CompactNode::Row(span) = *arena.node(id)
+                && let [only] = *arena.children(span)
+                && matches!(
+                    *arena.node(only),
+                    CompactNode::Identifier(_) | CompactNode::Number(_)
+                )
+            {
+                // An ordinary atom alone in a group opens alike anywhere.
+                arena.replace_from(id, only);
+                flattened.push(id);
+                continue;
+            }
             if rules.keeps_spacing_groups
                 && let CompactNode::Row(span) = *arena.node(id)
                 && let [only] = *arena.children(span)
@@ -1076,15 +1092,13 @@ fn normalize_span_keeping_breaks(
                 // The LaTeX writer spells every leading-script node as a group
                 // (`{{}_{a}\sum}`), which reads back as that node.
                 let prescripts = matches!(*arena.node(only), CompactNode::PreScripts { .. });
-                // (An ordinary atom alone in a group opens alike anywhere.)
                 if !prescripts
-                    && !matches!(
-                        *arena.node(only),
-                        CompactNode::Identifier(_) | CompactNode::Number(_)
-                    )
                     && !opens_alike(arena, &flattened, id, &child_ids[index + 1..], rules)
                 {
                     // TeX spaces the group as an atom of its own.
+                    if near_group(arena, &flattened, &child_ids, index) {
+                        deferred.push(id);
+                    }
                     flattened.push(id);
                     continue;
                 }
@@ -1145,6 +1159,9 @@ fn normalize_span_keeping_breaks(
                     // TeX would space what was in the group, or its
                     // neighbours, otherwise, or a `\middle` in it would
                     // become the enclosing fence's.
+                    if near_group(arena, &flattened, &child_ids, index) {
+                        deferred.push(id);
+                    }
                     flattened.push(id);
                 },
                 CompactNode::Row(inner) => {
@@ -1159,7 +1176,12 @@ fn normalize_span_keeping_breaks(
     }
 
     let mut settled = settle_list(arena, flattened, rules)?;
-    if !deferred.is_empty() && open_deferred(arena, &mut settled, &deferred, rules) {
+    // Settling what opened can change atoms a kept group is decided on: look
+    // again, a bounded number of times.
+    for _ in 0..3 {
+        if deferred.is_empty() || !open_deferred(arena, &mut settled, &deferred, rules) {
+            break;
+        }
         settled = settle_list(arena, settled, rules)?;
     }
     let (mut all, mut passes) = (false, 0);
@@ -1206,6 +1228,20 @@ fn unsettled(arena: &AstArena, flattened: &[NodeId], ids: &[NodeId], index: usiz
                 || scripted(&after[..after.len().min(window)]))
 }
 
+/// Whether a group lies in the context a group at `index` of `ids` is decided
+/// on: it may yet open, and the group is decided again on the settled list.
+#[inline(never)]
+fn near_group(arena: &AstArena, flattened: &[NodeId], ids: &[NodeId], index: usize) -> bool {
+    let window = crate::ast::atoms::CONTEXT + 1;
+    let group = |ids: &[NodeId]| {
+        ids.iter()
+            .any(|&id| matches!(*arena.node(id), CompactNode::Row(_)))
+    };
+    let after = ids.get(index + 1..).unwrap_or_default();
+    group(&flattened[flattened.len().saturating_sub(window)..])
+        || group(&after[..after.len().min(window)])
+}
+
 /// [`opens_alike`] in Phase 2, where `right` still holds the empty groups the
 /// pass removes when it keeps none.
 #[inline(never)]
@@ -1232,6 +1268,12 @@ fn opens_alike_before(
 
 /// Open the deferred groups (see Phase 2) of a settled list that open alike
 /// there. Returns whether one did.
+///
+/// A group that opens can let a kept group near it open, so after each
+/// opening the pass steps back over the context window and looks again. A
+/// group only ever goes from kept to opened, so there are at most as many
+/// openings as groups, each looking again at no more than the window: the
+/// pass is linear in the list.
 #[inline(never)]
 fn open_deferred(
     arena: &AstArena,
@@ -1239,24 +1281,34 @@ fn open_deferred(
     deferred: &[NodeId],
     rules: Rules,
 ) -> bool {
-    let mut opened: SmallVec<[NodeId; 8]> = SmallVec::with_capacity(settled.len());
+    let window = crate::ast::atoms::CONTEXT + 1;
+    let mut sorted: SmallVec<[u32; 8]> = deferred.iter().map(|id| id.raw()).collect();
+    sorted.sort_unstable();
+    // What is still to be looked at, last first.
+    let mut todo: SmallVec<[NodeId; 8]> = settled.iter().rev().copied().collect();
+    let mut done: SmallVec<[NodeId; 8]> = SmallVec::with_capacity(settled.len());
     let mut any = false;
-    for (index, &id) in settled.iter().enumerate() {
-        // A group of one leading-script node opens as Phase 2 opens it.
-        if deferred.contains(&id)
+    while let Some(id) = todo.pop() {
+        if sorted.binary_search(&id.raw()).is_ok()
             && let CompactNode::Row(span) = *arena.node(id)
-            && (matches!(*arena.children(span), [only]
-                if matches!(*arena.node(only), CompactNode::PreScripts { .. }))
-                || opens_alike(arena, &opened, id, &settled[index + 1..], rules))
         {
-            opened.extend_from_slice(arena.children(span));
-            any = true;
-        } else {
-            opened.push(id);
+            let right: SmallVec<[NodeId; 8]> = todo.iter().rev().take(window).copied().collect();
+            // A group of one leading-script node opens as Phase 2 opens it.
+            if matches!(*arena.children(span), [only]
+                if matches!(*arena.node(only), CompactNode::PreScripts { .. }))
+                || opens_alike(arena, &done, id, &right, rules)
+            {
+                let back = done.len().saturating_sub(window);
+                todo.extend(arena.children(span).iter().rev().copied());
+                todo.extend(done.drain(back..).rev());
+                any = true;
+                continue;
+            }
         }
+        done.push(id);
     }
     if any {
-        *settled = opened;
+        *settled = done;
     }
     any
 }
