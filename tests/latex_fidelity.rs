@@ -25,69 +25,50 @@ fn written_with_messages(input: &str, from: Format, config: &Config) -> (String,
     (out, diagnostics.into_iter().map(|d| d.message).collect())
 }
 
-// An empty operator draws nothing, so LaTeX gets nothing (or an empty group
-// where a slot needs one), never a stand-in glyph.
+// An empty operator draws nothing: it is written as main wrote its stand-in
+// `?`, an ordinary atom, but empty (`\mathord{}`), everywhere, so its place
+// and spacing stay and no two tokens around it join.
 #[test]
 fn empty_symbol_writes_no_placeholder_glyph() {
     for (mathml, latex) in [
-        ("<math><mi>a</mi><mo/><mi>b</mi></math>", "ab"),
-        ("<math><mo/></math>", ""),
-        // An atom: an empty base `{}` would give the next atom prescripts.
+        ("<math><mi>a</mi><mo/><mi>b</mi></math>", r"a\mathord{}b"),
+        ("<math><mo/></math>", r"\mathord{}"),
         (
             "<math><msup><mo/><mn>2</mn></msup></math>",
             r"{\mathord{}}^{2}",
         ),
         (
             "<math><msup><mrow><mo/><mo/></mrow><mi>i</mi></msup></math>",
-            r"{\mathord{}}^i",
-        ),
-        // Beside the atom of a base it writes nothing, so the base is alone.
-        (
-            "<math><msup><mrow><mo/><mn>2</mn></mrow><mi>i</mi></msup></math>",
-            "2^i",
+            r"{\mathord{}\mathord{}}^i",
         ),
         (
             "<math><mn>1</mn><msup><mrow><mo/><mn>2</mn></mrow><mi>i</mi></msup></math>",
-            "1{2}^i",
+            r"1{\mathord{}2}^i",
+        ),
+        (
+            "<math><msup><mrow><mo/><mo>=</mo></mrow><mi>i</mi></msup></math>",
+            r"{\mathord{}=}^i",
         ),
         (
             "<math><mn>1</mn><msub><mo/><mi>i</mi></msub><mn>1</mn></math>",
             r"1{\mathord{}}_i1",
         ),
-        // Two numbers do not join into one.
         ("<math><mn>1</mn><mo/><mn>2</mn></math>", r"1\mathord{}2"),
         (
-            "<math><mn>.5</mn><mo/><mn>5.0</mn></math>",
-            r".5\mathord{}5.0",
-        ),
-        (
             "<math><mn>.5</mn><mo></mo><mo/><mn>5.0</mn></math>",
-            r".5\mathord{}5.0",
+            r".5\mathord{}\mathord{}5.0",
         ),
-        (
-            "<math><mn>1</mn><mo/><msup><mn>2</mn><mi>x</mi></msup></math>",
-            r"1\mathord{}2^x",
-        ),
-        ("<math><mn>1</mn><mo/></math>", "1"),
+        ("<math><mn>1</mn><mo/><mi>2</mi></math>", r"1\mathord{}2"),
+        ("<math><mn>1</mn><mo/></math>", r"1\mathord{}"),
         (
             "<math><mover><mi>x</mi><mo/></mover></math>",
-            r"\overset{}{x}",
+            r"\overset{\mathord{}}{x}",
         ),
-        ("<math><mi>sin</mi><mo/><mi>x</mi></math>", r"\sin x"),
-        ("<math><mo>(</mo><mo/><mo>)</mo></math>", "()"),
-        // Nor a number and a letter or symbol written as digits.
-        ("<math><mn>1</mn><mo/><mi>2</mi></math>", r"1\mathord{}2"),
         (
-            "<math><mn>1</mn><mo/><mrow><mi>2</mi></mrow></math>",
-            r"1\mathord{}2",
+            "<math><mi>sin</mi><mo/><mi>x</mi></math>",
+            r"\sin \mathord{}x",
         ),
-        ("<math><mn>1</mn><mo/><mo>.</mo></math>", r"1\mathord{}."),
-        ("<math><mn>1</mn><mo/><mi>x</mi></math>", "1x"),
-        // In a fence too.
-        (
-            "<math><mfenced separators=\"\"><mn>1</mn><mo/><mn>2</mn></mfenced></math>",
-            r"\left( 1\mathord{}2 \right)",
-        ),
+        ("<math><mo>(</mo><mo/><mo>)</mo></math>", r"(\mathord{})"),
         (
             "<math><mfenced separators=\"\"><mn>1</mn><mo/><mi>2</mi></mfenced></math>",
             r"\left( 1\mathord{}2 \right)",

@@ -629,21 +629,10 @@ fn write_sequence(
             }
         }
         if buf.len() == written {
-            // Nothing was written (a space of no width, an empty symbol):
-            // what follows is beside the node before.
+            // Nothing was written (a space of no width): what follows is
+            // beside the node before.
             buf.truncate_text(output_start);
-            if is_empty_symbol(arena, id)
-                && children
-                    .get(i + 1)
-                    .is_some_and(|&next| would_join_number(buf, arena, next))
-            {
-                // Unless the two would read as one number: an empty symbol
-                // keeps them apart.
-                buf.push_str("\\mathord{}");
-                ends_with_command = false;
-            } else {
-                spacing_prev = prev;
-            }
+            spacing_prev = prev;
         } else {
             ends_with_command =
                 appended_ends_with_letter_command(buf, output_start, ends_with_command);
@@ -1588,9 +1577,8 @@ fn node_starts_with_ascii_letter(arena: &AstArena, id: NodeId) -> bool {
     match *arena.node(id) {
         CompactNode::Identifier(sid) => {
             let s = arena.str_val(sid);
-            s.chars()
-                .next()
-                .is_some_and(|ch| ch.is_ascii_alphabetic() && unicode_to_latex(ch).is_none())
+            let ch = s.chars().next().unwrap_or('?');
+            ch.is_ascii_alphabetic() && unicode_to_latex(ch).is_none()
         },
         // An ordinary letter is a character token, a large operator `\mathop`.
         CompactNode::Symbol(kind, sid) => {
@@ -1999,16 +1987,6 @@ fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                             }
                         } else {
                             write_node(buf, arena, child_id);
-                            // As in a row: an empty symbol keeps two numbers
-                            // apart.
-                            if buf.len() == output_start
-                                && is_empty_symbol(arena, child_id)
-                                && content_ids
-                                    .get(index + 1)
-                                    .is_some_and(|&after| would_join_number(buf, arena, after))
-                            {
-                                buf.push_str("\\mathord{}");
-                            }
                         }
                         // A large operator with an empty body must keep an
                         // explicit empty group before the next fenced item.
@@ -3576,15 +3554,31 @@ fn write_symbol_text(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) {
     write_symbol_spelling(buf, kind, s);
 }
 
+/// An empty symbol (`<mo/>`) draws nothing: it is written as `?` would be,
+/// an atom of its class, without the stand-in glyph (`\mathord{}` for a bare
+/// `?`), so it keeps its place and spacing in the formula.
+#[cold]
+#[inline(never)]
+fn write_empty_symbol(buf: &mut LatexBuffer, kind: SymbolKind) {
+    let start = buf.len();
+    write_symbol_spelling(buf, kind, "?");
+    let written = buf.get(start..).unwrap_or_default().to_owned();
+    buf.truncate_text(start);
+    if written == "?" {
+        buf.push_str("\\mathord{}");
+    } else {
+        buf.push_str(&written.replacen('?', "", 1));
+    }
+}
+
 fn write_symbol_spelling(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) {
     // A null `\middle.` below the fence's own list.
     if kind == SymbolKind::Fence && s.is_empty() {
         buf.push_str("\\mathord{}");
         return;
     }
-    // An empty symbol (`<mo/>`) draws nothing, so it writes nothing, as an
-    // empty `<mi/>` does: a slot that needs a placeholder braces it (`{}`).
     let Some(ch) = s.chars().next() else {
+        write_empty_symbol(buf, kind);
         return;
     };
     let is_compound = s.len() > ch.len_utf8();
@@ -4848,12 +4842,6 @@ fn write_script_base(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
         write_idotsint(buf);
         return;
     }
-    // An empty symbol is an atom: `{}` would be an empty base, whose scripts
-    // the reader puts before the atom after it.
-    if is_empty_symbol(arena, id) {
-        buf.push_str("{\\mathord{}}");
-        return;
-    }
     if !is_script_base_token(arena, id) {
         write_braced(buf, arena, id);
         return;
@@ -4887,19 +4875,9 @@ fn written_script_content(arena: &AstArena, mut id: NodeId) -> NodeId {
                     .children(span)
                     .iter()
                     .copied()
-                    // An empty symbol writes nothing either.
-                    .filter(|&child| !is_empty_row(arena, child) && !is_empty_symbol(arena, child));
+                    .filter(|&child| !is_empty_row(arena, child));
                 match (children.next(), children.next()) {
                     (Some(only), None) => only,
-                    // Only empty symbols (and rows): an atom, as one is.
-                    (None, _) => {
-                        return arena
-                            .children(span)
-                            .iter()
-                            .copied()
-                            .find(|&child| is_empty_symbol(arena, child))
-                            .unwrap_or(id);
-                    },
                     _ => return id,
                 }
             },
@@ -5044,47 +5022,10 @@ fn would_merge_with_buffer(buf: &str, arena: &AstArena, id: NodeId) -> bool {
         CompactNode::Number(_) => last.is_ascii_digit(),
         CompactNode::Identifier(sid) => {
             let s = arena.str_val(sid);
-            last.is_ascii_alphanumeric()
-                && s.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+            let first = s.chars().next().unwrap_or('?');
+            last.is_ascii_alphanumeric() && first.is_ascii_alphabetic()
         },
         _ => false,
-    }
-}
-
-/// An empty symbol (`<mo/>`), which draws nothing.
-fn is_empty_symbol(arena: &AstArena, id: NodeId) -> bool {
-    matches!(*arena.node(id), CompactNode::Symbol(_, sid) if arena.str_val(sid).is_empty())
-}
-
-/// Whether `id`, written right after the buffer, would continue the number
-/// the buffer ends with.
-#[cold]
-fn would_join_number(buf: &str, arena: &AstArena, id: NodeId) -> bool {
-    if !buf.ends_with(|ch: char| ch.is_ascii_digit() || ch == '.' || ch == ',') {
-        return false;
-    }
-    // The leaf written first after the empty symbol: a number, or a letter
-    // or symbol whose text is written as it is and starts with a digit
-    // (`<mi>2</mi>`), reads as part of the number before.
-    let mut id = id;
-    loop {
-        match *arena.node(id) {
-            CompactNode::Number(sid)
-            | CompactNode::Identifier(sid)
-            | CompactNode::Symbol(_, sid) => {
-                return arena
-                    .str_val(sid)
-                    .starts_with(|ch: char| ch.is_ascii_digit() || ch == '.' || ch == ',');
-            },
-            CompactNode::Subscript { base, .. }
-            | CompactNode::Superscript { base, .. }
-            | CompactNode::SubSup { base, .. } => id = base,
-            CompactNode::Row(span) => match arena.children(span).first() {
-                Some(&first) => id = first,
-                None => return false,
-            },
-            _ => return false,
-        }
     }
 }
 
