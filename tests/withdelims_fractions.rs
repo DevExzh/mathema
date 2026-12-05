@@ -394,10 +394,6 @@ fn genfrac_delimiters_are_those_tex_or_katex_takes() {
     assert_eq!(raw(&once), once);
 }
 
-/// A `\genfrac` between delimiters, whose delimiters TeX sizes as a
-/// fraction's, stays one through MathML, apart from the same fraction in
-/// `\left`…`\right`, with or without a rule thickness.
-#[cfg(feature = "render")]
 /// TeX skips `\relax` before a delimiter, and so does the reader: every
 /// delimiter `\genfrac` takes is the same delimiter after it, braced or bare,
 /// and none is read as the null delimiter or reported as no delimiter.
@@ -510,6 +506,10 @@ fn genfrac_delimiter_after_relax_is_kept() {
     }
 }
 
+/// A `\genfrac` between delimiters, whose delimiters TeX sizes as a
+/// fraction's, stays one through MathML, apart from the same fraction in
+/// `\left`…`\right`, with or without a rule thickness.
+#[cfg(feature = "render")]
 #[test]
 fn delimited_genfrac_keeps_its_delimiter_sizing_through_mathml() {
     let options = mathema::RenderOptions::default()
