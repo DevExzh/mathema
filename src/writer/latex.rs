@@ -675,10 +675,12 @@ fn write_escaped_undefined_command(
         }
         // On the next read the group's first node follows the `\{` in one
         // row, so it gets the space `write_sequence` puts before a node with
-        // leading scripts.
+        // leading scripts, or before a group that starts with a script on an
+        // empty base (`{{}^{\prime}\displaystyle x}`, whose script the style
+        // switch keeps from the `x`).
         if children
             .first()
-            .is_some_and(|&first| has_visible_prescripts(arena, first))
+            .is_some_and(|&first| is_leading_script_group(arena, None, first))
         {
             buf.push(' ');
         }
@@ -1369,7 +1371,9 @@ fn write_empty_base_script_markers(buf: &mut LatexBuffer, arena: &AstArena, scri
 }
 
 /// Leading scripts, or the group they are read back as where their base can
-/// take none (`{{}_{s}/}`).
+/// take none (`{{}_{s}/}`). The sequence writer asks it for every node:
+/// kept inline there although the escaped-group writer calls it too.
+#[inline(always)]
 fn is_leading_script_group(arena: &AstArena, prev: Option<NodeId>, id: NodeId) -> bool {
     // A row written without braces is its one written child.
     if let CompactNode::Row(span) = *arena.node(id)

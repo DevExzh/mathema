@@ -835,3 +835,49 @@ fn dangerous_commands_are_never_live() {
     let read = mathema::from_latex(r"\mycommand{a}").unwrap();
     assert_eq!(read.to_latex_with(&keep).unwrap(), r"\mycommand{a}");
 }
+
+/// Parse, normalize and write with the compact API, as `fuzz_latex_roundtrip`
+/// does (`convert` drops colours first).
+fn raw_latex(input: &str) -> String {
+    use mathema::ast::normalize::normalize_compact_expr;
+    use mathema::reader::Reader;
+    use mathema::reader::latex::LatexReader;
+    use mathema::writer::Writer;
+    use mathema::writer::latex::LatexWriter;
+    let config = Config::default();
+    let mut read = LatexReader::parse_compact(input, &config).unwrap();
+    normalize_compact_expr(&mut read.expr).unwrap();
+    LatexWriter::write_compact(&read.expr, &config).unwrap()
+}
+
+#[test]
+fn an_escaped_group_starting_with_a_scripted_empty_group_is_set_off() {
+    // Found by fuzzing: a group whose first node is a row that starts with a
+    // script on an empty base (a style switch keeps it from the `x`) is set
+    // off from the `\{` before it, as the sequence writer sets it off when it
+    // reads back as part of one row.
+    for (input, expected) in [
+        (
+            r"\foo{{{'\displaystyle x}}\int}",
+            r"\mathord{\text{\textbackslash{}foo}\{ {{}^{\prime}\displaystyle x}\int{}\}}",
+        ),
+        (
+            r"\left({\ahpha {{{' \displaystyle x}} \int }\textcolor{}{x}}\right)",
+            r"\left( \mathord{\text{\textbackslash{}ahpha}\{ {{}^{\prime}\displaystyle x}\int{}\}}\mathord{x} \right)",
+        ),
+        (
+            r"\foo{{{}_]\displaystyle x}y}",
+            r"\mathord{\text{\textbackslash{}foo}\{ {{}_{]}\displaystyle x}y\}}",
+        ),
+    ] {
+        let first = raw_latex(input);
+        assert_eq!(first, expected, "{input}");
+        assert_eq!(raw_latex(&first), first, "{input} is not stable");
+        let converted = latex_default(input);
+        assert_eq!(
+            latex_default(&converted),
+            converted,
+            "{input} is not stable"
+        );
+    }
+}
