@@ -20,7 +20,7 @@ use super::chars::{
 };
 use crate::ast::arena::AstArena;
 use crate::ast::compact::{CompactNode, NodeId, NodeSpan, StrId};
-use crate::ast::normalize::{can_take_prescripts, takes_limits};
+use crate::ast::normalize::can_take_prescripts;
 use crate::ast::style::MathStyle;
 use crate::ast::{
     AccentPosition, ColumnAlign, DisplayStyle, FontSize, FractionKind, LimitStyle, PhantomKind,
@@ -1072,20 +1072,9 @@ impl<'a> Encoder<'a> {
                 continue;
             }
             // An empty-base script means what normalization makes of it: a
-            // limit or script of a big operator or function name before it,
-            // or a leading script of the node after it (written as MathType
-            // does, with tvSU_PRECEDES directly before that node). Otherwise
-            // it keeps its own empty base (`x{}_1`), as in TeX.
-            if let Some(&script) = ids.get(i + 1)
-                && let Some((sub, sup)) = self.empty_base_scripts(script)
-                && self.attaches_to_previous(ids, i + 1)
-            {
-                self.enter()?;
-                self.scripts(size, ids[i], sub, sup)?;
-                self.depth -= 1;
-                i += 2;
-                continue;
-            }
+            // leading script of the node after it (written as MathType does,
+            // with tvSU_PRECEDES directly before that node). Otherwise it
+            // keeps its own empty base (`x{}_1`, `\lim{}_x`), as in TeX.
             if let Some((sub, sup)) = self.empty_base_scripts(ids[i])
                 && let Some(next) = self.prescript_target(ids, i)
             {
@@ -1108,17 +1097,6 @@ impl<'a> Encoder<'a> {
         ids.get(i + 1).copied().filter(|&next| {
             self.empty_base_scripts(next).is_none() && can_take_prescripts(*self.arena.node(next))
         })
-    }
-
-    /// Whether normalization attaches the empty-base script at `i` to the
-    /// node before it: as a limit of a big operator or function name. As in
-    /// `normalize_compact_span` this departs from TeX for `\lim{}_x` and
-    /// `\operatorname{f}{}_1` (TeX sets the script on an empty atom); every
-    /// other empty-base script keeps its empty base.
-    fn attaches_to_previous(&self, ids: &[NodeId], i: usize) -> bool {
-        i.checked_sub(1)
-            .and_then(|p| ids.get(p))
-            .is_some_and(|&prev| takes_limits(self.arena, *self.arena.node(prev)))
     }
 
     // ── Nodes ──────────────────────────────────────────────────────────

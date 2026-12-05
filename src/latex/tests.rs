@@ -718,10 +718,11 @@ fn bare_large_operator_before_a_sibling_uses_the_nary_body_spelling() {
             "<math><mo>∫</mo><mo>∥</mo><mi>x</mi></math>",
             r"\int {\parallel}x",
         ),
-        // An empty `<mi/>` script base is an empty base: a limit here.
+        // An empty `<mi/>` script base is an empty base, after an operator
+        // too, as TeX reads `\int{}^2`: the script leads what follows.
         (
             "<math><mo>∫</mo><msup><mi></mi><mn>2</mn></msup><mi>x</mi></math>",
-            r"{\int}^{2}x",
+            r"\int {{}^{2}x}",
         ),
         (
             "<math><msup><mi></mi><mn>2</mn></msup><mi>x</mi></math>",

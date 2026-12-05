@@ -2972,37 +2972,19 @@ impl<'a> Decoder<'a> {
         };
         let base = out[at];
         let own = self.node_colors.get(&base).copied();
-        // Normalization gives scripts on nothing after a function name to it.
-        let name = at
-            .checked_sub(1)
-            .map(|before| out[before])
-            .filter(|&before| {
-                self.scripts_on_nothing(base).is_some()
-                    && crate::ast::normalize::takes_limits(&self.arena, *self.arena.node(before))
-                    && self.node_colors.get(&before).copied() == own
-            });
-        let carrier = name.unwrap_or(base);
-        let same_color = own == color || self.nucleus_color(carrier) == Some(color);
+        // Scripts on nothing keep their base after a function name too, as
+        // normalization leaves them: the prime is theirs.
+        let same_color = own == color || self.nucleus_color(base) == Some(color);
         // Each prime may nest the base deeper: a flat line of scripts and
         // primes must not reach the depth limit.
         if !same_color
-            || name.is_none() && !self.takes_prime(base)
-            || self.is_long_chain(carrier)
-            || self.has_many_primes(carrier)
+            || !self.takes_prime(base)
+            || self.is_long_chain(base)
+            || self.has_many_primes(base)
         {
             return Ok(None);
         }
-        let Some((name, (sub, sup))) = name.zip(self.scripts_on_nothing(base)) else {
-            out.truncate(at);
-            return Ok(Some(base));
-        };
-        let slots = ScriptSlots {
-            sub,
-            sup,
-            color: own,
-        };
-        let base = self.script_node(name, slots)?;
-        out.truncate(at - 1);
+        out.truncate(at);
         Ok(Some(base))
     }
 

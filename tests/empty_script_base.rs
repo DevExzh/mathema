@@ -14,6 +14,19 @@ fn latex(input: &str) -> String {
     convert(input, Format::LaTeX, Format::LaTeX).unwrap()
 }
 
+/// The LaTeX of the parsed, normalized tree, without `convert`'s passes.
+fn raw_latex(input: &str) -> String {
+    use mathema::ast::normalize::normalize_compact_expr;
+    use mathema::reader::Reader;
+    use mathema::reader::latex::LatexReader;
+    use mathema::writer::Writer;
+    use mathema::writer::latex::LatexWriter;
+    let config = mathema::Config::default();
+    let mut parsed = LatexReader::parse_compact(input, &config).unwrap();
+    normalize_compact_expr(&mut parsed.expr).unwrap();
+    LatexWriter::write_compact(&parsed.expr, &config).unwrap()
+}
+
 fn mathml_body(input: &str) -> String {
     let mathml = convert(input, Format::LaTeX, Format::MathML).unwrap();
     let start = mathml.find('>').unwrap() + 1;
@@ -166,16 +179,69 @@ fn unicode_math_writes_the_empty_base_as_an_invisible_group() {
     }
 }
 
-/// A function name or big operator takes a script after an empty group as
-/// its limit or script, unlike TeX (where `\lim{}_x` sets x as a detached
-/// subscript): this keeps MathML such as `<mo>lim</mo><msub><mrow/>…` and
-/// `<mo>∫</mo><msub><mrow/>…`, as TeX-to-MathML converters write limits,
-/// attached to the operator.
+/// A script after an empty group is the empty group's after a function name
+/// or big operator too, as in TeX: `\lim{}_x` sets x beside an empty atom,
+/// not under lim (pdfLaTeX: 19.57pt against 13.89pt for `\lim_x`).
 #[test]
-fn operators_still_take_a_script_after_an_empty_group_as_limit() {
-    assert_eq!(latex(r"\lim{}_x"), r"\lim_x");
-    assert_eq!(latex(r"\max{}_x"), r"\max_x");
-    assert_eq!(latex(r"\operatorname{f}{}_1"), latex(r"\operatorname{f}_1"));
+fn operators_leave_a_script_after_an_empty_group_on_it() {
+    for (input, written) in [
+        (r"\lim{}_x", r"\lim{}_{x}"),
+        (r"\max{}^2", r"\max{}^{2}"),
+        (r"\operatorname{f}{}_1", r"\operatorname{f}{}_{1}"),
+        (r"\mathop{T}{}_a", r"\mathop{T}{}_{a}"),
+        (r"\lim{}_x a", r"\lim {{}_{x}a}"),
+        (r"\sin{}^2 x", r"\sin {{}^{2}x}"),
+    ] {
+        assert_eq!(latex(input), written, "{input}");
+        assert_eq!(latex(written), written, "{input}");
+        assert_eq!(raw_latex(input), written, "{input}");
+        assert_eq!(raw_latex(written), written, "{input}");
+        let mathml = convert(input, Format::LaTeX, Format::MathML).unwrap();
+        assert!(!mathml.contains("<munder>"), "{input}: {mathml}");
+        assert!(
+            mathml.contains("<msub><mrow></mrow>")
+                || mathml.contains("<msup><mrow></mrow>")
+                || mathml.contains("<mprescripts/>"),
+            "{input}: {mathml}"
+        );
+    }
+    assert_ne!(latex(r"\lim{}_x"), latex(r"\lim_x"));
+}
+
+/// `\relax`, `\nonumber` and `\notag` add nothing to TeX's list: a script
+/// after them is the atom's before them, a limit of an operator too.
+#[test]
+fn scripts_see_through_what_adds_nothing_to_the_list() {
+    for (input, written) in [
+        (r"\lim\relax_x a", r"\lim_xa"),
+        (r"\lim\relax\relax_x", r"\lim_x"),
+        (r"\int\relax_a^b f", r"\int_a^b f"),
+        (r"\det\nonumber^a", r"\det^a"),
+        (r"\max\notag_b", r"\max_b"),
+        (r"a\relax_b c", r"a_bc"),
+        (r"x_a\relax^b", r"x_a^b"),
+        (
+            r"\begin{matrix}\lim\relax_x\end{matrix}",
+            r"\begin{matrix} \lim_x \end{matrix}",
+        ),
+        // An empty group is an atom: the script stays on it.
+        (r"\lim{}\relax_x", r"\lim{}_{x}"),
+        (r"\lim{\relax}_x", r"\lim{}_{x}"),
+    ] {
+        assert_eq!(latex(input), written, "{input}");
+        assert_eq!(raw_latex(input), written, "{input}");
+        assert_eq!(latex(written), written, "{input}");
+    }
+    // The metadata is still reported as dropped.
+    let lenient = mathema::Config::default().with_strictness(mathema::Strictness::Lenient);
+    let read = mathema::from_latex_with(r"\det\nonumber^a", &lenient).unwrap();
+    assert!(
+        read.diagnostics().iter().any(|d| d
+            .message
+            .contains(r"\nonumber equation metadata was dropped")),
+        "{:?}",
+        read.diagnostics()
+    );
 }
 
 #[cfg(feature = "render")]

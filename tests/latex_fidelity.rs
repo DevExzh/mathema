@@ -161,7 +161,7 @@ fn empty_symbol_before_a_combining_mark_is_a_question_mark() {
 fn genfrac_large_operator_is_no_delimiter() {
     for (input, latex) in [
         (r"\genfrac\intop{}{}{}{a}{b}", r"\frac{a}{b}"),
-        (r"\genfrac(\sum{}{}{a}{b}", r"\genfrac{(}{}{}{}{a}{b}"),
+        (r"\genfrac(\sum{}{}{a}{b}", r"\genfrac{(}{.}{}{}{a}{b}"),
     ] {
         let (out, diagnostics) = convert_with_config_and_diagnostics(
             input,

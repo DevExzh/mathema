@@ -128,8 +128,10 @@ fn native_side_limit_stays_side_limit() {
     }
 }
 
+/// A subscript on an empty base after a function name is drawn beside that
+/// empty base, as in TeX (`\lim{}_x`): no limit of the name.
 #[test]
-fn empty_side_limit_attaches_to_a_preceding_named_operator() {
+fn empty_base_subscript_after_a_named_operator_keeps_its_base() {
     for operator in ["lim", "max"] {
         let source = format!(
             r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>{operator}</m:t></m:r><m:sSub><m:e></m:e><m:sub><m:r><m:t>x</m:t></m:r></m:sub></m:sSub></m:oMath>"#
@@ -138,23 +140,17 @@ fn empty_side_limit_attaches_to_a_preceding_named_operator() {
         let mathml = parsed.to_mathml().unwrap();
         assert!(
             mathml.contains(&format!(
-                r#"<msub><mo lspace="0.1667em" rspace="0.1667em">{operator}</mo>"#
+                r#">{operator}</mo><msub><mrow></mrow><mi>x</mi></msub>"#
             )),
             "{mathml}"
         );
+        let latex = parsed.to_latex().unwrap();
+        assert!(latex.ends_with(r"{}_{x}"), "{latex}");
         for options in dialects() {
             let (written, diagnostics) = parsed.to_omml_with_options(&options).unwrap();
-            assert!(written.contains("<m:sSub>"), "{written}");
+            assert!(written.contains("<m:sSub><m:e></m:e>"), "{written}");
             assert!(diagnostics.is_empty(), "{operator}: {diagnostics:?}");
-            assert!(
-                from_omml(&written)
-                    .unwrap()
-                    .to_mathml()
-                    .unwrap()
-                    .contains(&format!(
-                        r#"<msub><mo lspace="0.1667em" rspace="0.1667em">{operator}</mo>"#
-                    ))
-            );
+            assert_eq!(from_omml(&written).unwrap().to_mathml().unwrap(), mathml);
         }
     }
 }

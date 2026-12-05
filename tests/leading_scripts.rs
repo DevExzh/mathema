@@ -106,34 +106,30 @@ fn unicode_math_leading_scripts_use_the_parenthesized_form() {
     assert_eq!(bases(&half.expr()).len(), 1, "{:?}", half.expr());
 }
 
-/// A script after a big operator is its limit, as TeX-to-MathML converters
-/// write `\int_C`: `<mo>∫</mo><msub><mrow/><mi>C</mi></msub>`.
+/// A script on nothing after a big operator or function name is no limit of
+/// it, in MathML as in TeX (`\int{}_C`): `<mo>∫</mo><msub><mrow/><mi>C</mi>`
+/// draws C beside an empty base. It leads what follows, if anything.
 #[test]
-fn empty_base_script_after_a_big_operator_is_its_limit() {
+fn empty_base_script_after_a_big_operator_is_no_limit() {
     let normalized = |mathml: &str| {
         let mut compact = from_mathml(mathml).unwrap().compact_expr().clone();
         mathema::ast::normalize::normalize_compact_expr(&mut compact).unwrap();
         compact.to_math_expr()
     };
     let integral = "<math><mo>∫</mo><msub><mrow/><mi>C</mi></msub><mrow><mo>(</mo><mi>z</mi><mo>)</mo></mrow></math>";
-    assert!(bases(&normalized(integral)).is_empty());
+    assert_eq!(bases(&normalized(integral)).len(), 1);
     assert_eq!(
         convert(integral, Format::MathML, Format::LaTeX).unwrap(),
-        // The group stays one atom: after the operator `(` would not be
-        // set apart by the thin space an ordinary atom is.
-        r"{\int}_C{(z)}"
-    );
-    let power =
-        "<math><mo>∫</mo><msub><mrow/><mi>C</mi></msub><msup><mi>z</mi><mi>n</mi></msup></math>";
-    assert!(bases(&normalized(power)).is_empty());
-    assert!(
-        convert(power, Format::MathML, Format::LaTeX)
-            .unwrap()
-            .starts_with(r"{\int}_C")
+        r"\int {{}_{C}\mathord{(z)}}"
     );
     let lim =
         "<math><mi>lim</mi><msub><mrow/><mi>n</mi></msub><msup><mi>a</mi><mi>n</mi></msup></math>";
-    assert!(bases(&normalized(lim)).is_empty());
+    assert_eq!(bases(&normalized(lim)).len(), 1);
+    let alone = "<math><mo>lim</mo><msub><mrow/><mi>n</mi></msub></math>";
+    assert_eq!(
+        convert(alone, Format::MathML, Format::LaTeX).unwrap(),
+        r"\lim{}_{n}"
+    );
 }
 
 fn normalized(result: &mathema::ConvertResult) -> mathema::MathExpr {
@@ -142,9 +138,11 @@ fn normalized(result: &mathema::ConvertResult) -> mathema::MathExpr {
     compact.to_math_expr()
 }
 
-/// A script after a function name is that function's script (or limit).
+/// A script on nothing after a function name is no script of it, as in TeX
+/// (`\sin{}^2 x` sets 2 beside an empty atom): it leads what follows, in
+/// every format.
 #[test]
-fn empty_base_script_after_a_function_name_is_its_script() {
+fn empty_base_script_after_a_function_name_leads_what_follows() {
     let latex = [
         r"\sin {}^2 x",
         r"\log {}_2 x",
@@ -153,7 +151,7 @@ fn empty_base_script_after_a_function_name_is_its_script() {
     ];
     for input in latex {
         let result = from_latex(input).unwrap();
-        assert!(bases(&normalized(&result)).is_empty(), "{input}");
+        assert_eq!(bases(&normalized(&result)).len(), 1, "{input}");
         for format in [
             Format::LaTeX,
             Format::MathML,
@@ -164,7 +162,7 @@ fn empty_base_script_after_a_function_name_is_its_script() {
             let written = convert(input, Format::LaTeX, format).unwrap();
             let back = convert(&written, format, Format::MathML).unwrap();
             assert!(
-                !back.contains("mprescripts"),
+                back.contains("mprescripts"),
                 "{input} via {format:?}: {back}"
             );
         }
@@ -174,14 +172,16 @@ fn empty_base_script_after_a_function_name_is_its_script() {
         "<math><mo>log</mo><msub><mrow/><mn>2</mn></msub><mi>x</mi></math>",
     ];
     for input in mathml {
-        assert!(
-            bases(&normalized(&from_mathml(input).unwrap())).is_empty(),
+        assert_eq!(
+            bases(&normalized(&from_mathml(input).unwrap())).len(),
+            1,
             "{input}"
         );
         let omml = convert(input, Format::MathML, Format::Omml).unwrap();
-        assert!(!omml.contains("m:sPre"), "{input}: {omml}");
-        assert!(
-            bases(&normalized(&from_omml(&omml).unwrap())).is_empty(),
+        assert!(omml.contains("m:sPre"), "{input}: {omml}");
+        assert_eq!(
+            bases(&normalized(&from_omml(&omml).unwrap())).len(),
+            1,
             "{omml}"
         );
     }
@@ -402,15 +402,14 @@ fn write_raw(source: &str) -> String {
 
 /// Leading scripts on a bare space are written as an empty-base script and
 /// the space, and read back as those two nodes: they are spaced as any
-/// empty-base script, and grouped after a node that would take the script as
-/// its limit.
+/// empty-base script, after a function name too.
 #[test]
 fn leading_scripts_on_a_space_are_written_as_a_fixed_point() {
     for (source, want) in [
         (r"+\prescript{a}{b}{~}", r"+{}_{b}^{a}\ "),
         (r"x=\prescript{a}{b}{\,}y", r"x={}_{b}^{a}\,y"),
-        (r"\sin\prescript{a}{b}{~}", r"\sin {{}_{b}^{a}\ }"),
-        (r"\lim\prescript{a}{b}{\,}x", r"\lim {{}_{b}^{a}\,}x"),
+        (r"\sin\prescript{a}{b}{~}", r"\sin{}_{b}^{a}\ "),
+        (r"\lim\prescript{a}{b}{\,}x", r"\lim{}_{b}^{a}\,x"),
         (
             r"\sin\color{red}\prescript{a}{b}{~}",
             r"\sin \textcolor{red}{{}_{b}^{a}\ }",

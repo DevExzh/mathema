@@ -3,7 +3,6 @@ use crate::ast::compact::{self, CompactExpr, CompactNode, NodeId, NodeSpan, StrI
 use crate::ast::style::MathStyle;
 use crate::ast::*;
 use crate::error::{Config, Diagnostic, DiagnosticKind, LatexProfile, Result, TypesettingPolicy};
-use crate::unicode::decode_script_scalar;
 use crate::unicode::fonts::style_to_latex_font;
 use crate::unicode::symbols::{
     UNNAMED_NARY, is_latex_nary, latex_to_unicode, mapped_symbol_kind, nary_op_to_latex,
@@ -523,9 +522,8 @@ fn write_sequence(
         // `x_1`. The standalone branch above writes it so. Two bases need
         // the pair written together: the parser would take the `{}` after an
         // operator with an empty body as its body, and a bare `\middle|`
-        // would take the script. (Normalization still makes such a script
-        // the limit of a function name or big operator before it, unlike
-        // TeX: `\lim{}_x` is written `\lim_x`.)
+        // would take the script. After a function name or big operator the
+        // script stays on its empty base too: `\lim{}_x` is not `\lim_x`.
         let middle = matches!(*arena.node(id), CompactNode::Middle(sid)
             if writes_as_nested_middle(arena.str_val(sid)));
         if i + 1 < children.len()
@@ -589,14 +587,10 @@ fn write_sequence(
         let output_start = buf.len();
         // Leading scripts on a bare space are written as an empty-base script
         // and the space, `{}_{b}^{a}\ `, and read back as those two nodes: no
-        // separator before them, as before any empty-base script. After a node
-        // that takes limits the script would be read as its limit, so the
-        // pair is written as a group there (`\sin {{}_{b}^{a}\ }`).
+        // separator before them, as before any empty-base script, after a
+        // function name or big operator too (`\sin{}_{b}^{a}\ `).
         let bare_space_scripts = prescript_has_non_attachable_base(arena, id);
-        let group_bare_space_scripts = bare_space_scripts
-            && prev
-                .is_some_and(|prev| crate::ast::normalize::takes_limits(arena, *arena.node(prev)));
-        if i > 0 && (!bare_space_scripts || group_bare_space_scripts) {
+        if i > 0 && !bare_space_scripts {
             // A leading-script group is always set off by a space, so that the
             // spacing does not depend on how the node before is classified
             // (a minus read back as a binary operator gets one anyway).
@@ -625,10 +619,6 @@ fn write_sequence(
         }
         if is_script_node(arena, id) && !is_script_with_empty_base(arena, id) {
             write_script_node(buf, arena, id);
-        } else if group_bare_space_scripts {
-            buf.push('{');
-            write_node(buf, arena, id);
-            buf.push('}');
         } else {
             write_node(buf, arena, id);
             // An empty-body nary operator followed by another node needs an
@@ -1878,13 +1868,17 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                     den,
                     thickness,
                 } = *arena.node(*id)
-                && writes_as_genfrac_delimiter(open_str)
-                && writes_as_genfrac_delimiter(close_str)
+                && writes_as_genfrac_delimiter(open_str, true)
+                && writes_as_genfrac_delimiter(close_str, false)
             {
                 buf.push_str("\\genfrac");
+                // amsmath's `\genfrac` reads an empty delimiter beside another
+                // as no argument (TeX then takes the next token for the
+                // second delimiter): spell that null delimiter `.`.
+                let null = !(open_str.is_empty() && close_str.is_empty());
                 for delim in [open_str, close_str] {
                     buf.push('{');
-                    if !delim.is_empty() {
+                    if null || !delim.is_empty() {
                         write_delim(buf, delim);
                     }
                     buf.push('}');
@@ -4207,13 +4201,31 @@ fn writes_as_delimiter(delim: &str) -> bool {
     }
 }
 
-/// [`writes_as_delimiter`] for a `\genfrac` delimiter, which is written in a
-/// group: there `'` and a Unicode superscript or subscript digit read as a
-/// script, not as the glyph.
-fn writes_as_genfrac_delimiter(delim: &str) -> bool {
-    writes_as_delimiter(delim)
-        && delim != "'"
-        && single_char(delim).is_none_or(|ch| decode_script_scalar(ch).is_none())
+/// Whether `delim` is written as a `\genfrac` delimiter on the left (`left`)
+/// or the right that the reader takes as one: nothing, or what
+/// [`write_delim`] spells it as is a delimiter TeX or KaTeX takes there (see
+/// `latex::parse::is_genfrac_delimiter`). Any other is written with
+/// `\left`…`\right`.
+fn writes_as_genfrac_delimiter(delim: &str, left: bool) -> bool {
+    let Some(ch) = single_char(delim) else {
+        return delim.is_empty();
+    };
+    let mut name = String::from("\\");
+    let token = if crate::unicode::symbols::is_tex_delimiter(ch)
+        && let Some(command) = delimiter_command(ch, None)
+    {
+        name.push_str(command);
+        name.as_str()
+    } else {
+        match delim {
+            "\\" => "\\backslash",
+            "{" => "\\{",
+            "}" => "\\}",
+            "\u{2016}" => "\\|",
+            spelled => spelled,
+        }
+    };
+    crate::latex::parse::is_genfrac_delimiter(token, left)
 }
 
 /// [`writes_as_delimiter`] for a `\middle` below the fence's own list, where the

@@ -348,6 +348,100 @@ fn package_delimiter(name: &str) -> Option<char> {
     }
 }
 
+/// The source of a `\genfrac` delimiter argument from `consumed`, the text
+/// that reading it took: its group's body without surrounding white space or
+/// the `\relax` TeX skips before a delimiter, or its one token.
+fn genfrac_delimiter_token(consumed: &str) -> &str {
+    let consumed = consumed.trim();
+    let Some(body) = consumed
+        .strip_prefix('{')
+        .and_then(|rest| rest.strip_suffix('}'))
+    else {
+        return consumed;
+    };
+    let mut body = body.trim();
+    while let Some(rest) = strip_control_word(body, "relax") {
+        body = rest.trim_start();
+    }
+    body
+}
+
+/// Whether `token`, the source of a `\genfrac` delimiter argument (see
+/// [`genfrac_delimiter_token`]), is a delimiter on its side (`left`). TeX
+/// takes a character with a delimiter code (`( ) [ ] < > / |`, and `.` for
+/// none) or a control sequence defined by `\delimiter`: LaTeX's, amsmath's
+/// `\lvert` family, amssymb's corners and stmaryrd's `\llbracket` and
+/// `\rrbracket`. KaTeX draws an opening symbol of its delimiter list on the
+/// left and a closing one on the right, which adds `\lparen`, `\rparen` and
+/// the Unicode brackets. pdfLaTeX reports anything else as "Missing
+/// delimiter (. inserted)" and sets the null delimiter, and KaTeX drops it
+/// without a word: it is read as no delimiter, with a warning.
+pub(crate) fn is_genfrac_delimiter(token: &str, left: bool) -> bool {
+    if let Some(name) = token.strip_prefix('\\') {
+        return matches!(
+            name,
+            "{" | "}"
+                | "|"
+                | "lbrace"
+                | "rbrace"
+                | "lbrack"
+                | "rbrack"
+                | "langle"
+                | "rangle"
+                | "lfloor"
+                | "rfloor"
+                | "lceil"
+                | "rceil"
+                | "vert"
+                | "Vert"
+                | "lvert"
+                | "rvert"
+                | "lVert"
+                | "rVert"
+                | "backslash"
+                | "uparrow"
+                | "downarrow"
+                | "updownarrow"
+                | "Uparrow"
+                | "Downarrow"
+                | "Updownarrow"
+                | "lgroup"
+                | "rgroup"
+                | "lmoustache"
+                | "rmoustache"
+                | "arrowvert"
+                | "Arrowvert"
+                | "bracevert"
+                | "ulcorner"
+                | "urcorner"
+                | "llcorner"
+                | "lrcorner"
+                | "llbracket"
+                | "rrbracket"
+        ) || name == if left { "lparen" } else { "rparen" };
+    }
+    let mut chars = token.chars();
+    let (Some(ch), None) = (chars.next(), chars.next()) else {
+        return false;
+    };
+    matches!(ch, '(' | ')' | '[' | ']' | '<' | '>' | '/' | '|' | '.')
+        || if left {
+            matches!(
+                ch,
+                '\u{27E8}' | '\u{230A}' | '\u{2308}' | '\u{27EE}' | '\u{23B0}'
+            )
+        } else {
+            matches!(
+                ch,
+                '\u{27E9}' | '\u{230B}' | '\u{2309}' | '\u{27EF}' | '\u{23B1}'
+            )
+        }
+}
+
+/// The commands TeX adds nothing to a math list for, which scripts after them
+/// see through (see `skip_transparent_before_field`).
+const TRANSPARENT_COMMANDS: [&str; 3] = ["relax", "nonumber", "notag"];
+
 fn classify_char(c: char) -> SymbolKind {
     // All callers guard with is_symbol_byte.
     crate::unicode::symbols::ascii_class(c)
@@ -3382,9 +3476,12 @@ impl LatexCompactParser {
     #[inline]
     fn parse_scripts<'a>(&mut self, input: &'a str, base: NodeId) -> IResult<&'a str, NodeId> {
         let start = &input[self.skip_script_ws(input.as_bytes())..];
+        let skipped = start;
+        let start = self.skip_transparent_before_field(start, false);
         if self.script_marker_at(start).is_none() {
             return Ok((start, base));
         };
+        self.report_skipped_metadata(&skipped[..skipped.len() - start.len()]);
         // `parse_element` returns an infix fraction command before its scripts.
         debug_assert!(!self.is_infix_marker_id(base));
         let (rest, (sub, sup)) = self
@@ -3433,6 +3530,72 @@ impl LatexCompactParser {
         Ok((rest, self.arena.push_node(node)))
     }
 
+    /// `input` after the commands at its start that TeX adds nothing to the
+    /// list for (`\relax`, and amsmath's `\nonumber` and `\notag`, which only
+    /// set a flag) when a script (or, with `placement`, a placement control)
+    /// follows them, else `input`. What follows them is a field of the atom
+    /// before: `\lim\relax_x` is `\lim_x`.
+    #[inline]
+    fn skip_transparent_before_field<'a>(&self, input: &'a str, placement: bool) -> &'a str {
+        // Each transparent command starts `\r` or `\n`.
+        if !matches!(input.as_bytes(), [b'\\', b'r' | b'n', ..]) {
+            return input;
+        }
+        self.skip_transparent_commands(input, placement)
+    }
+
+    #[cold]
+    fn skip_transparent_commands<'a>(&self, input: &'a str, placement: bool) -> &'a str {
+        let mut rest = input;
+        while let Some(after) = TRANSPARENT_COMMANDS
+            .iter()
+            .find_map(|name| strip_control_word(rest, name))
+        {
+            rest = &after[self.skip_script_ws(after.as_bytes())..];
+        }
+        if rest.len() != input.len()
+            && (self.script_marker_at(rest).is_some()
+                || placement && consume_limit_modifiers(rest).1.is_some())
+        {
+            rest
+        } else {
+            input
+        }
+    }
+
+    /// Report the equation metadata in `skipped`, the source
+    /// [`Self::skip_transparent_before_field`] skipped, as reading it as an
+    /// element would.
+    #[inline]
+    fn report_skipped_metadata(&mut self, skipped: &str) {
+        if !skipped.is_empty() {
+            self.report_metadata_in(skipped);
+        }
+    }
+
+    #[cold]
+    fn report_metadata_in(&mut self, skipped: &str) {
+        let mut rest = skipped;
+        while let Some(at) = rest.find('\\') {
+            rest = &rest[at..];
+            for name in ["nonumber", "notag"] {
+                if strip_control_word(rest, name).is_some() {
+                    self.warn_dropped_equation_metadata(name);
+                }
+            }
+            rest = &rest[1..];
+        }
+    }
+
+    fn warn_dropped_equation_metadata(&mut self, name: &str) {
+        self.warn_with_code(
+            format!(
+                "\\{name} equation metadata was dropped; equation numbering is not represented"
+            ),
+            DiagnosticCode::ReaderInterpretation,
+        );
+    }
+
     /// Parse a sequence of scripts with `\limits`/`\nolimits` controls that
     /// may occur before, between, or after the script fields. The last
     /// placement modifier wins, matching TeX's scanner.
@@ -3459,13 +3622,16 @@ impl LatexCompactParser {
         let (mut sub, mut sup) = (NodeId::NONE, NodeId::NONE);
         let mut saw_unicode = false;
         loop {
-            let next = &input[self.skip_script_ws(input.as_bytes())..];
+            let spaced = &input[self.skip_script_ws(input.as_bytes())..];
+            let next = self.skip_transparent_before_field(spaced, placement.is_some());
+            let skipped = &spaced[..spaced.len() - next.len()];
             if next.starts_with('\\')
                 && let Some(current) = placement.as_deref_mut()
             {
                 let (rest, modifier) = consume_limit_modifiers(next);
                 if let Some(modifier) = modifier {
                     *current = Some(modifier);
+                    self.report_skipped_metadata(skipped);
                     input = rest;
                     continue;
                 }
@@ -3497,6 +3663,7 @@ impl LatexCompactParser {
                 )));
             }
             saw_unicode |= marker.is_unicode();
+            self.report_skipped_metadata(skipped);
             let (rest, arg) = match marker {
                 ScriptMarker::UnicodeSub | ScriptMarker::UnicodeSup => {
                     self.parse_unicode_script_arg_run(next, is_sub)?
@@ -5202,12 +5369,7 @@ impl LatexCompactParser {
             // renderer, and a placement control that follows no operator has
             // nothing to place.
             "nonumber" | "notag" => {
-                self.warn_with_code(
-                    format!(
-                        "\\{name} equation metadata was dropped; equation numbering is not represented"
-                    ),
-                    DiagnosticCode::ReaderInterpretation,
-                );
+                self.warn_dropped_equation_metadata(name);
                 Some(self.arena.push_node(CompactNode::Row(NodeSpan::EMPTY)))
             },
             "nobreak" | "allowbreak" | "goodbreak" | "limits" | "nolimits" | "displaylimits" => {
@@ -5800,8 +5962,12 @@ impl LatexCompactParser {
     /// delimiters, as `\dfrac`/`\tfrac`/`\dbinom` do.
     fn parse_genfrac<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
         // Parse all 6 arguments (each can be braced or single token)
-        let (input, left_id) = self.parse_required_group(input)?;
-        let (input, right_id) = self.parse_required_group(input)?;
+        let (rest, left_id) = self.parse_required_group(input)?;
+        let left_token = genfrac_delimiter_token(&input[..input.len() - rest.len()]);
+        let input = rest;
+        let (rest, right_id) = self.parse_required_group(input)?;
+        let right_token = genfrac_delimiter_token(&input[..input.len() - rest.len()]);
+        let input = rest;
         let (input, thickness) = self.parse_raw_argument(input)?;
         let (input, style) = self.parse_raw_argument(input)?;
         let (input, num_id) = self.parse_required_group(input)?;
@@ -5851,8 +6017,8 @@ impl LatexCompactParser {
         };
 
         // Extract delimiter strings from the parsed nodes
-        let left_s = self.extract_delimiter_str(left_id);
-        let right_s = self.extract_delimiter_str(right_id);
+        let left_s = self.genfrac_delimiter(left_id, left_token, true);
+        let right_s = self.genfrac_delimiter(right_id, right_token, false);
         let fenced = !(left_s.is_empty() && right_s.is_empty());
 
         // `\dfrac`/`\tfrac` are `\genfrac{}{}{}{0}`/`\genfrac{}{}{}{1}`.
@@ -5907,64 +6073,41 @@ impl LatexCompactParser {
         }
     }
 
-    /// Extract a delimiter string from a parsed node (for \genfrac).
-    /// Maps `<`/`>` to the same angle-bracket codepoints used by
-    /// `parse_delimiter_into`, so the writer emits \langle/\rangle and the
+    /// The delimiter of a `\genfrac` delimiter argument read as `id` from the
+    /// source `token`, on the left or the right (see [`is_genfrac_delimiter`]):
+    /// empty for none (`.` too). It is read as after `\left`
+    /// (`parse_delimiter_into`), so `<` is `\langle`'s angle bracket and the
     /// output round-trips stably.
-    fn extract_delimiter_str(&mut self, id: NodeId) -> String {
-        let (kind, sid) = match *self.arena.node(id) {
-            CompactNode::Symbol(kind, sid) => (kind, sid),
-            // A large operator in a group (`{\int}`, `{∫}`) is read as an
-            // operator with no limits or body: no delimiter either, as the
-            // bare one is not.
-            CompactNode::Nary {
-                op, sub, sup, body, ..
-            } if sub.is_none()
-                && sup.is_none()
-                && matches!(*self.arena.node(body), CompactNode::Row(span) if span.is_empty()) =>
-            {
-                let message = format!("{op} is not a delimiter");
-                self.warn_with_code(message, DiagnosticCode::ReaderInterpretation);
-                return String::new();
-            },
-            _ => return String::new(),
-        };
-        match self.arena.str_val(sid) {
-            // A large operator (`\genfrac\intop`) is no delimiter either: TeX
-            // inserts the null one, and KaTeX drops it. Braced, it reads as an
-            // operator, so keeping it would write a fraction that reads back
-            // without it.
-            text if kind == SymbolKind::LargeOp => {
-                let message = format!("{text} is not a delimiter");
-                self.warn_with_code(message, DiagnosticCode::ReaderInterpretation);
-                String::new()
-            },
-            "<" => "\u{27E8}".to_string(),
-            ">" => "\u{27E9}".to_string(),
-            // The null delimiter, as with `\left.`.
-            "." => String::new(),
-            // A package's compound symbol is no delimiter, and TeX inserts the
-            // null one.
-            text if text.chars().nth(1).is_some() => {
-                let message = format!("{text} is not a delimiter");
-                self.warn_with_code(message, DiagnosticCode::ReaderInterpretation);
-                String::new()
-            },
-            // Nor is a quote or a superscript digit (`\textquotesingle`,
-            // `\textthreesuperior`): TeX inserts the null one, and KaTeX
-            // drops it. Spelled in the group they read as a script.
-            text if text == "'"
-                || text
-                    .chars()
-                    .next()
-                    .is_some_and(|ch| crate::unicode::decode_script_scalar(ch).is_some()) =>
-            {
-                let message = format!("{text} is not a delimiter");
-                self.warn_with_code(message, DiagnosticCode::ReaderInterpretation);
-                String::new()
-            },
-            text => text.to_string(),
+    fn genfrac_delimiter(&mut self, id: NodeId, token: &str, left: bool) -> String {
+        if is_genfrac_delimiter(token, left) {
+            return match token {
+                "." => String::new(),
+                "<" => "\u{27E8}".to_string(),
+                ">" => "\u{27E9}".to_string(),
+                // Read as after `\left`, which knows TeX's extensible pieces.
+                _ if token.starts_with('\\') => match self.parse_delimiter_into(token) {
+                    Ok(("", sid)) => self.arena.str_val(sid).to_string(),
+                    _ => match *self.arena.node(id) {
+                        CompactNode::Symbol(_, sid) => self.arena.str_val(sid).to_string(),
+                        _ => String::new(),
+                    },
+                },
+                _ => token.to_string(),
+            };
         }
+        // An empty group is no delimiter, and TeX's `\genfrac` reads it so.
+        if !token.is_empty()
+            && !matches!(*self.arena.node(id), CompactNode::Row(span) if span.is_empty())
+        {
+            let shown = if token.len() <= 32 {
+                token
+            } else {
+                "the argument"
+            };
+            let message = format!("{shown} is not a delimiter");
+            self.warn_with_code(message, DiagnosticCode::ReaderInterpretation);
+        }
+        String::new()
     }
 
     fn parse_binom<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {

@@ -1079,12 +1079,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `x{}_{1}`, and so on; MathML keeps `<mi>x</mi><msub><mrow></mrow><mn>1</mn></msub>`.
   A script after white space (`x '`) still attaches to the atom before it,
   as in TeX, and an empty-base script before a node (`{}_1 x`) is still its
-  leading script. One exception remains, unlike TeX: after a big operator or
-  a function name that takes limits, such a script is still its limit or
-  script (`\lim{}_x`, `\max{}_x` and `\operatorname{f}{}_1` become
-  `\lim_x`, `\max_x` and `\operatorname{f}_1`, in normalization and in the
-  MTEF writer), so that MathML such as `<mo>∫</mo><msub><mrow/><mi>C</mi></msub>`
-  keeps its limit. The UnicodeMath writer spells an empty base as the empty
+  leading script. After a big operator or a function name the empty group
+  is an atom of its own too, as in TeX: `\lim{}_x`, `\max{}^2` and
+  `\operatorname{f}{}_1` keep their empty base (`\lim{}_{x}`; pdfLaTeX sets
+  it 19.57pt wide, `\lim_x` 13.89pt) in every format and in layout, and so
+  do MathML `<mo>lim</mo><msub><mrow/>…</msub>` and an OMML `m:sSub` with an
+  empty base after a function name, which are drawn that way; they were made
+  the operator's limit. `\relax`, `\nonumber` and `\notag`, which add
+  nothing to TeX's list, are skipped before a script: `\lim\relax_x` is
+  `\lim_x`, `\int\relax_a^b` is `\int_a^b` and `a\relax_b` is `a_b`. The
+  UnicodeMath writer spells an empty base as the empty
   invisible group `〖〗` (it wrote `()`, which reads back as visible
   parentheses), and the reader reads `x〖〗_1` back as `x{}_1`.
 
@@ -1253,13 +1257,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - LaTeX round trips settle: leading scripts on a space
   (`\prescript{a}{b}{~}`) are written `{}_{b}^{a}\ ` with the spacing of an
-  empty-base script, and as a group after a function name or large operator
-  (`\sin {{}_{b}^{a}\ }`) so that they are not read back as its limit; the
+  empty-base script, after a function name too (`\sin{}_{b}^{a}\ `); and the
   space after leading scripts whose base is written `\mathord{…}` is decided
-  as after an ordinary atom; and `\textquotesingle`, `'` and superscript or
-  subscript digits (`\textthreesuperior`) are no `\genfrac` delimiter, as in
-  pdfLaTeX, rather than written as `\genfrac{}{'}…`, which read back as a
-  plain fraction.
+  as after an ordinary atom.
+- A `\genfrac` delimiter is what TeX takes as one: a character with a
+  delimiter code (`( ) [ ] < > / |`, `.` for none) or a control sequence
+  defined by `\delimiter` (LaTeX's, amsmath's `\lvert` family, amssymb's
+  corners, `\arrowvert`, `\bracevert`, stmaryrd's `\llbracket`), plus what
+  KaTeX draws on that side (`\lparen`, and its Unicode brackets, opening ones
+  on the left and closing ones on the right); `\relax` before it is skipped.
+  Anything else (`\textdagger`, `\textregistered`, `\textquoteright`,
+  `\textdegree`, `\textquotesingle`, `+`, `\mid`, a large operator, …),
+  which pdfLaTeX reports as "Missing delimiter (. inserted)" and KaTeX drops,
+  is read as no delimiter with a warning, in strict mode too; it was kept.
+  `\arrowvert`, `\Arrowvert` and `\bracevert` were dropped. A `\genfrac`
+  with one null delimiter is written with `.` for it (`\genfrac{(}{.}…`): an
+  empty group there is no argument to amsmath's `\genfrac`, and
+  `\genfrac{(}{}{}{}{a}{b}` does not typeset.
 - A `\genfrac` between delimiters (`\genfrac(){1em}{}ab`, also with the
   default rule), whose delimiters TeX sizes as a fraction's, stays one
   through MathML: the writer marks its `mfrac` with

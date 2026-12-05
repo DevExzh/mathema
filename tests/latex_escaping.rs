@@ -1592,8 +1592,9 @@ fn scripts_beside_middle_delimiters_are_stable() {
 fn scripts_and_limits_with_nothing_beside_them_are_stable() {
     for (source, latex) in [
         (r"_{\hspace{}^C}", r"{}_{{}^{C}}"),
-        (r"\mathop\max{^2}", r"\max\nolimits^{2}"),
-        (r"\mathop\bmod{}^t", r"\mathop{\bmod}\nolimits^t"),
+        // The group is an atom of its own, which the script is on.
+        (r"\mathop\max{^2}", r"\mathop{\max}{}^{2}"),
+        (r"\mathop\bmod{}^t", r"\mathop{\bmod}{}^{t}"),
         (r"\overset{}\mathop|'", r"{\overset{}{\mathop{|}}}^{\prime}"),
         (r"\overset{a}{\mathop{x}}", r"\mathop{x}\limits^a"),
         (
@@ -2702,7 +2703,7 @@ fn compound_symbols_are_null_delimiters() {
             );
             let written = read.to_latex().unwrap();
             assert!(
-                written == r"\genfrac{}{)}{}{}{a}{b}" || written == r"\genfrac{(}{}{}{}{a}{b}",
+                written == r"\genfrac{.}{)}{}{}{a}{b}" || written == r"\genfrac{(}{.}{}{}{a}{b}",
                 "{written}"
             );
             assert_eq!(

@@ -329,9 +329,10 @@ fn scripts_on_nothing_take_their_size_along() {
     };
     assert_eq!(*base, id("x"));
     assert_eq!(pre_sub.as_deref(), Some(&sized(points(20, 1), id("i"))));
+    // After a big operator the script keeps its empty base, as in TeX.
     let sum = MathNode::Symbol(SymbolKind::LargeOp, "\u{2211}".into());
     let nodes = normalized(vec![sum.clone(), script(id("i"))]);
-    assert_eq!(nodes, [sub(sum, sized(points(20, 1), id("i")))]);
+    assert_eq!(nodes, [sum, script(id("i"))]);
 }
 
 /// Sizes go into lists and table cells, signs' sizes do not, and what draws

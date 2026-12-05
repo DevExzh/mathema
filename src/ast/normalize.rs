@@ -306,20 +306,11 @@ fn settle_nodes(mut flattened: Vec<MathNode>, rules: Rules) -> Vec<MathNode> {
         final_nodes
     };
 
-    // Phase 4: an empty-base script is a limit of a big operator before it
-    // (unlike TeX, also for `\lim{}_x`), else a leading script of the next
-    // node (see `normalize_compact_span`).
-    let mut with_limits: Vec<MathNode> = Vec::with_capacity(merged_ids.len());
-    for node in merged_ids {
-        if is_empty_base_script_math(&node) && with_limits.last().is_some_and(takes_limits_math) {
-            let prev = with_limits.pop().unwrap_or(MathNode::Row(Vec::new()));
-            with_limits.push(make_script_with_base_math(prev, node));
-            continue;
-        }
-        with_limits.push(node);
-    }
-    let mut coalesced: Vec<MathNode> = Vec::with_capacity(with_limits.len());
-    for node in with_limits.into_iter().rev() {
+    // Phase 4: an empty-base script leads the next node, after a big
+    // operator or a function name too, as in TeX (see
+    // `normalize_compact_span`).
+    let mut coalesced: Vec<MathNode> = Vec::with_capacity(merged_ids.len());
+    for node in merged_ids.into_iter().rev() {
         if is_empty_base_script_math(&node) {
             while coalesced.last().is_some_and(|next| {
                 can_take_prescripts_math(next)
@@ -469,25 +460,6 @@ fn is_empty_script_base_math(node: &MathNode) -> bool {
     }
 }
 
-fn make_script_with_base_math(base: MathNode, script: MathNode) -> MathNode {
-    match script {
-        MathNode::Subscript { sub, .. } => MathNode::Subscript {
-            base: Box::new(base),
-            sub,
-        },
-        MathNode::Superscript { sup, .. } => MathNode::Superscript {
-            base: Box::new(base),
-            sup,
-        },
-        MathNode::SubSup { sub, sup, .. } => MathNode::SubSup {
-            base: Box::new(base),
-            sub,
-            sup,
-        },
-        other => other,
-    }
-}
-
 /// Function names whose scripts are limits, set under the name in display
 /// style (UTN #28 lists det, gcd, inf, lim, lim inf, lim sup, max, min, Pr
 /// and sup).
@@ -509,22 +481,6 @@ pub(crate) fn is_limit_function(name: &str) -> bool {
 /// Whether a function name such as sin or lim is spelled `name`.
 pub(crate) fn is_function_name(name: &str) -> bool {
     is_limit_function(name) || crate::unicode::symbols::is_operator_command(name)
-}
-
-/// Whether a node takes a script that follows it: a big operator (as its
-/// limit) or a function name (as its limit or its script). Mirrors
-/// `takes_limits` for compact nodes.
-fn takes_limits_math(node: &MathNode) -> bool {
-    match node {
-        MathNode::Symbol(SymbolKind::LargeOp, _) => true,
-        MathNode::Operator(_) | MathNode::StructuredOperator { .. } => true,
-        MathNode::Identifier(name) | MathNode::Symbol(_, name) => is_function_name(name),
-        MathNode::MathAtom {
-            atom_type: MathAtomType::Op,
-            ..
-        } => true,
-        _ => false,
-    }
 }
 
 /// Heap form of `is_idotsint_row`.
@@ -1511,27 +1467,14 @@ fn settle_list(
     // an MTEF script template with tvSU_PRECEDES, MathML `mprescripts`,
     // OMML `m:sPre`): make it a leading script of the next node. Scripts the
     // LaTeX parser left without a base after white space (`| '`) are
-    // attached to the preceding atom by the parser itself. After a big
-    // operator or a function that takes limits the script is its limit
-    // (`<mo>∫</mo><msub><mrow/><mi>C</mi></msub>`, as TeX-to-MathML
-    // converters write `\int_C`). This is the one place an empty-base script
-    // joins the node before it, and it departs from TeX: `\lim{}_x`,
-    // `\max{}_x` and `\operatorname{f}{}_1` also become `\lim_x`, … (TeX
-    // sets x after an empty atom). Any other script keeps its empty base
-    // (`x{}_1`); the MTEF writer's `attaches_to_previous` mirrors this.
-    let mut with_limits: SmallVec<[NodeId; 8]> = SmallVec::new();
-    for &id in &merged_ids {
-        if empty_base_for_rules(arena, id, rules)
-            && let Some(previous) = with_limits.last_mut()
-            && takes_limits(arena, *arena.node(*previous))
-        {
-            *previous = make_script_with_base(arena, *previous, id);
-            continue;
-        }
-        with_limits.push(id);
-    }
+    // attached to the preceding atom by the parser itself. As in TeX, an
+    // empty base is an atom of its own also after a big operator or a
+    // function name: `\lim{}_x` sets x after an empty atom, not under lim,
+    // and MathML `<mo>lim</mo><msub><mrow/><mi>x</mi></msub>` is drawn so.
+    // Any script keeps its empty base (`x{}_1`), or leads the node after
+    // it; the MTEF writer's `prescript_target` mirrors this.
     let mut coalesced: SmallVec<[NodeId; 8]> = SmallVec::new();
-    for &id in with_limits.iter().rev() {
+    for &id in merged_ids.iter().rev() {
         if empty_base_for_rules(arena, id, rules) {
             // A base of nothing would be none, and the scripts lead what
             // follows it.
@@ -2547,13 +2490,12 @@ fn empty_base_scripts(arena: &AstArena, id: NodeId) -> Option<(NodeId, NodeId)> 
     }
 }
 
-/// Whether a node takes a script that follows it: a big operator (as its
-/// limit) or a function name (as its limit or its script).
+/// Whether a node takes a script directly after it as its limit or script:
+/// a big operator (`\int_C`) or a function name (`\lim_x`, `\sin^2`). A
+/// script on an empty group after one is the group's (`\lim{}_x`).
 pub(crate) fn takes_limits(arena: &AstArena, node: CompactNode) -> bool {
     match node {
         CompactNode::Symbol(SymbolKind::LargeOp, _) => true,
-        // Function names take the script as their limit (lim) or as an
-        // ordinary script (`\sin {}^2 x` is sin squared).
         CompactNode::Operator { .. } | CompactNode::StructuredOperator { .. } => true,
         // MathML writes function names as `<mi>lim</mi>` or `<mo>sin</mo>`.
         CompactNode::Identifier(name) | CompactNode::Symbol(_, name) => {

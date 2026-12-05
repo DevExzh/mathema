@@ -148,8 +148,11 @@ fn genfrac_dot_is_the_null_delimiter() {
     let cases = [
         (r"\genfrac{.}{.}{}{}{a}{b}", r"\frac{a}{b}"),
         (r"\genfrac..{0pt}{}{a}{b}", r"\genfrac{}{}{0pt}{}{a}{b}"),
-        (r"\genfrac.){}{}{a}{b}", r"\genfrac{}{)}{}{}{a}{b}"),
-        (r"\genfrac{(}{.}{}{}{a}{b}", r"\genfrac{(}{}{}{}{a}{b}"),
+        // Beside another delimiter `{}` is no argument to amsmath's
+        // `\genfrac` (TeX reads the next token as the delimiter): `.` is.
+        (r"\genfrac.){}{}{a}{b}", r"\genfrac{.}{)}{}{}{a}{b}"),
+        (r"\genfrac{(}{.}{}{}{a}{b}", r"\genfrac{(}{.}{}{}{a}{b}"),
+        (r"\genfrac{(}{}{}{}{a}{b}", r"\genfrac{(}{.}{}{}{a}{b}"),
         (
             r"\genfrac{.}{]}{0pt}{}{a}{b}",
             r"\left. \genfrac{}{}{0pt}{}{a}{b} \right]",
@@ -274,6 +277,121 @@ fn genfrac_quote_or_script_digit_is_no_delimiter() {
         assert!(!once.contains(r"\genfrac"), "{close}: {once}");
         assert_eq!(raw(&once), once, "{close}");
     }
+}
+
+/// A `\genfrac` delimiter is what TeX takes as one (a character with a
+/// delimiter code, or a `\delimiter` control sequence) or what KaTeX draws on
+/// that side. Anything else pdfLaTeX reports as "Missing delimiter (.
+/// inserted)" and KaTeX drops: it is read as no delimiter, with a warning,
+/// in strict mode too.
+#[test]
+fn genfrac_delimiters_are_those_tex_or_katex_takes() {
+    use mathema::ast::normalize::normalize_compact_expr;
+    use mathema::reader::Reader;
+    use mathema::reader::latex::LatexReader;
+    use mathema::writer::Writer;
+    use mathema::writer::latex::LatexWriter;
+    let raw = |source: &str| {
+        let config = Config::default();
+        let mut parsed = LatexReader::parse_compact(source, &config).unwrap();
+        normalize_compact_expr(&mut parsed.expr).unwrap();
+        LatexWriter::write_compact(&parsed.expr, &config).unwrap()
+    };
+    let warned = |input: &str| {
+        let (_, diagnostics) = mathema::convert_with_config_and_diagnostics(
+            input,
+            mathema::Format::LaTeX,
+            mathema::Format::LaTeX,
+            &Config::default(),
+        )
+        .unwrap();
+        diagnostics
+            .iter()
+            .any(|d| d.message.contains("is not a delimiter"))
+    };
+    for token in [
+        r"\textdagger",
+        r"\textregistered",
+        r"\textquoteright",
+        r"\textdegree",
+        r"\textbar",
+        r"\textless",
+        r"\textbackslash",
+        r"\dagger",
+        r"\mid",
+        r"\setminus",
+        r"\colon",
+        r"\lt",
+        "+",
+        "=",
+        "!",
+        ";",
+        "†",
+        "‖",
+    ] {
+        for (input, written) in [
+            (
+                format!(r"\genfrac{{{token}}}{{)}}{{}}{{}}{{a}}{{b}}"),
+                r"\genfrac{.}{)}{}{}{a}{b}",
+            ),
+            (
+                format!(r"\genfrac{{(}}{{{token}}}{{}}{{}}{{a}}{{b}}"),
+                r"\genfrac{(}{.}{}{}{a}{b}",
+            ),
+        ] {
+            assert_eq!(latex(&input), written, "{input}");
+            assert_eq!(raw(&input), written, "{input}");
+            assert_eq!(latex(written), written, "{input}");
+            assert_eq!(mathml(&input), mathml(written), "{input}");
+            assert!(warned(&input), "{input}");
+        }
+    }
+    for (input, written) in [
+        (
+            r"\genfrac{\arrowvert}{\bracevert}{}{}{a}{b}",
+            r"\genfrac{\arrowvert}{\bracevert}{}{}{a}{b}",
+        ),
+        (
+            r"\genfrac{\Arrowvert}{\backslash}{}{}{a}{b}",
+            r"\genfrac{\|}{\backslash}{}{}{a}{b}",
+        ),
+        (
+            r"\genfrac{<}{>}{}{}{a}{b}",
+            r"\genfrac{\langle}{\rangle}{}{}{a}{b}",
+        ),
+        (
+            r"\genfrac{\lgroup}{\rmoustache}{}{}{a}{b}",
+            r"\genfrac{\lgroup}{\rmoustache}{}{}{a}{b}",
+        ),
+        (
+            r"\genfrac{\ulcorner}{\Uparrow}{}{}{a}{b}",
+            r"\genfrac{\ulcorner}{\Uparrow}{}{}{a}{b}",
+        ),
+        (r"\genfrac{)}{/}{}{}{a}{b}", r"\genfrac{)}{/}{}{}{a}{b}"),
+        (
+            r"\genfrac{|}{\lbrack}{}{}{a}{b}",
+            r"\genfrac{|}{[}{}{}{a}{b}",
+        ),
+        // KaTeX draws its opening brackets on the left, closing ones on the
+        // right, and drops them on the other side, where TeX takes none.
+        (
+            r"\genfrac{⌊}{⟩}{}{}{a}{b}",
+            r"\genfrac{\lfloor}{\rangle}{}{}{a}{b}",
+        ),
+        (r"\genfrac{⟩}{⌊}{}{}{a}{b}", r"\frac{a}{b}"),
+    ] {
+        assert_eq!(latex(input), written, "{input}");
+        assert_eq!(raw(input), written, "{input}");
+        assert_eq!(latex(written), written, "{input}");
+        assert_eq!(mathml(input), mathml(written), "{input}");
+    }
+    assert!(!warned(r"\genfrac{\bracevert}{.}{}{}{a}{b}"));
+    // A fraction from another format between other glyphs is written with
+    // `\left`…`\right`.
+    let source = "<math><mfenced open=\"†\" close=\")\"><mfrac data-mathema-fraction=\"delimited\"><mi>a</mi><mi>b</mi></mfrac></mfenced></math>";
+    let once = from_mathml(source).unwrap().to_latex().unwrap();
+    assert!(!once.contains(r"\genfrac"), "{once}");
+    assert_eq!(raw(&once), once);
 }
 
 /// A `\genfrac` between delimiters, whose delimiters TeX sizes as a
