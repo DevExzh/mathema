@@ -3182,19 +3182,25 @@ fn write_structured_operator(
     } else {
         r"\operatorname{"
     });
-    let start = buf.len();
-    let previous = std::mem::replace(&mut buf.in_operator_name, true);
-    write_atom_content(buf, arena, content);
-    if buf.stopped() {
-        return;
-    }
-    buf.in_operator_name = previous;
-    separate_leading_mark(buf, start);
-    // A constructed structured name may contain only plain letters. Keep a
-    // TeX atom boundary so another import can recover its form and placement.
-    if !crate::latex::parse::operator_name_needs_math(&buf[start..]) {
-        buf.insert_text(start, r"\mathord{");
-        buf.push('}');
+    if crate::ast::normalize::is_empty_ordinary(arena, content) {
+        // The empty atom is the atom boundary written below.
+        buf.push_str(r"\mathord{}");
+    } else {
+        let start = buf.len();
+        let previous = std::mem::replace(&mut buf.in_operator_name, true);
+        write_atom_content(buf, arena, content);
+        if buf.stopped() {
+            return;
+        }
+        buf.in_operator_name = previous;
+        separate_leading_mark(buf, start);
+        // A constructed structured name may contain only plain letters. Keep
+        // a TeX atom boundary so another import can recover its form and
+        // placement.
+        if !crate::latex::parse::operator_name_needs_math(&buf[start..]) {
+            buf.insert_text(start, r"\mathord{");
+            buf.push('}');
+        }
     }
     buf.push('}');
     if let OperatorNameForm::Starred(style) = form {
@@ -4380,7 +4386,21 @@ fn write_literal_delimiter(buf: &mut LatexBuffer, delim: &str, wrapper: &str) {
 fn prescripts_written_bare(arena: &AstArena, base: NodeId) -> bool {
     is_bare_space_prescript_base(arena, base)
         || (crate::ast::atoms::braces_make_ordinary(arena, base)
-            && !prescript_base_is_mathord(arena, base))
+            && !prescript_base_is_mathord(arena, base)
+            && !is_scripted_nary(arena, base))
+}
+
+/// Whether `id` is scripts on an n-ary operator with its body, which is
+/// written as a group (`{\int x}^{2}`), an ordinary atom.
+fn is_scripted_nary(arena: &AstArena, id: NodeId) -> bool {
+    match *arena.node(id) {
+        CompactNode::Subscript { base, .. }
+        | CompactNode::Superscript { base, .. }
+        | CompactNode::SubSup { base, .. } => {
+            matches!(*arena.node(base), CompactNode::Nary { .. })
+        },
+        _ => false,
+    }
 }
 
 fn is_bare_space_prescript_base(arena: &AstArena, base: NodeId) -> bool {
@@ -4457,7 +4477,7 @@ fn prescript_has_non_attachable_base(arena: &AstArena, id: NodeId) -> bool {
 
 /// Write the (non-empty) body of an n-ary operator, after its separator.
 fn write_nary_body(buf: &mut LatexBuffer, arena: &AstArena, body: NodeId) {
-    if crate::ast::normalize::is_empty_ordinary(arena, body) {
+    if writes_empty_group(arena, body) {
         // An empty atom after the operator, which `{}` would not be.
         buf.push_str("{\\mathord{}}");
     } else if let CompactNode::MathAtom {
@@ -5108,6 +5128,8 @@ fn is_braced_ordinary(arena: &AstArena, id: NodeId, script_base: bool) -> bool {
     match *arena.node(content) {
         // Glue in a group: `{\quad}`.
         CompactNode::Space(_) => true,
+        // Leading scripts written as a group of their own already.
+        CompactNode::PreScripts { base, .. } if !prescripts_written_bare(arena, base) => false,
         CompactNode::Symbol(kind, _) if !script_base || kind != SymbolKind::LargeOp => false,
         CompactNode::Operator { .. } if !script_base => false,
         CompactNode::Nary {

@@ -780,7 +780,7 @@ const OPERANDS: &[(&str, &str, &str)] = &[
     (
         r"\sideset{_1}{}{\sum a}_2",
         r"(_1)〖∑ a〗_2",
-        r"{}_{1}{\sum\limits a}_{2}",
+        r"{{}_{1}{\sum\limits a}_{2}}",
     ),
     (
         r"\dot{\sum a}_1",

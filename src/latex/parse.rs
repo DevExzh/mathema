@@ -7815,6 +7815,18 @@ impl LatexCompactParser {
         {
             return None;
         }
+        // The writer braces an inner atom under scripts (`{\mathinner{a}}^2`,
+        // UnicodeMath's `〖a〗^2`), so that spelling stays the inner atom.
+        if matches!(
+            *self.arena.node(base),
+            CompactNode::MathAtom {
+                atom_type: MathAtomType::Inner,
+                ..
+            }
+        ) && self.scripts_follow(rest)
+        {
+            return None;
+        }
         let ordinary = self.arena.push_node(CompactNode::MathAtom {
             atom_type: MathAtomType::Ord,
             content: base,
