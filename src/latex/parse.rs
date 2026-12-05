@@ -6072,7 +6072,7 @@ impl LatexCompactParser {
     /// output round-trips stably.
     fn genfrac_delimiter(&mut self, id: NodeId, token: &str, left: bool) -> String {
         if is_genfrac_delimiter(token, left) {
-            return match token.as_bytes() {
+            let delimiter = match token.as_bytes() {
                 b"." => String::new(),
                 b"<" => "\u{27E8}".to_string(),
                 b">" => "\u{27E9}".to_string(),
@@ -6084,12 +6084,22 @@ impl LatexCompactParser {
                         _ => String::new(),
                     }
                 },
+                // The argument is the symbol, unless `\relax` came before it.
                 [b'\\', ..] => match *self.arena.node(id) {
                     CompactNode::Symbol(_, sid) => self.arena.str_val(sid).to_string(),
-                    _ => String::new(),
+                    _ => match self.parse_delimiter_into(token) {
+                        Ok(("", sid)) => self.arena.str_val(sid).to_string(),
+                        _ => String::new(),
+                    },
                 },
                 _ => token.to_string(),
             };
+            // Only `.` is the null delimiter; another is never dropped unsaid.
+            debug_assert!(
+                token == "." || !delimiter.is_empty(),
+                "\\genfrac delimiter {token} read as none"
+            );
+            return delimiter;
         }
         // An empty group is no delimiter, and TeX's `\genfrac` reads it so.
         if !token.is_empty()

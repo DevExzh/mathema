@@ -398,6 +398,118 @@ fn genfrac_delimiters_are_those_tex_or_katex_takes() {
 /// fraction's, stays one through MathML, apart from the same fraction in
 /// `\left`…`\right`, with or without a rule thickness.
 #[cfg(feature = "render")]
+/// TeX skips `\relax` before a delimiter, and so does the reader: every
+/// delimiter `\genfrac` takes is the same delimiter after it, braced or bare,
+/// and none is read as the null delimiter or reported as no delimiter.
+#[test]
+fn genfrac_delimiter_after_relax_is_kept() {
+    let warned = |input: &str| {
+        let (_, diagnostics) = mathema::convert_with_config_and_diagnostics(
+            input,
+            mathema::Format::LaTeX,
+            mathema::Format::LaTeX,
+            &Config::default(),
+        )
+        .unwrap();
+        diagnostics
+            .iter()
+            .any(|d| d.message.contains("is not a delimiter"))
+    };
+    for (input, written) in [
+        (
+            r"\genfrac{\relax\langle}{\relax\rangle}{}{}{a}{b}",
+            r"\genfrac{\langle}{\rangle}{}{}{a}{b}",
+        ),
+        (
+            r"\genfrac{\relax \langle}{.}{}{}{a}{b}",
+            r"\genfrac{\langle}{.}{}{}{a}{b}",
+        ),
+        (
+            r"\genfrac{\relax\lvert}{\relax \rvert}{}{}{a}{b}",
+            r"\genfrac{|}{|}{}{}{a}{b}",
+        ),
+        (
+            r"\genfrac{\relax\{}{\relax\}}{}{}{a}{b}",
+            r"\genfrac{\{}{\}}{}{}{a}{b}",
+        ),
+        (
+            r"\genfrac{\relax\arrowvert}{\relax\bracevert}{}{}{a}{b}",
+            r"\genfrac{\arrowvert}{\bracevert}{}{}{a}{b}",
+        ),
+    ] {
+        assert_eq!(latex(input), written, "{input}");
+        assert_eq!(latex(written), written, "{input}");
+        assert_eq!(mathml(input), mathml(written), "{input}");
+        assert!(!warned(input), "{input}");
+    }
+    const BOTH: [&str; 39] = [
+        "{",
+        "}",
+        "|",
+        "lbrace",
+        "rbrace",
+        "lbrack",
+        "rbrack",
+        "langle",
+        "rangle",
+        "lfloor",
+        "rfloor",
+        "lceil",
+        "rceil",
+        "vert",
+        "Vert",
+        "lvert",
+        "rvert",
+        "lVert",
+        "rVert",
+        "backslash",
+        "uparrow",
+        "downarrow",
+        "updownarrow",
+        "Uparrow",
+        "Downarrow",
+        "Updownarrow",
+        "lgroup",
+        "rgroup",
+        "lmoustache",
+        "rmoustache",
+        "arrowvert",
+        "Arrowvert",
+        "bracevert",
+        "ulcorner",
+        "urcorner",
+        "llcorner",
+        "lrcorner",
+        "llbracket",
+        "rrbracket",
+    ];
+    let sides = BOTH
+        .iter()
+        .flat_map(|name| [(*name, true), (*name, false)])
+        .chain([("lparen", true), ("rparen", false)]);
+    for (name, left) in sides {
+        let at = |argument: &str| {
+            if left {
+                format!(r"\genfrac{argument}.{{}}{{}}{{a}}{{b}}")
+            } else {
+                format!(r"\genfrac.{argument}{{}}{{}}{{a}}{{b}}")
+            }
+        };
+        let plain = latex(&at(&format!(r"{{\{name}}}")));
+        assert_ne!(plain, latex(&at(".")), "{name}");
+        for argument in [
+            format!(r"\{name}"),
+            format!(r"{{ \{name} }}"),
+            format!(r"{{\relax\{name}}}"),
+            format!(r"{{\relax \relax \{name}}}"),
+        ] {
+            let input = at(&argument);
+            assert_eq!(latex(&input), plain, "{input}");
+            assert!(!warned(&input), "{input}");
+        }
+    }
+}
+
 #[test]
 fn delimited_genfrac_keeps_its_delimiter_sizing_through_mathml() {
     let options = mathema::RenderOptions::default()
