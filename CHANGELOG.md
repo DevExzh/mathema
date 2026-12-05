@@ -1274,6 +1274,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with one null delimiter is written with `.` for it (`\genfrac{(}{.}…`): an
   empty group there is no argument to amsmath's `\genfrac`, and
   `\genfrac{(}{}{}{}{a}{b}` does not typeset.
+- The LaTeX reader reads every dimension pdfTeX reads, with TeX's value
+  (TeX: The Program, §448-§458), in `\kern`, `\hskip`, `\mkern`, `\mskip`,
+  `\hspace`, `\mspace`, `\rule`, `\raisebox`, `\genfrac`, `\above` and
+  `\\[…]`: `true` before a physical unit (`1truein`), a decimal comma
+  (`0,5pt`), a lone point (`.pt` is 0pt), octal, hexadecimal and character
+  constants (`'17pt`, `"Apt`, `` `Apt``), keywords in any case, and glue
+  keywords after spaces (`1 fil l`, `PLUS 2 true pt`). It used to read
+  `1pt` and leave the rest as text, drop the dimension, or reject it when
+  strict. A fraction of a scaled point is dropped from a spacing width
+  (`1.9sp` is 1sp). Writers spell these dimensions as KaTeX and pdfLaTeX
+  both read them (`72.27pt`, `0.5pt`).
+- A dimension too large for TeX is a strict error in every spelling, as in
+  TeX ("Dimension too large"). The reader used to read some as an empty
+  kern and the rest of the dimension as text: `\kern"4000pt`, `\kern'177777pt`,
+  `\kern"7FFFFFFFsp`, `\kern'17777777777sp`, and constants past 2^31-1
+  (`\kern"80000000sp`). An em or ex is checked at pdfLaTeX's em
+  (10.00002pt), so `\kern1638.4em` is too large, as in pdfLaTeX, and a
+  width too large in ems there is written in points (`\hspace{16383.99999pt}`
+  was written as `\hspace{1638.399999em}`, which pdfLaTeX rejects).
 - A `\genfrac` between delimiters (`\genfrac(){1em}{}ab`, also with the
   default rule), whose delimiters TeX sizes as a fraction's, stays one
   through MathML: the writer marks its `mfrac` with

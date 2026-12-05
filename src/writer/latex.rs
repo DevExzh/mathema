@@ -2912,18 +2912,17 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
             extents,
             content,
         } => {
-            use std::fmt::Write as _;
             buf.push_str("\\raisebox{");
-            let _ = write!(buf, "{}em", shift.as_f64());
+            write_f64_em(buf, shift);
             buf.push('}');
             if extents & 1 != 0 {
                 buf.push('[');
-                let _ = write!(buf, "{}em", height.as_f64());
+                write_f64_em(buf, height);
                 buf.push(']');
             }
             if extents & 2 != 0 {
                 buf.push('[');
-                let _ = write!(buf, "{}em", depth.as_f64());
+                write_f64_em(buf, depth);
                 buf.push(']');
             }
             buf.push('{');
@@ -2979,17 +2978,16 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
             height,
             lift,
         } => {
-            use std::fmt::Write as _;
             buf.push_str("\\rule");
             if lift.as_f64() != 0.0 {
                 buf.push('[');
-                let _ = write!(buf, "{}em", lift.as_f64());
+                write_f64_em(buf, lift);
                 buf.push(']');
             }
             buf.push('{');
-            let _ = write!(buf, "{}em", width.as_f64());
+            write_f64_em(buf, width);
             buf.push_str("}{");
-            let _ = write!(buf, "{}em", height.as_f64());
+            write_f64_em(buf, height);
             buf.push('}');
         },
         CompactNode::StyleSwitch(s) => match s {
@@ -3951,9 +3949,35 @@ fn write_space(buf: &mut LatexBuffer, r: Rational) {
     }
 }
 
+/// Whether `width` ems is too large for TeX at pdfLaTeX's em (10.00002pt),
+/// which the reader refuses: TeX's largest dimension, 16383.99998pt, is
+/// 1638.399998 nominal ems, too many there. Such a width is written in
+/// points.
+fn too_many_ems(width: Rational) -> bool {
+    const PDFLATEX_QUAD: i128 = 655_361;
+    let max_sp = i128::from(crate::ast::length::MAX_SP);
+    i128::from(width.num).abs() * PDFLATEX_QUAD > max_sp * i128::from(width.den)
+}
+
 fn write_rational_dimension(buf: &mut LatexBuffer, width: Rational) {
-    buf.push_decimal(width, 1);
-    buf.push_str("em");
+    if too_many_ems(width) {
+        buf.push_decimal(width, 10);
+        buf.push_str("pt");
+    } else {
+        buf.push_decimal(width, 1);
+        buf.push_str("em");
+    }
+}
+
+/// Write `width` ems as a shortest floating-point decimal, in points where
+/// [`too_many_ems`].
+fn write_f64_em(buf: &mut LatexBuffer, width: Rational) {
+    use std::fmt::Write as _;
+    let _ = if too_many_ems(width) {
+        write!(buf, "{}pt", width.as_f64() * 10.0)
+    } else {
+        write!(buf, "{}em", width.as_f64())
+    };
 }
 
 fn write_space_with_basis(buf: &mut LatexBuffer, width: Rational, basis: Option<SpaceBasis>) {

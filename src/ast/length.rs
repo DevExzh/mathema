@@ -758,8 +758,8 @@ fn tex_fil(text: &str) -> Option<(&'static str, bool, &str)> {
 /// constant; such a coefficient needs a unit after it, and without one the
 /// text is split as without `tex_forms`. With `fil`, as in the stretch and
 /// shrink of glue, the unit may also be `fil`, `fill` or `filll` (§454).
-/// `None` without a coefficient, or where a constant is too big for TeX
-/// ("Number too big").
+/// `None` without a coefficient. A constant too big for TeX ("Number too
+/// big") is 2^31, which no dimension can be.
 pub(crate) fn split_tex_dimen(text: &str, tex_forms: bool, fil: bool) -> Option<TexDimen<'_>> {
     use std::borrow::Cow;
     let mut number = tex_space(text);
@@ -839,6 +839,10 @@ fn tex_decimal(text: &str, comma: bool) -> Option<(&str, &str)> {
     scanned.then(|| text.split_at(end))
 }
 
+/// A constant past TeX's 2^31-1, as [`tex_constant`] gives one: too large
+/// for any dimension, as TeX's "Number too big" is.
+const TOO_BIG: u32 = 1 << 31;
+
 /// An octal (`'17`), hexadecimal (`"1F`) or character (`` `a ``, `` `\a ``)
 /// constant (§442-§445) in decimal digits, and the rest of `text`. TeX
 /// takes no decimal fraction after one.
@@ -877,13 +881,15 @@ fn tex_constant(text: &str) -> Option<(std::borrow::Cow<'_, str>, &str)> {
             if len == 0 {
                 return None;
             }
-            // TeX's "Number too big" past 2^31-1.
-            let value = u32::from_str_radix(&after[..len], radix).ok()?;
+            // Past 2^31-1, TeX's "Number too big" (and then "Dimension
+            // too large"): saturated, so the dimension is too large too.
+            let value = u32::from_str_radix(&after[..len], radix).unwrap_or(u32::MAX);
             (value, &after[len..])
         },
         _ => return None,
     };
-    (value <= i32::MAX as u32).then(|| (std::borrow::Cow::Owned(value.to_string()), rest))
+    let value = value.min(TOO_BIG);
+    Some((std::borrow::Cow::Owned(value.to_string()), rest))
 }
 
 /// An exact ratio of integers, for comparing lengths without rounding; not
@@ -1773,8 +1779,11 @@ mod tex_scan_tests {
         }
         // TeX takes no decimal fraction after a constant.
         assert_eq!(split("\"A.5pt"), None);
-        // "Number too big".
-        assert_eq!(split("\"80000000pt"), None);
+        // "Number too big": too large for any dimension.
+        for text in ["\"80000000sp", "\"FFFFFFFFFsp", "'20000000000sp"] {
+            assert_eq!(split(text), some(false, "2147483648", "sp", ""), "{text}");
+            assert_eq!(super::scan_tex_dimen(text, super::NOMINAL_QUAD), None);
+        }
         assert_eq!(split("\"7FFFFFFFsp"), some(false, "2147483647", "sp", ""));
         // Infinite glue, its `l`s keywords after spaces (`1fil l` is fill).
         let fil = |text| split_tex_dimen(text, true, true).and_then(|dimen| dimen.unit);

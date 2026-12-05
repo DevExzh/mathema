@@ -117,7 +117,8 @@ fn glue_reads_as_tex_reads_it() {
 
 /// Spellings TeX rejects keep main's reading: `true` cannot precede `em`
 /// or `mu` (TeX's "Illegal unit of measure"), and a dimension of 16384
-/// units is too large.
+/// units, or past 2^30-1 scaled points, is too large, as is a constant
+/// past 2^31-1.
 #[test]
 fn illegal_units_and_large_dimensions_are_still_errors() {
     for input in [
@@ -129,12 +130,22 @@ fn illegal_units_and_large_dimensions_are_still_errors() {
         r"a\kern16384truept x",
         r"a\kern16384,5pt x",
         r#"a\kern"4000pt x"#,
+        // TeX's "Number too big", then "Dimension too large".
+        r#"a\kern"80000000sp x"#,
+        r#"a\hskip "FFFFFFFFFsp x"#,
+        r"a\mkern'20000000000sp x",
+        r"a\kern2147483648sp x",
+        // Too large at pdfLaTeX's em, 10.00002pt (1638.397em is not).
+        r"a\kern1638.4em x",
+        r"a\kern-1638.398em x",
+        r"{a \above 1638.4em b}",
     ] {
         assert!(
             convert(input, Format::LaTeX, Format::LaTeX).is_err(),
             "{input}"
         );
     }
+    assert!(convert(r"a\kern1638.397em x", Format::LaTeX, Format::LaTeX).is_ok());
     // A comma or `true` without a dimension after it is not part of the
     // number, as before.
     assert_eq!(
@@ -170,4 +181,26 @@ fn tex_spellings_round_trip_through_the_raw_route() {
             }
         }
     }
+}
+
+/// A width too large in ems at pdfLaTeX's em (10.00002pt) is written in
+/// points, which the reader and pdfLaTeX both accept; any other keeps ems.
+#[test]
+fn widths_near_the_limit_are_written_in_points() {
+    for input in [
+        r"a\hspace{16383.99999pt}x",
+        r"a\rule{16383.99999pt}{1pt}x",
+        r"a\rule[-16383.99pt]{1pt}{1pt}x",
+        r"a\raisebox{16383.99999pt}{a}x",
+        r"\begin{aligned}a\\[16383.99999pt]b\end{aligned}",
+    ] {
+        let first = strict(input, Format::LaTeX);
+        assert!(!first.contains("1638.39"), "{input}: {first}");
+        assert!(first.contains("1638"), "{input}: {first}");
+        assert_eq!(strict(&first, Format::LaTeX), first, "{input}");
+    }
+    assert_eq!(
+        strict(r"a\hspace{1638.397em}x", Format::LaTeX),
+        r"a\hspace{1638.397em}x"
+    );
 }

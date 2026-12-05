@@ -7,6 +7,11 @@ use crate::ast::{LengthUnit, Rational};
 use nom::IResult;
 use std::borrow::Cow;
 
+/// The em, in scaled points, at which an em or ex must fit TeX: that of
+/// cmr10, pdfLaTeX's default text font, one more than [`NOMINAL_QUAD`]. Its
+/// ex here (0.431 em) is larger than cmr10's, so an ex fits too.
+const LIMIT_QUAD: i64 = NOMINAL_QUAD + 1;
+
 pub(super) struct Dimension<'a> {
     pub(super) width: Rational,
     pub(super) unit: Option<&'static str>,
@@ -103,8 +108,10 @@ pub(super) fn parse(input: &str) -> IResult<&str, Dimension<'_>> {
         },
     };
     // TeX stores a dimension in scaled points (or scaled mu), at most
-    // 2^30-1 of them.
-    if tex_dimen_in(value, measure, NOMINAL_QUAD).is_none() {
+    // 2^30-1 of them. An em is checked at pdfLaTeX's (cmr10's 10.00002pt),
+    // a scaled point more than the nominal one, so no dimension accepted
+    // here is too large there (`1638.4em` is).
+    if tex_dimen_in(value, measure, LIMIT_QUAD).is_none() {
         return Err(too_large());
     }
     let size = Rational::new(n, d);
@@ -223,6 +230,17 @@ mod tests {
             "16384pt",
             "16384truept",
             "1638.5em",
+            // 1073741820sp at the nominal em, too large at cmr10's.
+            "1638.4em",
+            "-1638.4em",
+            "1638.39999em",
+            "1638.398em",
+            "3802ex",
+            "\"80000000sp",
+            "\"FFFFFFFFFsp",
+            "'20000000000sp",
+            "2147483648sp",
+            "\"7FFFFFFFsp",
             "1073741824sp",
             "16384mu",
             "\"4000pt",
@@ -230,14 +248,13 @@ mod tests {
         ] {
             assert!(matches!(parse(text), Err(nom::Err::Failure(_))), "{text}");
         }
-        // TeX keeps 1638.4 as 1638 + 26214/65536, 1073741820sp at the
-        // nominal ten-point em.
         for text in [
             "16383.99999pt",
             "16383,99999pt",
             "1073741823sp",
             "1365pc",
-            "1638.4em",
+            "1638.397em",
+            "3801ex",
         ] {
             assert!(parse(text).is_ok(), "{text}");
         }
