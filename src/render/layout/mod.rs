@@ -762,6 +762,36 @@ fn layout_row_after(before: Option<AtomType>, nodes: &[MathNode], ctx: &LayoutCt
             continue;
         }
 
+        if let Some((before, gap, atom)) = spacing::leading_scripts_spacing_heap(
+            &nodes[index..],
+            prev_atom,
+            current_ctx.branch_style(),
+        ) {
+            cursor_x += before * current_ctx.size();
+            prev_atom = Some(spacing::right_atom(node, atom, current_ctx.branch_style()));
+            let MathNode::PreScripts {
+                base,
+                pre_sub,
+                pre_sup,
+            } = node
+            else {
+                unreachable!("leading scripts")
+            };
+            let layout = layout_prescripts(
+                base,
+                pre_sub,
+                pre_sup,
+                gap * current_ctx.size(),
+                &current_ctx,
+            );
+            max_height = max_height.max(layout.height);
+            max_depth = max_depth.max(layout.depth);
+            let w = layout.width;
+            children.push(PositionedBox::new(cursor_x, 0.0, layout));
+            cursor_x += w;
+            continue;
+        }
+
         // Inter-atom spacing with TeXBook Ch.26 Bin reclassification
         if !spacing::is_space(node) {
             let raw_atom = spacing::first_atom(&nodes[index..], current_ctx.branch_style());
@@ -959,7 +989,7 @@ fn layout_node(node: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
             base,
             pre_sub,
             pre_sup,
-        } => layout_prescripts(base, pre_sub, pre_sup, ctx),
+        } => layout_prescripts(base, pre_sub, pre_sup, 0.0, ctx),
         MathNode::Overscript {
             base,
             over,
@@ -2118,6 +2148,39 @@ fn layout_row_segment_arena(
             continue;
         }
 
+        if let Some((before, gap, atom)) = spacing::leading_scripts_spacing(
+            ast,
+            &ids[index..],
+            prev_atom,
+            current_ctx.branch_style(),
+        ) {
+            cursor_x += before * current_ctx.size();
+            prev_atom = Some(spacing::right_atom_c(
+                ast,
+                id,
+                atom,
+                current_ctx.branch_style(),
+            ));
+            let CompactNode::PreScripts {
+                base,
+                pre_sub,
+                pre_sup,
+            } = *ast.node(id)
+            else {
+                unreachable!("leading scripts")
+            };
+            let gap = gap * current_ctx.size();
+            let box_id =
+                layout_prescripts_arena(ast, base, pre_sub, pre_sup, gap, arena, &current_ctx);
+            let b = arena.get(box_id);
+            max_height = max_height.max(b.height);
+            max_depth = max_depth.max(b.depth);
+            let w = b.width;
+            laid_out.push((box_id, cursor_x));
+            cursor_x += w;
+            continue;
+        }
+
         // Inter-atom spacing with TeXBook Ch.26 Bin reclassification
         if !spacing::is_space_c(ast, id) {
             let raw_atom = spacing::first_atom_c(ast, &ids[index..], current_ctx.branch_style());
@@ -2340,7 +2403,7 @@ fn layout_node_arena(
             base,
             pre_sub,
             pre_sup,
-        } => layout_prescripts_arena(ast, base, pre_sub, pre_sup, arena, ctx),
+        } => layout_prescripts_arena(ast, base, pre_sub, pre_sup, 0.0, arena, ctx),
         CompactNode::Overscript {
             base,
             over,

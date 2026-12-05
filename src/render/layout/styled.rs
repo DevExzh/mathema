@@ -482,7 +482,16 @@ pub(super) fn layout_styled(style: TextStyle, children: &[MathNode], ctx: &Layou
             continue;
         }
 
-        if !spacing::is_space(node) {
+        // Leading scripts on an atom of another class are two atoms; the
+        // space between them is set before the node here.
+        if let Some((before, gap, atom)) = spacing::leading_scripts_spacing_heap(
+            &children[index..],
+            prev_atom,
+            current_ctx.branch_style(),
+        ) {
+            cursor_x += (before + gap) * current_ctx.size();
+            prev_atom = Some(spacing::right_atom(node, atom, current_ctx.branch_style()));
+        } else if !spacing::is_space(node) {
             let raw_atom = spacing::first_atom(&children[index..], current_ctx.branch_style());
             let (adj_prev, adj_cur) = spacing::adjust_bin_context(prev_atom, Some(raw_atom));
             let cur_atom = adj_cur.expect("passed Some");
@@ -983,7 +992,22 @@ pub(super) fn layout_styled_arena(
 
         // Inter-atom spacing (e.g. medium space around a binary `+`), matching
         // the legacy styled-row layout and the normal arena row builder.
-        if !spacing::is_space_c(ast, id) {
+        // Leading scripts on an atom of another class are two atoms; the
+        // space between them is set before the node here.
+        if let Some((before, gap, atom)) = spacing::leading_scripts_spacing(
+            ast,
+            &ids[index..],
+            prev_atom,
+            current_ctx.branch_style(),
+        ) {
+            cursor_x += (before + gap) * current_ctx.size();
+            prev_atom = Some(spacing::right_atom_c(
+                ast,
+                id,
+                atom,
+                current_ctx.branch_style(),
+            ));
+        } else if !spacing::is_space_c(ast, id) {
             let raw_atom = spacing::first_atom_c(ast, &ids[index..], current_ctx.branch_style());
             let (adj_prev, adj_cur) = spacing::adjust_bin_context(prev_atom, Some(raw_atom));
             let cur_atom = adj_cur.expect("passed Some");

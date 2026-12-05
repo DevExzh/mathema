@@ -11,6 +11,76 @@ pub(crate) use crate::ast::atoms::{
 use crate::ast::compact::NodeId;
 use crate::ast::{MathAtomType, MathNode};
 
+/// Leading scripts on an atom of another class than ordinary (`x{}_b+y`, as
+/// the LaTeX writer spells them) are TeX's two atoms: the scripts on an empty
+/// ordinary atom, then the atom. For such a node `ids[0]` after `prev`: the
+/// space before it, the space between its scripts and its atom (in ems), and
+/// the atom's class. `None` for any other node.
+pub(crate) fn leading_scripts_spacing(
+    arena: &AstArena,
+    ids: &[NodeId],
+    prev: Option<AtomType>,
+    style: MathStyle,
+) -> Option<(f64, f64, AtomType)> {
+    let crate::ast::compact::CompactNode::PreScripts {
+        base,
+        pre_sub,
+        pre_sup,
+    } = *arena.node(ids[0])
+    else {
+        return None;
+    };
+    let visible = |script: NodeId| {
+        script.is_some()
+            && !matches!(*arena.node(script), crate::ast::compact::CompactNode::Row(span) if span.is_empty())
+    };
+    if !(visible(pre_sub) || visible(pre_sup))
+        || matches!(*arena.node(base), crate::ast::compact::CompactNode::Row(_))
+        || classify_node_c_in(arena, base, style) == AtomType::Ord
+    {
+        return None;
+    }
+    let (before_prev, _) = adjust_bin_context(prev, Some(AtomType::Ord));
+    let before = before_prev.map_or(0.0, |left| inter_atom_space(left, AtomType::Ord, style));
+    let atom = first_atom_c(arena, ids, style);
+    let (_, atom) = adjust_bin_context(Some(AtomType::Ord), Some(atom));
+    let atom = atom.unwrap_or(AtomType::Ord);
+    Some((before, inter_atom_space(AtomType::Ord, atom, style), atom))
+}
+
+/// Heap version of [`leading_scripts_spacing`].
+pub(super) fn leading_scripts_spacing_heap(
+    nodes: &[MathNode],
+    prev: Option<AtomType>,
+    style: MathStyle,
+) -> Option<(f64, f64, AtomType)> {
+    let MathNode::PreScripts {
+        base,
+        pre_sub,
+        pre_sup,
+    } = &nodes[0]
+    else {
+        return None;
+    };
+    let visible = |script: &Option<Box<MathNode>>| {
+        script
+            .as_deref()
+            .is_some_and(|script| !matches!(script, MathNode::Row(nodes) if nodes.is_empty()))
+    };
+    if !(visible(pre_sub) || visible(pre_sup))
+        || matches!(**base, MathNode::Row(_))
+        || classify_node_in(base, style) == AtomType::Ord
+    {
+        return None;
+    }
+    let (before_prev, _) = adjust_bin_context(prev, Some(AtomType::Ord));
+    let before = before_prev.map_or(0.0, |left| inter_atom_space(left, AtomType::Ord, style));
+    let atom = first_atom(nodes, style);
+    let (_, atom) = adjust_bin_context(Some(AtomType::Ord), Some(atom));
+    let atom = atom.unwrap_or(AtomType::Ord);
+    Some((before, inter_atom_space(AtomType::Ord, atom, style), atom))
+}
+
 /// Spaces and invisible operators are no atoms: the ones on their sides are still
 /// adjacent.
 pub(super) fn is_space(node: &MathNode) -> bool {

@@ -451,7 +451,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking (output):** leading scripts on a binary operator, relation or
   other non-ordinary atom keep its class, as TeX sets `x{}_b+y` (a binary
   `+`, 4.44pt wider than `x{{}_b+}y`): such a node is written without the
-  group (`x {}_{b}+ y`), and a group around one is kept (`x {{}_{b}+} y`).
+  group (`x {}_{b}+ y`), a group around one is kept (`x {{}_{b}+} y`), and
+  the renderer spaces it as TeX's two atoms, the scripts on an empty
+  ordinary atom and then the operator.
 - `\ce{A^2\^3}` (a dropped backslash before a script) no longer fails to
   parse: the script stays open (`\mathrm{A}^{23}`).
 - Writing LaTeX fails with `LimitKind::OutputDepth` ("the LaTeX output would

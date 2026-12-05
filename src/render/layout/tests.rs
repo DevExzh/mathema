@@ -4165,3 +4165,34 @@ fn writers_spell_the_rule_layout_draws() {
         }
     }
 }
+
+/// Leading scripts on an atom of another class are TeX's two atoms, the
+/// scripts on an empty ordinary atom and the atom, and a group around them
+/// is one ordinary atom (pdfLaTeX: `x{}_b+y` is 4.44pt wider than
+/// `x{{}_b+}y`, `\lim{}_x+y` than `\lim{{}_x+}y`, and `a{}^2=b` 2.78pt wider
+/// than `a{{}^2=}b`). Both layout paths agree.
+#[test]
+fn leading_scripts_on_an_operator_keep_its_class() {
+    let options = default_options();
+    // In ems.
+    let width = |latex: &str| {
+        let expr = crate::from_latex(latex).unwrap().into_expr();
+        let mut normalized = expr.clone();
+        crate::ast::normalize::normalize_expr(&mut normalized);
+        let heap = layout_expr(&normalized, MathStyle::Display, &options).width;
+        let compact = crate::CompactExpr::from_math_expr(&normalized).unwrap();
+        let mut arena = LayoutArena::new();
+        let root = LayoutBuilder::new(MathStyle::Display, &options).layout(&mut arena, &compact);
+        let width = arena.get(root).width;
+        assert!((heap - width).abs() < 1e-9, "{latex}: {heap} and {width}");
+        width
+    };
+    for (bare, grouped, space) in [
+        (r"x{}_b+y", r"x{{}_b+}y", 4.0 / 9.0),
+        (r"\lim{}_x+y", r"\lim{{}_x+}y", 4.0 / 9.0),
+        (r"a{}^2=b", r"a{{}^2=}b", 5.0 / 18.0),
+    ] {
+        let extra = width(bare) - width(grouped);
+        assert!((extra - space).abs() < 1e-6, "{bare}: {extra}");
+    }
+}

@@ -593,10 +593,12 @@ fn nucleus_box_arena(
     }
 }
 
+/// `gap` is the space between the scripts and the base.
 pub(super) fn layout_prescripts(
     base: &MathNode,
     pre_sub: &Option<Box<MathNode>>,
     pre_sup: &Option<Box<MathNode>>,
+    gap: f64,
     ctx: &LayoutCtx,
 ) -> LayoutBox {
     let base_box = layout_node(base, ctx);
@@ -679,7 +681,7 @@ pub(super) fn layout_prescripts(
     }
 
     let base_width = base_box.width;
-    let kern = SCRIPT_SPACE * ctx.text_size();
+    let kern = SCRIPT_SPACE * ctx.text_size() + gap;
     children.push(PositionedBox::new(pre_width + kern, 0.0, base_box));
 
     LayoutBox {
@@ -1116,11 +1118,13 @@ pub(super) fn layout_subsup_from_box_arena(
     })
 }
 
+/// `gap` is the space between the scripts and the base.
 pub(super) fn layout_prescripts_arena(
     ast: &AstArena,
     base: NodeId,
     pre_sub: NodeId,
     pre_sup: NodeId,
+    gap: f64,
     arena: &mut LayoutArena,
     ctx: &ArenaLayoutCtx,
 ) -> LayoutBoxId {
@@ -1216,7 +1220,7 @@ pub(super) fn layout_prescripts_arena(
             id: sid,
         });
     }
-    let kern = SCRIPT_SPACE * ctx.text_size();
+    let kern = SCRIPT_SPACE * ctx.text_size() + gap;
     arena.push_child(ArenaPositionedBox {
         dx: pre_width + kern,
         dy: 0.0,
