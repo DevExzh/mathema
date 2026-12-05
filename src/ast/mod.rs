@@ -1269,10 +1269,198 @@ pub fn validate_compact_depth_with(
     let roots = arena
         .try_children(roots)
         .ok_or_else(|| invalid_compact("root span is outside its arena"))?;
+    if crate::error::request_controlled() {
+        // A controlled request charges each node it visits.
+        for &id in roots {
+            check_compact_depth_checked(arena, id, 0, limit)?;
+        }
+        return Ok(());
+    }
     for &id in roots {
-        check_compact_depth_checked(arena, id, 0, limit)?;
+        uncharged_depth::node(arena, id, 0, limit).map_err(|fault| fault.into_error(limit))?;
     }
     Ok(())
+}
+
+/// The depth walk of [`validate_compact_depth_with`] where no request control
+/// charges its nodes: the same checks in the same order, which fail with a
+/// one-byte [`Fault`](uncharged_depth::Fault) that becomes the error only at
+/// the top. Each conversion walks its tree twice (as read and as written), and
+/// a small error keeps each step of the recursion cheap.
+mod uncharged_depth {
+    use super::{arena::AstArena, compact::CompactNode, compact::NodeId, compact::NodeSpan};
+
+    /// Why a tree failed, in the order [`super::check_compact_depth_checked`]
+    /// finds it.
+    #[derive(Clone, Copy)]
+    pub(super) enum Fault {
+        Deep,
+        Missing,
+        Foreign,
+        Outside,
+    }
+
+    impl Fault {
+        pub(super) fn into_error(self, limit: usize) -> crate::error::Error {
+            match self {
+                Fault::Deep => super::depth_error(limit),
+                Fault::Missing => super::invalid_compact("missing node reference"),
+                Fault::Foreign => super::invalid_compact("node reference belongs to another arena"),
+                Fault::Outside => super::invalid_compact("child span is outside its arena"),
+            }
+        }
+    }
+
+    type Walk = Result<(), Fault>;
+
+    /// [`super::check_compact_id`].
+    #[inline]
+    fn reference(arena: &AstArena, id: NodeId, required: bool) -> Walk {
+        if id.is_none() {
+            return if required {
+                Err(Fault::Missing)
+            } else {
+                Ok(())
+            };
+        }
+        match arena.try_node(id) {
+            Some(_) => Ok(()),
+            None => Err(Fault::Foreign),
+        }
+    }
+
+    /// [`super::check_compact_span_depth`], and with `middles` false
+    /// [`super::check_compact_fenced_depth`].
+    fn span(arena: &AstArena, span: NodeSpan, depth: usize, limit: usize, middles: bool) -> Walk {
+        let children = arena.try_children(span).ok_or(Fault::Outside)?;
+        for &id in children {
+            reference(arena, id, true)?;
+        }
+        for &id in children {
+            if middles || !matches!(arena.node(id), CompactNode::Middle(_)) {
+                node(arena, id, depth, limit)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// [`super::check_compact_fixed_depth`].
+    #[inline]
+    fn fixed(arena: &AstArena, children: &[(NodeId, bool)], depth: usize, limit: usize) -> Walk {
+        for &(id, required) in children {
+            reference(arena, id, required)?;
+        }
+        for &(id, _) in children {
+            if id.is_some() {
+                node(arena, id, depth, limit)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// [`super::check_compact_depth_checked`] outside a controlled request.
+    pub(super) fn node(arena: &AstArena, id: NodeId, depth: usize, limit: usize) -> Walk {
+        if depth > limit {
+            return Err(Fault::Deep);
+        }
+        let node = arena.try_node(id).ok_or(Fault::Foreign)?;
+        let child = depth + 1;
+        match *node {
+            CompactNode::Number(_)
+            | CompactNode::Identifier(_)
+            | CompactNode::Operator { .. }
+            | CompactNode::Symbol(_, _)
+            | CompactNode::Text(_, _)
+            | CompactNode::Space(_)
+            | CompactNode::Newline
+            | CompactNode::Middle(_)
+            | CompactNode::ColAlign(_)
+            | CompactNode::Rule { .. }
+            | CompactNode::StyleSwitch(_)
+            | CompactNode::SizeScale(_) => Ok(()),
+            CompactNode::Row(list)
+            | CompactNode::Styled(_, list)
+            | CompactNode::UndefinedCommand {
+                arguments: list, ..
+            }
+            | CompactNode::Array { cells: list, .. } => span(arena, list, child, limit, true),
+            CompactNode::Fenced { content, .. } => span(arena, content, child, limit, false),
+            CompactNode::Subscript { base, sub }
+            | CompactNode::Superscript { base, sup: sub }
+            | CompactNode::Fraction {
+                num: base,
+                den: sub,
+                ..
+            } => fixed(arena, &[(base, true), (sub, true)], child, limit),
+            CompactNode::SubSup { base, sub, sup }
+            | CompactNode::UnderOver {
+                base,
+                under: sub,
+                over: sup,
+                ..
+            } => fixed(
+                arena,
+                &[(base, true), (sub, true), (sup, true)],
+                child,
+                limit,
+            ),
+            CompactNode::PreScripts {
+                base,
+                pre_sub,
+                pre_sup,
+            } => fixed(
+                arena,
+                &[(base, true), (pre_sub, false), (pre_sup, false)],
+                child,
+                limit,
+            ),
+            CompactNode::Overscript { base, over, .. }
+            | CompactNode::Underscript {
+                base, under: over, ..
+            } => fixed(arena, &[(base, true), (over, true)], child, limit),
+            CompactNode::Accent { base, .. }
+            | CompactNode::Sqrt(base)
+            | CompactNode::Phantom(base, _)
+            | CompactNode::Reflect { content: base, .. }
+            | CompactNode::Boxed { content: base, .. }
+            | CompactNode::Actuarial { content: base, .. }
+            | CompactNode::Cancel { content: base, .. }
+            | CompactNode::Scaled { content: base, .. }
+            | CompactNode::RaiseBox { content: base, .. }
+            | CompactNode::Color { content: base, .. }
+            | CompactNode::MathAtom { content: base, .. }
+            | CompactNode::StructuredOperator { content: base, .. }
+            | CompactNode::AlignedCell { content: base, .. }
+            | CompactNode::SpannedCell { content: base, .. } => {
+                fixed(arena, &[(base, true)], child, limit)
+            },
+            CompactNode::Root { index, radicand } => {
+                fixed(arena, &[(index, true), (radicand, true)], child, limit)
+            },
+            CompactNode::Nary { sub, sup, body, .. } => fixed(
+                arena,
+                &[(sub, false), (sup, false), (body, true)],
+                child,
+                limit,
+            ),
+            CompactNode::MathChoice {
+                display,
+                text,
+                script,
+                script_script,
+            } => fixed(
+                arena,
+                &[
+                    (display, true),
+                    (text, true),
+                    (script, true),
+                    (script_script, true),
+                ],
+                child,
+                limit,
+            ),
+        }
+    }
 }
 
 /// Validate a compact tree that may have been assembled by a public caller.
@@ -2283,5 +2471,57 @@ mod tests {
             Err(crate::error::Error::Unsupported(message))
                 if message.contains("belongs to another arena")
         ));
+    }
+
+    /// The depth walk outside a controlled request finds what the charged
+    /// walk does, in the same order.
+    #[test]
+    fn compact_depth_validation_agrees_with_and_without_request_control() {
+        use compact::{CompactNode, NodeId, NodeSpan, StrId};
+        let mut arena = arena::AstArena::new();
+        let leaf = arena.push_node(CompactNode::Identifier(StrId::EMPTY));
+        let middle = arena.push_node(CompactNode::Middle(StrId::EMPTY));
+        let missing = arena.push_node(CompactNode::Subscript {
+            base: leaf,
+            sub: NodeId::NONE,
+        });
+        let deep = arena.push_node(CompactNode::Sqrt(leaf));
+        let deeper = arena.push_node(CompactNode::Sqrt(deep));
+        let prescripts = arena.push_node(CompactNode::PreScripts {
+            base: deeper,
+            pre_sub: NodeId::NONE,
+            pre_sup: leaf,
+        });
+        let fenced_children = arena.push_children(&[leaf, middle, deeper]).unwrap();
+        let fenced = arena.push_node(CompactNode::Fenced {
+            open: StrId::EMPTY,
+            close: StrId::EMPTY,
+            content: fenced_children,
+        });
+        let outside = arena.push_node(CompactNode::Row(NodeSpan::new(1 << 20, 3)));
+        let foreign = NodeId::new(1 << 20);
+        let lists: [&[NodeId]; 9] = [
+            &[leaf, middle],
+            &[missing],
+            &[deeper, missing],
+            &[missing, deeper],
+            &[prescripts],
+            &[fenced],
+            &[outside],
+            &[foreign],
+            &[deeper, foreign],
+        ];
+        for list in lists {
+            let roots = arena.push_children(list).unwrap();
+            for limit in [0, 1, 2, MAX_AST_DEPTH] {
+                let plain = format!("{:?}", validate_compact_depth_with(&arena, roots, limit));
+                let control = crate::error::RequestControl::new();
+                let charged = format!(
+                    "{:?}",
+                    control.scope(|| Ok(validate_compact_depth_with(&arena, roots, limit)))
+                );
+                assert_eq!(format!("Ok({plain})"), charged, "{list:?} at {limit}");
+            }
+        }
     }
 }
