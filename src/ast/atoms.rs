@@ -157,6 +157,31 @@ pub(crate) fn nary_body_atom_c(
     .1
 }
 
+/// Whether the first atom of `id` is scripts on leading scripts, which the
+/// LaTeX writer writes on a group (`{{}_{1}\sum}^{2}`, `\sideset`'s), an
+/// ordinary atom read back however the operator inside is classed.
+fn begins_with_scripted_prescripts(arena: &AstArena, mut id: NodeId) -> bool {
+    for _ in 0..64 {
+        match *arena.node(id) {
+            CompactNode::Subscript { base, .. }
+            | CompactNode::Superscript { base, .. }
+            | CompactNode::SubSup { base, .. } => {
+                if matches!(*arena.node(base), CompactNode::PreScripts { .. }) {
+                    return true;
+                }
+                id = base;
+            },
+            CompactNode::Styled(_, span) => match arena.children(span).first() {
+                Some(&first) => id = first,
+                None => return false,
+            },
+            CompactNode::Color { content, .. } => id = content,
+            _ => return false,
+        }
+    }
+    false
+}
+
 /// Whether braces around `id` alone change how TeX spaces it: a group is an
 /// ordinary atom, and `id` is an atom of another class that is written
 /// without braces of its own (an operator, a relation, a `\left`…`\right`
@@ -164,6 +189,9 @@ pub(crate) fn nary_body_atom_c(
 /// group as `MathAtom { Ord, id }`. A generalized fraction is a group in LaTeX already
 /// (`\binom`), as are rows, fonts and colours, which are written in braces.
 pub(crate) fn braces_make_ordinary(arena: &AstArena, id: NodeId) -> bool {
+    if begins_with_scripted_prescripts(arena, id) {
+        return false;
+    }
     match *arena.node(id) {
         CompactNode::Fenced { content, .. } => !matches!(
             *arena.children(content),

@@ -1507,6 +1507,51 @@ fn normalized_latex(source: &str) -> Option<[String; 2]> {
     ])
 }
 
+/// Scripts on a stack that is an operator with limits are written on it in
+/// braces (`{\overset{\prime}{\underbrace{x}_-}}^{\prime}`), and so are
+/// scripts on leading scripts (`{{}_{1}\sum}^{2}`). Read back, those braces
+/// are the spelling of the scripted node, not an ordinary group, so leading
+/// scripts before it and a group around it settle on the first write.
+#[test]
+fn braced_script_bases_are_stable() {
+    for (source, expected) in [
+        (
+            r"x' ''\underbrace{x}'_-'K",
+            r"x^{\prime} {}^{\prime\prime}{\overset{\prime}{\underbrace{x}_-}}^{\prime}K",
+        ),
+        (
+            r"{}^{\prime\prime}{\overset{\prime}{\underbrace{x}}}_-^{\prime}K",
+            r"{}^{\prime\prime}{\overset{\prime}{\underbrace{x}}}_-^{\prime}K",
+        ),
+        (
+            r"{}^2\overbrace{x}^a_1'K",
+            r"{}^{2}{\underset{1}{\overbrace{x}^a}}^{\prime}K",
+        ),
+        (
+            r"{\underbrace{x}'_-'}",
+            r"{{\overset{\prime}{\underbrace{x}_-}}^{\prime}}",
+        ),
+        // A relation stays one, and its leading scripts bare.
+        (r"{}^2\overset{a}{=}^3K", r"{}^{2}\overset{a}{=}^{3}K"),
+        (
+            r"{\mathbf{\sideset{_1}{^2}\sum x~}_-}",
+            r"\mathbf{{{}_{1}\sum}^{2}x\ }_-",
+        ),
+    ] {
+        let [heap, compact] = normalized_latex(source).expect("reads");
+        assert_eq!(compact, expected, "{source}");
+        assert_eq!(heap, expected, "{source}");
+        let [heap_again, compact_again] = normalized_latex(&compact).expect("reads back");
+        assert_eq!(compact_again, compact, "{source}");
+        assert_eq!(heap_again, heap, "{source}");
+        let once =
+            mathema::convert(source, mathema::Format::LaTeX, mathema::Format::LaTeX).unwrap();
+        let twice =
+            mathema::convert(&once, mathema::Format::LaTeX, mathema::Format::LaTeX).unwrap();
+        assert_eq!(twice, once, "{source}");
+    }
+}
+
 #[test]
 fn fenced_content_is_normalized_as_a_list() {
     for (source, latex) in [
@@ -2460,6 +2505,11 @@ fn arb_latex() -> impl Strategy<Value = String> {
         r"\sideset{_1}{}\sum ",
         r"\sideset{}{^2}\sum ",
         r"\sideset{}{}\sum ",
+        r"{}^{\prime\prime}{\overset{\prime}{\underbrace{x}}}_-^{\prime}K",
+        r"''\underbrace{x}'_-'",
+        r"\underbrace{x}'_-'",
+        r"\mathbf{\sideset{_1}{^2}\sum x}_-",
+        r"{}^2\overbrace{x}^a_1",
         r"\mathop{x}",
         r"\mathinner{a}",
         r"\color{red}",
