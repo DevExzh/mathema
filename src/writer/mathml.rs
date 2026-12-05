@@ -3982,6 +3982,10 @@ pub(crate) enum Applied {
     /// A binary operator, a relation, punctuation or a line break, which
     /// ends an operand before it.
     Ends,
+    /// A large operator whose body ends with a function or with what ends an
+    /// operand: a function after it starts plainly, as after that body, but
+    /// what comes first, the operator, ends no argument before it.
+    Opens,
     Other,
 }
 
@@ -4014,12 +4018,15 @@ fn applied_fence(open: &str, close: &str) -> Applied {
 /// What a large operator is beside what follows, given what its body,
 /// written after it, ends with: never an argument, but an operand or a
 /// bracket there keeps a function after it from being marked, as it would
-/// once the MathML is read back with the body beside it.
+/// once the MathML is read back with the body beside it, and a function or
+/// an operator there lets one be marked (`\int\operatorname{supp}
+/// \operatorname{supp} Y`), as it would then too.
 fn applied_nary_body(last: Applied) -> Applied {
     match last {
         Applied::Operand | Applied::Fence | Applied::Close | Applied::Bracketed => {
             Applied::Bracketed
         },
+        Applied::Head | Applied::Function | Applied::Ends | Applied::Opens => Applied::Opens,
         _ => Applied::Other,
     }
 }
@@ -4203,12 +4210,13 @@ fn is_applied_function<T>(
         return false;
     }
     // Only what a function plainly starts after: the start of the row, an
-    // operator, a relation, punctuation or another function. After anything
+    // operator, a relation, punctuation, another function or a large
+    // operator whose body ends with one of these. After anything
     // else (an operand, a bracket, text, an ordinary symbol, which may read
     // back as another of these) it may be infix.
     if !matches!(
         previous,
-        None | Some(Applied::Ends | Applied::Function | Applied::Head)
+        None | Some(Applied::Ends | Applied::Opens | Applied::Function | Applied::Head)
     ) {
         return false;
     }

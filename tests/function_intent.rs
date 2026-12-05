@@ -35,6 +35,11 @@ const MARKED: &[(&str, usize)] = &[
     ),
     (r"\DeclareMathOperator{\Res}{Res} \Res z", 1),
     (r"\begin{pmatrix}\operatorname{foo} x & 1\end{pmatrix}", 1),
+    // After a large operator whose body is a function, or ends with a
+    // relation: what the body ends with is beside the function once the
+    // MathML is read back (`fuzz_latex_roundtrip`).
+    (r"\int\operatorname{supp}\operatorname{supp} Y", 1),
+    (r"\int x = \operatorname{foo} y", 1),
 ];
 
 /// Formulas it leaves as they are.
@@ -56,6 +61,10 @@ const UNMARKED: &[&str] = &[
     // (`fuzz_latex_roundtrip`).
     r"\int'40\operatorname{foo}0,1",
     r"\sum_i x_i \operatorname{foo} y + 1",
+    // Before one, whose operator is what follows the argument, however its
+    // body ends.
+    r"\operatorname{supp} x \int \sin y",
+    r"\operatorname{supp} \mathrm{a} \sum_i ,",
     // An empty group is no argument.
     r"\large \operatorname{foo} {} x",
     r"\operatorname{foo} {} x",
@@ -628,4 +637,35 @@ fn marking_a_row_of_style_runs_is_linear() {
         large < small * 8 + std::time::Duration::from_millis(50),
         "{small:?} for one, {large:?} for four times as much"
     );
+}
+
+#[test]
+fn a_function_after_a_large_operators_function_body_marks_the_same_again() {
+    // `fuzz_latex_roundtrip`: the body of `\int` is the first `supp`, which
+    // the MathML has beside the second one; read back, the second one was
+    // marked, as after any function, but not on the first write.
+    use mathema::ast::normalize::normalize_compact_expr;
+    use mathema::reader::Reader;
+    use mathema::reader::latex::LatexReader;
+    use mathema::reader::mathml::MathmlReader;
+    use mathema::writer::Writer;
+    use mathema::writer::mathml::MathmlWriter;
+    for latex in [
+        r"\int\operatorname{supp}\operatorname{supp} Y",
+        r"K\int\operatorname{supp}\operatorname{supp} Y",
+        r"\int x=\operatorname{supp} Y",
+        r"\operatorname{supp}\int\operatorname{supp} Y",
+        r"\int\int\operatorname{supp}\operatorname{supp} Y",
+        r"Y\sqrt{\operatorname{supp} \mathrm{a} \sum_i ,}",
+        r"\operatorname{supp} x \int \sin y",
+    ] {
+        assert!(settles(latex), "{latex}");
+        let plain_config = Config::default();
+        let mut read = LatexReader::parse_compact(latex, &plain_config).unwrap();
+        normalize_compact_expr(&mut read.expr).unwrap();
+        let marked = MathmlWriter::write_compact(&read.expr, &on()).unwrap();
+        let reread = MathmlReader::parse_compact(&marked, &plain_config).unwrap();
+        let again = MathmlWriter::write_compact(&reread.expr, &on()).unwrap();
+        assert_eq!(again, marked, "{latex}");
+    }
 }
