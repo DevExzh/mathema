@@ -1541,9 +1541,6 @@ impl<'i> Parser<'i> {
                     .set_source_range(id, crate::error::Span::new(source_start, source_end));
             }
         }
-        if result.is_ok() {
-            self.mark_empty_script_side(out);
-        }
         result
     }
 
@@ -1646,42 +1643,6 @@ impl<'i> Parser<'i> {
             }
         }
         Ok(out)
-    }
-
-    /// `m:sSub`/`m:sSup` with an empty `m:e` is a side-script attachment to
-    /// the preceding operator in real Office output. The shared AST stores
-    /// the empty base until normalization, so record the operator's explicit
-    /// side-limit choice before that later pass attaches the script.
-    fn mark_empty_script_side(&mut self, ids: &mut Ids) {
-        if ids.len() < 2 {
-            return;
-        }
-        let script = *ids.last().unwrap_or(&NodeId::NONE);
-        let previous = ids[ids.len() - 2];
-        let base = match *self.arena.node(script) {
-            CompactNode::Subscript { base, .. }
-            | CompactNode::Superscript { base, .. }
-            | CompactNode::SubSup { base, .. } => base,
-            _ => return,
-        };
-        if !self.is_empty_row(base) {
-            return;
-        }
-        match *self.arena.node(previous) {
-            CompactNode::Operator { name, .. } => {
-                *self.arena.node_mut_in_place(previous) = CompactNode::Operator {
-                    name,
-                    limits: LimitStyle::SubSup,
-                };
-            },
-            CompactNode::StructuredOperator { content, .. } => {
-                *self.arena.node_mut_in_place(previous) = CompactNode::StructuredOperator {
-                    content,
-                    form: OperatorNameForm::Starred(LimitStyle::SubSup),
-                };
-            },
-            _ => {},
-        }
     }
 
     fn arg_id(&mut self, name: &'static str) -> Result<NodeId> {

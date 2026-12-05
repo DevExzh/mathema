@@ -1868,8 +1868,8 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                     den,
                     thickness,
                 } = *arena.node(*id)
-                && writes_as_genfrac_delimiter(open_str, true)
-                && writes_as_genfrac_delimiter(close_str, false)
+                && writes_as_genfrac_delimiter(open_str)
+                && writes_as_genfrac_delimiter(close_str)
             {
                 buf.push_str("\\genfrac");
                 // amsmath's `\genfrac` reads an empty delimiter beside another
@@ -4225,31 +4225,48 @@ fn writes_as_delimiter(delim: &str) -> bool {
     }
 }
 
-/// Whether `delim` is written as a `\genfrac` delimiter on the left (`left`)
-/// or the right that the reader takes as one: nothing, or what
-/// [`write_delim`] spells it as is a delimiter TeX or KaTeX takes there (see
-/// `latex::parse::is_genfrac_delimiter`). Any other is written with
-/// `\left`…`\right`.
-fn writes_as_genfrac_delimiter(delim: &str, left: bool) -> bool {
+/// Whether `delim` is written as a `\genfrac` delimiter that the reader takes
+/// as one on either side: nothing, or what [`write_delim`] spells it as is a
+/// delimiter TeX takes (see `latex::parse::is_genfrac_delimiter`; the test
+/// `genfrac_delimiters_are_those_the_reader_takes` checks the two agree). Any
+/// other is written with `\left`…`\right`.
+fn writes_as_genfrac_delimiter(delim: &str) -> bool {
     let Some(ch) = single_char(delim) else {
         return delim.is_empty();
     };
-    let mut name = String::from("\\");
-    let token = if crate::unicode::symbols::is_tex_delimiter(ch)
-        && let Some(command) = delimiter_command(ch, None)
-    {
-        name.push_str(command);
-        name.as_str()
-    } else {
-        match delim {
-            "\\" => "\\backslash",
-            "{" => "\\{",
-            "}" => "\\}",
-            "\u{2016}" => "\\|",
-            spelled => spelled,
-        }
-    };
-    crate::latex::parse::is_genfrac_delimiter(token, left)
+    // `\lgroup`, `\lmoustache`, `\arrowvert`, `\bracevert`, the corners and
+    // `\llbracket` are TeX delimiters on either side, as are `\langle` and the
+    // floors and ceilings, which [`write_delim`] spells so.
+    matches!(
+        ch,
+        '(' | ')'
+            | '.'
+            | '/'
+            | '<'
+            | '>'
+            | '['
+            | '\\'
+            | ']'
+            | '{'
+            | '|'
+            | '}'
+            | '\u{2016}'
+            | '\u{2191}'
+            | '\u{2193}'
+            | '\u{2195}'
+            | '\u{21D1}'
+            | '\u{21D3}'
+            | '\u{21D5}'
+            | '\u{2308}'..='\u{230B}'
+            | '\u{231C}'..='\u{231F}'
+            | '\u{23AA}'
+            | '\u{23B0}'
+            | '\u{23B1}'
+            | '\u{23D0}'
+            | '\u{27E6}'..='\u{27E9}'
+            | '\u{27EE}'
+            | '\u{27EF}'
+    )
 }
 
 /// [`writes_as_delimiter`] for a `\middle` below the fence's own list, where the
@@ -5281,6 +5298,35 @@ fn is_underbrace(arena: &AstArena, id: NodeId) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// [`super::writes_as_genfrac_delimiter`] takes a character exactly when
+    /// the reader takes what [`super::write_delim`] spells it as, on either
+    /// side.
+    #[test]
+    fn genfrac_delimiters_are_those_the_reader_takes() {
+        use super::{delimiter_command, writes_as_genfrac_delimiter};
+        for ch in (0..0x11_0000).filter_map(char::from_u32) {
+            let delim = ch.to_string();
+            let command = crate::unicode::symbols::is_tex_delimiter(ch)
+                .then(|| delimiter_command(ch, None))
+                .flatten()
+                .map(|name| format!("\\{name}"));
+            let token = command.as_deref().unwrap_or(match ch {
+                '\\' => "\\backslash",
+                '{' => "\\{",
+                '}' => "\\}",
+                '\u{2016}' => "\\|",
+                _ => &delim,
+            });
+            for left in [true, false] {
+                assert_eq!(
+                    writes_as_genfrac_delimiter(&delim),
+                    crate::latex::parse::is_genfrac_delimiter(token, left),
+                    "{ch:?} as {token}, left: {left}"
+                );
+            }
+        }
+    }
+
     /// Every rule, given in any unit, in every style and under every text
     /// size, is written so that TeX scans exactly its scaled points there
     /// (one of the two around a size between them); nothing beyond TeX's

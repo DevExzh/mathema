@@ -1085,7 +1085,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   it 19.57pt wide, `\lim_x` 13.89pt) in every format and in layout, and so
   do MathML `<mo>lim</mo><msub><mrow/>…</msub>` and an OMML `m:sSub` with an
   empty base after a function name, which are drawn that way; they were made
-  the operator's limit. `\relax`, `\nonumber` and `\notag`, which add
+  the operator's limit. So MathML `<mo>∫</mo><msub><mrow/><mi>C</mi></msub>`,
+  as some converters write `\int_C`, is no longer read as `\int_C`: it is
+  `\int {}_{C}`, a subscript on an empty base after the integral sign, as
+  MathML Core draws it. Write `<msub><mo>∫</mo><mi>C</mi></msub>` for a
+  limit. The OMML reader no longer marks such a function name `\nolimits`. `\relax`, `\nonumber` and `\notag`, which add
   nothing to TeX's list, are skipped before a script: `\lim\relax_x` is
   `\lim_x`, `\int\relax_a^b` is `\int_a^b` and `a\relax_b` is `a_b`. The
   UnicodeMath writer spells an empty base as the empty

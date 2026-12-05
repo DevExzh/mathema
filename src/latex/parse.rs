@@ -352,16 +352,19 @@ fn package_delimiter(name: &str) -> Option<char> {
 /// that reading it took: its group's body without surrounding white space or
 /// the `\relax` TeX skips before a delimiter, or its one token.
 fn genfrac_delimiter_token(consumed: &str) -> &str {
-    let consumed = consumed.trim();
+    // TeX's white space: space, tab and the line ends.
+    let consumed = consumed.trim_ascii();
     let Some(body) = consumed
         .strip_prefix('{')
         .and_then(|rest| rest.strip_suffix('}'))
     else {
         return consumed;
     };
-    let mut body = body.trim();
-    while let Some(rest) = strip_control_word(body, "relax") {
-        body = rest.trim_start();
+    let mut body = body.trim_ascii();
+    while body.starts_with("\\r")
+        && let Some(rest) = strip_control_word(body, "relax")
+    {
+        body = rest.trim_ascii_start();
     }
     body
 }
@@ -378,47 +381,32 @@ fn genfrac_delimiter_token(consumed: &str) -> &str {
 /// without a word: it is read as no delimiter, with a warning.
 pub(crate) fn is_genfrac_delimiter(token: &str, left: bool) -> bool {
     if let Some(name) = token.strip_prefix('\\') {
-        return matches!(
-            name,
-            "{" | "}"
-                | "|"
-                | "lbrace"
-                | "rbrace"
-                | "lbrack"
-                | "rbrack"
-                | "langle"
-                | "rangle"
-                | "lfloor"
-                | "rfloor"
-                | "lceil"
-                | "rceil"
-                | "vert"
-                | "Vert"
-                | "lvert"
-                | "rvert"
-                | "lVert"
-                | "rVert"
-                | "backslash"
-                | "uparrow"
-                | "downarrow"
-                | "updownarrow"
-                | "Uparrow"
-                | "Downarrow"
-                | "Updownarrow"
-                | "lgroup"
-                | "rgroup"
-                | "lmoustache"
-                | "rmoustache"
-                | "arrowvert"
-                | "Arrowvert"
-                | "bracevert"
-                | "ulcorner"
-                | "urcorner"
-                | "llcorner"
-                | "lrcorner"
-                | "llbracket"
-                | "rrbracket"
-        ) || name == if left { "lparen" } else { "rparen" };
+        // By the first two letters, to compare one or two names.
+        return match name.as_bytes() {
+            [b'{' | b'}' | b'|'] => true,
+            [side @ (b'l' | b'r'), second, rest @ ..] => match second {
+                b'b' => matches!(rest, b"race" | b"rack"),
+                b'a' => rest == b"ngle",
+                b'f' => rest == b"loor",
+                b'c' => rest == b"eil",
+                b'v' | b'V' => rest == b"ert",
+                b'g' => rest == b"roup",
+                b'm' => rest == b"oustache",
+                b'l' => *side == b'l' && matches!(rest, b"corner" | b"bracket"),
+                b'r' if *side == b'l' => rest == b"corner",
+                b'r' => rest == b"bracket",
+                b'p' => (*side == b'l') == left && rest == b"aren",
+                _ => false,
+            },
+            [b'u' | b'U', b'p', rest @ ..] => matches!(rest, b"arrow" | b"downarrow"),
+            [b'u', b'l' | b'r', rest @ ..] => rest == b"corner",
+            [b'd' | b'D', rest @ ..] => rest == b"ownarrow",
+            [b'v' | b'V', rest @ ..] => rest == b"ert",
+            [b'b', b'a', rest @ ..] => rest == b"ckslash",
+            [b'b', b'r', rest @ ..] => rest == b"acevert",
+            [b'a' | b'A', rest @ ..] => rest == b"rrowvert",
+            _ => false,
+        };
     }
     let mut chars = token.chars();
     let (Some(ch), None) = (chars.next(), chars.next()) else {
@@ -439,7 +427,7 @@ pub(crate) fn is_genfrac_delimiter(token: &str, left: bool) -> bool {
 }
 
 /// The commands TeX adds nothing to a math list for, which scripts after them
-/// see through (see `skip_transparent_before_field`).
+/// see through (see `split_transparent_before_field`).
 const TRANSPARENT_COMMANDS: [&str; 3] = ["relax", "nonumber", "notag"];
 
 fn classify_char(c: char) -> SymbolKind {
@@ -3476,12 +3464,11 @@ impl LatexCompactParser {
     #[inline]
     fn parse_scripts<'a>(&mut self, input: &'a str, base: NodeId) -> IResult<&'a str, NodeId> {
         let start = &input[self.skip_script_ws(input.as_bytes())..];
-        let skipped = start;
-        let start = self.skip_transparent_before_field(start, false);
+        let (skipped, start) = self.split_transparent_before_field(start, false);
         if self.script_marker_at(start).is_none() {
             return Ok((start, base));
         };
-        self.report_skipped_metadata(&skipped[..skipped.len() - start.len()]);
+        self.report_skipped_metadata(skipped);
         // `parse_element` returns an infix fraction command before its scripts.
         debug_assert!(!self.is_infix_marker_id(base));
         let (rest, (sub, sup)) = self
@@ -3530,18 +3517,24 @@ impl LatexCompactParser {
         Ok((rest, self.arena.push_node(node)))
     }
 
-    /// `input` after the commands at its start that TeX adds nothing to the
-    /// list for (`\relax`, and amsmath's `\nonumber` and `\notag`, which only
-    /// set a flag) when a script (or, with `placement`, a placement control)
-    /// follows them, else `input`. What follows them is a field of the atom
-    /// before: `\lim\relax_x` is `\lim_x`.
+    /// `input` split after the commands at its start that TeX adds nothing to
+    /// the list for (`\relax`, and amsmath's `\nonumber` and `\notag`, which
+    /// only set a flag) when a script (or, with `placement`, a placement
+    /// control) follows them: the source skipped and what follows it, or
+    /// nothing and `input`. What follows them is a field of the atom before:
+    /// `\lim\relax_x` is `\lim_x`.
     #[inline]
-    fn skip_transparent_before_field<'a>(&self, input: &'a str, placement: bool) -> &'a str {
+    fn split_transparent_before_field<'a>(
+        &self,
+        input: &'a str,
+        placement: bool,
+    ) -> (&'a str, &'a str) {
         // Each transparent command starts `\r` or `\n`.
         if !matches!(input.as_bytes(), [b'\\', b'r' | b'n', ..]) {
-            return input;
+            return ("", input);
         }
-        self.skip_transparent_commands(input, placement)
+        let rest = self.skip_transparent_commands(input, placement);
+        (&input[..input.len() - rest.len()], rest)
     }
 
     #[cold]
@@ -3564,7 +3557,7 @@ impl LatexCompactParser {
     }
 
     /// Report the equation metadata in `skipped`, the source
-    /// [`Self::skip_transparent_before_field`] skipped, as reading it as an
+    /// [`Self::split_transparent_before_field`] skipped, as reading it as an
     /// element would.
     #[inline]
     fn report_skipped_metadata(&mut self, skipped: &str) {
@@ -3623,8 +3616,7 @@ impl LatexCompactParser {
         let mut saw_unicode = false;
         loop {
             let spaced = &input[self.skip_script_ws(input.as_bytes())..];
-            let next = self.skip_transparent_before_field(spaced, placement.is_some());
-            let skipped = &spaced[..spaced.len() - next.len()];
+            let (skipped, next) = self.split_transparent_before_field(spaced, placement.is_some());
             if next.starts_with('\\')
                 && let Some(current) = placement.as_deref_mut()
             {
@@ -6080,17 +6072,21 @@ impl LatexCompactParser {
     /// output round-trips stably.
     fn genfrac_delimiter(&mut self, id: NodeId, token: &str, left: bool) -> String {
         if is_genfrac_delimiter(token, left) {
-            return match token {
-                "." => String::new(),
-                "<" => "\u{27E8}".to_string(),
-                ">" => "\u{27E9}".to_string(),
-                // Read as after `\left`, which knows TeX's extensible pieces.
-                _ if token.starts_with('\\') => match self.parse_delimiter_into(token) {
-                    Ok(("", sid)) => self.arena.str_val(sid).to_string(),
-                    _ => match *self.arena.node(id) {
-                        CompactNode::Symbol(_, sid) => self.arena.str_val(sid).to_string(),
+            return match token.as_bytes() {
+                b"." => String::new(),
+                b"<" => "\u{27E8}".to_string(),
+                b">" => "\u{27E9}".to_string(),
+                // TeX's extensible pieces (`\arrowvert`, `\Arrowvert`,
+                // `\bracevert`) are symbols only after `\left`.
+                [b'\\', b'a' | b'A' | b'b', ..] if token.ends_with("vert") => {
+                    match self.parse_delimiter_into(token) {
+                        Ok(("", sid)) => self.arena.str_val(sid).to_string(),
                         _ => String::new(),
-                    },
+                    }
+                },
+                [b'\\', ..] => match *self.arena.node(id) {
+                    CompactNode::Symbol(_, sid) => self.arena.str_val(sid).to_string(),
+                    _ => String::new(),
                 },
                 _ => token.to_string(),
             };
@@ -10482,6 +10478,88 @@ mod tests {
     use super::{LatexCompactParser, consume_limit_modifiers};
     use crate::ast::LimitStyle;
     use crate::error::Error;
+
+    /// The control sequences `is_genfrac_delimiter` takes: exactly these, on
+    /// both sides but `\lparen` (left) and `\rparen` (right).
+    #[test]
+    fn genfrac_delimiter_names_are_exactly_tex_and_katex_ones() {
+        const BOTH: [&str; 39] = [
+            "{",
+            "}",
+            "|",
+            "lbrace",
+            "rbrace",
+            "lbrack",
+            "rbrack",
+            "langle",
+            "rangle",
+            "lfloor",
+            "rfloor",
+            "lceil",
+            "rceil",
+            "vert",
+            "Vert",
+            "lvert",
+            "rvert",
+            "lVert",
+            "rVert",
+            "backslash",
+            "uparrow",
+            "downarrow",
+            "updownarrow",
+            "Uparrow",
+            "Downarrow",
+            "Updownarrow",
+            "lgroup",
+            "rgroup",
+            "lmoustache",
+            "rmoustache",
+            "arrowvert",
+            "Arrowvert",
+            "bracevert",
+            "ulcorner",
+            "urcorner",
+            "llcorner",
+            "lrcorner",
+            "llbracket",
+            "rrbracket",
+        ];
+        let takes = |name: &str, left| super::is_genfrac_delimiter(&format!("\\{name}"), left);
+        for name in BOTH {
+            assert!(takes(name, true) && takes(name, false), "{name}");
+        }
+        assert!(takes("lparen", true) && !takes("lparen", false));
+        assert!(takes("rparen", false) && !takes("rparen", true));
+        let mut others: Vec<String> = Vec::new();
+        for name in BOTH.iter().chain(&["lparen", "rparen"]) {
+            for cut in 0..name.len() {
+                others.push(name[..cut].to_string());
+                others.push(format!("{}x{}", &name[..cut], &name[cut..]));
+                others.push(format!("{}\u{e9}{}", &name[..cut], &name[cut + 1..]));
+            }
+            others.push(format!("{name}x"));
+            others.push(name.to_uppercase());
+        }
+        others.extend(
+            [
+                "rlcorner",
+                "rrcorner",
+                "lrbracket",
+                "rlbracket",
+                "Lvert",
+                "dparen",
+                "mid",
+                "lbag",
+            ]
+            .map(String::from),
+        );
+        for name in others {
+            if BOTH.contains(&name.as_str()) || name == "lparen" || name == "rparen" {
+                continue;
+            }
+            assert!(!takes(&name, true) && !takes(&name, false), "{name}");
+        }
+    }
 
     #[test]
     fn no_builtin_macro_reads_as_an_undefined_command() {

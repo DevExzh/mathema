@@ -140,9 +140,14 @@ fn empty_base_subscript_after_a_named_operator_keeps_its_base() {
         let mathml = parsed.to_mathml().unwrap();
         assert!(
             mathml.contains(&format!(
-                r#">{operator}</mo><msub><mrow></mrow><mi>x</mi></msub>"#
+                r#">{operator}</mi><msub><mrow></mrow><mi>x</mi></msub>"#
             )),
             "{mathml}"
+        );
+        let tex = format!(r"\{operator}{{}}_x");
+        assert_eq!(
+            mathema::from_latex(&tex).unwrap().to_mathml().unwrap(),
+            mathml
         );
         let latex = parsed.to_latex().unwrap();
         assert!(latex.ends_with(r"{}_{x}"), "{latex}");
@@ -152,6 +157,52 @@ fn empty_base_subscript_after_a_named_operator_keeps_its_base() {
             assert!(diagnostics.is_empty(), "{operator}: {diagnostics:?}");
             assert_eq!(from_omml(&written).unwrap().to_mathml().unwrap(), mathml);
         }
+    }
+}
+
+/// An empty-base script between a function name and what follows reads as
+/// LaTeX `\lim{}_x f` does: the name keeps its own limit placement (no
+/// `\nolimits`), and the script leads `f`, through every format.
+#[test]
+fn empty_base_script_after_a_function_name_reads_as_latex_does() {
+    const M: &str = "http://schemas.openxmlformats.org/officeDocument/2006/math";
+    let cases = [
+        (
+            format!(
+                r#"<m:oMath xmlns:m="{M}"><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>lim</m:t></m:r><m:sSub><m:e></m:e><m:sub><m:r><m:t>x</m:t></m:r></m:sub></m:sSub><m:r><m:t>f</m:t></m:r></m:oMath>"#
+            ),
+            r"\lim{}_x f",
+            r"\lim {{}_{x}f}",
+        ),
+        (
+            format!(
+                r#"<m:oMath xmlns:m="{M}"><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>max</m:t></m:r><m:sSubSup><m:e></m:e><m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSubSup><m:r><m:t>a</m:t></m:r></m:oMath>"#
+            ),
+            r"\max{}_i^2 a",
+            r"\max {{}_{i}^{2}a}",
+        ),
+    ];
+    for (source, tex, written) in cases {
+        let parsed = from_omml(&source).unwrap();
+        let latex = parsed.to_latex().unwrap();
+        assert_eq!(latex, written, "{source}");
+        assert_eq!(
+            mathema::from_latex(tex).unwrap().to_latex().unwrap(),
+            written
+        );
+        let mathml = parsed.to_mathml().unwrap();
+        assert_eq!(
+            mathema::from_latex(tex).unwrap().to_mathml().unwrap(),
+            mathml
+        );
+        let back =
+            |format, text: &str| mathema::convert(text, format, mathema::Format::LaTeX).unwrap();
+        assert_eq!(back(mathema::Format::LaTeX, &latex), written);
+        assert_eq!(back(mathema::Format::MathML, &mathml), written);
+        let omml = parsed.to_omml().unwrap();
+        assert_eq!(back(mathema::Format::Omml, &omml), written);
+        let mtef = mathema::convert(&latex, mathema::Format::LaTeX, mathema::Format::Mtef).unwrap();
+        assert_eq!(back(mathema::Format::Mtef, &mtef), written);
     }
 }
 
