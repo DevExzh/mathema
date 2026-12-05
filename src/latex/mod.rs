@@ -95,11 +95,16 @@ fn split_token(input: &str) -> Option<(&str, &str)> {
         let first = name.chars().next()?;
         1 + control_word_len(name).max(first.len_utf8())
     } else {
-        let mut chars = input.chars();
-        let base = chars.next()?;
-        if matches!(base, '{' | '}' | '$') {
+        // An ASCII character with no combining mark after it (the next
+        // byte does not start U+0300-U+036F), or a brace or math shift.
+        if let [first, rest @ ..] = input.as_bytes()
+            && first.is_ascii()
+            && (matches!(first, b'{' | b'}' | b'$') || !matches!(rest.first(), Some(0xCC | 0xCD)))
+        {
             return Some((&input[1..], &input[..1]));
         }
+        let mut chars = input.chars();
+        let base = chars.next()?;
         base.len_utf8()
             + chars
                 .take_while(|c| ('\u{0300}'..='\u{036f}').contains(c))

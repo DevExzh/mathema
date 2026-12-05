@@ -5347,3 +5347,45 @@ fn operator_limit_placement_survives_a_round_trip() {
         }
     }
 }
+
+#[test]
+fn split_token_attaches_only_diacritical_marks_to_a_character() {
+    // The ASCII fast path looks for a mark only after a lead byte of
+    // U+0300-U+037F; the marks of the other combining blocks are tokens of
+    // their own after any character, and a brace or math shift never takes
+    // a mark.
+    for mark in [
+        '\u{0300}', '\u{0338}', '\u{036F}', '\u{1AB0}', '\u{1DC0}', '\u{20D7}', '\u{FE20}',
+    ] {
+        let joins = ('\u{0300}'..='\u{036F}').contains(&mark);
+        for base in ["a", "1", "é", "α"] {
+            let input = format!("{base}{mark}x");
+            let token = if joins {
+                format!("{base}{mark}")
+            } else {
+                base.to_owned()
+            };
+            assert_eq!(
+                super::split_token(&input),
+                Some((&input[token.len()..], token.as_str())),
+                "{input:?}"
+            );
+        }
+        for brace in ["{", "}", "$"] {
+            let input = format!("{brace}{mark}x");
+            assert_eq!(
+                super::split_token(&input),
+                Some((&input[1..], brace)),
+                "{input:?}"
+            );
+        }
+    }
+    // A Greek letter after an ASCII one (U+0370-U+037F share the lead byte)
+    // is a character of its own.
+    assert_eq!(super::split_token("a\u{0374}"), Some(("\u{0374}", "a")));
+    assert_eq!(
+        super::split_token("a\u{0301}\u{0302}b"),
+        Some(("b", "a\u{0301}\u{0302}"))
+    );
+    assert_eq!(super::split_token(""), None);
+}
