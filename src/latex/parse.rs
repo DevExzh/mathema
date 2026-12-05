@@ -4893,6 +4893,13 @@ impl LatexCompactParser {
                     }
                     self.push_ascii_math_symbol(ch)
                 } else {
+                    // Away from fences `\Arrowvert` is the double bar, as it
+                    // is as a math character (see `ARROWVERT_DOUBLE`).
+                    let sid = if ch == ARROWVERT_DOUBLE {
+                        self.push_char_str('\u{2016}')
+                    } else {
+                        sid
+                    };
                     self.arena
                         .push_node(CompactNode::Symbol(SymbolKind::Ordinary, sid))
                 };

@@ -901,27 +901,51 @@ fn safe_empty_script_base(arena: &AstArena, id: NodeId, depth: usize) -> bool {
     }
 }
 
-/// Whether a heap tree contains a script whose base is effectively empty.
-pub(crate) fn math_expr_has_empty_base_script(expr: &MathExpr) -> bool {
-    struct Finder(bool);
+/// Whether the markup writers write a heap tree by the compact route: it
+/// holds a script whose base is effectively empty, which that route
+/// normalizes, or the `\Arrowvert` delimiter (U+2225), which it writes as
+/// the double bar (see `writer::arrowvert_as_double_bar`), or, for a writer
+/// that passes `attributes`, a node with attributes. One walk answers all,
+/// and stops at the first. The tree's depth must have been checked.
+pub(crate) fn math_expr_needs_compact_write(expr: &MathExpr, attributes: bool) -> bool {
+    /// `\Arrowvert` as a delimiter (`latex::parse::ARROWVERT_DOUBLE`).
+    const ARROWVERT_DELIMITER: &str = "\u{2225}";
+    struct Finder {
+        found: bool,
+        attributes: bool,
+    }
     impl crate::ast::visit::Visitor for Finder {
         fn visit_node(&mut self, node: &MathNode) {
-            if !self.0
-                && match node {
-                    MathNode::Subscript { base, .. }
-                    | MathNode::Superscript { base, .. }
-                    | MathNode::SubSup { base, .. } => is_empty_script_base_math(base),
-                    _ => false,
-                }
-            {
-                self.0 = true;
+            if self.found {
+                return;
             }
+            self.found = match node {
+                MathNode::Subscript { base, .. }
+                | MathNode::Superscript { base, .. }
+                | MathNode::SubSup { base, .. } => is_empty_script_base_math(base),
+                MathNode::Fenced { open, close, .. } => {
+                    open == ARROWVERT_DELIMITER || close == ARROWVERT_DELIMITER
+                },
+                MathNode::Symbol(
+                    SymbolKind::Fence | SymbolKind::Open | SymbolKind::Close,
+                    text,
+                ) => text == ARROWVERT_DELIMITER,
+                MathNode::Attributed { .. } => self.attributes,
+                _ => false,
+            };
             crate::ast::visit::walk_node(self, node);
         }
+
+        fn visit_fenced_separator(&mut self, separator: &str) {
+            self.found |= separator == ARROWVERT_DELIMITER;
+        }
     }
-    let mut finder = Finder(false);
+    let mut finder = Finder {
+        found: false,
+        attributes,
+    };
     crate::ast::visit::Visitor::visit_expr(&mut finder, expr);
-    finder.0
+    finder.found
 }
 
 /// [`normalize_compact_expr`] on the way to markup (MathML, OMML and

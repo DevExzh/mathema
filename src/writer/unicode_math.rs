@@ -1273,10 +1273,7 @@ impl MathWriter for UnicodeMathWriter {
         super::validate_heap_for_write(expr, config)?;
         // UnicodeMath has no font sizes: the compact writer looks past them.
         // It also writes the `\Arrowvert` delimiter as the double bar.
-        if crate::ast::has_attributes(expr)
-            || crate::ast::normalize::math_expr_has_empty_base_script(expr)
-            || super::math_expr_has_arrowvert(expr)
-        {
+        if crate::ast::normalize::math_expr_needs_compact_write(expr, true) {
             let mut compact = CompactExpr::from_math_expr_after_validation(expr)?;
             super::normalize_leading_scripts_for_write(&mut compact, config)?;
             return write_compact_limited_validated(

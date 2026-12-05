@@ -119,37 +119,6 @@ pub(crate) fn arrowvert_as_double_bar(expr: &CompactExpr) -> Cow<'_, CompactExpr
     Cow::Owned(expr)
 }
 
-/// Whether a heap tree holds the `\Arrowvert` delimiter, which only the
-/// compact route rewrites (see [`arrowvert_as_double_bar`]): the heap
-/// writers take that route for it.
-pub(crate) fn math_expr_has_arrowvert(expr: &MathExpr) -> bool {
-    use crate::ast::MathNode;
-    struct Finder(bool);
-    impl crate::ast::visit::Visitor for Finder {
-        fn visit_node(&mut self, node: &MathNode) {
-            if self.0 {
-                return;
-            }
-            self.0 = match node {
-                MathNode::Fenced { open, close, .. } => open == "\u{2225}" || close == "\u{2225}",
-                MathNode::Symbol(
-                    SymbolKind::Fence | SymbolKind::Open | SymbolKind::Close,
-                    text,
-                ) => text == "\u{2225}",
-                _ => false,
-            };
-            crate::ast::visit::walk_node(self, node);
-        }
-
-        fn visit_fenced_separator(&mut self, separator: &str) {
-            self.0 |= separator == "\u{2225}";
-        }
-    }
-    let mut finder = Finder(false);
-    crate::ast::visit::Visitor::visit_expr(&mut finder, expr);
-    finder.0
-}
-
 /// Checked: the scan covers every node, reachable or not, and a caller's
 /// arena may hold an unreachable node with another arena's string handle.
 fn is_arrowvert_in(arena: &AstArena, sid: crate::ast::compact::StrId) -> bool {

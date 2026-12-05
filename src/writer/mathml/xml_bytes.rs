@@ -95,10 +95,27 @@ impl XmlBytes {
 }
 
 impl Write for XmlBytes {
+    #[inline]
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let size = self.writable(buf.len()).map_err(io::Error::other)?;
         self.bytes.extend_from_slice(&buf[..size]);
         Ok(size)
+    }
+
+    /// quick-xml writes every piece with `write_all`: one limit check per
+    /// piece, without the default loop's call per chunk, which the compiler
+    /// does not always inline.
+    #[inline]
+    fn write_all(&mut self, mut buf: &[u8]) -> io::Result<()> {
+        while !buf.is_empty() {
+            let size = self.writable(buf.len()).map_err(io::Error::other)?;
+            if size == 0 {
+                return Err(io::ErrorKind::WriteZero.into());
+            }
+            self.bytes.extend_from_slice(&buf[..size]);
+            buf = &buf[size..];
+        }
+        Ok(())
     }
 
     fn flush(&mut self) -> io::Result<()> {

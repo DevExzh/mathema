@@ -1194,6 +1194,7 @@ pub(crate) fn nearest_size_scale(scale: f64) -> Option<(u8, bool)> {
 
 /// Whether any node of a heap tree has attributes, as deep as trees are
 /// written. (No deeper one is.)
+#[cfg(feature = "render")]
 pub(crate) fn has_attributes(expr: &MathExpr) -> bool {
     struct Finder {
         found: bool,

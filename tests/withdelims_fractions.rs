@@ -831,6 +831,24 @@ fn arrowvert_goes_through_other_formats_as_the_double_bar() {
         // LaTeX keeps it.
         assert!(latex(input).contains(r"\Arrowvert"), "{input}");
     }
+    // A stray `\middle\Arrowvert` (TeX's "Extra \middle") is the double bar,
+    // as `\middle\|` is, in every format.
+    assert_eq!(latex(r"x\middle\Arrowvert y"), latex(r"x\middle\| y"));
+    assert_eq!(latex(r"\middle\Arrowvert"), r"\Vert");
+    for format in [
+        Format::UnicodeMath,
+        Format::Omml,
+        Format::Mtef,
+        Format::MathML,
+    ] {
+        let written = convert(r"x\middle\Arrowvert y", Format::LaTeX, format).unwrap();
+        assert_eq!(
+            written,
+            convert(r"x\middle\| y", Format::LaTeX, format).unwrap()
+        );
+        let back = convert(&written, format, Format::LaTeX).unwrap();
+        assert!(!back.contains("parallel"), "{format:?}: {back}");
+    }
     // The relation stays one.
     for format in [
         Format::UnicodeMath,
