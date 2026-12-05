@@ -669,3 +669,35 @@ fn a_function_after_a_large_operators_function_body_marks_the_same_again() {
         assert_eq!(again, marked, "{latex}");
     }
 }
+
+#[test]
+fn a_class_atom_written_as_its_content_is_classed_as_its_content() {
+    // MathML has no class for `\mathbin{x}`: it is written `<mi>x</mi>` and
+    // read back as an operand. Taken as a binary operator, it ended the
+    // argument of `supp` on the first write but not on the second.
+    for latex in [
+        r"\operatorname{supp} x \mathbin{x}",
+        r"\operatorname{supp} x \mathrel{x} y",
+        r"\operatorname{supp} x \mathpunct{x}",
+        r"\colorbox{red}{$\operatorname{supp} x \mathbin{x}$}",
+    ] {
+        assert!(settles(latex), "{latex}");
+        let parsed = from_latex(latex).unwrap();
+        assert_eq!(
+            parsed.to_mathml_with(&on()).unwrap(),
+            parsed.to_mathml().unwrap(),
+            "{latex}"
+        );
+    }
+    // A class atom MathML writes as an operator still ends the argument;
+    // one written as an operand is one.
+    for latex in [
+        r"\operatorname{supp} \mathord{x} +",
+        r"\operatorname{supp} x \mathbin{+} 1",
+        r"\operatorname{foo} x \bmod 2",
+    ] {
+        assert!(settles(latex), "{latex}");
+        let marked = from_latex(latex).unwrap().to_mathml_with(&on()).unwrap();
+        assert_eq!(applications(&marked), 1, "{latex}: {marked}");
+    }
+}

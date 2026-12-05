@@ -4058,6 +4058,17 @@ fn applied_atom(atom: MathAtomType) -> Applied {
     }
 }
 
+/// A class atom whose class MathML has no way to write (`\mathbin{x}`,
+/// `\mathord{x}`) is written as its content, which is then what is read back
+/// (`<mi>x</mi>`, an operand): the content's class, not the atom's.
+fn applied_atom_content(atom: MathAtomType, written_as_content: bool, content: Applied) -> Applied {
+    if written_as_content && atom_symbol_kind(atom).is_some() {
+        content
+    } else {
+        applied_atom(atom)
+    }
+}
+
 /// A node with scripts: a function with them is one, and an operand with
 /// them is one if its base is a plain one.
 fn applied_scripted(base: Applied) -> Applied {
@@ -4083,7 +4094,22 @@ pub(crate) fn applied_fast(arena: &AstArena, id: NodeId) -> Applied {
             applied_fence(arena.str_val(open), arena.str_val(close))
         },
         CompactNode::Symbol(kind, _) => applied_symbol(kind),
-        CompactNode::MathAtom { atom_type, .. } => applied_atom(atom_type),
+        CompactNode::MathAtom { atom_type, content } => {
+            let written_as_content = match *arena.node(content) {
+                CompactNode::Operator { name, limits } => {
+                    atom_type != MathAtomType::Ord
+                        && !is_bmod(atom_type, arena.str_val(name), limits)
+                },
+                CompactNode::Symbol(_, text) => atom_symbol_kind(atom_type)
+                    .is_none_or(|kind| atom_marker(kind, arena.str_val(text)).is_none()),
+                CompactNode::Scaled { factor, content } => {
+                    big_delim_class(atom_type).is_none()
+                        || big_delim_fast(arena, factor, content).is_none()
+                },
+                _ => true,
+            };
+            applied_atom_content(atom_type, written_as_content, applied_fast(arena, content))
+        },
         CompactNode::Newline => Applied::Ends,
         CompactNode::StyleSwitch(_) | CompactNode::SizeScale(_) => Applied::Switch,
         CompactNode::Row(span) if arena.children(span).is_empty() => Applied::Switch,
@@ -4145,7 +4171,21 @@ fn applied_heap(node: &MathNode) -> Applied {
         MathNode::Row(children) if children.is_empty() => Applied::Switch,
         MathNode::Fenced { open, close, .. } => applied_fence(open, close),
         MathNode::Symbol(kind, _) => applied_symbol(*kind),
-        MathNode::MathAtom { atom_type, .. } => applied_atom(*atom_type),
+        MathNode::MathAtom { atom_type, content } => {
+            let written_as_content = match &**content {
+                MathNode::Operator(attr) => {
+                    *atom_type != MathAtomType::Ord
+                        && !is_bmod(*atom_type, &attr.name, attr.limit_style)
+                },
+                MathNode::Symbol(_, text) => atom_symbol_kind(*atom_type)
+                    .is_none_or(|kind| atom_marker(kind, text).is_none()),
+                MathNode::Scaled { factor, content } => {
+                    big_delim_class(*atom_type).is_none() || big_delim(*factor, content).is_none()
+                },
+                _ => true,
+            };
+            applied_atom_content(*atom_type, written_as_content, applied_heap(content))
+        },
         MathNode::LineBreak => Applied::Ends,
         MathNode::Subscript { base, .. }
         | MathNode::Superscript { base, .. }
