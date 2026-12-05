@@ -423,6 +423,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking (output):** an empty group `{}` is an empty ordinary atom, as
+  in TeX, and is kept. `x={}` was written `x=` (the relation lost its space
+  after it, 2.78pt), `{}+x` as `+ x` (the `+` became unary, 4.44pt) and
+  `\cdots{}\ldots` lost its thin space. The atom is `MathAtom { Ord, Row([])
+  }`, the node `\mathord{}` reads as. LaTeX writes it `{}` (also for the
+  invisible operators U+2061–U+2064, written `\mathord{}` before), MathML
+  `<mrow data-mjx-texclass="ORD"></mrow>` (as MathJax does; an empty `mrow`
+  without the class is still nothing), OMML an empty `m:box`, UnicodeMath
+  U+200B; MTEF reports it lost. `\relax`, a dropped colour and other empty
+  rows add nothing. In `\ce`, a sign glued to what follows (`(-x)`, `+x`,
+  `A -B`) is an ordinary atom, as mhchem writes it (`{-}`), not a binary
+  operator between `{}` atoms.
 - Writing LaTeX fails with `LimitKind::OutputDepth` ("the LaTeX output would
   nest deeper than the LaTeX reader reads") when the groups the writer adds
   (`\mathord{\text{…}}` for an undefined command, `{{}_{b}^{a}\mathord{…}}`

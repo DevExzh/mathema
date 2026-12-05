@@ -6,3 +6,5 @@
 # everyone who runs the test benefits from these saved cases.
 cc 68f2f8a2967db7d672899f0537f396052902474ba4a671fff68edeaafea91d15 # shrinks to source = "\\mathbf{\\sum-}"
 cc 558b32f3ac6c5eba3b33ab9d283536e53df42a7525fdaf5669a529b3719c945c # shrinks to source = "{\\sum{}{}_1}{}_1"
+cc 9a27b1bf9e131a0b2a0d866d5ac0c4388ecf8de7803deb249d5541a09d3d3df4 # shrinks to source = "\\frac{\\hline {}}{}"
+cc b1811777d542fce4aa0bd11689a3ffa8879806176bf5d7cab4870957ea02b86f # shrinks to source = "\\left[\\middle|z_{\\middle.}\\right."

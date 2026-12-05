@@ -386,11 +386,8 @@ fn function_names_are_identifiers() {
     }
 
     for (theirs, latex) in [
-        // An application keeps its sign, which LaTeX spells `\mathord{}`.
-        (
-            "<mi>sin</mi><mo>&#x2061;</mo><mi>x</mi>",
-            r"\sin \mathord{}x",
-        ),
+        // An application keeps its sign, which LaTeX spells `{}`.
+        ("<mi>sin</mi><mo>&#x2061;</mo><mi>x</mi>", r"\sin{}x"),
         ("<mo>sin</mo><mi>x</mi>", r"\sin x"),
         ("<mi>sin</mi>", r"\sin"),
         // KaTeX.
@@ -404,12 +401,12 @@ fn function_names_are_identifiers() {
         ),
         (
             r#"<mi mathvariant="normal">E</mi><mo>&#x2061;</mo><mi>x</mi>"#,
-            r"\operatorname{E}\mathord{}x",
+            r"\operatorname{E}{}x",
         ),
         // MathJax.
         (
             r#"<msub><mi>log</mi><mn>2</mn></msub><mo data-mjx-texclass="NONE">&#x2061;</mo><mi>x</mi>"#,
-            r"\log_{2}\mathord{}x",
+            r"\log_{2}{}x",
         ),
         (
             r#"<munder><mo data-mjx-texclass="OP" movablelimits="true">lim</mo><mi>n</mi></munder>"#,
@@ -809,13 +806,10 @@ fn what_the_reader_makes_of_functions_bars_rules_and_mod() {
     for (theirs, latex) in [
         // A function name alone has its limits as a function, one with
         // scripts at its side has them there.
-        (
-            "<mi>lim</mi><mo>\u{2061}</mo><mi>x</mi>",
-            r"\lim \mathord{}x",
-        ),
+        ("<mi>lim</mi><mo>\u{2061}</mo><mi>x</mi>", r"\lim{}x"),
         (
             "<msub><mi>lim</mi><mi>n</mi></msub><mo>\u{2061}</mo><mi>x</mi>",
-            r"\lim\nolimits_n\mathord{}x",
+            r"\lim\nolimits_n{}x",
         ),
         // Limits under a name are movable only in a display.
         (
@@ -1526,11 +1520,15 @@ fn an_unpaired_stretchy_bracket_is_reported() {
 
 #[test]
 fn an_undefined_command_group_is_spaced_by_what_it_writes() {
-    // The empty group after `+` writes nothing: `+` is last before `\}`,
-    // as it is when the escaped braces are read back.
-    for input in [r"\foo{+{}}x", r"\foo{a+\ce{}}x", r"\foo{+\ce{$}}x"] {
+    // An empty `\ce` writes nothing: `+` is last before `\}`, as it is when
+    // the escaped braces are read back. An empty group is an atom.
+    for (input, end) in [
+        (r"\foo{+{}}x", r"+ {}\}"),
+        (r"\foo{a+\ce{}}x", r"+ \}"),
+        (r"\foo{+\ce{$}}x", r"+ \}"),
+    ] {
         let once = convert(input, LaTeX, LaTeX).unwrap();
-        assert!(once.contains(r"+ \}"), "{input}: {once}");
+        assert!(once.contains(end), "{input}: {once}");
         assert_eq!(convert(&once, LaTeX, LaTeX).unwrap(), once, "{input}");
     }
     // A stray `}` leaves the group's empty row inside one more row.

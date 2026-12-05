@@ -274,7 +274,7 @@ fn ce_copies_text_commands_whole() {
     for (input, expected) in [
         (
             r"\ce{A + \text{heat} -> B}",
-            r"{\mathrm{A}+ \text{heat}\;\xrightarrow{}\;\mathrm{B}}",
+            r"{\mathrm{A} {}+{} \text{heat}\;\xrightarrow{}\;\mathrm{B}}",
         ),
         (r"\ce{\text{Fe}^{2+}}", r"{\text{Fe}^{2+}}"),
         (r"\ce{\text{a}2H}", r"{\text{a}2\mathrm{H}}"),
@@ -342,12 +342,22 @@ fn ce_reads_frac_arguments() {
 fn ce_reads_other_tokens_as_mhchem() {
     for (input, expected) in [
         (r"\ce{x1{}0}", r"{\mathrm{x}_{1}0}"),
-        (r"\ce{-x1{}0}", r"{-\mathrm{x}_{1}0}"),
+        (r"\ce{-x1{}0}", r"{{-}\mathrm{x}_{1}0}"),
         (r"\ce{\alpha2}", r"{\alpha_{2}}"),
         (r"\ce{\pm2}", r"{ {}\pm{} 2}"),
         (r"\ce{\pmE}", r"{ {}\pm{} \mathrm{E}}"),
         (r"\ce{A\,2}", r"{\mathrm{A}\,2}"),
         (r"\ce{µ1\+2}", r"{µ1 {}+{} 2}"),
+        // A sign glued to what follows is an ordinary atom, spaced from it
+        // as mhchem spaces it; apart, or before a count, it is an operator.
+        (r"\ce{(-x)}", r"{({-}\mathrm{x})}"),
+        (r"\ce{(-)}", r"{({-})}"),
+        (r"\ce{+x}", r"{{+}\,\mathrm{x}}"),
+        (r"\ce{-(x)}", r"{{-}\mskip2mu (\mathrm{x})}"),
+        (r"\ce{A -B}", r"{\mathrm{A}~{-}\mathrm{B}}"),
+        (r"\ce{A + -B}", r"{\mathrm{A} {}+{} {-}\mathrm{B}}"),
+        (r"\ce{A -2}", r"{\mathrm{A} {}-{} 2}"),
+        (r"\ce{- B}", r"{ {}-{} \mathrm{B}}"),
     ] {
         assert_reads_as(input, expected);
     }

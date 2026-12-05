@@ -1171,11 +1171,29 @@ enum Role {
     Other,
 }
 
+/// Whether `id` is TeX's empty ordinary atom, `{}` (`\mathord{}`). An empty
+/// row alone is nothing (`\relax`).
+pub(crate) fn is_empty_ordinary(arena: &AstArena, id: NodeId) -> bool {
+    matches!(*arena.node(id), CompactNode::MathAtom {
+        atom_type: MathAtomType::Ord,
+        content,
+    } if matches!(*arena.node(content), CompactNode::Row(span) if span.is_empty()))
+}
+
+/// Heap form of [`is_empty_ordinary`].
+pub(crate) fn is_empty_ordinary_math(node: &MathNode) -> bool {
+    matches!(node, MathNode::MathAtom {
+        atom_type: MathAtomType::Ord,
+        content,
+    } if matches!(&**content, MathNode::Row(children) if children.is_empty()))
+}
+
 fn role(arena: &AstArena, id: NodeId) -> Role {
     match *arena.node(id) {
         CompactNode::StyleSwitch(_) => Role::Switch,
         CompactNode::Middle(_) => Role::Middle,
         CompactNode::Row(span) if span.is_empty() => Role::Empty,
+        _ if is_empty_ordinary(arena, id) => Role::Empty,
         CompactNode::Space(width) if width == Rational::zero() => Role::Nothing,
         _ if applies_to_next(arena, id) => Role::Application,
         _ => Role::Other,
@@ -1187,6 +1205,7 @@ fn role_math(node: &MathNode) -> Role {
     match node {
         MathNode::StyleSwitch(_) => Role::Switch,
         MathNode::Row(nodes) if nodes.is_empty() => Role::Empty,
+        node if is_empty_ordinary_math(node) => Role::Empty,
         node if is_zero_space_math(node) => Role::Nothing,
         node if applies_to_next_math(node) => Role::Application,
         _ => Role::Other,
@@ -1297,7 +1316,7 @@ fn is_ordinary(arena: &AstArena, id: NodeId, depth: usize) -> bool {
         | CompactNode::Row(_)
         | CompactNode::MathChoice { .. }
         | CompactNode::Middle(_) => false,
-        // Written `\mathord{}`.
+        // Written `{}`, an empty ordinary atom.
         CompactNode::Symbol(_, text) if is_invisible(arena.str_val(text)) => true,
         // Written as one atom: a color group (`{\color{red}+}`), or, where its
         // color is dropped, `\mathord{\{}`.
@@ -2438,7 +2457,7 @@ fn ends_in_punctuation(arena: &AstArena, span: NodeSpan) -> bool {
             | CompactNode::Middle(_) => return true,
             // A color is one ordinary atom (see `is_ordinary`).
             CompactNode::Color { .. } => return false,
-            // Written `\mathord{}`.
+            // Written `{}`, an empty ordinary atom.
             CompactNode::Symbol(_, text) if is_invisible(arena.str_val(text)) => return false,
             _ => return classify_node_c_in(arena, last, MathStyle::Text) == AtomType::Punct,
         }

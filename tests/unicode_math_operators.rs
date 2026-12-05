@@ -905,11 +905,16 @@ fn operands_agree_on_every_path() {
 /// An empty script after a fraction does not join its denominator.
 #[test]
 fn an_empty_script_after_a_fraction_stays_apart() {
-    for (path, unicode) in unicode_math_by_path(r"\frac{1}{2}{}{}^2x") {
-        let wanted = "1/2 (^2)x";
-        assert_eq!(unicode, wanted, "{path}");
-        let latex = convert(&unicode, Format::UnicodeMath, Format::LaTeX).unwrap();
-        assert!(latex.starts_with(r"\frac{1}{2}"), "{path}: {latex}");
+    // An empty group before the script is an atom of its own (U+200B).
+    for (input, wanted) in [
+        (r"\frac{1}{2}{}^2x", "1/2 (^2)x"),
+        (r"\frac{1}{2}{}{}^2x", "1/2\u{200B}(^2)x"),
+    ] {
+        for (path, unicode) in unicode_math_by_path(input) {
+            assert_eq!(unicode, wanted, "{path}");
+            let latex = convert(&unicode, Format::UnicodeMath, Format::LaTeX).unwrap();
+            assert!(latex.starts_with(r"\frac{1}{2}"), "{path}: {latex}");
+        }
     }
 }
 

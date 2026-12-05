@@ -4727,7 +4727,7 @@ fn vertical_bar_commands_work_as_middle_delimiters_and_preserve_atom_class() {
 #[test]
 fn script_grouping_follows_the_content_of_an_unwritable_color() {
     for (source, canonical) in [
-        (r"a^{\color{bad^name}ױ{}}+b", "a^ױ+ b"),
+        (r"a^{\color{bad^name}ױ{}}+b", "a^{ױ{}}+ b"),
         (r"a_{\textcolor{bad_name}{\alpha}}b", r"a_\alpha b"),
         (r"a^{\textcolor{bad_name}{2}}", "a^{2}"),
         (r"a^{\textcolor{bad_name}{x+y}}", "a^{x+ y}"),

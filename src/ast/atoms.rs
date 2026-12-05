@@ -87,6 +87,8 @@ pub(crate) fn is_invisible(text: &str) -> bool {
 pub(crate) fn is_space_c(arena: &AstArena, id: NodeId) -> bool {
     match *arena.node(id) {
         CompactNode::Space(_) => true,
+        // An empty row is nothing (`\relax`); `{}` is an ordinary atom.
+        CompactNode::Row(span) => span.is_empty(),
         CompactNode::Symbol(_, text) => is_invisible(arena.str_val(text)),
         _ => false,
     }

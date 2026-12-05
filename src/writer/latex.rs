@@ -814,9 +814,19 @@ fn ends_with_empty_body_nary(arena: &AstArena, id: NodeId) -> bool {
 
 fn output_ends_with_empty_body_nary(arena: &AstArena, id: NodeId) -> bool {
     match *arena.node(id) {
-        CompactNode::PreScripts { base, .. } => {
+        // A leading script is written as a group with its base, which ends
+        // the operator's list; without scripts the base is written alone.
+        CompactNode::PreScripts {
+            base,
+            pre_sub,
+            pre_sup,
+        } if [pre_sub, pre_sup]
+            .into_iter()
+            .all(|script| script.is_none() || is_effectively_empty_arg(arena, script)) =>
+        {
             is_bare_large_op(arena, base) || output_ends_with_empty_body_nary(arena, base)
         },
+        CompactNode::PreScripts { .. } => false,
         CompactNode::Nary { body, .. } if is_empty_body(arena, body) => {
             is_empty_body_nary(arena, id)
         },
@@ -1423,7 +1433,9 @@ fn needs_space(arena: &AstArena, prev: Option<NodeId>, curr: NodeId) -> bool {
         // name, e.g. `\operatorname{rank}A`. Native control words retain
         // their usual separator.
         CompactNode::Operator { name, limits } => {
-            is_operator_command_name(arena.str_val(name)) || limits == LimitStyle::AboveBelow
+            (is_operator_command_name(arena.str_val(name)) || limits == LimitStyle::AboveBelow)
+                // `{}` ends the name by itself: `\sin{}x`.
+                && !writes_empty_group(arena, curr)
         },
         CompactNode::Symbol(SymbolKind::BinaryOp, _)
         | CompactNode::Symbol(SymbolKind::Relation, _) => true,
@@ -1510,6 +1522,19 @@ fn write_cases_array(
 }
 
 #[inline(never)]
+/// Whether `id` is written `{}`: an empty ordinary atom, an invisible
+/// operator or a null `\middle.` (see [`write_symbol_spelling`]).
+fn writes_empty_group(arena: &AstArena, id: NodeId) -> bool {
+    match *arena.node(id) {
+        CompactNode::Symbol(kind, s) => {
+            let s = arena.str_val(s);
+            (kind == SymbolKind::Fence && s.is_empty())
+                || matches!(s, "\u{2061}" | "\u{2062}" | "\u{2063}" | "\u{2064}")
+        },
+        _ => crate::ast::normalize::is_empty_ordinary(arena, id),
+    }
+}
+
 fn nary_needs_space(arena: &AstArena, op: char, body: NodeId, curr: NodeId) -> bool {
     !is_empty_body(arena, body) && needs_space(arena, Some(body), curr) && !is_latex_nary(op)
 }
@@ -3060,6 +3085,13 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                 write_big_delim(buf, arena, delim);
                 return;
             }
+            // TeX's empty ordinary atom: `{}` is `\mathord{}`.
+            if atom_type == MathAtomType::Ord
+                && matches!(*arena.node(content), CompactNode::Row(span) if span.is_empty())
+            {
+                buf.push_str("{}");
+                return;
+            }
             let cmd = match atom_type {
                 MathAtomType::Ord => "\\mathord",
                 MathAtomType::Op => unreachable!(),
@@ -3573,7 +3605,7 @@ fn write_symbol_text(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) {
 fn write_symbol_spelling(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) {
     // A null `\middle.` below the fence's own list.
     if kind == SymbolKind::Fence && s.is_empty() {
-        buf.push_str("\\mathord{}");
+        buf.push_str("{}");
         return;
     }
     // An empty symbol (`<mo/>`) draws nothing. It is written as its old
@@ -3588,11 +3620,11 @@ fn write_symbol_spelling(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) {
     // PLUS) have no glyph or width in LaTeX. Emit an empty ordinary atom
     // rather than a literal space: source whitespace is discarded by the
     // parser, so `A\u{2062}B` would otherwise become `AB` on a second
-    // parse/write pass. `\\mathord{}` is zero width and keeps the original
-    // ordinary-token boundary, including when the operator is leading or
-    // trailing.
+    // parse/write pass. `{}`, TeX's empty ordinary atom, is zero width and
+    // keeps the original ordinary-token boundary, including when the
+    // operator is leading or trailing.
     if matches!(s, "\u{2061}" | "\u{2062}" | "\u{2063}" | "\u{2064}") {
-        buf.push_str("\\mathord{}");
+        buf.push_str("{}");
         return;
     }
     // Hot path: a single non-ASCII relation, operator or delimiter whose
@@ -6323,7 +6355,7 @@ mod tests {
     #[test]
     fn backslash_before_mathord_commands_is_stable() {
         for (input, expected) in [
-            ("\\textbackslash\u{2062}A", r"\char`\\\mathord{}A"),
+            ("\\textbackslash\u{2062}A", r"\char`\\{}A"),
             ("\\textbackslash\u{2212}A", r"\char`\\\mathord{-}A"),
             ("\\textbackslash A", r"\char`\\A"),
         ] {
@@ -6549,15 +6581,15 @@ mod tests {
 
         // A trailing invisible operator must not leave whitespace that is
         // trimmed before the next parse/write pass.
-        assert_eq!(roundtrip("A\u{2062}"), r"A\mathord{}");
-        assert_eq!(roundtrip("\u{2062}A"), r"\mathord{}A");
-        assert_eq!(roundtrip("\u{2062}"), r"\mathord{}");
+        assert_eq!(roundtrip("A\u{2062}"), r"A{}");
+        assert_eq!(roundtrip("\u{2062}A"), r"{}A");
+        assert_eq!(roundtrip("\u{2062}"), r"{}");
         // A middle invisible operator must keep adjacent identifiers from
         // merging into one token while remaining zero width.
-        assert_eq!(roundtrip("A\u{2062}B"), r"A\mathord{}B");
+        assert_eq!(roundtrip("A\u{2062}B"), r"A{}B");
         // Scripts on an invisible atom must not attach to the preceding
         // identifier when the output is parsed again.
-        assert_eq!(roundtrip("A\u{2062}^2"), r"A{\mathord{}}^{2}");
+        assert_eq!(roundtrip("A\u{2062}^2"), r"A{{}}^{2}");
     }
 
     #[test]
@@ -7119,10 +7151,7 @@ mod tests {
 
         for (input, expected) in [
             (r"x_{\color{red}y}", r"x_{\textcolor{red}{y}}"),
-            (
-                r"x_{\color{red}\mathord{}}",
-                r"x_{\textcolor{red}{\mathord{}}}",
-            ),
+            (r"x_{\color{red}\mathord{}}", r"x_{\textcolor{red}{{}}}"),
             ("x_\\ ", r"x_{\ }"),
         ] {
             let first = crate::from_latex(input).unwrap().to_latex().unwrap();

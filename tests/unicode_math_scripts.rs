@@ -914,7 +914,9 @@ fn round_eleven_spellings_read_back_on_every_route() {
         (Format::LaTeX, r"\sum+\prime_a", "∑ +├0 ║′┤0 _a"),
         (Format::LaTeX, r"\sum+\prime\frac{a}{b}", "∑ +├0 ║′┤0  a/b"),
         (Format::LaTeX, r"\sum+{\tiny}\prime", "∑ +├0 ║′┤0 "),
-        (Format::LaTeX, r"\sum+{}\prime", "∑ +├0 ║′┤0 "),
+        (Format::LaTeX, r"\sum+\prime", "∑ +├0 ║′┤0 "),
+        // An empty group is an atom (U+200B) the prime follows.
+        (Format::LaTeX, r"\sum+{}\prime", "∑ +\u{200B} ′"),
         (
             Format::MathML,
             "<math><mi>a</mi><mi>ln^</mi></math>",

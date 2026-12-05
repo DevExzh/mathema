@@ -393,12 +393,43 @@ impl Translator {
         if self.last == Kind::Atom && !self.had_space {
             self.script(Script::Sup, "+"); // trailing charge
             self.last = Kind::Atom;
+        } else if self.sign_glued() {
+            self.signed("{+}");
         } else {
             self.out.push_str("{}+{}"); // binary operator between species
             self.last = Kind::Op;
         }
         self.had_space = false;
         self.i += 1;
+    }
+
+    /// Whether the `+` or `-` here is the sign of what follows it, which
+    /// mhchem writes as an ordinary atom (`{-}\mathrm{x}`, `({-})`), not an
+    /// operator: glued to it, and not a count after a value (`A -2`).
+    fn sign_glued(&self) -> bool {
+        match self.peek(1) {
+            None => false,
+            Some(c) if c.is_whitespace() => false,
+            Some(c) => !(c.is_ascii_digit() && matches!(self.last, Kind::Atom | Kind::Command)),
+        }
+    }
+
+    /// Emit the ordinary sign `atom`, spaced from a value before it and
+    /// from a letter or bracket after it as mhchem spaces them
+    /// (`A~{-}\mathrm{B}`, `{+}\,\mathrm{x}`, `{-}\mskip2mu (`).
+    fn signed(&mut self, atom: &str) {
+        if matches!(self.last, Kind::Atom | Kind::Command) {
+            self.out.push('~');
+        }
+        self.out.push_str(atom);
+        match self.peek(1) {
+            Some('(') => self.out.push_str("\\mskip2mu "),
+            Some(c) if atom == "{+}" && (c.is_alphabetic() || c == '\\') => {
+                self.out.push_str("\\,");
+            },
+            _ => {},
+        }
+        self.last = Kind::Start;
     }
 
     fn minus(&mut self) {
@@ -422,6 +453,8 @@ impl Translator {
                 self.script(Script::Sup, "-"); // trailing charge
                 self.last = Kind::Atom;
             }
+        } else if self.sign_glued() {
+            self.signed("{-}");
         } else {
             self.out.push_str("{}-{}"); // binary minus
             self.last = Kind::Op;

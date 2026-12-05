@@ -103,6 +103,12 @@ fn mathml_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
         {
             None
         },
+        // TeX's empty ordinary atom is annotated as MathJax writes `{}`.
+        CompactNode::MathAtom { atom_type: MathAtomType::Ord, content }
+            if matches!(*arena.node(content), CompactNode::Row(span) if span.is_empty()) =>
+        {
+            None
+        },
         CompactNode::MathAtom { .. } => {
             Some("MathML output does not preserve the math atom spacing class".into())
         },
@@ -2605,7 +2611,12 @@ fn write_node_in(
                 && is_bmod(*atom_type, &attr.name, attr.limit_style)
             {
                 write_raw(w, BMOD)
-            } else if *atom_type == MathAtomType::Ord && matches!(**content, MathNode::Operator(_))
+            } else if *atom_type == MathAtomType::Ord
+                && match &**content {
+                    MathNode::Operator(_) => true,
+                    MathNode::Row(children) => children.is_empty(),
+                    _ => false,
+                }
             {
                 write_atom_group(w, content, "ORD", false, display_style)
             } else if let Some(kind) = atom_symbol_kind(*atom_type)
@@ -4108,6 +4119,8 @@ pub(crate) fn applied_fast(arena: &AstArena, id: NodeId) -> Applied {
                     big_delim_class(atom_type).is_none()
                         || big_delim_fast(arena, factor, content).is_none()
                 },
+                // `{}`, an atom of its own.
+                CompactNode::Row(span) => !span.is_empty(),
                 _ => true,
             };
             applied_atom_content(atom_type, written_as_content, applied_fast(arena, content))
@@ -4184,6 +4197,8 @@ fn applied_heap(node: &MathNode) -> Applied {
                 MathNode::Scaled { factor, content } => {
                     big_delim_class(*atom_type).is_none() || big_delim(*factor, content).is_none()
                 },
+                // `{}`, an atom of its own.
+                MathNode::Row(children) => !children.is_empty(),
                 _ => true,
             };
             applied_atom_content(*atom_type, written_as_content, applied_heap(content))
@@ -5351,9 +5366,14 @@ fn write_bare_node_fast(
             {
                 buf.push_str(BMOD);
             } else if atom_type == MathAtomType::Ord
-                && matches!(arena.node(content), CompactNode::Operator { .. })
+                && match *arena.node(content) {
+                    CompactNode::Operator { .. } => true,
+                    CompactNode::Row(span) => span.is_empty(),
+                    _ => false,
+                }
             {
-                // amsmath's `\mod` and `\mathord{\operatorname{…}}`.
+                // amsmath's `\mod`, `\mathord{\operatorname{…}}`, and TeX's
+                // empty ordinary atom `{}`, as MathJax writes them.
                 write_atom_group_fast(buf, arena, content, "ORD", false, display_style);
             } else if let Some(kind) = atom_symbol_kind(atom_type)
                 && let CompactNode::Symbol(_, sid) = *arena.node(content)

@@ -16,6 +16,8 @@ use crate::ast::{MathAtomType, MathNode};
 pub(super) fn is_space(node: &MathNode) -> bool {
     match node {
         MathNode::Space(_) | MathNode::ExplicitSpace { .. } => true,
+        // An empty row is nothing (`\relax`); `{}` is an ordinary atom.
+        MathNode::Row(nodes) => nodes.is_empty(),
         MathNode::Symbol(_, text) => is_invisible(text),
         _ => false,
     }

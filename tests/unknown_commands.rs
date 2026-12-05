@@ -783,7 +783,7 @@ fn an_empty_nary_body_before_a_trailing_script_keeps_its_group() {
     let first = latex_default(input);
     assert_eq!(
         first,
-        r"\mathord{\text{\textbackslash{}foo}\{ {{}^{\prime}\int}{}{}^{\prime}\}}"
+        r"\mathord{\text{\textbackslash{}foo}\{ {{}^{\prime}\int}{}^{\prime}\}}"
     );
     assert_eq!(latex_default(&first), first, "{input} is not stable");
 }

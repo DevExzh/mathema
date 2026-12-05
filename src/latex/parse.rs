@@ -3453,6 +3453,9 @@ impl LatexCompactParser {
             return Ok((rest, self.apply_limit_style(scripted, style)));
         }
 
+        // An empty group is an ordinary atom of its own (`x={}`, `{}-x`),
+        // as `\mathord{}` is; a script on it keeps the empty base.
+        let empty_atom = grouped && self.is_empty_row(base) && !self.scripts_follow(input);
         let (rest, scripted) = self.parse_scripts(input, base)?;
         // Placement controls are only meaningful after an operator. Keep the
         // permissive empty command for standalone package input, but reject it
@@ -3464,7 +3467,27 @@ impl LatexCompactParser {
                 nom::error::ErrorKind::Tag,
             )));
         }
+        if empty_atom {
+            return Ok((rest, self.empty_ordinary(base)));
+        }
         Ok((rest, scripted))
+    }
+
+    /// Whether scripts follow at `input`, as [`Self::parse_scripts`] reads
+    /// them.
+    fn scripts_follow(&self, input: &str) -> bool {
+        let start = &input[self.skip_script_ws(input.as_bytes())..];
+        let (_, start) = self.split_transparent_before_field(start, false);
+        self.script_marker_at(start).is_some()
+    }
+
+    /// TeX's empty ordinary atom (`{}`, `\mathord{}`) around the empty row
+    /// `empty`. An empty row alone is nothing (`\relax`).
+    fn empty_ordinary(&mut self, empty: NodeId) -> NodeId {
+        self.arena.push_node(CompactNode::MathAtom {
+            atom_type: MathAtomType::Ord,
+            content: empty,
+        })
     }
 
     #[inline]
@@ -3889,7 +3912,7 @@ impl LatexCompactParser {
             self.command_depth -= 1;
             let (rest, body) = body?;
             self.record_element_range(input, rest, body);
-            (rest, self.nary_body(body))
+            (rest, self.empty_nary_body(self.nary_body(body)))
         };
         // A declaration scoping the rest of the list (`\sum \bf a \over b`,
         // `\sum \color{red} a \over b`) splits around an infix fraction
@@ -7747,6 +7770,17 @@ impl LatexCompactParser {
     fn nary_body(&self, body: NodeId) -> NodeId {
         match self.grouped_operator {
             Some((ordinary, operator)) if ordinary == body => operator,
+            _ => body,
+        }
+    }
+
+    /// The body of an operator that is an empty group (`\sum{}x`): none.
+    fn empty_nary_body(&self, body: NodeId) -> NodeId {
+        match *self.arena.node(body) {
+            CompactNode::MathAtom {
+                atom_type: MathAtomType::Ord,
+                content,
+            } if self.is_empty_row(content) => content,
             _ => body,
         }
     }

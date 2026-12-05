@@ -1511,12 +1511,12 @@ fn normalized_latex(source: &str) -> Option<[String; 2]> {
 fn fenced_content_is_normalized_as_a_list() {
     for (source, latex) in [
         (r"\left( ' {}_{} \right)", r"\left( {}^{\prime} \right)"),
-        (r"\left( 1{}2 \right)", r"\left( 12 \right)"),
+        (r"\left( 1{}2 \right)", r"\left( 1{}2 \right)"),
         (
             r"\left( {a{b}}\middle|{}c \right)",
-            r"\left( ab \middle| c \right)",
+            r"\left( ab \middle| {}c \right)",
         ),
-        (r"\left( '{}x \right)", r"\left( {{}^{\prime}x} \right)"),
+        (r"\left( '{}x \right)", r"\left( {{}^{\prime}{}}x \right)"),
         // The group is a stack of its own.
         (r"\left( a\\ {b\\ c} \right)", r"\left( a\\ {b\\ c} \right)"),
         (
@@ -1604,7 +1604,8 @@ fn scripts_and_limits_with_nothing_beside_them_are_stable() {
         (r"\sideset{_1}{}'", r"{}_{1}{}^{\prime}"),
         (r"\sideset{_1}{}{!(}", r"{{}_{1}\mathord{!(}}"),
         (r"\sideset{_1}{}\,", r"{}_{1}\,"),
-        (r"\sideset{_1}{}\\^{{}}", r"{{}_{1}\\ }"),
+        // A superscript `{}` is an atom, which TeX sets.
+        (r"\sideset{_1}{}\\^{{}}", r"{{}_{1}{\\ }^{{}}}"),
     ] {
         use mathema::Format::LaTeX;
         assert_eq!(mathema::convert(source, LaTeX, LaTeX).unwrap(), latex);
@@ -1640,7 +1641,7 @@ fn heap_and_compact_normalize_alike() {
 fn colored_operator_tokens_stay_operators() {
     use mathema::Format::LaTeX;
     for (source, latex) in [
-        ("_1\\textcolor{}\\int\u{300}", "{{}_{1}\\int}{}\u{300}"),
+        ("_1\\textcolor{}\\int\u{300}", "{{}_{1}\\int}\u{300}"),
         (
             r"\foo{\textcolor{}\int}",
             r"\mathord{\text{\textbackslash{}foo}\{\int \}}",
@@ -2259,7 +2260,7 @@ fn empty_array_preamble() {
         ),
         (
             r"\begin{array}{}{}a\end{array}",
-            r"\begin{array}{} a \end{array}",
+            r"\begin{array}{} {}a \end{array}",
         ),
         (
             r"\begin{array}{c}\hline\end{array}",
@@ -2444,7 +2445,7 @@ fn an_operator_without_a_command_is_the_operator_again() {
         (r"\mathop{{⅀}}x", r"\mathop{{⅀}}x"),
         (r"\mathop{⅀\relax}{g}", r"\mathop{{⅀}}g"),
         (r"\mathop{⅀\bf}x", r"\mathop{{⅀}}x"),
-        (r"\mathop{⅀{}}x", r"\mathop{{⅀}}x"),
+        (r"\mathop{⅀{}}x", r"\mathop{⅀{}}x"),
         (r"\mathop{\color{}⅀}x", r"\mathop{{⅀}}x"),
         (r"\mathop{\bbsum}x", r"\mathop{\mathop{⅀}}x"),
     ] {
@@ -2947,7 +2948,7 @@ fn a_group_of_an_operator_and_its_scripted_empty_body_is_not_braced() {
         (r"{\prod{}{}^1}{}^2", r"\prod {{}^{1}}{}^{2}"),
         (r"a{\sum{}{}_1}\int", r"a\sum {{}_{1}}\int"),
         // A function name keeps its script on the empty base, in the group.
-        (r"{\lim{}{}_1}{}^1", r"{\lim{}_{1}}{}^{1}"),
+        (r"{\lim{}{}_1}{}^1", r"{\lim{}{}_{1}}{}^{1}"),
         // As a script's base the group stays.
         (r"{\sum{}{}_1}^2", r"{\sum {{}_{1}}}^{2}"),
     ] {

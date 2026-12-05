@@ -3668,10 +3668,22 @@ impl<'a> MathmlCompactParser<'a> {
             && let Some(atom) = self.classed_operator(&children, class)
         {
             Ok(atom)
+        } else if children.is_empty() && attrs.operator_class == Some(SymbolKind::Ordinary) {
+            let empty = self.empty_row();
+            Ok(self.empty_ordinary(empty))
         } else {
             let span = self.arena.push_children_deferred(&children);
             Ok(self.arena.push_node(CompactNode::Row(span)))
         }
+    }
+
+    /// MathJax's `<mrow data-mjx-texclass="ORD"></mrow>`: TeX's empty ordinary
+    /// atom `{}`, around the empty row `empty`. An empty row alone is nothing.
+    fn empty_ordinary(&mut self, empty: NodeId) -> NodeId {
+        self.arena.push_node(CompactNode::MathAtom {
+            atom_type: MathAtomType::Ord,
+            content: empty,
+        })
     }
 
     #[inline(never)]
@@ -4093,6 +4105,8 @@ impl<'a> MathmlCompactParser<'a> {
                 let empty = self.empty_row();
                 Ok(if let Some(atom_type) = attrs.atom_type {
                     self.marked_atom(atom_type, empty, &attrs)
+                } else if attrs.operator_class == Some(SymbolKind::Ordinary) {
+                    self.empty_ordinary(empty)
                 } else {
                     empty
                 })

@@ -608,9 +608,9 @@ fn arguments_of_functions() {
     // UnicodeMath groups it where it is several nodes. In LaTeX the
     // application is a group of an operator, which TeX sets apart.
     for (argument, unicode, latex) in [
-        ("x", "sin\u{2061}xz", r"{\sin \mathord{}x}z"),
-        ("xy", "sin\u{2061}〖xy〗z", r"{\sin \mathord{}xy}z"),
-        ("a+b", "sin\u{2061}〖a+b〗z", r"{\sin \mathord{}{a+ b}}z"),
+        ("x", "sin\u{2061}xz", r"{\sin{}x}z"),
+        ("xy", "sin\u{2061}〖xy〗z", r"{\sin{}xy}z"),
+        ("a+b", "sin\u{2061}〖a+b〗z", r"{\sin{}{a+ b}}z"),
     ] {
         let source = omml(&(func(sin, &run(argument, "")) + &run("z", "")));
         let to = |format| convert(&source, Format::Omml, format).unwrap();
@@ -677,7 +677,7 @@ fn arguments_of_functions_in_trees() {
     // What LaTeX spells the application with is an atom like another.
     for source in ["\\sin \u{2061}{xy}z", r"\sin \mathord{}{xy}z"] {
         let written = convert(source, Format::LaTeX, Format::LaTeX).unwrap();
-        assert_eq!(written, r"\sin \mathord{}xyz");
+        assert_eq!(written, r"\sin{}xyz");
     }
     assert_eq!(
         mathml(r"a\mathord{}{xy}z", Format::LaTeX),

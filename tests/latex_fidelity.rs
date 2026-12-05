@@ -434,7 +434,7 @@ fn switch_or_line_break_is_no_script_argument() {
             r"\begin{matrix}x^\\ y\end{matrix}",
             r"\begin{matrix} x \\ y \end{matrix}",
         ),
-        (r"^\color{}\colorbox{~}{\bf{}}", ""),
+        (r"^\color{}\colorbox{~}{\bf{}}", r"{}^{\mathbf{{}}}"),
         (
             r"x^\color{red}\color{blue}a b",
             r"x^{\textcolor{red}{\textcolor{blue}{a}}}b",
@@ -503,5 +503,43 @@ fn negations_read_back_the_same() {
     stable_latex(
         "<math><mi>\u{3b1}\u{3b2}</mi><mo>\u{338}</mo></math>",
         Format::MathML,
+    );
+}
+
+/// `{}` is an empty ordinary atom, as in TeX: `x={}` has the relation's
+/// space after it and `{}+x` makes the `+` binary. `\relax` adds nothing.
+/// Every format but MTEF keeps the atom: MathML as an ORD `mrow`, OMML as an
+/// empty box and UnicodeMath as U+200B.
+#[test]
+fn an_empty_group_is_an_ordinary_atom_on_every_route() {
+    for (input, latex) in [
+        ("x={}", "x= {}"),
+        ("{}+x", "{}+ x"),
+        (r"\cdots{}\ldots", r"\cdots{}\ldots"),
+        ("a{}b", "a{}b"),
+        (r"\sin{}x", r"\sin{}x"),
+        (r"x=\relax", "x="),
+        (r"x=\relax{}", "x= {}"),
+        // A script on `{}` is on the empty base, as before.
+        ("{}_1x", "{{}_{1}x}"),
+        ("x{}^2", "x{}^{2}"),
+    ] {
+        assert_eq!(stable_latex(input, Format::LaTeX), latex, "{input}");
+        for via in [Format::MathML, Format::Omml, Format::UnicodeMath] {
+            let there = convert_with(input, Format::LaTeX, via, &Config::default()).unwrap();
+            assert_eq!(stable_latex(&there, via), latex, "{input} via {via:?}");
+        }
+    }
+    // A large operator's empty body is no atom.
+    assert_eq!(stable_latex(r"\sum{}x", Format::LaTeX), r"\sum{}x");
+    let mathml = convert_with("x={}", Format::LaTeX, Format::MathML, &Config::default()).unwrap();
+    assert!(
+        mathml.contains(r#"<mo>=</mo><mrow data-mjx-texclass="ORD"></mrow>"#),
+        "{mathml}"
+    );
+    // An empty `mrow` without a class is a group, which adds nothing.
+    assert_eq!(
+        stable_latex("<math><mi>x</mi><mo>=</mo><mrow/></math>", Format::MathML),
+        "x="
     );
 }

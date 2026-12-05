@@ -529,7 +529,7 @@ fn empty_last_row_under_a_rule_is_kept_as_a_row() {
         // A bottom rule after it needs no marker.
         (
             r"\begin{array}{c}a\\ \hline {}\\ \hline\end{array}",
-            r"\begin{array}{c} a \\ \hline  \\ \hline \end{array}",
+            r"\begin{array}{c} a \\ \hline {} \\ \hline \end{array}",
         ),
     ] {
         assert_eq!(assert_latex_idempotent(source), expected);
