@@ -86,6 +86,10 @@ fn control_word_len(name: &str) -> usize {
 }
 
 /// Split off one TeX character, control word, or control symbol before argument expansion.
+/// A combining mark is part of the character before it, but not of a brace or
+/// math shift, which the math reader takes as one either way (TeX reads
+/// `{̸x}` as a group): where text finds the end of its math,
+/// `\colorbox{red}{$a\mathbin{̸x}$}`, the braces must pair the same.
 fn split_token(input: &str) -> Option<(&str, &str)> {
     let len = if let Some(name) = input.strip_prefix('\\') {
         let first = name.chars().next()?;
@@ -93,6 +97,9 @@ fn split_token(input: &str) -> Option<(&str, &str)> {
     } else {
         let mut chars = input.chars();
         let base = chars.next()?;
+        if matches!(base, '{' | '}' | '$') {
+            return Some((&input[1..], &input[..1]));
+        }
         base.len_utf8()
             + chars
                 .take_while(|c| ('\u{0300}'..='\u{036f}').contains(c))

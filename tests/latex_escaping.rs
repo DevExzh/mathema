@@ -2871,3 +2871,63 @@ fn a_punctuation_full_stop_after_a_digit_stays_punctuation() {
     let reread = mathema::from_latex(&read.to_latex().unwrap()).unwrap();
     assert_eq!(reread.expr(), read.expr());
 }
+
+#[test]
+fn a_combining_mark_after_a_brace_in_math_in_text_reads_back() {
+    // The end of math in text (`\colorbox{red}{$…$}`) was found with a mark
+    // joined to the brace before it, as KaTeX's lexer joins it, while the
+    // math list itself reads the brace as one (as TeX does): the braces did
+    // not pair, and the nested `\not` did not read back (Strict).
+    use mathema::reader::Reader;
+    for (input, expected) in [
+        (
+            r"\colorbox{red}{$a\mathbin{\not{\colorbox{red}{$a\mathbin{\not{x}}b$}}}b$}",
+            "\\colorbox{red}{$a\\mathbin{\u{338}\\colorbox{red}{$a\\mathbin{\u{338}x} b$}} b$}",
+        ),
+        (
+            r"\colorbox{red}{$a\colorbox{red}{$\mathbin{\not x}$}$}",
+            "\\colorbox{red}{$a\\colorbox{red}{$\\mathbin{\u{338}x}$}$}",
+        ),
+        (
+            r"\colorbox{red}{$\colorbox{red}{$\mathrm{a}\not x$}$}",
+            "\\colorbox{red}{$\\colorbox{red}{$\\mathrm{a}\u{338}x$}$}",
+        ),
+        (
+            r"\not{\colorbox{red}{$\not{\colorbox{red}{$\not x$}}$}}",
+            "\u{338}\\colorbox{red}{$\u{338}\\colorbox{red}{$\u{338}x$}$}",
+        ),
+    ] {
+        let first = raw_latex(input);
+        assert_eq!(first, expected, "{input}");
+        let strict = Config::default();
+        assert_eq!(strict.strictness, Strictness::Strict);
+        assert!(
+            mathema::reader::latex::LatexReader::parse_compact(&first, &strict).is_ok(),
+            "{first} does not read back"
+        );
+        assert_eq!(raw_latex(&first), first, "{input} is not stable");
+        let read = mathema::from_latex(input).unwrap();
+        let reread = mathema::from_latex(&first).unwrap();
+        assert_eq!(reread.expr(), read.expr(), "{input}");
+    }
+    // A mark after the math shift is a character of the math too.
+    assert_eq!(
+        mathema::from_latex("\\text{$\u{338}x$}").unwrap().expr(),
+        mathema::from_latex(r"\text{$\not x$}").unwrap().expr()
+    );
+}
+
+#[test]
+fn nested_negated_boxes_read_back_in_linear_time() {
+    // The math of each box failed to end where the mark joined the brace,
+    // and was read again as text, at every level: twice the work per box
+    // (about 1 GB and 5 s for 20 boxes in a release build).
+    let mut input = String::from("x");
+    for _ in 0..20 {
+        input = format!(r"\colorbox{{red}}{{$\cfrac{{\not{{{input}}}}}{{1}}$}}");
+    }
+    let start = std::time::Instant::now();
+    let first = raw_latex(&input);
+    assert_eq!(raw_latex(&first), first);
+    assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+}
