@@ -783,6 +783,50 @@ fn arrowvert_goes_through_other_formats_as_the_double_bar() {
                 !back.contains("parallel"),
                 "{input} through {format:?}: {back}"
             );
+            // The heap writers write it so too.
+            let config = Config::default();
+            let tree = from_latex(input).unwrap().expr();
+            let bar_tree = from_latex(&bar).unwrap().expr();
+            let heap = mathema::write_expr(&tree, format, &config).unwrap();
+            assert_eq!(
+                heap,
+                mathema::write_expr(&bar_tree, format, &config).unwrap()
+            );
+            assert!(!heap.contains('\u{2225}'), "{input} as {format:?}: {heap}");
+            let (heap, _) = mathema::write_expr_with_diagnostics(&tree, format, &config).unwrap();
+            assert!(!heap.contains('\u{2225}'), "{input} as {format:?}: {heap}");
+        }
+        {
+            use mathema::writer::Writer;
+            use mathema::writer::mathml::MathmlWriter;
+            use mathema::writer::mtef::MtefWriter;
+            use mathema::writer::omml::OmmlWriter;
+            use mathema::writer::unicode_math::UnicodeMathWriter;
+            let config = Config::default();
+            let tree = from_latex(input).unwrap().expr();
+            let bar_tree = from_latex(&bar).unwrap().expr();
+            let write: [fn(&mathema::MathExpr, &Config) -> mathema::Result<String>; 4] = [
+                UnicodeMathWriter::write,
+                MathmlWriter::write,
+                OmmlWriter::write,
+                MtefWriter::write,
+            ];
+            for write in write {
+                let written = write(&tree, &config).unwrap();
+                assert_eq!(written, write(&bar_tree, &config).unwrap(), "{input}");
+                assert!(!written.contains('\u{2225}'), "{input}: {written}");
+            }
+            // And an OMML paragraph.
+            let paragraph = mathema::OmmlParagraph::new(vec![
+                from_latex(input).unwrap().compact_expr().clone(),
+            ]);
+            let (written, _) = OmmlWriter::write_paragraph(
+                &paragraph,
+                &config,
+                &mathema::writer::omml::OmmlOptions::default(),
+            )
+            .unwrap();
+            assert!(!written.contains('\u{2225}'), "{input}: {written}");
         }
         // LaTeX keeps it.
         assert!(latex(input).contains(r"\Arrowvert"), "{input}");

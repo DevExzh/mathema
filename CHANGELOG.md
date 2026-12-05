@@ -1334,7 +1334,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pdfLaTeX (`\big\Arrowvert` 7.78pt, `\big\|` 5.56pt). MathML, OMML,
   MTEF and UnicodeMath have one double bar, and write it as `\|` (U+2016),
   as before; they read U+2225 as `\parallel`. A `\left\parallel` is
-  written `\left\Arrowvert`.
+  written `\left\Arrowvert`, and like a stretchy ∥ fence read from MathML
+  it is the double bar ‖ in those formats (it was written as ∥ there).
 - `\delimiter` with the code of one of LaTeX's delimiters (`"4266308`,
   octal and decimal codes too) is that delimiter after `\left`, `\big` and
   in `\genfrac`, and a math character of its class elsewhere; the null code

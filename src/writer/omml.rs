@@ -295,6 +295,14 @@ impl OmmlWriter {
         config: &Config,
         options: &OmmlOptions,
     ) -> Result<(String, Vec<Diagnostic>)> {
+        for eq in &paragraph.equations {
+            super::validate_compact_for_write(eq, config)?;
+        }
+        let equations: Vec<_> = paragraph
+            .equations
+            .iter()
+            .map(super::arrowvert_as_double_bar)
+            .collect();
         let empty = AstArena::new();
         let mut e = Emitter::new(
             &empty,
@@ -304,8 +312,7 @@ impl OmmlWriter {
         );
         e.open_root("m:oMathPara");
         e.paragraph_props(paragraph.justification.or(options.justification));
-        for eq in &paragraph.equations {
-            super::validate_compact_for_write(eq, config)?;
+        for eq in &equations {
             e.arena = &eq.arena;
             e.style = MathStyle::from(eq.display);
             // A paragraph is display math.
@@ -315,7 +322,7 @@ impl OmmlWriter {
             e.seq(eq.arena.children(eq.roots), Fmt::default());
             e.buf.push_str("</m:oMath>");
         }
-        if paragraph.equations.is_empty() {
+        if equations.is_empty() {
             // CT_OMathPara requires at least one m:oMath.
             e.buf.push_str("<m:oMath></m:oMath>");
         }
