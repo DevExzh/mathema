@@ -1318,6 +1318,8 @@ fn write_compact_limited_validated(
     limits: OutputLimits,
     depth_limit: usize,
 ) -> Result<String> {
+    let vertical = super::arrowvert_as_double_bar(expr);
+    let expr = &*vertical;
     let mut buffer = OutputBuffer::new(256, limits);
     let mut out = UnicodeOutput::new(
         &mut buffer,

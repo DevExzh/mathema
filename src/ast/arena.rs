@@ -604,6 +604,26 @@ impl AstArena {
         &self.nodes
     }
 
+    /// Every node in the arena, reachable or not, to change in place.
+    #[inline]
+    pub(crate) fn nodes_mut(&mut self) -> &mut [CompactNode] {
+        &mut self.nodes
+    }
+
+    /// Whether any interned string contains `needle`.
+    #[inline]
+    pub(crate) fn strings_contain(&self, needle: char) -> bool {
+        // A byte search first, which is cheaper than the string search on
+        // the short strings of most trees.
+        let mut utf8 = [0; 4];
+        let last = *needle
+            .encode_utf8(&mut utf8)
+            .as_bytes()
+            .last()
+            .unwrap_or(&0);
+        self.strings.as_bytes().contains(&last) && self.strings.contains(needle)
+    }
+
     /// Replace a node by an existing node that it held or stands for,
     /// preserving its source metadata when normalization unwraps a group or
     /// elides an empty script field.

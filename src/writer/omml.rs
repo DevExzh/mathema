@@ -244,6 +244,8 @@ impl OmmlWriter {
         options: &OmmlOptions,
         limits: &OutputLimits,
     ) -> Result<(String, Vec<Diagnostic>)> {
+        let vertical = super::arrowvert_as_double_bar(expr);
+        let expr = &*vertical;
         let mut e = Emitter::new(
             &expr.arena,
             options.run_properties,

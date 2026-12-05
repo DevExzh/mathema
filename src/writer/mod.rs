@@ -9,6 +9,7 @@ pub mod unicode_math;
 pub(crate) mod xml_chars;
 
 use crate::ast::MathExpr;
+use crate::ast::SymbolKind;
 use crate::ast::arena::AstArena;
 use crate::ast::compact::{CompactExpr, CompactNode, NodeId};
 use crate::ast::visit::{CompactVisitor, walk_compact_node};
@@ -61,6 +62,65 @@ pub(crate) fn prepare_leading_scripts_trusted<'a>(
     let mut normalized = expr.clone();
     normalize_leading_scripts_for_write(&mut normalized, config)?;
     Ok(Cow::Owned(normalized))
+}
+
+/// The tree with the `\Arrowvert` delimiter (U+2225, see
+/// `latex::parse::ARROWVERT_DOUBLE`) as the double bar U+2016 that it is in
+/// every format but LaTeX. Those formats have no way to tell the two apart
+/// (TeX's larger `\Arrowvert` is only wider), and read U+2225 as the
+/// relation `\parallel`. A U+2225 that is no delimiter stays.
+pub(crate) fn arrowvert_as_double_bar(expr: &CompactExpr) -> Cow<'_, CompactExpr> {
+    if !expr.arena.strings_contain('\u{2225}') {
+        return Cow::Borrowed(expr);
+    }
+    let arena = &expr.arena;
+    let is_arrowvert = |sid| is_arrowvert_in(arena, sid);
+    let delimiter = |node: &CompactNode| match *node {
+        CompactNode::Fenced { open, close, .. } => is_arrowvert(open) || is_arrowvert(close),
+        CompactNode::Middle(sid)
+        | CompactNode::Symbol(SymbolKind::Fence | SymbolKind::Open | SymbolKind::Close, sid) => {
+            is_arrowvert(sid)
+        },
+        _ => false,
+    };
+    if !arena.nodes().iter().any(delimiter) {
+        return Cow::Borrowed(expr);
+    }
+    let mut expr = expr.clone();
+    let double_bar = expr.arena.push_str("\u{2016}");
+    for index in 0..expr.arena.nodes().len() {
+        let arena = &expr.arena;
+        let swap = |sid| {
+            if is_arrowvert_in(arena, sid) {
+                double_bar
+            } else {
+                sid
+            }
+        };
+        let node = match arena.nodes()[index] {
+            CompactNode::Fenced {
+                open,
+                close,
+                content,
+            } => CompactNode::Fenced {
+                open: swap(open),
+                close: swap(close),
+                content,
+            },
+            CompactNode::Middle(sid) => CompactNode::Middle(swap(sid)),
+            CompactNode::Symbol(
+                kind @ (SymbolKind::Fence | SymbolKind::Open | SymbolKind::Close),
+                sid,
+            ) => CompactNode::Symbol(kind, swap(sid)),
+            _ => continue,
+        };
+        expr.arena.nodes_mut()[index] = node;
+    }
+    Cow::Owned(expr)
+}
+
+fn is_arrowvert_in(arena: &AstArena, sid: crate::ast::compact::StrId) -> bool {
+    arena.str_val(sid) == "\u{2225}"
 }
 
 /// Attaching a script can wrap a previously independent subtree. Check the

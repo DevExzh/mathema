@@ -435,8 +435,12 @@ fn tex_number(input: &str) -> Option<(u32, &str)> {
 /// matter to a delimiter): those of LaTeX's and amsmath's delimiter commands
 /// and of the characters with a delimiter code. The null code `0` is none,
 /// `Some(None)`. Codes in a font family a package allocates (amssymb's
-/// corners) depend on the document and are not known.
+/// corners) depend on the document and are not known, and one past 27 bits
+/// is TeX's "Bad delimiter code".
 fn delimiter_code(code: u32) -> Option<Option<char>> {
+    if code > 0x07FF_FFFF {
+        return None;
+    }
     Some(Some(match code & 0x00FF_FFFF {
         0 => return Some(None),
         0x02_8300 => '(',

@@ -739,6 +739,65 @@ fn delimiter_codes_are_their_delimiters() {
             .iter()
             .any(|message| message.contains(r"undefined control sequence \delimiter"))
     );
+    // Nor is a code past 27 bits, TeX's "Bad delimiter code".
+    assert!(
+        diagnosed(r#"x\delimiter"F028300 y"#)
+            .iter()
+            .any(|message| message.contains(r"undefined control sequence \delimiter"))
+    );
+}
+
+/// The other formats have one double bar, and read U+2225 as the relation
+/// `\parallel`: `\Arrowvert` goes through them as `\|` does, a fence, a
+/// sized delimiter or a `\middle`, and never as `\parallel`.
+#[test]
+fn arrowvert_goes_through_other_formats_as_the_double_bar() {
+    use mathema::{Format, convert};
+    for input in [
+        r"\left\Arrowvert x\right\Arrowvert",
+        r"\big\Arrowvert x",
+        r"\bigg\Arrowvert\Bigg\Arrowvert",
+        r"\genfrac{\Arrowvert}{)}{}{}{a}{b}",
+        r"\genfrac{(}{\Arrowvert}{0pt}{}{a}{b}",
+        r"\left( a \middle\Arrowvert b \right)",
+    ] {
+        let bar = input.replace(r"\Arrowvert", r"\|");
+        for format in [
+            Format::UnicodeMath,
+            Format::Omml,
+            Format::Mtef,
+            Format::MathML,
+        ] {
+            let written = convert(input, Format::LaTeX, format).unwrap();
+            assert_eq!(
+                written,
+                convert(&bar, Format::LaTeX, format).unwrap(),
+                "{input} as {format:?}"
+            );
+            assert!(
+                !written.contains('\u{2225}'),
+                "{input} as {format:?}: {written}"
+            );
+            let back = convert(&written, format, Format::LaTeX).unwrap();
+            assert!(
+                !back.contains("parallel"),
+                "{input} through {format:?}: {back}"
+            );
+        }
+        // LaTeX keeps it.
+        assert!(latex(input).contains(r"\Arrowvert"), "{input}");
+    }
+    // The relation stays one.
+    for format in [
+        Format::UnicodeMath,
+        Format::Omml,
+        Format::Mtef,
+        Format::MathML,
+    ] {
+        let written = convert(r"a\parallel b", Format::LaTeX, format).unwrap();
+        let back = convert(&written, format, Format::LaTeX).unwrap();
+        assert_eq!(back, r"a\parallel b", "{format:?}");
+    }
 }
 
 /// TeX skips a `\relax` after a delimiter too, before the next delimiter or

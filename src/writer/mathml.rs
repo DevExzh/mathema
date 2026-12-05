@@ -357,6 +357,8 @@ fn write_compact_limited_validated_with_replacement(
     function_intent: bool,
     limits: &OutputLimits,
 ) -> Result<(String, bool)> {
+    let vertical = super::arrowvert_as_double_bar(expr);
+    let expr = &*vertical;
     let mut buf = write_math_fast(expr, expr.arena.has_size_scale(), function_intent, limits);
     if buf.missed_size && !buf.stopped() {
         buf = write_math_fast(expr, true, function_intent, limits);

@@ -1320,18 +1320,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   were amsmath's XeTeX factors), and they are centred on the axis of the
   style (they were on the text axis). `\genfrac(){0pt}{2}{a}{b}` is
   11.65pt wide and 6.73pt + 3.23pt tall, as in pdfLaTeX (11.65pt, 6.75pt +
-  3.25pt; it was 12.31pt and 7.97pt + 2.97pt).
+  3.25pt; it was 12.31pt and 7.97pt + 2.97pt). The variant is the smallest
+  of Latin Modern Math's at least that size, as TeX takes cmex's, and
+  Latin Modern's chains start lower than cmex's (`\lgroup` has a 1.025em
+  variant, cmex's least is 1.8em; `/` in display is 2.945em where cmex has
+  2.4em): about 6% of the fractions whose size changed (542 of 8,503 in a
+  test corpus) end further from pdfLaTeX, while the total error is halved.
 - `\arrowvert`, `\Arrowvert` and `\bracevert` are math characters anywhere
   (`|`, `\Vert`, the brace extension, as TeX sets their small variants),
   not undefined commands, also as a `\genfrac` argument. As a delimiter
-  `\Arrowvert` is kept apart from `\|` (written `\Arrowvert`, as the
-  parallel sign U+2225 in the tree and in MathML): its larger variants are
-  wider in pdfLaTeX (`\big\Arrowvert` 7.78pt, `\big\|` 5.56pt). A `\left\parallel`
-  is written `\left\Arrowvert`.
+  `\Arrowvert` is kept apart from `\|` in LaTeX (written `\Arrowvert`, the
+  parallel sign U+2225 in the tree): its larger variants are wider in
+  pdfLaTeX (`\big\Arrowvert` 7.78pt, `\big\|` 5.56pt). MathML, OMML,
+  MTEF and UnicodeMath have one double bar, and write it as `\|` (U+2016),
+  as before; they read U+2225 as `\parallel`. A `\left\parallel` is
+  written `\left\Arrowvert`.
 - `\delimiter` with the code of one of LaTeX's delimiters (`"4266308`,
   octal and decimal codes too) is that delimiter after `\left`, `\big` and
   in `\genfrac`, and a math character of its class elsewhere; the null code
-  is the null delimiter. Other codes stay undefined.
+  is the null delimiter. Other codes, and those past 27 bits (TeX's "Bad
+  delimiter code"), stay undefined.
 - A `\relax` after a `\genfrac` delimiter is skipped as one before it is
   (`\genfrac{\lbrace\relax}{)}…` keeps its brace; it was the null delimiter),
   and the style argument is read as amsmath's `\ifcase` reads it: any

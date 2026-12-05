@@ -580,6 +580,8 @@ impl MtefWriter {
         options: &MtefWriteOptions,
         limits: &OutputLimits,
     ) -> Result<(Vec<u8>, Vec<Diagnostic>, Option<CompactExpr>)> {
+        let vertical = super::arrowvert_as_double_bar(expr);
+        let expr = &*vertical;
         limits.check_bytes(0)?;
         crate::error::request_checkpoint(0)?;
         if let Some(limit) = limits.max_bytes
