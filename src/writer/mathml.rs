@@ -103,9 +103,11 @@ fn mathml_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
         {
             None
         },
-        // TeX's empty ordinary atom is annotated as MathJax writes `{}`.
+        // An ordinary atom around another node (TeX's empty `{}`, a group
+        // `{\sum x}`) is annotated as MathJax writes it.
         CompactNode::MathAtom { atom_type: MathAtomType::Ord, content }
-            if matches!(*arena.node(content), CompactNode::Row(span) if span.is_empty()) =>
+            if ord_group_c(arena, content)
+                || matches!(*arena.node(content), CompactNode::Symbol(kind, _) if ord_delimiter(kind)) =>
         {
             None
         },
@@ -2611,19 +2613,17 @@ fn write_node_in(
                 && is_bmod(*atom_type, &attr.name, attr.limit_style)
             {
                 write_raw(w, BMOD)
-            } else if *atom_type == MathAtomType::Ord
-                && match &**content {
-                    MathNode::Operator(_) => true,
-                    MathNode::Row(children) => children.is_empty(),
-                    _ => false,
-                }
-            {
+            } else if *atom_type == MathAtomType::Ord && ord_group(content) {
                 write_atom_group(w, content, "ORD", false, display_style)
             } else if let Some(kind) = atom_symbol_kind(*atom_type)
                 && let MathNode::Symbol(_, s) = content.as_ref()
                 && let Some(marker) = atom_marker(kind, s)
             {
                 write_symbol_marked(w, kind, s, marker, false)
+            } else if *atom_type == MathAtomType::Ord
+                && matches!(content.as_ref(), MathNode::Symbol(kind, _) if ord_delimiter(*kind))
+            {
+                write_atom_group(w, content, "ORD", false, display_style)
             } else {
                 write_node_in(w, content, single_argument, display_style)
             }
@@ -3345,6 +3345,47 @@ fn write_big_delim_fast(buf: &mut XmlBuffer, class: &str, delim: BigDelim<'_>) {
     xml_escape_into(buf, delim.glyph);
     buf.push_str("</mo>");
     close_tag(buf, "mrow");
+}
+
+/// Whether an ordinary atom around `content` is written as MathJax's ORD
+/// row: TeX's empty `{}`, a name (`\mathord{\operatorname{…}}`) or a group
+/// of another atom (`{\sum x}`). A letter, number or symbol is written as
+/// itself (a delimiter too, unless its marker cannot class it, see
+/// [`ord_delimiter`]), and a list (`\mathord{Vc}`), leading scripts or
+/// another atom as before.
+fn ord_group(content: &MathNode) -> bool {
+    match content {
+        MathNode::Row(children) => children.is_empty(),
+        MathNode::Symbol(..)
+        | MathNode::Identifier(_)
+        | MathNode::Number(_)
+        | MathNode::PreScripts { .. }
+        | MathNode::MathAtom { .. } => false,
+        _ => true,
+    }
+}
+
+/// [`ord_group`] for compact trees.
+fn ord_group_c(arena: &AstArena, content: NodeId) -> bool {
+    match *arena.node(content) {
+        CompactNode::Row(span) => span.is_empty(),
+        CompactNode::Symbol(..)
+        | CompactNode::Identifier(_)
+        | CompactNode::Number(_)
+        | CompactNode::PreScripts { .. }
+        | CompactNode::MathAtom { .. } => false,
+        _ => true,
+    }
+}
+
+/// Whether `kind` is a delimiter's, which written alone as an `<mo>` the
+/// reader pairs as a fence (`\left[0,1{[}\right.`): an ordinary one is
+/// written in an ORD row.
+fn ord_delimiter(kind: SymbolKind) -> bool {
+    matches!(
+        kind,
+        SymbolKind::Open | SymbolKind::Close | SymbolKind::Fence
+    )
 }
 
 fn annotated_atom_class(atom: MathAtomType) -> Option<&'static str> {
@@ -5365,21 +5406,20 @@ fn write_bare_node_fast(
                 && is_bmod(atom_type, arena.str_val(name), limits)
             {
                 buf.push_str(BMOD);
-            } else if atom_type == MathAtomType::Ord
-                && match *arena.node(content) {
-                    CompactNode::Operator { .. } => true,
-                    CompactNode::Row(span) => span.is_empty(),
-                    _ => false,
-                }
-            {
-                // amsmath's `\mod`, `\mathord{\operatorname{…}}`, and TeX's
-                // empty ordinary atom `{}`, as MathJax writes them.
+            } else if atom_type == MathAtomType::Ord && ord_group_c(arena, content) {
+                // amsmath's `\mod`, `\mathord{\operatorname{…}}`, TeX's empty
+                // ordinary atom `{}` and a group around another atom
+                // (`{\sum x}`), as MathJax writes them.
                 write_atom_group_fast(buf, arena, content, "ORD", false, display_style);
             } else if let Some(kind) = atom_symbol_kind(atom_type)
                 && let CompactNode::Symbol(_, sid) = *arena.node(content)
                 && let Some(marker) = atom_marker(kind, arena.str_val(sid))
             {
                 write_mo_symbol_marked_fast(buf, kind, arena.str_val(sid), marker, false);
+            } else if atom_type == MathAtomType::Ord
+                && matches!(*arena.node(content), CompactNode::Symbol(kind, _) if ord_delimiter(kind))
+            {
+                write_atom_group_fast(buf, arena, content, "ORD", false, display_style);
             } else {
                 write_node_fast_in(buf, arena, content, single_argument, display_style);
             }

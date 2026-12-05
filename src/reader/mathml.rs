@@ -3664,6 +3664,19 @@ impl<'a> MathmlCompactParser<'a> {
         {
             let content = self.flatten_ids(&children);
             Ok(self.marked_atom(atom_type, content, &attrs))
+        } else if attrs.operator_class == Some(SymbolKind::Ordinary)
+            && let [only] = children[..]
+            && matches!(
+                *self.arena.node(only),
+                CompactNode::Overscript { .. }
+                    | CompactNode::Underscript { .. }
+                    | CompactNode::UnderOver { .. }
+            )
+            && let Some(atom) = self.ordinary_group(&children)
+        {
+            // MathJax's ORD row around a stack of another class
+            // (`{\overset{a}{=}}`): TeX's ordinary atom.
+            Ok(atom)
         } else if let Some(class) = attrs.operator_class
             && let Some(atom) = self.classed_operator(&children, class)
         {
@@ -3671,10 +3684,38 @@ impl<'a> MathmlCompactParser<'a> {
         } else if children.is_empty() && attrs.operator_class == Some(SymbolKind::Ordinary) {
             let empty = self.empty_row();
             Ok(self.empty_ordinary(empty))
+        } else if attrs.operator_class == Some(SymbolKind::Ordinary)
+            && let Some(atom) = self.ordinary_group(&children)
+        {
+            // MathJax's ORD row around a group of another atom (`{\sum x}`):
+            // TeX's ordinary atom.
+            Ok(atom)
         } else {
             let span = self.arena.push_children_deferred(&children);
             Ok(self.arena.push_node(CompactNode::Row(span)))
         }
+    }
+
+    /// The ordinary atom around `children` of an ORD row, unless they are an
+    /// ordinary atom already or a stack whose operator the row classes.
+    fn ordinary_group(&mut self, children: &[NodeId]) -> Option<NodeId> {
+        let content = match children {
+            [] => return None,
+            [only] => *only,
+            _ => self.flatten_ids(children),
+        };
+        if !crate::ast::atoms::braces_make_ordinary(&self.arena, content)
+            && !matches!(
+                *self.arena.node(content),
+                CompactNode::Space(_) | CompactNode::Row(_)
+            )
+        {
+            return None;
+        }
+        Some(self.arena.push_node(CompactNode::MathAtom {
+            atom_type: MathAtomType::Ord,
+            content,
+        }))
     }
 
     /// MathJax's `<mrow data-mjx-texclass="ORD"></mrow>`: TeX's empty ordinary

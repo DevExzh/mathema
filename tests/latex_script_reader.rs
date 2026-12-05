@@ -348,7 +348,7 @@ fn sideset_keeps_material_after_its_scripts() {
         ),
         (
             r"\sideset{}{_12}\sum",
-            "<msub><mo>∑</mo><mn>1</mn></msub><mn>2</mn>",
+            "<msub><mrow data-mjx-texclass=\"ORD\"><mo>∑</mo></mrow><mn>1</mn></msub><mn>2</mn>",
         ),
         (
             r"\sideset{_1}{^23}\sum",
