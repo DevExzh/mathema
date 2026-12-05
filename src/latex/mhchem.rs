@@ -407,8 +407,13 @@ impl Translator {
     /// mhchem writes as an ordinary atom (`{-}\mathrm{x}`, `({-})`), not an
     /// operator: glued to it, and not a count after a value (`A -2`).
     fn sign_glued(&self) -> bool {
+        // mhchem copies an escaped `\+` as an operator.
+        if self.i > 0 && self.chars.get(self.i - 1) == Some(&'\\') {
+            return false;
+        }
         match self.peek(1) {
-            None => false,
+            // A sign alone (`\ce{+}`) is an ordinary atom.
+            None => self.last == Kind::Start && self.i == 0,
             Some(c) if c.is_whitespace() => false,
             Some(c) => !(c.is_ascii_digit() && matches!(self.last, Kind::Atom | Kind::Command)),
         }

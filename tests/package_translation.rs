@@ -358,6 +358,11 @@ fn ce_reads_other_tokens_as_mhchem() {
         (r"\ce{A + -B}", r"{\mathrm{A} {}+{} {-}\mathrm{B}}"),
         (r"\ce{A -2}", r"{\mathrm{A} {}-{} 2}"),
         (r"\ce{- B}", r"{ {}-{} \mathrm{B}}"),
+        // A sign alone is ordinary, and an escaped one an operator, as in
+        // KaTeX's mhchem.
+        (r"\ce{+}", r"{{+}}"),
+        (r"\ce{-}", r"{{-}}"),
+        (r"\ce{A\+B}", r"{\mathrm{A} {}+{} \mathrm{B}}"),
     ] {
         assert_reads_as(input, expected);
     }
