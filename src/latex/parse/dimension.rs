@@ -1,7 +1,7 @@
 //! Numeric TeX dimensions at the converter's normal ten-point text size.
 use crate::ast::length::{
     NOMINAL_QUAD, product, split_tex_dimen, tex_digits, tex_dimen_in, tex_keyword, tex_scanned,
-    tex_space,
+    tex_sp, tex_space,
 };
 use crate::ast::{LengthUnit, Rational};
 use nom::IResult;
@@ -62,10 +62,12 @@ fn length_unit(name: Option<&str>) -> LengthUnit {
 /// coefficient (with a decimal point or comma, or an octal, hexadecimal or
 /// character constant), and a unit, optionally after `true` (magnification
 /// is 1000, so `true` changes nothing); keywords in either case. The value
-/// is what TeX keeps of the digits as written ([`tex_digits`]). TeX's
+/// is what TeX keeps of the digits as written ([`tex_digits`]), and no
+/// fraction of a scaled point. TeX's
 /// "Dimension too large" (16384 units, or past 2^30-1 scaled points) is a
 /// failure. Mathema has historically accepted a decimal coefficient without
-/// a unit as points; only the forms KaTeX also reads may omit it.
+/// a unit as points; only a plain decimal (`1.5`, not `1,5` or `"A`) may
+/// omit it.
 pub(super) fn parse(input: &str) -> IResult<&str, Dimension<'_>> {
     let bad = || nom::Err::Error(nom::error::Error::new(input, nom::error::ErrorKind::Digit));
     let too_large =
@@ -78,25 +80,42 @@ pub(super) fn parse(input: &str) -> IResult<&str, Dimension<'_>> {
     };
     let negative = dimen.negative;
     let measure = length_unit(name);
-    // TeX drops a fraction of a scaled point (`1.9sp` is 1sp).
-    let value = if measure == LengthUnit::Sp {
-        tex_scanned(&dimen.decimal, negative, measure)
-    } else {
-        tex_digits(&dimen.decimal, negative, measure)
-    }
-    .ok_or_else(too_large)?;
+    let decimal: &str = &dimen.decimal;
+    let sign = Rational::new(if negative { -1 } else { 1 }, 1);
+    // The coefficient as written, exact when it has at most nine digits.
+    let written = Rational::from_scaled_decimal(decimal, sign);
+    // What TeX keeps of it: the decimal as written where TeX keeps the
+    // same multiple of 2^-16 (`tex_digits`), but no fraction of a scaled
+    // point (`1.9sp` is 1sp). TeX rounds at most nine digits after the
+    // point, which never fall halfway, to the nearest multiple, as
+    // `tex_sp` does.
+    let value = match written {
+        Some(written) if measure != LengthUnit::Sp && decimal.len() <= 10 => written,
+        _ => {
+            let scanned = tex_scanned(decimal, negative, measure).ok_or_else(too_large)?;
+            let kept = |value| tex_sp(value, LengthUnit::Pt);
+            match written {
+                Some(written) if measure != LengthUnit::Sp && kept(written) == kept(scanned) => {
+                    written
+                },
+                _ => scanned,
+            }
+        },
+    };
     // TeX stores a dimension in scaled points (or scaled mu), at most
     // 2^30-1 of them.
     if tex_dimen_in(value, measure, NOMINAL_QUAD).is_none() {
         return Err(too_large());
     }
-    let scale = Rational::new(if negative { -n } else { n }, d);
-    // The decimal as written, unless TeX keeps another value of it.
-    let sign = Rational::new(if negative { -1 } else { 1 }, 1);
-    let width = if Rational::from_scaled_decimal(&dimen.decimal, sign) == Some(value) {
-        Rational::from_scaled_decimal(&dimen.decimal, scale)
+    let size = Rational::new(n, d);
+    let width = if written == Some(value) {
+        // Exact, so the product is the decimal's own width if it fits.
+        (decimal.len() <= 10)
+            .then(|| product(value, size))
+            .flatten()
+            .or_else(|| Rational::from_scaled_decimal(decimal, Rational::new(n * sign.num, d)))
     } else {
-        product(value, Rational::new(n, d))
+        product(value, size)
     }
     .ok_or_else(too_large)?;
     Ok((

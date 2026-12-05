@@ -679,13 +679,6 @@ pub(crate) struct TexDimen<'a> {
     pub(crate) rest: &'a str,
 }
 
-/// The units TeX multiplies after `true` (§458), then those it takes as
-/// internal dimensions or only in math glue, which `true` cannot precede.
-const TRUE_UNITS: [&str; 11] = [
-    "pt", "pc", "in", "bp", "cm", "mm", "dd", "cc", "nd", "nc", "sp",
-];
-const OTHER_UNITS: [&str; 4] = ["em", "ex", "mu", "px"];
-
 /// Skip the spaces TeX skips before a sign, a keyword or a unit.
 pub(crate) fn tex_space(text: &str) -> &str {
     text.trim_start_matches([' ', '\t', '\n', '\r'])
@@ -699,24 +692,48 @@ pub(crate) fn tex_keyword<'a>(text: &'a str, word: &str) -> Option<&'a str> {
     head.eq_ignore_ascii_case(word).then_some(rest)
 }
 
+/// The two-letter unit at the start of `text`, in any case: with
+/// `after_true`, only one TeX multiplies after `true` (§458), not `em`,
+/// `ex` or pdfTeX's `px`, which it takes as internal dimensions, nor `mu`.
+fn two_letter_unit(text: &str, after_true: bool) -> Option<(&'static str, &str)> {
+    let (head, rest) = text.split_at_checked(2)?;
+    let [a, b] = head.as_bytes() else {
+        return None;
+    };
+    let name = match [a.to_ascii_lowercase(), b.to_ascii_lowercase()] {
+        [b'p', b't'] => "pt",
+        [b'p', b'c'] => "pc",
+        [b'i', b'n'] => "in",
+        [b'b', b'p'] => "bp",
+        [b'c', b'm'] => "cm",
+        [b'm', b'm'] => "mm",
+        [b'd', b'd'] => "dd",
+        [b'c', b'c'] => "cc",
+        [b'n', b'd'] => "nd",
+        [b'n', b'c'] => "nc",
+        [b's', b'p'] => "sp",
+        [b'e', b'm'] if !after_true => "em",
+        [b'e', b'x'] if !after_true => "ex",
+        [b'm', b'u'] if !after_true => "mu",
+        [b'p', b'x'] if !after_true => "px",
+        _ => return None,
+    };
+    Some((name, rest))
+}
+
 /// The unit at the start of `text` (after spaces): `true` and a physical
 /// unit, or any unit; its name, whether `true` preceded it, and the rest.
 pub(crate) fn tex_unit(text: &str) -> Option<(&'static str, bool, &str)> {
-    fn unit<'a>(text: &'a str, units: &[&'static str]) -> Option<(&'static str, &'a str)> {
-        units
-            .iter()
-            .find_map(|unit| tex_keyword(text, unit).map(|rest| (*unit, rest)))
-    }
+    let text = tex_space(text);
     // TeX takes `em`, `ex` (and pdfTeX's `px`) before `true`, so `true em`
     // is an illegal unit, as `true mu` is.
-    if let Some(after) = tex_keyword(text, "true")
-        && let Some((name, rest)) = unit(after, &TRUE_UNITS)
+    if text.starts_with(['t', 'T'])
+        && let Some(after) = tex_keyword(text, "true")
+        && let Some((name, rest)) = two_letter_unit(tex_space(after), true)
     {
         return Some((name, true, rest));
     }
-    unit(text, &TRUE_UNITS)
-        .or_else(|| unit(text, &OTHER_UNITS))
-        .map(|(name, rest)| (name, false, rest))
+    two_letter_unit(text, false).map(|(name, rest)| (name, false, rest))
 }
 
 /// An infinite unit at the start of `text`: `fil` and up to two more
@@ -752,6 +769,14 @@ pub(crate) fn split_tex_dimen(text: &str, tex_forms: bool, fil: bool) -> Option<
         number = tex_space(&number[1..]);
     }
     let dimen = |decimal, rest| with_unit(negative, decimal, rest, fil);
+    let plain = tex_decimal(number, false);
+    // The forms `tex_forms` adds start with a constant's mark, a comma or
+    // a lone point, or put a comma after the digits.
+    if let Some((decimal, rest)) = plain
+        && !(tex_forms && rest.starts_with(','))
+    {
+        return Some(dimen(Cow::Borrowed(decimal), rest));
+    }
     if tex_forms {
         let extended = tex_constant(number)
             .or_else(|| {
@@ -767,7 +792,7 @@ pub(crate) fn split_tex_dimen(text: &str, tex_forms: bool, fil: bool) -> Option<
             return extended;
         }
     }
-    let (decimal, rest) = tex_decimal(number, false)?;
+    let (decimal, rest) = plain?;
     Some(dimen(Cow::Borrowed(decimal), rest))
 }
 
