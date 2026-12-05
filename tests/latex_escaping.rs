@@ -2834,3 +2834,40 @@ fn deciding_runs_of_groups_is_linear() {
         }
     }
 }
+
+/// Parse, normalize and write with the compact API, as `fuzz_latex_roundtrip`
+/// does (`convert` drops colours first).
+fn raw_latex(input: &str) -> String {
+    use mathema::ast::normalize::normalize_compact_expr;
+    use mathema::reader::Reader;
+    use mathema::reader::latex::LatexReader;
+    let config = Config::default();
+    let mut read = LatexReader::parse_compact(input, &config).unwrap();
+    normalize_compact_expr(&mut read.expr).unwrap();
+    LatexWriter::write_compact(&read.expr, &config).unwrap()
+}
+
+#[test]
+fn a_punctuation_full_stop_after_a_digit_stays_punctuation() {
+    // Found by fuzzing (`\ang{464.{464\ldotp}}`): `\ldotp` after a digit was
+    // written as an ordinary ` .`, so a group around it no longer held a
+    // punctuation atom and was dropped on the next read.
+    for (input, expected) in [
+        (r"4\ldotp", r"4\ldotp"),
+        (r"4\ldotp 5", r"4\ldotp5"),
+        (r"x{4\ldotp}", r"x{4\ldotp}"),
+        (r"\ang{4{4\ldotp}}", r"4{4\ldotp}\degree"),
+        (r"4.5", "4.5"),
+        (r"4{.}", "4 ."),
+    ] {
+        let first = raw_latex(input);
+        assert_eq!(first, expected, "{input}");
+        assert_eq!(raw_latex(&first), first, "{input} is not stable");
+        let converted =
+            mathema::convert(input, mathema::Format::LaTeX, mathema::Format::LaTeX).unwrap();
+        assert_eq!(converted, first, "{input}");
+    }
+    let read = mathema::from_latex(r"4\ldotp").unwrap();
+    let reread = mathema::from_latex(&read.to_latex().unwrap()).unwrap();
+    assert_eq!(reread.expr(), read.expr());
+}

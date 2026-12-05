@@ -3728,13 +3728,14 @@ fn write_symbol_spelling(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) {
     // ASCII symbols are written directly
     if ch.is_ascii() {
         match ch {
+            // A full stop is ordinary in math; `\ldotp` is its punctuation
+            // form, after a digit too (`4\ldotp`, not `4 .`).
+            '.' if kind == SymbolKind::Punctuation => buf.push_str("\\ldotp"),
             // A literal dot after a digit must stay a separate atom even
             // when the following node starts with another digit.
             '.' if buf.as_bytes().last().is_some_and(u8::is_ascii_digit) => buf.push_str(" ."),
             // `\&` is an ordinary atom; KaTeX's `\And` is its binary form.
             '&' if kind == SymbolKind::BinaryOp => buf.push_str("\\And"),
-            // A full stop is ordinary in math; `\ldotp` is its punctuation form.
-            '.' if kind == SymbolKind::Punctuation => buf.push_str("\\ldotp"),
             ':' if kind == SymbolKind::Punctuation => buf.push_str("\\colon"),
             // A `/` is ordinary in math, a `:` a relation.
             '/' => write_class_char(buf, kind, ch),
