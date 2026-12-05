@@ -1829,19 +1829,15 @@ fn normalize_compact_node_with_identifiers(
         },
 
         CompactNode::Fenced {
-            open: _,
-            close: _,
-            content,
-        } if let Some(fraction) = fenced_group_fraction(arena, content) => {
-            // The group keeps the fences from being the fraction's own.
-            normalize_compact_node_with_identifiers(arena, fraction, d + 1, rules)?;
-        },
-
-        CompactNode::Fenced {
             open,
             close,
             content,
         } => {
+            if let Some(fraction) = fenced_group_fraction(arena, content) {
+                // The group keeps the fences from being the fraction's own.
+                normalize_compact_node_with_identifiers(arena, fraction, d + 1, rules)?;
+                return Ok(());
+            }
             // Normalize the fenced content as a row: flatten nested rows,
             // remove empty rows, merge adjacent text/number atoms, and attach
             // empty-base scripts to the preceding atom.  Middle delimiters are
