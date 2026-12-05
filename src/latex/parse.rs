@@ -318,11 +318,6 @@ fn script_marker_has_no_argument(input: &str, marker: ScriptMarker) -> bool {
 /// body is valid. Other input must be parsed as a real element so malformed
 /// bodies propagate their original parser error.
 #[inline]
-/// Whether `input` closes the group it is in: its end, `}` or `\right`.
-fn ends_group(input: &str) -> bool {
-    input.is_empty() || input.starts_with('}') || strip_control_word(input, "right").is_some()
-}
-
 fn is_nary_body_boundary(input: &str) -> bool {
     is_table_boundary(input)
         || input.starts_with('}')
@@ -3955,7 +3950,7 @@ impl LatexCompactParser {
             self.record_element_range(input, rest, body);
             let body = self.nary_body(body);
             let body = self.grouped_body(input, body);
-            (rest, self.empty_nary_body(input, rest, body))
+            (rest, body)
         };
         // A declaration scoping the rest of the list (`\sum \bf a \over b`,
         // `\sum \color{red} a \over b`) splits around an infix fraction
@@ -6597,7 +6592,9 @@ impl LatexCompactParser {
             let element_input = rest;
             let (r, id) = self.parse_element(rest)?;
             self.record_element_range(element_input, r, id);
-            ids.push(id);
+            if !(self.spliced_row.is_some() && self.splice_row(&mut ids, id)) {
+                ids.push(id);
+            }
             rest = r;
             color = self.take_color_at_middle(rest);
         }
@@ -6702,15 +6699,21 @@ impl LatexCompactParser {
             }),
         };
         let op_body_is_implicit = self.last_implicit_nary == Some(op_id);
-        // With nothing beside it, `\sideset{}{}\sum` is the operator: no
-        // group of it and what follows.
+        // With nothing beside it, `\sideset{}{}\sum` is amsmath's empty box,
+        // an ordinary atom, and the operator: no group of it and what
+        // follows.
         if [l_sub, l_sup, r_sub, r_sup]
             .iter()
             .all(|&id| id == NodeId::NONE)
             && l_rest.is_empty()
             && r_rest.is_empty()
         {
-            return Ok((input, op_id));
+            let empty = self.arena.push_node(CompactNode::Row(NodeSpan::EMPTY));
+            let box_atom = self.arena.push_node(CompactNode::MathAtom {
+                atom_type: MathAtomType::Ord,
+                content: empty,
+            });
+            return Ok((input, self.spliced(&[box_atom, op_id])));
         }
 
         // Decompose the parsed operator so the four corner scripts hug the bare
@@ -7630,6 +7633,14 @@ impl LatexCompactParser {
             ))
         } else {
             let (rest, ids) = self.color_switch_run(color_sid, input)?;
+            if ids.is_empty() {
+                // A switch at the end of its list colors nothing and adds no
+                // atom (`a+\color{red}`: the `+` is ordinary, as last).
+                return Ok((
+                    rest,
+                    self.arena.push_node(CompactNode::Row(NodeSpan::EMPTY)),
+                ));
+            }
             Ok((rest, self.color_switch_node(color_sid, &ids)))
         }
     }
@@ -7815,16 +7826,11 @@ impl LatexCompactParser {
         {
             return None;
         }
-        // The writer braces an inner atom (`{\mathinner{a}}^2`, UnicodeMath's
-        // `〖a〗^2`), a scripted atom (`{\bmod^{2}}^{\prime}`) and an n-ary
-        // operator with its body (`{\sum x}^{2}`) under scripts, so those
-        // spellings stay what they were.
+        // The writer braces a scripted atom (`{\bmod^{2}}^{\prime}`) and an
+        // n-ary operator with its body (`{\sum x}^{2}`) under scripts, so
+        // those spellings stay what they were.
         let written_braced = match *self.arena.node(base) {
-            CompactNode::MathAtom {
-                atom_type: MathAtomType::Inner,
-                ..
-            }
-            | CompactNode::Subscript { .. }
+            CompactNode::Subscript { .. }
             | CompactNode::Superscript { .. }
             | CompactNode::SubSup { .. } => true,
             _ => crate::ast::atoms::is_nary_with_body(&self.arena, base),
@@ -7864,28 +7870,6 @@ impl LatexCompactParser {
             });
         }
         body
-    }
-
-    /// The body of an operator that is an empty group before more of its
-    /// list (`\sum{}x`): none, a separator. At the end of a group (`\sum{}`,
-    /// `{\sum{}}`) it is kept, an ordinary atom with the operator's space
-    /// before it, as is `\mathord{}` anywhere.
-    fn empty_nary_body(&self, source: &str, rest: &str, body: NodeId) -> NodeId {
-        match *self.arena.node(body) {
-            CompactNode::MathAtom {
-                atom_type: MathAtomType::Ord,
-                content,
-            } if self.is_empty_row(content)
-                && source
-                    .trim_start()
-                    .strip_prefix('{')
-                    .is_some_and(|group| group.trim_start().starts_with('}'))
-                && !ends_group(rest.trim_start()) =>
-            {
-                content
-            },
-            _ => body,
-        }
     }
 
     /// The operator of an n-ary node without scripts, placement or operand.

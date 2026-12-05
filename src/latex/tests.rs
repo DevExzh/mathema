@@ -654,7 +654,7 @@ fn bare_large_operator_before_a_sibling_uses_the_nary_body_spelling() {
         (r"\braket\int", r"\mathinner{\langle\int \rangle}"),
         (
             r"\braket\int'FF",
-            r"{\mathinner{\langle\int \rangle}}^{\prime}FF",
+            r"\mathinner{\langle\int \rangle}^{\prime}FF",
         ),
         (r"\langle\int\rangle", r"\langle\int \rangle"),
         (r"\int {{}_{C}f}", r"\int {{}_{C}f}"),
@@ -788,7 +788,7 @@ fn empty_base_script_body_and_fence_separator_after_a_large_operator() {
         // A fence separator is not read as the integral's body.
         (
             r"\left\langle\int\middle| x\right\rangle",
-            r"\left\langle \int{} \middle| x \right\rangle",
+            r"\left\langle \int\relax \middle| x \right\rangle",
         ),
         // Outside a fence `\middle` is a plain delimiter and can be a body.
         (r"\intop\middle -!", r"\int {-}!"),

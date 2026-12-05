@@ -4195,4 +4195,8 @@ fn leading_scripts_on_an_operator_keep_its_class() {
         let extra = width(bare) - width(grouped);
         assert!((extra - space).abs() < 1e-6, "{bare}: {extra}");
     }
+    // Scripts on an operator with its body script the group LaTeX writes
+    // for it, `{\sum x}^2`, an ordinary atom.
+    let extra = width(r"a{\sum x}^2b") - width(r"a\mathord{\sum x}^2b");
+    assert!(extra.abs() < 1e-6, "{extra}");
 }

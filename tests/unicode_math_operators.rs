@@ -686,7 +686,7 @@ const OPERANDS: &[(&str, &str, &str)] = &[
     (
         r"{\left|a\right|}_1",
         "〖├|a┤|〗_1",
-        r"{\mathinner{\left| a \right|}}_{1}",
+        r"\mathinner{\left| a \right|}_{1}",
     ),
     (
         r"\frac{\left|a\right|}{\left|b\right|}",
@@ -713,7 +713,7 @@ const OPERANDS: &[(&str, &str, &str)] = &[
     (
         r"{\sideset{_1}{}{x}}_2",
         "〖(_1)x〗_2",
-        r"{\mathinner{{{}_{1}x}}}_{2}",
+        r"\mathinner{{{}_{1}x}}_{2}",
     ),
     (r"\sqrt[n]{{}}", "√(n&〖〗)", r"\sqrt[n]{\mathinner{}}"),
     (r"\hat{\,}", "〖 〗̂", r"\hat{\mathinner{\,}}"),

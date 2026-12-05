@@ -205,16 +205,32 @@ pub(crate) fn braces_make_ordinary(arena: &AstArena, id: NodeId) -> bool {
 
 /// Whether `id`, as the body of a large operator, is an atom whose class a
 /// group around it would change: glue, a named operator, a relation,
-/// punctuation, a delimiter, an inner atom (`\sum\to`, `\sum\,`,
-/// `\sum\max`, `\sum\mathclose{a}`, `\sum\left(x\right)`). A binary atom is ordinary after the
-/// operator either way, and a large operator is a body of its own.
+/// punctuation, a delimiter, an inner atom, another operator with its body
+/// (`\sum\to`, `\sum\,`, `\sum\max`, `\sum\mathclose{a}`,
+/// `\sum\left(x\right)`, `\sum\int x`), and scripts on one (`\sum )^{+}`).
+/// A binary atom is ordinary after the operator either way, and a large
+/// operator symbol is read as an operator taking the next atom.
 pub(crate) fn body_keeps_class(arena: &AstArena, id: NodeId) -> bool {
     match *arena.node(id) {
         CompactNode::Space(_)
         | CompactNode::Operator { .. }
         | CompactNode::StructuredOperator { .. } => true,
+        // One with a body of its own; alone, it would take the next atom.
+        CompactNode::Nary { .. } => is_nary_with_body(arena, id),
         CompactNode::Fenced { .. } => braces_make_ordinary(arena, id),
+        // Scripts keep their base's class, unless it is an operator with its
+        // body, a group under them.
+        CompactNode::Subscript { base, .. }
+        | CompactNode::Superscript { base, .. }
+        | CompactNode::SubSup { base, .. } => {
+            !matches!(
+                *arena.node(base),
+                CompactNode::Nary { .. } | CompactNode::Space(_)
+            ) && body_keeps_class(arena, base)
+        },
         CompactNode::Symbol(SymbolKind::LargeOp | SymbolKind::BinaryOp, _) => false,
+        // amsmath's `\colon` begins with a punctuation atom.
+        CompactNode::Symbol(SymbolKind::Punctuation, sid) if arena.str_val(sid) == ":" => true,
         CompactNode::Symbol(kind, sid) => !matches!(
             symbol_atom(kind, arena.str_val(sid)),
             AtomType::Ord | AtomType::Bin | AtomType::Op

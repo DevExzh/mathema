@@ -205,7 +205,7 @@ const READS: &[(&str, &str, &str)] = &[
         r"\sum\limits_i {a_i}b_i+ 1",
     ),
     ("|∑_i a_i|", "|∑_i a_i|", r"|\sum\limits_i {a_i}|"),
-    ("∫∫ f", "∫ ∫ f", r"\int\nolimits {\int\nolimits f}"),
+    ("∫∫ f", "∫ ∫ f", r"\int\nolimits \int\nolimits f"),
     // Parentheses around an n-aryand are kept (section 3.4).
     ("∑ (a+b)", "∑ (a+b)", r"\sum\limits \left( a+b \right)"),
     (

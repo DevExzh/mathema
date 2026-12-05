@@ -267,12 +267,12 @@ fn a_declaration_after_a_big_operator_is_no_body() {
     for (mathml, latex, leaves) in [
         (
             r#"<math><mo>∑</mo><mstyle mathsize="90%"><mtext>s</mtext></mstyle></math>"#,
-            r"\sum{}\small \text{s}",
+            r"\sum\relax\small \text{s}",
             sizes(&[('s', 0.9)]),
         ),
         (
             r#"<math><mstyle mathsize="144%"><mi>r</mi><mo>∑</mo></mstyle><mi>e</mi></math>"#,
-            r"\Large r\sum{}\normalsize e",
+            r"\Large r\sum\relax\normalsize e",
             sizes(&[('r', 1.44), ('e', 1.0)]),
         ),
         (

@@ -358,7 +358,7 @@ fn only_delimiters_follow_left_and_right() {
     );
     assert_eq!(
         write(vec![middle]),
-        r"\left( \sum{} \middle. \mathord{a\}}y \right)"
+        r"\left( \sum\relax \middle. \mathord{a\}}y \right)"
     );
     // A sizing command is dropped from what is no delimiter.
     for (delim, latex) in [
@@ -506,7 +506,7 @@ fn color_arguments_are_inert() {
 #[test]
 fn dropped_colors_leave_a_stable_expression() {
     for (input, latex) in [
-        (r"\color{}\int\\ x", r"\int{}\\ x"),
+        (r"\color{}\int\\ x", r"\int\relax\\ x"),
         (r"a^'{\color{red_b}{}'}Ze", r"a^{\prime} {{}^{\prime}Z}e"),
         (r"1\textcolor{a=b}{2}3", "123"),
         (r"\alpha\textcolor{é}{x}", r"\alpha x"),
@@ -1641,7 +1641,7 @@ fn heap_and_compact_normalize_alike() {
 fn colored_operator_tokens_stay_operators() {
     use mathema::Format::LaTeX;
     for (source, latex) in [
-        ("_1\\textcolor{}\\int\u{300}", "{}_{1}\\int{}\u{300}"),
+        ("_1\\textcolor{}\\int\u{300}", "{}_{1}\\int\\relax \u{300}"),
         (
             r"\foo{\textcolor{}\int}",
             r"\mathord{\text{\textbackslash{}foo}\{\int \}}",
@@ -1844,9 +1844,27 @@ fn braced_operators_are_ordinary() {
         (r"\sum{\,}x", r"\sum {\,}x"),
         (r"\sum\max x", r"\sum \max x"),
         (r"\sum{\max}x", r"\sum {\max}x"),
+        // So does another operator with its body, scripts on such a body,
+        // and `\colon`, which begins with a punctuation atom.
+        (r"\sum\sum\,a", r"\sum \sum \,a"),
+        (r"\sum{\sum\,}a", r"\sum {\sum \,}a"),
+        (r"\sum)^{+}x", r"\sum )^+x"),
+        (r"\sum\colon x", r"\sum \colon x"),
+        (r"\sum{\colon}x", r"\sum {\colon}x"),
+        // An empty group is the body, an ordinary atom; no body is ended
+        // with `\relax`, which adds none, unless an ordinary atom follows.
+        (r"\sum{},", r"\sum{},"),
+        (r"\int\relax(x", r"\int\relax(x"),
+        (r"\int\relax x", r"\int{}x"),
+        // amsmath's empty box before an operator in `\sideset`.
+        (r"(\sideset{}{}\int x", r"({}\int x"),
+        // A switch with nothing after it is no atom: the `+` stays last.
+        (r"a+\color{red}", r"a+"),
         // A script base keeps its class without braces.
         (r"\left(x\right)^2", r"\left( x \right)^{2}"),
         (r"{\left(x\right)}^2", r"{\left( x \right)}^{2}"),
+        (r"x\mathinner{a}^2y", r"x\mathinner{a}^{2}y"),
+        (r"x{\mathinner{a}}^2y", r"x{\mathinner{a}}^{2}y"),
     ] {
         assert_eq!(mathema::convert(source, LaTeX, LaTeX).unwrap(), latex);
         assert_eq!(mathema::convert(latex, LaTeX, LaTeX).unwrap(), latex);
@@ -2158,18 +2176,19 @@ fn text_boxes_hold_one_text() {
     }
 }
 
-/// A bare operator in a fence is written with its body, as in a row.
+/// A bare operator in a fence is written with its body, as in a row; an
+/// empty `\sideset` leaves amsmath's empty box before it.
 #[test]
 fn bare_operators_in_fences_are_stable() {
     use mathema::Format::LaTeX;
     for (source, latex) in [
         (
             r"\left(\sideset{}{}\sum2\right)",
-            r"\left( \sum {2} \right)",
+            r"\left( {}\sum {2} \right)",
         ),
         (
             r"\left(\sideset{}{}\sum+\middle|\sideset{}{}\int\right)",
-            r"\left( \sum + \middle| \int \right)",
+            r"\left( {}\sum + \middle| {}\int \right)",
         ),
         (
             r"\pmod{\textcolor{}\int)}",
@@ -2530,8 +2549,8 @@ fn empheq_sides_are_math() {
         (r"left={\lfloor}", r"\lfloor\left. @ \right."),
         (r"right=\Uparrow", r"\left. @ \right.\Uparrow"),
         (r"left=\Rightarrow", r"\Rightarrow \left. @ \right."),
-        (r"left={\int}", r"\int{}\left. @ \right."),
-        (r"left=\sum", r"\sum{}\left. @ \right."),
+        (r"left={\int}", r"\int\relax\left. @ \right."),
+        (r"left=\sum", r"\sum\relax\left. @ \right."),
         (r"left={{x=\empheqlbrace}}", r"{x=}\left\{ @ \right."),
         (r"left={ {x=\empheqlbrace} }", r"{x=}\left\{ @ \right."),
         // A group of the command alone is the command.
@@ -2954,21 +2973,19 @@ fn nested_negated_boxes_read_back_in_linear_time() {
 #[test]
 fn a_group_of_an_operator_and_its_scripted_empty_body_is_not_braced() {
     // Found by `heap_and_compact_are_stable`: an operator with an empty body
-    // and a script on an empty base are written together as the operator
-    // with that script as its body, one node on the next read. A group
-    // around the pair was written with braces that read dropped.
+    // and a script on an empty base were written together as the operator
+    // with that script as its body. The empty group is the operator's body,
+    // an ordinary atom as in TeX, and the group around them one too.
     for (source, expected) in [
-        (r"{\sum{}{}_1}{}_1", r"\sum {{}_{1}}{}_{1}"),
-        (r"{\sum{}{}^1}{}^1", r"\sum {{}^{1}}{}^{1}"),
-        (r"{\int{}{}^2}{}_1", r"\int {{}^{2}}{}_{1}"),
-        (r"{\int{}{}_1^2}{}_1", r"\int {{}_{1}^{2}}{}_{1}"),
-        (r"{\prod{}{}_1}x", r"\prod {{}_{1}}x"),
-        (r"{\prod{}{}^1}{}^2", r"\prod {{}^{1}}{}^{2}"),
-        (r"a{\sum{}{}_1}\int", r"a\sum {{}_{1}}\int"),
-        // A function name keeps its script on the empty base, in the group.
+        (r"{\sum{}{}_1}{}_1", r"{\sum{}{}_{1}}{}_{1}"),
+        (r"{\sum{}{}^1}{}^1", r"{\sum{}{}^{1}}{}^{1}"),
+        (r"{\int{}{}^2}{}_1", r"{\int{}{}^{2}}{}_{1}"),
+        (r"{\int{}{}_1^2}{}_1", r"{\int{}{}_{1}^{2}}{}_{1}"),
+        (r"{\prod{}{}_1}x", r"{\prod{}{}_{1}}x"),
+        (r"{\prod{}{}^1}{}^2", r"{\prod{}{}^{1}}{}^{2}"),
+        (r"a{\sum{}{}_1}\int", r"a{\sum{}{}_{1}}\int"),
         (r"{\lim{}{}_1}{}^1", r"{\lim{}{}_{1}}{}^{1}"),
-        // As a script's base the group stays.
-        (r"{\sum{}{}_1}^2", r"{\sum {{}_{1}}}^{2}"),
+        (r"{\sum{}{}_1}^2", r"{\sum{}{}_{1}}^{2}"),
     ] {
         let [heap, compact] = normalized_latex(source).unwrap();
         assert_eq!(heap, expected, "{source}");

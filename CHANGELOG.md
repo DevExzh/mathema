@@ -445,9 +445,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   without braces (`\left(x\right)^{2}`, `\mathrel{x}^{2}`, `\in_t`), and an
   operator's body that is glue, a relation, a delimiter, a name or `\left…\right`
   is written without a group (`\sum\to x`, `\sum\,x`, `\sum\max x`), which
-  would make it ordinary; a group there is kept (`\sum{\to}x`). An empty
-  group after an operator before more of its list (`\sum{}x`) is still only
-  a separator; at the end of a group (`\sum{}`) it is the atom.
+  would make it ordinary; a group there is kept (`\sum{\to}x`). The same
+  holds for another operator with its body (`\sum\sum\,a`, was written
+  `\sum{\sum{\,}}a`), scripts on such an atom (`\sum )^{+}`) and `\colon`.
+  An empty group after an operator is its body, the empty atom
+  (`\sum{},` keeps its thin space before the comma); an operator with no
+  body is written with `{}` before an ordinary atom and `\relax` before
+  anything else (`\int\relax(x`, `\int\relax\\`), where `{}` added a thin
+  space. Scripts on an inner atom are written on it (`\mathinner{a}^{2}`,
+  was `{\mathinner{a}}^{2}`, an ordinary group in TeX), scripts on an
+  operator with its body (`{\sum x}^{2}`) are spaced as the ordinary group
+  they script, a `\color` switch with nothing after it adds no atom
+  (`a+\color{red}` keeps the `+` ordinary), and `\sideset{}{}\sum` keeps
+  amsmath's empty box, an ordinary atom, before the operator.
 - **Breaking (output):** leading scripts on a binary operator, relation or
   other non-ordinary atom keep its class, as TeX sets `x{}_b+y` (a binary
   `+`, 4.44pt wider than `x{{}_b+}y`): such a node is written without the

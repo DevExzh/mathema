@@ -625,7 +625,7 @@ fn write_sequence(
             // explicit `{}` body, otherwise the next node would be re-parsed as
             // the operator's body.
             if i + 1 < children.len() && ends_with_empty_body_nary(arena, id) {
-                buf.push_str("{}");
+                push_empty_body_separator(buf, arena, children.get(i + 1).copied());
             }
         }
         if buf.len() == written {
@@ -702,7 +702,7 @@ fn write_escaped_undefined_command(
                 .last()
                 .is_some_and(|&last| ends_with_empty_body_nary(arena, last));
         if empty_nary_body {
-            buf.push_str("{}");
+            push_empty_body_separator(buf, arena, None);
         }
         // Rows of nothing write nothing: the `\}` follows the node before them.
         if !empty_nary_body
@@ -802,7 +802,7 @@ fn adjacent_number_nodes_need_separator(
 /// True if the node is, or its LaTeX ends with, a Nary operator with an
 /// effectively empty body (a leading script's base is written last), so
 /// that the next sibling would be read as its body.
-#[inline]
+#[inline(always)]
 fn ends_with_empty_body_nary(arena: &AstArena, id: NodeId) -> bool {
     matches!(
         *arena.node(id),
@@ -810,6 +810,7 @@ fn ends_with_empty_body_nary(arena: &AstArena, id: NodeId) -> bool {
     ) && output_ends_with_empty_body_nary(arena, id)
 }
 
+#[inline(never)]
 fn output_ends_with_empty_body_nary(arena: &AstArena, id: NodeId) -> bool {
     match *arena.node(id) {
         // A leading script is written as a group with its base, which ends
@@ -830,12 +831,36 @@ fn output_ends_with_empty_body_nary(arena: &AstArena, id: NodeId) -> bool {
         CompactNode::Nary { body, .. } if is_empty_body(arena, body) => {
             is_empty_body_nary(arena, id)
         },
+        // A body written bare (`\sum \int{}x`) ends the output.
+        CompactNode::Nary { op, body, .. } if is_latex_nary(op) => {
+            matches!(
+                *arena.node(body),
+                CompactNode::PreScripts { .. } | CompactNode::Nary { .. }
+            ) && crate::ast::atoms::body_keeps_class(arena, body)
+                && output_ends_with_empty_body_nary(arena, body)
+        },
         // Without a command: `\mathop{…}` and its body (`write_unnamed_nary`).
-        CompactNode::Nary { op, body, .. } => {
-            (is_bare_large_op(arena, body) || output_ends_with_empty_body_nary(arena, body))
-                && !is_latex_nary(op)
+        CompactNode::Nary { body, .. } => {
+            is_bare_large_op(arena, body) || output_ends_with_empty_body_nary(arena, body)
         },
         _ => false,
+    }
+}
+
+/// Ends an operator's empty body before `next`, which would otherwise be read
+/// as the body. Before an ordinary atom, an empty one (`{}`) spaces alike;
+/// before anything else, or the end of the list, `\relax` adds no atom.
+fn push_empty_body_separator(buf: &mut LatexBuffer, arena: &AstArena, next: Option<NodeId>) {
+    // A combining mark after `{}` would mark nothing.
+    let ordinary = |next| {
+        crate::ast::normalize::is_ordinary(arena, next, 0)
+            && !matches!(*arena.node(next), CompactNode::Symbol(_, sid)
+                if arena.str_val(sid).chars().next().is_some_and(is_combining_mark))
+    };
+    if next.is_some_and(ordinary) {
+        buf.push_str("{}");
+    } else {
+        buf.command("relax");
     }
 }
 
@@ -2053,7 +2078,11 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                         if (literal_close || index + 1 < content_ids.len())
                             && ends_with_empty_body_nary(arena, child_id)
                         {
-                            buf.push_str("{}");
+                            push_empty_body_separator(
+                                buf,
+                                arena,
+                                content_ids.get(index + 1).copied(),
+                            );
                         }
                         ends_with_command =
                             appended_ends_with_letter_command(buf, output_start, ends_with_command);
@@ -2356,7 +2385,9 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
             }
             // Only write the body if it's non-empty — avoids \prod vs \prod {} divergence
             if !is_empty_body(arena, body) {
-                buf.push(' ');
+                if !writes_empty_group(arena, body) {
+                    buf.push(' ');
+                }
                 write_nary_body(buf, arena, body);
             }
         },
@@ -4464,8 +4495,8 @@ fn prescript_has_non_attachable_base(arena: &AstArena, id: NodeId) -> bool {
 /// Write the (non-empty) body of an n-ary operator, after its separator.
 fn write_nary_body(buf: &mut LatexBuffer, arena: &AstArena, body: NodeId) {
     if writes_empty_group(arena, body) {
-        // An empty atom after the operator, which `{}` would not be.
-        buf.push_str("{\\mathord{}}");
+        // An empty atom after the operator.
+        buf.push_str("{}");
     } else if let CompactNode::MathAtom {
         atom_type: MathAtomType::Ord,
         content,
@@ -4647,10 +4678,12 @@ fn write_large_op_chain(buf: &mut LatexBuffer, arena: &AstArena, ops: &[NodeId])
             break i + 1;
         };
         if !reads_as_nary_body(arena, body) {
-            buf.push_str("{}");
+            push_empty_body_separator(buf, arena, Some(body));
             break i + 1;
         }
-        buf.push(' ');
+        if !writes_empty_group(arena, body) {
+            buf.push(' ');
+        }
         if rest.len() >= 3 && is_idotsint_triple(arena, &rest[..3]) {
             // `\idotsint` takes no body of its own.
             buf.push('{');
@@ -5085,7 +5118,6 @@ fn write_script_base(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
 fn is_classed_script_base(arena: &AstArena, id: NodeId) -> bool {
     match *arena.node(id) {
         CompactNode::Fenced { .. } => true,
-        // An inner one is how UnicodeMath keeps a group (`〖x〗`).
         CompactNode::MathAtom { atom_type, .. } => matches!(
             atom_type,
             MathAtomType::Bin
@@ -5093,6 +5125,7 @@ fn is_classed_script_base(arena: &AstArena, id: NodeId) -> bool {
                 | MathAtomType::Open
                 | MathAtomType::Close
                 | MathAtomType::Punct
+                | MathAtomType::Inner
         ),
         _ => false,
     }

@@ -1286,7 +1286,7 @@ fn is_space_node(arena: &AstArena, id: NodeId) -> bool {
 /// style choice or `\middle`; a font change only of such atoms; a script
 /// only on one. An invisible operator is written `\mathord{}`, and a color
 /// as one atom.
-fn is_ordinary(arena: &AstArena, id: NodeId, depth: usize) -> bool {
+pub(crate) fn is_ordinary(arena: &AstArena, id: NodeId, depth: usize) -> bool {
     use crate::ast::atoms::{AtomType, classify_node_c_in, is_invisible};
     use crate::ast::style::MathStyle;
     if depth > 8 {
