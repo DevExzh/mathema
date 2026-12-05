@@ -601,7 +601,7 @@ fn target_loss_record(diagnostic: Diagnostic) -> DiagnosticRecord {
 
 fn parse_checked(input: &str, from: Format, config: &Config) -> Result<CompactParseResult> {
     let mut parsed = parse_compact(input, from, config)?;
-    check_depth(&mut parsed, config)?;
+    check_read_depth(&mut parsed, from, config)?;
     Ok(parsed)
 }
 
@@ -1764,7 +1764,7 @@ pub fn from_latex(input: &str) -> Result<ConvertResult> {
 /// Parse LaTeX with custom configuration.
 pub fn from_latex_with(input: &str, config: &Config) -> Result<ConvertResult> {
     let mut compact = LatexReader::parse_compact(input, config)?;
-    check_depth(&mut compact, config)?;
+    check_read_depth(&mut compact, Format::LaTeX, config)?;
     Ok(ConvertResult {
         #[cfg(feature = "render")]
         svg_source: OnceLock::from(SvgSource::latex(input)),
@@ -1991,6 +1991,18 @@ pub fn from_mtef_bytes_with_control(
     control: &RequestControl,
 ) -> Result<ConvertResult> {
     control.run(|| from_mtef_bytes_with(bytes, config))
+}
+
+/// [`check_depth`] for a tree as `from`'s reader returned it under `config`.
+/// The LaTeX reader checks the depth of the tree it parsed against the same
+/// limit, and with colors kept returns that tree, so it is not walked again.
+/// A controlled request charges each walk, and still walks it.
+fn check_read_depth(compact: &mut CompactParseResult, from: Format, config: &Config) -> Result<()> {
+    if from == Format::LaTeX && !config.ignore_color && !crate::error::request_controlled() {
+        debug_assert!(check_depth(compact, config).is_ok());
+        return Ok(());
+    }
+    check_depth(compact, config)
 }
 
 /// Refuse trees deeper than [`Config::max_depth`] before handing them out.
