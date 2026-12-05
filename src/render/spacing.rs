@@ -163,6 +163,15 @@ fn classify_node_depth(node: &MathNode, style: MathStyle, depth: usize) -> AtomT
         MathNode::Fenced { .. } => AtomType::Inner,
         MathNode::Sqrt(_) | MathNode::Root { .. } => AtomType::Ord,
         MathNode::Nary { .. } => AtomType::Op,
+        // Scripts on an operator with its body script a group, `{\sum x}^2`.
+        MathNode::Subscript { base, .. }
+        | MathNode::Superscript { base, .. }
+        | MathNode::SubSup { base, .. }
+            if matches!(&**base, MathNode::Nary { body, .. }
+                if !matches!(&**body, MathNode::Row(nodes) if nodes.is_empty())) =>
+        {
+            AtomType::Ord
+        },
         MathNode::Subscript { base, .. }
         | MathNode::Superscript { base, .. }
         | MathNode::SubSup { base, .. }

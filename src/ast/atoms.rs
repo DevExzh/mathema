@@ -175,6 +175,15 @@ pub(crate) fn braces_make_ordinary(arena: &AstArena, id: NodeId) -> bool {
                 }
             )
         ),
+        // The LaTeX writer braces an n-ary operator with its body under
+        // scripts (`{\int x}^{2}`), an ordinary atom already.
+        CompactNode::Subscript { base, .. }
+        | CompactNode::Superscript { base, .. }
+        | CompactNode::SubSup { base, .. }
+            if matches!(*arena.node(base), CompactNode::Nary { .. }) =>
+        {
+            false
+        },
         CompactNode::Nary { .. }
         | CompactNode::Operator { .. }
         | CompactNode::StructuredOperator { .. }
@@ -217,6 +226,18 @@ pub(crate) fn body_keeps_class(arena: &AstArena, id: NodeId) -> bool {
     }
 }
 
+/// Whether `id` is an n-ary operator holding a body, which LaTeX writes as a
+/// group under scripts.
+pub(crate) fn is_nary_with_body(arena: &AstArena, id: NodeId) -> bool {
+    match *arena.node(id) {
+        CompactNode::Nary { body, .. } => {
+            body.is_some()
+                && !matches!(*arena.node(body), CompactNode::Row(span) if span.is_empty())
+        },
+        _ => false,
+    }
+}
+
 pub(crate) fn classify_node_c_in(arena: &AstArena, id: NodeId, style: MathStyle) -> AtomType {
     classify_node_c_depth(arena, id, style, 0)
 }
@@ -243,6 +264,14 @@ pub(crate) fn classify_node_c_depth(
         CompactNode::Fenced { .. } => AtomType::Inner,
         CompactNode::Sqrt(_) | CompactNode::Root { .. } => AtomType::Ord,
         CompactNode::Nary { .. } => AtomType::Op,
+        // Scripts on an operator with its body script a group, `{\sum x}^2`.
+        CompactNode::Subscript { base, .. }
+        | CompactNode::Superscript { base, .. }
+        | CompactNode::SubSup { base, .. }
+            if is_nary_with_body(arena, base) =>
+        {
+            AtomType::Ord
+        },
         CompactNode::Subscript { base, .. }
         | CompactNode::Superscript { base, .. }
         | CompactNode::SubSup { base, .. }

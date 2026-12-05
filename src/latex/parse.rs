@@ -7815,16 +7815,21 @@ impl LatexCompactParser {
         {
             return None;
         }
-        // The writer braces an inner atom under scripts (`{\mathinner{a}}^2`,
-        // UnicodeMath's `〖a〗^2`), so that spelling stays the inner atom.
-        if matches!(
-            *self.arena.node(base),
+        // The writer braces an inner atom (`{\mathinner{a}}^2`, UnicodeMath's
+        // `〖a〗^2`), a scripted atom (`{\bmod^{2}}^{\prime}`) and an n-ary
+        // operator with its body (`{\sum x}^{2}`) under scripts, so those
+        // spellings stay what they were.
+        let written_braced = match *self.arena.node(base) {
             CompactNode::MathAtom {
                 atom_type: MathAtomType::Inner,
                 ..
             }
-        ) && self.scripts_follow(rest)
-        {
+            | CompactNode::Subscript { .. }
+            | CompactNode::Superscript { .. }
+            | CompactNode::SubSup { .. } => true,
+            _ => crate::ast::atoms::is_nary_with_body(&self.arena, base),
+        };
+        if written_braced && self.scripts_follow(rest) {
             return None;
         }
         let ordinary = self.arena.push_node(CompactNode::MathAtom {

@@ -4386,21 +4386,7 @@ fn write_literal_delimiter(buf: &mut LatexBuffer, delim: &str, wrapper: &str) {
 fn prescripts_written_bare(arena: &AstArena, base: NodeId) -> bool {
     is_bare_space_prescript_base(arena, base)
         || (crate::ast::atoms::braces_make_ordinary(arena, base)
-            && !prescript_base_is_mathord(arena, base)
-            && !is_scripted_nary(arena, base))
-}
-
-/// Whether `id` is scripts on an n-ary operator with its body, which is
-/// written as a group (`{\int x}^{2}`), an ordinary atom.
-fn is_scripted_nary(arena: &AstArena, id: NodeId) -> bool {
-    match *arena.node(id) {
-        CompactNode::Subscript { base, .. }
-        | CompactNode::Superscript { base, .. }
-        | CompactNode::SubSup { base, .. } => {
-            matches!(*arena.node(base), CompactNode::Nary { .. })
-        },
-        _ => false,
-    }
+            && !prescript_base_is_mathord(arena, base))
 }
 
 fn is_bare_space_prescript_base(arena: &AstArena, base: NodeId) -> bool {
