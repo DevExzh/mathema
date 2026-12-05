@@ -318,6 +318,11 @@ fn script_marker_has_no_argument(input: &str, marker: ScriptMarker) -> bool {
 /// body is valid. Other input must be parsed as a real element so malformed
 /// bodies propagate their original parser error.
 #[inline]
+/// Whether `input` closes the group it is in: its end, `}` or `\right`.
+fn ends_group(input: &str) -> bool {
+    input.is_empty() || input.starts_with('}') || strip_control_word(input, "right").is_some()
+}
+
 fn is_nary_body_boundary(input: &str) -> bool {
     is_table_boundary(input)
         || input.starts_with('}')
@@ -3331,6 +3336,9 @@ impl LatexCompactParser {
         }
         let grouped = input.starts_with('{');
         let (input, mut base) = self.parse_atom(input)?;
+        if grouped {
+            base = self.group_without_relax(base);
+        }
         // A brace group is an ordinary atom: `a{:}b`.
         if grouped
             && let CompactNode::Symbol(SymbolKind::Relation, sid) = *self.arena.node(base)
@@ -3371,6 +3379,18 @@ impl LatexCompactParser {
 
         if grouped && let Some(ordinary) = self.ordinary_operator(input, base) {
             return Ok((input, ordinary));
+        }
+        // Any other atom that is no ordinary one (`{\sum x}`, `{-}^2`,
+        // `{\left(x\right)}`) is one in braces, scripts and all.
+        if grouped && let Some(ordinary) = self.ordinary_group(input, base) {
+            return self.parse_scripts(input, ordinary);
+        }
+        // So is glue in a group (`{\quad}`).
+        if grouped
+            && matches!(*self.arena.node(base), CompactNode::Space(_))
+            && !self.scripts_follow(input)
+        {
+            return Ok((input, self.empty_ordinary(base)));
         }
 
         // N-ary operators consume scripts + body specially
@@ -3481,8 +3501,8 @@ impl LatexCompactParser {
         self.script_marker_at(start).is_some()
     }
 
-    /// TeX's empty ordinary atom (`{}`, `\mathord{}`) around the empty row
-    /// `empty`. An empty row alone is nothing (`\relax`).
+    /// TeX's ordinary atom (`{}`, `\mathord{}`, `{\quad}`) around the empty
+    /// row or glue `empty`. An empty row alone is nothing (`\relax`).
     fn empty_ordinary(&mut self, empty: NodeId) -> NodeId {
         self.arena.push_node(CompactNode::MathAtom {
             atom_type: MathAtomType::Ord,
@@ -3608,6 +3628,27 @@ impl LatexCompactParser {
     }
 
     #[inline]
+    /// A group's list without the nothing `\relax` leaves in it, so that
+    /// `{\relax}` is the empty atom `{}` and `{\relax\times}` is `{\times}`.
+    fn group_without_relax(&mut self, group: NodeId) -> NodeId {
+        let CompactNode::Row(span) = *self.arena.node(group) else {
+            return group;
+        };
+        let children = self.arena.children(span);
+        if self.arena.attrs(group).is_some() || !children.iter().any(|&id| self.is_empty_row(id)) {
+            return group;
+        }
+        let mut atoms = children
+            .iter()
+            .copied()
+            .filter(|&id| !self.is_empty_row(id));
+        match (atoms.next(), atoms.next()) {
+            (None, _) => self.arena.push_node(CompactNode::Row(NodeSpan::EMPTY)),
+            (Some(only), None) => only,
+            _ => group,
+        }
+    }
+
     fn is_empty_row(&self, id: NodeId) -> bool {
         matches!(*self.arena.node(id), CompactNode::Row(span) if self.arena.children(span).is_empty())
     }
@@ -3912,7 +3953,9 @@ impl LatexCompactParser {
             self.command_depth -= 1;
             let (rest, body) = body?;
             self.record_element_range(input, rest, body);
-            (rest, self.empty_nary_body(self.nary_body(body)))
+            let body = self.nary_body(body);
+            let body = self.grouped_body(input, body);
+            (rest, self.empty_nary_body(input, rest, body))
         };
         // A declaration scoping the rest of the list (`\sum \bf a \over b`,
         // `\sum \color{red} a \over b`) splits around an infix fraction
@@ -7746,16 +7789,11 @@ impl LatexCompactParser {
     }
 
     /// Braces around an operator alone make an ordinary atom, without the space
-    /// an operator has.
+    /// an operator has, before or after it (`a{\sum}`).
     fn ordinary_operator(&mut self, rest: &str, base: NodeId) -> Option<NodeId> {
         self.lone_operator(base)?;
         let scripts = &rest[self.skip_script_ws(rest.as_bytes())..];
-        // At the end of its list no space follows anyway.
-        if scripts.is_empty()
-            || scripts.starts_with('}')
-            || starts_limit_modifier(scripts)
-            || self.script_marker_at(scripts).is_some()
-        {
+        if starts_limit_modifier(scripts) || self.script_marker_at(scripts).is_some() {
             return None;
         }
         let ordinary = self.arena.push_node(CompactNode::MathAtom {
@@ -7763,6 +7801,29 @@ impl LatexCompactParser {
             content: base,
         });
         self.grouped_operator = Some((ordinary, base));
+        Some(ordinary)
+    }
+
+    /// A brace group around one atom of another class than ordinary, as an
+    /// ordinary atom: TeX spaces `a{\sum x}b`, `a{-}^2b` and
+    /// `a{\left(x\right)}b` as it spaces `a{x}b` (see
+    /// [`crate::ast::atoms::braces_make_ordinary`]). A limit control after the
+    /// group is left to the operator, as before.
+    fn ordinary_group(&mut self, rest: &str, base: NodeId) -> Option<NodeId> {
+        if !crate::ast::atoms::braces_make_ordinary(&self.arena, base)
+            || starts_limit_modifier(&rest[self.skip_script_ws(rest.as_bytes())..])
+        {
+            return None;
+        }
+        let ordinary = self.arena.push_node(CompactNode::MathAtom {
+            atom_type: MathAtomType::Ord,
+            content: base,
+        });
+        // A symbol in braces is a body as it is in `\sum{=}` (see
+        // `grouped_body`).
+        if matches!(*self.arena.node(base), CompactNode::Symbol(..)) {
+            self.grouped_operator = Some((ordinary, base));
+        }
         Some(ordinary)
     }
 
@@ -7774,13 +7835,38 @@ impl LatexCompactParser {
         }
     }
 
-    /// The body of an operator that is an empty group (`\sum{}x`): none.
-    fn empty_nary_body(&self, body: NodeId) -> NodeId {
+    /// The body of an operator that is a group around an atom of another
+    /// class (`\sum{\to}`, `\sum{\,}`): an ordinary atom, as TeX sets it.
+    fn grouped_body(&mut self, source: &str, body: NodeId) -> NodeId {
+        if crate::ast::atoms::body_keeps_class(&self.arena, body)
+            && source.trim_start().starts_with('{')
+        {
+            return self.arena.push_node(CompactNode::MathAtom {
+                atom_type: MathAtomType::Ord,
+                content: body,
+            });
+        }
+        body
+    }
+
+    /// The body of an operator that is an empty group before more of its
+    /// list (`\sum{}x`): none, a separator. At the end of a group (`\sum{}`,
+    /// `{\sum{}}`) it is kept, an ordinary atom with the operator's space
+    /// before it, as is `\mathord{}` anywhere.
+    fn empty_nary_body(&self, source: &str, rest: &str, body: NodeId) -> NodeId {
         match *self.arena.node(body) {
             CompactNode::MathAtom {
                 atom_type: MathAtomType::Ord,
                 content,
-            } if self.is_empty_row(content) => content,
+            } if self.is_empty_row(content)
+                && source
+                    .trim_start()
+                    .strip_prefix('{')
+                    .is_some_and(|group| group.trim_start().starts_with('}'))
+                && !ends_group(rest.trim_start()) =>
+            {
+                content
+            },
             _ => body,
         }
     }

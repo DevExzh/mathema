@@ -91,7 +91,7 @@ const READS: &[(&str, &str, &str)] = &[
     // A script with no base is a leading script of what follows.
     ("_1 F_1", "(_1)F_1", r"{{}_{1}F_{1}}"),
     // An empty leading script argument or base stays a group.
-    ("〖〗_1〖〗", "(_1)〖〗", r"{{}_{1}\mathinner{}}"),
+    ("〖〗_1〖〗", "(_1)〖〗", r"{}_{1}\mathinner{}"),
     ("〖〗^〖〗|", "(^〖〗)|", r"{{}^{\mathinner{}}|}"),
     ("x^〖〗", "x^〖〗", r"x^{\mathinner{}}"),
     // An invisible group around an empty-base script is kept.
@@ -115,7 +115,7 @@ const READS: &[(&str, &str, &str)] = &[
     // A fenced run before a fraction bar is the numerator.
     ("|x|^2/2", "(|x|^2)/2", r"\frac{|x|^{2}}{2}"),
     ("|x|/2", "(|x|)/2", r"\frac{|x|}{2}"),
-    ("⟨x⟩^2/2", "(⟨x⟩^2)/2", r"\frac{\langle x{\rangle}^{2}}{2}"),
+    ("⟨x⟩^2/2", "(⟨x⟩^2)/2", r"\frac{\langle x\rangle^{2}}{2}"),
     // Parentheses around a numerator only group it (section 2.1).
     ("(a+b)/c", "(a+b)/c", r"\frac{a+ b}{c}"),
     ("((a+b))/c", "((a+b))/c", r"\frac{\left( a+b \right)}{c}"),
@@ -207,11 +207,11 @@ const READS: &[(&str, &str, &str)] = &[
     ("|∑_i a_i|", "|∑_i a_i|", r"|\sum\limits_i {a_i}|"),
     ("∫∫ f", "∫ ∫ f", r"\int\nolimits {\int\nolimits f}"),
     // Parentheses around an n-aryand are kept (section 3.4).
-    ("∑ (a+b)", "∑ (a+b)", r"\sum\limits {\left( a+b \right)}"),
+    ("∑ (a+b)", "∑ (a+b)", r"\sum\limits \left( a+b \right)"),
     (
         "∏_k (1+x_k)",
         "∏_k (1+x_k)",
-        r"\prod\limits_k {\left( 1+x_k \right)}",
+        r"\prod\limits_k \left( 1+x_k \right)",
     ),
     (
         "∑_(k=0)^n (n¦k) a^k b^(n-k)",

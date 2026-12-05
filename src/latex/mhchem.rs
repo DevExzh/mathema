@@ -424,6 +424,8 @@ impl Translator {
         self.out.push_str(atom);
         match self.peek(1) {
             Some('(') => self.out.push_str("\\mskip2mu "),
+            // mhchem sets scripts after it on a phantom base of their own.
+            Some('\'' | '^' | '_') => self.out.push_str("{}"),
             Some(c) if atom == "{+}" && (c.is_alphabetic() || c == '\\') => {
                 self.out.push_str("\\,");
             },
@@ -876,8 +878,11 @@ impl Translator {
                 // Any other backslash (`\+`, `\*`, a trailing `\`) is no
                 // command TeX reads: it is dropped, but like mhchem, which
                 // copies it as a token of its own (state `3`), it ends the
-                // species, so `\+` is an operator.
+                // species, so `\+` is an operator. It writes nothing, so the
+                // scripts written so far stay open (`A'\'` is `A^{\prime
+                // \prime}`, not a second superscript).
                 _ => {
+                    self.scripted = true;
                     self.i += 1;
                     if self.last != Kind::Op {
                         self.last = Kind::Command;

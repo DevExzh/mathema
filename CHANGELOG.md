@@ -435,6 +435,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rows add nothing. In `\ce`, a sign glued to what follows (`(-x)`, `+x`,
   `A -B`) is an ordinary atom, as mhchem writes it (`{-}`), not a binary
   operator between `{}` atoms.
+- **Breaking (output):** a brace group around one atom of another class is
+  an ordinary atom, as in TeX: `a{\sum x}b`, `a{\sum_1}b`, `a{-}^2b`,
+  `a{\left(x\right)}b`, `a{\mathrel{x}}b`, `{\quad}`, `{\relax\times}` and
+  `{\relax}` (an empty atom) read as `MathAtom { Ord, … }` and are written
+  back with their braces (`\mathord{…}` for a lone symbol or name). Before,
+  the braces were dropped and the atom kept its own spacing (1.67pt to
+  5.56pt per side). Conversely, an atom of a class of its own takes scripts
+  without braces (`\left(x\right)^{2}`, `\mathrel{x}^{2}`, `\in_t`), and an
+  operator's body that is glue, a relation, a delimiter, a name or `\left…\right`
+  is written without a group (`\sum\to x`, `\sum\,x`, `\sum\max x`), which
+  would make it ordinary; a group there is kept (`\sum{\to}x`). An empty
+  group after an operator before more of its list (`\sum{}x`) is still only
+  a separator; at the end of a group (`\sum{}`) it is the atom.
+- **Breaking (output):** leading scripts on a binary operator, relation or
+  other non-ordinary atom keep its class, as TeX sets `x{}_b+y` (a binary
+  `+`, 4.44pt wider than `x{{}_b+}y`): such a node is written without the
+  group (`x {}_{b}+ y`), and a group around one is kept (`x {{}_{b}+} y`).
+- `\ce{A^2\^3}` (a dropped backslash before a script) no longer fails to
+  parse: the script stays open (`\mathrm{A}^{23}`).
 - Writing LaTeX fails with `LimitKind::OutputDepth` ("the LaTeX output would
   nest deeper than the LaTeX reader reads") when the groups the writer adds
   (`\mathord{\text{…}}` for an undefined command, `{{}_{b}^{a}\mathord{…}}`

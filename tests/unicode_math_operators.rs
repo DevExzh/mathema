@@ -214,7 +214,7 @@ const READS: &[(&str, &str, &str)] = &[
         r"\int\nolimits_{0}^{1} {x^{2}ⅆx}",
     ),
     // A script after the space has no base: it is not the argument.
-    ("∑ sin _i", "∑ 〖sin〗 〖〗_i", r"\sum\limits {\sin}{}_{i}"),
+    ("∑ sin _i", "∑ 〖sin〗 〖〗_i", r"\sum\limits \sin{}_{i}"),
     // A space after the argument still ends the n-aryand.
     ("∫ sin x dx", "∫ sin x dx", r"\int\nolimits {\sin x}dx"),
     // The argument of a function outside an n-aryand is unchanged.
@@ -780,7 +780,7 @@ const OPERANDS: &[(&str, &str, &str)] = &[
     (
         r"\sideset{_1}{}{\sum a}_2",
         r"(_1)〖∑ a〗_2",
-        r"{{}_{1}{\sum\limits a}_{2}}",
+        r"{}_{1}{\sum\limits a}_{2}",
     ),
     (
         r"\dot{\sum a}_1",

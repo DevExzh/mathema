@@ -745,24 +745,22 @@ fn write_undefined_command_group(buf: &mut LatexBuffer, arena: &AstArena, group:
 /// A `[` after a row break `\\` (even past white space) is read as the
 /// break's optional spacing argument by LaTeX and by this crate's table
 /// parser, so the bracketed content would vanish. If the output written from
-/// `start` (just after a `\\`) begins with `[`, put an empty group before
-/// it: `\\ {}[b]` reads back as the literal bracket, and the empty group is
-/// dropped by normalization.
+/// `start` (just after a `\\`) begins with `[`, put `\relax` before it, which
+/// stops LaTeX's `\@ifnextchar` and is no atom (`{}` is an empty ordinary
+/// one): `\\ \relax [b]` reads back as the literal bracket.
 ///
 /// A leading `*` can likewise be taken as the starred break `\\*`: LaTeX's
 /// `\@ifstar` looks for the star with `\@ifnextchar`, which skips spaces.
-/// `\relax` stops it and is no atom: `{}*` would turn the star into a spaced
-/// binary operator, and `{*}` into an ordinary atom.
+/// `\relax` stops it too: `{}*` would turn the star into a spaced binary
+/// operator, and `{*}` into an ordinary atom.
 fn guard_row_break_argument(buf: &mut LatexBuffer, start: usize) {
     let Some(rest) = buf.get(start..) else {
         return;
     };
     let offset = rest.len() - rest.trim_start().len();
     let at = start + offset;
-    match rest.as_bytes().get(offset) {
-        Some(b'[') => buf.insert_text(at, "{}"),
-        Some(b'*') => buf.insert_text(at, "\\relax "),
-        _ => {},
+    if let Some(b'[' | b'*') = rest.as_bytes().get(offset) {
+        buf.insert_text(at, "\\relax ");
     }
 }
 
@@ -815,14 +813,16 @@ fn ends_with_empty_body_nary(arena: &AstArena, id: NodeId) -> bool {
 fn output_ends_with_empty_body_nary(arena: &AstArena, id: NodeId) -> bool {
     match *arena.node(id) {
         // A leading script is written as a group with its base, which ends
-        // the operator's list; without scripts the base is written alone.
+        // the operator's list; without scripts, or before an atom of another
+        // class, the base is written without the group.
         CompactNode::PreScripts {
             base,
             pre_sub,
             pre_sup,
-        } if [pre_sub, pre_sup]
-            .into_iter()
-            .all(|script| script.is_none() || is_effectively_empty_arg(arena, script)) =>
+        } if prescripts_written_bare(arena, base)
+            || [pre_sub, pre_sup]
+                .into_iter()
+                .all(|script| script.is_none() || is_effectively_empty_arg(arena, script)) =>
         {
             is_bare_large_op(arena, base) || output_ends_with_empty_body_nary(arena, base)
         },
@@ -960,6 +960,24 @@ fn write_postscript_base(buf: &mut LatexBuffer, arena: &AstArena, base: NodeId) 
         ) =>
         {
             write_node(buf, arena, written_script_content(arena, base));
+        },
+        _ if is_classed_script_base(arena, base) => write_node(buf, arena, base),
+        // A glyph of another class than ordinary needs no group, which would
+        // make it an ordinary atom (`\cdots^2` is an inner atom).
+        CompactNode::Symbol(kind, _)
+            if kind != SymbolKind::LargeOp
+                && script_base_char(arena, base).is_some_and(|ch| {
+                    !ch.is_ascii() && !ch.is_alphabetic() && !symbol_is_class_atom(kind, ch)
+                })
+                && !would_merge_with_buffer(buf, arena, base)
+                && crate::ast::atoms::braces_make_ordinary(arena, base) =>
+        {
+            write_script_base_token(buf, arena, base);
+        },
+        CompactNode::MathAtom { content, .. } if is_braced_ordinary(arena, base, true) => {
+            buf.push('{');
+            write_node(buf, arena, content);
+            buf.push('}');
         },
         _ => write_script_base(buf, arena, base),
     }
@@ -1858,7 +1876,12 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                 buf.push('{');
                 write_nodes(buf, arena, span);
                 buf.push('}');
-            } else if let Some(only) = sole_written_child(arena, children) {
+            } else if let Some(only) = sole_written_child(arena, children)
+                // Leading scripts on an atom of another class are written
+                // bare, and this group is an ordinary atom: `{{}_{b}+}`.
+                && !(matches!(*arena.node(only), CompactNode::PreScripts { base, .. }
+                    if crate::ast::atoms::braces_make_ordinary(arena, base)))
+            {
                 // Single-child Row: emit without braces to keep output canonical.
                 // This avoids `{11}` vs `11` round-trip divergence. Empty
                 // rows beside the child write nothing, so it is still alone.
@@ -2083,7 +2106,7 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
             // let `\int` take `{}` as its body, or join the base with the node
             // after. The base follows the scripts directly, so a script is
             // always braced: `{}^{6}6`, not `{}^66`.
-            let bare_space_base = is_bare_space_prescript_base(arena, base);
+            let bare_space_base = prescripts_written_bare(arena, base);
             if bare_space_base {
                 // A nonzero math space cannot absorb a script or adjacent
                 // token. Avoid an unnecessary outer group, which disappears
@@ -3090,6 +3113,13 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                 && matches!(*arena.node(content), CompactNode::Row(span) if span.is_empty())
             {
                 buf.push_str("{}");
+                return;
+            }
+            // A group of an atom of another class: `{\sum x}`, `{-}`.
+            if is_braced_ordinary(arena, id, false) {
+                buf.push('{');
+                write_node(buf, arena, content);
+                buf.push('}');
                 return;
             }
             let cmd = match atom_type {
@@ -4343,6 +4373,16 @@ fn write_literal_delimiter(buf: &mut LatexBuffer, delim: &str, wrapper: &str) {
 
 /// A leading-script base that is a nonzero math space; its scripts are
 /// written without the usual enclosing group.
+/// Whether leading scripts on `base` are written without a group around
+/// them and it: before a space, and before an atom of another class than
+/// ordinary, which the group would make an ordinary one (`x{}_{b}+y` keeps
+/// its binary `+`, as TeX sets it).
+fn prescripts_written_bare(arena: &AstArena, base: NodeId) -> bool {
+    is_bare_space_prescript_base(arena, base)
+        || (crate::ast::atoms::braces_make_ordinary(arena, base)
+            && !prescript_base_is_mathord(arena, base))
+}
+
 fn is_bare_space_prescript_base(arena: &AstArena, base: NodeId) -> bool {
     match *arena.node(base) {
         CompactNode::Space(width) => width.num != 0,
@@ -4417,9 +4457,29 @@ fn prescript_has_non_attachable_base(arena: &AstArena, id: NodeId) -> bool {
 
 /// Write the (non-empty) body of an n-ary operator, after its separator.
 fn write_nary_body(buf: &mut LatexBuffer, arena: &AstArena, body: NodeId) {
-    if let CompactNode::PreScripts { base, .. } = *arena.node(body)
+    if crate::ast::normalize::is_empty_ordinary(arena, body) {
+        // An empty atom after the operator, which `{}` would not be.
+        buf.push_str("{\\mathord{}}");
+    } else if let CompactNode::MathAtom {
+        atom_type: MathAtomType::Ord,
+        content,
+    } = *arena.node(body)
+        && crate::ast::atoms::body_keeps_class(arena, content)
+    {
+        // An atom of another class in a group, an ordinary one: `\sum{\,}`,
+        // `\sum{\to}`.
+        buf.push('{');
+        write_node(buf, arena, content);
+        buf.push('}');
+    } else if is_braced_ordinary(arena, body, false)
+        || crate::ast::atoms::body_keeps_class(arena, body)
+    {
+        // A group that is one already, and an atom of another class, which a
+        // group would make an ordinary one (`\sum\,`, `\sum\to`).
+        write_node(buf, arena, body);
+    } else if let CompactNode::PreScripts { base, .. } = *arena.node(body)
         && has_visible_prescripts(arena, body)
-        && !is_bare_space_prescript_base(arena, base)
+        && !prescripts_written_bare(arena, base)
     {
         // Leading scripts are already written as one `{{}_{C}f}` group.
         write_node(buf, arena, body);
@@ -5010,6 +5070,56 @@ fn write_script_base(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
     write_script_base_token(buf, arena, token);
     if braced {
         buf.push('}');
+    }
+}
+
+/// Whether `id` is an atom of a class of its own that takes scripts without
+/// braces, which would make it an ordinary atom (`\left(x\right)^2` is an
+/// inner atom, `{\left(x\right)}^2` an ordinary one).
+fn is_classed_script_base(arena: &AstArena, id: NodeId) -> bool {
+    match *arena.node(id) {
+        CompactNode::Fenced { .. } => true,
+        // An inner one is how UnicodeMath keeps a group (`〖x〗`).
+        CompactNode::MathAtom { atom_type, .. } => matches!(
+            atom_type,
+            MathAtomType::Bin
+                | MathAtomType::Rel
+                | MathAtomType::Open
+                | MathAtomType::Close
+                | MathAtomType::Punct
+        ),
+        _ => false,
+    }
+}
+
+/// Whether `id` is an ordinary atom written as a group of another atom
+/// (`{\sum x}`, `{\left(x\right)}`), which the reader reads back so (see
+/// [`crate::ast::atoms::braces_make_ordinary`]). A symbol other than a large
+/// operator keeps its `\mathord{…}` spelling; so do a name and an operator
+/// alone outside a script base (`\mathord{\sum}x`, `{\sum}_1`).
+fn is_braced_ordinary(arena: &AstArena, id: NodeId, script_base: bool) -> bool {
+    let CompactNode::MathAtom {
+        atom_type: MathAtomType::Ord,
+        content,
+    } = *arena.node(id)
+    else {
+        return false;
+    };
+    match *arena.node(content) {
+        // Glue in a group: `{\quad}`.
+        CompactNode::Space(_) => true,
+        CompactNode::Symbol(kind, _) if !script_base || kind != SymbolKind::LargeOp => false,
+        CompactNode::Operator { .. } if !script_base => false,
+        CompactNode::Nary {
+            sub,
+            sup,
+            body,
+            limits: LimitStyle::Default,
+            ..
+        } if !script_base && !sub.is_some() && !sup.is_some() && is_empty_body(arena, body) => {
+            false
+        },
+        _ => crate::ast::atoms::braces_make_ordinary(arena, content),
     }
 }
 
@@ -6110,29 +6220,30 @@ mod tests {
         for (input, expected) in [
             (
                 r"\begin{array}{c}a\\{[}b]\end{array}",
-                r"\begin{array}{c} a \\ {}[b] \end{array}",
+                r"\begin{array}{c} a \\ \mathord{[}b] \end{array}",
             ),
             (
                 r"\xymatrix{a\\[b]c}",
-                r"\begin{array}{c} a \\ {}[b]c \end{array}",
+                r"\begin{array}{c} a \\ \relax [b]c \end{array}",
             ),
             (
                 r"\begin{matrix}a\\{[}b]\end{matrix}",
-                r"\begin{matrix} a \\ {}[b] \end{matrix}",
+                r"\begin{matrix} a \\ \mathord{[}b] \end{matrix}",
             ),
             (
                 r"\begin{aligned}a&=b\\{[}c]&=d\end{aligned}",
-                r"\begin{aligned} a & = b \\ {}[c] & = d \end{aligned}",
+                r"\begin{aligned} a & = b \\ \mathord{[}c] & = d \end{aligned}",
             ),
-            (r"a\\{[}b]", r"a\\ {}[b]"),
+            (r"a\\{[}b]", r"a\\ \mathord{[}b]"),
+            (r"a\\ \relax[b]", r"a\\ \relax [b]"),
             // `\hline` already ends the break, and later cells are unaffected.
             (
                 r"\begin{array}{|c|}\hline a\\\hline{[}b]\end{array}",
-                r"\begin{array}{|c|} \hline a \\ \hline [b] \end{array}",
+                r"\begin{array}{|c|} \hline a \\ \hline \mathord{[}b] \end{array}",
             ),
             (
                 r"\begin{array}{cc}a&b\\&{[}d]\end{array}",
-                r"\begin{array}{cc} a & b \\  & [d] \end{array}",
+                r"\begin{array}{cc} a & b \\  & \mathord{[}d] \end{array}",
             ),
         ] {
             let first = normalized_latex(input);
@@ -6145,10 +6256,13 @@ mod tests {
     #[test]
     fn literal_bracket_after_a_fenced_row_break_is_not_a_spacing_argument() {
         for (input, expected) in [
-            (r"\left(a\\{[}b]\right)", r"\left( a\\ {}[b] \right)"),
+            (
+                r"\left(a\\{[}b]\right)",
+                r"\left( a\\ \mathord{[}b] \right)",
+            ),
             (
                 r"\left(a\middle|b\\{[}c]\right)",
-                r"\left( a \middle| b\\ {}[c] \right)",
+                r"\left( a \middle| b\\ \mathord{[}c] \right)",
             ),
         ] {
             let first = normalized_latex(input);
@@ -7369,7 +7483,7 @@ mod tests {
         let input = "'_\u{211C}?'_\u{211C}";
         let first = crate::convert(input, crate::Format::LaTeX, crate::Format::LaTeX).unwrap();
         let second = crate::convert(&first, crate::Format::LaTeX, crate::Format::LaTeX).unwrap();
-        assert_eq!(first, r"{{}_{\Re}^{\prime}?_\Re^{\prime}}");
+        assert_eq!(first, r"{}_{\Re}^{\prime}?_\Re^{\prime}");
         assert_eq!(first, second, "normalized script arguments were not stable");
 
         let mathml =

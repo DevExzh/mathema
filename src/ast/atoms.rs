@@ -157,6 +157,66 @@ pub(crate) fn nary_body_atom_c(
     .1
 }
 
+/// Whether braces around `id` alone change how TeX spaces it: a group is an
+/// ordinary atom, and `id` is an atom of another class that is written
+/// without braces of its own (an operator, a relation, a `\left`…`\right`
+/// pair, scripts on one, leading ones too). The LaTeX reader reads such a
+/// group as `MathAtom { Ord, id }`. A generalized fraction is a group in LaTeX already
+/// (`\binom`), as are rows, fonts and colours, which are written in braces.
+pub(crate) fn braces_make_ordinary(arena: &AstArena, id: NodeId) -> bool {
+    match *arena.node(id) {
+        CompactNode::Fenced { content, .. } => !matches!(
+            *arena.children(content),
+            [only] if matches!(
+                *arena.node(only),
+                CompactNode::Fraction {
+                    kind: crate::ast::FractionKind::Delimited | crate::ast::FractionKind::NoBar,
+                    ..
+                }
+            )
+        ),
+        CompactNode::Nary { .. }
+        | CompactNode::Operator { .. }
+        | CompactNode::StructuredOperator { .. }
+        | CompactNode::Symbol(..)
+        | CompactNode::Subscript { .. }
+        | CompactNode::Superscript { .. }
+        | CompactNode::SubSup { .. }
+        | CompactNode::Overscript { .. }
+        | CompactNode::Underscript { .. }
+        | CompactNode::UnderOver { .. }
+        | CompactNode::Accent { .. }
+        | CompactNode::PreScripts { .. }
+        | CompactNode::MathAtom { .. } => {
+            classify_node_c_in(arena, id, MathStyle::Text) != AtomType::Ord
+        },
+        _ => false,
+    }
+}
+
+/// Whether `id`, as the body of a large operator, is an atom whose class a
+/// group around it would change: glue, a named operator, a relation,
+/// punctuation, a delimiter, an inner atom (`\sum\to`, `\sum\,`,
+/// `\sum\max`, `\sum\mathclose{a}`, `\sum\left(x\right)`). A binary atom is ordinary after the
+/// operator either way, and a large operator is a body of its own.
+pub(crate) fn body_keeps_class(arena: &AstArena, id: NodeId) -> bool {
+    match *arena.node(id) {
+        CompactNode::Space(_)
+        | CompactNode::Operator { .. }
+        | CompactNode::StructuredOperator { .. } => true,
+        CompactNode::Fenced { .. } => braces_make_ordinary(arena, id),
+        CompactNode::Symbol(SymbolKind::LargeOp | SymbolKind::BinaryOp, _) => false,
+        CompactNode::Symbol(kind, sid) => !matches!(
+            symbol_atom(kind, arena.str_val(sid)),
+            AtomType::Ord | AtomType::Bin | AtomType::Op
+        ),
+        CompactNode::MathAtom { atom_type, .. } => {
+            !matches!(atom_type, MathAtomType::Ord | MathAtomType::Bin)
+        },
+        _ => false,
+    }
+}
+
 pub(crate) fn classify_node_c_in(arena: &AstArena, id: NodeId, style: MathStyle) -> AtomType {
     classify_node_c_depth(arena, id, style, 0)
 }

@@ -651,12 +651,12 @@ fn bare_large_operator_before_a_sibling_uses_the_nary_body_spelling() {
     // A single-token argument leaves a bare large operator, which the next
     // parse reads as an n-ary operator taking the following node as its body.
     for (input, expected) in [
-        (r"\braket\int", r"\mathinner{\langle\int {\rangle}}"),
+        (r"\braket\int", r"\mathinner{\langle\int \rangle}"),
         (
             r"\braket\int'FF",
-            r"{\mathinner{\langle\int {\rangle}}}^{\prime}FF",
+            r"{\mathinner{\langle\int \rangle}}^{\prime}FF",
         ),
-        (r"\langle\int\rangle", r"\langle\int {\rangle}"),
+        (r"\langle\int\rangle", r"\langle\int \rangle"),
         (r"\int {{}_{C}f}", r"\int {{}_{C}f}"),
     ] {
         let mut compact = LatexReader::parse_compact(input, &config).unwrap().expr;
@@ -676,7 +676,7 @@ fn bare_large_operator_before_a_sibling_uses_the_nary_body_spelling() {
     for (mathml, expected) in [
         (
             "<math><mo>⟨</mo><mo>∫</mo><mo>⟩</mo></math>",
-            r"\langle\int {\rangle}",
+            r"\langle\int \rangle",
         ),
         ("<math><mo>∫</mo><mi>t</mi></math>", r"\int t"),
         // `\idotsint` takes no body.
@@ -716,7 +716,7 @@ fn bare_large_operator_before_a_sibling_uses_the_nary_body_spelling() {
         ("<math><mo>∫</mo><mo>−</mo><mn>1</mn></math>", r"\int {-}1"),
         (
             "<math><mo>∫</mo><mo>∥</mo><mi>x</mi></math>",
-            r"\int {\parallel}x",
+            r"\int \parallel x",
         ),
         // An empty `<mi/>` script base is an empty base, after an operator
         // too, as TeX reads `\int{}^2`: the script leads what follows.
@@ -4771,7 +4771,7 @@ fn elided_prescripts_keep_operator_spacing_and_valid_markers() {
         ),
         (
             r"{}_{i}^{\textcolor{bad_name}{}}+b",
-            r"{{}_{i}+} b",
+            r"{}_{i}+ b",
             "<mmultiscripts><mo>+</mo><mprescripts/><mi>i</mi><none/></mmultiscripts><mi>b</mi>",
         ),
         (
@@ -4849,7 +4849,7 @@ fn empty_colored_prescripts_normalize_before_following_scripts() {
         ),
         (
             r"{}^{\color{red}{}}x{}^2+b",
-            r"x {{}^{2}+} b",
+            r"x {}^{2}+ b",
             "<mmultiscripts><mo>+</mo><mprescripts/><none/><mn>2</mn></mmultiscripts>",
         ),
         (

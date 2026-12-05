@@ -8,3 +8,8 @@ cc 68f2f8a2967db7d672899f0537f396052902474ba4a671fff68edeaafea91d15 # shrinks to
 cc 558b32f3ac6c5eba3b33ab9d283536e53df42a7525fdaf5669a529b3719c945c # shrinks to source = "{\\sum{}{}_1}{}_1"
 cc 9a27b1bf9e131a0b2a0d866d5ac0c4388ecf8de7803deb249d5541a09d3d3df4 # shrinks to source = "\\frac{\\hline {}}{}"
 cc b1811777d542fce4aa0bd11689a3ffa8879806176bf5d7cab4870957ea02b86f # shrinks to source = "\\left[\\middle|z_{\\middle.}\\right."
+cc f7c78fdfa45162ab569c6df29c24f6e3eeb563f9cc5477be0caafc03a7a999a4 # shrinks to source = "\\frac{}{\\sum\\left[\\middle|\\right.}"
+cc 2e2219c56d114957bc0e31d5c4fdf6ff74cbc413a4724be1046f2927fcec95be # shrinks to nodes = [Nary { op: '\\', sub: None, sup: Some(Symbol(BinaryOp, "\\\\")), body: Symbol(Ordinary, "\\"), limits: Default }]
+cc 99f2b329c02265c2d79614ce259f668d29c66efdd80ae4f96ea778c4eb9d95c1 # shrinks to source = "\\mathbf{\\cdots '}"
+cc 079f3f03c866a99aff58e0a0014eccde340950843d4270fb9a4d9df486b74f58 # shrinks to source = "z_{'\\sum{}1}"
+cc 38394e7d65379848cf200b00f0b66ede7203c9d26a9eb6e74530ca8522a1391e # shrinks to source = "\\left[\\middle|\\hat{\\sum\\lim}\\right."

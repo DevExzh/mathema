@@ -653,10 +653,10 @@ fn symbols_in_braces_have_no_space() {
     for (latex, expected) in [
         ("1{,}000", "1\\mathord{,}000"),
         ("a{=}b", "a\\mathord{=}b"),
-        // The base of a script is braced by the writer.
-        ("\\in_t", "{\\in}_t"),
-        ("{\\to}^t", "{\\rightarrow}^t"),
-        ("{+}'", "+^{\\prime}"),
+        // A relation keeps its class under a script; a group is ordinary.
+        ("\\in_t", "\\in_t"),
+        ("{\\to}^t", "{\\mathord{\\rightarrow}}^t"),
+        ("{+}'", "{\\mathord{+}}^{\\prime}"),
         // Alone, or as an operand, the braces only delimit it.
         ("{=}", "="),
         ("x^{{+}}", "x^+"),

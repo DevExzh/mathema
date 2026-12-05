@@ -512,7 +512,7 @@ fn dropped_colors_leave_a_stable_expression() {
         (r"\alpha\textcolor{é}{x}", r"\alpha x"),
         (r"a\textcolor{$}{b+}c", "a{b+}c"),
         (r"x^\textcolor{a=b}{22}", r"x^{22}"),
-        (r"\textcolor{a=b}{\lim}_x", r"{\mathord{\lim}}_x"),
+        (r"\textcolor{a=b}{\lim}_x", r"{\lim}_x"),
         (
             r"\frac{\textcolor{a=b}{x}}{\colorbox{a=b}{y}}",
             r"\frac{x}{y}",
@@ -1641,7 +1641,7 @@ fn heap_and_compact_normalize_alike() {
 fn colored_operator_tokens_stay_operators() {
     use mathema::Format::LaTeX;
     for (source, latex) in [
-        ("_1\\textcolor{}\\int\u{300}", "{{}_{1}\\int}\u{300}"),
+        ("_1\\textcolor{}\\int\u{300}", "{}_{1}\\int{}\u{300}"),
         (
             r"\foo{\textcolor{}\int}",
             r"\mathord{\text{\textbackslash{}foo}\{\int \}}",
@@ -1825,10 +1825,28 @@ fn braced_operators_are_ordinary() {
         (r"a{\int}x", r"a\mathord{\int}x"),
         (r"\sum {\sum}x", r"\sum {\sum}x"),
         (r"\sum{}x", r"\sum{}x"),
-        (r"{\sum x}", r"\sum x"),
+        (r"{\sum x}", r"{\sum x}"),
         (r"{\sum}", r"\sum"),
-        (r"x^{a{\sum}}", r"x^{a\sum}"),
-        (r"{\sum\limits}x", r"\sum\limits{}x"),
+        // So is one at the end of a list, which a thin space is before.
+        (r"x^{a{\sum}}", r"x^{a\mathord{\sum}}"),
+        (r"a{\sum x}b", r"a{\sum x}b"),
+        (r"a{\sum_1}b", r"a{\sum_{1}}b"),
+        (r"a{\sin}b", r"a\mathord{\sin}b"),
+        (r"{\sum\limits}x", r"{\sum\limits}x"),
+        // So is any other atom, glue and nothing in braces.
+        (r"a{\quad}b", r"a{\quad }b"),
+        (r"a{\relax}b", r"a{}b"),
+        (r"\times{\relax\times}", r"\times \mathord{\times}"),
+        // A body keeps its class without braces and is ordinary with them.
+        (r"\sum\to x", r"\sum \rightarrow x"),
+        (r"\sum{\to}x", r"\sum {\rightarrow}x"),
+        (r"\sum\,x", r"\sum \,x"),
+        (r"\sum{\,}x", r"\sum {\,}x"),
+        (r"\sum\max x", r"\sum \max x"),
+        (r"\sum{\max}x", r"\sum {\max}x"),
+        // A script base keeps its class without braces.
+        (r"\left(x\right)^2", r"\left( x \right)^{2}"),
+        (r"{\left(x\right)}^2", r"{\left( x \right)}^{2}"),
     ] {
         assert_eq!(mathema::convert(source, LaTeX, LaTeX).unwrap(), latex);
         assert_eq!(mathema::convert(latex, LaTeX, LaTeX).unwrap(), latex);

@@ -737,11 +737,11 @@ fn an_escaped_group_starting_with_leading_scripts_is_stable() {
     for (input, expected) in [
         (
             "imMpod'''_$\n_$,4\t\tn\\txettbfexttt{'\n\n=\n'\n'\n'}n",
-            r"imMpo{d}^{\prime\prime\prime},4n\mathord{\text{\textbackslash{}txettbfexttt}\{ {{}^{\prime}=^{\prime}}{}^{\prime}{}^{\prime}\}}n",
+            r"imMpo{d}^{\prime\prime\prime},4n\mathord{\text{\textbackslash{}txettbfexttt}\{ {}^{\prime}=^{\prime}{}^{\prime}{}^{\prime}\}}n",
         ),
         (
             r"\foo{' = ' ' '}",
-            r"\mathord{\text{\textbackslash{}foo}\{ {{}^{\prime}=^{\prime}}{}^{\prime}{}^{\prime}\}}",
+            r"\mathord{\text{\textbackslash{}foo}\{ {}^{\prime}=^{\prime}{}^{\prime}{}^{\prime}\}}",
         ),
         (
             r"\foo{{}^2x{}^4{}^5}",
@@ -757,7 +757,7 @@ fn an_escaped_group_starting_with_leading_scripts_is_stable() {
         ),
         (
             r"\foo{{}^2=^3{}^4{}^5}",
-            r"\mathord{\text{\textbackslash{}foo}\{ {{}^{2}=^{3}}{}^{4}{}^{5}\}}",
+            r"\mathord{\text{\textbackslash{}foo}\{ {}^{2}=^{3}{}^{4}{}^{5}\}}",
         ),
         (
             r"\foo{{}^2x{}^4}",
@@ -783,7 +783,7 @@ fn an_empty_nary_body_before_a_trailing_script_keeps_its_group() {
     let first = latex_default(input);
     assert_eq!(
         first,
-        r"\mathord{\text{\textbackslash{}foo}\{ {{}^{\prime}\int}{}^{\prime}\}}"
+        r"\mathord{\text{\textbackslash{}foo}\{ {}^{\prime}\int{}{}^{\prime}\}}"
     );
     assert_eq!(latex_default(&first), first, "{input} is not stable");
 }

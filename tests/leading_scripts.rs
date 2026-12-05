@@ -418,7 +418,7 @@ fn leading_scripts_on_a_space_are_written_as_a_fixed_point() {
         // A base written `\mathord{…}` is spaced as an ordinary atom.
         (
             r"a\prescript{.}{x}{\prescript{.}{y}{*}}**",
-            r"a {{}_{x}^{.}\mathord{{{}_{y}^{.}*}}}* *",
+            r"a {{}_{x}^{.}\mathord{{}_{y}^{.}*}}* *",
         ),
     ] {
         let first = write_raw(source);

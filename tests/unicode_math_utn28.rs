@@ -11,7 +11,7 @@ const EXAMPLES: &[(&str, &str)] = &[
     ("(a + c)/d", r"\frac{a+ c}{d}"),
     ("((a + c))/d", r"\frac{\left( a+c \right)}{d}"),
     ("a/(b+c/(d+f))", r"\frac{a}{b+ \frac{c}{d+ f}}"),
-    ("(a + b)^n = ∑_(k=0)^n (n¦k) a^k b^(n-k)", r"{\left( a+b \right)}^n= \sum\limits_{k= 0}^n {\binom{n}{k}}a^k{b}^{n- k}"),
+    ("(a + b)^n = ∑_(k=0)^n (n¦k) a^k b^(n-k)", r"\left( a+b \right)^n= \sum\limits_{k= 0}^n {\binom{n}{k}}a^k{b}^{n- k}"),
     ("a/=b", r"a\neq b"),
     ("1/3.1416", r"\frac{1}{3.1416}"),
     ("1+a/b/c/d", r"1+ \frac{\frac{\frac{a}{b}}{c}}{d}"),

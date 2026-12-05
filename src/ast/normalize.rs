@@ -1264,7 +1264,9 @@ fn opens_plainly(arena: &AstArena, span: NodeSpan) -> bool {
     let children = arena.children(span);
     match children {
         [] => true,
-        [only] if matches!(*arena.node(*only), CompactNode::PreScripts { .. }) => true,
+        [only] if matches!(*arena.node(*only), CompactNode::PreScripts { .. }) => {
+            !is_classed_prescripts(arena, *only)
+        },
         // Glue between atoms leaves their spacing as it is; a group of
         // spaces alone is an atom of its own.
         _ => {
@@ -1318,6 +1320,8 @@ fn is_ordinary(arena: &AstArena, id: NodeId, depth: usize) -> bool {
         | CompactNode::Middle(_) => false,
         // Written `{}`, an empty ordinary atom.
         CompactNode::Symbol(_, text) if is_invisible(arena.str_val(text)) => true,
+        // amsmath's `\colon` begins with an empty punctuation atom.
+        CompactNode::Symbol(SymbolKind::Punctuation, text) if arena.str_val(text) == ":" => false,
         // Written as one atom: a color group (`{\color{red}+}`), or, where its
         // color is dropped, `\mathord{\{}`.
         CompactNode::Color { .. } => true,
@@ -1882,16 +1886,19 @@ fn normalize_compact_node_with_identifiers(
 
         CompactNode::Subscript { base, sub } => {
             normalize_compact_node_with_identifiers(arena, base, d, rules)?;
+            open_prescripts_base(arena, base);
             normalize_compact_node_with_identifiers(arena, sub, d, rules.beside())?;
             flatten_empty_script(arena, id);
         },
         CompactNode::Superscript { base, sup } => {
             normalize_compact_node_with_identifiers(arena, base, d, rules)?;
+            open_prescripts_base(arena, base);
             normalize_compact_node_with_identifiers(arena, sup, d, rules.beside())?;
             flatten_empty_script(arena, id);
         },
         CompactNode::SubSup { base, sub, sup } => {
             normalize_compact_node_with_identifiers(arena, base, d, rules)?;
+            open_prescripts_base(arena, base);
             normalize_compact_node_with_identifiers(arena, sub, d, rules.beside())?;
             normalize_compact_node_with_identifiers(arena, sup, d, rules.beside())?;
             flatten_empty_script(arena, id);
@@ -2152,6 +2159,7 @@ fn normalize_compact_node_leading_only(
             if matches!(*arena.node(id), CompactNode::Row(_))
                 && let [only] = arena.children(span)
                 && matches!(*arena.node(*only), CompactNode::PreScripts { .. })
+                && !is_classed_prescripts(arena, *only)
             {
                 arena.replace_from(id, *only);
             }
@@ -2422,9 +2430,29 @@ fn open_lone_group(arena: &AstArena, span: NodeSpan) -> NodeSpan {
 /// Whether the one node of a group keeps the group around it: a declaration
 /// would apply to what follows the group, and a break group in a cell list
 /// would be a row separator.
+/// A script base that is a group of leading scripts alone is those scripts:
+/// the writer groups a base anyway (`{{}_{1}\sum}^{2}`).
+fn open_prescripts_base(arena: &mut AstArena, base: NodeId) {
+    if let CompactNode::Row(span) = *arena.node(base)
+        && let [only] = *arena.children(span)
+        && is_classed_prescripts(arena, only)
+    {
+        arena.replace_from(base, only);
+    }
+}
+
+/// Whether `id` is a leading script on an atom of another class than
+/// ordinary, which the LaTeX writer writes without a group (`{}_{b}+`): a group
+/// of it alone is an ordinary atom of its own, `{{}_{b}+}`.
+fn is_classed_prescripts(arena: &AstArena, id: NodeId) -> bool {
+    matches!(*arena.node(id), CompactNode::PreScripts { base, .. }
+        if crate::ast::atoms::braces_make_ordinary(arena, base))
+}
+
 fn keeps_its_group(arena: &AstArena, only: NodeId, keep_break_groups: bool) -> bool {
     match *arena.node(only) {
         CompactNode::StyleSwitch(_) | CompactNode::SizeScale(_) => true,
+        CompactNode::PreScripts { .. } => is_classed_prescripts(arena, only),
         CompactNode::Row(inner) => keep_break_groups && has_direct_newline(arena, inner),
         _ => false,
     }
