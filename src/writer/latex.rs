@@ -285,20 +285,32 @@ fn write_lowered_with_limits(
 /// reader's limit, so up to a quarter of it the output is well within.
 const READ_BACK_DEPTH: u32 = crate::latex::parse::MAX_PARSE_DEPTH / 4;
 
-/// Fail with the reader's depth limit when `output` nests deeper than it
-/// reads: the groups the writer adds can take a tree at the limit past it.
+/// Fail when `output` nests deeper than the LaTeX reader reads: the groups
+/// the writer adds can take a tree at the reader's limit past it. The output
+/// is read back leniently, so that what follows a construct the strict reader
+/// refuses is still checked, and without size or node limits, so that only
+/// its depth (or a fixed structural limit) can stop the read. The read
+/// charges none of the request's work, but stops when it is cancelled.
 #[cold]
 fn check_read_back_depth(output: &str) -> Result<()> {
-    use crate::error::{Error, LimitKind};
+    use crate::error::{Error, LimitKind, Strictness};
     use crate::reader::Reader;
-    match crate::reader::latex::LatexReader::parse_compact(output, &Config::default()) {
-        Err(
-            error @ (Error::LimitExceeded {
-                kind: LimitKind::Depth | LimitKind::Work,
-                ..
-            }
-            | Error::RequestCancelled),
-        ) => Err(error),
+    let config = Config::default()
+        .with_strictness(Strictness::Lenient)
+        .with_max_input_bytes(None)
+        .with_max_nodes(None);
+    let read = crate::error::unbudgeted(|| {
+        crate::reader::latex::LatexReader::parse_compact(output, &config)
+    });
+    match read {
+        Err(Error::LimitExceeded {
+            kind: LimitKind::Depth,
+            limit,
+        }) => Err(Error::LimitExceeded {
+            kind: LimitKind::OutputDepth,
+            limit,
+        }),
+        Err(error @ (Error::LimitExceeded { .. } | Error::RequestCancelled)) => Err(error),
         _ => Ok(()),
     }
 }

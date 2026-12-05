@@ -348,6 +348,10 @@ pub enum LimitKind {
     ArenaSize,
     /// Bytes emitted by a bounded output request.
     OutputBytes,
+    /// The nesting depth the LaTeX reader reads: the LaTeX written for a
+    /// tree within [`Config::max_depth`] would nest deeper, so it could not
+    /// be read back. Not configurable.
+    OutputDepth,
 }
 
 impl LimitKind {
@@ -358,6 +362,10 @@ impl LimitKind {
             Self::Depth if limit < DEFAULT_MAX_DEPTH => " (set Config::with_max_depth to override)",
             Self::Depth => " (maximum supported AST depth)",
             Self::OutputBytes => " (set Config::with_max_output_bytes to override)",
+            Self::OutputDepth => {
+                ": the LaTeX output would nest deeper than the LaTeX reader reads, so it \
+                 could not be read back; nest the formula less deeply"
+            },
             // What a fixed structural limit means and how to stay under it.
             Self::ListLength => {
                 ": a row, argument list or table can hold at most that many items \
@@ -383,6 +391,7 @@ impl std::fmt::Display for LimitKind {
             LimitKind::ListLength => "list length",
             LimitKind::ArenaSize => "arena size",
             LimitKind::OutputBytes => "output bytes",
+            LimitKind::OutputDepth => "output nesting depth",
         })
     }
 }
@@ -575,6 +584,23 @@ pub(crate) fn unmetered<T>(f: impl FnOnce() -> T) -> T {
     let value = f();
     drop(guard);
     value
+}
+
+/// Run `f` under a control that observes the active request's cancellation
+/// but charges none of its work: for work the caller did not ask for, such as
+/// a writer reading its own output back.
+pub(crate) fn unbudgeted<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
+    let Some(control) = active_request_control() else {
+        return f();
+    };
+    RequestControl {
+        state: Arc::new(RequestState {
+            cancelled: control.state.cancelled.clone(),
+            work: AtomicUsize::new(0),
+            max_work: None,
+        }),
+    }
+    .scope(f)
 }
 
 /// Cap speculative storage by the work the active request can still perform.
@@ -1418,5 +1444,30 @@ impl FromStr for Format {
             "jpeg" | "jpg" => Ok(Self::Jpeg),
             _ => Err(format!("unknown format '{value}'")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unbudgeted_work_observes_cancellation_but_charges_nothing() {
+        let control = RequestControl::with_max_work(1);
+        control
+            .scope(|| {
+                unbudgeted(|| request_checkpoint(1_000))?;
+                assert_eq!(control.work(), 0);
+                request_checkpoint(1)
+            })
+            .unwrap();
+        let control = RequestControl::new();
+        let result = control.scope(|| {
+            control.cancel();
+            unbudgeted(|| request_checkpoint(1))
+        });
+        assert!(matches!(result, Err(Error::RequestCancelled)));
+        // Outside any request the work runs as it is.
+        assert!(unbudgeted(|| request_checkpoint(1)).is_ok());
     }
 }

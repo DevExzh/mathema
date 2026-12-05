@@ -423,6 +423,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Writing LaTeX fails with `LimitKind::OutputDepth` ("the LaTeX output would
+  nest deeper than the LaTeX reader reads") when the groups the writer adds
+  (`\mathord{\text{…}}` for an undefined command, `{{}_{b}^{a}\mathord{…}}`
+  for leading scripts, `\left(` around a matrix) would take a tree within the
+  depth limit past what the LaTeX reader reads. Such a tree, from any reader
+  (128 nested UnicodeMath parentheses, say), was written as LaTeX that could
+  not be read back. The writer reads deeply nested output back to check; that
+  read charges none of a `RequestControl`'s work budget, stops on
+  cancellation, and is not bounded by the size and node limits.
 - `from_*(..).to_*()` and `convert()` write the same bytes and report the
   same diagnostics for every reader and writer. Text outputs of a parsed
   `ConvertResult` are now normalized for their target as `convert()`
@@ -1240,6 +1249,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- LaTeX round trips settle: leading scripts on a space
+  (`\prescript{a}{b}{~}`) are written `{}_{b}^{a}\ ` with the spacing of an
+  empty-base script, and as a group after a function name or large operator
+  (`\sin {{}_{b}^{a}\ }`) so that they are not read back as its limit; the
+  space after leading scripts whose base is written `\mathord{…}` is decided
+  as after an ordinary atom; and `\textquotesingle`, `'` and superscript or
+  subscript digits (`\textthreesuperior`) are no `\genfrac` delimiter, as in
+  pdfLaTeX, rather than written as `\genfrac{}{'}…`, which read back as a
+  plain fraction.
 - A `\genfrac` between delimiters (`\genfrac(){1em}{}ab`, also with the
   default rule), whose delimiters TeX sizes as a fraction's, stays one
   through MathML: the writer marks its `mfrac` with

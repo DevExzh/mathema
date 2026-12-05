@@ -263,7 +263,7 @@ fn output_reads_back_within_the_depth_limit() {
                         matches!(
                             error,
                             Error::LimitExceeded {
-                                kind: LimitKind::Depth,
+                                kind: LimitKind::OutputDepth,
                                 ..
                             }
                         ),
@@ -276,4 +276,43 @@ fn output_reads_back_within_the_depth_limit() {
     }
     // Some trees the reader read are written past its limit.
     assert!(refused > 0);
+}
+
+/// The depth check reads the output back without the size and node limits,
+/// so an output past the default ones, written for a caller that raised them,
+/// is still checked.
+#[test]
+fn latex_read_back_depth_is_checked_past_the_default_limits() {
+    std::thread::Builder::new()
+        .stack_size(64 << 20)
+        .spawn(read_back_depth_past_the_default_limits)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+fn read_back_depth_past_the_default_limits() {
+    let deep = format!("{}x{}", r"\prescript{a}{b}{".repeat(64), "}".repeat(64));
+    // Over 4 MiB and over a million nodes, in rows short enough to read.
+    let wide = format!(r"\mathord{{{}x}}", "x+".repeat(20_000)).repeat(110);
+    let config = Config::default()
+        .with_max_input_bytes(None)
+        .with_max_nodes(None);
+    let error = mathema::convert_with(
+        &format!("{deep}{wide}"),
+        mathema::Format::LaTeX,
+        mathema::Format::LaTeX,
+        &config,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(
+            error,
+            Error::LimitExceeded {
+                kind: LimitKind::OutputDepth,
+                ..
+            }
+        ),
+        "{error}"
+    );
 }

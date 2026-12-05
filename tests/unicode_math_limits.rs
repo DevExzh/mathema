@@ -124,13 +124,22 @@ fn depth_limit_follows_the_config() {
     // LaTeX is written only as deep as its reader reads it back: each
     // `\left( … \right)` is a level below the list it is in.
     assert!(convert(&nested_parens(127), Format::UnicodeMath, Format::LaTeX).is_ok());
-    assert!(matches!(
-        convert(&nested_parens(128), Format::UnicodeMath, Format::LaTeX),
-        Err(Error::LimitExceeded {
-            kind: LimitKind::Depth,
-            ..
-        })
-    ));
+    let error = convert(&nested_parens(128), Format::UnicodeMath, Format::LaTeX).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            Error::LimitExceeded {
+                kind: LimitKind::OutputDepth,
+                limit: 128,
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+    assert!(
+        error.to_string().contains("LaTeX output would nest deeper"),
+        "{error}"
+    );
 }
 
 #[test]

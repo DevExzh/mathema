@@ -920,3 +920,30 @@ fn controlled_omml_read_works_in_a_later_thread_local_destructor() {
     .unwrap();
     assert_eq!(OUTCOME.load(Ordering::SeqCst), 1);
 }
+
+/// The LaTeX writer reads a deeply nested output back to check its depth.
+/// That read is not the caller's work: the work a conversion charges grows by
+/// the same amount for each level of nesting, below the depth at which the
+/// writer reads its output back and past it, so a budget that fits the
+/// conversion without the read still fits.
+#[test]
+fn latex_read_back_charges_no_work() {
+    let work = |depth: usize| {
+        let input = format!("{}x{}", r"\sqrt{".repeat(depth), "}".repeat(depth));
+        let control = RequestControl::new();
+        convert_with_control(
+            &input,
+            Format::LaTeX,
+            Format::LaTeX,
+            &Config::default(),
+            &control,
+        )
+        .unwrap();
+        control.work()
+    };
+    let works: Vec<usize> = (8..=40).map(work).collect();
+    let steps: Vec<usize> = works.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    assert!(steps.iter().all(|&step| step == steps[0]), "{works:?}");
+    // Past the read-back depth too, and up to the reader's depth limit.
+    assert_eq!(work(120) - work(40), 80 * steps[0]);
+}
