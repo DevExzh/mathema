@@ -30,10 +30,26 @@ fn latex_writer_spells_barless_fractions() {
         (r"x^{a\atop b}c", r"x^{\genfrac{}{}{0pt}{}{a}{b}}c"),
         (r"{a \above 0pt b}", r"\genfrac{}{}{0pt}{}{a}{b}"),
         (r"{a \above 1pt b}", r"\genfrac{}{}{1pt}{}{a}{b}"),
-        // Other delimiters stay a `\left`/`\right` pair around the fraction.
+        // Other delimiters are the `\genfrac`'s own too: TeX sizes them as a
+        // fraction's (Rule 15e), not as `\left`…`\right` would.
         (
             r"\genfrac{\langle}{|}{0pt}{}{a}{b}",
-            r"\left\langle \genfrac{}{}{0pt}{}{a}{b} \right|",
+            r"\genfrac{\langle}{|}{0pt}{}{a}{b}",
+        ),
+        (r"\genfrac(]{0pt}{}ab", r"\genfrac{(}{]}{0pt}{}{a}{b}"),
+        (r"\genfrac.){0pt}{}ab", r"\genfrac{.}{)}{0pt}{}{a}{b}"),
+        // A barless fraction in a `\left`…`\right` pair stays in it.
+        (
+            r"\left(a\atop b\right]",
+            r"\left( \genfrac{}{}{0pt}{}{a}{b} \right]",
+        ),
+        (
+            r"\left(a\atop b\right)",
+            r"\left( \genfrac{}{}{0pt}{}{a}{b} \right)",
+        ),
+        (
+            r"\left( {a\atop b} \right)",
+            r"\left( \genfrac{}{}{0pt}{}{a}{b} \right)",
         ),
     ];
     for (input, expected) in cases {

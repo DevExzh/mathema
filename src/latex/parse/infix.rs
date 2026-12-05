@@ -355,13 +355,17 @@ impl LatexCompactParser {
         Some(den)
     }
 
-    /// Keep the primitive ruled fraction distinct from amsmath’s `\genfrac`,
-    /// which constructs its fences separately in the text font.
+    /// The fraction of an infix command. Its delimiters are the fraction's
+    /// own, sized by TeX's Rule 15e as amsmath's `\genfrac` (which pdfLaTeX
+    /// builds with these primitives) sizes them: a ruled fraction between
+    /// them is [`FractionKind::Delimited`], as `\genfrac`'s is.
     fn make_infix_fraction(&mut self, marker: InfixFraction, num: NodeId, den: NodeId) -> NodeId {
-        let kind = if marker.has_rule {
-            FractionKind::Normal
-        } else {
-            FractionKind::NoBar
+        let fenced = !(self.arena.str_val(marker.open).is_empty()
+            && self.arena.str_val(marker.close).is_empty());
+        let kind = match (marker.has_rule, fenced) {
+            (true, true) => FractionKind::Delimited,
+            (true, false) => FractionKind::Normal,
+            (false, _) => FractionKind::NoBar,
         };
         let frac_id = self.arena.push_node(CompactNode::Fraction {
             kind,
@@ -369,8 +373,7 @@ impl LatexCompactParser {
             den,
             thickness: marker.thickness.filter(|_| marker.has_rule),
         });
-        if self.arena.str_val(marker.open).is_empty() && self.arena.str_val(marker.close).is_empty()
-        {
+        if !fenced {
             return frac_id;
         }
         let content = self.arena.push_children_deferred(&[frac_id]);

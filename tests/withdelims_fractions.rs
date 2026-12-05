@@ -79,22 +79,22 @@ fn withdelims_reads_as_genfrac() {
 #[test]
 fn withdelims_latex_round_trip() {
     let cases = [
-        (r"{a \overwithdelims() b}", r"\left( \frac{a}{b} \right)"),
+        (r"{a \overwithdelims() b}", r"\genfrac{(}{)}{}{}{a}{b}"),
         (r"{a \atopwithdelims[] b}", r"\genfrac[]{0pt}{}{a}{b}"),
         (r"{a \atopwithdelims() b}", r"\binom{a}{b}"),
         (
             r"{a \abovewithdelims\{\} 2pt b}",
-            r"\left\{ \genfrac{}{}{2pt}{}{a}{b} \right\}",
+            r"\genfrac{\{}{\}}{2pt}{}{a}{b}",
         ),
         (
             r"{a \abovewithdelims\{\} 0pt b}",
             r"\genfrac\{\}{0pt}{}{a}{b}",
         ),
-        (r"{a \overwithdelims.) b}", r"\left. \frac{a}{b} \right)"),
+        (r"{a \overwithdelims.) b}", r"\genfrac{.}{)}{}{}{a}{b}"),
         (r"{a \atopwithdelims.. b}", r"\genfrac{}{}{0pt}{}{a}{b}"),
         (
             r"x^{a \overwithdelims<> b}",
-            r"x^{\left\langle \frac{a}{b} \right\rangle}",
+            r"x^{\genfrac{\langle}{\rangle}{}{}{a}{b}}",
         ),
     ];
     for (input, expected) in cases {
@@ -115,7 +115,7 @@ fn withdelims_mathml() {
     let cases = [
         (
             r"{a \overwithdelims() b}",
-            r#"<mrow><mo fence="true">(</mo><mfrac><mi>a</mi><mi>b</mi></mfrac><mo fence="true">)</mo></mrow>"#,
+            r#"<mrow><mo fence="true">(</mo><mfrac data-mathema-fraction="delimited"><mi>a</mi><mi>b</mi></mfrac><mo fence="true">)</mo></mrow>"#,
         ),
         (
             r"{a \atopwithdelims[] b}",
@@ -155,7 +155,7 @@ fn genfrac_dot_is_the_null_delimiter() {
         (r"\genfrac{(}{}{}{}{a}{b}", r"\genfrac{(}{.}{}{}{a}{b}"),
         (
             r"\genfrac{.}{]}{0pt}{}{a}{b}",
-            r"\left. \genfrac{}{}{0pt}{}{a}{b} \right]",
+            r"\genfrac{.}{]}{0pt}{}{a}{b}",
         ),
     ];
     for (input, expected) in cases {
@@ -187,7 +187,7 @@ fn above_custom_thickness_is_kept_like_genfrac() {
         ),
         (
             r"{a \abovewithdelims() 1.5em b}",
-            r#"<mfrac linethickness="1.5em" data-mathema-linethickness="1.5em">"#,
+            r#"<mfrac linethickness="1.5em" data-mathema-linethickness="1.5em" data-mathema-fraction="delimited">"#,
         ),
         (
             r"\genfrac{}{}{2pt}{}{a}{b}",
@@ -353,7 +353,7 @@ fn genfrac_delimiters_are_those_tex_or_katex_takes() {
         ),
         (
             r"\genfrac{\Arrowvert}{\backslash}{}{}{a}{b}",
-            r"\genfrac{\|}{\backslash}{}{}{a}{b}",
+            r"\genfrac{\Arrowvert}{\backslash}{}{}{a}{b}",
         ),
         (
             r"\genfrac{<}{>}{}{}{a}{b}",
@@ -538,5 +538,277 @@ fn delimited_genfrac_keeps_its_delimiter_sizing_through_mathml() {
             width(&back),
             width(&parsed)
         );
+    }
+}
+
+/// The raw route: parse, normalize and write the compact tree.
+fn raw_latex(source: &str) -> String {
+    use mathema::ast::normalize::normalize_compact_expr;
+    use mathema::reader::Reader;
+    use mathema::reader::latex::LatexReader;
+    use mathema::writer::Writer;
+    use mathema::writer::latex::LatexWriter;
+    let config = Config::default();
+    let mut parsed = LatexReader::parse_compact(source, &config).unwrap();
+    normalize_compact_expr(&mut parsed.expr).unwrap();
+    LatexWriter::write_compact(&parsed.expr, &config).unwrap()
+}
+
+/// Whether reading `input` reports anything.
+fn diagnosed(input: &str) -> Vec<String> {
+    let mut lenient = Config::default();
+    lenient.strictness = Strictness::Lenient;
+    mathema::from_latex_with(input, &lenient)
+        .unwrap()
+        .diagnostics()
+        .iter()
+        .map(|d| d.message.clone())
+        .collect()
+}
+
+/// `input` is written `written` on both routes, which is a fixed point with
+/// the same tree, and nothing is reported.
+#[track_caller]
+fn assert_written(input: &str, written: &str) {
+    assert_eq!(latex(input), written, "{input}");
+    assert_eq!(raw_latex(input), written, "raw: {input}");
+    assert_eq!(latex(written), written, "unstable: {input}");
+    assert_eq!(raw_latex(written), written, "raw unstable: {input}");
+    assert_eq!(
+        from_latex(written).unwrap().expr(),
+        from_latex(input).unwrap().expr(),
+        "tree changed: {input}"
+    );
+    assert_eq!(diagnosed(input), Vec::<String>::new(), "{input}");
+}
+
+/// A generalized fraction's delimiters are its own, which TeX sizes by Rule
+/// 15e (`delim1`/`delim2`): it is written as `\genfrac` (or `\binom`)
+/// whatever the delimiters and the rule, never as `\left`…`\right`, which
+/// TeX sizes by Rule 19 to what is between them (pdfLaTeX:
+/// `\genfrac(]{0pt}{}{a}{b}` is 13.09pt wide inline and 24pt high in display
+/// style, `\left(a\atop b\right]` 15.49pt and 18.36pt). A barless fraction
+/// alone in `\left`…`\right` stays there; the infix `\overwithdelims` and
+/// `\abovewithdelims` are `\genfrac`s with a rule, as in pdfLaTeX.
+#[test]
+fn generalized_fraction_delimiters_are_the_fractions_own() {
+    for (input, written) in [
+        (r"\genfrac(]{0pt}{}{a}{b}", r"\genfrac{(}{]}{0pt}{}{a}{b}"),
+        (r"\genfrac(]{0}{}ab", r"\genfrac{(}{]}{0pt}{}{a}{b}"),
+        (
+            r"\genfrac{\langle}{\rangle}{0pt}{}{a}{b}",
+            r"\genfrac{\langle}{\rangle}{0pt}{}{a}{b}",
+        ),
+        (
+            r"\genfrac{\lvert}{.}{0pt}{2}{a}{b}",
+            r"{\scriptstyle \genfrac{|}{.}{0pt}{}{a}{b}}",
+        ),
+        (r"\genfrac.){0pt}{}ab", r"\genfrac{.}{)}{0pt}{}{a}{b}"),
+        (
+            r"{a\atopwithdelims\langle) b}",
+            r"\genfrac{\langle}{)}{0pt}{}{a}{b}",
+        ),
+        (r"{a\overwithdelims[) b}", r"\genfrac{[}{)}{}{}{a}{b}"),
+        (r"{a\overwithdelims() b}", r"\genfrac{(}{)}{}{}{a}{b}"),
+        (
+            r"{a\abovewithdelims() 1pt b}",
+            r"\genfrac{(}{)}{1pt}{}{a}{b}",
+        ),
+        (
+            r"\left(a\atop b\right]",
+            r"\left( \genfrac{}{}{0pt}{}{a}{b} \right]",
+        ),
+        (
+            r"\left[a\atop b\right]",
+            r"\left[ \genfrac{}{}{0pt}{}{a}{b} \right]",
+        ),
+        (
+            r"\left( {a\atop b} \right)",
+            r"\left( \genfrac{}{}{0pt}{}{a}{b} \right)",
+        ),
+        (
+            r"\left( \genfrac(){1pt}{}{a}{b} \right)",
+            r"\left( \genfrac{(}{)}{1pt}{}{a}{b} \right)",
+        ),
+        (
+            r"\abs{a\atop b}",
+            r"\left| \genfrac{}{}{0pt}{}{a}{b} \right|",
+        ),
+    ] {
+        assert_written(input, written);
+    }
+    // The group that keeps `\left`…`\right` apart survives normalization of
+    // the heap tree too.
+    let mut expr = from_latex(r"\left(a\atop b\right]").unwrap().expr();
+    let once = expr.clone();
+    mathema::ast::normalize::normalize_expr(&mut expr);
+    assert_eq!(expr, once);
+    assert_ne!(once, from_latex(r"\genfrac(]{0pt}{}ab").unwrap().expr());
+}
+
+/// amsmath reads the style argument with `\ifcase`: any integer, past
+/// `0`–`2` scriptscript style (pdfLaTeX gives `\genfrac(){0pt}{4}{a}{b}`,
+/// `{-1}` and `{10}` the 11.65pt × 6.25pt box of `{3}`, `{00}` and `{+1}`
+/// those of `{0}` and `{1}`).
+#[test]
+fn genfrac_style_is_an_integer() {
+    for (input, written) in [
+        (
+            r"\genfrac(){0pt}{4}{a}{b}",
+            r"{\scriptscriptstyle \binom{a}{b}}",
+        ),
+        (
+            r"\genfrac(){0pt}{-1}{a}{b}",
+            r"{\scriptscriptstyle \binom{a}{b}}",
+        ),
+        (
+            r"\genfrac(){0pt}{10}{a}{b}",
+            r"{\scriptscriptstyle \binom{a}{b}}",
+        ),
+        (
+            r"\genfrac(){0pt}{00}{a}{b}",
+            r"{\displaystyle \binom{a}{b}}",
+        ),
+        (r"\genfrac(){0pt}{+1}{a}{b}", r"{\textstyle \binom{a}{b}}"),
+        (
+            r"\genfrac(){0pt}{ 2 }{a}{b}",
+            r"{\scriptstyle \binom{a}{b}}",
+        ),
+    ] {
+        assert_written(input, written);
+    }
+}
+
+/// `\arrowvert`, `\Arrowvert` and `\bracevert` are TeX's extensible pieces:
+/// math characters anywhere (their small variants: `\arrowvert` is `|` and
+/// `\Arrowvert` is `\Vert`, as wide in pdfLaTeX) and delimiters after
+/// `\left`, `\big` and in `\genfrac`, where `\Arrowvert`'s larger variants
+/// are wider than `\|`'s (pdfLaTeX: `\big\Arrowvert` 7.78pt, `\big\|`
+/// 5.56pt), so it keeps its name. None is undefined.
+#[test]
+fn extensible_pieces_are_symbols_and_delimiters() {
+    for (input, written) in [
+        (
+            r"\genfrac{\arrowvert}{\Arrowvert}{}{}{a}{b}",
+            r"\genfrac{\arrowvert}{\Arrowvert}{}{}{a}{b}",
+        ),
+        (
+            r"\genfrac{\Arrowvert}{\bracevert}{0pt}{}{a}{b}",
+            r"\genfrac{\Arrowvert}{\bracevert}{0pt}{}{a}{b}",
+        ),
+        (r"\big\Arrowvert x\big\|", r"\big\Arrowvert x\big\|"),
+        (r"\left\Arrowvert x\right\|", r"\left\Arrowvert x \right\|"),
+        (
+            r"a\arrowvert b\Arrowvert c\bracevert d",
+            r"a\char`|b\Vert c\bracevert d",
+        ),
+    ] {
+        assert_written(input, written);
+    }
+}
+
+/// `\delimiter` with a code of LaTeX's delimiters is that delimiter, after
+/// `\left` and in `\genfrac`, and a math character of its class elsewhere;
+/// the null code is the null delimiter. pdfLaTeX sets
+/// `\genfrac{\delimiter"4266308}{\delimiter"026B33D}{}{}{a}{b}` as
+/// `\genfrac{\{}{\Arrowvert}{}{}{a}{b}` (17.95pt).
+#[test]
+fn delimiter_codes_are_their_delimiters() {
+    for (input, written) in [
+        (
+            r#"\genfrac{\delimiter"4266308}{\delimiter"026B33D}{}{}{a}{b}"#,
+            r"\genfrac{\{}{\Arrowvert}{}{}{a}{b}",
+        ),
+        (
+            r#"\genfrac{\delimiter0}{)}{}{}{a}{b}"#,
+            r"\genfrac{.}{)}{}{}{a}{b}",
+        ),
+        (
+            r#"\left\delimiter"426830A x\right\delimiter 86418188"#,
+            r"\left\langle x \right|",
+        ),
+        (r"\left\delimiter'501400 x\right.", r"\left( x \right."),
+        (r#"a\delimiter"4266308 b"#, r"a\{b"),
+        (r#"\delimiter"3222378"#, r"\uparrow"),
+    ] {
+        assert_written(input, written);
+    }
+    // A code of no delimiter this reader knows stays an undefined command.
+    assert!(
+        diagnosed(r#"\delimiter"1234567 x"#)
+            .iter()
+            .any(|message| message.contains(r"undefined control sequence \delimiter"))
+    );
+}
+
+/// TeX skips a `\relax` after a delimiter too, before the next delimiter or
+/// the rule thickness: pdfLaTeX sets `\genfrac{\lbrace\relax}{)}{}{}{a}{b}`
+/// as `\genfrac{\{}{)}{}{}{a}{b}` (14.75pt).
+#[test]
+fn genfrac_delimiter_before_relax_is_kept() {
+    for (input, written) in [
+        (
+            r"\genfrac{\lbrace\relax}{)}{}{}{a}{b}",
+            r"\genfrac{\{}{)}{}{}{a}{b}",
+        ),
+        (
+            r"\genfrac{(\relax}{\rbrace\relax }{0pt}{}{a}{b}",
+            r"\genfrac{(}{\}}{0pt}{}{a}{b}",
+        ),
+        (
+            r"\genfrac{\relax\langle\relax\relax}{.}{}{}{a}{b}",
+            r"\genfrac{\langle}{.}{}{}{a}{b}",
+        ),
+    ] {
+        assert_written(input, written);
+    }
+}
+
+/// The SVG sizes a fraction's own delimiters as pdfLaTeX does (Rule 15e:
+/// cmsy's `delim2` of the style, centred on the axis of the style), and
+/// those of `\left`…`\right` around a barless fraction by Rule 19. pdfLaTeX
+/// boxes at 10pt (width, height, depth); Latin Modern Math's variants are
+/// not cmex's, so a text-style delimiter differs.
+#[cfg(feature = "render")]
+#[test]
+fn generalized_fraction_delimiters_are_sized_as_pdflatex_sizes_them() {
+    let geometry = |input: &str, display: bool| {
+        let options = mathema::RenderOptions::default()
+            .with_font_size_px(10.0)
+            .with_display_mode(display);
+        let parsed = from_latex(input).unwrap();
+        let reference = from_latex("x").unwrap();
+        let measure = |expr| {
+            let g = mathema::prepare_render(&expr, &options)
+                .unwrap()
+                .geometry(&options)
+                .unwrap();
+            (g.width_px, g.baseline_px, g.depth_px)
+        };
+        // Without the padding around the box (`x` is 5.72pt × 4.31pt).
+        let (w, h, d) = measure(parsed.expr());
+        let (xw, xh, _) = measure(reference.expr());
+        (w - (xw - 5.715), h - (xh - 4.31), d - (xh - 4.31))
+    };
+    for (input, display, tex) in [
+        (r"\genfrac(){0pt}{2}{a}{b}", false, (11.650, 6.750, 3.250)),
+        (r"\genfrac(){0pt}{3}{a}{b}", false, (11.650, 6.250, 3.750)),
+        (r"x^{\binom{a}{b}}", false, (17.874, 11.080, 0.0)),
+        (r"{a\overwithdelims() b}", true, (20.008, 14.500, 9.500)),
+        (
+            r"{a\abovewithdelims() 1pt b}",
+            true,
+            (20.008, 14.500, 9.500),
+        ),
+        (r"\left(a\atop b\right]", true, (18.380, 11.500, 6.860)),
+        (r"\left(a\atop b\right)", true, (19.630, 11.500, 6.860)),
+    ] {
+        let (w, h, d) = geometry(input, display);
+        for (value, oracle) in [(w, tex.0), (h, tex.1), (d, tex.2)] {
+            assert!(
+                (value - oracle).abs() < 0.06,
+                "{input}: {w:.3}/{h:.3}/{d:.3} vs {tex:?}"
+            );
+        }
     }
 }

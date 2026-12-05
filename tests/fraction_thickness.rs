@@ -282,7 +282,7 @@ fn latex_writer_spells_genfrac() {
         ),
         (
             r"{a \abovewithdelims() 1em b}",
-            r"\left( \genfrac{}{}{1em}{}{a}{b} \right)",
+            r"\genfrac{(}{)}{1em}{}{a}{b}",
         ),
         (r"\genfrac{}{}{3mu}{}{a}{b}", r"\genfrac{}{}{3mu}{}{a}{b}"),
         (r"x^{a \above 1pt b}", r"x^{\genfrac{}{}{1pt}{}{a}{b}}"),

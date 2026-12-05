@@ -65,9 +65,11 @@ const SIGMA_NUM2: [f64; 3] = [0.394, 0.384, 0.387];
 const SIGMA_NUM3: [f64; 3] = [0.444, 0.471, 0.504];
 const SIGMA_DENOM1: [f64; 3] = [0.686, 0.752, 1.025];
 const SIGMA_DENOM2: [f64; 3] = [0.345, 0.344, 0.532];
-// TeX fraction delimiter minima (Rule 15e).
+// TeX fraction delimiter minima (Rule 15e): cmsy10's, cmsy7's and cmsy5's
+// `delim1` (23.9pt, 11.9pt, 9.9pt) and `delim2` (10.1pt, 8.1pt, 7.1pt), in
+// ems of each font.
 const SIGMA_DELIM1: [f64; 3] = [2.390, 1.700, 1.980];
-const SIGMA_DELIM2: [f64; 3] = [1.000, 1.450, 1.350];
+const SIGMA_DELIM2: [f64; 3] = [1.010, 8.1 / 7.0, 1.420];
 const XI_RULE: [f64; 3] = [0.040, 0.049, 0.049];
 const SIGMA_QUAD: [f64; 3] = [1.000, 1.171, 1.472];
 /// Limits and labels: the gaps and baseline distances of Latin Modern Math's

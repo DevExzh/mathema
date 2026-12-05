@@ -681,14 +681,16 @@ pub(super) fn layout_fenced(
 
     settle_operators(&mut laid_out);
 
-    // amsmath builds its delimiter in a text-style hbox, taking the target
-    // height from the font of the chosen math style.
+    // TeX (Rule 15e) tries a fraction's delimiter at the size of the style
+    // and then at larger sizes, and the font's base glyph at the text size
+    // is the first tall enough in a script style: its variants are measured
+    // at the text size. It is centred on the axis of the style.
     let fence_size = if is_genfrac {
         ctx.text_size()
     } else {
         ctx.size()
     };
-    let axis = ctx.params.axis_height * fence_size;
+    let axis = ctx.params.axis_height * ctx.size();
     let target_h = fence_target(
         &ctx.params,
         ctx.size(),
@@ -838,14 +840,16 @@ pub(super) fn layout_fenced_arena(
 
     settle_operators(&mut laid_out);
 
-    // amsmath builds its delimiter in a text-style hbox, taking the target
-    // height from the font of the chosen math style.
+    // TeX (Rule 15e) tries a fraction's delimiter at the size of the style
+    // and then at larger sizes, and the font's base glyph at the text size
+    // is the first tall enough in a script style: its variants are measured
+    // at the text size. It is centred on the axis of the style.
     let fence_size = if is_genfrac {
         ctx.text_size()
     } else {
         ctx.size()
     };
-    let axis = ctx.params.axis_height * fence_size;
+    let axis = ctx.params.axis_height * ctx.size();
     let target_h = fence_target(
         &ctx.params,
         ctx.size(),

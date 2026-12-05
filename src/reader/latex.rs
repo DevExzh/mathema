@@ -596,7 +596,7 @@ mod tests {
             ("\\big\\{", "{", SymbolKind::Open),
             ("\\big\\lvert", "|", SymbolKind::Open),
             ("\\big\\ulcorner", "\u{231C}", SymbolKind::Open),
-            ("\\big\\Arrowvert", "\u{2016}", SymbolKind::Fence),
+            ("\\big\\Arrowvert", "\u{2225}", SymbolKind::Fence),
             ("\\big\\arrowvert", "\u{23D0}", SymbolKind::Fence),
             ("\\big\\bracevert", "\u{23AA}", SymbolKind::Fence),
             ("\\big\\lt", "⟨", SymbolKind::Open),

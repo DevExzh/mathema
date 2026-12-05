@@ -26,7 +26,7 @@ const FORMS: &[(&str, &str)] = &[
     (r"a \above 1pt b", r"\genfrac{}{}{1pt}{}{a}{b}"),
     (r"a \choose b", r"\binom{a}{b}"),
     (r"a \brack b", r"\genfrac[]{0pt}{}{a}{b}"),
-    (r"a \overwithdelims() b", r"\left( \frac{a}{b} \right)"),
+    (r"a \overwithdelims() b", r"\genfrac(){}{}{a}{b}"),
     (r"a \abovewithdelims[] 0pt b", r"\genfrac[]{0pt}{}{a}{b}"),
 ];
 
@@ -199,7 +199,7 @@ fn above_without_a_dimension_is_an_error() {
         (
             r"{a \abovewithdelims() b}",
             r"\abovewithdelims",
-            r"\left( \frac{a}{b} \right)",
+            r"\genfrac(){}{}{a}{b}",
         ),
         (r"{a \above\alpha b}", r"\above", r"\frac{a}{\alpha b}"),
     ] {
@@ -229,7 +229,7 @@ fn above_with_a_register_uses_the_default_rule() {
         (r"{a \above\fboxrule b}", r"\frac{a}{b}"),
         (
             r"{a \abovewithdelims()\fboxrule b}",
-            r"\left( \frac{a}{b} \right)",
+            r"\genfrac(){}{}{a}{b}",
         ),
     ] {
         let parsed = from_latex(input).unwrap_or_else(|e| panic!("{input}: {e}"));

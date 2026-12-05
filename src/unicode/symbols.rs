@@ -38,6 +38,12 @@ static LATEX_TO_UNICODE: phf::Map<&'static str, (char, SymbolKind)> = phf_map! {
     "amalg" => ('\u{2A3F}', BinaryOp),
     "angle" => ('\u{2220}', Ordinary),
     "approx" => ('\u{2248}', Relation),
+    // TeX's extensible pieces as math characters: their small variants,
+    // the bars and the brace extension. After `\left` they are other glyphs
+    // (see `latex::parse::ARROWVERT`).
+    "arrowvert" => ('|', Ordinary),
+    "Arrowvert" => ('\u{2016}', Ordinary),
+    "bracevert" => ('\u{23AA}', Ordinary),
     "ast" => ('\u{2217}', BinaryOp),
     "asymp" => ('\u{224D}', Relation),
     "backprime" => ('\u{2035}', Ordinary),
@@ -821,6 +827,7 @@ static UNICODE_TO_LATEX: phf::Map<char, (&'static str, SymbolKind)> = phf_map! {
     '\u{27EF}' => ("rgroup", Close),
     '\u{23B0}' => ("lmoustache", Open),
     '\u{23B1}' => ("rmoustache", Close),
+    '\u{23AA}' => ("bracevert", Ordinary),
     '\u{27E6}' => ("llbracket", Open),
     '\u{27E7}' => ("rrbracket", Close),
     '\u{2983}' => ("lBrace", Open),
@@ -1193,7 +1200,8 @@ pub(crate) fn command_for_class(ch: char, kind: SymbolKind) -> Option<&'static s
 
 /// Whether `ch` is a delimiter TeX accepts after `\left` or `\big`: an
 /// opening, closing or fence glyph, a slash or backslash, a vertical arrow, or
-/// one of the extensible pieces (`\arrowvert`, `\bracevert`) and corners.
+/// one of the extensible pieces (`\arrowvert`, `\Arrowvert`, `\bracevert`)
+/// and corners.
 pub(crate) fn is_tex_delimiter(ch: char) -> bool {
     matches!(
         ch,
@@ -1208,6 +1216,7 @@ pub(crate) fn is_tex_delimiter(ch: char) -> bool {
             | '\u{21D1}'
             | '\u{21D3}'
             | '\u{21D5}'
+            | '\u{2225}'
             | '\u{231C}'..='\u{231F}' | '\u{23AA}' | '\u{23D0}'
     ) || matches!(
         mapped_symbol_kind(ch),

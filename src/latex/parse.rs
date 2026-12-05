@@ -350,7 +350,10 @@ fn package_delimiter(name: &str) -> Option<char> {
 
 /// The source of a `\genfrac` delimiter argument from `consumed`, the text
 /// that reading it took: its group's body without surrounding white space or
-/// the `\relax` TeX skips before a delimiter, or its one token.
+/// the `\relax` TeX skips around a delimiter, or its one token. TeX looks for
+/// a delimiter past white space and `\relax`, so one before the delimiter is
+/// skipped; one after it (`{\lbrace\relax}`) comes before the next delimiter
+/// or the rule thickness, where it is skipped too.
 fn genfrac_delimiter_token(consumed: &str) -> &str {
     // TeX's white space: space, tab and the line ends.
     let consumed = consumed.trim_ascii();
@@ -366,8 +369,115 @@ fn genfrac_delimiter_token(consumed: &str) -> &str {
     {
         body = rest.trim_ascii_start();
     }
+    // A `\relax` at the end, unless its backslash is the second of `\\`.
+    while let Some(rest) = body.strip_suffix("\\relax")
+        && rest.bytes().rev().take_while(|&byte| byte == b'\\').count() % 2 == 0
+    {
+        body = rest.trim_ascii_end();
+    }
     body
 }
+
+/// The math style that a `\genfrac` style argument forces, as amsmath's
+/// `\ifcase` reads an integer: `0` display, `1` text, `2` script, and any
+/// other scriptscript. An empty argument forces none, and so here does one
+/// that is no integer (TeX's "Missing number").
+fn genfrac_style(text: &str) -> Option<u8> {
+    let mut text = text.trim_ascii();
+    let mut negative = false;
+    // TeX's optional signs, each with white space after it.
+    while let Some(rest) = text.strip_prefix(['+', '-']) {
+        negative ^= text.starts_with('-');
+        text = rest.trim_ascii_start();
+    }
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let digits = text.trim_start_matches('0');
+    Some(match digits {
+        "" => 0,
+        _ if negative => 3,
+        "1" => 1,
+        "2" => 2,
+        _ => 3,
+    })
+}
+
+/// A TeX `<number>` at the start of `input`, after optional white space: `"`
+/// and uppercase hexadecimal digits, `'` and octal digits, or decimal digits,
+/// then the one optional space that ends it. With the rest of the input.
+fn tex_number(input: &str) -> Option<(u32, &str)> {
+    let input = input.trim_ascii_start();
+    let (radix, digits) = match input.as_bytes().first()? {
+        b'"' => (16, &input[1..]),
+        b'\'' => (8, &input[1..]),
+        _ => (10, input),
+    };
+    // TeX's hexadecimal digits are `0`–`9` and `A`–`F` only.
+    let len = digits
+        .bytes()
+        .take_while(|&byte| match radix {
+            16 => byte.is_ascii_digit() || (b'A'..=b'F').contains(&byte),
+            8 => (b'0'..=b'7').contains(&byte),
+            _ => byte.is_ascii_digit(),
+        })
+        .count();
+    if len == 0 {
+        return None;
+    }
+    let value = u32::from_str_radix(&digits[..len], radix).ok()?;
+    let rest = &digits[len..];
+    Some((value, rest.strip_prefix(' ').unwrap_or(rest)))
+}
+
+/// The delimiter that a `\delimiter` code names in LaTeX's fonts, by its low
+/// 24 bits (the small and the large variant; the class above them does not
+/// matter to a delimiter): those of LaTeX's and amsmath's delimiter commands
+/// and of the characters with a delimiter code. The null code `0` is none,
+/// `Some(None)`. Codes in a font family a package allocates (amssymb's
+/// corners) depend on the document and are not known.
+fn delimiter_code(code: u32) -> Option<Option<char>> {
+    Some(Some(match code & 0x00FF_FFFF {
+        0 => return Some(None),
+        0x02_8300 => '(',
+        0x02_9301 => ')',
+        0x05_B302 => '[',
+        0x05_D303 => ']',
+        0x02_F30E => '/',
+        0x26_A30C => '|',
+        0x26_B30D => '\u{2016}',
+        0x26_E30F => '\\',
+        0x26_6308 => '{',
+        0x26_7309 => '}',
+        0x26_830A => '\u{27E8}',
+        0x26_930B => '\u{27E9}',
+        0x26_2304 => '\u{230A}',
+        0x26_3305 => '\u{230B}',
+        0x26_4306 => '\u{2308}',
+        0x26_5307 => '\u{2309}',
+        0x22_2378 => '\u{2191}',
+        0x22_3379 => '\u{2193}',
+        0x26_C33F => '\u{2195}',
+        0x22_A37E => '\u{21D1}',
+        0x22_B37F => '\u{21D3}',
+        0x26_D377 => '\u{21D5}',
+        0x26_A33C => ARROWVERT,
+        0x26_B33D => ARROWVERT_DOUBLE,
+        0x33_E33E => BRACEVERT,
+        0x33_A33A => '\u{27EE}',
+        0x33_B33B => '\u{27EF}',
+        0x37_A340 => '\u{23B0}',
+        0x37_B341 => '\u{23B1}',
+        _ => return None,
+    }))
+}
+
+/// TeX's extensible pieces as delimiters: `\arrowvert` and `\bracevert` as
+/// MathJax spells them, and `\Arrowvert` as the parallel sign, apart from
+/// `\|` (U+2016): its large variants are wider in TeX's fonts.
+pub(crate) const ARROWVERT: char = '\u{23D0}';
+pub(crate) const ARROWVERT_DOUBLE: char = '\u{2225}';
+pub(crate) const BRACEVERT: char = '\u{23AA}';
 
 /// Whether `token`, the source of a `\genfrac` delimiter argument (see
 /// [`genfrac_delimiter_token`]), is a delimiter on its side (`left`). TeX
@@ -381,6 +491,12 @@ fn genfrac_delimiter_token(consumed: &str) -> &str {
 /// without a word: it is read as no delimiter, with a warning.
 pub(crate) fn is_genfrac_delimiter(token: &str, left: bool) -> bool {
     if let Some(name) = token.strip_prefix('\\') {
+        if let Some(code) = name.strip_prefix("delimiter") {
+            // `\delimiter` and a code this reader knows (see `delimiter_code`).
+            return tex_number(code).is_some_and(|(code, rest)| {
+                rest.trim_ascii().is_empty() && delimiter_code(code).is_some()
+            });
+        }
         // By the first two letters, to compare one or two names.
         return match name.as_bytes() {
             [b'{' | b'}' | b'|'] => true,
@@ -3015,12 +3131,22 @@ impl LatexCompactParser {
                         // math symbol (e.g. \langle, \Vert). Unknown command
                         // names are not valid delimiters and would produce
                         // unparseable output when written back.
+                        if name == "delimiter"
+                            && let Some((code, after)) = tex_number(after)
+                            && let Some(delimiter) = delimiter_code(code)
+                        {
+                            let sid = match delimiter {
+                                Some(ch) => self.push_char_str(ch),
+                                None => self.arena.push_str(""),
+                            };
+                            return Ok((after, sid));
+                        }
                         let ch = match name {
                             "backslash" => Some('\\'),
-                            // TeX's extensible pieces, spelled as MathJax does.
-                            "arrowvert" => Some('\u{23D0}'),
-                            "Arrowvert" => Some('\u{2016}'),
-                            "bracevert" => Some('\u{23AA}'),
+                            // TeX's extensible pieces (see `ARROWVERT`).
+                            "arrowvert" => Some(ARROWVERT),
+                            "Arrowvert" => Some(ARROWVERT_DOUBLE),
+                            "bracevert" => Some(BRACEVERT),
                             _ => latex_to_unicode(name).or_else(|| package_delimiter(name)),
                         }
                         .ok_or_else(|| {
@@ -5170,11 +5296,47 @@ impl LatexCompactParser {
                     } else {
                         Ok((input, self.arena.push_node(CompactNode::Symbol(kind, sid))))
                     }
+                } else if name == "delimiter"
+                    && let Some(parsed) = self.delimiter_symbol(input, name)
+                {
+                    Ok(parsed)
                 } else {
                     self.undefined_command(input, name)
                 }
             },
         }
+    }
+
+    /// `\delimiter` and a code this reader knows (see [`delimiter_code`])
+    /// as a math character: TeX sets its small variant with the code's class.
+    #[cold]
+    fn delimiter_symbol<'a>(&mut self, input: &'a str, name: &str) -> Option<(&'a str, NodeId)> {
+        // A single-token argument is `\delimiter` alone.
+        if self.single_token == Some(name.as_ptr() as usize) {
+            return None;
+        }
+        let (code, rest) = tex_number(input)?;
+        let ch = match delimiter_code(code)? {
+            // The null code is character 0 of family 0 in math: `\Gamma`.
+            None => {
+                let sid = self.push_char_str('\u{0393}');
+                return Some((rest, self.arena.push_node(CompactNode::Identifier(sid))));
+            },
+            // The small variants of the extensible pieces.
+            Some(ARROWVERT) => '|',
+            Some(ARROWVERT_DOUBLE) => '\u{2016}',
+            Some(ch) => ch,
+        };
+        let kind = match code >> 24 & 7 {
+            2 => SymbolKind::BinaryOp,
+            3 => SymbolKind::Relation,
+            4 => SymbolKind::Open,
+            5 => SymbolKind::Close,
+            6 => SymbolKind::Punctuation,
+            _ => SymbolKind::Ordinary,
+        };
+        let sid = self.push_char_str(ch);
+        Some((rest, self.arena.push_node(CompactNode::Symbol(kind, sid))))
     }
 
     /// A control word no table, package or macro defines, or one that is
@@ -6000,13 +6162,7 @@ impl LatexCompactParser {
                 },
             },
         };
-        let style = match style.map(str::trim) {
-            Some("0") => Some(0),
-            Some("1") => Some(1),
-            Some("2") => Some(2),
-            Some("3") => Some(3),
-            _ => None,
-        };
+        let style = style.and_then(genfrac_style);
 
         // Extract delimiter strings from the parsed nodes
         let left_s = self.genfrac_delimiter(left_id, left_token, true);
@@ -6077,8 +6233,11 @@ impl LatexCompactParser {
                 b"<" => "\u{27E8}".to_string(),
                 b">" => "\u{27E9}".to_string(),
                 // TeX's extensible pieces (`\arrowvert`, `\Arrowvert`,
-                // `\bracevert`) are symbols only after `\left`.
-                [b'\\', b'a' | b'A' | b'b', ..] if token.ends_with("vert") => {
+                // `\bracevert`) and a `\delimiter` code are other symbols
+                // than after `\left`.
+                [b'\\', b'a' | b'A' | b'b' | b'd', ..]
+                    if token.ends_with("vert") || token.starts_with("\\delimiter") =>
+                {
                     match self.parse_delimiter_into(token) {
                         Ok(("", sid)) => self.arena.str_val(sid).to_string(),
                         _ => String::new(),
@@ -6094,9 +6253,10 @@ impl LatexCompactParser {
                 },
                 _ => token.to_string(),
             };
-            // Only `.` is the null delimiter; another is never dropped unsaid.
+            // Only `.` and the null code are the null delimiter; another is
+            // never dropped unsaid.
             debug_assert!(
-                token == "." || !delimiter.is_empty(),
+                token == "." || token.starts_with("\\delimiter") || !delimiter.is_empty(),
                 "\\genfrac delimiter {token} read as none"
             );
             return delimiter;
@@ -6275,7 +6435,7 @@ impl LatexCompactParser {
         let (input, content_ids) = self.parse_until_right(input)?;
         let (input, close) = self.parse_delimiter_into(input)?;
 
-        let content = self.arena.push_children_deferred(&content_ids);
+        let content = self.fence_body(&content_ids);
         Ok((
             input,
             self.arena.push_node(CompactNode::Fenced {
@@ -6284,6 +6444,28 @@ impl LatexCompactParser {
                 content,
             }),
         ))
+    }
+
+    /// The body of fences that are not a fraction's own (`\left`…`\right`).
+    /// A fraction alone between delimiters is a generalized fraction with
+    /// them (`\binom`, `\genfrac`), whose delimiters TeX sizes by Rule 15e:
+    /// a fraction alone in the body of other fences stays in a group,
+    /// sized as the body by Rule 19.
+    fn fence_body(&mut self, ids: &[NodeId]) -> NodeSpan {
+        if let [only] = *ids
+            && matches!(
+                *self.arena.node(only),
+                CompactNode::Fraction {
+                    kind: FractionKind::NoBar | FractionKind::Delimited,
+                    ..
+                }
+            )
+        {
+            let group = self.arena.push_children_deferred(&[only]);
+            let row = self.arena.push_node(CompactNode::Row(group));
+            return self.arena.push_children_deferred(&[row]);
+        }
+        self.arena.push_children_deferred(ids)
     }
 
     fn parse_until_right<'a>(&mut self, input: &'a str) -> IResult<&'a str, SmallVec<[NodeId; 8]>> {
@@ -8014,7 +8196,7 @@ impl LatexCompactParser {
         let (input, arg_id) = self.parse_required_group(input)?;
         let open_sid = self.arena.push_str(open);
         let close_sid = self.arena.push_str(close);
-        let content = self.arena.push_children_deferred(&[arg_id]);
+        let content = self.fence_body(&[arg_id]);
         Ok((
             input,
             self.arena.push_node(CompactNode::Fenced {

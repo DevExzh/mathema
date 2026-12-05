@@ -668,15 +668,18 @@ fn symbols_in_braces_have_no_space() {
     }
 }
 
-/// XeLaTeX with unicode-math and Latin Modern Math at 10pt.
+/// XeLaTeX with unicode-math and Latin Modern Math at 10pt, but for the
+/// size of a fraction's delimiters, which is pdfLaTeX's (Rule 15e with
+/// cmsy10's `delim2`, 10.1pt): a bracket of the text size (10pt) is too
+/// short, as in pdfLaTeX, which takes `\big[` (12.67pt wide, 8.5pt high).
 #[test]
 fn fraction_delimiters_match_the_reference_style() {
     for (latex, style, width, height, depth) in [
         (
             "\\genfrac[]{0pt}{}{a}{b}",
             MathStyle::Text,
-            0.990,
-            0.753,
+            1.114,
+            0.800,
             0.352,
         ),
         ("\\binom{n-1}{k}", MathStyle::Text, 2.281, 0.909, 0.352),
@@ -3885,10 +3888,12 @@ fn fraction_fences_and_script_floors_match_isolated_xetex_boxes() {
             MathStyle::Display,
             (2.001, 1.446, 0.946),
         ),
+        // pdfLaTeX's delimiter size (see
+        // `fraction_delimiters_match_the_reference_style`).
         (
             r"\genfrac[]{}{}{a}{b}",
             MathStyle::Text,
-            (0.990, 0.750, 0.352),
+            (1.114, 0.800, 0.352),
         ),
         (
             r"\binom{\frac{\frac{\frac ab}{c}}{e}}{d}",

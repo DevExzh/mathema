@@ -1877,71 +1877,51 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
 
             if let [id] = content_ids
                 && let CompactNode::Fraction {
-                    kind: FractionKind::Delimited,
+                    kind: kind @ (FractionKind::Delimited | FractionKind::NoBar),
                     num,
                     den,
                     thickness,
                 } = *arena.node(*id)
-                && writes_as_genfrac_delimiter(open_str)
-                && writes_as_genfrac_delimiter(close_str)
+                && let Some(start) = generalized_fraction_start(kind, open_str, close_str)
+                // A `\middle` belongs to a `\left`…`\right` pair, which a
+                // generalized fraction would not write.
+                && (kind == FractionKind::Delimited
+                    || !(holds_middle(arena, num) || holds_middle(arena, den)))
             {
-                buf.push_str("\\genfrac");
-                // amsmath's `\genfrac` reads an empty delimiter beside another
-                // as no argument (TeX then takes the next token for the
-                // second delimiter): spell that null delimiter `.`.
-                let null = !(open_str.is_empty() && close_str.is_empty());
-                for delim in [open_str, close_str] {
-                    buf.push('{');
-                    if null || !delim.is_empty() {
-                        write_delim(buf, delim);
-                    }
-                    buf.push('}');
+                // Its delimiters are the fraction's own, sized by TeX's Rule
+                // 15e: `\binom` and `\genfrac`, never `\left`…`\right`.
+                // Like `\frac`, the argument braces already group each part;
+                // `write_node` would brace a multi-node row again.
+                match start {
+                    Some(start) => buf.push_str(start),
+                    None => {
+                        buf.push_str("\\genfrac");
+                        // amsmath's `\genfrac` reads an empty delimiter beside
+                        // another as no argument (TeX then takes the next token
+                        // for the second delimiter): spell that null delimiter
+                        // `.`.
+                        let null = !(open_str.is_empty() && close_str.is_empty());
+                        for delim in [open_str, close_str] {
+                            buf.push('{');
+                            if null || !delim.is_empty() {
+                                write_delim(buf, delim);
+                            }
+                            buf.push('}');
+                        }
+                        buf.push('{');
+                        if kind == FractionKind::NoBar {
+                            buf.push_str("0pt");
+                        } else if let Some(thickness) = thickness {
+                            write_rule_thickness(buf, thickness, *id);
+                        }
+                        buf.push_str("}{}{");
+                    },
                 }
-                buf.push('{');
-                if let Some(thickness) = thickness {
-                    write_rule_thickness(buf, thickness, *id);
-                }
-                buf.push_str("}{}{");
                 write_wrapped_content(buf, arena, num);
                 buf.push_str("}{");
                 write_wrapped_content(buf, arena, den);
                 buf.push('}');
                 return;
-            }
-
-            // A fenced barless fraction: `\binom`, or `\genfrac` with the
-            // `\brace`/`\brack` delimiters (both KaTeX and MathJax read
-            // these as `\genfrac` delimiters).
-            let command = match (open_str, close_str) {
-                ("(", ")") => Some("\\binom{"),
-                ("{", "}") => Some("\\genfrac\\{\\}{0pt}{}{"),
-                ("[", "]") => Some("\\genfrac[]{0pt}{}{"),
-                _ => None,
-            };
-            if let Some(command) = command
-                && content_ids.len() == 1
-            {
-                let child_id = content_ids[0];
-                if let CompactNode::Fraction {
-                    kind: FractionKind::NoBar,
-                    num,
-                    den,
-                    ..
-                } = *arena.node(child_id)
-                    // A `\middle` belongs to the `\left…\right` pair, which
-                    // `\binom` would not write.
-                    && !holds_middle(arena, num)
-                    && !holds_middle(arena, den)
-                {
-                    // Like `\frac`, the argument braces already group each
-                    // part; `write_node` would brace a multi-node row again.
-                    buf.push_str(command);
-                    write_wrapped_content(buf, arena, num);
-                    buf.push_str("}{");
-                    write_wrapped_content(buf, arena, den);
-                    buf.push('}');
-                    return;
-                }
             }
 
             buf.push_str("\\left");
@@ -4062,6 +4042,7 @@ fn delimiter_command(ch: char, kind: Option<SymbolKind>) -> Option<&'static str>
         ('\u{2016}', Some(SymbolKind::Open)) => return Some("lVert"),
         ('\u{2016}', Some(SymbolKind::Close)) => return Some("rVert"),
         ('\u{23D0}', _) => return Some("arrowvert"),
+        ('\u{2225}', _) => return Some("Arrowvert"),
         ('\u{23AA}', _) => return Some("bracevert"),
         _ if ch.is_ascii() || ch == '\u{2016}' => return None,
         _ => {},
@@ -4240,6 +4221,29 @@ fn writes_as_delimiter(delim: &str) -> bool {
     }
 }
 
+/// How a generalized fraction of `kind` between `open` and `close` starts,
+/// up to its numerator, if the reader reads it back so: `Some(None)` for the
+/// `\genfrac` with its delimiters, thickness and empty style written out, or
+/// `Some(Some(start))` for a shorter spelling (`\binom`). A barless one with
+/// neither delimiter stays in `\left.`…`\right.`.
+fn generalized_fraction_start(
+    kind: FractionKind,
+    open: &str,
+    close: &str,
+) -> Option<Option<&'static str>> {
+    if kind == FractionKind::NoBar {
+        match (open, close) {
+            ("(", ")") => return Some(Some("\\binom{")),
+            // Both KaTeX and MathJax read these as `\genfrac` delimiters.
+            ("{", "}") => return Some(Some("\\genfrac\\{\\}{0pt}{}{")),
+            ("[", "]") => return Some(Some("\\genfrac[]{0pt}{}{")),
+            ("", "") => return None,
+            _ => {},
+        }
+    }
+    (writes_as_genfrac_delimiter(open) && writes_as_genfrac_delimiter(close)).then_some(None)
+}
+
 /// Whether `delim` is written as a `\genfrac` delimiter that the reader takes
 /// as one on either side: nothing, or what [`write_delim`] spells it as is a
 /// delimiter TeX takes (see `latex::parse::is_genfrac_delimiter`; the test
@@ -4272,6 +4276,7 @@ fn writes_as_genfrac_delimiter(delim: &str) -> bool {
             | '\u{21D1}'
             | '\u{21D3}'
             | '\u{21D5}'
+            | '\u{2225}'
             | '\u{2308}'..='\u{230B}'
             | '\u{231C}'..='\u{231F}'
             | '\u{23AA}'
@@ -4653,7 +4658,15 @@ fn row_contains_style_switch(arena: &AstArena, span: NodeSpan, depth: usize) -> 
 /// color, a script, an array cell, …) outside any nested fence, which owns
 /// its own `\middle`s.
 fn holds_middle(arena: &AstArena, id: NodeId) -> bool {
-    let mut stack = vec![id];
+    // A leaf, as a fraction's part often is, holds nothing.
+    if let CompactNode::Number(_)
+    | CompactNode::Identifier(_)
+    | CompactNode::Symbol(..)
+    | CompactNode::Text(..) = *arena.node(id)
+    {
+        return false;
+    }
+    let mut stack: smallvec::SmallVec<[NodeId; 8]> = smallvec::smallvec![id];
     while let Some(id) = stack.pop() {
         let node = arena.node(id);
         match *node {
@@ -7544,7 +7557,10 @@ mod tests {
             (r"\big\uparrow", r"\big\uparrow"),
             (r"\big<", r"\big\langle"),
             (r"\mathopen{\big(}x\mathclose{\big)}", r"\bigl(x\bigr)"),
-            (r"\big\Arrowvert\big\arrowvert", r"\big\|\big\arrowvert"),
+            (
+                r"\big\Arrowvert\big\arrowvert",
+                r"\big\Arrowvert\big\arrowvert",
+            ),
             (r"\Bigl\bracevert x", r"\Bigl\bracevert x"),
             (
                 r"\big\ulcorner x\big\urcorner",
@@ -7567,7 +7583,7 @@ mod tests {
             (r"\left⟦ a\right⟧x", r"\left\llbracket a \right\rrbracket x"),
             (
                 r"\left\Arrowvert x\right\bracevert",
-                r"\left\| x \right\bracevert",
+                r"\left\Arrowvert x \right\bracevert",
             ),
             (
                 r"\left\langle x\middle⦀ y\right.",

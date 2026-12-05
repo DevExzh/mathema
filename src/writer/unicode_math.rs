@@ -8967,6 +8967,8 @@ mod tests {
         // `|` and `‖` are fences, whichever side.
         "Vert",
         "vert",
+        "Arrowvert",
+        "arrowvert",
         "textbar",
         "lVert",
         "lvert",

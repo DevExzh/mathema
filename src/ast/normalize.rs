@@ -594,6 +594,17 @@ fn normalize_node_depth_with_identifiers(node: &mut MathNode, depth: usize, rule
             }
         },
 
+        MathNode::Fenced { content, .. }
+            if matches!(content.as_slice(), [FencedItem::Element(MathNode::Row(group))]
+                if matches!(group.as_slice(), [fraction] if is_fence_sized_fraction_math(fraction))) =>
+        {
+            // The group keeps the fences from being the fraction's own (see
+            // `fenced_group_fraction`).
+            if let [FencedItem::Element(MathNode::Row(group))] = content.as_mut_slice() {
+                normalize_node_depth_with_identifiers(&mut group[0], d + 1, rules);
+            }
+        },
+
         MathNode::Fenced { content, .. } => {
             // As in the compact normalizer, what is between middle delimiters
             // is a row.
@@ -1707,6 +1718,46 @@ fn merge_runs(
     out.unwrap_or(ids)
 }
 
+/// A fraction whose delimiters TeX sizes by Rule 15e when it is alone between
+/// them: barless (`\binom`), or ruled `\genfrac`.
+fn is_fence_sized_fraction(arena: &AstArena, id: NodeId) -> bool {
+    matches!(
+        *arena.node(id),
+        CompactNode::Fraction {
+            kind: FractionKind::NoBar | FractionKind::Delimited,
+            ..
+        }
+    )
+}
+
+/// Heap form of [`is_fence_sized_fraction`].
+fn is_fence_sized_fraction_math(node: &MathNode) -> bool {
+    matches!(
+        node,
+        MathNode::Fraction {
+            kind: FractionKind::NoBar | FractionKind::Delimited,
+            ..
+        }
+    )
+}
+
+/// The fraction in fences whose body is a group of that fraction alone
+/// (`\left(a\atop b\right)`): the fences are not the fraction's own, as
+/// they are when it is alone between them (`\binom`), and TeX sizes them as
+/// any body's (Rule 19) and not as a fraction's (Rule 15e). The group stays.
+fn fenced_group_fraction(arena: &AstArena, content: NodeSpan) -> Option<NodeId> {
+    let [group] = *arena.children(content) else {
+        return None;
+    };
+    let CompactNode::Row(inner) = *arena.node(group) else {
+        return None;
+    };
+    match *arena.children(inner) {
+        [fraction] if is_fence_sized_fraction(arena, fraction) => Some(fraction),
+        _ => None,
+    }
+}
+
 /// Normalize a single compact node. May replace it in-place via `arena.node_mut`.
 fn normalize_compact_node_with_identifiers(
     arena: &mut AstArena,
@@ -1751,6 +1802,15 @@ fn normalize_compact_node_with_identifiers(
                 _ => new_span,
             };
             *arena.node_mut_in_place(id) = CompactNode::Styled(style, new_span);
+        },
+
+        CompactNode::Fenced {
+            open: _,
+            close: _,
+            content,
+        } if let Some(fraction) = fenced_group_fraction(arena, content) => {
+            // The group keeps the fences from being the fraction's own.
+            normalize_compact_node_with_identifiers(arena, fraction, d + 1, rules)?;
         },
 
         CompactNode::Fenced {

@@ -1305,6 +1305,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A large operator used as a `\genfrac` delimiter in a group (`{\int}`, or
   the `{∫}` the LaTeX writer spells) is the delimiter, as the bare `\int`
   is; it was dropped, so the written fraction lost it on rereading.
+- A generalized fraction's delimiters are its own, which TeX sizes by Rule
+  15e, and the LaTeX writer keeps them so: a barless one between any
+  delimiters `\genfrac` takes is written `\genfrac{(}{]}{0pt}{}{a}{b}` (it
+  was `\left( \genfrac{}{}{0pt}{}{a}{b} \right]`, sized by Rule 19), and the
+  ruled infix `\overwithdelims` and `\abovewithdelims` are `\genfrac`s with
+  a rule, as in pdfLaTeX, in the SVG and in LaTeX (`\genfrac{(}{)}{}{}{a}{b}`
+  for `{a \overwithdelims() b}`; they were `\left(`…`\right)`). A barless
+  fraction alone in `\left`…`\right` (`\left(a\atop b\right]`, also in a
+  paired delimiter such as `\abs`) stays there, in a group the normalizer
+  keeps; it was written as `\binom` or the `\genfrac`, and drawn so.
+- The SVG sizes a fraction's delimiters as pdfLaTeX does in every style:
+  `delim2` is cmsy's of the style (10.1pt, 8.1pt, 7.1pt; the script sizes
+  were amsmath's XeTeX factors), and they are centred on the axis of the
+  style (they were on the text axis). `\genfrac(){0pt}{2}{a}{b}` is
+  11.65pt wide and 6.73pt + 3.23pt tall, as in pdfLaTeX (11.65pt, 6.75pt +
+  3.25pt; it was 12.31pt and 7.97pt + 2.97pt).
+- `\arrowvert`, `\Arrowvert` and `\bracevert` are math characters anywhere
+  (`|`, `\Vert`, the brace extension, as TeX sets their small variants),
+  not undefined commands, also as a `\genfrac` argument. As a delimiter
+  `\Arrowvert` is kept apart from `\|` (written `\Arrowvert`, as the
+  parallel sign U+2225 in the tree and in MathML): its larger variants are
+  wider in pdfLaTeX (`\big\Arrowvert` 7.78pt, `\big\|` 5.56pt). A `\left\parallel`
+  is written `\left\Arrowvert`.
+- `\delimiter` with the code of one of LaTeX's delimiters (`"4266308`,
+  octal and decimal codes too) is that delimiter after `\left`, `\big` and
+  in `\genfrac`, and a math character of its class elsewhere; the null code
+  is the null delimiter. Other codes stay undefined.
+- A `\relax` after a `\genfrac` delimiter is skipped as one before it is
+  (`\genfrac{\lbrace\relax}{)}…` keeps its brace; it was the null delimiter),
+  and the style argument is read as amsmath's `\ifcase` reads it: any
+  integer, past `2` (or negative) scriptscript style.
 - A framed box with a fully transparent fill and no border color keeps its
   frame, drawn in the text's color, in pdfLaTeX, OMML, MTEF and UnicodeMath
   output (`<menclose notation="box" mathbackground="transparent">` was
