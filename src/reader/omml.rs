@@ -1011,9 +1011,9 @@ impl<'i> Parser<'i> {
     /// Read a property element that carries only `val` and no content.
     fn leaf(&mut self, el: &Elem<'_>) -> Result<Option<String>> {
         let val = self.attr(el, "val")?;
-        let name = el.qname().to_owned();
-        while let Some(child) = self.next_child(&name)? {
-            self.unknown(&child, &name)?;
+        let name = el.qname();
+        while let Some(child) = self.next_child(name)? {
+            self.unknown(&child, name)?;
         }
         Ok(val)
     }
@@ -1731,11 +1731,11 @@ impl<'i> Parser<'i> {
     }
 
     fn text_content(&mut self, el: &Elem<'_>, text: &mut String) -> Result<()> {
-        let name = el.qname().to_owned();
+        let name = el.qname();
         loop {
             match self.next_item()? {
                 Item::Text(t) => text.push_str(&t),
-                Item::Start(child) => self.unknown(&child, &name)?,
+                Item::Start(child) => self.unknown(&child, name)?,
                 Item::End => return Ok(()),
                 Item::Eof => return Err(omml_err(format!("unexpected end of input in <{name}>"))),
             }
