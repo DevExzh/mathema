@@ -701,3 +701,24 @@ fn a_class_atom_written_as_its_content_is_classed_as_its_content() {
         assert_eq!(applications(&marked), 1, "{latex}: {marked}");
     }
 }
+
+#[test]
+fn a_composed_relation_ends_the_argument_after_a_reread_too() {
+    // `\colonapprox` is `<mo>∶≈</mo>`, which read back as an ordinary
+    // symbol: the relation ended the argument of `sh` on the first write,
+    // the ordinary symbol not on the second. It reads back as the relation.
+    for latex in [
+        r"\sh D\colonapprox",
+        r"\let\\\sh\\D\colonapprox",
+        r"\operatorname{supp} x \Colonsim y",
+        r"\operatorname{supp} x \approxcoloncolon y",
+        r"\operatorname{supp} x \mathord{\colonapprox} y",
+    ] {
+        assert!(settles(latex), "{latex}");
+    }
+    let marked = from_latex(r"\sh D\colonapprox")
+        .unwrap()
+        .to_mathml_with(&on())
+        .unwrap();
+    assert_eq!(applications(&marked), 1, "{marked}");
+}

@@ -3131,6 +3131,18 @@ impl<'a> MathmlCompactParser<'a> {
             let mut buf = [0u8; 4];
             let sid = self.arena.push_str(letter.encode_utf8(&mut buf));
             self.arena.push_node(CompactNode::Identifier(sid))
+        } else if kind != SymbolKind::Relation
+            && let Some(atom_type) = compound_atom_type(kind)
+            && crate::unicode::operators::is_compound_relation(name)
+        {
+            // A relation a package composes of glyphs, in another class
+            // (`\mathord{\colonapprox}`): its command spells only the
+            // relation, so it is the relation in a class atom.
+            let content = self
+                .arena
+                .push_node(CompactNode::Symbol(SymbolKind::Relation, sid));
+            self.arena
+                .push_node(CompactNode::MathAtom { atom_type, content })
         } else {
             self.arena.push_node(CompactNode::Symbol(kind, sid))
         };
@@ -5429,6 +5441,18 @@ fn fence_attr_value(raw: &str) -> std::borrow::Cow<'_, str> {
     } else {
         raw.into()
     }
+}
+
+/// The class atom that gives a symbol of `kind` its class.
+fn compound_atom_type(kind: SymbolKind) -> Option<MathAtomType> {
+    Some(match kind {
+        SymbolKind::Ordinary => MathAtomType::Ord,
+        SymbolKind::BinaryOp => MathAtomType::Bin,
+        SymbolKind::Punctuation => MathAtomType::Punct,
+        SymbolKind::Open => MathAtomType::Open,
+        SymbolKind::Close => MathAtomType::Close,
+        _ => return None,
+    })
 }
 
 /// Read the small attribute subset used by an operator in one pass. Attribute

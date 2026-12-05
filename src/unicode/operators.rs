@@ -390,28 +390,71 @@ pub(crate) struct MoClass {
 
 /// Resolve the default class of `<mo>` text. A lone glyph outside the operator
 /// list takes its operator class from the symbol table (`≨` is a relation, `⋒`
-/// a binary operator), so `<mo>` keeps operator spacing in TeX output.
+/// a binary operator), so `<mo>` keeps operator spacing in TeX output. A
+/// relation a package composes of several glyphs (mathtools' `\colonapprox`,
+/// `∶≈`, and `\eqcolon`, `−∶`, whose first glyph the list has as a binary
+/// operator) is that relation again.
 pub(crate) fn mo_class(text: &str) -> MoClass {
     use crate::ast::SymbolKind;
     let listed = listed_mo_kind(text);
-    let kind = listed
-        .or_else(|| single_char(text.trim()).and_then(crate::unicode::symbols::operator_glyph_kind))
-        .unwrap_or(SymbolKind::Ordinary);
-    MoClass { listed, kind }
+    // A listed glyph, the common case, is shorter than any compound: trim
+    // only past it.
+    let kind = if listed.is_some() && text.len() < 4 {
+        listed
+    } else {
+        let trimmed = text.trim();
+        match single_char(trimmed) {
+            Some(ch) => listed.or_else(|| crate::unicode::symbols::operator_glyph_kind(ch)),
+            None if is_compound_relation(trimmed) => Some(SymbolKind::Relation),
+            None => listed,
+        }
+    };
+    MoClass {
+        listed,
+        kind: kind.unwrap_or(SymbolKind::Ordinary),
+    }
+}
+
+/// The relations mathtools composes of two glyphs (`\colonapprox` is `∶≈`),
+/// each the text of one command; a test keeps them in step with the package.
+const COMPOUND_RELATIONS: [&str; 13] = [
+    "\u{2236}\u{2212}",
+    "\u{2237}\u{2212}",
+    "\u{2212}\u{2236}",
+    "\u{2212}\u{2237}",
+    "=\u{2237}",
+    "\u{2236}\u{2248}",
+    "\u{2237}\u{2248}",
+    "\u{2236}\u{223C}",
+    "\u{2237}\u{223C}",
+    "\u{2248}\u{2236}",
+    "\u{2248}\u{2237}",
+    "\u{223C}\u{2236}",
+    "\u{223C}\u{2237}",
+];
+
+/// Whether `text` is a relation a package composes of several glyphs.
+#[inline]
+pub(crate) fn is_compound_relation(text: &str) -> bool {
+    matches!(text.len(), 4 | 6) && COMPOUND_RELATIONS.contains(&text)
 }
 
 /// Whether an explicit `data-mjx-texclass` on `<mo>` replaces its default
 /// class: any lone glyph except listed fences, delimiters and
-/// large operators, which keep their reader-specific handling.
+/// large operators, which keep their reader-specific handling, and a
+/// relation a package composes of several glyphs.
 pub(crate) fn mo_texclass_overrides(text: &str, class: MoClass) -> bool {
     use crate::ast::SymbolKind;
-    single_char(text.trim()).is_some()
-        && class.listed.is_none_or(|kind| {
-            matches!(
-                kind,
-                SymbolKind::Relation | SymbolKind::BinaryOp | SymbolKind::Punctuation
-            )
-        })
+    let text = text.trim();
+    if single_char(text).is_none() {
+        return class.kind == SymbolKind::Relation && is_compound_relation(text);
+    }
+    class.listed.is_none_or(|kind| {
+        matches!(
+            kind,
+            SymbolKind::Relation | SymbolKind::BinaryOp | SymbolKind::Punctuation
+        )
+    })
 }
 
 /// The class an `<mo>` marked `data-mjx-texclass="…"` with this `kind` reads
@@ -607,6 +650,33 @@ fn listed_mo_kind(text: &str) -> Option<crate::ast::SymbolKind> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn compound_relations_are_the_packages_relations_of_several_glyphs() {
+        use crate::ast::SymbolKind;
+        let mut from_packages: Vec<&str> = crate::latex::packages::PACKAGE_SYMBOLS
+            .iter()
+            .flat_map(|table| table.iter())
+            .filter(|&&(_, text, class)| {
+                class == SymbolKind::Relation && text.chars().nth(1).is_some()
+            })
+            .map(|&(_, text, _)| text)
+            .collect();
+        from_packages.sort_unstable();
+        from_packages.dedup();
+        let mut listed = super::COMPOUND_RELATIONS.to_vec();
+        listed.sort_unstable();
+        assert_eq!(listed, from_packages);
+        for text in super::COMPOUND_RELATIONS {
+            // Each is written with its command, and read back as a relation.
+            assert!(
+                crate::latex::packages::package_command_for_symbol(text, SymbolKind::Relation)
+                    .is_some(),
+                "{text}"
+            );
+            assert_eq!(super::mo_class(text).kind, SymbolKind::Relation, "{text}");
+        }
+    }
+
     use super::*;
 
     #[test]

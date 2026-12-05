@@ -190,6 +190,108 @@ fn colon_compounds_keep_every_glyph() {
 }
 
 #[test]
+fn colon_compounds_read_back_from_mathml_as_relations() {
+    // `<mo>∶≈</mo>` is the one relation mathtools and KaTeX compose of the
+    // two glyphs, as `<mo>≈∶</mo>` was already; with a class marker it is
+    // that relation in a class atom.
+    let latex = |mathml: &str| {
+        mathema::from_mathml(&format!("<math>{mathml}</math>"))
+            .unwrap()
+            .to_latex()
+            .unwrap()
+    };
+    for (command, glyphs) in [
+        ("colonapprox", "\u{2236}\u{2248}"),
+        ("Colonsim", "\u{2237}\u{223C}"),
+        ("coloneq", "\u{2236}\u{2212}"),
+        ("Eqcolon", "\u{2212}\u{2237}"),
+        ("approxcolon", "\u{2248}\u{2236}"),
+    ] {
+        assert_eq!(
+            latex(&format!("<mi>a</mi><mo>{glyphs}</mo><mi>b</mi>")),
+            format!(r"a\{command} b"),
+            "{command}"
+        );
+        let marked = format!(r#"<mi>a</mi><mo data-mjx-texclass="ORD">{glyphs}</mo><mi>b</mi>"#);
+        assert_eq!(
+            latex(&marked),
+            format!(r"a\mathord{{\{command}}}b"),
+            "{command}"
+        );
+    }
+    // Two glyphs no package composes keep the reading they had.
+    assert_eq!(
+        latex("<mi>a</mi><mo>\u{2248}\u{2248}</mo><mi>b</mi>"),
+        "a\\mathrel{\u{2248}\u{2248}} b"
+    );
+    // A class atom around one is written with its class, and keeps it.
+    for input in [
+        r"\mathord{\colonapprox}x",
+        r"a\mathbin{\Colonsim} b",
+        r"\mathpunct{\coloneq}x",
+    ] {
+        let parsed = from_latex(input).unwrap();
+        let mathml = parsed.to_mathml().unwrap();
+        assert!(mathml.contains("data-mjx-texclass"), "{input}: {mathml}");
+        let again = mathema::from_mathml(&mathml).unwrap();
+        assert_eq!(again.to_mathml().unwrap(), mathml, "{input}");
+    }
+}
+
+#[test]
+fn colon_compounds_in_every_class_atom_are_stable_through_mathml() {
+    // A class marker on a compound's `<mo>` is the relation in a class atom:
+    // read as the bare glyphs, the LaTeX writer spelt them out and they
+    // read back as two symbols.
+    const COMPOUNDS: [&str; 13] = [
+        "coloneq",
+        "Coloneq",
+        "eqcolon",
+        "Eqcolon",
+        "Eqqcolon",
+        "colonapprox",
+        "Colonapprox",
+        "colonsim",
+        "Colonsim",
+        "approxcolon",
+        "approxcoloncolon",
+        "simcolon",
+        "simcoloncolon",
+    ];
+    const WRAPPERS: [&str; 8] = [
+        "mathord",
+        "mathbin",
+        "mathrel",
+        "mathpunct",
+        "mathopen",
+        "mathclose",
+        "mathinner",
+        "mathop",
+    ];
+    for compound in COMPOUNDS {
+        for wrapper in WRAPPERS {
+            let input = format!(r"a\{wrapper}{{\{compound}}}b");
+            let parsed = from_latex(&input).unwrap();
+            let mathml = parsed.to_mathml().unwrap();
+            let read = mathema::from_mathml(&mathml).unwrap();
+            let latex = read.to_latex().unwrap();
+            assert!(
+                latex.contains(&format!(r"\{compound}")),
+                "{input}: {mathml} -> {latex}"
+            );
+            let again = from_latex(&latex).unwrap().to_latex().unwrap();
+            assert_eq!(again, latex, "{input}: {mathml}");
+            assert_eq!(
+                from_latex(&latex).unwrap().to_mathml().unwrap(),
+                mathml,
+                "{input}"
+            );
+            assert_eq!(read.to_mathml().unwrap(), mathml, "{input}");
+        }
+    }
+}
+
+#[test]
 fn and_is_a_binary_ampersand() {
     let parsed = from_latex(r"a \And b").unwrap();
     assert_eq!(parsed.to_latex().unwrap(), r"a\And b");
