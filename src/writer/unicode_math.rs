@@ -678,11 +678,25 @@ fn unicode_math_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
             "UnicodeMath has no source-level StructuredOperator marker; the body and representable bounds were written with standard grouping and script syntax".into(),
         ),
         CompactNode::Array { .. } => table_loss(arena, node),
+        // A grouped space is read back as an ordinary atom, not an inner one.
+        CompactNode::MathAtom {
+            atom_type: MathAtomType::Inner,
+            content,
+        } if matches!(*arena.node(*content), CompactNode::Space(_)) => {
+            Some("UnicodeMath does not preserve the math atom spacing class".into())
+        },
         // An inner atom is written `〖…〗`, which is read as one.
         CompactNode::MathAtom {
             atom_type: MathAtomType::Inner,
             ..
         } => None,
+        // A grouped space is written as one.
+        CompactNode::MathAtom {
+            atom_type: MathAtomType::Ord,
+            content,
+        } if matches!(*arena.node(*content), CompactNode::Space(_)) => None,
+        // TeX's empty ordinary atom is written U+200B, which is read as one.
+        CompactNode::MathAtom { .. } if crate::ast::normalize::is_empty_ordinary_node(arena, node) => None,
         // An opening or closing delimiter is read back as one.
         CompactNode::MathAtom {
             atom_type: atom_type @ (MathAtomType::Open | MathAtomType::Close),
@@ -1003,7 +1017,10 @@ impl UnicodeMathLossVisitor {
                     self.visit_node(arena, content);
                     continue;
                 },
-                CompactNode::Row(span) if ids.len() > 1 && groups_operators(arena, span) => {
+                CompactNode::Row(span)
+                    if (ids.len() > 1 || arena.children(span).len() == 1)
+                        && groups_operators(arena, span) =>
+                {
                     self.diagnostics.push(Diagnostic {
                         kind: DiagnosticKind::Warning,
                         message: "UnicodeMath has no ordinary group ({…}); its content was written in line and is read back with the spacing of its operators".into(),
@@ -2098,7 +2115,14 @@ fn groups_operators(arena: &AstArena, span: crate::ast::compact::NodeSpan) -> bo
     ) || matches!(
         kind(children.last()),
         Some(SymbolKind::Relation | SymbolKind::BinaryOp | SymbolKind::Punctuation)
-    )
+    ) || matches!(*children, [only] if matches!(
+        *arena.node(only),
+        CompactNode::Subscript { .. }
+            | CompactNode::Superscript { .. }
+            | CompactNode::SubSup { .. }
+            | CompactNode::PreScripts { .. }
+    ) && !crate::ast::normalize::is_ordinary(arena, only, 0))
+        || crate::ast::normalize::group_edges_keep_class(arena, children)
 }
 
 /// How UTN #28 section 3.1 writes a `\middle` delimiter: `│` for a bar,
@@ -3296,6 +3320,41 @@ fn write_node(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
             write_script_arg(out, sup, style.sup());
         },
 
+        // A group base (`{}^2{\quad}`) is read back as the script of an
+        // empty base, which TeX sets as an atom of its own: `〖〗^2` and then
+        // the group.
+        MathNode::PreScripts {
+            base,
+            pre_sub,
+            pre_sup,
+        } if matches!(
+            **base,
+            MathNode::MathAtom {
+                atom_type: MathAtomType::Ord,
+                ..
+            }
+        ) =>
+        {
+            let empty = Box::new(MathNode::Row(Vec::new()));
+            let script = match (pre_sub, pre_sup) {
+                (Some(sub), Some(sup)) => MathNode::SubSup {
+                    base: empty,
+                    sub: sub.clone(),
+                    sup: sup.clone(),
+                },
+                (Some(sub), None) => MathNode::Subscript {
+                    base: empty,
+                    sub: sub.clone(),
+                },
+                (None, Some(sup)) => MathNode::Superscript {
+                    base: empty,
+                    sup: sup.clone(),
+                },
+                (None, None) => MathNode::Row(Vec::new()),
+            };
+            write_node(out, &script, style);
+            write_node(out, base, style);
+        },
         MathNode::PreScripts {
             base,
             pre_sub,
@@ -3560,6 +3619,15 @@ fn write_node(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
             atom_type: MathAtomType::Inner,
             content,
         } => {
+            out.push('〖');
+            write_node(out, content, style);
+            out.push('〗');
+        },
+        // A grouped space is read back as an ordinary atom around it.
+        MathNode::MathAtom {
+            atom_type: MathAtomType::Ord,
+            content,
+        } if matches!(**content, MathNode::Space(_)) => {
             out.push('〖');
             write_node(out, content, style);
             out.push('〗');
@@ -4622,6 +4690,8 @@ fn prime_superscript<'a>(
     sup: &'a MathNode,
 ) -> Option<(&'a [MathNode], Option<&'a MathNode>)> {
     let is_prime = |node: &MathNode| matches!(node, MathNode::Symbol(SymbolKind::Ordinary, glyph) if is_prime_glyph(glyph));
+    // A group base is written as what it holds (`{-}′` as `−^′`).
+    let base = select_mathchoice(base, MathStyle::Text);
     // Primes right after an n-ary operator are its limit.
     if matches!(base, MathNode::Nary { .. }) {
         return None;
@@ -5668,7 +5738,8 @@ fn select_mathchoice(node: &MathNode, style: MathStyle) -> &MathNode {
             // These write as their content.
             MathNode::MathAtom { atom_type, content }
                 if *atom_type != MathAtomType::Inner
-                    && !matches!(&**content, MathNode::Row(children) if children.is_empty()) =>
+                    && !matches!(&**content, MathNode::Row(children) if children.is_empty())
+                    && !matches!(&**content, MathNode::Space(_)) =>
             {
                 node = content;
             },
@@ -6621,8 +6692,15 @@ fn operand_edge_c(arena: &AstArena, id: NodeId) -> OperandEdge {
             OperandEdge::NaryOperator
         },
         CompactNode::Symbol(_, sid) => symbol_edge(arena.str_val(sid)),
-        // Leading scripts end where their base ends.
-        CompactNode::PreScripts { base, .. } => operand_edge_c(arena, base),
+        // Leading scripts end where their base ends, and a group base
+        // (`〖〗^2∑ x`) as what it holds.
+        CompactNode::PreScripts { base, .. } => match *arena.node(base) {
+            CompactNode::MathAtom {
+                atom_type: MathAtomType::Ord,
+                ..
+            } => operand_edge_c(arena, select_mathchoice_c(arena, base, MathStyle::Text)),
+            _ => operand_edge_c(arena, base),
+        },
         // So is an n-ary operator with its n-aryand.
         CompactNode::Subscript { base, .. }
         | CompactNode::Superscript { base, .. }
@@ -7168,6 +7246,32 @@ fn write_node_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
             write_script_arg_c(out, arena, sup, style.sup());
         },
 
+        // A group base (`{}^2{\quad}`) is read back as the script of an
+        // empty base, which TeX sets as an atom of its own: `〖〗^2` and then
+        // the group.
+        CompactNode::PreScripts {
+            base,
+            pre_sub,
+            pre_sup,
+        } if matches!(
+            *arena.node(base),
+            CompactNode::MathAtom {
+                atom_type: MathAtomType::Ord,
+                ..
+            }
+        ) =>
+        {
+            out.push_str("〖〗");
+            if pre_sub.is_some() {
+                out.push('_');
+                write_script_arg_c(out, arena, pre_sub, style.sub());
+            }
+            if pre_sup.is_some() {
+                out.push('^');
+                write_script_arg_c(out, arena, pre_sup, style.sup());
+            }
+            write_node_c(out, arena, base, style);
+        },
         CompactNode::PreScripts {
             base,
             pre_sub,
@@ -7426,6 +7530,15 @@ fn write_node_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
             atom_type: MathAtomType::Inner,
             content,
         } => {
+            out.push('〖');
+            write_node_c(out, arena, content, style);
+            out.push('〗');
+        },
+        // A grouped space is read back as an ordinary atom around it.
+        CompactNode::MathAtom {
+            atom_type: MathAtomType::Ord,
+            content,
+        } if matches!(*arena.node(content), CompactNode::Space(_)) => {
             out.push('〖');
             write_node_c(out, arena, content, style);
             out.push('〗');
@@ -7921,6 +8034,8 @@ fn prime_superscript_c(
         matches!(*arena.node(id), CompactNode::Symbol(SymbolKind::Ordinary, sid)
             if is_prime_glyph(arena.str_val(sid)))
     };
+    // A group base is written as what it holds (`{-}′` as `−^′`).
+    let base = select_mathchoice_c(arena, base, MathStyle::Text);
     // Primes right after an n-ary operator are its limit.
     if matches!(*arena.node(base), CompactNode::Nary { .. }) {
         return None;
@@ -8235,7 +8350,8 @@ fn select_operand_c(arena: &AstArena, id: NodeId, style: MathStyle) -> NodeId {
             CompactNode::Row(span) if arena.children(span).len() == 1 => arena.children(span)[0],
             CompactNode::MathAtom { atom_type, content }
                 if atom_type != MathAtomType::Inner
-                    && !matches!(*arena.node(content), CompactNode::Row(span) if span.is_empty()) =>
+                    && !matches!(*arena.node(content), CompactNode::Row(span) if span.is_empty())
+                    && !matches!(*arena.node(content), CompactNode::Space(_)) =>
             {
                 content
             },

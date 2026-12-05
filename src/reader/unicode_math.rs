@@ -1031,6 +1031,15 @@ impl CompactParser {
             {
                 false
             },
+            // A space takes a script only in a group (`〖 〗_x/x`), which
+            // is one factor.
+            CompactNode::Subscript { base, .. }
+            | CompactNode::Superscript { base, .. }
+            | CompactNode::SubSup { base, .. }
+                if matches!(*self.arena.node(base), CompactNode::Space(_)) =>
+            {
+                false
+            },
             // A scripted operator is still an operator (`(^2)+`, `+_1`).
             CompactNode::PreScripts { base, .. }
             | CompactNode::Subscript { base, .. }
@@ -2342,6 +2351,22 @@ impl CompactParser {
                 return Ok((rest, self.push_node(CompactNode::Row(NodeSpan::EMPTY))));
             }
             let base = self.flatten_single(&children);
+            // A grouped space is how the writer gives a space a script
+            // (`〖\u{2009}〗^2`, LaTeX `{\,}^2`), and alone TeX's ordinary
+            // atom around it (`{\quad}`).
+            if matches!(*self.arena.node(base), CompactNode::Space(_))
+                && !bound
+                && unicode_accent_suffix(rest).is_none()
+            {
+                if is_base {
+                    return Ok((rest, base));
+                }
+                let atom = self.push_node(CompactNode::MathAtom {
+                    atom_type: MathAtomType::Ord,
+                    content: base,
+                });
+                return Ok((rest, atom));
+            }
             // One atom that only needed the group to take an accent or a
             // bound whole (`〖x_1〗̂`, `〖a+b〗┴→`) is its base itself.
             if (unicode_accent_suffix(rest).is_some() || rest.starts_with(['┬', '┴']))

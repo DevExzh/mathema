@@ -2451,7 +2451,11 @@ impl<'i> Parser<'i> {
             if idx > 0 {
                 content.push(self.arena.push_node(CompactNode::Middle(sep_sid)));
             }
-            content.push(id);
+            // An element is a list of the fence, not a group in it.
+            match *self.arena.node(id) {
+                CompactNode::Row(span) => content.extend_from_slice(self.arena.children(span)),
+                _ => content.push(id),
+            }
         }
         let content = checked_span(&mut self.arena, &content)?;
         let open = self.arena.push_str(&open);

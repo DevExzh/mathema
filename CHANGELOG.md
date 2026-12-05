@@ -433,8 +433,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   without the class is still nothing), OMML an empty `m:box`, UnicodeMath
   U+200B; MTEF reports it lost. `\relax`, a dropped colour and other empty
   rows add nothing. In `\ce`, a sign glued to what follows (`(-x)`, `+x`,
-  `A -B`) is an ordinary atom, as mhchem writes it (`{-}`), not a binary
-  operator between `{}` atoms.
+  `A -B`) or alone (`\ce{+}`) is an ordinary atom, as mhchem writes it
+  (`{-}`), not a binary operator between `{}` atoms; an escaped one
+  (`\ce{A\+B}`) stays an operator.
 - **Breaking (output):** a brace group around one atom of another class is
   an ordinary atom, as in TeX: `a{\sum x}b`, `a{\sum_1}b`, `a{-}^2b`,
   `a{\left(x\right)}b`, `a{\mathrel{x}}b`, `{\quad}`, `{\relax\times}` and
@@ -457,7 +458,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   operator with its body (`{\sum x}^{2}`) are spaced as the ordinary group
   they script, a `\color` switch with nothing after it adds no atom
   (`a+\color{red}` keeps the `+` ordinary), and `\sideset{}{}\sum` keeps
-  amsmath's empty box, an ordinary atom, before the operator.
+  amsmath's empty box, an ordinary atom, before the operator. `\sideset`
+  sets its scripts and operator in the surrounding list rather than in a
+  group (`x\sideset{_1}{}\sum_1 y` is `x\underset{1}{{}_{1}\sum}y`, was
+  `x{\underset{1}{{}_{1}\sum}y}`), unless a line break is among them. A
+  stack on a relation takes scripts without a group
+  (`\overset{a}{=}^{2}`, as amsmath sets it a relation), and a group that
+  ends with `\cdots` or `\ldots` is kept, as amsmath sets the dots
+  without the space of an inner atom before a closing brace.
+- MathML writes an ordinary atom around another atom as MathJax does, an
+  `<mrow data-mjx-texclass="ORD">` (`{\sum x}`, `{\overset{a}{=}}`, and a
+  delimiter `{[}`, which an `<mo>` alone would pair with a `\left` fence),
+  and reads it back. OMML boxes a group of leading scripts on an operator
+  (`a{{}^{2}+}b`) and reads an `m:d` element as the fence's list, not a
+  group in it; UnicodeMath and MTEF, which have no ordinary group, warn.
+  UnicodeMath writes leading scripts on a group as the script of an empty
+  base before it (`a〖〗^2〖 〗b`, was `a(^2) b`, read back with visible
+  parentheses), reads a grouped space as an ordinary atom (`〖 〗`, was an
+  inner one), writes a prime on a grouped operator as a superscript
+  (`{-}'` is `−^′`) and no longer warns about `{}`, which U+200B keeps.
 - **Breaking (output):** leading scripts on a binary operator, relation or
   other non-ordinary atom keep its class, as TeX sets `x{}_b+y` (a binary
   `+`, 4.44pt wider than `x{{}_b+}y`): such a node is written without the

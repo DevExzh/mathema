@@ -2310,6 +2310,67 @@ fn empty_array_preamble() {
     }
 }
 
+/// A group TeX makes an ordinary atom survives each format that can spell
+/// one, and each that cannot says so.
+#[test]
+fn braced_atoms_survive_every_format() {
+    use mathema::Format::{self, LaTeX, MathML, Mtef, Omml, UnicodeMath};
+    let via = |source: &str, format: Format| {
+        let (written, diagnostics) =
+            mathema::convert_with_diagnostics(source, LaTeX, format).unwrap();
+        let back = mathema::convert(&written, format, LaTeX).unwrap();
+        (written, back, diagnostics)
+    };
+    for (source, format, expected) in [
+        // An ordinary delimiter is no fence.
+        (
+            r"\left[0,1{[}\right.",
+            MathML,
+            r"\left[ 0,1\mathord{[} \right.",
+        ),
+        (
+            r"\left(a{)}b\right)",
+            MathML,
+            r"\left( a\mathord{)}b \right)",
+        ),
+        // A group of another atom.
+        (
+            r"\mathbf{{\overset{a}{=}}{\quad}}",
+            MathML,
+            r"\mathbf{{\overset{a}{=}}{\quad }}",
+        ),
+        (r"a{}{\int}b", MathML, r"a{}\mathord{\int}b"),
+        // Leading scripts on an empty atom before a group, and a grouped space.
+        (r"a{}^2{\quad}b", UnicodeMath, r"a {{}^{2}{\quad }}b"),
+        (r"{}^2{}", UnicodeMath, r"{{}^{2}{}}"),
+        (r"a{~}^2b", UnicodeMath, r"a{\ }^{2}b"),
+        (r"{-}'", UnicodeMath, r"-^{\prime}"),
+        // A scripted space in its group is one factor of a fraction.
+        (r"\frac{{\,}_{x}}{x}", UnicodeMath, r"\frac{{\,}_x}{x}"),
+        // Leading scripts on an operator in braces.
+        (r"a{{}^{2}+}b", Omml, r"a{{}^{2}+}b"),
+        (r"\left({},\right)", Omml, r"\left( {}, \right)"),
+    ] {
+        let (written, back, _) = via(source, format);
+        assert_eq!(back, expected, "{source} as {written}");
+    }
+    // An empty atom is written as one.
+    for source in [r"x={}", r"{}+x", r"\sum{},x"] {
+        let (written, back, diagnostics) = via(source, UnicodeMath);
+        assert!(diagnostics.is_empty(), "{source}: {diagnostics:?}");
+        assert!(back.contains("{}"), "{source} as {written}: {back}");
+    }
+    // A format without an ordinary group says it wrote one in line.
+    for format in [UnicodeMath, Mtef] {
+        let (_, back, diagnostics) = via(r"a{{}^{2}+}b", format);
+        assert_eq!(back, r"a {}^{2}+ b");
+        assert!(
+            diagnostics.iter().any(|d| d.message.contains("group")),
+            "{format:?}: {diagnostics:?}"
+        );
+    }
+}
+
 /// amsmath sets `\cdots` before a closing brace without the space of an
 /// inner atom, so a group ending with dots stays one.
 #[test]

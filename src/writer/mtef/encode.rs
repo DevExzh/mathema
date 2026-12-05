@@ -1212,7 +1212,19 @@ impl<'a> Encoder<'a> {
                 self.lose("a line break inside a line cannot be written in MTEF; it was dropped");
                 Ok(())
             },
-            CompactNode::Row(span) => self.list(span, size),
+            CompactNode::Row(span) => {
+                let children = self.arena.children(span);
+                if matches!(*children, [only]
+                    if matches!(*self.arena.node(only), CompactNode::PreScripts { .. })
+                        && !crate::ast::normalize::is_ordinary(self.arena, only, 0))
+                    || crate::ast::normalize::group_edges_keep_class(self.arena, children)
+                {
+                    self.lose(
+                        "MTEF has no ordinary group; leading scripts on an operator in braces were written in line and keep its spacing",
+                    );
+                }
+                self.list(span, size)
+            },
             CompactNode::UndefinedCommand { name, arguments } => {
                 self.lose("an undefined LaTeX command was written as plain text");
                 self.text_style = TextStyle::Normal;

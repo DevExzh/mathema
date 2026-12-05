@@ -1261,6 +1261,22 @@ impl<'a> Emitter<'a> {
                 let width = crate::ast::style::local_space_width(width, basis, self.style);
                 self.space(width);
             },
+            // A group around one atom of another class (`{{}^{2}+}`) is an
+            // ordinary atom, which a box keeps.
+            CompactNode::Row(span)
+                if matches!(self.arena.children(span), &[only]
+                    if !crate::ast::normalize::is_ordinary(self.arena, only, 0))
+                    || crate::ast::normalize::group_edges_keep_class(
+                        self.arena,
+                        self.arena.children(span),
+                    ) =>
+            {
+                self.open("m:box");
+                self.open("m:e");
+                self.children(span, fmt);
+                self.close("m:e");
+                self.close("m:box");
+            },
             CompactNode::Row(span) => self.children(span, fmt),
             CompactNode::AlignedCell { content, .. } | CompactNode::SpannedCell { content, .. } => {
                 self.node(content, fmt)
