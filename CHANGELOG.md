@@ -465,7 +465,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stack on a relation takes scripts without a group
   (`\overset{a}{=}^{2}`, as amsmath sets it a relation), and a group that
   ends with `\cdots` or `\ldots` is kept, as amsmath sets the dots
-  without the space of an inner atom before a closing brace.
+  without the space of an inner atom before a closing brace (only a LaTeX
+  brace group: a MathML or UnicodeMath list ending with dots opens as
+  before).
 - MathML writes an ordinary atom around another atom as MathJax does, an
   `<mrow data-mjx-texclass="ORD">` (`{\sum x}`, `{\overset{a}{=}}`, and a
   delimiter `{[}`, which an `<mo>` alone would pair with a `\left` fence),

@@ -2430,9 +2430,9 @@ fn normalize_row_node(
 /// The list of the group that is all of `span`, where nothing is beside the
 /// group's edges (the whole formula, or a group's own list): TeX sets its
 /// atoms alike either way. Otherwise `span`. (Not in a fence's body, whose
-/// list starts and ends with the fences, nor a group ending with dots, which
-/// amsmath sets by what follows them: `{{}\cdots}` is narrower than
-/// `{}\cdots`.)
+/// list starts and ends with the fences, nor a LaTeX group ending with dots,
+/// which amsmath sets by what follows them: `{{}\cdots}` is narrower than
+/// `{}\cdots`. A list another format reads is no such group.)
 fn open_lone_group(arena: &AstArena, span: NodeSpan) -> NodeSpan {
     match *arena.children(span) {
         [only] => match *arena.node(only) {
@@ -2443,7 +2443,7 @@ fn open_lone_group(arena: &AstArena, span: NodeSpan) -> NodeSpan {
                     && !has_direct_declaration(arena, inner)
                     && !has_direct_middle(arena, inner)
                     && !has_direct_newline(arena, inner)
-                    && !ends_with_dots(arena, inner) =>
+                    && !(arena.is_dotted_group(only) && ends_with_dots(arena, inner)) =>
             {
                 inner
             },
@@ -2473,9 +2473,6 @@ fn open_prescripts_base(arena: &mut AstArena, base: NodeId) {
     }
 }
 
-/// Whether `id` is a leading script on an atom of another class than
-/// ordinary, which the LaTeX writer writes without a group (`{}_{b}+`): a group
-/// of it alone is an ordinary atom of its own, `{{}_{b}+}`.
 /// Whether a group of `children` (a `Row` other formats write in line) is
 /// told apart from its list only by its braces: leading scripts on an atom
 /// of another class at an edge, which the LaTeX writer writes bare
@@ -2487,6 +2484,9 @@ pub(crate) fn group_edges_keep_class(arena: &AstArena, children: &[NodeId]) -> b
     children.first().is_some_and(classed) || children.last().is_some_and(classed)
 }
 
+/// Whether `id` is a leading script on an atom of another class than
+/// ordinary, which the LaTeX writer writes without a group (`{}_{b}+`): a group
+/// of it alone is an ordinary atom of its own, `{{}_{b}+}`.
 fn is_classed_prescripts(arena: &AstArena, id: NodeId) -> bool {
     matches!(*arena.node(id), CompactNode::PreScripts { base, .. }
         if crate::ast::atoms::braces_make_ordinary(arena, base))

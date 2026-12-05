@@ -7858,6 +7858,18 @@ impl LatexCompactParser {
     /// [`crate::ast::atoms::braces_make_ordinary`]). A limit control after the
     /// group is left to the operator, as before.
     fn ordinary_group(&mut self, rest: &str, base: NodeId) -> Option<NodeId> {
+        // A list with dots in braces stays a group where it would open, as
+        // amsmath sets `\cdots` by the token after it (`{{}\cdots}` is
+        // narrower than `{}\cdots`; see `normalize::open_lone_group`).
+        if let CompactNode::Row(span) = *self.arena.node(base) {
+            if self.arena.children(span).iter().any(|&id| {
+                matches!(*self.arena.node(id), CompactNode::Symbol(_, sid)
+                    if matches!(self.arena.str_val(sid), "\u{22EF}" | "\u{2026}"))
+            }) {
+                self.arena.mark_dotted_group(base);
+            }
+            return None;
+        }
         if !crate::ast::atoms::braces_make_ordinary(&self.arena, base)
             || starts_limit_modifier(&rest[self.skip_script_ws(rest.as_bytes())..])
         {

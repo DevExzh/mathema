@@ -2372,15 +2372,43 @@ fn braced_atoms_survive_every_format() {
 }
 
 /// amsmath sets `\cdots` before a closing brace without the space of an
-/// inner atom, so a group ending with dots stays one.
+/// inner atom, so a LaTeX group ending with dots stays one. A list of
+/// another format that ends with dots is no such group.
 #[test]
 fn a_group_ending_with_dots_stays_a_group() {
-    use mathema::Format::LaTeX;
+    use mathema::Format::{LaTeX, MathML, UnicodeMath};
     for (source, expected) in [
         (r"{{}\cdots}", r"{{}\cdots}"),
-        (r"a{{}\cdots}b", r"a{{}\cdots}b"),
+        (r"{x\cdots}", r"{x\cdots}"),
+        (r"a{x+\cdots}b", r"a{x+ \cdots}b"),
+        (r"\left({a\cdots}\right)", r"\left( {a\cdots} \right)"),
     ] {
         assert_eq!(mathema::convert(source, LaTeX, LaTeX).unwrap(), expected);
+    }
+    for (source, format, expected) in [
+        (
+            "<math><mrow><mi>x</mi><mo>⋯</mo></mrow></math>",
+            MathML,
+            r"x\cdots",
+        ),
+        (
+            "<math><mrow><msub><mi>x</mi><mn>1</mn></msub><mo>+</mo><mo>⋯</mo></mrow></math>",
+            MathML,
+            r"x_{1}+ \cdots",
+        ),
+        (
+            "<math><mfenced><mrow><mi>a</mi><mo>,</mo><mo>…</mo></mrow></mfenced></math>",
+            MathML,
+            r"\left( a,\ldots \right)",
+        ),
+        ("(a⋯)", UnicodeMath, r"\left( a\cdots \right)"),
+        ("(1,2,…)", UnicodeMath, r"\left( 1,2,\ldots \right)"),
+    ] {
+        assert_eq!(
+            mathema::convert(source, format, LaTeX).unwrap(),
+            expected,
+            "{source}"
+        );
     }
 }
 

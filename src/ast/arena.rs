@@ -18,6 +18,7 @@ enum Provenance {
     NativeArray(RuleDashes),
     MatrixPadding,
     CssPaint,
+    DottedGroup,
 }
 
 /// The native table rules drawn dashed, parallel to an array's `col_seps`
@@ -379,6 +380,17 @@ impl AstArena {
 
     pub(crate) fn has_css_paint(&self, id: NodeId) -> bool {
         matches!(self.provenance.get(id), Some(Provenance::CssPaint))
+    }
+
+    /// Mark the row `id` as a LaTeX brace group with dots in its list, which
+    /// amsmath sets by the token after them: `{x\cdots}`, where `}` follows,
+    /// is not `x\cdots`.
+    pub(crate) fn mark_dotted_group(&mut self, id: NodeId) {
+        self.provenance.insert(id, Provenance::DottedGroup);
+    }
+
+    pub(crate) fn is_dotted_group(&self, id: NodeId) -> bool {
+        matches!(self.provenance.get(id), Some(Provenance::DottedGroup))
     }
 
     /// Intern a string and return its `StrId`.
