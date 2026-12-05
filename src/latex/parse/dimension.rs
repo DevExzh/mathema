@@ -1,10 +1,18 @@
 //! Numeric TeX dimensions at the converter's normal ten-point text size.
-use crate::ast::Rational;
+use crate::ast::length::{
+    NOMINAL_QUAD, product, split_tex_dimen, tex_digits, tex_dimen_in, tex_keyword, tex_scanned,
+    tex_space,
+};
+use crate::ast::{LengthUnit, Rational};
 use nom::IResult;
+use std::borrow::Cow;
 
-pub(super) struct Dimension {
+pub(super) struct Dimension<'a> {
     pub(super) width: Rational,
     pub(super) unit: Option<&'static str>,
+    /// The unsigned coefficient TeX scans, with `.` as its decimal point.
+    decimal: Cow<'a, str>,
+    negative: bool,
 }
 
 struct Unit {
@@ -13,88 +21,93 @@ struct Unit {
     denominator: u32,
 }
 
-// Text em, KaTeX's default x-height, and TeX/KaTeX point conversion ratios.
-fn finite_unit(input: &str) -> Option<(&str, Unit)> {
-    let (letters, rest) = input.split_at_checked(2)?;
-    let (name, numerator, denominator) = match [
-        letters.as_bytes()[0].to_ascii_lowercase(),
-        letters.as_bytes()[1].to_ascii_lowercase(),
-    ] {
-        [b'e', b'm'] => ("em", 1, 1),
-        [b'e', b'x'] => ("ex", 431, 1000),
-        [b'm', b'u'] => ("mu", 1, 18),
-        [b'p', b't'] => ("pt", 1, 10),
-        [b'p', b'c'] => ("pc", 6, 5),
-        [b'b', b'p'] => ("bp", 803, 8000),
-        [b'p', b'x'] => ("px", 803, 8000),
-        [b'm', b'm'] => ("mm", 7227, 25400),
-        [b'c', b'm'] => ("cm", 7227, 2540),
-        [b'i', b'n'] => ("in", 7227, 1000),
-        [b'd', b'd'] => ("dd", 1238, 11570),
-        [b'c', b'c'] => ("cc", 14856, 11570),
-        [b'n', b'd'] => ("nd", 685, 6420),
-        [b'n', b'c'] => ("nc", 1370, 1070),
-        [b's', b'p'] => ("sp", 1, 655360),
-        _ => return None,
+/// The unit called `name`, with its size in text ems: KaTeX's default
+/// x-height, and TeX's and KaTeX's point conversion ratios.
+fn unit_size(name: &'static str) -> Unit {
+    let (numerator, denominator) = match name {
+        "em" => (1, 1),
+        "ex" => (431, 1000),
+        "mu" => (1, 18),
+        "pt" => (1, 10),
+        "pc" => (6, 5),
+        "bp" | "px" => (803, 8000),
+        "mm" => (7227, 25400),
+        "cm" => (7227, 2540),
+        "in" => (7227, 1000),
+        "dd" => (1238, 11570),
+        "cc" => (14856, 11570),
+        "nd" => (685, 6420),
+        "nc" => (1370, 1070),
+        _ => (1, 655360),
     };
-    Some((
-        rest,
-        Unit {
-            name,
-            numerator,
-            denominator,
-        },
-    ))
+    Unit {
+        name,
+        numerator,
+        denominator,
+    }
 }
 
-fn trim_space(s: &str) -> &str {
-    &s[super::skip_ws_bytes(s.as_bytes())..]
+/// The unit as [`crate::ast::length`] measures it: a number without a unit
+/// is in points, and `px` is pdfTeX's and KaTeX's big point.
+fn length_unit(name: Option<&str>) -> LengthUnit {
+    match name {
+        Some("px") => LengthUnit::Bp,
+        Some(name) => LengthUnit::from_name(name).unwrap_or(LengthUnit::Pt),
+        None => LengthUnit::Pt,
+    }
 }
 
-/// Return the unsigned decimal, its sign, and the unconsumed input.
-/// TeX permits whitespace and repeated signs before a coefficient.
-fn coefficient(input: &str) -> Option<(&str, bool, &str)> {
-    let mut number = trim_space(input);
-    let mut negative = false;
-    while let Some(&sign @ (b'-' | b'+')) = number.as_bytes().first() {
-        negative ^= sign == b'-';
-        number = trim_space(&number[1..]);
-    }
-    let integer_digits = number.bytes().take_while(u8::is_ascii_digit).count();
-    let mut end = integer_digits;
-    let mut fractional_digits = 0;
-    if number.as_bytes().get(end) == Some(&b'.') {
-        end += 1;
-        fractional_digits = number[end..].bytes().take_while(u8::is_ascii_digit).count();
-        end += fractional_digits;
-    }
-    if integer_digits + fractional_digits == 0 {
-        return None;
-    }
-    Some((&number[..end], negative, &number[end..]))
-}
-
-pub(super) fn parse(input: &str) -> IResult<&str, Dimension> {
+/// A TeX dimension at the start of `input`, as TeX's `scan_dimen` reads it
+/// (TeX: The Program, §448-§458): spaces and any number of signs, a
+/// coefficient (with a decimal point or comma, or an octal, hexadecimal or
+/// character constant), and a unit, optionally after `true` (magnification
+/// is 1000, so `true` changes nothing); keywords in either case. The value
+/// is what TeX keeps of the digits as written ([`tex_digits`]). TeX's
+/// "Dimension too large" (16384 units, or past 2^30-1 scaled points) is a
+/// failure. Mathema has historically accepted a decimal coefficient without
+/// a unit as points; only the forms KaTeX also reads may omit it.
+pub(super) fn parse(input: &str) -> IResult<&str, Dimension<'_>> {
     let bad = || nom::Err::Error(nom::error::Error::new(input, nom::error::ErrorKind::Digit));
-    let (decimal, negative, tail) = coefficient(input).ok_or_else(bad)?;
-    let rest = trim_space(tail);
-    // Mathema has historically accepted a unitless coefficient as points.
-    let (rest, name, n, d) = match finite_unit(rest) {
-        Some((rest, unit)) => (rest, Some(unit.name), unit.numerator, unit.denominator),
-        None => (rest, None, 1, 10),
-    };
-    let scale = Rational::new(if negative { -n } else { n }, d);
     let too_large =
         || nom::Err::Failure(nom::error::Error::new(input, nom::error::ErrorKind::Verify));
-    let width = Rational::from_scaled_decimal(decimal, scale).ok_or_else(too_large)?;
-    // TeX stores a dimension in scaled points (or scaled mu). Its maximum
-    // magnitude is 2^30-1 scaled units; rounding here permits decimal
-    // spellings of the same boundary value.
-    let units_per_em = if name == Some("mu") { 18.0 } else { 10.0 };
-    if (width.as_f64().abs() * units_per_em * 65536.0).round() > f64::from((1u32 << 30) - 1) {
+    let dimen = split_tex_dimen(input, true, false).ok_or_else(bad)?;
+    let unit = dimen.unit.map(unit_size);
+    let (name, n, d) = match unit {
+        Some(unit) => (Some(unit.name), unit.numerator, unit.denominator),
+        None => (None, 1, 10),
+    };
+    let negative = dimen.negative;
+    let measure = length_unit(name);
+    // TeX drops a fraction of a scaled point (`1.9sp` is 1sp).
+    let value = if measure == LengthUnit::Sp {
+        tex_scanned(&dimen.decimal, negative, measure)
+    } else {
+        tex_digits(&dimen.decimal, negative, measure)
+    }
+    .ok_or_else(too_large)?;
+    // TeX stores a dimension in scaled points (or scaled mu), at most
+    // 2^30-1 of them.
+    if tex_dimen_in(value, measure, NOMINAL_QUAD).is_none() {
         return Err(too_large());
     }
-    Ok((rest, Dimension { width, unit: name }))
+    let scale = Rational::new(if negative { -n } else { n }, d);
+    // The decimal as written, unless TeX keeps another value of it.
+    let sign = Rational::new(if negative { -1 } else { 1 }, 1);
+    let width = if Rational::from_scaled_decimal(&dimen.decimal, sign) == Some(value) {
+        Rational::from_scaled_decimal(&dimen.decimal, scale)
+    } else {
+        product(value, Rational::new(n, d))
+    }
+    .ok_or_else(too_large)?;
+    Ok((
+        dimen.rest,
+        Dimension {
+            width,
+            unit: name,
+            decimal: dimen.decimal,
+            negative,
+        },
+    ))
 }
 
 pub(super) fn width(input: &str) -> IResult<&str, Rational> {
@@ -104,25 +117,20 @@ pub(super) fn width(input: &str) -> IResult<&str, Rational> {
 /// Whether `input` is a length with a unit, with any stretch after it.
 pub(super) fn is_length(input: &str) -> bool {
     parse(input).is_ok_and(|(rest, dimension)| {
-        let rest = trim_space(rest);
         dimension.unit.is_some()
-            && (rest.is_empty() || rest.starts_with("plus") || rest.starts_with("minus"))
+            && (tex_space(rest).is_empty()
+                || tex_keyword(rest, "plus").is_some()
+                || tex_keyword(rest, "minus").is_some())
     })
 }
 
-/// Stretch/shrink is discarded only after a complete, explicitly unit-bearing
-/// coefficient. A trailing identifier still belongs to the enclosing formula.
+/// The stretch or shrink after `plus` or `minus`: a dimension with a unit,
+/// or an infinite one (`1fil`, `-2 fill`); the rest and the unit. A
+/// coefficient without one is not glue, and what follows it still belongs
+/// to the formula.
 pub(super) fn glue_component(input: &str) -> Option<(&str, &'static str)> {
-    let (_, _, rest) = coefficient(input)?;
-    let rest = trim_space(rest);
-    for order in ["filll", "fill", "fil"] {
-        if let Some((prefix, tail)) = rest.split_at_checked(order.len())
-            && prefix.eq_ignore_ascii_case(order)
-        {
-            return Some((tail, order));
-        }
-    }
-    finite_unit(rest).map(|(tail, unit)| (tail, unit.name))
+    let dimen = split_tex_dimen(input, true, true)?;
+    Some((dimen.rest, dimen.unit?))
 }
 
 /// A fraction rule thickness: the dimension with its number and unit as
@@ -131,24 +139,125 @@ pub(super) fn glue_component(input: &str) -> Option<(&str, &'static str)> {
 pub(super) fn thickness(
     input: &str,
 ) -> IResult<&str, (crate::ast::RuleThickness, Rational, Option<&'static str>)> {
-    use crate::ast::{LengthUnit, RuleThickness};
     let (rest, dimension) = parse(input)?;
     let too_large =
         || nom::Err::Failure(nom::error::Error::new(input, nom::error::ErrorKind::Verify));
-    let (decimal, negative, _) = coefficient(input).ok_or_else(too_large)?;
-    let unit = match dimension.unit {
-        None => LengthUnit::Pt,
-        Some("px") => LengthUnit::Bp,
-        Some(name) => LengthUnit::from_name(name).ok_or_else(too_large)?,
-    };
+    let unit = length_unit(dimension.unit);
     // What TeX scans from the digits as written.
-    let value = crate::ast::length::tex_digits(decimal, negative, unit).ok_or_else(too_large)?;
+    let value = tex_digits(&dimension.decimal, dimension.negative, unit).ok_or_else(too_large)?;
     Ok((
         rest,
         (
-            RuleThickness::length(value, unit),
+            crate::ast::RuleThickness::length(value, unit),
             dimension.width,
             dimension.unit,
         ),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{glue_component, is_length, parse, thickness, width};
+    use crate::ast::{LengthUnit, Rational, RuleThickness};
+
+    fn em(input: &str) -> Rational {
+        width(input)
+            .unwrap_or_else(|error| panic!("{input}: {error:?}"))
+            .1
+    }
+
+    /// Every spelling TeX reads as the same dimension has the same width.
+    #[test]
+    fn tex_spellings_have_the_same_width() {
+        for (text, same) in [
+            ("1truein", "1in"),
+            ("2 true pt", "2pt"),
+            ("-.5truecm", "-0.5cm"),
+            ("1 TRUE PT", "1pt"),
+            ("0,5pt", "0.5pt"),
+            (",5pt", "0.5pt"),
+            (".pt", "0pt"),
+            ("1PT", "1pt"),
+            ("1Em", "1em"),
+            ("--1pt", "1pt"),
+            ("+-1pt", "-1pt"),
+            ("- + - 1pt", "1pt"),
+            ("'17pt", "15pt"),
+            ("\"Apt", "10pt"),
+            ("`Apt", "65pt"),
+            ("1.9sp", "1sp"),
+            ("-2.5sp", "-2sp"),
+            ("2 true sp", "2sp"),
+            ("0,5mu", "0.5mu"),
+        ] {
+            assert_eq!(em(text), em(same), "{text}");
+        }
+        assert_eq!(em("1truein"), Rational::new(7227, 1000));
+        assert_eq!(em("1sp"), Rational::new(1, 655_360));
+    }
+
+    /// TeX's "Dimension too large": 16384 units, or more than 2^30-1 scaled
+    /// points (math units for `mu`).
+    #[test]
+    fn dimensions_too_large_for_tex_fail() {
+        for text in [
+            "16384pt",
+            "16384truept",
+            "1638.5em",
+            "1073741824sp",
+            "16384mu",
+            "\"4000pt",
+            "1366pc",
+        ] {
+            assert!(matches!(parse(text), Err(nom::Err::Failure(_))), "{text}");
+        }
+        // TeX keeps 1638.4 as 1638 + 26214/65536, 1073741820sp at the
+        // nominal ten-point em.
+        for text in [
+            "16383.99999pt",
+            "16383,99999pt",
+            "1073741823sp",
+            "1365pc",
+            "1638.4em",
+        ] {
+            assert!(parse(text).is_ok(), "{text}");
+        }
+    }
+
+    /// A form only TeX reads needs a unit; without one the number reads as
+    /// it always has, as points.
+    #[test]
+    fn unitless_numbers_read_as_before() {
+        let (rest, dimension) = parse("1,5").unwrap();
+        assert_eq!((rest, dimension.unit), (",5", None));
+        assert_eq!(dimension.width, Rational::new(1, 10));
+        let (rest, dimension) = parse("1 true em").unwrap();
+        assert_eq!((rest, dimension.unit), (" true em", None));
+        assert!(matches!(parse(".x"), Err(nom::Err::Error(_))));
+        assert!(matches!(parse("'x"), Err(nom::Err::Error(_))));
+    }
+
+    #[test]
+    fn stretch_and_shrink() {
+        assert!(is_length("0,5pt"));
+        assert!(is_length("1pt PLUS 1fil"));
+        assert!(is_length("1 true pt minus 2pt"));
+        assert!(!is_length("1"));
+        assert_eq!(glue_component(" 1 FIL l x"), Some((" x", "fill")));
+        assert_eq!(glue_component("-,5 true pt"), Some(("", "pt")));
+        assert_eq!(glue_component("2"), None);
+    }
+
+    /// A rule thickness keeps the unit TeX reads, without `true`, and the
+    /// value TeX scans.
+    #[test]
+    fn thickness_in_tex_spellings() {
+        let rule = |text| thickness(text).unwrap().1.0;
+        let length = |num, den, unit| RuleThickness::length(Rational::new(num, den), unit);
+        assert_eq!(rule("1truein"), length(1, 1, LengthUnit::In));
+        assert_eq!(rule("0,5pt"), length(1, 2, LengthUnit::Pt));
+        assert_eq!(rule("\"Apt"), length(10, 1, LengthUnit::Pt));
+        assert_eq!(rule("--2 TRUE BP"), length(2, 1, LengthUnit::Bp));
+        assert!(rule(".pt").is_zero());
+    }
 }

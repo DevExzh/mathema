@@ -526,7 +526,8 @@ pub(crate) fn tex_sp_in(value: Rational, unit: LengthUnit, quad: i64) -> i64 {
 /// seventeen digits, or, in `sp`, the integer part alone.
 pub(crate) fn tex_scanned(decimal: &str, negative: bool, unit: LengthUnit) -> Option<Rational> {
     const UNITY: i64 = 0x10000;
-    let (whole, fraction) = decimal.split_once('.').unwrap_or((decimal, ""));
+    // TeX's decimal point is `.` or `,` (TeX: The Program, §448).
+    let (whole, fraction) = decimal.split_once(['.', ',']).unwrap_or((decimal, ""));
     if !fraction.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
@@ -643,20 +644,221 @@ pub(crate) fn tex_dimen_in(value: Rational, unit: LengthUnit, quad: i64) -> Opti
     (sp.abs() <= MAX_SP).then_some(sp)
 }
 
-/// [`tex_dimen_in`] of a dimension as written (`-0.5em`), with its unit.
+/// [`tex_dimen_in`] of a dimension as written (`-0.5em`, `1truein`), with
+/// its unit; `None` unless the whole text is one dimension.
 pub(crate) fn scan_tex_dimen(text: &str, quad: i64) -> Option<(i64, LengthUnit)> {
-    let text = text.trim();
-    let (negative, text) = match text.strip_prefix('-') {
-        Some(rest) => (true, rest),
-        None => (false, text.strip_prefix('+').unwrap_or(text)),
-    };
-    let (number, unit) = split_number(text);
-    let unit = LengthUnit::from_name(unit)?;
-    if number.is_empty() || number == "." {
-        return None;
-    }
-    let value = tex_scanned(number, negative, unit)?;
+    let (dimen, unit) = whole_tex_dimen(text)?;
+    let value = tex_scanned(&dimen.decimal, dimen.negative, unit)?;
     Some((tex_dimen_in(value, unit, quad)?, unit))
+}
+
+/// `text` as one TeX dimension with a unit and nothing after it, the unit
+/// named as [`LengthUnit::from_name`] names it.
+fn whole_tex_dimen(text: &str) -> Option<(TexDimen<'_>, LengthUnit)> {
+    let dimen = split_tex_dimen(text, true, false)?;
+    let unit = LengthUnit::from_name(dimen.unit?)?;
+    tex_space(dimen.rest).is_empty().then_some((dimen, unit))
+}
+
+/// A TeX `<dimen>` spelled at the start of some text, split as TeX's
+/// `scan_dimen` reads it (TeX: The Program, §448-§458).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TexDimen<'a> {
+    /// An odd number of `-` signs.
+    pub(crate) negative: bool,
+    /// The unsigned coefficient in decimal digits, with `.` as its decimal
+    /// point: borrowed as written unless written with `,`, as a lone point
+    /// or as an octal, hexadecimal or character constant.
+    pub(crate) decimal: std::borrow::Cow<'a, str>,
+    /// The unit's lower-case name, if a unit follows: one of TeX's physical
+    /// units, `em`, `ex`, `mu` or pdfTeX's `px`.
+    pub(crate) unit: Option<&'static str>,
+    /// Whether the unit came after the keyword `true`.
+    pub(crate) true_unit: bool,
+    /// What follows the unit (or the coefficient, without one).
+    pub(crate) rest: &'a str,
+}
+
+/// The units TeX multiplies after `true` (§458), then those it takes as
+/// internal dimensions or only in math glue, which `true` cannot precede.
+const TRUE_UNITS: [&str; 11] = [
+    "pt", "pc", "in", "bp", "cm", "mm", "dd", "cc", "nd", "nc", "sp",
+];
+const OTHER_UNITS: [&str; 4] = ["em", "ex", "mu", "px"];
+
+/// Skip the spaces TeX skips before a sign, a keyword or a unit.
+pub(crate) fn tex_space(text: &str) -> &str {
+    text.trim_start_matches([' ', '\t', '\n', '\r'])
+}
+
+/// The keyword `word` (ASCII case-insensitive, as TeX's `scan_keyword`) at
+/// the start of `text`, after spaces; what follows it.
+pub(crate) fn tex_keyword<'a>(text: &'a str, word: &str) -> Option<&'a str> {
+    let text = tex_space(text);
+    let (head, rest) = text.split_at_checked(word.len())?;
+    head.eq_ignore_ascii_case(word).then_some(rest)
+}
+
+/// The unit at the start of `text` (after spaces): `true` and a physical
+/// unit, or any unit; its name, whether `true` preceded it, and the rest.
+pub(crate) fn tex_unit(text: &str) -> Option<(&'static str, bool, &str)> {
+    fn unit<'a>(text: &'a str, units: &[&'static str]) -> Option<(&'static str, &'a str)> {
+        units
+            .iter()
+            .find_map(|unit| tex_keyword(text, unit).map(|rest| (*unit, rest)))
+    }
+    // TeX takes `em`, `ex` (and pdfTeX's `px`) before `true`, so `true em`
+    // is an illegal unit, as `true mu` is.
+    if let Some(after) = tex_keyword(text, "true")
+        && let Some((name, rest)) = unit(after, &TRUE_UNITS)
+    {
+        return Some((name, true, rest));
+    }
+    unit(text, &TRUE_UNITS)
+        .or_else(|| unit(text, &OTHER_UNITS))
+        .map(|(name, rest)| (name, false, rest))
+}
+
+/// An infinite unit at the start of `text`: `fil` and up to two more
+/// `l`s, each after optional spaces, as TeX's keywords are (§454).
+fn tex_fil(text: &str) -> Option<(&'static str, bool, &str)> {
+    let mut rest = tex_keyword(text, "fil")?;
+    let mut order = 0;
+    while order < 2
+        && let Some(after) = tex_keyword(rest, "l")
+    {
+        rest = after;
+        order += 1;
+    }
+    Some((["fil", "fill", "filll"][order], false, rest))
+}
+
+/// Split the TeX dimension at the start of `text`: spaces and signs, a
+/// coefficient and an optional unit (TeX: The Program, §448-§458). With
+/// `tex_forms`, the coefficient may also be written as TeX alone reads
+/// it: with a decimal comma (`0,5pt`), as a lone point (`.pt`), or as an
+/// octal (`'17pt`), hexadecimal (`"Apt`) or character (`` `Apt ``)
+/// constant; such a coefficient needs a unit after it, and without one the
+/// text is split as without `tex_forms`. With `fil`, as in the stretch and
+/// shrink of glue, the unit may also be `fil`, `fill` or `filll` (§454).
+/// `None` without a coefficient, or where a constant is too big for TeX
+/// ("Number too big").
+pub(crate) fn split_tex_dimen(text: &str, tex_forms: bool, fil: bool) -> Option<TexDimen<'_>> {
+    use std::borrow::Cow;
+    let mut number = tex_space(text);
+    let mut negative = false;
+    while let Some(&sign @ (b'-' | b'+')) = number.as_bytes().first() {
+        negative ^= sign == b'-';
+        number = tex_space(&number[1..]);
+    }
+    let dimen = |decimal, rest| with_unit(negative, decimal, rest, fil);
+    if tex_forms {
+        let extended = tex_constant(number)
+            .or_else(|| {
+                let (decimal, rest) = tex_decimal(number, true)?;
+                // The forms `tex_forms` adds: a comma or a lone point.
+                let plain = tex_decimal(number, false)
+                    .is_some_and(|(plain, _)| plain.len() == decimal.len());
+                (!plain).then(|| (Cow::Owned(decimal.replace(',', ".")), rest))
+            })
+            .map(|(decimal, rest)| dimen(decimal, rest))
+            .filter(|dimen| dimen.unit.is_some());
+        if extended.is_some() {
+            return extended;
+        }
+    }
+    let (decimal, rest) = tex_decimal(number, false)?;
+    Some(dimen(Cow::Borrowed(decimal), rest))
+}
+
+/// A dimension of the coefficient `decimal` and the unit, if any, at the
+/// start of `rest`.
+fn with_unit<'a>(
+    negative: bool,
+    decimal: std::borrow::Cow<'a, str>,
+    rest: &'a str,
+    fil: bool,
+) -> TexDimen<'a> {
+    let unit = fil
+        .then(|| tex_fil(rest))
+        .flatten()
+        .or_else(|| tex_unit(rest));
+    let (unit, true_unit, rest) = match unit {
+        Some((unit, true_unit, rest)) => (Some(unit), true_unit, rest),
+        None => (None, false, rest),
+    };
+    TexDimen {
+        negative,
+        decimal,
+        unit,
+        true_unit,
+        rest,
+    }
+}
+
+/// A decimal constant (§452): digits, then a point (or, with `comma`, a
+/// comma) and more digits. Without `comma` it needs a digit; with it, a
+/// lone point is TeX's zero.
+fn tex_decimal(text: &str, comma: bool) -> Option<(&str, &str)> {
+    let digits = |text: &str| text.bytes().take_while(u8::is_ascii_digit).count();
+    let whole = digits(text);
+    let mut end = whole;
+    let mut fraction = 0;
+    let point = text.as_bytes().get(end);
+    if point == Some(&b'.') || (comma && point == Some(&b',')) {
+        end += 1;
+        fraction = digits(&text[end..]);
+        end += fraction;
+    }
+    let scanned = if comma { end > 0 } else { whole + fraction > 0 };
+    scanned.then(|| text.split_at(end))
+}
+
+/// An octal (`'17`), hexadecimal (`"1F`) or character (`` `a ``, `` `\a ``)
+/// constant (§442-§445) in decimal digits, and the rest of `text`. TeX
+/// takes no decimal fraction after one.
+fn tex_constant(text: &str) -> Option<(std::borrow::Cow<'_, str>, &str)> {
+    let (value, rest) = match text.as_bytes().first()? {
+        b'`' => {
+            let after = &text[1..];
+            // An ASCII character, or a control symbol or one-letter control
+            // word naming one.
+            let (ch, rest) = match after.as_bytes() {
+                [b'\\', ch, ..] if ch.is_ascii() && !ch.is_ascii_control() => {
+                    let rest = &after[2..];
+                    if ch.is_ascii_alphabetic()
+                        && rest.starts_with(|c: char| c.is_ascii_alphabetic())
+                    {
+                        return None;
+                    }
+                    (*ch, rest)
+                },
+                [ch, ..] if ch.is_ascii() && !ch.is_ascii_control() && *ch != b'\\' => {
+                    (*ch, &after[1..])
+                },
+                _ => return None,
+            };
+            (u32::from(ch), rest)
+        },
+        &radix @ (b'\'' | b'"') => {
+            let (radix, is_digit): (u32, fn(&u8) -> bool) = if radix == b'"' {
+                // TeX's hexadecimal digits are upper case.
+                (16, |b| b.is_ascii_digit() || (b'A'..=b'F').contains(b))
+            } else {
+                (8, |b| (b'0'..=b'7').contains(b))
+            };
+            let after = &text[1..];
+            let len = after.bytes().take_while(is_digit).count();
+            if len == 0 {
+                return None;
+            }
+            // TeX's "Number too big" past 2^31-1.
+            let value = u32::from_str_radix(&after[..len], radix).ok()?;
+            (value, &after[len..])
+        },
+        _ => return None,
+    };
+    (value <= i32::MAX as u32).then(|| (std::borrow::Cow::Owned(value.to_string()), rest))
 }
 
 /// An exact ratio of integers, for comparing lengths without rounding; not
@@ -852,16 +1054,11 @@ impl RuleThickness {
     /// it: a decimal number and a unit (`px` the CSS pixel), with the value
     /// TeX scans from the digits as written ([`tex_digits`]).
     pub(crate) fn parse_tex_length(text: &str) -> Option<Self> {
-        let (number, unit) = split_number(text.trim());
-        let unit = LengthUnit::from_name(unit)?;
-        let (negative, decimal) = match number.strip_prefix('-') {
-            Some(rest) => (true, rest),
-            None => (false, number.strip_prefix('+').unwrap_or(number)),
-        };
-        if decimal.is_empty() || decimal == "." {
-            return None;
-        }
-        Some(Self::length(tex_digits(decimal, negative, unit)?, unit))
+        let (dimen, unit) = whole_tex_dimen(text)?;
+        Some(Self::length(
+            tex_digits(&dimen.decimal, dimen.negative, unit)?,
+            unit,
+        ))
     }
 
     /// Write `value` `unit` as a decimal and the unit's name.
@@ -1342,5 +1539,250 @@ mod tex_scan_tests {
         for (value, unit, sp) in cases {
             assert_eq!(tex_sp(value, unit), sp, "{value:?} {unit:?}");
         }
+    }
+
+    /// What pdfTeX 1.40 stores (`\number`) for each spelling: every unit
+    /// TeX multiplies, with and without `true`, and a decimal comma.
+    #[test]
+    fn units_scan_as_pdftex_does() {
+        const PDFTEX: &str = "
+            1pt 65536
+            1truept 65536
+            1pc 786432
+            1truepc 786432
+            1in 4736286
+            1truein 4736286
+            1bp 65781
+            1truebp 65781
+            1cm 1864679
+            1truecm 1864679
+            1mm 186467
+            1truemm 186467
+            1dd 70124
+            1truedd 70124
+            1cc 841489
+            1truecc 841489
+            1nd 69925
+            1truend 69925
+            1nc 839105
+            1truenc 839105
+            1sp 1
+            1truesp 1
+            0.3pt 19661
+            0.3truept 19661
+            0.3pc 235932
+            0.3truepc 235932
+            0.3in 1420900
+            0.3truein 1420900
+            0.3bp 19734
+            0.3truebp 19734
+            0.3cm 559409
+            0.3truecm 559409
+            0.3mm 55940
+            0.3truemm 55940
+            0.3dd 21037
+            0.3truedd 21037
+            0.3cc 252449
+            0.3truecc 252449
+            0.3nd 20977
+            0.3truend 20977
+            0.3nc 251734
+            0.3truenc 251734
+            0.3sp 0
+            0.3truesp 0
+            7.77pt 509215
+            7.77truept 509215
+            7.77pc 6110580
+            7.77truepc 6110580
+            7.77in 36800968
+            7.77truein 36800968
+            7.77bp 511124
+            7.77truebp 511124
+            7.77cm 14488570
+            7.77truecm 14488570
+            7.77mm 1448857
+            7.77truemm 1448857
+            7.77dd 544864
+            7.77truedd 544864
+            7.77cc 6538373
+            7.77truecc 6538373
+            7.77nd 543321
+            7.77truend 543321
+            7.77nc 6519855
+            7.77truenc 6519855
+            7.77sp 7
+            7.77truesp 7
+            -2.5pt -163840
+            -2.5truept -163840
+            -2.5pc -1966080
+            -2.5truepc -1966080
+            -2.5in -11840716
+            -2.5truein -11840716
+            -2.5bp -164454
+            -2.5truebp -164454
+            -2.5cm -4661699
+            -2.5truecm -4661699
+            -2.5mm -466169
+            -2.5truemm -466169
+            -2.5dd -175310
+            -2.5truedd -175310
+            -2.5cc -2103722
+            -2.5truecc -2103722
+            -2.5nd -174813
+            -2.5truend -174813
+            -2.5nc -2097764
+            -2.5truenc -2097764
+            -2.5sp -2
+            -2.5truesp -2
+            123.456pt 8090812
+            123.456truept 8090812
+            123.456pc 97089744
+            123.456truepc 97089744
+            123.456in 584722983
+            123.456truein 584722983
+            123.456bp 8121152
+            123.456truebp 8121152
+            123.456cm 230205898
+            123.456truecm 230205898
+            123.456mm 23020589
+            123.456truemm 23020589
+            123.456dd 8657238
+            123.456truedd 8657238
+            123.456cc 103886865
+            123.456truecc 103886865
+            123.456nd 8632719
+            123.456truend 8632719
+            123.456nc 103592639
+            123.456truenc 103592639
+            123.456sp 123
+            123.456truesp 123
+            0,25pt 16384
+            0,25truept 16384
+            0,25pc 196608
+            0,25truepc 196608
+            0,25in 1184071
+            0,25truein 1184071
+            0,25bp 16445
+            0,25truebp 16445
+            0,25cm 466169
+            0,25truecm 466169
+            0,25mm 46616
+            0,25truemm 46616
+            0,25dd 17531
+            0,25truedd 17531
+            0,25cc 210372
+            0,25truecc 210372
+            0,25nd 17481
+            0,25truend 17481
+            0,25nc 209776
+            0,25truenc 209776
+            0,25sp 0
+            0,25truesp 0
+        ";
+        for line in PDFTEX
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+        {
+            let (text, sp) = line.split_once(' ').unwrap();
+            let sp: i64 = sp.parse().unwrap();
+            assert_eq!(
+                super::scan_tex_dimen(text, super::NOMINAL_QUAD).map(|(sp, _)| sp),
+                Some(sp),
+                "{text}"
+            );
+        }
+    }
+
+    /// TeX's `<dimen>` syntax (TeX: The Program, §448-§458) as pdfTeX reads
+    /// it: signs and spaces, a decimal point or comma, constants, `true`,
+    /// keywords in any case.
+    #[test]
+    fn dimensions_split_as_tex_reads_them() {
+        use super::split_tex_dimen;
+        let split = |text| {
+            split_tex_dimen(text, true, false).map(|dimen| {
+                (
+                    dimen.negative,
+                    dimen.decimal.into_owned(),
+                    dimen.unit,
+                    dimen.rest,
+                )
+            })
+        };
+        let some = |negative, decimal: &str, unit, rest| {
+            Some((negative, decimal.to_owned(), Some(unit), rest))
+        };
+        assert_eq!(split("1truein"), some(false, "1", "in", ""));
+        assert_eq!(split(" 2 true pt x"), some(false, "2", "pt", " x"));
+        assert_eq!(split("-.5TrueCM"), some(true, ".5", "cm", ""));
+        assert_eq!(split("0,5pt"), some(false, "0.5", "pt", ""));
+        assert_eq!(split(",5pt"), some(false, ".5", "pt", ""));
+        assert_eq!(split(".pt"), some(false, ".", "pt", ""));
+        assert_eq!(split(",pt"), some(false, ".", "pt", ""));
+        assert_eq!(split("1.PT"), some(false, "1.", "pt", ""));
+        assert_eq!(split("- + - 1pt"), some(false, "1", "pt", ""));
+        assert_eq!(split("+-1 pt"), some(true, "1", "pt", ""));
+        assert_eq!(split("--1pt"), some(false, "1", "pt", ""));
+        assert_eq!(split("'17pt"), some(false, "15", "pt", ""));
+        assert_eq!(split("\"1Fpt"), some(false, "31", "pt", ""));
+        assert_eq!(split("`Apt"), some(false, "65", "pt", ""));
+        assert_eq!(split("``pt"), some(false, "96", "pt", ""));
+        assert_eq!(split("`\\%pt"), some(false, "37", "pt", ""));
+        assert_eq!(split("`\\A pt"), some(false, "65", "pt", ""));
+        assert_eq!(split("1 true sp"), some(false, "1", "sp", ""));
+        assert_eq!(split("2px"), some(false, "2", "px", ""));
+        assert!(split_tex_dimen("1 TRUE PT", true, false).unwrap().true_unit);
+        // `true` cannot precede `em`, `ex`, `px` or `mu`: TeX's "Illegal
+        // unit of measure", the number without a unit.
+        for text in ["1 true em", "1trueex", "1truepx", "1truemu"] {
+            let dimen = split_tex_dimen(text, true, false).unwrap();
+            assert_eq!((dimen.unit, dimen.rest), (None, &text[1..]), "{text}");
+        }
+        // A form only TeX reads needs a unit; without one the number is
+        // read as before, up to the comma or point.
+        assert_eq!(split("1,5"), Some((false, "1".to_owned(), None, ",5")));
+        assert_eq!(split("1,5x"), Some((false, "1".to_owned(), None, ",5x")));
+        for text in [".", ",", "'8pt", "\"apt", "`\\alpha pt", "'", "\"", "pt"] {
+            assert_eq!(split(text), None, "{text}");
+        }
+        // TeX takes no decimal fraction after a constant.
+        assert_eq!(split("\"A.5pt"), None);
+        // "Number too big".
+        assert_eq!(split("\"80000000pt"), None);
+        assert_eq!(split("\"7FFFFFFFsp"), some(false, "2147483647", "sp", ""));
+        // Infinite glue, its `l`s keywords after spaces (`1fil l` is fill).
+        let fil = |text| split_tex_dimen(text, true, true).and_then(|dimen| dimen.unit);
+        assert_eq!(fil("1fil"), Some("fil"));
+        assert_eq!(fil("-1 FILL"), Some("fill"));
+        assert_eq!(fil("1fil l"), Some("fill"));
+        assert_eq!(fil("1fillll"), Some("filll"));
+        assert_eq!(fil("1 true fil"), None);
+        assert_eq!(split("1fil"), Some((false, "1".to_owned(), None, "fil")));
+    }
+
+    /// TeX's decimal point is `.` or `,`.
+    #[test]
+    fn a_decimal_comma_scans_as_a_point() {
+        use super::{RuleThickness, tex_scanned};
+        assert_eq!(
+            tex_scanned("0,5", false, LengthUnit::Pt),
+            tex_scanned("0.5", false, LengthUnit::Pt)
+        );
+        assert_eq!(
+            tex_scanned("1,9", true, LengthUnit::Sp),
+            Some(Rational::new(-1, 1))
+        );
+        assert_eq!(tex_scanned("1,2,3", false, LengthUnit::Pt), None);
+        assert_eq!(
+            RuleThickness::parse_tex_length("0,5pt"),
+            RuleThickness::parse_tex_length("0.5pt")
+        );
+        assert_eq!(
+            RuleThickness::parse_tex_length("1 true in"),
+            RuleThickness::parse_tex_length("1in")
+        );
+        assert_eq!(RuleThickness::parse_tex_length("1pt x"), None);
+        assert_eq!(RuleThickness::parse_tex_length("1"), None);
     }
 }
