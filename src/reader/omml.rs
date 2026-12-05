@@ -1165,6 +1165,9 @@ impl<'i> Parser<'i> {
             let fresh = self.new_arena();
             Some(std::mem::replace(&mut self.arena, fresh))
         } else {
+            if doc.equations.is_empty() {
+                self.reserve_for_equations();
+            }
             None
         };
         // The previous arena (if any) is stashed in the new equation slot and
@@ -1175,6 +1178,26 @@ impl<'i> Parser<'i> {
             ids: SmallVec::new(),
             fragment,
         });
+    }
+
+    /// Reserve the shared arena for the equations in the input still to read,
+    /// once the first begins. OMML takes about 25 bytes for each node and 16
+    /// for each child list entry, and much less for the text of its runs. The
+    /// reserve stops at a fixed ceiling, since the unread input may be
+    /// padding or an element that is refused before any math is read; a
+    /// larger document grows the arena from there.
+    #[cold]
+    fn reserve_for_equations(&mut self) {
+        let unread = self
+            .source
+            .len()
+            .saturating_sub(self.reader.buffer_position() as usize);
+        let eager = AstArena::EAGER_RESERVE_NODES;
+        self.arena.reserve_within_node_limit(
+            (unread / 24 + 8).min(eager),
+            (unread / 16 + 8).min(eager * 2),
+            (unread / 16 + 16).min(eager * 2),
+        );
     }
 
     fn end_equation(&mut self, doc: &mut Document) {

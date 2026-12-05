@@ -231,6 +231,24 @@ impl AstArena {
         arena
     }
 
+    /// Reserve room for about `nodes` more nodes, `children` more child list
+    /// entries and `strings` more string bytes, within the node budget as
+    /// [`with_capacity_and_node_limit`](Self::with_capacity_and_node_limit)
+    /// keeps its reserve.
+    pub(crate) fn reserve_within_node_limit(
+        &mut self,
+        nodes: usize,
+        children: usize,
+        strings: usize,
+    ) {
+        let left = self.node_limit.saturating_sub(self.nodes.len());
+        let nodes = nodes.min(left);
+        self.nodes.reserve(nodes);
+        self.children.reserve(children.min(left.saturating_mul(8)));
+        self.strings.reserve(strings.min(left.saturating_mul(16)));
+        self.str_starts.reserve(nodes.min(strings));
+    }
+
     /// Create an empty arena with an optional node cap.
     pub(crate) fn with_node_limit(node_limit: Option<usize>) -> Self {
         let mut arena = Self::new();
