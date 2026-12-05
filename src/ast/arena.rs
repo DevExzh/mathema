@@ -253,6 +253,12 @@ impl AstArena {
     /// they are indexed with 32 bits.
     pub const MAX_ENTRIES: usize = u32::MAX as usize - 1;
 
+    /// The most nodes a reader reserves ahead of what it has read, beyond
+    /// what an input-sized estimate already gave: about 128 KiB of nodes.
+    /// Input that holds no more math than padding then commits no more
+    /// memory than a small formula; a larger formula grows the arena.
+    pub(crate) const EAGER_RESERVE_NODES: usize = 4096;
+
     /// Push a node into the arena and return its `NodeId`.
     ///
     /// An arena that already holds its configured node limit stores one empty

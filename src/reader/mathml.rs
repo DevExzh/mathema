@@ -324,8 +324,16 @@ impl<'a> MathmlCompactParser<'a> {
         // token elements is still ignored by `parse_children` and
         // `collect_remaining`.
         reader.config_mut().trim_text(false);
-        // Heuristic: MathML is verbose, roughly 1 node per 15 input bytes
-        let est_nodes = input.len() / 15 + 4;
+        // About one node per 12 input bytes, and one child list entry per 8,
+        // which also holds the lists normalization writes. Across the MathML
+        // corpora neither then grows, but for a few child lists. Past a fixed
+        // ceiling, a long input reserves one node and one child entry per 15
+        // bytes, as much as it always did.
+        let eager = AstArena::EAGER_RESERVE_NODES;
+        let est_nodes = (input.len() / 12 + 8).min(eager).max(input.len() / 15 + 4);
+        let est_children = (input.len() / 8 + 8)
+            .min(eager * 2)
+            .max(input.len() / 15 + 4);
         Ok(Self {
             reader,
             control: crate::error::active_request_control(),
@@ -338,7 +346,7 @@ impl<'a> MathmlCompactParser<'a> {
             source: input,
             arena: AstArena::with_capacity_and_node_limit(
                 est_nodes,
-                est_nodes,
+                est_children,
                 input.len() / 4,
                 max_nodes,
             ),
