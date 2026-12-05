@@ -73,9 +73,9 @@ const CASES: &[(&str, &str, &str)] = &[
     ),
     (
         r"x\sideset{_1 {}_2}{}\sum",
-        // `\sideset` reads as a group of its scripts and operator.
-        r"x {{}_{1} {}_{2}\sum}",
-        "<mi>x</mi><mrow><msub><mrow></mrow><mn>1</mn></msub><mmultiscripts><mo>∑</mo><mprescripts/><mn>2</mn><none/></mmultiscripts></mrow>",
+        // `\sideset` sets its scripts and operator in the list.
+        r"x{}_{1} {}_{2}\sum",
+        "<mi>x</mi><msub><mrow></mrow><mn>1</mn></msub><mmultiscripts><mo>∑</mo><mprescripts/><mn>2</mn><none/></mmultiscripts>",
     ),
 ];
 

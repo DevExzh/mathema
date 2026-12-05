@@ -176,11 +176,15 @@ pub(crate) fn braces_make_ordinary(arena: &AstArena, id: NodeId) -> bool {
             )
         ),
         // The LaTeX writer braces an n-ary operator with its body under
-        // scripts (`{\int x}^{2}`), an ordinary atom already.
+        // scripts (`{\int x}^{2}`), and a lone operator glyph with side
+        // scripts (`{\sum}^{2}`, `\sideset`'s), an ordinary atom already.
         CompactNode::Subscript { base, .. }
         | CompactNode::Superscript { base, .. }
         | CompactNode::SubSup { base, .. }
-            if matches!(*arena.node(base), CompactNode::Nary { .. }) =>
+            if matches!(
+                *arena.node(base),
+                CompactNode::Nary { .. } | CompactNode::Symbol(SymbolKind::LargeOp, _)
+            ) =>
         {
             false
         },

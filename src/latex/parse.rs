@@ -3334,6 +3334,12 @@ impl LatexCompactParser {
         if grouped {
             base = self.group_without_relax(base);
         }
+        // A letter or a number in braces is ordinary as it is (`{x}^2`).
+        let grouped = grouped
+            && !matches!(
+                *self.arena.node(base),
+                CompactNode::Identifier(_) | CompactNode::Number(_)
+            );
         // A brace group is an ordinary atom: `a{:}b`.
         if grouped
             && let CompactNode::Symbol(SymbolKind::Relation, sid) = *self.arena.node(base)
@@ -3622,28 +3628,34 @@ impl LatexCompactParser {
         }
     }
 
-    #[inline]
     /// A group's list without the nothing `\relax` leaves in it, so that
     /// `{\relax}` is the empty atom `{}` and `{\relax\times}` is `{\times}`.
     fn group_without_relax(&mut self, group: NodeId) -> NodeId {
         let CompactNode::Row(span) = *self.arena.node(group) else {
             return group;
         };
-        let children = self.arena.children(span);
-        if self.arena.attrs(group).is_some() || !children.iter().any(|&id| self.is_empty_row(id)) {
-            return group;
+        // One pass: the only atom left, if any, and whether a `\relax` was.
+        let mut only = NodeId::NONE;
+        let mut relaxed = false;
+        for &id in self.arena.children(span) {
+            if self.is_empty_row(id) {
+                relaxed = true;
+            } else if only == NodeId::NONE {
+                only = id;
+            } else {
+                return group;
+            }
         }
-        let mut atoms = children
-            .iter()
-            .copied()
-            .filter(|&id| !self.is_empty_row(id));
-        match (atoms.next(), atoms.next()) {
-            (None, _) => self.arena.push_node(CompactNode::Row(NodeSpan::EMPTY)),
-            (Some(only), None) => only,
-            _ => group,
+        if !relaxed || self.arena.attrs(group).is_some() {
+            group
+        } else if only == NodeId::NONE {
+            self.arena.push_node(CompactNode::Row(NodeSpan::EMPTY))
+        } else {
+            only
         }
     }
 
+    #[inline(always)]
     fn is_empty_row(&self, id: NodeId) -> bool {
         matches!(*self.arena.node(id), CompactNode::Row(span) if self.arena.children(span).is_empty())
     }
@@ -6796,6 +6808,23 @@ impl LatexCompactParser {
                 pre_sub: l_sub,
                 pre_sup: l_sup,
             })
+        } else if (r_sub != NodeId::NONE || r_sup != NodeId::NONE)
+            && let CompactNode::Nary { op, limits, .. } = *self.arena.node(op_id)
+        {
+            // Side scripts on the operator alone are written on it in braces
+            // (`{\sum}^{2}`), which read back as an ordinary atom.
+            let body = self.arena.push_node(CompactNode::Row(NodeSpan::EMPTY));
+            let nary = self.arena.push_node(CompactNode::Nary {
+                op,
+                sub: NodeId::NONE,
+                sup: NodeId::NONE,
+                body,
+                limits,
+            });
+            self.arena.push_node(CompactNode::MathAtom {
+                atom_type: MathAtomType::Ord,
+                content: nary,
+            })
         } else {
             op_glyph
         };
@@ -6849,6 +6878,14 @@ impl LatexCompactParser {
             items.push(op_body);
         }
 
+        // amsmath sets the pieces in the list (one operator), not in a
+        // group, unless a break would end the line there.
+        if !items
+            .iter()
+            .any(|&id| matches!(*self.arena.node(id), CompactNode::Newline))
+        {
+            return Ok((input, self.spliced(&items)));
+        }
         let span = self.arena.push_children_deferred(&items);
         Ok((input, self.arena.push_node(CompactNode::Row(span))))
     }
@@ -7837,6 +7874,12 @@ impl LatexCompactParser {
         };
         if written_braced && self.scripts_follow(rest) {
             return None;
+        }
+        // Leading scripts in braces are a group, as `{{}_{1}\sum}` reads
+        // (`\sideset` writes them so).
+        if matches!(*self.arena.node(base), CompactNode::PreScripts { .. }) {
+            let span = self.arena.push_children_deferred(&[base]);
+            return Some(self.arena.push_node(CompactNode::Row(span)));
         }
         let ordinary = self.arena.push_node(CompactNode::MathAtom {
             atom_type: MathAtomType::Ord,

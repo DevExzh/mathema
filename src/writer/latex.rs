@@ -987,6 +987,25 @@ fn write_postscript_base(buf: &mut LatexBuffer, arena: &AstArena, base: NodeId) 
             write_node(buf, arena, written_script_content(arena, base));
         },
         _ if is_classed_script_base(arena, base) => write_node(buf, arena, base),
+        // A stack on a relation or a binary operator (`\overset{a}{=}^{2}`)
+        // takes scripts as it is: amsmath sets it in that class, and a group
+        // would make it ordinary. Any other stack is an operator with limits,
+        // which a script after it would double.
+        CompactNode::Overscript { .. }
+        | CompactNode::Underscript { .. }
+        | CompactNode::UnderOver { .. }
+            if matches!(
+                crate::ast::atoms::classify_node_c_in(arena, base, MathStyle::Text),
+                crate::ast::atoms::AtomType::Rel | crate::ast::atoms::AtomType::Bin
+            ) =>
+        {
+            let start = buf.len();
+            write_node(buf, arena, base);
+            if !buf.stopped() && writes_own_scripts(&buf[start..]) {
+                buf.truncate_text(start);
+                write_script_base(buf, arena, base);
+            }
+        },
         // A glyph of another class than ordinary needs no group, which would
         // make it an ordinary atom (`\cdots^2` is an inner atom).
         CompactNode::Symbol(kind, _)
@@ -1564,7 +1583,6 @@ fn write_cases_array(
     true
 }
 
-#[inline(never)]
 /// Whether `id` is written `{}`: an empty ordinary atom, an invisible
 /// operator or a null `\middle.` (see [`write_symbol_spelling`]).
 fn writes_empty_group(arena: &AstArena, id: NodeId) -> bool {
@@ -1578,6 +1596,7 @@ fn writes_empty_group(arena: &AstArena, id: NodeId) -> bool {
     }
 }
 
+#[inline(never)]
 fn nary_needs_space(arena: &AstArena, op: char, body: NodeId, curr: NodeId) -> bool {
     !is_empty_body(arena, body) && needs_space(arena, Some(body), curr) && !is_latex_nary(op)
 }
@@ -2194,6 +2213,10 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
             // so that its own scripts are braced as there.
             match *arena.node(base) {
                 CompactNode::Row(span) => write_nodes(buf, arena, span),
+                CompactNode::MathAtom {
+                    atom_type: MathAtomType::Ord,
+                    content,
+                } if grouped_base => write_node_slice(buf, arena, &[content], false),
                 _ => write_node_slice(buf, arena, &[base], false),
             }
             if grouped_base {
@@ -3140,9 +3163,7 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                 return;
             }
             // TeX's empty ordinary atom: `{}` is `\mathord{}`.
-            if atom_type == MathAtomType::Ord
-                && matches!(*arena.node(content), CompactNode::Row(span) if span.is_empty())
-            {
+            if crate::ast::normalize::is_empty_ordinary(arena, id) {
                 buf.push_str("{}");
                 return;
             }
@@ -4408,8 +4429,6 @@ fn write_literal_delimiter(buf: &mut LatexBuffer, delim: &str, wrapper: &str) {
     buf.push('}');
 }
 
-/// A leading-script base that is a nonzero math space; its scripts are
-/// written without the usual enclosing group.
 /// Whether leading scripts on `base` are written without a group around
 /// them and it: before a space, and before an atom of another class than
 /// ordinary, which the group would make an ordinary one (`x{}_{b}+y` keeps
@@ -4420,6 +4439,8 @@ fn prescripts_written_bare(arena: &AstArena, base: NodeId) -> bool {
             && !prescript_base_is_mathord(arena, base))
 }
 
+/// A leading-script base that is a nonzero math space; its scripts are
+/// written without the usual enclosing group.
 fn is_bare_space_prescript_base(arena: &AstArena, base: NodeId) -> bool {
     match *arena.node(base) {
         CompactNode::Space(width) => width.num != 0,
@@ -4477,6 +4498,12 @@ fn prescript_base_is_mathord(arena: &AstArena, base: NodeId) -> bool {
         // script. Without an atom boundary the outer script can be
         // detached when TeX reparses the nested group.
         CompactNode::PreScripts { .. } => has_visible_prescripts(arena, base),
+        // An operator with its body in braces, as a row of the operator and
+        // what it takes reads back: `\mathord{\int x}`.
+        CompactNode::MathAtom {
+            atom_type: MathAtomType::Ord,
+            content,
+        } if crate::ast::atoms::is_nary_with_body(arena, content) => true,
         _ => prescript_base_needs_group(arena, base),
     }
 }
@@ -5112,6 +5139,36 @@ fn write_script_base(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
     }
 }
 
+/// Whether `written` places scripts of its own outside every group
+/// (`\overbrace{x}^{a}`, `\mathop{x}\limits^{a}`), which more scripts would
+/// double.
+fn writes_own_scripts(written: &str) -> bool {
+    let bytes = written.as_bytes();
+    let mut depth = 0usize;
+    let mut i = 0;
+    while let Some(&byte) = bytes.get(i) {
+        i += 1;
+        match byte {
+            b'\\' => {
+                let name = bytes[i..]
+                    .iter()
+                    .take_while(|b| b.is_ascii_alphabetic())
+                    .count();
+                if depth == 0 && matches!(&bytes[i..i + name], b"limits" | b"nolimits") {
+                    return true;
+                }
+                // A control word, or one escaped character.
+                i += name.max(1);
+            },
+            b'{' => depth += 1,
+            b'}' => depth = depth.saturating_sub(1),
+            b'^' | b'_' | b'\'' if depth == 0 => return true,
+            _ => {},
+        }
+    }
+    false
+}
+
 /// Whether `id` is an atom of a class of its own that takes scripts without
 /// braces, which would make it an ordinary atom (`\left(x\right)^2` is an
 /// inner atom, `{\left(x\right)}^2` an ordinary one).
@@ -5149,6 +5206,15 @@ fn is_braced_ordinary(arena: &AstArena, id: NodeId, script_base: bool) -> bool {
         CompactNode::Space(_) => true,
         // Leading scripts written as a group of their own already.
         CompactNode::PreScripts { base, .. } if !prescripts_written_bare(arena, base) => false,
+        // A stack on leading scripts (`\sideset{_1}{}\sum_1`) is read in
+        // braces before its scripts join their base: `\mathord{…}`.
+        CompactNode::Overscript { .. }
+        | CompactNode::Underscript { .. }
+        | CompactNode::UnderOver { .. }
+            if stacks_on_prescripts(arena, content) =>
+        {
+            false
+        },
         CompactNode::Symbol(kind, _) if !script_base || kind != SymbolKind::LargeOp => false,
         CompactNode::Operator { .. } if !script_base => false,
         CompactNode::Nary {
@@ -5161,6 +5227,20 @@ fn is_braced_ordinary(arena: &AstArena, id: NodeId, script_base: bool) -> bool {
             false
         },
         _ => crate::ast::atoms::braces_make_ordinary(arena, content),
+    }
+}
+
+/// Whether `id` is a stack (`\overset`, `\underset`, limits) on leading
+/// scripts, through any stacks between.
+fn stacks_on_prescripts(arena: &AstArena, mut id: NodeId) -> bool {
+    loop {
+        id = match *arena.node(id) {
+            CompactNode::Overscript { base, .. }
+            | CompactNode::Underscript { base, .. }
+            | CompactNode::UnderOver { base, .. } => base,
+            CompactNode::PreScripts { .. } => return true,
+            _ => return false,
+        };
     }
 }
 

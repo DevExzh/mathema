@@ -13,3 +13,5 @@ cc 2e2219c56d114957bc0e31d5c4fdf6ff74cbc413a4724be1046f2927fcec95be # shrinks to
 cc 99f2b329c02265c2d79614ce259f668d29c66efdd80ae4f96ea778c4eb9d95c1 # shrinks to source = "\\mathbf{\\cdots '}"
 cc 079f3f03c866a99aff58e0a0014eccde340950843d4270fb9a4d9df486b74f58 # shrinks to source = "z_{'\\sum{}1}"
 cc 38394e7d65379848cf200b00f0b66ede7203c9d26a9eb6e74530ca8522a1391e # shrinks to source = "\\left[\\middle|\\hat{\\sum\\lim}\\right."
+cc be440f8912d001656f72298aa003f43686681b904ad55dc39adb2f16ef768d09 # shrinks to source = "\\left[\\middle|\\left[\\middle|'\\sideset{}{^2}\\sum \\right.\\right."
+cc b627b783756ce47d4b8329c74304d2ac251283bd5005b5940f036b990b0379ca # shrinks to source = "\\textcolor{red}{\\lim{{}\\sideset{}{^2}\\sum }}"

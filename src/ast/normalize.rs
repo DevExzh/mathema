@@ -1174,7 +1174,13 @@ enum Role {
 /// Whether `id` is TeX's empty ordinary atom, `{}` (`\mathord{}`). An empty
 /// row alone is nothing (`\relax`).
 pub(crate) fn is_empty_ordinary(arena: &AstArena, id: NodeId) -> bool {
-    matches!(*arena.node(id), CompactNode::MathAtom {
+    is_empty_ordinary_node(arena, arena.node(id))
+}
+
+/// [`is_empty_ordinary`] of a node already looked up.
+#[inline]
+pub(crate) fn is_empty_ordinary_node(arena: &AstArena, node: &CompactNode) -> bool {
+    matches!(*node, CompactNode::MathAtom {
         atom_type: MathAtomType::Ord,
         content,
     } if matches!(*arena.node(content), CompactNode::Row(span) if span.is_empty()))
@@ -1300,6 +1306,18 @@ pub(crate) fn is_ordinary(arena: &AstArena, id: NodeId, depth: usize) -> bool {
                 && children
                     .iter()
                     .all(|&child| is_ordinary(arena, child, depth + 1))
+        },
+        // A lone operator glyph with side scripts is written in a group
+        // (`{\sum}^{2}`).
+        CompactNode::Subscript { base, .. }
+        | CompactNode::Superscript { base, .. }
+        | CompactNode::SubSup { base, .. }
+            if matches!(
+                *arena.node(base),
+                CompactNode::Symbol(SymbolKind::LargeOp, _)
+            ) =>
+        {
+            true
         },
         CompactNode::Subscript { base, .. }
         | CompactNode::Superscript { base, .. }
@@ -1951,18 +1969,23 @@ fn normalize_compact_node_with_identifiers(
             *arena.node_mut_in_place(id) = replacement;
         },
 
+        // The base is an argument (`\overset{a}{{}_{1}\sum}`), whose braces
+        // are no group.
         CompactNode::Overscript { base, over, .. } => {
             normalize_compact_node_with_identifiers(arena, base, d, rules)?;
+            open_prescripts_base(arena, base);
             normalize_compact_node_with_identifiers(arena, over, d, rules.beside())?;
         },
         CompactNode::Underscript { base, under, .. } => {
             normalize_compact_node_with_identifiers(arena, base, d, rules)?;
+            open_prescripts_base(arena, base);
             normalize_compact_node_with_identifiers(arena, under, d, rules.beside())?;
         },
         CompactNode::UnderOver {
             base, under, over, ..
         } => {
             normalize_compact_node_with_identifiers(arena, base, d, rules)?;
+            open_prescripts_base(arena, base);
             normalize_compact_node_with_identifiers(arena, under, d, rules.beside())?;
             normalize_compact_node_with_identifiers(arena, over, d, rules.beside())?;
         },
@@ -2407,7 +2430,9 @@ fn normalize_row_node(
 /// The list of the group that is all of `span`, where nothing is beside the
 /// group's edges (the whole formula, or a group's own list): TeX sets its
 /// atoms alike either way. Otherwise `span`. (Not in a fence's body, whose
-/// list starts and ends with the fences.)
+/// list starts and ends with the fences, nor a group ending with dots, which
+/// amsmath sets by what follows them: `{{}\cdots}` is narrower than
+/// `{}\cdots`.)
 fn open_lone_group(arena: &AstArena, span: NodeSpan) -> NodeSpan {
     match *arena.children(span) {
         [only] => match *arena.node(only) {
@@ -2417,7 +2442,8 @@ fn open_lone_group(arena: &AstArena, span: NodeSpan) -> NodeSpan {
                     && !is_idotsint_row(arena, inner)
                     && !has_direct_declaration(arena, inner)
                     && !has_direct_middle(arena, inner)
-                    && !has_direct_newline(arena, inner) =>
+                    && !has_direct_newline(arena, inner)
+                    && !ends_with_dots(arena, inner) =>
             {
                 inner
             },
@@ -2427,9 +2453,15 @@ fn open_lone_group(arena: &AstArena, span: NodeSpan) -> NodeSpan {
     }
 }
 
-/// Whether the one node of a group keeps the group around it: a declaration
-/// would apply to what follows the group, and a break group in a cell list
-/// would be a row separator.
+/// Whether the list ends with an ellipsis amsmath's `\cdots`/`\ldots` sets
+/// by the token after it.
+fn ends_with_dots(arena: &AstArena, span: NodeSpan) -> bool {
+    arena.children(span).last().is_some_and(|&last| {
+        matches!(*arena.node(last), CompactNode::Symbol(_, sid)
+            if matches!(arena.str_val(sid), "\u{22EF}" | "\u{2026}"))
+    })
+}
+
 /// A script base that is a group of leading scripts alone is those scripts:
 /// the writer groups a base anyway (`{{}_{1}\sum}^{2}`).
 fn open_prescripts_base(arena: &mut AstArena, base: NodeId) {
@@ -2444,11 +2476,26 @@ fn open_prescripts_base(arena: &mut AstArena, base: NodeId) {
 /// Whether `id` is a leading script on an atom of another class than
 /// ordinary, which the LaTeX writer writes without a group (`{}_{b}+`): a group
 /// of it alone is an ordinary atom of its own, `{{}_{b}+}`.
+/// Whether a group of `children` (a `Row` other formats write in line) is
+/// told apart from its list only by its braces: leading scripts on an atom
+/// of another class at an edge, which the LaTeX writer writes bare
+/// (`a{{}^{2}+}b` is not `a{}^{2}+b`).
+pub(crate) fn group_edges_keep_class(arena: &AstArena, children: &[NodeId]) -> bool {
+    let classed = |id: &NodeId| {
+        matches!(*arena.node(*id), CompactNode::PreScripts { .. }) && !is_ordinary(arena, *id, 0)
+    };
+    children.first().is_some_and(classed) || children.last().is_some_and(classed)
+}
+
 fn is_classed_prescripts(arena: &AstArena, id: NodeId) -> bool {
     matches!(*arena.node(id), CompactNode::PreScripts { base, .. }
         if crate::ast::atoms::braces_make_ordinary(arena, base))
 }
 
+/// Whether the one node of a group keeps the group around it: a declaration
+/// would apply to what follows the group, a break group in a cell list
+/// would be a row separator, and leading scripts on an atom of another class
+/// are an ordinary atom only in their group.
 fn keeps_its_group(arena: &AstArena, only: NodeId, keep_break_groups: bool) -> bool {
     match *arena.node(only) {
         CompactNode::StyleSwitch(_) | CompactNode::SizeScale(_) => true,

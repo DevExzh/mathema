@@ -2310,6 +2310,19 @@ fn empty_array_preamble() {
     }
 }
 
+/// amsmath sets `\cdots` before a closing brace without the space of an
+/// inner atom, so a group ending with dots stays one.
+#[test]
+fn a_group_ending_with_dots_stays_a_group() {
+    use mathema::Format::LaTeX;
+    for (source, expected) in [
+        (r"{{}\cdots}", r"{{}\cdots}"),
+        (r"a{{}\cdots}b", r"a{{}\cdots}b"),
+    ] {
+        assert_eq!(mathema::convert(source, LaTeX, LaTeX).unwrap(), expected);
+    }
+}
+
 fn arb_latex() -> impl Strategy<Value = String> {
     let leaf = prop::sample::select(vec![
         "a",
@@ -2349,6 +2362,18 @@ fn arb_latex() -> impl Strategy<Value = String> {
         "x_1",
         "y'",
         r"\cdots ",
+        r"\relax ",
+        r"{\sum x}",
+        r"\overset{a}{=}",
+        r"\underset{a}{=}",
+        r"\stackrel{a}{=}",
+        r"\xrightarrow{a}",
+        r"\sideset{_1}{}\sum ",
+        r"\sideset{}{^2}\sum ",
+        r"\sideset{}{}\sum ",
+        r"\mathop{x}",
+        r"\mathinner{a}",
+        r"\color{red}",
     ])
     .prop_map(String::from);
     leaf.prop_recursive(4, 40, 5, |inner| {
