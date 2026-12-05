@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 68f2f8a2967db7d672899f0537f396052902474ba4a671fff68edeaafea91d15 # shrinks to source = "\\mathbf{\\sum-}"
+cc 558b32f3ac6c5eba3b33ab9d283536e53df42a7525fdaf5669a529b3719c945c # shrinks to source = "{\\sum{}{}_1}{}_1"

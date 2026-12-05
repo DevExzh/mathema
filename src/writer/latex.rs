@@ -1838,6 +1838,16 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                 // This avoids `{11}` vs `11` round-trip divergence. Empty
                 // rows beside the child write nothing, so it is still alone.
                 write_node(buf, arena, only);
+            } else if let [nary, script] = *children
+                && is_empty_body_nary(arena, nary)
+                && is_script_with_empty_base(arena, script)
+            {
+                // An operator with an empty body and a script on an empty
+                // base are written together as the operator with that
+                // script as its body (`\sum {{}_{1}}`), which reads back as
+                // one node: braces around it would be dropped on the next
+                // read.
+                write_nodes(buf, arena, span);
             } else if row_produces_only_digits(arena, span) {
                 // Row produces only digit characters — braces would cause
                 // re-parse divergence since digits merge into one Number token.

@@ -2931,3 +2931,36 @@ fn nested_negated_boxes_read_back_in_linear_time() {
     assert_eq!(raw_latex(&first), first);
     assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
 }
+
+#[test]
+fn a_group_of_an_operator_and_its_scripted_empty_body_is_not_braced() {
+    // Found by `heap_and_compact_are_stable`: an operator with an empty body
+    // and a script on an empty base are written together as the operator
+    // with that script as its body, one node on the next read. A group
+    // around the pair was written with braces that read dropped.
+    for (source, expected) in [
+        (r"{\sum{}{}_1}{}_1", r"\sum {{}_{1}}{}_{1}"),
+        (r"{\sum{}{}^1}{}^1", r"\sum {{}^{1}}{}^{1}"),
+        (r"{\int{}{}^2}{}_1", r"\int {{}^{2}}{}_{1}"),
+        (r"{\int{}{}_1^2}{}_1", r"\int {{}_{1}^{2}}{}_{1}"),
+        (r"{\prod{}{}_1}x", r"\prod {{}_{1}}x"),
+        (r"{\prod{}{}^1}{}^2", r"\prod {{}^{1}}{}^{2}"),
+        (r"a{\sum{}{}_1}\int", r"a\sum {{}_{1}}\int"),
+        // A function name keeps its script on the empty base, in the group.
+        (r"{\lim{}{}_1}{}^1", r"{\lim{}_{1}}{}^{1}"),
+        // As a script's base the group stays.
+        (r"{\sum{}{}_1}^2", r"{\sum {{}_{1}}}^{2}"),
+    ] {
+        let [heap, compact] = normalized_latex(source).unwrap();
+        assert_eq!(heap, expected, "{source}");
+        assert_eq!(compact, expected, "{source}");
+        assert_eq!(
+            normalized_latex(&heap).unwrap(),
+            [heap.clone(), heap.clone()],
+            "{source}"
+        );
+        let first = raw_latex(source);
+        assert_eq!(first, expected, "{source}");
+        assert_eq!(raw_latex(&first), first, "{source}");
+    }
+}
