@@ -133,11 +133,7 @@ fn heap_and_compact_writers_agree_on_normalized_trees() {
     use mathema::ast::compact::CompactExpr;
     use mathema::{MathExpr, MathNode};
     let id = |name: &str| MathNode::Identifier(name.into());
-    let fraction = || MathNode::Fraction {
-        kind: mathema::ast::FractionKind::Normal,
-        num: Box::new(id("a")),
-        den: Box::new(id("b")),
-    };
+    let fraction = || MathNode::fraction(mathema::ast::FractionKind::Normal, id("a"), id("b"));
     let row = |nodes: Vec<MathNode>| MathNode::Row(nodes);
     let config = Config::default();
     for (nodes, written) in [

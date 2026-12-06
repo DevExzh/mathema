@@ -326,10 +326,7 @@ fn edge_losses_are_reported_and_near_misses_are_not() {
         assert_eq!(back.to_unicode_math().unwrap(), unicode, "{latex}");
         #[cfg(feature = "render")]
         {
-            let inline = mathema::render::RenderOptions {
-                display_mode: Some(false),
-                ..Default::default()
-            };
+            let inline = mathema::render::RenderOptions::default().with_display_mode(false);
             // Only the drawing: the title and metadata name the source.
             let drawing = |svg: String| {
                 let cut = |svg: String, open: &str, close: &str| match svg.find(open) {

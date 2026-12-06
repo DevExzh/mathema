@@ -1259,25 +1259,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- LaTeX round trips settle: leading scripts on a space
-  (`\prescript{a}{b}{~}`) are written `{}_{b}^{a}\ ` with the spacing of an
-  empty-base script, after a function name too (`\sin{}_{b}^{a}\ `); and the
-  space after leading scripts whose base is written `\mathord{…}` is decided
-  as after an ordinary atom.
-- A `\genfrac` delimiter is what TeX takes as one: a character with a
-  delimiter code (`( ) [ ] < > / |`, `.` for none) or a control sequence
-  defined by `\delimiter` (LaTeX's, amsmath's `\lvert` family, amssymb's
-  corners, `\arrowvert`, `\bracevert`, stmaryrd's `\llbracket`), plus what
-  KaTeX draws on that side (`\lparen`, and its Unicode brackets, opening ones
-  on the left and closing ones on the right); `\relax` before it is skipped.
-  Anything else (`\textdagger`, `\textregistered`, `\textquoteright`,
-  `\textdegree`, `\textquotesingle`, `+`, `\mid`, a large operator, …),
-  which pdfLaTeX reports as "Missing delimiter (. inserted)" and KaTeX drops,
-  is read as no delimiter with a warning, in strict mode too; it was kept.
-  `\arrowvert`, `\Arrowvert` and `\bracevert` were dropped. A `\genfrac`
-  with one null delimiter is written with `.` for it (`\genfrac{(}{.}…`): an
-  empty group there is no argument to amsmath's `\genfrac`, and
-  `\genfrac{(}{}{}{}{a}{b}` does not typeset.
 - The LaTeX reader reads every dimension pdfTeX reads, with TeX's value
   (TeX: The Program, §448-§458), in `\kern`, `\hskip`, `\mkern`, `\mskip`,
   `\hspace`, `\mspace`, `\rule`, `\raisebox`, `\genfrac`, `\above` and
@@ -1297,14 +1278,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (10.00002pt), so `\kern1638.4em` is too large, as in pdfLaTeX, and a
   width too large in ems there is written in points (`\hspace{16383.99999pt}`
   was written as `\hspace{1638.399999em}`, which pdfLaTeX rejects).
+- LaTeX round trips settle: leading scripts on a space
+  (`\prescript{a}{b}{~}`) are written `{}_{b}^{a}\ ` with the spacing of an
+  empty-base script, after a function name too (`\sin{}_{b}^{a}\ `); and the
+  space after leading scripts whose base is written `\mathord{…}` is decided
+  as after an ordinary atom.
+- A `\genfrac` delimiter is what TeX takes as one: a character with a
+  delimiter code (`( ) [ ] < > / |`, `.` for none) or a control sequence
+  defined by `\delimiter` (LaTeX's, amsmath's `\lvert` family, amssymb's
+  corners, `\arrowvert`, `\bracevert`, stmaryrd's `\llbracket`), plus what
+  KaTeX draws on that side (`\lparen`, and its Unicode brackets, opening ones
+  on the left and closing ones on the right); `\relax` before it is skipped.
+  Anything else (`\textdagger`, `\textregistered`, `\textquoteright`,
+  `\textdegree`, `\textquotesingle`, `+`, `\mid`, a large operator, …),
+  which pdfLaTeX reports as "Missing delimiter (. inserted)" and KaTeX drops,
+  is read as no delimiter with a warning, in strict mode too; it was kept.
+  `\arrowvert`, `\Arrowvert` and `\bracevert` were dropped. A `\genfrac`
+  with one null delimiter is written with `.` for it (`\genfrac{(}{.}…`): an
+  empty group there is no argument to amsmath's `\genfrac`, and
+  `\genfrac{(}{}{}{}{a}{b}` does not typeset.
 - A `\genfrac` between delimiters (`\genfrac(){1em}{}ab`, also with the
   default rule), whose delimiters TeX sizes as a fraction's, stays one
   through MathML: the writer marks its `mfrac` with
   `data-mathema-fraction="delimited"`, which the Standard profile drops. It
   was read back as the taller `\left(`…`\right)`.
-- A large operator used as a `\genfrac` delimiter in a group (`{\int}`, or
-  the `{∫}` the LaTeX writer spells) is the delimiter, as the bare `\int`
-  is; it was dropped, so the written fraction lost it on rereading.
 - A generalized fraction's delimiters are its own, which TeX sizes by Rule
   15e, and the LaTeX writer keeps them so: a barless one between any
   delimiters `\genfrac` takes is written `\genfrac{(}{]}{0pt}{}{a}{b}` (it
@@ -1406,8 +1403,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mode warns, colours the one argument after it and keeps the line break in
   the list. A chain of such switches is read without recursion, so thousands
   of them end at a limit instead of overflowing the stack.
-- LaTeX: a large operator is no `\genfrac` delimiter (`\genfrac\intop{}{}{}{a}{b}`
-  is `\frac{a}{b}`, with a warning), so the output reads back the same.
+- LaTeX: a large operator is no `\genfrac` delimiter, bare or in a group
+  (`\genfrac\intop{}{}{}{a}{b}` and `\genfrac{}{\int}{}{}ab` are
+  `\frac{a}{b}`, with a warning), so the output reads back the same.
 - Colour boxes keep their meaning across targets: a fully transparent fill is
   omitted when the target can only draw a frame, an unfilled xcolor frame keeps
   the surrounding ink on reread, and MathML writes uniform colour-box padding

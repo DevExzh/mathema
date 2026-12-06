@@ -1123,7 +1123,7 @@ fn round_twelve_shared_scripts_keep_their_bases() {
         let base = row(arena, &[]);
         let name = arena.push_str(name);
         let sup = arena.push_node(CompactNode::Identifier(name));
-        arena.push_node(CompactNode::Superscript { base, sup })
+        arena.push_node(CompactNode::superscript(base, sup))
     }
     std::thread::Builder::new()
         .stack_size(16 << 20)
@@ -1532,7 +1532,7 @@ fn round_thirteen_byte_limits_never_change_the_spelling() {
                 assert_eq!(limited.unwrap(), full, "{input} {limit}");
             } else {
                 assert!(
-                    matches!(limited, Err(mathema::Error::OutputLimit { limit: l }) if l == limit),
+                    matches!(limited, Err(mathema::Error::OutputLimit { limit: l, .. }) if l == limit),
                     "{input} {limit}: {limited:?}"
                 );
             }

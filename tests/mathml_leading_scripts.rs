@@ -14,10 +14,10 @@ use mathema::{Config, Format, MathExpr, MathNode, convert, from_latex, from_math
 mod support;
 
 fn sized(content: MathNode) -> MathNode {
-    MathNode::Attributed {
-        attrs: NodeAttrs::with_size(FontSize::Points(Rational::new(14, 1))),
-        content: Box::new(content),
-    }
+    MathNode::attributed(
+        NodeAttrs::with_size(FontSize::Points(Rational::new(14, 1))),
+        content,
+    )
 }
 
 fn id(name: &str) -> MathNode {
@@ -25,27 +25,24 @@ fn id(name: &str) -> MathNode {
 }
 
 fn on_nothing() -> MathNode {
-    MathNode::Superscript {
-        base: Box::new(MathNode::Row(Vec::new())),
-        sup: Box::new(id("n")),
-    }
+    MathNode::superscript(MathNode::Row(Vec::new()), id("n"))
 }
 
 /// An invisible group (UnicodeMath `〖x y〗`), which a leading script leads
 /// as a whole; a plain row is spliced and its first node led.
 fn group() -> MathNode {
-    MathNode::MathAtom {
-        atom_type: mathema::ast::MathAtomType::Inner,
-        content: Box::new(MathNode::Row(vec![id("x"), id("y")])),
-    }
+    MathNode::math_atom(
+        mathema::ast::MathAtomType::Inner,
+        MathNode::Row(vec![id("x"), id("y")]),
+    )
 }
 
 fn fenced(content: Vec<MathNode>) -> MathNode {
-    MathNode::Fenced {
-        open: "(".into(),
-        close: ")".into(),
-        content: content.into_iter().map(FencedItem::Element).collect(),
-    }
+    MathNode::fenced(
+        "(".into(),
+        ")".into(),
+        content.into_iter().map(FencedItem::Element).collect(),
+    )
 }
 
 /// Heap and compact trees are written alike, with the script leading the

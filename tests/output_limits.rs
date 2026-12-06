@@ -485,7 +485,7 @@ fn broken_names_stop_at_every_limit_of_a_request() {
                 &OutputLimits::with_max_bytes(max),
             );
             assert!(
-                matches!(result, Err(mathema::Error::OutputLimit { limit }) if limit == max),
+                matches!(result, Err(mathema::Error::OutputLimit { limit, .. }) if limit == max),
                 "{source} at {max}: {result:?}"
             );
         }

@@ -226,18 +226,32 @@ fn withdelims_needs_two_delimiters() {
     }
 }
 
-/// A large operator is the same `\genfrac` delimiter bare or in a group, so
-/// the written `{∫}` reads back as the delimiter it was.
+/// A large operator is no `\genfrac` delimiter, bare or in a group (TeX
+/// inserts the null one, KaTeX drops it), so nothing is written that reads
+/// back otherwise.
 #[test]
-fn genfrac_operator_delimiter_is_kept_in_a_group() {
+fn genfrac_operator_is_no_delimiter_in_a_group() {
     for input in [
         r"\genfrac{}{\int}{}{}ab",
         r"\genfrac{}\int{}{}ab",
         r"\genfrac{}{∫}{}{}ab",
     ] {
         let once = latex(input);
-        assert_eq!(once, r"\genfrac{}{∫}{}{}{a}{b}", "{input}");
+        assert_eq!(once, r"\frac{a}{b}", "{input}");
         assert_eq!(latex(&once), once, "{input}");
+        let (_, diagnostics) = mathema::convert_with_config_and_diagnostics(
+            input,
+            mathema::Format::LaTeX,
+            mathema::Format::LaTeX,
+            &mathema::Config::default(),
+        )
+        .unwrap();
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.message.contains("is not a delimiter")),
+            "{input}: {diagnostics:?}"
+        );
     }
     // An operator with limits is no delimiter.
     assert_eq!(latex(r"\genfrac{}{\int_0}{}{}ab"), r"\frac{a}{b}");

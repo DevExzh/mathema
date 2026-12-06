@@ -1723,6 +1723,32 @@ fn write_number_chars(buf: &mut LatexBuffer, s: &str) {
     }
 }
 
+/// An unbraced centernot argument is one TeX token. Bracing a scalar large
+/// operator would turn it into an n-ary expression with a body on reparse.
+fn scalar_negation_command(arena: &AstArena, children: &[NodeId]) -> Option<&'static str> {
+    let &[base, slash, ..] = children else {
+        return None;
+    };
+    let CompactNode::Symbol(SymbolKind::Ordinary, mark) = *arena.node(slash) else {
+        return None;
+    };
+    let CompactNode::Symbol(SymbolKind::LargeOp, symbol) = *arena.node(base) else {
+        return None;
+    };
+    if arena.str_val(mark) != "\u{0338}" {
+        return None;
+    }
+    let glyph = arena.str_val(symbol);
+    let ch = glyph.chars().next()?;
+    if glyph.len() != ch.len_utf8() {
+        return None;
+    }
+    match ch {
+        '∫' => Some("intop"),
+        _ => nary_op_to_latex(ch),
+    }
+}
+
 /// A cell that is all a cell background: the box, its background color and
 /// what it holds.
 fn cell_background<'a>(arena: &'a AstArena, nodes: &[NodeId]) -> Option<(NodeId, &'a str, NodeId)> {
@@ -1752,32 +1778,6 @@ fn cell_background<'a>(arena: &'a AstArena, nodes: &[NodeId]) -> Option<(NodeId,
         return None;
     }
     Some((*only, background, content))
-}
-
-/// An unbraced centernot argument is one TeX token. Bracing a scalar large
-/// operator would turn it into an n-ary expression with a body on reparse.
-fn scalar_negation_command(arena: &AstArena, children: &[NodeId]) -> Option<&'static str> {
-    let &[base, slash, ..] = children else {
-        return None;
-    };
-    let CompactNode::Symbol(SymbolKind::Ordinary, mark) = *arena.node(slash) else {
-        return None;
-    };
-    let CompactNode::Symbol(SymbolKind::LargeOp, symbol) = *arena.node(base) else {
-        return None;
-    };
-    if arena.str_val(mark) != "\u{0338}" {
-        return None;
-    }
-    let glyph = arena.str_val(symbol);
-    let ch = glyph.chars().next()?;
-    if glyph.len() != ch.len_utf8() {
-        return None;
-    }
-    match ch {
-        '∫' => Some("intop"),
-        _ => nary_op_to_latex(ch),
-    }
 }
 
 fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
