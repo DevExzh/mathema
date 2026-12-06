@@ -52,7 +52,7 @@ export type MathNode =
   | { Overscript: { base: MathNode; over: MathNode; movable_limits: boolean } }
   | { Underscript: { base: MathNode; under: MathNode; movable_limits: boolean } }
   | { UnderOver: { base: MathNode; under: MathNode; over: MathNode; movable_limits: boolean } }
-  | { Fraction: { kind: FractionKind; num: MathNode; den: MathNode } }
+  | { Fraction: { kind: FractionKind; num: MathNode; den: MathNode; thickness: RuleThickness | undefined } }
   | { Sqrt: MathNode }
   | { Root: { index: MathNode; radicand: MathNode } }
   | { Nary: { op: string; sub: MathNode | undefined; sup: MathNode | undefined; body: MathNode; limits: LimitStyle } }
@@ -103,6 +103,7 @@ export type MathNode =
         content: MathNode;
         bg_color: string | undefined;
         border_color: string | undefined;
+        shape: BoxShape;
       };
     }
   | { Actuarial: { content: MathNode; text_mode: boolean } }
@@ -154,6 +155,17 @@ export type TextStyle =
 
 /** Fraction spelling. Continued is LaTeX `\cfrac`, including its display-style strut. */
 export type FractionKind = "Normal" | "Display" | "Continued" | "Inline" | "NoBar" | "Skewed" | "Delimited";
+export type RuleThickness =
+  | { Length: { value: Rational; unit: LengthUnit } }
+  | { Css: { value: Rational; unit: LengthUnit } }
+  | { Relative: Rational }
+  | "Thin"
+  | "Thick";
+export type LengthUnit =
+  | "Pt" | "Pc" | "In" | "Bp" | "Cm"
+  | "Mm" | "Dd" | "Cc" | "Nd" | "Nc"
+  | "Sp" | "Px" | "Em" | "Ex" | "Mu";
+export type BoxShape = "Auto" | "Framed" | "Padded" | "CellBackground";
 export type ColumnAlign = "Left" | "Center" | "Right";
 export type SpanBoundary = "SuppressGlue" | "Rule";
 export type AccentPosition = "Above" | "Below";
