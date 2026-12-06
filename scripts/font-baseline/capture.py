@@ -89,7 +89,8 @@ def capture(output, rev, render_only):
             fonts = checkout / "src/render/fonts"
             (output / "inputs.sha256").write_text(manifest(fonts))
             graph = subprocess.check_output(["cargo", "tree", "--locked", "-e", "normal",
-                                            "--features", "raster,serde"], cwd=checkout, env=env, text=True)
+                                            "--features", "raster,serde"], cwd=checkout,
+                                           env={**env, "CARGO_TERM_COLOR": "never"}, text=True)
             (output / "dependencies.txt").write_text(graph.replace(str(checkout), "."))
 
 
