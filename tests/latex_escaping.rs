@@ -1717,6 +1717,33 @@ fn operators_with_empty_scripts_in_groups_are_ordinary_atoms() {
     }
 }
 
+/// The body of an operator that a group would make ordinary is written
+/// without one: pdfLaTeX sets `a\int\overbrace{_1.}b` and
+/// `a\int \overbrace{{{}_{1}.}}b` both 39.24pt wide, the braced body 37.58pt.
+/// The reader reads a body in one group as that ordinary atom, by the same
+/// predicate.
+#[test]
+fn operator_bodies_a_group_makes_ordinary_are_written_bare() {
+    for (source, expected) in [
+        (r"\int\overbrace{_1.}", r"\int \overbrace{{{}_{1}.}}"),
+        (r"\sum\underbrace{_1a}", r"\sum \underbrace{{{}_{1}a}}"),
+        (
+            r"\int\underbrace{^2\boxdot}",
+            r"\int \underbrace{{}^{2}\boxdot}",
+        ),
+        (r"\int\overset{a}{=}", r"\int \overset{a}{=}"),
+        (r"\sum\circledast_1", r"\sum \circledast_{1}"),
+        // A group stays an ordinary atom of the body.
+        (r"\sum{\overset{a}{=}}", r"\sum {\overset{a}{=}}"),
+        (r"\int{\overbrace{x}}", r"\int {\overbrace{x}}"),
+        (r"\sum{\to}", r"\sum {\rightarrow}"),
+        // An operator alone keeps its group.
+        (r"\int{\sum}", r"\int {\sum}"),
+    ] {
+        assert_written_stably(source, expected);
+    }
+}
+
 /// Scripts on a stack of operator class, or on leading scripts, are written
 /// on a group, an ordinary atom in TeX: pdfLaTeX sets `a{\underbrace{x}}_1b`
 /// as wide as `a\mathord{\underbrace{x}}_1b` (32.06pt), not with the thin

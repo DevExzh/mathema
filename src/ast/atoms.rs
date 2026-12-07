@@ -283,6 +283,22 @@ pub(crate) fn braced_base_takes_scripts(arena: &AstArena, base: NodeId) -> bool 
     }
 }
 
+/// Whether an operator's body that is one group (`\sum{\to}`,
+/// `\int{\overbrace{x}}`) is an ordinary atom of what the group holds, as
+/// TeX sets a group: the LaTeX reader reads it so, and the writer writes such
+/// a body without braces. A sign in a group stays the body itself
+/// (`\sum{=}`, which `body_keeps_class` may still make ordinary), and so does
+/// an operator alone in one, which the group keeps from taking what follows
+/// (`\int{\sum}x`).
+pub(crate) fn braced_body_is_ordinary(arena: &AstArena, body: NodeId) -> bool {
+    body_keeps_class(arena, body)
+        || (braces_make_ordinary(arena, body)
+            && !matches!(
+                *arena.node(body),
+                CompactNode::Symbol(..) | CompactNode::Nary { .. }
+            ))
+}
+
 /// Whether `id` is an n-ary operator holding a body, which LaTeX writes as a
 /// group under scripts.
 pub(crate) fn is_nary_with_body(arena: &AstArena, id: NodeId) -> bool {

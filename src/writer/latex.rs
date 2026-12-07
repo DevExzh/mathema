@@ -4557,6 +4557,10 @@ fn write_nary_body(buf: &mut LatexBuffer, arena: &AstArena, body: NodeId) {
         buf.push('{');
         write_node_slice(buf, arena, &[body], false);
         buf.push('}');
+    } else if crate::ast::atoms::braced_body_is_ordinary(arena, body) {
+        // A group would be read as an ordinary atom of it
+        // (`\int\overbrace{x}`, an operator with limits).
+        write_node(buf, arena, body);
     } else {
         write_braced(buf, arena, body);
     }

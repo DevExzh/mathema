@@ -7938,7 +7938,7 @@ impl LatexCompactParser {
     /// The body of an operator that is a group around an atom of another
     /// class (`\sum{\to}`, `\sum{\,}`): an ordinary atom, as TeX sets it.
     fn grouped_body(&mut self, source: &str, body: NodeId) -> NodeId {
-        if crate::ast::atoms::body_keeps_class(&self.arena, body)
+        if crate::ast::atoms::braced_body_is_ordinary(&self.arena, body)
             && source.trim_start().starts_with('{')
         {
             return self.arena.push_node(CompactNode::MathAtom {
