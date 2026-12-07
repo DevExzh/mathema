@@ -2111,8 +2111,16 @@ fn normalize_compact_node_with_identifiers(
             normalize_compact_node_with_identifiers(arena, script, d, rules)?;
             normalize_compact_node_with_identifiers(arena, script_script, d, rules)?;
         },
-        CompactNode::MathAtom { content, .. } => {
+        CompactNode::MathAtom { atom_type, content } => {
             normalize_compact_node_with_identifiers(arena, content, d, rules)?;
+            // So are they in a class atom's argument (`\mathord{{}_{2}\lneq}`),
+            // which `\sideset` in one writes so: the atom's class is its own
+            // either way.
+            if is_classed_prescripts(arena, content) {
+                let span = arena.push_children(&[content])?;
+                let content = arena.push_node(CompactNode::Row(span));
+                *arena.node_mut_in_place(id) = CompactNode::MathAtom { atom_type, content };
+            }
         },
         CompactNode::StructuredOperator { content, .. } => {
             normalize_compact_node_with_identifiers(arena, content, d, rules.in_name())?;

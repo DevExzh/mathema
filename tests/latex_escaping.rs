@@ -1696,6 +1696,34 @@ fn assert_written_stably(source: &str, expected: &str) {
     assert_eq!(twice, once, "{source}");
 }
 
+/// A class atom's argument holds leading scripts on an atom of another class
+/// in their group, as the reader reads `\mathord{{}_{2}\lneq}`; `\sideset` in
+/// one gave them bare, written as a group that a whole formula opens. TeX
+/// sets both as the atom's class (`a\mathord{{}_{2}\lneq}b` and
+/// `a\mathord{{{}_{2}\lneq}}b` are 24.62pt in pdfLaTeX; `a{}_{2}\lneq b`,
+/// the second write before, is 27.40pt).
+#[test]
+fn leading_scripts_in_a_class_atom_are_its_group() {
+    for (source, expected) in [
+        (r"\mathord{\sideset{_2}{}\lneq}", r"\mathord{{}_{2}\lneq}"),
+        (
+            r"a\mathord{\sideset{_2}{}\lneq}b",
+            r"a\mathord{{}_{2}\lneq}b",
+        ),
+        (
+            r"x^{\mathord{\sideset{_2}{}\lneq}}",
+            r"x^{\mathord{{}_{2}\lneq}}",
+        ),
+        (
+            r"{}_1\mathord{\sideset{_2}{}\lneq}",
+            r"{{}_{1}\mathord{{}_{2}\lneq}}",
+        ),
+        (r"\mathbin{\sideset{_2}{}\lneq}", r"\mathbin{{}_{2}\lneq}"),
+    ] {
+        assert_written_stably(source, expected);
+    }
+}
+
 /// A group around an operator whose scripts are empty is an ordinary atom
 /// (`a{\prod^{}}b`, 19.52pt in pdfLaTeX; `a\mathord{\prod}b`, 19.02pt, lacks
 /// only the empty script's \scriptspace). The empty scripts are not written,
@@ -2929,8 +2957,10 @@ fn braced_atoms_survive_every_format() {
         (r"{-}'", UnicodeMath, r"{\mathord{-}}^{\prime}"),
         // A scripted space in its group is one factor of a fraction.
         (r"\frac{{\,}_{x}}{x}", UnicodeMath, r"\frac{{\,}_x}{x}"),
-        // Leading scripts on an operator in braces.
-        (r"a{{}^{2}+}b", Omml, r"a{{}^{2}+}b"),
+        // Leading scripts on an operator in braces: OMML's box is the class
+        // atom, which holds them in their group (`\mathord`, as TeX sets
+        // the group).
+        (r"a{{}^{2}+}b", Omml, r"a\mathord{{}^{2}+}b"),
         (r"\left({},\right)", Omml, r"\left( {}, \right)"),
     ] {
         let (written, back, _) = via(source, format);
@@ -3105,6 +3135,8 @@ fn arb_latex() -> impl Strategy<Value = String> {
         r"_1\mathbf\textcolor{d}{\sideset{_2}{}\lneq}'",
         r"\sum\mathbf\textcolor{a}{\sideset{_2}{}\lneq}'",
         r"\textcolor{d}{\sideset{_2}{}\lneq}",
+        r"\mathord{\sideset{_2}{}\lneq}",
+        r"\mathrel{\sideset{^2}{}-}",
     ])
     .prop_map(String::from);
     leaf.prop_recursive(4, 40, 5, |inner| {
