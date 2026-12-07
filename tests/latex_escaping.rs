@@ -1744,19 +1744,30 @@ fn operator_bodies_a_group_makes_ordinary_are_written_bare() {
     }
 }
 
-/// Scripts on a stack on leading scripts are written on a group, which is
-/// already the ordinary atom: `a{\underset{}{\overbrace{{{}_{1}a}}}}_{2}b`
-/// and the same with `\mathord` inside are both 32.06pt in pdfLaTeX.
+/// A stack on leading scripts is written in a group under scripts, which the
+/// reader reads as an ordinary atom of it where braces change its class: it
+/// is written as that atom, `{\mathord{…}}`. pdfLaTeX sets
+/// `a{\underset{}{\overbrace{{{}_{1}a}}}}_{2}b` and the same with `\mathord`
+/// inside both 32.06pt wide. Where the braces change no class
+/// (`\mathord{\overset{a}{{}_1+}}_1`), the `\mathord` is what keeps the atom.
 #[test]
-fn stacks_on_leading_scripts_take_scripts_in_one_group() {
+fn stacks_on_leading_scripts_take_scripts_as_ordinary_atoms() {
     for (source, expected) in [
         (
             r"\underset{}\overbrace{_1a}_2",
-            r"{\underset{}{\overbrace{{{}_{1}a}}}}_{2}",
+            r"{\mathord{\underset{}{\overbrace{{{}_{1}a}}}}}_{2}",
         ),
         (
             r"\overbrace{_a,}^''",
-            r"{\overbrace{{}_{a},}^{\prime}}^{\prime}",
+            r"{\mathord{\overbrace{{}_{a},}^{\prime}}}^{\prime}",
+        ),
+        (
+            r"\mathord{\overset{a}{{}_1+}}_1",
+            r"{\mathord{\overset{a}{{}_{1}+}}}_{1}",
+        ),
+        (
+            r#"\mathord\stackrel{}{_1\textbullet}_""#,
+            r#"{\mathord{\overset{}{{}_{1}\mathbin{•}}}}_""#,
         ),
     ] {
         assert_written_stably(source, expected);
@@ -2996,6 +3007,9 @@ fn arb_latex() -> impl Strategy<Value = String> {
         r"\overset{1}{\color{red}\sum}",
         r"\underset{a}{\textcolor{red}{\prod_{}}}",
         r"\color{}\iint\relax{}_1",
+        // `\mathord` on stacks on leading scripts.
+        r"\mathord{\overset{a}{{}_1+}}_1",
+        r"\mathord\stackrel{}{_1\textbullet}",
     ])
     .prop_map(String::from);
     leaf.prop_recursive(4, 40, 5, |inner| {

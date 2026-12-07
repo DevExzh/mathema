@@ -1035,6 +1035,19 @@ fn write_postscript_base(buf: &mut LatexBuffer, arena: &AstArena, base: NodeId) 
         {
             write_script_base_token(buf, arena, base);
         },
+        // A stack on leading scripts is written in a group under scripts,
+        // which the reader reads as an ordinary atom of it where braces
+        // change its class: write that atom (`{\mathord{…}}_2`).
+        CompactNode::Overscript { .. }
+        | CompactNode::Underscript { .. }
+        | CompactNode::UnderOver { .. }
+            if stacks_on_prescripts(arena, base)
+                && crate::ast::atoms::braces_make_ordinary(arena, base) =>
+        {
+            buf.push_str("{\\mathord{");
+            write_atom_content(buf, arena, base);
+            buf.push_str("}}");
+        },
         CompactNode::MathAtom { content, .. } if is_braced_ordinary(arena, base, true) => {
             // One group around what takes the scripts itself would be read
             // so: an ordinary atom of it is a group in another.
@@ -5489,7 +5502,7 @@ fn is_braced_ordinary(arena: &AstArena, id: NodeId, script_base: bool) -> bool {
         CompactNode::Overscript { .. }
         | CompactNode::Underscript { .. }
         | CompactNode::UnderOver { .. }
-            if !script_base && stacks_on_prescripts(arena, content) =>
+            if stacks_on_prescripts(arena, content) =>
         {
             false
         },
