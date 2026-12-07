@@ -849,7 +849,8 @@ fn output_ends_with_empty_body_nary(arena: &AstArena, id: NodeId) -> bool {
 
 /// Ends an operator's empty body before `next`, which would otherwise be read
 /// as the body. Before an ordinary atom, an empty one (`{}`) spaces alike;
-/// before anything else, or the end of the list, `\relax` adds no atom.
+/// before anything else (the empty atom included), or the end of the list,
+/// `\relax` adds no atom.
 fn push_empty_body_separator(buf: &mut LatexBuffer, arena: &AstArena, next: Option<NodeId>) {
     // A combining mark after `{}` would mark nothing.
     // A group of ordinary atoms only counts as one (`\sum_1{}{a2}`): markup
@@ -867,15 +868,15 @@ fn push_empty_body_separator(buf: &mut LatexBuffer, arena: &AstArena, next: Opti
         },
         _ => plain(next),
     };
-    // An empty ordinary atom next is written `{}` itself, which ends the body
-    // as the separator would: both would read back as two atoms
-    // (`\sum^x{}{}a` from `\sum^x{}a`).
-    if next.is_some_and(|next| {
-        arena.attrs(next).is_none() && crate::ast::normalize::is_empty_ordinary(arena, next)
-    }) {
-        return;
-    }
-    if next.is_some_and(ordinary) {
+    // An empty ordinary atom next is written `{}` itself, which the reader
+    // would take as the body: `\int{}` is an integral of `{}`, one atom
+    // where the tree has two. Another `{}` before it would add an atom
+    // (`\sum^x{}{}a` from `\sum^x{}a` on each trip through MathML), so end
+    // the body with `\relax`, which TeX sets alike (`\int\relax{}` is as
+    // wide as `\int{}`) and which reads back as the operator and the atom.
+    let empty_atom =
+        |next| arena.attrs(next).is_none() && crate::ast::normalize::is_empty_ordinary(arena, next);
+    if next.is_some_and(|next| !empty_atom(next) && ordinary(next)) {
         buf.push_str("{}");
     } else {
         buf.command("relax");

@@ -1392,6 +1392,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `\sum^x{}a` gained a `{}` on every trip through MathML. A group of
   ordinary atoms after such an operator is ended by `{}` as the atom it
   leads is, so the spelling does not change when MathML drops its braces.
+- That empty atom is written after `\relax` (`\int\relax{}`, as wide in TeX
+  as `\int{}`), so it reads back as the operator and the atom: it was
+  written `\int{}`, an integral of the atom, and `a{b{\int\relax{}}}` was
+  written `a{b{\int{}}}` and then `ab{\int{}}`. From MathML, `\sum^x{}a` is
+  now `\sum^x\relax{}a`.
 - An ASCII operator glyph of a class its bare spelling is not read with is
   written as its class atom (`\mathbin{"}`, `\mathrel{-}`, was `"` and
   `-`, an ordinary atom and a binary operator).
