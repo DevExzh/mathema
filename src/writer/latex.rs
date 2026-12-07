@@ -2253,7 +2253,11 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                 CompactNode::MathAtom {
                     atom_type: MathAtomType::Ord,
                     content,
-                } if grouped_base => write_node_slice(buf, arena, &[content], false),
+                } if grouped_base => match *arena.node(content) {
+                    // An operator and the node written as its body.
+                    CompactNode::Row(span) => write_nodes(buf, arena, span),
+                    _ => write_node_slice(buf, arena, &[content], false),
+                },
                 _ => write_node_slice(buf, arena, &[base], false),
             }
             if grouped_base && !written_run {
@@ -3207,7 +3211,12 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
             // A group of an atom of another class: `{\sum x}`, `{-}`.
             if is_braced_ordinary(arena, id, false) {
                 buf.push('{');
-                write_node(buf, arena, content);
+                match *arena.node(content) {
+                    // An operator and the node written as its body
+                    // (`is_braced_ordinary`).
+                    CompactNode::Row(span) => write_nodes(buf, arena, span),
+                    _ => write_node(buf, arena, content),
+                }
                 buf.push('}');
                 return;
             }
@@ -4753,7 +4762,11 @@ fn prescript_base_is_mathord(arena: &AstArena, base: NodeId) -> bool {
         CompactNode::MathAtom {
             atom_type: MathAtomType::Ord,
             content,
-        } if crate::ast::atoms::is_nary_with_body(arena, content) => true,
+        } if crate::ast::atoms::is_nary_with_body(arena, content)
+            || operator_written_with_body(arena, content).is_some() =>
+        {
+            true
+        },
         _ => prescript_base_needs_group(arena, base),
     }
 }
@@ -5462,6 +5475,10 @@ fn is_braced_ordinary(arena: &AstArena, id: NodeId, script_base: bool) -> bool {
     else {
         return false;
     };
+    // An operator and the node written as its body (`\int{}`).
+    if let Some(op) = operator_written_with_body(arena, content) {
+        return crate::ast::atoms::braces_make_ordinary(arena, op);
+    }
     match *arena.node(content) {
         // Glue in a group: `{\quad}`.
         CompactNode::Space(_) => true,
@@ -5497,6 +5514,25 @@ fn is_braced_ordinary(arena: &AstArena, id: NodeId, script_base: bool) -> bool {
         },
         _ => crate::ast::atoms::braces_make_ordinary(arena, content),
     }
+}
+
+/// The operator of a row of two nodes that is written as that operator with
+/// the second node as its body, and read back so: an operator without a body
+/// before an empty ordinary atom (`\int{}`, see `push_empty_body_separator`)
+/// or a script on an empty base (`\int {{}_{1}}`, see `write_nodes`).
+fn operator_written_with_body(arena: &AstArena, row: NodeId) -> Option<NodeId> {
+    let CompactNode::Row(span) = *arena.node(row) else {
+        return None;
+    };
+    let [op, next] = *arena.children(span) else {
+        return None;
+    };
+    (is_empty_body_nary(arena, op)
+        && (is_script_with_empty_base(arena, next)
+            || ends_with_empty_body_nary(arena, op)
+                && arena.attrs(next).is_none()
+                && crate::ast::normalize::is_empty_ordinary(arena, next)))
+    .then_some(op)
 }
 
 /// Whether `id` is a stack (`\overset`, `\underset`, limits) on leading

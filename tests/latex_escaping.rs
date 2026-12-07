@@ -1780,6 +1780,40 @@ fn a_group_under_scripts_is_no_ordinary_operator_body() {
     }
 }
 
+/// An unresolved color is written on the raw route as an ordinary atom of
+/// its content. An operator without a body there, before an empty group or a
+/// script on an empty base, is written with that node as its body
+/// (`\int{}`), so the atom is the group the operator with its body is
+/// written as: `\mathord{\int{}}` was read back and written `{\int{}}`.
+/// (TeX sets both as one ordinary atom.)
+#[test]
+fn an_ordinary_atom_of_an_operator_and_its_written_body_is_a_group() {
+    for (source, expected) in [
+        (r"a\color{}\int\relax{}", r"a{\int{}}"),
+        (r"a\textcolor{}{\int\relax{}}", r"a{\int{}}"),
+        (r"a\color{}\iint\relax{}_1", r"a{\iint {{}_{1}}}"),
+        (r"a\textcolor{}{\iint\relax{}_1}b", r"a{\iint {{}_{1}}}b"),
+        // Under leading scripts, as an operator with its body is.
+        (
+            r"'\textcolor{}{\int\relax{}}",
+            r"{{}^{\prime}\mathord{\int{}}}",
+        ),
+    ] {
+        let [heap, compact] = normalized_latex(source).expect("reads");
+        assert_eq!(compact, expected, "{source}");
+        assert_eq!(heap, expected, "{source}");
+        let [heap_again, compact_again] = normalized_latex(&compact).expect("reads back");
+        assert_eq!(compact_again, compact, "{source}");
+        assert_eq!(heap_again, heap, "{source}");
+        // convert() makes the color a group of its content first.
+        let once =
+            mathema::convert(source, mathema::Format::LaTeX, mathema::Format::LaTeX).unwrap();
+        let twice =
+            mathema::convert(&once, mathema::Format::LaTeX, mathema::Format::LaTeX).unwrap();
+        assert_eq!(twice, once, "{source}");
+    }
+}
+
 /// `\color` reads an operator alone as `\textcolor` does, as the symbol, and
 /// both read an operator whose scripts are empty as alone.
 #[test]
@@ -2961,6 +2995,7 @@ fn arb_latex() -> impl Strategy<Value = String> {
         r"\sum\circledast_1",
         r"\overset{1}{\color{red}\sum}",
         r"\underset{a}{\textcolor{red}{\prod_{}}}",
+        r"\color{}\iint\relax{}_1",
     ])
     .prop_map(String::from);
     leaf.prop_recursive(4, 40, 5, |inner| {
