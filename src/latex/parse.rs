@@ -7911,8 +7911,11 @@ impl LatexCompactParser {
         // read inside this one has already split its own run: splice its
         // row so the command divides this list, not that run alone.
         let ids = self.flatten_infix_marker_rows(SmallVec::from_slice(ids));
+        let color = self.arena.str_val(color_sid).to_owned();
         self.split_scope_at_infix(&ids, |this, run| {
+            // As in `\textcolor`: `\color{red}\sum` is the same symbol.
             let content = this.flatten_single(run);
+            let content = this.color_content(content, &color);
             this.arena.push_node(CompactNode::Color {
                 color: color_sid,
                 content,
@@ -7998,16 +8001,9 @@ impl LatexCompactParser {
         {
             return None;
         }
-        // The writer braces a scripted atom (`{\bmod^{2}}^{\prime}`) and an
-        // n-ary operator with its body (`{\sum x}^{2}`) under scripts, so
-        // those spellings stay what they were.
-        let written_braced = match *self.arena.node(base) {
-            CompactNode::Subscript { .. }
-            | CompactNode::Superscript { .. }
-            | CompactNode::SubSup { .. } => true,
-            _ => crate::ast::atoms::is_nary_with_body(&self.arena, base),
-        };
-        if written_braced && self.scripts_follow(rest) {
+        if crate::ast::atoms::braced_base_takes_scripts(&self.arena, base)
+            && self.scripts_follow(rest)
+        {
             return None;
         }
         // Leading scripts in braces are a group, as `{{}_{1}\sum}` reads
@@ -8037,9 +8033,10 @@ impl LatexCompactParser {
     }
 
     /// The body of an operator that is a group around an atom of another
-    /// class (`\sum{\to}`, `\sum{\,}`): an ordinary atom, as TeX sets it.
+    /// class (`\sum{\to}`, `\sum{\,}`): an ordinary atom, as TeX sets it,
+    /// under scripts too (`\int{=}_1`, `\int{>_a}'`).
     fn grouped_body(&mut self, source: &str, body: NodeId) -> NodeId {
-        if crate::ast::atoms::body_keeps_class(&self.arena, body)
+        if crate::ast::atoms::braced_body_is_ordinary(&self.arena, body)
             && source.trim_start().starts_with('{')
         {
             return self.arena.push_node(CompactNode::MathAtom {

@@ -1555,6 +1555,389 @@ fn braced_script_bases_are_stable() {
     }
 }
 
+/// A relation or binary operator under scripts is written bare: a group
+/// around it would be an ordinary atom, which the reader reads back so.
+/// pdfLaTeX sets `a\lneq_a b` 27.75pt wide and `a{\lneq}_a b` 22.19pt,
+/// `a\uplus_a b` 25.53pt and `a{\uplus}_a b` 21.08pt.
+#[test]
+fn class_symbols_take_scripts_bare() {
+    for (source, expected) in [
+        (r"a\lneq_a b", r"a\lneq_ab"),
+        (r"a\perp'b", r"a\perp^{\prime}b"),
+        (r"a\uplus_a b", r"a\uplus_ab"),
+        (r"\gtrless'", r"\gtrless^{\prime}"),
+        (r"a\coloneqq^a b", r"a\coloneqq^ab"),
+        // A sign of more than one character with a command of its own.
+        (r"a\coloncolonminus'b", r"a\Coloneq^{\prime}b"),
+        (
+            r"'_''_'''\lneq_!!;!_'Z",
+            r"{}_{\prime}^{\prime}{}_{\prime}^{\prime} {}^{\prime\prime}\lneq_!!;!_{\prime}Z",
+        ),
+        // A group around one is an ordinary atom.
+        (r"{\lneq}_a", r"{\mathord{\lneq}}_a"),
+        (r"\mathrel{\lneq}_a", r"\mathrel{\lneq}_a"),
+    ] {
+        let [heap, compact] = normalized_latex(source).expect("reads");
+        assert_eq!(compact, expected, "{source}");
+        assert_eq!(heap, expected, "{source}");
+        let [heap_again, compact_again] = normalized_latex(&compact).expect("reads back");
+        assert_eq!(compact_again, compact, "{source}");
+        assert_eq!(heap_again, heap, "{source}");
+        let once =
+            mathema::convert(source, mathema::Format::LaTeX, mathema::Format::LaTeX).unwrap();
+        assert_eq!(once, expected, "{source}");
+        let twice =
+            mathema::convert(&once, mathema::Format::LaTeX, mathema::Format::LaTeX).unwrap();
+        assert_eq!(twice, once, "{source}");
+    }
+    #[cfg(feature = "render")]
+    {
+        let width = |source: &str| {
+            let options = mathema::render::RenderOptions::default();
+            mathema::from_latex(source)
+                .unwrap()
+                .prepare_render(&options)
+                .unwrap()
+                .geometry(&options)
+                .unwrap()
+                .width_px
+        };
+        for (bare, braced) in [
+            (r"a\lneq_a b", r"a{\lneq}_a b"),
+            (r"a\uplus_a b", r"a{\uplus}_a b"),
+        ] {
+            assert!(width(bare) > width(braced) + 1.0, "{bare}");
+            let written =
+                mathema::convert(bare, mathema::Format::LaTeX, mathema::Format::LaTeX).unwrap();
+            assert!((width(&written) - width(bare)).abs() < 1e-3, "{bare}");
+        }
+    }
+}
+
+/// An ordinary atom of a sign the writer spells in a class command
+/// (`{\textbullet}`, a binary `•`) is written as a group of that command,
+/// which the reader reads as it reads `\mathord{\mathbin{•}}`; one of a sign
+/// with a command of its class stays `\mathord{…}`. pdfLaTeX sets
+/// `a{\mathbin{\bullet}}b` and `a\mathord{\mathbin{\bullet}}b` 14.58pt wide.
+#[test]
+fn ordinary_signs_in_a_class_command_are_groups() {
+    for (source, expected) in [
+        (r"a{\textbullet}", r"a{\mathbin{•}}"),
+        (r"a{\textbullet}b", r"a{\mathbin{•}}b"),
+        (r"a\mathord{\textbullet}b", r"a{\mathbin{•}}b"),
+        (r"a{\textbullet}_1b", r"a{\mathbin{•}}_{1}b"),
+        (
+            r"3ddotgmathord{{\textbullet}ic}",
+            r"3ddotgmathord{\mathbin{•}}ic",
+        ),
+        (r"a{\mathbin{•}}b", r"a{\mathbin{•}}b"),
+        (r"a{\lneq}b", r"a\mathord{\lneq}b"),
+        (r"a{\perp}b", r"a\mathord{\perp}b"),
+    ] {
+        let [heap, compact] = normalized_latex(source).expect("reads");
+        assert_eq!(compact, expected, "{source}");
+        assert_eq!(heap, expected, "{source}");
+        let [heap_again, compact_again] = normalized_latex(&compact).expect("reads back");
+        assert_eq!(compact_again, compact, "{source}");
+        assert_eq!(heap_again, heap, "{source}");
+        let once =
+            mathema::convert(source, mathema::Format::LaTeX, mathema::Format::LaTeX).unwrap();
+        assert_eq!(once, expected, "{source}");
+        let twice =
+            mathema::convert(&once, mathema::Format::LaTeX, mathema::Format::LaTeX).unwrap();
+        assert_eq!(twice, once, "{source}");
+    }
+}
+
+/// A group around a scripted atom or an operator with its body, with scripts
+/// after it, is read as scripts on that atom (`{\leq_1}_2`), so an ordinary
+/// atom of one under scripts is written in two groups and read back so.
+/// Either is one ordinary atom in TeX: pdfLaTeX sets `a{{\leq_1}}_2b`,
+/// `a{\leq_1}_2b` and `a\mathord{\leq_1}_2b` 26.33pt wide, and
+/// `a{}_1{{\leq_1}}_!b` and `a{{}_{1}{{\leq_{1}}}_!}b` 29.09pt.
+#[test]
+fn ordinary_atoms_of_scripted_atoms_take_scripts_in_two_groups() {
+    for (source, expected) in [
+        (r"{}_1{{\leq_1}}_!", r"{{}_{1}{{\leq_{1}}}_!}"),
+        (r"a{{\leq_1}}_2b", r"a{{\leq_{1}}}_{2}b"),
+        (r"a{{\leq_1}}^{2}_3b", r"a{{\leq_{1}}}_{3}^{2}b"),
+        (r"{{\sum x}}_2", r"{{\sum x}}_{2}"),
+        // Scripts on scripts, and on an operator with its body.
+        (r"a{\leq_1}_2b", r"a{\leq_{1}}_{2}b"),
+        (r"{\sum x}_2", r"{\sum x}_{2}"),
+    ] {
+        let [heap, compact] = normalized_latex(source).expect("reads");
+        assert_eq!(compact, expected, "{source}");
+        assert_eq!(heap, expected, "{source}");
+        let [heap_again, compact_again] = normalized_latex(&compact).expect("reads back");
+        assert_eq!(compact_again, compact, "{source}");
+        assert_eq!(heap_again, heap, "{source}");
+        let once =
+            mathema::convert(source, mathema::Format::LaTeX, mathema::Format::LaTeX).unwrap();
+        assert_eq!(once, expected, "{source}");
+        let twice =
+            mathema::convert(&once, mathema::Format::LaTeX, mathema::Format::LaTeX).unwrap();
+        assert_eq!(twice, once, "{source}");
+    }
+}
+
+/// `source` is written `expected` on the raw route (heap and compact) and
+/// through `convert()`, and `expected` reads back to itself.
+fn assert_written_stably(source: &str, expected: &str) {
+    let [heap, compact] = normalized_latex(source).expect("reads");
+    assert_eq!(compact, expected, "{source}");
+    assert_eq!(heap, expected, "{source}");
+    let [heap_again, compact_again] = normalized_latex(&compact).expect("reads back");
+    assert_eq!(compact_again, compact, "{source}");
+    assert_eq!(heap_again, heap, "{source}");
+    let once = mathema::convert(source, mathema::Format::LaTeX, mathema::Format::LaTeX).unwrap();
+    assert_eq!(once, expected, "{source}");
+    let twice = mathema::convert(&once, mathema::Format::LaTeX, mathema::Format::LaTeX).unwrap();
+    assert_eq!(twice, once, "{source}");
+}
+
+/// A group around an operator whose scripts are empty is an ordinary atom
+/// (`a{\prod^{}}b`, 19.52pt in pdfLaTeX; `a\mathord{\prod}b`, 19.02pt, lacks
+/// only the empty script's \scriptspace). The empty scripts are not written,
+/// so the group is `\mathord`: `{\prod}` alone would read as the operator.
+#[test]
+fn operators_with_empty_scripts_in_groups_are_ordinary_atoms() {
+    for (source, expected) in [
+        (r"{\prod^{}}", r"\mathord{\prod}"),
+        (r"a{\prod^{}}b", r"a\mathord{\prod}b"),
+        (r"{\int_{}}", r"\mathord{\int}"),
+        (r"{\iint_{}}", r"\mathord{\iint}"),
+        (r"a{\sum^{}_{}}b", r"a\mathord{\sum}b"),
+        (
+            r"\left({\prod_{}}\right)",
+            r"\left( \mathord{\prod} \right)",
+        ),
+    ] {
+        assert_written_stably(source, expected);
+    }
+}
+
+/// The body of an operator that a group would make ordinary is written
+/// without one: pdfLaTeX sets `a\int\overbrace{_1.}b` and
+/// `a\int \overbrace{{{}_{1}.}}b` both 39.24pt wide, the braced body 37.58pt.
+/// The reader reads a body in one group as that ordinary atom, by the same
+/// predicate.
+#[test]
+fn operator_bodies_a_group_makes_ordinary_are_written_bare() {
+    for (source, expected) in [
+        (r"\int\overbrace{_1.}", r"\int \overbrace{{{}_{1}.}}"),
+        (r"\sum\underbrace{_1a}", r"\sum \underbrace{{{}_{1}a}}"),
+        (
+            r"\int\underbrace{^2\boxdot}",
+            r"\int \underbrace{{}^{2}\boxdot}",
+        ),
+        (r"\int\overset{a}{=}", r"\int \overset{a}{=}"),
+        (r"\sum\circledast_1", r"\sum \circledast_{1}"),
+        // A group stays an ordinary atom of the body.
+        (r"\sum{\overset{a}{=}}", r"\sum {\overset{a}{=}}"),
+        (r"\int{\overbrace{x}}", r"\int {\overbrace{x}}"),
+        (r"\sum{\to}", r"\sum {\rightarrow}"),
+        // An operator alone keeps its group.
+        (r"\int{\sum}", r"\int {\sum}"),
+    ] {
+        assert_written_stably(source, expected);
+    }
+}
+
+/// A stack on leading scripts is written in a group under scripts, which the
+/// reader reads as an ordinary atom of it where braces change its class: it
+/// is written as that atom, `{\mathord{…}}`. pdfLaTeX sets
+/// `a{\underset{}{\overbrace{{{}_{1}a}}}}_{2}b` and the same with `\mathord`
+/// inside both 32.06pt wide. Where the braces change no class
+/// (`\mathord{\overset{a}{{}_1+}}_1`), the `\mathord` is what keeps the atom.
+#[test]
+fn stacks_on_leading_scripts_take_scripts_as_ordinary_atoms() {
+    for (source, expected) in [
+        (
+            r"\underset{}\overbrace{_1a}_2",
+            r"{\mathord{\underset{}{\overbrace{{{}_{1}a}}}}}_{2}",
+        ),
+        (
+            r"\overbrace{_a,}^''",
+            r"{\mathord{\overbrace{{}_{a},}^{\prime}}}^{\prime}",
+        ),
+        (
+            r"\mathord{\overset{a}{{}_1+}}_1",
+            r"{\mathord{\overset{a}{{}_{1}+}}}_{1}",
+        ),
+        (
+            r#"\mathord\stackrel{}{_1\textbullet}_""#,
+            r#"{\mathord{\overset{}{{}_{1}\mathbin{•}}}}_""#,
+        ),
+    ] {
+        assert_written_stably(source, expected);
+    }
+}
+
+/// Leading scripts are written on an empty group (`{}_{1}-`), which the
+/// reader reads as an empty ordinary atom before their base until
+/// normalization joins them, so a group around an atom whose class is that
+/// base's (in a font, a color, under scripts) changes no class it sees: an
+/// ordinary atom of one is written `\mathord{…}`, and leading scripts on one
+/// in a group. (`\mathord` sets one ordinary atom, as TeX's group does.)
+#[test]
+fn atoms_of_leading_scripts_are_written_as_ordinary_atoms() {
+    for (source, expected) in [
+        (
+            r"\mathord{\mathbf{{}_1-}_1}",
+            r"\mathord{\mathbf{{}_{1}-}_{1}}",
+        ),
+        (
+            r"^2\textcolor{d}{\sideset{_2}{}\lneq}_!",
+            r"{{}^{2}{\textcolor{d}{{}_{2}\lneq}}_!}",
+        ),
+        (
+            r"\mathord{\mathbf{'<}_1}",
+            r"\mathord{\mathbf{{}^{\prime}<}_{1}}",
+        ),
+        (
+            r"\mathord{\overset{}{_1-}^2}",
+            r"\mathord{\overset{}{{}_{1}-}^{2}}",
+        ),
+        (
+            r"{\mathrm{\sideset{^2}{}\lneq}^2}",
+            r"\mathord{\mathrm{{}^{2}\lneq}^{2}}",
+        ),
+        // In a color under a font, and leading scripts on those again.
+        (
+            r"_1\mathbf\textcolor{d}{\sideset{_2}{}\lneq}'",
+            r"{{}_{1}\mathbf{\textcolor{d}{{}_{2}\lneq}}^{\prime}}",
+        ),
+        (
+            r"_1\mathbf{^2\textcolor{d}{\sideset{_2}{}\lneq}}'",
+            r"{{}_{1}\mathbf{{{}^{2}\textcolor{d}{{}_{2}\lneq}}}^{\prime}}",
+        ),
+        // A color is a group in TeX: leading scripts in one are their group,
+        // as the reader reads them in the argument, an ordinary atom.
+        (
+            r"\sum\mathbf\textcolor{a}{\sideset{_2}{}\lneq}'",
+            r"\sum {\mathbf{\textcolor{a}{{}_{2}\lneq}}^{\prime}}",
+        ),
+        // A stack takes the class of what it stacks on (amsmath's
+        // `\overset`), so a group of leading scripts on one on a relation is
+        // an ordinary atom, and stays one.
+        (
+            r"a{_1\stackrel{}{_1\leq}}b",
+            r"a {{}_{1}\overset{}{{}_{1}\leq}}b",
+        ),
+    ] {
+        assert_written_stably(source, expected);
+    }
+    // So does one on a font (a list, as it is) on an operator.
+    assert_written_stably(
+        r"a{_1\mathrm{_1\sum}'}b",
+        r"a {{}_{1}\mathrm{{}_{1}\sum}^{\prime}}b",
+    );
+    for source in [r"a{_1\stackrel{}{_1\leq}}b", r"a{_1\mathrm{_1\sum}'}b"] {
+        let mathml =
+            mathema::convert(source, mathema::Format::LaTeX, mathema::Format::MathML).unwrap();
+        assert!(
+            mathml.contains("<mi>a</mi><mrow><mmultiscripts>"),
+            "{mathml}"
+        );
+    }
+}
+
+/// An operator's body in a group is an ordinary atom, under scripts too, as
+/// TeX sets it: pdfLaTeX sets `a\int{>_a}'b` and `a\int {{>_a}^{\prime}}b`
+/// both 35.00pt wide, and `a\int{=}_{}b` as `a\int{=}b` but for the empty
+/// script's \scriptspace (27.86pt, 27.36pt), where `a\int =b` is 31.24pt.
+/// A body without that atom whose spelling begins with a group (scripts on
+/// scripts, which `\sideset` makes) is written as the atom it is read as.
+#[test]
+fn a_group_under_scripts_is_an_ordinary_operator_body() {
+    for (source, expected) in [
+        (r"a\int{=}_{}b", r"a\int {=}b"),
+        (r"a\sum{\neq}_{}b", r"a\sum {\neq}b"),
+        (r"a\int{>_a}'b", r"a\int {{>_a}^{\prime}}b"),
+        (r"\int{\lneq'}_1", r"\int {{\lneq^{\prime}}_{1}}"),
+        (r"\int\sideset{}{_1}\lneq'", r"\int {{\lneq^{\prime}}_{1}}"),
+        (r"\sum\sideset{}{'}\lneq_1", r"\sum {{\lneq_{1}}^{\prime}}"),
+        (
+            r"\iint\sideset{}{'}\lneq'",
+            r"\iint {{\lneq^{\prime}}^{\prime}}",
+        ),
+    ] {
+        assert_written_stably(source, expected);
+    }
+    // The body is the ordinary atom, as `a\int{=}b` reads.
+    let mathml = |source: &str| {
+        mathema::convert(source, mathema::Format::LaTeX, mathema::Format::MathML).unwrap()
+    };
+    assert_eq!(mathml(r"a\int{=}_{}b"), mathml(r"a\int{=}b"));
+}
+
+/// An unresolved color is written on the raw route as an ordinary atom of
+/// its content. An operator without a body there, before an empty group or a
+/// script on an empty base, is written with that node as its body
+/// (`\int{}`), so the atom is the group the operator with its body is
+/// written as: `\mathord{\int{}}` was read back and written `{\int{}}`.
+/// (TeX sets both as one ordinary atom.)
+#[test]
+fn an_ordinary_atom_of_an_operator_and_its_written_body_is_a_group() {
+    for (source, expected) in [
+        (r"a\color{}\int\relax{}", r"a{\int{}}"),
+        (r"a\textcolor{}{\int\relax{}}", r"a{\int{}}"),
+        (r"a\color{}\iint\relax{}_1", r"a{\iint {{}_{1}}}"),
+        (r"a\textcolor{}{\iint\relax{}_1}b", r"a{\iint {{}_{1}}}b"),
+        // Under leading scripts, as an operator with its body is.
+        (
+            r"'\textcolor{}{\int\relax{}}",
+            r"{{}^{\prime}\mathord{\int{}}}",
+        ),
+    ] {
+        let [heap, compact] = normalized_latex(source).expect("reads");
+        assert_eq!(compact, expected, "{source}");
+        assert_eq!(heap, expected, "{source}");
+        let [heap_again, compact_again] = normalized_latex(&compact).expect("reads back");
+        assert_eq!(compact_again, compact, "{source}");
+        assert_eq!(heap_again, heap, "{source}");
+        // convert() makes the color a group of its content first.
+        let once =
+            mathema::convert(source, mathema::Format::LaTeX, mathema::Format::LaTeX).unwrap();
+        let twice =
+            mathema::convert(&once, mathema::Format::LaTeX, mathema::Format::LaTeX).unwrap();
+        assert_eq!(twice, once, "{source}");
+    }
+}
+
+/// `\color` reads an operator alone as `\textcolor` does, as the symbol. An
+/// operator whose scripts are empty keeps them (TeX sets their
+/// \scriptspace), and is written as the symbol it reads back as.
+#[test]
+fn a_color_switch_holds_a_lone_operator_as_its_symbol() {
+    for (source, expected) in [
+        (
+            r"\stackrel1\color{a}\sum",
+            r"\mathop{\textcolor{a}{\sum}}\limits^{1}",
+        ),
+        (
+            r"\underset)\color{a}\prod",
+            r"\mathop{\textcolor{a}{\prod}}\limits_)",
+        ),
+        // An empty script is none: the writer drops it.
+        (
+            r"\underset*\color{a}\iint_{}",
+            r"\mathop{\textcolor{a}{\iint}}\limits_*",
+        ),
+        (
+            r"\underset+\textcolor{a}{\prod_{}}",
+            r"\mathop{\textcolor{a}{\prod}}\limits_+",
+        ),
+        (
+            r"\underset{a}{\textcolor{a}{\int^{}}}",
+            r"\mathop{\textcolor{a}{\int}}\limits_a",
+        ),
+    ] {
+        assert_written_stably(source, expected);
+    }
+}
+
 /// Scripts on a stack of operator class, or on leading scripts, are written
 /// on a group, an ordinary atom in TeX: pdfLaTeX sets `a{\underbrace{x}}_1b`
 /// as wide as `a\mathord{\underbrace{x}}_1b` (32.06pt), not with the thin
@@ -2667,6 +3050,61 @@ fn arb_latex() -> impl Strategy<Value = String> {
         r"\mathop{x}",
         r"\mathinner{a}",
         r"\color{red}",
+        // Signs of a class under scripts, bare and in braces.
+        r"\lneq_a",
+        r"{\lneq}_a",
+        r"\perp'",
+        r"{\perp}'",
+        r"\uplus^2",
+        r"{\uplus}^{\prime}",
+        r"\coloneqq'",
+        r"\coloncolonminus_1",
+        r"\mathrel{⫷}_1",
+        r"{\textbullet}",
+        r"{{\leq_1}}",
+        r"{{\leq_1}}_2",
+        r"{\leq_1}",
+        r"\textbullet ",
+        r"\lneq ",
+        r"\uplus ",
+        "''",
+        "_!",
+        "!",
+        ";",
+        r"\bf ",
+        r"\rm ",
+        // Operators with empty scripts in groups, stacks on leading scripts
+        // after an operator, scripted relations made operators by
+        // `\sideset`, and an operator alone in a color switch.
+        r"{\prod^{}}",
+        r"{\int_{}}",
+        r"^{}",
+        r"_{}",
+        r"\int\overbrace{_1x}",
+        r"\sum\underbrace{_1a}",
+        r"\overbrace{_1x}",
+        r"\int\sideset{}{'}\lneq_1",
+        r"\sideset{}{_1}\lneq ",
+        r"\sum\circledast_1",
+        r"\overset{1}{\color{red}\sum}",
+        r"\underset{a}{\textcolor{red}{\prod_{}}}",
+        r"\color{}\iint\relax{}_1",
+        // Braced signs with scripts or primes as an operator's body, and
+        // `\mathord` on stacks on leading scripts.
+        r"\int{=}_{}",
+        r"\sum{\neq}^{}",
+        r"\int{>_a}'",
+        r"{\in'}'",
+        r"\mathord{\overset{a}{{}_1+}}_1",
+        r"\mathord\stackrel{}{_1\textbullet}",
+        // Ordinary atoms and leading scripts on atoms of leading scripts.
+        r"\mathord{\mathbf{{}_1-}_1}",
+        r"^2\textcolor{d}{\sideset{_2}{}\lneq}_!",
+        r"\mathord{\mathbf{'<}_1}",
+        r"\mathord{\overset{}{_1-}^2}",
+        r"_1\mathbf\textcolor{d}{\sideset{_2}{}\lneq}'",
+        r"\sum\mathbf\textcolor{a}{\sideset{_2}{}\lneq}'",
+        r"\textcolor{d}{\sideset{_2}{}\lneq}",
     ])
     .prop_map(String::from);
     leaf.prop_recursive(4, 40, 5, |inner| {
@@ -2681,6 +3119,9 @@ fn arb_latex() -> impl Strategy<Value = String> {
             1 => list.clone().prop_map(|x| format!("z_{{{x}}}")),
             1 => list.clone().prop_map(|x| format!(r"\textcolor{{red}}{{{x}}}")),
             1 => list.clone().prop_map(|x| format!(r"\mathbf{{{x}}}")),
+            1 => (list.clone(), list.clone()).prop_map(|(a, b)| format!(r"{{{a}\atop {b}}}")),
+            1 => (list.clone(), list.clone())
+                .prop_map(|(a, b)| format!(r"\genfrac{{}}{{}}{{0pt}}{{}}{{{a}}}{{{b}}}")),
             1 => (prop::sample::select(vec!["", "c", "|c|", "cc"]), list)
                 .prop_map(|(spec, x)| format!(r"\begin{{array}}{{{spec}}}{x}\end{{array}}")),
         ]
@@ -2699,6 +3140,10 @@ proptest! {
             prop_assert_eq!(&heap_again, &heap, "heap: {}", source);
             let [_, compact_again] = normalized_latex(&compact).expect("reads back");
             prop_assert_eq!(&compact_again, &compact, "compact: {}", source);
+        }
+        if let Ok(once) = mathema::convert(&source, mathema::Format::LaTeX, mathema::Format::LaTeX) {
+            let twice = mathema::convert(&once, mathema::Format::LaTeX, mathema::Format::LaTeX);
+            prop_assert_eq!(twice.ok(), Some(once), "convert: {}", source);
         }
     }
 }

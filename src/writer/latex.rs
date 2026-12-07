@@ -1085,22 +1085,40 @@ fn write_postscript_base(buf: &mut LatexBuffer, arena: &AstArena, base: NodeId) 
                 write_script_base(buf, arena, base);
             }
         },
-        // A glyph of another class than ordinary needs no group, which would
-        // make it an ordinary atom (`\cdots^2` is an inner atom).
-        CompactNode::Symbol(kind, _)
+        // A sign of another class than ordinary needs no group, which would
+        // make it an ordinary atom (`\cdots^2` is an inner atom), whether it is
+        // written as its command (`\lneq_a`, `\perp_a`, `\Coloneq_a`) or in a
+        // class command (`\mathrel{⫷}_a`), which is read back as the atom
+        // `is_classed_script_base` writes so.
+        CompactNode::Symbol(kind, sid)
             if kind != SymbolKind::LargeOp
-                && script_base_char(arena, base).is_some_and(|ch| {
-                    !ch.is_ascii() && !ch.is_alphabetic() && !symbol_is_class_atom(kind, ch)
-                })
+                && !arena.str_val(sid).is_empty()
+                && !arena.str_val(sid).chars().any(char::is_alphabetic)
                 && !would_merge_with_buffer(buf, arena, base)
                 && crate::ast::atoms::braces_make_ordinary(arena, base) =>
         {
             write_script_base_token(buf, arena, base);
         },
+        // A stack on leading scripts is written in a group under scripts,
+        // which the reader reads as an ordinary atom of it where braces
+        // change its class: write that atom (`{\mathord{…}}_2`).
+        CompactNode::Overscript { .. }
+        | CompactNode::Underscript { .. }
+        | CompactNode::UnderOver { .. }
+            if stacks_on_prescripts(arena, base)
+                && crate::ast::atoms::braces_make_ordinary(arena, base) =>
+        {
+            buf.push_str("{\\mathord{");
+            write_atom_content(buf, arena, base);
+            buf.push_str("}}");
+        },
         CompactNode::MathAtom { content, .. } if is_braced_ordinary(arena, base, true) => {
-            buf.push('{');
+            // One group around what takes the scripts itself would be read
+            // so: an ordinary atom of it is a group in another.
+            let twice = crate::ast::atoms::braced_base_takes_scripts(arena, content);
+            buf.push_str(if twice { "{{" } else { "{" });
             write_node(buf, arena, content);
-            buf.push('}');
+            buf.push_str(if twice { "}}" } else { "}" });
         },
         _ => write_script_base(buf, arena, base),
     }
@@ -1207,11 +1225,19 @@ fn write_compound_limits(
             }
         }
     };
+    // An operator whose scripts are empty is written as the symbol it is
+    // without them (`\textcolor{a}{\prod}`), which a color reads as that.
+    let core = arena.operator_core(base);
     if matches!(arena.node(base), CompactNode::Color { .. })
-        && matches!(
-            arena.node(arena.operator_core(base)),
+        && (matches!(
+            arena.node(core),
             CompactNode::Symbol(SymbolKind::LargeOp, _) | CompactNode::Operator { .. }
-        )
+        ) || matches!(*arena.node(core), CompactNode::Nary {
+                op, sub, sup, body, limits: LimitStyle::Default,
+            } if is_latex_nary(op)
+                && is_effectively_empty_arg(arena, sub)
+                && is_effectively_empty_arg(arena, sup)
+                && is_empty_body(arena, body)))
     {
         // Both profiles move the limits of a starred operator name with style.
         if movable {
@@ -2313,7 +2339,11 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                 CompactNode::MathAtom {
                     atom_type: MathAtomType::Ord,
                     content,
-                } if grouped_base => write_node_slice(buf, arena, &[content], false),
+                } if grouped_base => match *arena.node(content) {
+                    // An operator and the node written as its body.
+                    CompactNode::Row(span) => write_nodes(buf, arena, span),
+                    _ => write_node_slice(buf, arena, &[content], false),
+                },
                 _ => write_node_slice(buf, arena, &[base], false),
             }
             if grouped_base && !written_run {
@@ -3267,7 +3297,12 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
             // A group of an atom of another class: `{\sum x}`, `{-}`.
             if is_braced_ordinary(arena, id, false) {
                 buf.push('{');
-                write_node(buf, arena, content);
+                match *arena.node(content) {
+                    // An operator and the node written as its body
+                    // (`is_braced_ordinary`).
+                    CompactNode::Row(span) => write_nodes(buf, arena, span),
+                    _ => write_node(buf, arena, content),
+                }
                 buf.push('}');
                 return;
             }
@@ -3964,23 +3999,7 @@ fn write_symbol_spelling(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) {
             // `\&` is an ordinary atom; KaTeX's `\And` is its binary form.
             '&' if kind == SymbolKind::BinaryOp => buf.push_str("\\And"),
             ':' if kind == SymbolKind::Punctuation => buf.push_str("\\colon"),
-            // A `/` is ordinary in math, a `:` a relation.
-            '/' => write_class_char(buf, kind, ch),
-            ':' if kind != SymbolKind::Relation => write_class_char(buf, kind, ch),
-            '\'' | '`' | '\\' | '^' | '_' | '~' | '\0'..=' ' | '\u{7F}' => {
-                write_class_char(buf, kind, ch)
-            },
-            // A glyph the reader classes otherwise keeps its class in its
-            // class atom (`\mathbin{"}`, as `"` alone is ordinary).
-            // Braces have their own spelling, and letters and digits stay
-            // themselves.
-            _ if explicit_class_wrapper(kind).is_some()
-                && ch.is_ascii_punctuation()
-                && !matches!(ch, '{' | '}')
-                && crate::unicode::symbols::ascii_class(ch) != Some(kind) =>
-            {
-                write_class_char(buf, kind, ch)
-            },
+            _ if ascii_in_class_atom(kind, ch) => write_class_char(buf, kind, ch),
             _ => {
                 write_char(buf, ch, Place::Class);
             },
@@ -4083,6 +4102,27 @@ fn write_class_char(buf: &mut LatexBuffer, kind: SymbolKind, ch: char) {
     write_char(buf, ch, Place::Class);
     if wrapper.is_some() {
         buf.push('}');
+    }
+}
+
+/// Whether the symbol writer spells the ASCII `ch` of `kind` as
+/// `write_class_char` does, in the class command when `kind` has one (past
+/// the spellings of its own it tries first: `\ldotp`, `\And`, `\colon`).
+fn ascii_in_class_atom(kind: SymbolKind, ch: char) -> bool {
+    match ch {
+        // A `/` is ordinary in math, a `:` a relation.
+        '/' => true,
+        ':' => kind != SymbolKind::Relation,
+        '\'' | '`' | '\\' | '^' | '_' | '~' | '\0'..=' ' | '\u{7F}' => true,
+        // A glyph the reader classes otherwise keeps its class in its class
+        // atom (`\mathbin{"}`, as `"` alone is ordinary). Braces have their
+        // own spelling, and letters and digits stay themselves.
+        _ => {
+            explicit_class_wrapper(kind).is_some()
+                && ch.is_ascii_punctuation()
+                && !matches!(ch, '{' | '}')
+                && crate::unicode::symbols::ascii_class(ch) != Some(kind)
+        },
     }
 }
 
@@ -4808,7 +4848,11 @@ fn prescript_base_is_mathord(arena: &AstArena, base: NodeId) -> bool {
         CompactNode::MathAtom {
             atom_type: MathAtomType::Ord,
             content,
-        } if crate::ast::atoms::is_nary_with_body(arena, content) => true,
+        } if crate::ast::atoms::is_nary_with_body(arena, content)
+            || operator_written_with_body(arena, content).is_some() =>
+        {
+            true
+        },
         _ => prescript_base_needs_group(arena, base),
     }
 }
@@ -4845,7 +4889,7 @@ fn write_nary_body(buf: &mut LatexBuffer, arena: &AstArena, body: NodeId) {
     {
         // A group that is one already, and an atom of another class, which a
         // group would make an ordinary one (`\sum\,`, `\sum\to`).
-        write_node(buf, arena, body);
+        write_bare_body(buf, arena, body);
     } else if let CompactNode::PreScripts { base, .. } = *arena.node(body)
         && has_visible_prescripts(arena, body)
         && !prescripts_written_bare(arena, base)
@@ -4860,8 +4904,32 @@ fn write_nary_body(buf: &mut LatexBuffer, arena: &AstArena, body: NodeId) {
         buf.push('{');
         write_node_slice(buf, arena, &[body], false);
         buf.push('}');
+    } else if crate::ast::atoms::braced_body_is_ordinary(arena, body) {
+        // A group would be read as an ordinary atom of it
+        // (`\int\overbrace{x}`, an operator with limits).
+        write_bare_body(buf, arena, body);
     } else {
         write_braced(buf, arena, body);
+    }
+}
+
+/// An operator's body without a group of its own. One whose spelling begins
+/// with a group (`{\lneq^{\prime}}_{1}`, scripts on scripts) is read as an
+/// ordinary atom where a group makes one (`grouped_body`, with
+/// `atoms::braced_body_is_ordinary`), as TeX sets it: it is written as that
+/// atom, `{{\lneq^{\prime}}_{1}}`.
+fn write_bare_body(buf: &mut LatexBuffer, arena: &AstArena, body: NodeId) {
+    let start = buf.len();
+    write_node(buf, arena, body);
+    if !buf.stopped()
+        && !matches!(*arena.node(body), CompactNode::MathAtom { .. })
+        && crate::ast::atoms::braced_body_is_ordinary(arena, body)
+        && buf[start..].trim_start().starts_with('{')
+    {
+        buf.truncate_text(start);
+        buf.push('{');
+        write_node(buf, arena, body);
+        buf.push('}');
     }
 }
 
@@ -5513,6 +5581,10 @@ fn is_braced_ordinary(arena: &AstArena, id: NodeId, script_base: bool) -> bool {
     else {
         return false;
     };
+    // An operator and the node written as its body (`\int{}`).
+    if let Some(op) = operator_written_with_body(arena, content) {
+        return crate::ast::atoms::braces_make_ordinary(arena, op);
+    }
     match *arena.node(content) {
         // Glue in a group: `{\quad}`.
         CompactNode::Space(_) => true,
@@ -5527,7 +5599,11 @@ fn is_braced_ordinary(arena: &AstArena, id: NodeId, script_base: bool) -> bool {
         {
             false
         },
-        CompactNode::Symbol(kind, _) if !script_base || kind != SymbolKind::LargeOp => false,
+        // A sign written in a class command is read back in that atom.
+        CompactNode::Symbol(kind, sid) if !script_base || kind != SymbolKind::LargeOp => {
+            explicit_class_wrapper(kind).is_some()
+                && single_char(arena.str_val(sid)).is_some_and(|ch| symbol_is_class_atom(kind, ch))
+        },
         CompactNode::Operator { .. } if !script_base => false,
         CompactNode::Nary {
             sub,
@@ -5535,11 +5611,34 @@ fn is_braced_ordinary(arena: &AstArena, id: NodeId, script_base: bool) -> bool {
             body,
             limits: LimitStyle::Default,
             ..
-        } if !script_base && !sub.is_some() && !sup.is_some() && is_empty_body(arena, body) => {
+        } if !script_base
+            && is_effectively_empty_arg(arena, sub)
+            && is_effectively_empty_arg(arena, sup)
+            && is_empty_body(arena, body) =>
+        {
             false
         },
-        _ => crate::ast::atoms::braces_make_ordinary(arena, content),
+        _ => crate::ast::atoms::written_braces_make_ordinary(arena, content),
     }
+}
+
+/// The operator of a row of two nodes that is written as that operator with
+/// the second node as its body, and read back so: an operator without a body
+/// before an empty ordinary atom (`\int{}`, see `push_empty_body_separator`)
+/// or a script on an empty base (`\int {{}_{1}}`, see `write_nodes`).
+fn operator_written_with_body(arena: &AstArena, row: NodeId) -> Option<NodeId> {
+    let CompactNode::Row(span) = *arena.node(row) else {
+        return None;
+    };
+    let [op, next] = *arena.children(span) else {
+        return None;
+    };
+    (is_empty_body_nary(arena, op)
+        && (is_script_with_empty_base(arena, next)
+            || ends_with_empty_body_nary(arena, op)
+                && arena.attrs(next).is_none()
+                && crate::ast::normalize::is_empty_ordinary(arena, next)))
+    .then_some(op)
 }
 
 /// Whether `id` is a stack (`\overset`, `\underset`, limits) on leading
@@ -5634,19 +5733,56 @@ fn script_base_needs_braces(arena: &AstArena, id: NodeId) -> bool {
 }
 
 /// Whether the symbol writer spells the glyph `ch` as a class command with its
-/// argument (`\mathrel{…}`) or a character token. Such an atom is grouped like
-/// the `MathAtom` it reads back as. (A large operator's `\mathop{…}` is not:
-/// its scripts are limits, which a group would take away.)
+/// argument (`\mathrel{…}`) or a character token. Such a letter is grouped as
+/// a script base; any other sign of a class is not (`write_postscript_base`).
+/// An ordinary atom of such a sign is written as a group of it, as the reader
+/// reads `{\mathbin{•}}` and `\mathord{\mathbin{•}}` (`is_braced_ordinary`).
+/// (A large operator's `\mathop{…}` is not: its scripts are limits, which a
+/// group would take away.)
 fn symbol_is_class_atom(kind: SymbolKind, ch: char) -> bool {
     match kind {
         SymbolKind::LargeOp | SymbolKind::Ordinary => false,
-        SymbolKind::Relation | SymbolKind::BinaryOp if !ch.is_ascii() => {
-            mapped_symbol_kind(ch) != Some(kind)
+        // As `write_symbol_spelling` spells it: a command of the class (the
+        // canonical one, another of the same glyph, a package's), or the
+        // minus sign's hyphen (a relation's in `\mathrel`), or an invisible
+        // operator's empty atom.
+        SymbolKind::Relation | SymbolKind::BinaryOp if ch == '\u{2212}' => {
+            kind == SymbolKind::Relation
         },
-        _ => matches!(
-            escape::spelling(ch, Place::Class),
-            Spelling::Token | Spelling::Code
-        ),
+        SymbolKind::Relation | SymbolKind::BinaryOp if !ch.is_ascii() => {
+            if matches!(ch, '\u{2061}'..='\u{2064}')
+                || crate::unicode::symbols::command_for_class(ch, kind).is_some()
+            {
+                return false;
+            }
+            match crate::unicode::symbols::unicode_to_latex_entry(ch) {
+                Some((_, class)) => class != kind,
+                // A package's command (the sorted table first, which costs
+                // less than the hashed one).
+                None => {
+                    (needs_escape(ch, Place::Class) && !is_no_token(ch))
+                        || (crate::latex::packages::package_symbol_kind(ch) != Some(kind)
+                            && crate::latex::packages::package_command_for_symbol(
+                                ch.encode_utf8(&mut [0; 4]),
+                                kind,
+                            )
+                            .is_none())
+                },
+            }
+        },
+        // A character token, or an ASCII glyph in its class command.
+        _ => {
+            matches!(
+                escape::spelling(ch, Place::Class),
+                Spelling::Token | Spelling::Code
+            ) || (ch.is_ascii()
+                && explicit_class_wrapper(kind).is_some()
+                && !matches!(
+                    (ch, kind),
+                    ('.' | ':', SymbolKind::Punctuation) | ('&', SymbolKind::BinaryOp)
+                )
+                && ascii_in_class_atom(kind, ch))
+        },
     }
 }
 
@@ -5901,6 +6037,31 @@ fn is_underbrace(arena: &AstArena, id: NodeId) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// [`super::symbol_is_class_atom`] holds of a relation or binary sign
+    /// that is no ASCII character exactly when the symbol writer spells it in
+    /// `\mathrel{…}` or `\mathbin{…}`.
+    #[test]
+    fn class_atoms_are_the_signs_written_in_a_class_command() {
+        use super::{LatexBuffer, LossReport, symbol_is_class_atom, write_symbol_spelling};
+        use crate::ast::SymbolKind;
+        use crate::error::LatexProfile;
+        for ch in (0..0x11_0000).filter_map(char::from_u32) {
+            for (kind, wrapper) in [
+                (SymbolKind::Relation, "\\mathrel{"),
+                (SymbolKind::BinaryOp, "\\mathbin{"),
+            ] {
+                let mut buf = LatexBuffer::new(false, LossReport::default(), LatexProfile::KaTeX);
+                write_symbol_spelling(&mut buf, kind, ch.encode_utf8(&mut [0; 4]));
+                let written = buf.finish();
+                assert_eq!(
+                    symbol_is_class_atom(kind, ch),
+                    written.starts_with(wrapper),
+                    "{ch:?} {kind:?}: {written}"
+                );
+            }
+        }
+    }
+
     /// [`super::writes_as_genfrac_delimiter`] takes a character exactly when
     /// the reader takes what [`super::write_delim`] spells it as, on either
     /// side.

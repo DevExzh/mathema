@@ -1177,14 +1177,20 @@ pub(crate) fn is_symbol_glyph(ch: char) -> bool {
 /// ordinary, `\vartriangle` a relation, `\bigtriangleup` a binary operator).
 /// The writer uses this when the canonical spelling would change the class.
 /// Ties resolve to the lexicographically smallest name, so output is stable.
-#[cold]
+/// The writer asks it of a sign in braces or under scripts, so the key is one
+/// integer under a multiplicative hash rather than SipHash.
 pub(crate) fn command_for_class(ch: char, kind: SymbolKind) -> Option<&'static str> {
-    static MAP: std::sync::OnceLock<std::collections::HashMap<(char, SymbolKind), &'static str>> =
-        std::sync::OnceLock::new();
+    type Map = std::collections::HashMap<
+        u64,
+        &'static str,
+        std::hash::BuildHasherDefault<GlyphClassHasher>,
+    >;
+    static MAP: std::sync::OnceLock<Map> = std::sync::OnceLock::new();
+    let key = |glyph: char, class: SymbolKind| (u64::from(glyph) << 8) | class as u64;
     MAP.get_or_init(|| {
-        let mut map = std::collections::HashMap::new();
+        let mut map = Map::default();
         for (&name, &(glyph, class)) in &LATEX_TO_UNICODE {
-            map.entry((glyph, class))
+            map.entry(key(glyph, class))
                 .and_modify(|best: &mut &'static str| {
                     if name < *best {
                         *best = name;
@@ -1194,8 +1200,30 @@ pub(crate) fn command_for_class(ch: char, kind: SymbolKind) -> Option<&'static s
         }
         map
     })
-    .get(&(ch, kind))
+    .get(&key(ch, kind))
     .copied()
+}
+
+/// Hashes the one integer key of [`command_for_class`].
+#[derive(Default)]
+struct GlyphClassHasher(u64);
+
+impl std::hash::Hasher for GlyphClassHasher {
+    fn finish(&self) -> u64 {
+        // The table indexes buckets by the low bits, which a product takes
+        // from the key's low bits only (the class): fold the high half in.
+        self.0 ^ (self.0 >> 32)
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.write_u64(u64::from(byte));
+        }
+    }
+
+    fn write_u64(&mut self, n: u64) {
+        self.0 = (self.0.rotate_left(5) ^ n).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
 }
 
 /// Whether `ch` is a delimiter TeX accepts after `\left` or `\big`: an
