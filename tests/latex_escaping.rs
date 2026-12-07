@@ -1763,6 +1763,23 @@ fn stacks_on_leading_scripts_take_scripts_in_one_group() {
     }
 }
 
+/// A group is an operator's ordinary body only if it is the whole body: in
+/// `\int {\lneq^{\prime}}_{1}` it is the base of the body's scripts. (TeX
+/// rejects `\sideset` on a relation; the two spellings are the same width.)
+#[test]
+fn a_group_under_scripts_is_no_ordinary_operator_body() {
+    for (source, expected) in [
+        (r"\int\sideset{}{_1}\lneq'", r"\int {\lneq^{\prime}}_{1}"),
+        (r"\sum\sideset{}{'}\lneq_1", r"\sum {\lneq_{1}}^{\prime}"),
+        (
+            r"\iint\sideset{}{'}\lneq'",
+            r"\iint {\lneq^{\prime}}^{\prime}",
+        ),
+    ] {
+        assert_written_stably(source, expected);
+    }
+}
+
 /// Scripts on a stack of operator class, or on leading scripts, are written
 /// on a group, an ordinary atom in TeX: pdfLaTeX sets `a{\underbrace{x}}_1b`
 /// as wide as `a\mathord{\underbrace{x}}_1b` (32.06pt), not with the thin
