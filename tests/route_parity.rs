@@ -54,7 +54,9 @@ fn package_translations_have_no_extra_group() {
         .to_mathml()
         .unwrap();
     assert!(
-        sideset.contains(r#"display="block"><msubsup><mmultiscripts>"#),
+        sideset.contains(
+            r#"display="block"><mrow data-mjx-texclass="ORD"></mrow><mrow data-mjx-texclass="OP"><msubsup><mmultiscripts>"#
+        ),
         "{sideset}"
     );
 }

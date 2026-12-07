@@ -461,8 +461,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`a+\color{red}` keeps the `+` ordinary), and `\sideset{}{}\sum` keeps
   amsmath's empty box, an ordinary atom, before the operator. `\sideset`
   sets its scripts and operator in the surrounding list rather than in a
-  group, and with limits the operator is an operator atom after that empty
-  box, as amsmath's `\mathop` (`x\sideset{_1}{}\sum_1 y` is
+  group, and an operator with side scripts or limits is one operator atom
+  after that empty box, as amsmath's `\mathop` (`a\sideset{}{'}\sum b` is
+  `a{}\mathop{{\sum}^{\prime}}b`, was `a{\sum}^{\prime}b`;
+  `x\sideset{_1}{}\sum_1 y` is
   `x{}\mathop{\underset{1}{{}_{1}\sum}}y`, was
   `x{\underset{1}{{}_{1}\sum}y}`, an ordinary atom), unless a line break is
   among them. A

@@ -1538,7 +1538,7 @@ fn braced_script_bases_are_stable() {
         ("\\intop_$\n_$\n\\intop_$\n_$\n_@", r"\int{}{\int{}}_@"),
         (
             r"{\mathbf{\sideset{_1}{^2}\sum x~}_-}",
-            r"\mathbf{{{}_{1}\sum}^{2}x\ }_-",
+            r"\mathbf{{}\mathop{{{}_{1}\sum}^{2}}x\ }_-",
         ),
     ] {
         let [heap, compact] = normalized_latex(source).expect("reads");
@@ -1637,13 +1637,49 @@ fn sideset_is_an_operator_and_empty_scripts_keep_their_atom() {
             r"a{}\mathop{\underset{i}{\overset{n}{{}_1{\sum}^2}}}b",
             r"a{}\underset{i}{\overset{n}{{}_1{\sum}^2}}b",
         ),
+        // Without limits too.
+        (
+            r"a\sideset{}{'}\sum b",
+            r"a{}\mathop{{\sum}^{\prime}}b",
+            r"a{}\mathop{{\sum}'}b",
+            r"a{}{\sum}'b",
+        ),
+        (
+            r"a\sideset{_1}{^2}\sum b",
+            r"a{}\mathop{{{}_{1}\sum}^{2}}b",
+            r"a{}\mathop{{}_1{\sum}^2}b",
+            r"a{}{{}_1\sum}^2b",
+        ),
+        (
+            r"a\sideset{}{'}\prod b",
+            r"a{}\mathop{{\prod}^{\prime}}b",
+            r"a{}\mathop{{\prod}'}b",
+            r"a{}{\prod}'b",
+        ),
+        (
+            r"a\sideset{}{'}\int b",
+            r"a{}\mathop{{\int}^{\prime}}b",
+            r"a{}\mathop{{\int}'}b",
+            r"a{}{\int}'b",
+        ),
+        (
+            r"a\sideset{_1}{}\sum b",
+            r"a{}\mathop{{}_{1}\sum}b",
+            // TeX spaces `{}_1` and `\sum` apart in the written group.
+            r"a{}\mathop{{}_1{\sum}}b",
+            r"a{}{{}_1{\sum}}b",
+        ),
     ] {
         let (got, want) = (width(source), width(operator));
         assert!((got - want).abs() < 1e-3, "{source}: {got} vs {want}");
         assert!(got > width(ordinary) + 1.0, "{source}");
         assert_eq!(latex(source), written);
         assert_eq!(latex(written), written);
-        assert!(mathml(source).contains(r#"<mrow data-mjx-texclass="OP"><munder"#));
+        assert!(
+            mathml(source)
+                .contains(r#"<mrow data-mjx-texclass="ORD"></mrow><mrow data-mjx-texclass="OP">"#),
+            "{source}"
+        );
     }
     // A plain stack on a scripted sum stays an ordinary atom.
     let plain = r"a\underset{i}{{\sum}'}b";
@@ -2751,12 +2787,15 @@ fn an_operator_without_a_command_is_the_operator_again() {
         (r"\bbsum{\bbsum}\prime", r"\mathop{⅀} {\mathop{⅀}}\prime"),
         (r"\bbsum =\max", r"\mathop{⅀} =\max"),
         (r"\bbsum^b++", r"\mathop{⅀}^b ++"),
-        // At the side of scripts it is a group.
-        (r"\sideset{}{^2}\bbsum x", r"{\mathop{⅀}}^{2}x"),
-        (r"\sideset{}{^2}\mathop{⅀} x", r"{\mathop{⅀}}^{2}x"),
+        // At the side of scripts it is a group, in amsmath's operator.
+        (r"\sideset{}{^2}\bbsum x", r"{}\mathop{{\mathop{⅀}}^{2}}x"),
+        (
+            r"\sideset{}{^2}\mathop{⅀} x",
+            r"{}\mathop{{\mathop{⅀}}^{2}}x",
+        ),
         (
             r"\operatorname{\sideset{}{^2}\mathop{⅀}'}",
-            r"\operatorname{{\mathop{⅀}}^{2}'}",
+            r"\operatorname{{}\mathop{{\mathop{⅀}}^{2}}'}",
         ),
         (r"\mathop ⅀x", r"\mathop{⅀} x"),
         (r"\mathop{ ⅀ }x", r"\mathop{⅀} x"),

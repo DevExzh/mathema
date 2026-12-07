@@ -6877,11 +6877,18 @@ impl LatexCompactParser {
             }),
             (false, false) => with_post,
         };
-        // With its limits, the whole is amsmath's `\mathop{…}`, an operator,
-        // whatever classes the side-scripted glyph alone. amsmath sets an
-        // empty box, an ordinary atom, before it (`\hbox to\dimen@{}`), so
-        // the operator is spaced from that box, not from what precedes it.
-        let stacked = if stacked == with_post {
+        // With side scripts or limits, an operator is amsmath's `\mathop{…}`
+        // as a whole, whatever classes the side-scripted glyph alone.
+        // amsmath sets an empty box, an ordinary atom, before it
+        // (`\hbox to\dimen@{}`), so the operator is spaced from that box,
+        // not from what precedes it. Other material keeps its own class.
+        let stacked = if stacked == op_glyph
+            || crate::ast::atoms::classify_node_c_in(
+                &self.arena,
+                op_glyph,
+                crate::ast::style::MathStyle::Text,
+            ) != crate::ast::atoms::AtomType::Op
+        {
             stacked
         } else {
             if items.is_empty() {
