@@ -1308,14 +1308,15 @@ pub(crate) fn is_ordinary(arena: &AstArena, id: NodeId, depth: usize) -> bool {
                     .all(|&child| is_ordinary(arena, child, depth + 1))
         },
         // A lone operator glyph with side scripts is written in a group
-        // (`{\sum}^{2}`).
+        // (`{\sum}^{2}`), and so are a stack and leading scripts under scripts
+        // (see `atoms::scripts_group_their_base`).
         CompactNode::Subscript { base, .. }
         | CompactNode::Superscript { base, .. }
         | CompactNode::SubSup { base, .. }
             if matches!(
                 *arena.node(base),
                 CompactNode::Symbol(SymbolKind::LargeOp, _)
-            ) =>
+            ) || crate::ast::atoms::scripts_group_their_base(arena, base) =>
         {
             true
         },

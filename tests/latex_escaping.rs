@@ -1509,30 +1509,33 @@ fn normalized_latex(source: &str) -> Option<[String; 2]> {
 
 /// Scripts on a stack that is an operator with limits are written on it in
 /// braces (`{\overset{\prime}{\underbrace{x}_-}}^{\prime}`), and so are
-/// scripts on leading scripts (`{{}_{1}\sum}^{2}`). Read back, those braces
-/// are the spelling of the scripted node, not an ordinary group, so leading
+/// scripts on leading scripts (`{{}_{1}\sum}^{2}`): an ordinary atom, as the
+/// scripted node is classed whether the braces are read or not, so leading
 /// scripts before it and a group around it settle on the first write.
 #[test]
 fn braced_script_bases_are_stable() {
     for (source, expected) in [
         (
             r"x' ''\underbrace{x}'_-'K",
-            r"x^{\prime} {}^{\prime\prime}{\overset{\prime}{\underbrace{x}_-}}^{\prime}K",
+            r"x^{\prime} {{}^{\prime\prime}{\overset{\prime}{\underbrace{x}_-}}^{\prime}}K",
         ),
         (
             r"{}^{\prime\prime}{\overset{\prime}{\underbrace{x}}}_-^{\prime}K",
-            r"{}^{\prime\prime}{\overset{\prime}{\underbrace{x}}}_-^{\prime}K",
+            r"{{}^{\prime\prime}{\overset{\prime}{\underbrace{x}}}_-^{\prime}}K",
         ),
         (
             r"{}^2\overbrace{x}^a_1'K",
-            r"{}^{2}{\underset{1}{\overbrace{x}^a}}^{\prime}K",
+            r"{{}^{2}{\underset{1}{\overbrace{x}^a}}^{\prime}}K",
         ),
         (
             r"{\underbrace{x}'_-'}",
-            r"{{\overset{\prime}{\underbrace{x}_-}}^{\prime}}",
+            r"{\overset{\prime}{\underbrace{x}_-}}^{\prime}",
         ),
         // A relation stays one, and its leading scripts bare.
         (r"{}^2\overset{a}{=}^3K", r"{}^{2}\overset{a}{=}^{3}K"),
+        // Scripts on an operator alone are written on it in braces, an
+        // ordinary atom, which an operator before it is ended by `{}` for.
+        ("\\intop_$\n_$\n\\intop_$\n_$\n_@", r"\int{}{\int}_@"),
         (
             r"{\mathbf{\sideset{_1}{^2}\sum x~}_-}",
             r"\mathbf{{{}_{1}\sum}^{2}x\ }_-",
@@ -1550,6 +1553,52 @@ fn braced_script_bases_are_stable() {
             mathema::convert(&once, mathema::Format::LaTeX, mathema::Format::LaTeX).unwrap();
         assert_eq!(twice, once, "{source}");
     }
+}
+
+/// Scripts on a stack of operator class, or on leading scripts, are written
+/// on a group, an ordinary atom in TeX: pdfLaTeX sets `a{\underbrace{x}}_1b`
+/// as wide as `a\mathord{\underbrace{x}}_1b` (32.06pt), not with the thin
+/// spaces of an operator. The renderer spaces the node as that group, and
+/// MathML marks it so.
+#[cfg(feature = "render")]
+#[test]
+fn scripts_on_a_braced_stack_space_as_an_ordinary_atom() {
+    let width = |source: &str| {
+        let options = mathema::render::RenderOptions::default();
+        mathema::from_latex(source)
+            .unwrap()
+            .prepare_render(&options)
+            .unwrap()
+            .geometry(&options)
+            .unwrap()
+            .width_px
+    };
+    for (braced, ordinary) in [
+        (r"a{\underbrace{x}}_1b", r"a\mathord{\underbrace{x}}_1b"),
+        (r"a{\underbrace{x}_1}^2b", r"a\mathord{\underbrace{x}_1}^2b"),
+        (
+            r"a{\overset{a}{\sum}}^2b",
+            r"a\mathord{\overset{a}{\sum}}^2b",
+        ),
+        (
+            r"a{\underset{1}{\lim}}_2b",
+            r"a\mathord{\underset{1}{\lim}}_2b",
+        ),
+        (r"a{\overbrace{x+y}}^2b", r"a\mathord{\overbrace{x+y}}^2b"),
+        (r"a{}^2{\mathop{x}'}^2b", r"a{}^2\mathord{\mathop{x}'}^2b"),
+        (r"a{\int}_1b", r"a\mathord{\int}_1b"),
+    ] {
+        let (got, want) = (width(braced), width(ordinary));
+        assert!((got - want).abs() < 1e-3, "{braced}: {got} vs {want}");
+        let mathml =
+            mathema::convert(braced, mathema::Format::LaTeX, mathema::Format::MathML).unwrap();
+        assert!(
+            mathml.contains(r#"data-mjx-texclass="ORD""#),
+            "{braced}: {mathml}"
+        );
+    }
+    // A stack on a relation is one under scripts, as amsmath sets it.
+    assert!(width(r"a\overset{a}{=}^2b") > width(r"a\mathord{\overset{a}{=}}^2b") + 1.0);
 }
 
 #[test]

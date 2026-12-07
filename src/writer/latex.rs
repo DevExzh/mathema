@@ -994,10 +994,7 @@ fn write_postscript_base(buf: &mut LatexBuffer, arena: &AstArena, base: NodeId) 
         CompactNode::Overscript { .. }
         | CompactNode::Underscript { .. }
         | CompactNode::UnderOver { .. }
-            if matches!(
-                crate::ast::atoms::classify_node_c_in(arena, base, MathStyle::Text),
-                crate::ast::atoms::AtomType::Rel | crate::ast::atoms::AtomType::Bin
-            ) =>
+            if !crate::ast::atoms::scripts_group_their_base(arena, base) =>
         {
             let start = buf.len();
             write_node(buf, arena, base);

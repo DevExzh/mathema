@@ -7875,25 +7875,13 @@ impl LatexCompactParser {
         {
             return None;
         }
-        // The writer braces a scripted atom (`{\bmod^{2}}^{\prime}`), an
-        // n-ary operator with its body (`{\sum x}^{2}`) and a stack that is
-        // an operator with limits (`{\overset{a}{\underbrace{x}}}^{2}`, whose
-        // scripts would be limits too) under scripts, so those spellings stay
-        // what they were.
+        // The writer braces a scripted atom (`{\bmod^{2}}^{\prime}`) and an
+        // n-ary operator with its body (`{\sum x}^{2}`) under scripts, so
+        // those spellings stay what they were.
         let written_braced = match *self.arena.node(base) {
             CompactNode::Subscript { .. }
             | CompactNode::Superscript { .. }
             | CompactNode::SubSup { .. } => true,
-            CompactNode::Overscript { .. }
-            | CompactNode::Underscript { .. }
-            | CompactNode::UnderOver { .. } => !matches!(
-                crate::ast::atoms::classify_node_c_in(
-                    &self.arena,
-                    base,
-                    crate::ast::style::MathStyle::Text
-                ),
-                crate::ast::atoms::AtomType::Rel | crate::ast::atoms::AtomType::Bin
-            ),
             _ => crate::ast::atoms::is_nary_with_body(&self.arena, base),
         };
         if written_braced && self.scripts_follow(rest) {

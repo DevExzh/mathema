@@ -157,29 +157,26 @@ pub(crate) fn nary_body_atom_c(
     .1
 }
 
-/// Whether the first atom of `id` is scripts on leading scripts, which the
-/// LaTeX writer writes on a group (`{{}_{1}\sum}^{2}`, `\sideset`'s), an
-/// ordinary atom read back however the operator inside is classed.
-fn begins_with_scripted_prescripts(arena: &AstArena, mut id: NodeId) -> bool {
-    for _ in 0..64 {
-        match *arena.node(id) {
-            CompactNode::Subscript { base, .. }
-            | CompactNode::Superscript { base, .. }
-            | CompactNode::SubSup { base, .. } => {
-                if matches!(*arena.node(base), CompactNode::PreScripts { .. }) {
-                    return true;
-                }
-                id = base;
-            },
-            CompactNode::Styled(_, span) => match arena.children(span).first() {
-                Some(&first) => id = first,
-                None => return false,
-            },
-            CompactNode::Color { content, .. } => id = content,
-            _ => return false,
-        }
+/// Whether scripts on `base` are written on a group around it, which TeX
+/// sets as an ordinary atom: a stack that is an operator with limits, whose
+/// scripts would be limits too (`{\overset{a}{\underbrace{x}}}^{2}`), and
+/// leading scripts (`{{}_{1}\sum}^{2}`), and an n-ary operator, with its
+/// body or not (`{\sum x}^{2}`, `{\int}_{a}`). A stack on a relation or binary
+/// operator takes scripts as it is (`\overset{a}{=}^{2}`). The LaTeX writer
+/// braces such a base, and the classifiers give the scripted node the class
+/// of that group, so the renderer, MathML and LaTeX agree.
+pub(crate) fn scripts_group_their_base(arena: &AstArena, base: NodeId) -> bool {
+    match *arena.node(base) {
+        CompactNode::Overscript { .. }
+        | CompactNode::Underscript { .. }
+        | CompactNode::UnderOver { .. } => !matches!(
+            classify_node_c_in(arena, base, MathStyle::Text),
+            AtomType::Rel | AtomType::Bin
+        ),
+        // An n-ary operator under scripts other than its own limits.
+        CompactNode::PreScripts { .. } | CompactNode::Nary { .. } => true,
+        _ => false,
     }
-    false
 }
 
 /// Whether braces around `id` alone change how TeX spaces it: a group is an
@@ -189,9 +186,6 @@ fn begins_with_scripted_prescripts(arena: &AstArena, mut id: NodeId) -> bool {
 /// group as `MathAtom { Ord, id }`. A generalized fraction is a group in LaTeX already
 /// (`\binom`), as are rows, fonts and colours, which are written in braces.
 pub(crate) fn braces_make_ordinary(arena: &AstArena, id: NodeId) -> bool {
-    if begins_with_scripted_prescripts(arena, id) {
-        return false;
-    }
     match *arena.node(id) {
         CompactNode::Fenced { content, .. } => !matches!(
             *arena.children(content),
@@ -312,11 +306,13 @@ pub(crate) fn classify_node_c_depth(
         CompactNode::Fenced { .. } => AtomType::Inner,
         CompactNode::Sqrt(_) | CompactNode::Root { .. } => AtomType::Ord,
         CompactNode::Nary { .. } => AtomType::Op,
-        // Scripts on an operator with its body script a group, `{\sum x}^2`.
+        // Scripts on an operator with its body script a group, `{\sum x}^2`,
+        // and so do scripts on a stack or on leading scripts (see
+        // `scripts_group_their_base`).
         CompactNode::Subscript { base, .. }
         | CompactNode::Superscript { base, .. }
         | CompactNode::SubSup { base, .. }
-            if is_nary_with_body(arena, base) =>
+            if is_nary_with_body(arena, base) || scripts_group_their_base(arena, base) =>
         {
             AtomType::Ord
         },

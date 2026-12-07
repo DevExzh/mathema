@@ -163,12 +163,23 @@ fn classify_node_depth(node: &MathNode, style: MathStyle, depth: usize) -> AtomT
         MathNode::Fenced { .. } => AtomType::Inner,
         MathNode::Sqrt(_) | MathNode::Root { .. } => AtomType::Ord,
         MathNode::Nary { .. } => AtomType::Op,
-        // Scripts on an operator with its body script a group, `{\sum x}^2`.
+        // Scripts on an n-ary operator script a group, `{\sum x}^2`,
+        // `{\int}_a`, and so do scripts on a stack of another class than a
+        // relation or binary operator, or on leading scripts (see
+        // `atoms::scripts_group_their_base`).
         MathNode::Subscript { base, .. }
         | MathNode::Superscript { base, .. }
         | MathNode::SubSup { base, .. }
-            if matches!(&**base, MathNode::Nary { body, .. }
-                if !matches!(&**body, MathNode::Row(nodes) if nodes.is_empty())) =>
+            if matches!(&**base, MathNode::Nary { .. } | MathNode::PreScripts { .. })
+                || (matches!(
+                    &**base,
+                    MathNode::Overscript { .. }
+                        | MathNode::Underscript { .. }
+                        | MathNode::UnderOver { .. }
+                ) && !matches!(
+                    classify_node_depth(base, MathStyle::Text, depth + 1),
+                    AtomType::Rel | AtomType::Bin
+                )) =>
         {
             AtomType::Ord
         },

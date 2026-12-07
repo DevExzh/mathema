@@ -463,10 +463,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   group (`x\sideset{_1}{}\sum_1 y` is `x\underset{1}{{}_{1}\sum}y`, was
   `x{\underset{1}{{}_{1}\sum}y}`), unless a line break is among them. A
   stack on a relation takes scripts without a group
-  (`\overset{a}{=}^{2}`, as amsmath sets it a relation; the braces the
-  writer puts around another stack or leading scripts under scripts,
-  `{\overset{a}{\underbrace{x}}}^{2}` and `{{}_{1}\sum}^{2}`, read back
-  as that spelling, not an ordinary group), and a group that
+  (`\overset{a}{=}^{2}`, as amsmath sets it a relation), while scripts on
+  another stack or on leading scripts are written on a group
+  (`{\overset{a}{\underbrace{x}}}^{2}`, `{{}_{1}\sum}^{2}`) and spaced and
+  marked in MathML as the ordinary atom that group is, from any format;
+  and a group that
   ends with `\cdots` or `\ldots` is kept, as amsmath sets the dots
   without the space of an inner atom before a closing brace (only a LaTeX
   brace group: a MathML or UnicodeMath list ending with dots opens as
