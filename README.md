@@ -52,6 +52,8 @@ alone.
 | `serde` | Serialize / deserialize the AST |
 | `wasm` | WebAssembly bindings (implies `serde`) |
 
+Build commands and per-feature details are in [Architecture](docs/architecture.md#feature-builds).
+
 ## Command line
 
 ```sh
@@ -79,6 +81,7 @@ runtime. [Build instructions and examples](wasm/README.md)
 - [LaTeX output](docs/latex-output.md): KaTeX and pdfLaTeX profiles, required packages
 - [Architecture](docs/architecture.md): AST, readers, writers, render pipeline
 - [Licensing](docs/licensing.md): licences and third-party notices
+- [External compatibility checks](docs/compatibility.md) and [MTEF legacy notes](docs/mtef-legacy.md)
 
 ## License
 

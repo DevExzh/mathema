@@ -12,7 +12,7 @@ let mathml = convert("x^2 + y^2 = z^2", Format::LaTeX, Format::MathML).unwrap();
 
 // One-liner conversion with reader and writer diagnostics
 let (umath, diagnostics) = mathema::convert_with_diagnostics(
-    r"\color{red}{x}",
+    r"\colorbox{red}{x}",
     Format::LaTeX,
     Format::UnicodeMath,
 ).unwrap();

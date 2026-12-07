@@ -6,11 +6,15 @@ Rendering needs the `render` feature for SVG and `raster` for PNG and JPEG.
 
 ## SVG
 
-SVG output is **self-contained** for characters covered by the embedded Latin Modern Math faces: those glyph outlines are emitted as `<path>`/`<use>` elements. Characters without embedded coverage remain visible as `<text>` fallbacks and may depend on a client font. The diagnostic render routes report these fallbacks. SVG preserves CSS paint values for browser interpretation. PNG and JPEG accept named sRGB colors, 3/4/6/8-digit hex, and RGB or HSL functions with optional alpha. Raster diagnostics flag other paint values when the renderer substitutes black. SVG and PNG/JPEG share layout and covered glyph outlines, while rasterizer and fallback differences can affect pixel comparisons, so exact parity depends on the formula, scale, and renderer.
+SVG output is **self-contained** for characters covered by the embedded Latin Modern Math faces: those glyph outlines are emitted as `<path>`/`<use>` elements. Characters without embedded coverage remain visible as `<text>` fallbacks and may depend on a client font. The diagnostic render routes report these fallbacks.
 
 Conversion and render commands use embedded-outline SVG by default. The builder
 method `to_svg_text` and the WASM method `toSvgText` select the client-font
 text backend.
+
+## Colors and parity
+
+SVG preserves CSS paint values for browser interpretation. PNG and JPEG accept named sRGB colors, 3/4/6/8-digit hex, and RGB or HSL functions with optional alpha. Raster diagnostics flag other paint values when the renderer substitutes black. SVG and PNG/JPEG share layout and covered glyph outlines, while rasterizer and fallback differences can affect pixel comparisons, so exact parity depends on the formula, scale, and renderer.
 
 ## SVG metadata
 
