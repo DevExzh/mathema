@@ -1831,6 +1831,51 @@ fn class_atoms_without_their_colors_are_read_as_written() {
     }
 }
 
+/// Class atoms that normalization settles (leading scripts in their group,
+/// glyph runs, colors the LaTeX writer drops) settle through every format:
+/// after one trip, LaTeX → OMML, MathML or MTEF → LaTeX gives the same LaTeX
+/// each time, and MathML → MathML the same MathML. An OMML box around such a
+/// group once held a second box, which read back as one more `\mathord` per
+/// trip (`a{{}_1+}b` grew by 10 characters a trip).
+#[test]
+fn settled_class_atoms_are_stable_through_every_format() {
+    use mathema::Format::{LaTeX, MathML, Mtef, Omml};
+    let trip = |latex: &str, via: mathema::Format| {
+        mathema::convert(&mathema::convert(latex, LaTeX, via).unwrap(), via, LaTeX).unwrap()
+    };
+    for source in [
+        r"a{{}_1+}b",
+        r"a{{}^{2}+}b",
+        r"\sideset{'}{}\sum",
+        r"x\sideset{_1}{}\int y",
+        r"\mathop{{}_1<}",
+        r"\mathord{{}_2\lneq}",
+        r"\mathord{\sideset{_2}{}\lneq}",
+        r"\mathord\color{}\mathinner{\sideset{_1}{}\lneq}",
+        r"\mathord{=\in\color{}}^a",
+        r"{\mathrel{+\color{}-}}",
+        r"\mathord\textcolor{}{_1;}",
+        r"\textcolor{red}{{}_1{\sum}}",
+        r"{\displaystyle^2\mathord\color{}=\in}_1",
+        r"^{\mathinner{}_a\mathord\color{}=\in}",
+        r"{_1\mathpunct{}\mathord{=\in\color{}}}-",
+    ] {
+        for via in [Omml, MathML, Mtef] {
+            let first = trip(source, via);
+            let mut last = trip(&first, via);
+            for _ in 0..3 {
+                let next = trip(&last, via);
+                assert_eq!(next, last, "{source} via {via:?}");
+                last = next;
+            }
+        }
+        let once = mathema::convert(source, LaTeX, MathML).unwrap();
+        let twice = mathema::convert(&once, MathML, MathML).unwrap();
+        let thrice = mathema::convert(&twice, MathML, MathML).unwrap();
+        assert_eq!(thrice, twice, "{source}");
+    }
+}
+
 /// A group around an operator whose scripts are empty is an ordinary atom
 /// (`a{\prod^{}}b`, 19.52pt in pdfLaTeX; `a\mathord{\prod}b`, 19.02pt, lacks
 /// only the empty script's \scriptspace). The empty scripts are not written,
