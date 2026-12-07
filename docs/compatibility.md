@@ -11,7 +11,8 @@ The script expects these programs to be installed:
 - `cargo`, to build and run the checked-in writer tests.
 
 The LaTeX profile test uses the public `Config::with_latex_profile` API and
-declares `amsmath`, `amssymb`, and `xcolor`, matching `README.md`. Optional
+declares `amsmath`, `amssymb`, and `xcolor`, matching
+[LaTeX output](latex-output.md). Optional
 writer constructs require additional packages and are kept outside this gate.
 
 The MathML 3 and ECMA-376 schemas are intentionally kept outside the source

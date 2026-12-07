@@ -602,7 +602,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as text; `--inline` converts any argument as an expression. `-o <dir>` with
   one input writes `<dir>/<stem>.<ext>`. `render` refuses to write PNG or JPEG
   bytes to a terminal, including `-o /dev/stdout`, unless `--force` is given.
-  The README lists the exit codes.
+  `docs/cli.md` lists the exit codes.
 - CLI outputs are written to a temporary file beside each destination,
   created with the destination's permissions, and renamed into place only
   after every input has converted, so a failed conversion or write leaves
@@ -618,7 +618,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   normalization; images in a batch therefore never reach a terminal. Hard
   links and stdin are compared by file identity on Windows too.
 - The list-length error explains that 65,535 items per row, argument list or
-  table is a fixed AST limit and how to stay under it; the README documents it.
+  table is a fixed AST limit and how to stay under it; `docs/limits.md` documents it.
 - Both SVG backends embed a TeX annotation by default for LaTeX input. Other
   formats and caller-built ASTs get an image role, title and description.
   To generate a TeX annotation for them, use `SvgOptions::with_source_metadata(true)`,
