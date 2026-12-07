@@ -2225,12 +2225,25 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                 write_identifier_text(buf, rest);
                 return;
             }
-            if grouped_base {
+            // Glyphs the reader reads back as one ordinary run
+            // (`\mathord{==}`) are written as that run.
+            let run_content = match *arena.node(base) {
+                CompactNode::MathAtom {
+                    atom_type: MathAtomType::Ord,
+                    content,
+                } => content,
+                _ => base,
+            };
+            let written_run = grouped_base
+                && crate::latex::parse::glyph_run_text(arena, MathAtomType::Ord, run_content)
+                    .is_some_and(|(kind, text)| write_glyph_run(buf, kind, &text));
+            if grouped_base && !written_run {
                 buf.push_str("\\mathord{");
             }
             // The base is written as a sequence of one node, as in a row,
             // so that its own scripts are braced as there.
             match *arena.node(base) {
+                _ if written_run => {},
                 CompactNode::Row(span) => write_nodes(buf, arena, span),
                 CompactNode::MathAtom {
                     atom_type: MathAtomType::Ord,
@@ -2238,7 +2251,7 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                 } if grouped_base => write_node_slice(buf, arena, &[content], false),
                 _ => write_node_slice(buf, arena, &[base], false),
             }
-            if grouped_base {
+            if grouped_base && !written_run {
                 buf.push('}');
             }
             if !bare_space_base {

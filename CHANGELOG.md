@@ -1345,8 +1345,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   class atom of glyphs TeX sets side by side back as one symbol of that
   class, and the MathML writer marks the run with its class
   (`<mo data-mjx-texclass="REL">≈≈</mo>`), as MathJax classes an unlisted
-  `<mo>` by its first glyph's range, with TeX's spaces around a binary
-  operator or after punctuation (`lspace="0.2222em"`). An ordinary run of
+  `<mo>` by its first glyph's range. An ordinary run of
   TeX specials is no operator name (`<mo>##</mo>` is `\mathord{\#\#}`, was
   `\operatorname{\#\#}`). A run the operator dictionary does not list has
   the class of its first glyph alone (`<mo>∶≈≈</mo>` is

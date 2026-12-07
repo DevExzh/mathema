@@ -319,21 +319,15 @@ fn a_variation_selector_takes_no_room() {
 }
 
 #[test]
-fn binary_and_punctuation_runs_have_tex_spacing_in_mathml() {
-    for (mo, attributes) in [
-        (
-            "−−",
-            r#"data-mjx-texclass="BIN" lspace="0.2222em" rspace="0.2222em""#,
-        ),
-        (
-            ",,",
-            r#"data-mjx-texclass="PUNCT" lspace="0em" rspace="0.1667em""#,
-        ),
-    ] {
+fn binary_and_punctuation_runs_carry_only_their_class_in_mathml() {
+    // MathJax spaces the class itself and would add an explicit `lspace` or
+    // `rspace` to it, so the run carries its class alone, as MathJax writes
+    // it.
+    for (mo, marker) in [("−−", "BIN"), (",,", "PUNCT")] {
         let mathml = math(&format!("<mo>{mo}</mo>"));
         let written = convert(&mathml, Format::MathML, Format::MathML).unwrap();
         assert!(
-            written.contains(&format!("<mo {attributes}>{mo}</mo>")),
+            written.contains(&format!(r#"<mo data-mjx-texclass="{marker}">{mo}</mo>"#)),
             "{written}"
         );
         assert_eq!(
@@ -379,4 +373,21 @@ fn ascii_operators_keep_their_class() {
         assert_eq!(latex_via_mathml(&written), written, "{written}");
         assert_eq!(compact_latex_again(&written), written, "{written}");
     }
+}
+
+#[test]
+fn a_run_on_leading_scripts_is_written_as_its_run() {
+    // MathML writes `\mathinner{==}` as a row of the glyphs, which becomes the
+    // base of the leading script: its first LaTeX write is the run already.
+    for latex in [
+        r"\sum{}_{a}\mathinner{==}",
+        r"\sum{}_x\mathinner{\times\&\nabla}",
+    ] {
+        let once = latex_via_mathml(latex);
+        assert_eq!(latex_via_mathml(&once), once, "{latex}");
+    }
+    assert_eq!(
+        latex_via_mathml(r"\sum{}_{a}\mathinner{==}"),
+        r"\sum {{}_{a}\mathord{==}}"
+    );
 }
