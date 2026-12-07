@@ -1780,7 +1780,8 @@ fn a_group_under_scripts_is_no_ordinary_operator_body() {
     }
 }
 
-/// `\color` reads an operator alone as `\textcolor` does, as the symbol.
+/// `\color` reads an operator alone as `\textcolor` does, as the symbol, and
+/// both read an operator whose scripts are empty as alone.
 #[test]
 fn a_color_switch_holds_a_lone_operator_as_its_symbol() {
     for (source, expected) in [
@@ -1791,6 +1792,19 @@ fn a_color_switch_holds_a_lone_operator_as_its_symbol() {
         (
             r"\underset)\color{a}\prod",
             r"\mathop{\textcolor{a}{\prod}}\limits_)",
+        ),
+        // An empty script is none: the writer drops it.
+        (
+            r"\underset*\color{a}\iint_{}",
+            r"\mathop{\textcolor{a}{\iint}}\limits_*",
+        ),
+        (
+            r"\underset+\textcolor{a}{\prod_{}}",
+            r"\mathop{\textcolor{a}{\prod}}\limits_+",
+        ),
+        (
+            r"\underset{a}{\textcolor{a}{\int^{}}}",
+            r"\mathop{\textcolor{a}{\int}}\limits_a",
         ),
     ] {
         assert_written_stably(source, expected);
@@ -2946,6 +2960,7 @@ fn arb_latex() -> impl Strategy<Value = String> {
         r"\sideset{}{_1}\lneq ",
         r"\sum\circledast_1",
         r"\overset{1}{\color{red}\sum}",
+        r"\underset{a}{\textcolor{red}{\prod_{}}}",
     ])
     .prop_map(String::from);
     leaf.prop_recursive(4, 40, 5, |inner| {
