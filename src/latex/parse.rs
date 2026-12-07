@@ -7817,8 +7817,11 @@ impl LatexCompactParser {
         // read inside this one has already split its own run: splice its
         // row so the command divides this list, not that run alone.
         let ids = self.flatten_infix_marker_rows(SmallVec::from_slice(ids));
+        let color = self.arena.str_val(color_sid).to_owned();
         self.split_scope_at_infix(&ids, |this, run| {
+            // As in `\textcolor`: `\color{red}\sum` is the same symbol.
             let content = this.flatten_single(run);
+            let content = this.color_content(content, &color);
             this.arena.push_node(CompactNode::Color {
                 color: color_sid,
                 content,

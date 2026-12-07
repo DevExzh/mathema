@@ -1780,6 +1780,23 @@ fn a_group_under_scripts_is_no_ordinary_operator_body() {
     }
 }
 
+/// `\color` reads an operator alone as `\textcolor` does, as the symbol.
+#[test]
+fn a_color_switch_holds_a_lone_operator_as_its_symbol() {
+    for (source, expected) in [
+        (
+            r"\stackrel1\color{a}\sum",
+            r"\mathop{\textcolor{a}{\sum}}\limits^{1}",
+        ),
+        (
+            r"\underset)\color{a}\prod",
+            r"\mathop{\textcolor{a}{\prod}}\limits_)",
+        ),
+    ] {
+        assert_written_stably(source, expected);
+    }
+}
+
 /// Scripts on a stack of operator class, or on leading scripts, are written
 /// on a group, an ordinary atom in TeX: pdfLaTeX sets `a{\underbrace{x}}_1b`
 /// as wide as `a\mathord{\underbrace{x}}_1b` (32.06pt), not with the thin
