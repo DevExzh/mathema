@@ -678,25 +678,29 @@ fn unicode_math_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
             "UnicodeMath has no source-level StructuredOperator marker; the body and representable bounds were written with standard grouping and script syntax".into(),
         ),
         CompactNode::Array { .. } => table_loss(arena, node),
-        // A grouped space is read back as an ordinary atom, not an inner one.
-        CompactNode::MathAtom {
-            atom_type: MathAtomType::Inner,
-            content,
-        } if matches!(*arena.node(*content), CompactNode::Space(_)) => {
-            Some("UnicodeMath does not preserve the math atom spacing class".into())
-        },
-        // An inner atom is written `〖…〗`, which is read as one.
+        // An inner atom is written `〖…〗`, which is read as TeX's group, an
+        // ordinary atom.
         CompactNode::MathAtom {
             atom_type: MathAtomType::Inner,
             ..
-        } => None,
-        // A grouped space is written as one.
+        } => Some(
+            "UnicodeMath does not preserve the math atom spacing class of an inner atom (\\mathinner): it was written as a group `〖…〗`, an ordinary atom".into(),
+        ),
+        // A group of blanks is read as empty: it is written as the blanks.
         CompactNode::MathAtom {
             atom_type: MathAtomType::Ord,
             content,
-        } if matches!(*arena.node(*content), CompactNode::Space(_)) => None,
-        // TeX's empty ordinary atom is written U+200B, which is read as one.
-        CompactNode::MathAtom { .. } if crate::ast::normalize::is_empty_ordinary_node(arena, node) => None,
+        } if matches!(*arena.node(*content), CompactNode::Symbol(_, sid)
+            if is_blank_glyph(arena.str_val(sid))) =>
+        {
+            Some("UnicodeMath reads a group of blanks as empty: an ordinary atom around a blank was written as the blank".into())
+        },
+        // A group is written `〖…〗` and TeX's empty atom U+200B, which are
+        // read as one.
+        CompactNode::MathAtom {
+            atom_type: MathAtomType::Ord,
+            ..
+        } => None,
         // An opening or closing delimiter is read back as one.
         CompactNode::MathAtom {
             atom_type: atom_type @ (MathAtomType::Open | MathAtomType::Close),
@@ -1065,7 +1069,7 @@ impl CompactVisitor for UnicodeMathLossVisitor {
         if matches!(node, CompactNode::SizeScale(_)) {
             self.size_switches = true;
         }
-        if let Some(inner) = unwrapped_inner(arena, node) {
+        if let Some(inner) = unwrapped_group(arena, node) {
             self.diagnostics.push(Diagnostic {
                 kind: DiagnosticKind::Warning,
                 message: "UnicodeMath does not preserve the math atom spacing class".into(),
@@ -1099,15 +1103,18 @@ impl CompactVisitor for UnicodeMathLossVisitor {
     }
 }
 
-/// An inner atom of `node` that is written `〖…〗` where the reader takes
-/// the group for grouping only: the base of a script (`〖x_1〗^2`, `〖a/b〗^2`),
-/// of a bound or accent (`〖a+b〗┴→`), or the whole n-aryand (`∑〖a+b〗`).
-fn unwrapped_inner(arena: &AstArena, node: &CompactNode) -> Option<NodeId> {
+/// A group of `node` around an atom of another class that is written `〖…〗`
+/// where the reader takes the group for grouping only: the base of a script
+/// (`〖x_1〗^2`, `〖a/b〗^2`), of a bound or accent (`〖a+b〗┴→`), or the whole
+/// n-aryand (`∑〖a+b〗`). An inner atom is reported as one.
+fn unwrapped_group(arena: &AstArena, node: &CompactNode) -> Option<NodeId> {
     let inner = |id: NodeId| match *arena.node(id) {
         CompactNode::MathAtom {
-            atom_type: MathAtomType::Inner,
+            atom_type: MathAtomType::Ord,
             content,
-        } => Some((id, arena.node(content))),
+        } if crate::ast::atoms::braces_make_ordinary(arena, content) => {
+            Some((id, arena.node(content)))
+        },
         _ => None,
     };
     let compound = |content: &CompactNode| match *content {
@@ -1873,10 +1880,7 @@ fn ends_in_null_side(node: &MathNode, paired: bool, style: MathStyle) -> bool {
         MathNode::Scaled { .. } => {
             fixed_delimiter(node).is_some_and(|delimiter| delimiter.ends_blank(true))
         },
-        MathNode::MathAtom {
-            atom_type: MathAtomType::Inner,
-            ..
-        } => false,
+        MathNode::MathAtom { atom_type, content } if bracketed_atom(*atom_type, content) => false,
         MathNode::MathAtom { content, .. } => ends_in_null_side(content, false, style),
         // The branch written is the one of the style (`\mathchoice{\big.}…`).
         MathNode::MathChoice {
@@ -1939,10 +1943,11 @@ fn ends_in_null_side_c(arena: &AstArena, id: NodeId, paired: bool, style: MathSt
         CompactNode::Scaled { .. } => {
             fixed_delimiter_c(arena, id).is_some_and(|delimiter| delimiter.ends_blank(true))
         },
-        CompactNode::MathAtom {
-            atom_type: MathAtomType::Inner,
-            ..
-        } => false,
+        CompactNode::MathAtom { atom_type, content }
+            if bracketed_atom_c(arena, atom_type, content) =>
+        {
+            false
+        },
         CompactNode::MathAtom { content, .. } => ends_in_null_side_c(arena, content, false, style),
         CompactNode::MathChoice {
             display,
@@ -3009,8 +3014,8 @@ fn group_styled_script(
 /// [`grouped_scripts`]), written at `out[start..]` (`〖〗^m`),
 /// with a base of two empty atoms (`〖\u{200B}\u{200B}〗^m`): the script
 /// then leads nothing after it and is spaced as an ordinary atom, where a
-/// group around it (`〖〖〗^m〗`) would read as an inner atom and nest the
-/// script deeper. Returns whether the script was so written, not grouped.
+/// group around it (`〖〖〗^m〗`) would nest the script deeper. Returns
+/// whether the script was so written, not grouped.
 #[cold]
 #[inline(never)]
 fn group_script(out: &mut dyn UnicodeSink, start: usize, base: bool) -> bool {
@@ -3321,41 +3326,6 @@ fn write_node(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
             write_script_arg(out, sup, style.sup());
         },
 
-        // A group base (`{}^2{\quad}`) is read back as the script of an
-        // empty base, which TeX sets as an atom of its own: `〖〗^2` and then
-        // the group.
-        MathNode::PreScripts {
-            base,
-            pre_sub,
-            pre_sup,
-        } if matches!(
-            **base,
-            MathNode::MathAtom {
-                atom_type: MathAtomType::Ord,
-                ..
-            }
-        ) =>
-        {
-            let empty = Box::new(MathNode::Row(Vec::new()));
-            let script = match (pre_sub, pre_sup) {
-                (Some(sub), Some(sup)) => MathNode::SubSup {
-                    base: empty,
-                    sub: sub.clone(),
-                    sup: sup.clone(),
-                },
-                (Some(sub), None) => MathNode::Subscript {
-                    base: empty,
-                    sub: sub.clone(),
-                },
-                (None, Some(sup)) => MathNode::Superscript {
-                    base: empty,
-                    sup: sup.clone(),
-                },
-                (None, None) => MathNode::Row(Vec::new()),
-            };
-            write_node(out, &script, style);
-            write_node(out, base, style);
-        },
         MathNode::PreScripts {
             base,
             pre_sub,
@@ -3613,13 +3583,10 @@ fn write_node(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
             let branch = style.choose(display, text, script, script_script);
             write_node(out, branch, style);
         },
-        // An explicit invisible group reads back as an inner atom; without
-        // its brackets the content would merge into what is around it
-        // (`〖〖〗_1〗y` is not `〖〗_1 y`, a leading script of y).
-        MathNode::MathAtom {
-            atom_type: MathAtomType::Inner,
-            content,
-        } => {
+        // A group, and an inner atom, are written in an explicit invisible
+        // group, which reads back as TeX's group: without its brackets the
+        // content would merge into what is around it (`〖+〗`).
+        MathNode::MathAtom { atom_type, content } if bracketed_atom(*atom_type, content) => {
             out.push('〖');
             write_node(out, content, style);
             out.push('〗');
@@ -3813,10 +3780,7 @@ fn structured_decorated_base_needs_group(node: &MathNode) -> bool {
         | MathNode::UnderOver { .. }
         | MathNode::Accent { .. }
         | MathNode::StructuredOperator { .. } => true,
-        MathNode::MathAtom {
-            atom_type: MathAtomType::Inner,
-            ..
-        } => false,
+        MathNode::MathAtom { atom_type, content } if bracketed_atom(*atom_type, content) => false,
         // Parentheses before an accent or a bound would group its content
         // (UTN #28 section 3.10).
         MathNode::Fenced { open, close, .. } => open == "(" && close == ")",
@@ -4021,10 +3985,7 @@ fn write_structured_content(out: &mut dyn UnicodeSink, node: &MathNode, style: M
             style.choose(display, text, script, script_script),
             style,
         ),
-        MathNode::MathAtom {
-            atom_type: MathAtomType::Inner,
-            content,
-        } => {
+        MathNode::MathAtom { atom_type, content } if bracketed_atom(*atom_type, content) => {
             out.push('〖');
             // The group already keeps a word one operand: no quotes.
             if let MathNode::Identifier(word) = &**content {
@@ -4105,7 +4066,7 @@ fn write_base(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
         },
         // A combining overline or low line ends its operand, which the
         // script after it takes as its base (`x̅^2`); a group around it
-        // would read back as an inner atom.
+        // would read back as a group.
         MathNode::Overscript { over: line, .. } | MathNode::Underscript { under: line, .. }
             if is_overunder_line_node(line) =>
         {
@@ -4162,6 +4123,13 @@ fn write_base(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
 /// Write the base of a combining accent, grouped when the accent would take
 /// only the last part of what it writes.
 fn write_accent_base(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
+    // TeX's empty atom: U+200B would leave the accent on nothing.
+    if matches!(node, MathNode::MathAtom { atom_type: MathAtomType::Ord, content }
+        if matches!(&**content, MathNode::Row(children) if children.is_empty()))
+    {
+        out.push_str("〖〖〗〗");
+        return;
+    }
     let grouped = match select_mathchoice(node, style) {
         MathNode::Identifier(name) => name.chars().nth(1).is_some(),
         MathNode::Row(children) => !children.is_empty(),
@@ -4198,6 +4166,13 @@ fn write_accent_base(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyl
 
 /// Compact counterpart of [`write_accent_base`].
 fn write_accent_base_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: MathStyle) {
+    // TeX's empty atom: U+200B would leave the accent on nothing.
+    if matches!(*arena.node(id), CompactNode::MathAtom { atom_type: MathAtomType::Ord, content }
+        if matches!(*arena.node(content), CompactNode::Row(span) if span.is_empty()))
+    {
+        out.push_str("〖〖〗〗");
+        return;
+    }
     let grouped = match *arena.node(select_mathchoice_c(arena, id, style)) {
         CompactNode::Identifier(sid) => arena.str_val(sid).chars().nth(1).is_some(),
         CompactNode::Row(span) => !span.is_empty(),
@@ -4259,7 +4234,7 @@ fn ends_in_bound(node: &MathNode) -> bool {
             ends_in_bound(content)
         },
         MathNode::MathAtom { content, atom_type } => {
-            *atom_type != crate::ast::MathAtomType::Inner && ends_in_bound(content)
+            !bracketed_atom(*atom_type, content) && ends_in_bound(content)
         },
         _ => false,
     }
@@ -4290,7 +4265,7 @@ fn ends_in_bound_c(arena: &AstArena, id: NodeId) -> bool {
             ends_in_bound_c(arena, content)
         },
         CompactNode::MathAtom { content, atom_type } => {
-            atom_type != crate::ast::MathAtomType::Inner && ends_in_bound_c(arena, content)
+            !bracketed_atom_c(arena, atom_type, content) && ends_in_bound_c(arena, content)
         },
         _ => false,
     }
@@ -4316,6 +4291,14 @@ fn write_script_base(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyl
             out.push('〖');
             write_node(out, node, style);
             out.push('〗');
+        },
+        // TeX's empty atom (`{{}}^f`): U+200B or `〖〗` before a script is
+        // the script's empty base, which leads what follows.
+        MathNode::MathAtom {
+            atom_type: MathAtomType::Ord,
+            content,
+        } if matches!(&**content, MathNode::Row(children) if children.is_empty()) => {
+            out.push_str("〖〖〗〗");
         },
         _ => write_base(out, node, style),
     }
@@ -4372,7 +4355,7 @@ fn takes_prime_after(node: &MathNode) -> bool {
                 .any(|is_text| is_text)
                 || takes_prime_after_styled_end(last)
         },
-        MathNode::MathAtom { atom_type, content } if *atom_type != MathAtomType::Inner => {
+        MathNode::MathAtom { atom_type, content } if !bracketed_atom(*atom_type, content) => {
             takes_prime_after_wrapped(content)
         },
         MathNode::Color { color, content } if !is_unicode_math_color(color) => {
@@ -4472,7 +4455,9 @@ fn takes_prime_after_c(arena: &AstArena, id: NodeId) -> bool {
                 .any(|is_text| is_text)
                 || takes_prime_after_styled_end_c(arena, last)
         },
-        CompactNode::MathAtom { atom_type, content } if atom_type != MathAtomType::Inner => {
+        CompactNode::MathAtom { atom_type, content }
+            if !bracketed_atom_c(arena, atom_type, content) =>
+        {
             takes_prime_after_wrapped_c(arena, content)
         },
         CompactNode::Color { color, content } if !is_unicode_math_color(arena.str_val(color)) => {
@@ -4598,8 +4583,8 @@ fn leading_primes_c(arena: &AstArena, id: NodeId) -> Option<&str> {
 
 /// Put `primes`, written at `out[start..]` first, between null sides of fixed
 /// size, which the reader drops (`∑ +├0 ║′┤0 `, `∑ +├0 ║′┤0 _a`; see
-/// [`is_operator_nary`]). A group would read as an inner atom and change
-/// the spacing (`∑ +〖′〗`), and around scripts it would nest them deeper.
+/// [`is_operator_nary`]). A group would read as an ordinary atom of its own
+/// (`∑ +〖′〗`), and around scripts it would nest them deeper.
 /// Returns whether the output ends with the null side: when the primes have
 /// no script.
 #[cold]
@@ -4691,7 +4676,7 @@ fn prime_superscript<'a>(
     sup: &'a MathNode,
 ) -> Option<(&'a [MathNode], Option<&'a MathNode>)> {
     let is_prime = |node: &MathNode| matches!(node, MathNode::Symbol(SymbolKind::Ordinary, glyph) if is_prime_glyph(glyph));
-    // A group base is written as what it holds (`{-}′` as `−^′`).
+    // A group base is written in its group (`{-}′` as `〖−〗′`).
     let base = select_mathchoice(base, MathStyle::Text);
     // Primes right after an n-ary operator are its limit.
     if matches!(base, MathNode::Nary { .. }) {
@@ -5700,10 +5685,9 @@ fn write_paren_if_complex(out: &mut dyn UnicodeSink, node: &MathNode, style: Mat
 fn write_paren_if_complex_unguarded(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
     match select_mathchoice(node, style) {
         // Already bracketed.
-        MathNode::MathAtom {
-            atom_type: MathAtomType::Inner,
-            ..
-        } => write_node(out, node, style),
+        MathNode::MathAtom { atom_type, content } if bracketed_atom(*atom_type, content) => {
+            write_node(out, node, style)
+        },
         MathNode::Row(children) if children.len() > 1 => {
             out.push('(');
             write_node(out, node, style);
@@ -5723,6 +5707,42 @@ fn write_paren_if_complex_unguarded(out: &mut dyn UnicodeSink, node: &MathNode, 
     }
 }
 
+/// Whether an atom of `atom_type` around `content` is written in `〖…〗`: an
+/// inner atom, and TeX's group, an ordinary atom, which the reader reads
+/// `〖…〗` as (UTN #28 section 3.18). TeX's empty atom is written U+200B, and
+/// a grouped space (`〖\u{2009}〗`) is written apart.
+fn bracketed_atom(atom_type: MathAtomType, content: &MathNode) -> bool {
+    match atom_type {
+        MathAtomType::Inner => true,
+        MathAtomType::Ord => {
+            !matches!(content, MathNode::Space(_))
+                && !matches!(content, MathNode::Row(children) if children.is_empty())
+                && !matches!(content, MathNode::Symbol(_, glyph) if is_blank_glyph(glyph))
+        },
+        _ => false,
+    }
+}
+
+/// Whether `glyph` is blanks, which the reader skips in a group (`〖 〗` is
+/// empty): an ordinary atom around them is written as they are.
+fn is_blank_glyph(glyph: &str) -> bool {
+    !glyph.is_empty() && glyph.chars().all(crate::reader::unicode_math::is_blank)
+}
+
+/// [`bracketed_atom`] for compact trees.
+fn bracketed_atom_c(arena: &AstArena, atom_type: MathAtomType, content: NodeId) -> bool {
+    match atom_type {
+        MathAtomType::Inner => true,
+        MathAtomType::Ord => {
+            !matches!(*arena.node(content), CompactNode::Space(_))
+                && !matches!(*arena.node(content), CompactNode::Row(span) if span.is_empty())
+                && !matches!(*arena.node(content), CompactNode::Symbol(_, sid)
+                    if is_blank_glyph(arena.str_val(sid)))
+        },
+        _ => false,
+    }
+}
+
 fn select_mathchoice(node: &MathNode, style: MathStyle) -> &MathNode {
     let mut node = node;
     loop {
@@ -5738,7 +5758,7 @@ fn select_mathchoice(node: &MathNode, style: MathStyle) -> &MathNode {
             MathNode::Row(children) if children.len() == 1 => node = &children[0],
             // These write as their content.
             MathNode::MathAtom { atom_type, content }
-                if *atom_type != MathAtomType::Inner
+                if !bracketed_atom(*atom_type, content)
                     && !matches!(&**content, MathNode::Row(children) if children.is_empty())
                     && !matches!(&**content, MathNode::Space(_)) =>
             {
@@ -6425,7 +6445,15 @@ fn write_naryand(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle, g
                     | MathNode::SubSup { base, .. }
                         if matches!(&**base, MathNode::Row(c) if c.is_empty()))
         }),
+        // The reader takes no text as an n-aryand, even with scripts.
         MathNode::Text(..) => false,
+        MathNode::Subscript { base, .. }
+        | MathNode::Superscript { base, .. }
+        | MathNode::SubSup { base, .. }
+            if matches!(**base, MathNode::Text(..)) =>
+        {
+            false
+        },
         // A word broken by a space (`i nf`) is not one operand.
         MathNode::Identifier(name) => !breaks_word(name),
         // A nested n-ary operator is a whole n-aryand (`∫∫ f`); a lone
@@ -6458,6 +6486,7 @@ fn write_naryand(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle, g
     }
     if bars
         || !plain
+        || (matches!(node, MathNode::Row(_)) && splits_at_bar(&out[start..]))
         || (grouped && is_function_head(node))
         || (matches!(node, MathNode::Row(_))
             && (!continues_naryand(out, start, &applied)
@@ -6479,6 +6508,12 @@ fn reads_whole_with_bars(out: &str, start: usize, grouped: bool) -> bool {
         && written.len() <= 256
         && !in_open_bar(&out[..start])
         && reads_as_naryand(written)
+}
+
+/// Whether the reader would end the n-aryand written `text` at a bar in it
+/// that pairs with none there (`∑ 〖a|〗`, not `∑ a|`).
+fn splits_at_bar(text: &str) -> bool {
+    text.contains(['|', '\u{2016}']) && (text.len() > 256 || !reads_as_naryand(text))
 }
 
 /// A script whose base is empty, written `〖〗_2`.
@@ -6511,7 +6546,15 @@ fn write_naryand_c(
                 // A script on nothing ends an n-aryand (`∑ 〖〗^n⌉`).
                 && !is_script_on_nothing_c(arena, child)
         }),
+        // The reader takes no text as an n-aryand, even with scripts.
         CompactNode::Text(..) => false,
+        CompactNode::Subscript { base, .. }
+        | CompactNode::Superscript { base, .. }
+        | CompactNode::SubSup { base, .. }
+            if matches!(*arena.node(base), CompactNode::Text(..)) =>
+        {
+            false
+        },
         // A word broken by a space (`i nf`) is not one operand.
         CompactNode::Identifier(sid) => !breaks_word(arena.str_val(sid)),
         // A nested n-ary operator is a whole n-aryand (`∫∫ f`); a lone
@@ -6548,6 +6591,7 @@ fn write_naryand_c(
     }
     if bars
         || !plain
+        || (matches!(*arena.node(id), CompactNode::Row(_)) && splits_at_bar(&out[start..]))
         || (grouped && is_function_head_c(arena, id))
         || (row
             && (!continues_naryand(out, start, &applied)
@@ -6670,8 +6714,7 @@ fn operand_edge(node: &MathNode) -> OperandEdge {
         // (A lone operator symbol body, as LaTeX `\sum (` gives, does not.)
         MathNode::Nary { body, .. }
             if !matches!(&**body, MathNode::Row(c) if c.is_empty())
-                && (operand_edge(body) != OperandEdge::Break
-                    || matches!(&**body, MathNode::Text(..))) =>
+                && operand_edge(body) != OperandEdge::Break =>
         {
             OperandEdge::Naryand
         },
@@ -6682,10 +6725,9 @@ fn operand_edge(node: &MathNode) -> OperandEdge {
         MathNode::Nary { body, .. } if matches!(&**body, MathNode::Row(children) if children.is_empty()) => {
             OperandEdge::NaryOperator
         },
-        MathNode::Nary { .. }
-        | MathNode::Space(_)
-        | MathNode::ExplicitSpace { .. }
-        | MathNode::Text(..) => OperandEdge::Break,
+        MathNode::Nary { .. } | MathNode::Space(_) | MathNode::ExplicitSpace { .. } => {
+            OperandEdge::Break
+        },
         _ => OperandEdge::Operand,
     }
 }
@@ -6772,8 +6814,7 @@ fn operand_edge_c(arena: &AstArena, id: NodeId) -> OperandEdge {
         },
         CompactNode::Nary { body, .. }
             if !matches!(*arena.node(body), CompactNode::Row(span) if span.is_empty())
-                && (operand_edge_c(arena, body) != OperandEdge::Break
-                    || matches!(*arena.node(body), CompactNode::Text(..))) =>
+                && operand_edge_c(arena, body) != OperandEdge::Break =>
         {
             OperandEdge::Naryand
         },
@@ -6782,9 +6823,7 @@ fn operand_edge_c(arena: &AstArena, id: NodeId) -> OperandEdge {
         CompactNode::Nary { body, .. } if matches!(*arena.node(body), CompactNode::Row(span) if span.is_empty()) => {
             OperandEdge::NaryOperator
         },
-        CompactNode::Nary { .. } | CompactNode::Space(_) | CompactNode::Text(..) => {
-            OperandEdge::Break
-        },
+        CompactNode::Nary { .. } | CompactNode::Space(_) => OperandEdge::Break,
         _ => OperandEdge::Operand,
     }
 }
@@ -6817,11 +6856,8 @@ fn needs_operator_terminator(node: &MathNode, style: MathStyle) -> bool {
         | MathNode::Underscript { .. }
         | MathNode::Overscript { .. }
         | MathNode::UnderOver { .. } => true,
-        // An inner atom is bracketed: nothing joins it.
-        MathNode::MathAtom {
-            atom_type: MathAtomType::Inner,
-            ..
-        } => false,
+        // A group is bracketed: nothing joins it.
+        MathNode::MathAtom { atom_type, content } if bracketed_atom(*atom_type, content) => false,
         MathNode::Color { content, .. }
         | MathNode::MathAtom { content, .. }
         | MathNode::StructuredOperator { content, .. }
@@ -6883,10 +6919,7 @@ fn needs_space_before_with_style(node: &MathNode, style: MathStyle) -> bool {
             }
             false
         },
-        MathNode::MathAtom {
-            atom_type: MathAtomType::Inner,
-            ..
-        } => false,
+        MathNode::MathAtom { atom_type, content } if bracketed_atom(*atom_type, content) => false,
         MathNode::MathAtom { content, .. } | MathNode::StructuredOperator { content, .. } => {
             needs_space_before_with_style(content, style)
         },
@@ -7254,32 +7287,6 @@ fn write_node_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
             write_script_arg_c(out, arena, sup, style.sup());
         },
 
-        // A group base (`{}^2{\quad}`) is read back as the script of an
-        // empty base, which TeX sets as an atom of its own: `〖〗^2` and then
-        // the group.
-        CompactNode::PreScripts {
-            base,
-            pre_sub,
-            pre_sup,
-        } if matches!(
-            *arena.node(base),
-            CompactNode::MathAtom {
-                atom_type: MathAtomType::Ord,
-                ..
-            }
-        ) =>
-        {
-            out.push_str("〖〗");
-            if pre_sub.is_some() {
-                out.push('_');
-                write_script_arg_c(out, arena, pre_sub, style.sub());
-            }
-            if pre_sup.is_some() {
-                out.push('^');
-                write_script_arg_c(out, arena, pre_sup, style.sup());
-            }
-            write_node_c(out, arena, base, style);
-        },
         CompactNode::PreScripts {
             base,
             pre_sub,
@@ -7531,13 +7538,12 @@ fn write_node_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
             write_node_c(out, arena, select_mathchoice_c(arena, id, style), style);
         },
 
-        // An explicit invisible group reads back as an inner atom; without
-        // its brackets the content would merge into what is around it
-        // (`〖〖〗_1〗y` is not `〖〗_1 y`, a leading script of y).
-        CompactNode::MathAtom {
-            atom_type: MathAtomType::Inner,
-            content,
-        } => {
+        // A group, and an inner atom, are written in an explicit invisible
+        // group, which reads back as TeX's group: without its brackets the
+        // content would merge into what is around it (`〖+〗`).
+        CompactNode::MathAtom { atom_type, content }
+            if bracketed_atom_c(arena, atom_type, content) =>
+        {
             out.push('〖');
             write_node_c(out, arena, content, style);
             out.push('〗');
@@ -7716,10 +7722,11 @@ fn structured_decorated_base_needs_group_c(arena: &AstArena, id: NodeId) -> bool
         | CompactNode::UnderOver { .. }
         | CompactNode::Accent { .. }
         | CompactNode::StructuredOperator { .. } => true,
-        CompactNode::MathAtom {
-            atom_type: MathAtomType::Inner,
-            ..
-        } => false,
+        CompactNode::MathAtom { atom_type, content }
+            if bracketed_atom_c(arena, atom_type, content) =>
+        {
+            false
+        },
         // Parentheses before an accent or a bound would group its content
         // (UTN #28 section 3.10).
         CompactNode::Fenced { open, close, .. } => {
@@ -7890,10 +7897,9 @@ fn write_structured_content_c(
             style.choose(display, text, script, script_script),
             style,
         ),
-        CompactNode::MathAtom {
-            atom_type: MathAtomType::Inner,
-            content,
-        } => {
+        CompactNode::MathAtom { atom_type, content }
+            if bracketed_atom_c(arena, atom_type, content) =>
+        {
             out.push('〖');
             // The group already keeps a word one operand: no quotes.
             if let CompactNode::Identifier(word) = *arena.node(content) {
@@ -8026,6 +8032,14 @@ fn write_script_base_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, 
             write_node_c(out, arena, id, style);
             out.push('〗');
         },
+        // TeX's empty atom (`{{}}^f`): U+200B or `〖〗` before a script is
+        // the script's empty base, which leads what follows.
+        CompactNode::MathAtom {
+            atom_type: MathAtomType::Ord,
+            content,
+        } if matches!(*arena.node(content), CompactNode::Row(span) if span.is_empty()) => {
+            out.push_str("〖〖〗〗");
+        },
         _ => write_base_c(out, arena, id, style),
     }
 }
@@ -8042,7 +8056,7 @@ fn prime_superscript_c(
         matches!(*arena.node(id), CompactNode::Symbol(SymbolKind::Ordinary, sid)
             if is_prime_glyph(arena.str_val(sid)))
     };
-    // A group base is written as what it holds (`{-}′` as `−^′`).
+    // A group base is written in its group (`{-}′` as `〖−〗′`).
     let base = select_mathchoice_c(arena, base, MathStyle::Text);
     // Primes right after an n-ary operator are its limit.
     if matches!(*arena.node(base), CompactNode::Nary { .. }) {
@@ -8301,10 +8315,11 @@ fn write_paren_if_complex_unguarded_c(
 ) {
     match *arena.node(select_mathchoice_c(arena, id, style)) {
         // Already bracketed.
-        CompactNode::MathAtom {
-            atom_type: MathAtomType::Inner,
-            ..
-        } => write_node_c(out, arena, id, style),
+        CompactNode::MathAtom { atom_type, content }
+            if bracketed_atom_c(arena, atom_type, content) =>
+        {
+            write_node_c(out, arena, id, style)
+        },
         CompactNode::Row(span) if arena.children(span).len() > 1 => {
             out.push('(');
             write_node_c(out, arena, id, style);
@@ -8357,7 +8372,7 @@ fn select_operand_c(arena: &AstArena, id: NodeId, style: MathStyle) -> NodeId {
             // As in `select_mathchoice`.
             CompactNode::Row(span) if arena.children(span).len() == 1 => arena.children(span)[0],
             CompactNode::MathAtom { atom_type, content }
-                if atom_type != MathAtomType::Inner
+                if !bracketed_atom_c(arena, atom_type, content)
                     && !matches!(*arena.node(content), CompactNode::Row(span) if span.is_empty())
                     && !matches!(*arena.node(content), CompactNode::Space(_)) =>
             {
@@ -8747,11 +8762,12 @@ fn needs_operator_terminator_c(arena: &AstArena, id: NodeId, style: MathStyle) -
         | CompactNode::UnderOver { .. } => true,
         // A denominator would take a digit or letter after it (`x/y^3 2`).
         CompactNode::Fraction { .. } => true,
-        // An inner atom is bracketed: nothing joins it.
-        CompactNode::MathAtom {
-            atom_type: MathAtomType::Inner,
-            ..
-        } => false,
+        // A group is bracketed: nothing joins it.
+        CompactNode::MathAtom { atom_type, content }
+            if bracketed_atom_c(arena, atom_type, content) =>
+        {
+            false
+        },
         // An n-ary operator ends with its n-aryand (`∑ =^m a`), and a
         // prescript with its base (`(_1)lim b`).
         CompactNode::Nary { body: content, .. }
@@ -8780,10 +8796,11 @@ fn needs_space_before_c_with_style(arena: &AstArena, id: NodeId, style: MathStyl
     match *arena.node(select_mathchoice_c(arena, id, style)) {
         CompactNode::Operator { name, .. } => is_unicode_function(arena.str_val(name)),
         CompactNode::Text(_, _) => true,
-        CompactNode::MathAtom {
-            atom_type: MathAtomType::Inner,
-            ..
-        } => false,
+        CompactNode::MathAtom { atom_type, content }
+            if bracketed_atom_c(arena, atom_type, content) =>
+        {
+            false
+        },
         CompactNode::MathAtom { content, .. } | CompactNode::StructuredOperator { content, .. } => {
             needs_space_before_c_with_style(arena, content, style)
         },
@@ -9470,8 +9487,24 @@ mod tests {
             let unicode = parsed.to_unicode_math().unwrap();
             let imported = crate::from_unicode_math(&unicode).unwrap();
             let again = imported.to_unicode_math().unwrap();
+            // The group around an operator body that is one atom only groups
+            // it (`〖lim┬←〗_i` is written `lim┬←_i`).
             assert_eq!(
-                unicode, again,
+                imported.to_latex().unwrap(),
+                crate::from_unicode_math(&again)
+                    .unwrap()
+                    .to_latex()
+                    .unwrap(),
+                "UnicodeMath was not read back the same for {source}"
+            );
+            assert_eq!(
+                crate::convert(
+                    &again,
+                    crate::Format::UnicodeMath,
+                    crate::Format::UnicodeMath
+                )
+                .unwrap(),
+                again,
                 "UnicodeMath was not idempotent for {source}"
             );
             assert!(

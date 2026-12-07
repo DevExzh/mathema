@@ -846,17 +846,7 @@ impl CompactParser {
         self.enter(rest)?;
         let operand = self.parse_operand(rest, false);
         self.depth -= 1;
-        let (rest, mut base) = operand?;
-        // A grouped fraction is the base itself (`(_1)〖a/b〗`); a grouped
-        // row keeps its group, as after `_1 `.
-        if let CompactNode::MathAtom {
-            atom_type: MathAtomType::Inner,
-            content,
-        } = *self.arena.node(base)
-            && matches!(*self.arena.node(content), CompactNode::Fraction { .. })
-        {
-            base = content;
-        }
+        let (rest, base) = operand?;
         let id = self.arena.push_node(CompactNode::PreScripts {
             base,
             pre_sub,
@@ -984,29 +974,14 @@ impl CompactParser {
         num
     }
 
-    /// `id` without the group around a fraction when it follows a script
-    /// with no base, whose leading script it takes (`_1 〖a/b〗` is
-    /// `(_1)〖a/b〗`). A grouped row keeps its group, which keeps it one
-    /// base (`〖〗_1〖a+b〗`).
-    fn ungroup_after_leading_script(&self, ids: &[NodeId], id: NodeId) -> NodeId {
-        let leading = ids
-            .last()
-            .is_some_and(|&last| match *self.arena.node(last) {
-                CompactNode::Subscript { base, .. }
-                | CompactNode::Superscript { base, .. }
-                | CompactNode::SubSup { base, .. } => {
-                    matches!(*self.arena.node(base), CompactNode::Row(span) if span.is_empty())
-                },
-                _ => false,
-            });
+    /// Whether `id` is text, or text with scripts (`"t"_x`).
+    fn is_text(&self, id: NodeId) -> bool {
         match *self.arena.node(id) {
-            CompactNode::MathAtom {
-                atom_type: MathAtomType::Inner,
-                content,
-            } if leading && matches!(*self.arena.node(content), CompactNode::Fraction { .. }) => {
-                content
-            },
-            _ => id,
+            CompactNode::Subscript { base, .. }
+            | CompactNode::Superscript { base, .. }
+            | CompactNode::SubSup { base, .. } => self.is_text(base),
+            CompactNode::Text(..) => true,
+            _ => false,
         }
     }
 
@@ -1049,7 +1024,9 @@ impl CompactParser {
             CompactNode::Symbol(kind, sid) => {
                 class_breaks_operand(kind) || self.arena.str_val(sid) == "?"
             },
-            CompactNode::Nary { .. } | CompactNode::Space(_) | CompactNode::Text(..) => true,
+            // Text is a factor (UTN #28 section 3.15:
+            // `"rate"="distance"/"time"`).
+            CompactNode::Nary { .. } | CompactNode::Space(_) => true,
             _ => false,
         }
     }
@@ -1074,7 +1051,6 @@ impl CompactParser {
         if spaced {
             run.start = ids.len();
         }
-        let id = self.ungroup_after_leading_script(ids, id);
         // Delimiters of fixed size are symbols among the operands
         // (`a├0(x┤0)b`), not a group.
         if let Some(&last) = self.fixed_fences.last()
@@ -2342,14 +2318,21 @@ impl CompactParser {
         if input.starts_with('〖') {
             let (rest, children) = self.parse_delimited(input, '〖', '〗')?;
             let bound = rest.starts_with(['┬', '┴']) || unicode_accent_suffix(rest).is_some();
-            let is_base = is_base && starts_script(rest);
             // An empty invisible group before a script is the script's empty
             // base (`x〖〗_1`, LaTeX `x{}_1`): x and an empty atom carrying
-            // the subscript, not a subscript on x. So is one before a bound
-            // or an accent (`〖〗┬b`, LaTeX `\underset{b}{}`).
-            if children.is_empty() && (is_base || bound) {
+            // the subscript, not a subscript on x. So is one before function
+            // apply and a script, which is the base's (`〖〗⁡_1`, section
+            // 3.5), one before a script character, which a script argument
+            // takes too (`x_〖〗₁`), and one before a bound or an accent
+            // (`〖〗┬b`, LaTeX `\underset{b}{}`).
+            if children.is_empty()
+                && (bound
+                    || rest.starts_with(|c| script_character(c).is_some())
+                    || is_base && starts_script(rest.strip_prefix('\u{2061}').unwrap_or(rest)))
+            {
                 return Ok((rest, self.push_node(CompactNode::Row(NodeSpan::EMPTY))));
             }
+            let is_base = is_base && starts_script(rest);
             let base = self.flatten_single(&children);
             // A grouped space is how the writer gives a space a script
             // (`〖\u{2009}〗^2`, LaTeX `{\,}^2`), and alone TeX's ordinary
@@ -2399,7 +2382,7 @@ impl CompactParser {
             // A subscript on an explicitly grouped named function belongs at
             // the side, even when its ungrouped name would take display
             // limits. Preserve this long-standing ordinary UnicodeMath rule;
-            // decorated structured bodies are retained below as Inner atoms.
+            // decorated structured bodies are retained below as groups.
             if is_base && let CompactNode::Operator { name, .. } = *self.arena.node(base) {
                 return Ok((
                     rest,
@@ -2432,14 +2415,12 @@ impl CompactParser {
             {
                 return Ok((rest, base));
             }
-            // Retain explicit UnicodeMath invisible grouping as an inner
-            // atom. This gives a later script a stable base without adding a
-            // private marker or a visible fence.
-            let grouped = self.push_node(CompactNode::MathAtom {
-                atom_type: MathAtomType::Inner,
-                content: base,
-            });
-            return Ok((rest, grouped));
+            // Otherwise the brackets are TeX's braces (UTN #28 section 3.18:
+            // an arbitrary grouping, not displayed): a group, which TeX sets
+            // as an ordinary atom (`〖a+〗`, `〖+〗`, `〖∑ a〗`, and `〖〗`,
+            // TeX's empty atom `{}`). An ordinary atom is itself (`〖x〗`,
+            // `〖a/b〗`).
+            return Ok((rest, self.ordinary_group(base)));
         }
         let (rest, group) = self.parse_bracket_groups(input)?;
         // Section 3.10: parentheses before an accent or a bound group what
@@ -2464,8 +2445,65 @@ impl CompactParser {
         )))
     }
 
+    /// `〖content〗` outside a base or a bound: TeX's group around
+    /// `content`, an ordinary atom. A group around an ordinary atom is that
+    /// atom, but a group around a symbol that takes no prime stays a group,
+    /// which does (`〖′〗′` is TeX `{'}'`), and so does one around a bar.
+    fn ordinary_group(&mut self, content: NodeId) -> NodeId {
+        let atom = match *self.arena.node(content) {
+            CompactNode::Row(span) => self.normalized_atom(span),
+            _ => Some(content),
+        };
+        if atom.is_some_and(|atom| {
+            !crate::ast::atoms::braces_make_ordinary(&self.arena, atom)
+                && self.takes_prime(atom)
+                // A bar in a group pairs with no other (`∑ x〖|〗`).
+                && !matches!(*self.arena.node(atom), CompactNode::Symbol(_, sid)
+                    if self.arena.str_val(sid).chars().any(pairs_bars))
+        }) {
+            return content;
+        }
+        self.push_node(CompactNode::MathAtom {
+            atom_type: MathAtomType::Ord,
+            content,
+        })
+    }
+
+    /// The one atom the row `span` is once normalized, if it is one: texts
+    /// or numbers it joins (`〖10 .5〗`, `〖"a""b"〗`), or a script on nothing
+    /// with the atom it leads (`〖_b y〗`), whose class that atom gives.
+    fn normalized_atom(&self, span: NodeSpan) -> Option<NodeId> {
+        let children = self.arena.children(span);
+        let mut atoms = SmallVec::<[NodeId; 2]>::new();
+        let mut index = 0;
+        while index < children.len() {
+            while crate::ast::normalize::joins_next(
+                &self.arena,
+                children[index],
+                children.get(index + 1).copied(),
+            ) {
+                index += 1;
+            }
+            if atoms.len() == 2 {
+                return None;
+            }
+            atoms.push(children[index]);
+            index += 1;
+        }
+        match *atoms {
+            [atom] => Some(atom),
+            [script, atom]
+                if crate::ast::normalize::is_empty_base_script(&self.arena, script)
+                    && crate::ast::normalize::can_take_prescripts(*self.arena.node(atom)) =>
+            {
+                Some(atom)
+            },
+            _ => None,
+        }
+    }
+
     /// A fraction, or a row of atoms none of which is decorated (a
-    /// decorated structured body keeps its group as an inner atom, and so
+    /// decorated structured body keeps its group as an ordinary atom, and so
     /// does an empty group).
     fn is_plain_compound(&self, id: NodeId) -> bool {
         match *self.arena.node(id) {
@@ -3196,7 +3234,9 @@ impl CompactParser {
             rest = self.push_operand(&mut ids, &mut run, spaced, at, id, after)?;
             // A nested n-ary operator is the whole n-aryand, and so is a lone
             // operator symbol, as LaTeX reads `\sum \cdot y`.
-            if until.is_none() && ids.len() == 1 && self.breaks_operand(id) {
+            // So is text, with its scripts, which a factor after it does
+            // not join.
+            if until.is_none() && ids.len() == 1 && (self.breaks_operand(id) || self.is_text(id)) {
                 break;
             }
         }
@@ -3205,13 +3245,12 @@ impl CompactParser {
             // An invisible group around a compound n-aryand only groups it.
             [only] => match *self.arena.node(*only) {
                 CompactNode::MathAtom {
-                    atom_type: MathAtomType::Inner,
+                    atom_type: MathAtomType::Ord,
                     content,
                 } if matches!(
                     *self.arena.node(content),
                     CompactNode::Row(span) if !span.is_empty()
-                ) || matches!(*self.arena.node(content), CompactNode::Text(..))
-                    || self.is_function_head(content) =>
+                ) || self.is_function_head(content) =>
                 {
                     content
                 },
@@ -4008,7 +4047,7 @@ fn unicode_math_space(input: &str) -> Option<(&str, Rational)> {
 
 /// White space that only separates operands: any but the spaces of
 /// [`space_width`].
-fn is_blank(ch: char) -> bool {
+pub(crate) fn is_blank(ch: char) -> bool {
     // Function apply only binds a function's argument (UTN #28 section 3.5),
     // as a space after its name does.
     ch == '\u{2061}' || ch.is_whitespace() && space_width(ch).is_none()

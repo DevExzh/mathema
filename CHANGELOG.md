@@ -489,6 +489,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   parentheses), reads a grouped space as an ordinary atom (`〖 〗`, was an
   inner one), writes a prime on a grouped operator as a superscript
   (`{-}'` is `−^′`) and no longer warns about `{}`, which U+200B keeps.
+- **Breaking (output):** UnicodeMath's invisible brackets `〖…〗` are TeX's
+  braces, a group, as UTN #28 section 3.18 has them ("an arbitrary
+  grouping", not displayed): the reader reads `x〖a+〗y`, `a〖+〗b` and
+  `〖∑ a〗` as an ordinary atom (LaTeX `x{a+}y`, `a\mathord{+}b`,
+  `{\sum a}`), `〖〗` as TeX's empty atom `{}` and a group around an
+  ordinary atom as that atom (`x〖x/x〗y` is `x\frac{x}{x}y`), where it read
+  an inner atom (`\mathinner`, 1.67pt wider on each side beside a letter).
+  A group around a symbol that takes no prime (`〖′〗′` is TeX `{'}'`) or
+  around a bar stays a group. A group in a base, a bound or an n-aryand
+  only groups, as before; one around a function's argument is a group as
+  anywhere else (`sin⁡〖x+y〗` is `\sin\mathord{x+y}`, the same width as
+  before).
+  The writer writes an ordinary atom around another atom in `〖…〗` (`{-}'`
+  is `〖−〗′`, `\frac{\mathord{-}}{b}` is `〖−〗/b`) instead of warning,
+  `\mathinner` with a warning that its class is lost, a prescripted group
+  as `(_c)〖xy〗`, which stays one operand under another prescript, and TeX's
+  empty atom with a script or an accent as `〖〖〗〗` (`{{}}^f x`), since
+  U+200B before a script leads what follows.
+  UTN #28 has the brackets "not displayed on build up", and Word builds
+  them up to nothing (OMML has no group). TeX's reading agrees with Word's
+  where the group holds several ordinary atoms, as Word writes it (an
+  n-aryand, a function's argument, `〖10〗^3`), but not where it holds or
+  starts or ends with another class: `a〖+〗b` and `a〖=〗b` are an
+  ordinary atom in TeX and a binary operator or relation in Word, and
+  `x〖sin x〗` and `f〖(x)〗g` are an ordinary atom in TeX and the function
+  and the fence in Word.
+- **Breaking (output):** quoted text in UnicodeMath is a factor of an
+  operand, as UTN #28 section 3.15 writes `"rate"="distance"/"time"`: a
+  fraction bar after it takes it as (part of) the numerator (`"t"/b` is
+  `\frac{\text{t}}{b}`, `x"t"/b` is `\frac{x\text{t}}{b}`), where the
+  reader read the bar and what follows as more text (`\text{t/b}`), and
+  sometimes the whole input. Text is still no n-aryand (`∏ 〖"t"_x〗`).
 - **Breaking (output):** leading scripts on a binary operator, relation or
   other non-ordinary atom keep its class, as TeX sets `x{}_b+y` (a binary
   `+`, 4.44pt wider than `x{{}_b+}y`): such a node is written without the

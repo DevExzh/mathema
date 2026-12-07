@@ -1657,7 +1657,7 @@ fn leading_scripts_on(
 /// nothing before `node` leads it: texts of one style, numbers, and a text or
 /// number before a zero-width space it drops. A writer that leads `node`
 /// alone would have the reader lead only part of the joined run.
-fn joins_next(arena: &AstArena, node: NodeId, after: Option<NodeId>) -> bool {
+pub(crate) fn joins_next(arena: &AstArena, node: NodeId, after: Option<NodeId>) -> bool {
     let Some(after) = after else {
         return false;
     };

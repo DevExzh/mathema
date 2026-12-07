@@ -35,11 +35,18 @@ fn settles(input: &str) -> String {
         if !losses.is_empty() {
             continue;
         }
-        assert_eq!(mathml(&back), wanted, "{input} through {via:?}: {there} / {back}");
         assert_eq!(
-            convert(&back, Format::UnicodeMath, Format::UnicodeMath).unwrap(),
-            back,
-            "{input} through {via:?}"
+            mathml(&back),
+            wanted,
+            "{input} through {via:?}: {there} / {back}"
+        );
+        // It settles, as the fuzz target asks: written again, it is written
+        // the same.
+        let again = convert(&back, Format::UnicodeMath, Format::UnicodeMath).unwrap();
+        assert_eq!(
+            convert(&again, Format::UnicodeMath, Format::UnicodeMath).unwrap(),
+            again,
+            "{input} through {via:?}: {back}"
         );
     }
     written
@@ -79,4 +86,141 @@ fn a_number_after_a_number_stays_apart() {
     ] {
         assert_eq!(settles(input), written, "{input}");
     }
+}
+
+#[test]
+fn an_invisible_group_is_a_tex_group() {
+    // UTN #28 section 3.18: `〖…〗` delimits an arbitrary grouping, not
+    // displayed, which is TeX's `{…}`: an ordinary atom, not an inner one.
+    for (input, written, latex) in [
+        ("x〖a+〗y", "x〖a+〗y", r"x\mathord{a+}y"),
+        ("a〖+〗b", "a〖+〗b", r"a\mathord{+}b"),
+        ("a〖∑ x〗b", "a〖∑ x〗b", r"a{\sum\limits x}b"),
+        ("x〖a+b〗y", "x〖a+b〗y", r"x\mathord{a+ b}y"),
+        // TeX's empty atom.
+        ("a〖〗=b", "a\u{200B}=b", r"a{}= b"),
+        // A group around an ordinary atom is that atom.
+        ("x〖x/x〗y", "x x/x y", r"x\frac{x}{x}y"),
+        ("x〖a〗y", "xay", r"xay"),
+        // An empty group before function apply and a script is the
+        // script's empty base, as before a script (UTN #28 section 3.5).
+        ("〖〗\u{2061}₁∫", "(_1)∫ ", r"{}_{1}\int\nolimits"),
+        // So is one before a script character in a script.
+        ("1|_〖〗₁b", "1|_((_1)b)", r"1|_{{{}_{1}b}}"),
+        // A group in a base or an n-aryand only groups.
+        ("〖a+b〗^2", "〖a+b〗^2", r"{a+ b}^{2}"),
+        ("∑〖a+b〗", "∑ 〖a+b〗", r"\sum\limits {a+ b}"),
+    ] {
+        assert_eq!(settles(input), written, "{input}");
+        assert_eq!(
+            convert(input, Format::UnicodeMath, Format::LaTeX).unwrap(),
+            latex,
+            "{input}"
+        );
+        assert!(!latex.contains("mathinner"));
+    }
+    // An inner atom is still written in a group, with a warning.
+    let read = from_latex(r"x\mathinner{a+b}y").unwrap();
+    let (written, losses) = read.to_unicode_math_with_diagnostics().unwrap();
+    assert_eq!(written, "x〖a+b〗y");
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.message.contains(r"\mathinner")),
+        "{losses:?}"
+    );
+}
+
+/// `input` in `from` written as UnicodeMath, after checking that it reads
+/// back as it was.
+fn settles_from(input: &str, from: Format) -> String {
+    if let Some((kind, what)) = support::check(input, from) {
+        panic!("{kind} of {from:?} {input}\n  {what}");
+    }
+    convert(input, from, Format::UnicodeMath).unwrap()
+}
+
+#[test]
+fn text_is_a_factor_of_a_fraction() {
+    // UTN #28 section 3.15 writes "rate"="distance"/"time": quoted text is
+    // a factor of an operand, so a fraction bar after it takes it (and a
+    // group around it) as the numerator, not as more text.
+    for (input, written, latex) in [
+        ("\"t\"/b", "\"t\"/b", r"\frac{\text{t}}{b}"),
+        ("〖\"t\"〗/b", "\"t\"/b", r"\frac{\text{t}}{b}"),
+        ("〖\"rate\"〗/2", "\"rate\"/2", r"\frac{\text{rate}}{2}"),
+        ("v=〖\"d\"〗/t", "v=\"d\"/t", r"v= \frac{\text{d}}{t}"),
+        (
+            "〖\"distance\"〗/〖\"time\"〗",
+            "\"distance\"/\"time\"",
+            r"\frac{\text{distance}}{\text{time}}",
+        ),
+        ("x〖\"t\"〗/b", "(x \"t\")/b", r"\frac{x\text{t}}{b}"),
+        ("\"t\"_2/b", "\"t\"_2/b", r"\frac{{\text{t}}_{2}}{b}"),
+        ("a/\"t\"", "a/\"t\"", r"\frac{a}{\text{t}}"),
+        // Nothing around it turns into text.
+        (
+            "■(b&(_√〖\"t\"〗^2/10))",
+            "■(b&((_(√))\"t\"^2/10))",
+            r"\begin{matrix} b & \left( \frac{{{}_{\surd}{\text{t}}^{2}}}{10} \right) \end{matrix}",
+        ),
+        (
+            "〖b〗^((a)!〖\"t\"〗〖α+β〗/α∞)",
+            "b^(((a)! \"t\"〖α+β〗)/α∞)",
+            r"b^{\frac{\left( a \right)!\text{t}\mathord{\alpha+ \beta}}{\alpha}\infty}",
+        ),
+    ] {
+        assert_eq!(settles(input), written, "{input}");
+        assert_eq!(
+            convert(input, Format::UnicodeMath, Format::LaTeX).unwrap(),
+            latex,
+            "{input}"
+        );
+    }
+}
+
+#[test]
+fn leading_scripts_on_leading_scripts_stay_one_operand() {
+    // A prescripted group is the base of a prescript before it: it is
+    // written `(_c)〖…〗`, one operand, not `〖〗_c〖…〗`, two.
+    for (input, written) in [
+        ("(_a)(_c)〖xy〗", "(_a)(_c)〖xy〗"),
+        ("(_a^b)(_c^d)〖xy〗", "(_a^b)(_c^d)〖xy〗"),
+        ("(_a)〖(_c)〖xy〗〗", "(_a)(_c)〖xy〗"),
+        ("(_c)〖xy〗", "(_c)〖xy〗"),
+        ("a〖〗^2〖 〗b", "a(^2)〖〗b"),
+    ] {
+        assert_eq!(settles(input), written, "{input}");
+    }
+    assert_eq!(
+        settles_from(r"a{}^2{\quad}b", Format::LaTeX),
+        "a(^2)〖\u{2003}〗b"
+    );
+}
+
+#[test]
+fn a_grouped_prime_takes_a_prime() {
+    // A group around a symbol that takes no prime is TeX's group, which
+    // does (`{'}'`): the prime after it is its superscript.
+    assert_eq!(settles("〖′〗′"), "〖′〗′");
+    assert_eq!(
+        convert("〖′〗′", Format::UnicodeMath, Format::LaTeX).unwrap(),
+        r"{\mathord{\prime}}^{\prime}"
+    );
+    assert_eq!(settles("′′"), "′′");
+}
+
+#[test]
+fn an_empty_atom_with_a_script_is_not_a_leading_script() {
+    // U+200B or `〖〗` before a script is the script's empty base, which
+    // leads what follows: TeX's empty atom `{{}}` with a script is written
+    // in a group.
+    for (input, written) in [
+        ("〖〖〗〗^f x", "〖〖〗〗^f x"),
+        ("〖〖〗〗_a x", "〖〖〗〗_a x"),
+    ] {
+        assert_eq!(settles(input), written, "{input}");
+    }
+    assert_eq!(settles_from("{{}}^f x", Format::LaTeX), "〖〖〗〗^f x");
+    assert_eq!(settles_from("{{}}_a x", Format::LaTeX), "〖〖〗〗_a x");
 }
