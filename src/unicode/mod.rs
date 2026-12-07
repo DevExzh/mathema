@@ -27,6 +27,34 @@ pub(crate) fn math_space_width(ch: char) -> Option<crate::ast::Rational> {
     Some(crate::ast::Rational::new(num, den))
 }
 
+/// Whether `ch` is a default-ignorable code point (Unicode's
+/// Default_Ignorable_Code_Point): a variation selector (`≨︀` is `≨` U+FE00),
+/// joiner, invisible operator or other format character, which draws nothing
+/// and takes no advance of its own.
+#[inline]
+pub(crate) fn is_default_ignorable(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{00AD}'
+            | '\u{034F}'
+            | '\u{061C}'
+            | '\u{115F}'..='\u{1160}'
+            | '\u{17B4}'..='\u{17B5}'
+            | '\u{180B}'..='\u{180F}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{206F}'
+            | '\u{3164}'
+            | '\u{FE00}'..='\u{FE0F}'
+            | '\u{FEFF}'
+            | '\u{FFA0}'
+            | '\u{FFF0}'..='\u{FFF8}'
+            | '\u{1BCA0}'..='\u{1BCA3}'
+            | '\u{1D173}'..='\u{1D17A}'
+            | '\u{E0000}'..='\u{E0FFF}'
+    )
+}
+
 /// Resolve a MathML/HTML named character reference (without the leading `&`
 /// or trailing `;`) to its replacement string.
 ///

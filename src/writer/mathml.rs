@@ -2804,9 +2804,24 @@ fn symbol_attributes(
     }
     if let Some(marker) = marker {
         attribute("data-mjx-texclass", marker);
-        if marker == "ORD" {
-            attribute("lspace", "0em");
-            attribute("rspace", "0em");
+        match marker {
+            "ORD" => {
+                attribute("lspace", "0em");
+                attribute("rspace", "0em");
+            },
+            // The operator dictionary has no entry for a run of glyphs
+            // (`−−`, `,,`), so MathML Core would give it a relation's space:
+            // TeX's medium space around a binary operator, a thin one after
+            // punctuation.
+            "BIN" if crate::unicode::operators::is_glyph_run(text) => {
+                attribute("lspace", MEDIUM_SPACE);
+                attribute("rspace", MEDIUM_SPACE);
+            },
+            "PUNCT" if crate::unicode::operators::is_glyph_run(text) => {
+                attribute("lspace", "0em");
+                attribute("rspace", THIN_SPACE);
+            },
+            _ => {},
         }
     }
     // MathML spaces a colon as punctuation.
@@ -2851,6 +2866,8 @@ fn is_ordinary_bar(kind: SymbolKind, text: &str) -> bool {
 /// TeX's space around a relation, and its `\,`.
 const THICK_SPACE: &str = "0.2778em";
 const THIN_SPACE: &str = "0.1667em";
+/// TeX's `\:`, the space around a binary operator.
+const MEDIUM_SPACE: &str = "0.2222em";
 
 fn write_symbol_marked(
     w: &mut XmlWriter,

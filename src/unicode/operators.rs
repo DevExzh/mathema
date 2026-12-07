@@ -406,6 +406,14 @@ pub(crate) fn mo_class(text: &str) -> MoClass {
         match single_char(trimmed) {
             Some(ch) => listed.or_else(|| crate::unicode::symbols::operator_glyph_kind(ch)),
             None if is_compound_relation(trimmed) => Some(SymbolKind::Relation),
+            // A run the list does not have is the class of its first glyph
+            // on its own (`∶≈≈` a relation, as `\vcentcolon\approx\approx`
+            // is in TeX), as a lone glyph is.
+            None if listed.is_none() && is_glyph_run(trimmed) => trimmed
+                .chars()
+                .next()
+                .and_then(crate::unicode::symbols::operator_glyph_kind)
+                .filter(|&kind| is_plain_listed_kind(Some(kind))),
             None => listed,
         }
     };
@@ -440,9 +448,12 @@ pub(crate) fn is_compound_relation(text: &str) -> bool {
 }
 
 /// Whether `text` is several operator glyphs that no package names as one
-/// symbol (`≈≈`, `::=`, `−−`): no letter, digit, space or combining mark.
-/// Such an `<mo>` is one atom of its class, as TeX's `\mathrel{\approx
-/// \approx}` is, whatever class its first glyph has on its own.
+/// symbol (`≈≈`, `::=`, `−−`), each a relation, binary operator,
+/// punctuation or ordinary symbol that LaTeX's class atoms spell glyph by
+/// glyph: no letter, digit, space, combining mark or variation selector
+/// (`≨︀` is one glyph), no bracket and no large operator. Such an `<mo>` is
+/// one atom of its class, as TeX's `\mathrel{\approx\approx}` is, whatever
+/// class its first glyph has on its own.
 pub(crate) fn is_glyph_run(text: &str) -> bool {
     let mut chars = text.chars();
     chars.next().is_some()
@@ -453,6 +464,8 @@ pub(crate) fn is_glyph_run(text: &str) -> bool {
                 && !ch.is_whitespace()
                 && !ch.is_control()
                 && !crate::writer::latex::is_combining_mark(ch)
+                && !crate::unicode::is_default_ignorable(ch)
+                && crate::writer::latex::is_run_glyph(ch)
         })
 }
 

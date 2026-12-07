@@ -70,9 +70,11 @@ fn glyph_runs_are_one_operator_of_their_commands() {
         ("≈≈", r"a\mathrel{\approx\approx} b"),
         ("::=", r"a\mathrel{::=} b"),
         ("−−", r"a\mathbin{--} b"),
-        // mathtools' `\vcentcolon`; `∶` is no listed operator, so the run is
-        // ordinary, as `<mo>∶</mo>` with zero spacing is.
-        ("∶≈≈", r"a\mathord{\vcentcolon\approx\approx}b"),
+        // mathtools' `\vcentcolon`, a relation: the list does not have `∶`,
+        // so the run has the class `<mo>∶</mo>` has, as TeX sets
+        // `\vcentcolon\approx\approx`.
+        ("∶≈≈", r"a\mathrel{\vcentcolon\approx\approx} b"),
+        ("∶∶", r"a\mathrel{\vcentcolon\vcentcolon} b"),
         ("≠≠", r"a\mathrel{\neq\neq} b"),
         // TeX would space the relation from the binary operator made
         // ordinary after it: each glyph is braced, an ordinary atom.
@@ -232,5 +234,149 @@ fn a_script_on_nothing_after_a_large_operator_is_its_body() {
             written,
             "{latex}"
         );
+    }
+}
+
+/// LaTeX through MathML and back.
+fn latex_via_mathml(latex: &str) -> String {
+    let mathml = convert(latex, Format::LaTeX, Format::MathML).unwrap();
+    convert(&mathml, Format::MathML, Format::LaTeX).unwrap()
+}
+
+#[test]
+fn an_ordinary_run_of_tex_specials_is_no_operator_name() {
+    // `#`, `_`, `&` and `\` are no letters: the run stays an ordinary atom
+    // through MathML, not `\operatorname{\#\#}`.
+    for (latex, written) in [
+        (r"a\mathord{\#\#}b", r"a\mathord{\#\#}b"),
+        (r"a\mathord{\partial\_}b", r"a\mathord{\partial\char`\_}b"),
+        (r"a\mathord{\&\cap}b", r"a\mathord{\&\cap}b"),
+        (
+            r"\overset{x}{\mathord{\partial\_}}",
+            r"\overset{x}{\mathord{\partial\char`\_}}",
+        ),
+    ] {
+        assert_eq!(
+            convert(latex, Format::LaTeX, Format::LaTeX).unwrap(),
+            written
+        );
+        assert_eq!(latex_via_mathml(latex), written, "{latex}");
+        assert_eq!(latex_via_mathml(written), written, "{written}");
+    }
+    assert_stable(&math("<mo>##</mo>"), r"a\mathord{\#\#}b");
+}
+
+#[test]
+fn brackets_large_operators_and_selectors_make_no_run() {
+    // A class marker on text with a bracket or large operator is not that
+    // of a run, which LaTeX's class atoms could not spell glyph by glyph.
+    for mo in ["∂⟨#", "∑/-#", "(=", "≈|"] {
+        let mathml = math(&format!(r#"<mo data-mjx-texclass="BIN">{mo}</mo>"#));
+        assert!(
+            !matches!(
+                from_mathml(&mathml).unwrap().expr().nodes[1],
+                MathNode::Symbol(SymbolKind::BinaryOp, _)
+            ),
+            "{mo}"
+        );
+    }
+    // `≨︀` (`&lvertneqq;`) is one glyph and its variation selector, not two
+    // glyphs: the selector is no brace group of its own.
+    let latex = convert(&math("<mo>&lvertneqq;</mo>"), Format::MathML, Format::LaTeX).unwrap();
+    assert!(!latex.contains("{\u{FE00}}"), "{latex}");
+}
+
+#[cfg(feature = "render")]
+#[test]
+fn a_variation_selector_takes_no_room() {
+    fn width(mathml: &str) -> f64 {
+        let svg = from_mathml(mathml).unwrap().to_svg().unwrap();
+        let start = svg.find("viewBox=\"").unwrap() + 9;
+        let values: Vec<f64> = svg[start..]
+            .split('"')
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .map(|v| v.parse().unwrap())
+            .collect();
+        values[2]
+    }
+    for (selected, base) in [
+        ("&lvertneqq;", "≨"),
+        ("&vsubne;", "⊊"),
+        ("&caps;", "∩"),
+        ("&lesg;", "⋚"),
+    ] {
+        assert_eq!(
+            width(&math(&format!("<mo>{selected}</mo>"))),
+            // The base glyph ordinary, as the list does not have the pair.
+            width(&math(&format!(r#"<mo lspace="0" rspace="0">{base}</mo>"#))),
+            "{selected}"
+        );
+    }
+    // A combining overlay is still drawn over its base.
+    assert!(width(&math("<mo>&nvlt;</mo>")) > 0.0);
+}
+
+#[test]
+fn binary_and_punctuation_runs_have_tex_spacing_in_mathml() {
+    for (mo, attributes) in [
+        (
+            "−−",
+            r#"data-mjx-texclass="BIN" lspace="0.2222em" rspace="0.2222em""#,
+        ),
+        (
+            ",,",
+            r#"data-mjx-texclass="PUNCT" lspace="0em" rspace="0.1667em""#,
+        ),
+    ] {
+        let mathml = math(&format!("<mo>{mo}</mo>"));
+        let written = convert(&mathml, Format::MathML, Format::MathML).unwrap();
+        assert!(
+            written.contains(&format!("<mo {attributes}>{mo}</mo>")),
+            "{written}"
+        );
+        assert_eq!(
+            convert(&written, Format::MathML, Format::MathML).unwrap(),
+            written
+        );
+    }
+}
+
+#[test]
+fn an_empty_atom_after_a_large_operator_is_written_once() {
+    // `{}` after the operator is that atom and ends the operator's body:
+    // no second `{}` is added on each trip through MathML.
+    for latex in [r"\sum^x{}a", r"\sum\nolimits^x{}<", r"\sum_{1}{}{}a"] {
+        let once = latex_via_mathml(latex);
+        assert_eq!(latex_via_mathml(&once), once, "{latex}");
+        assert_eq!(
+            once.matches("{}").count(),
+            latex.matches("{}").count(),
+            "{latex} -> {once}"
+        );
+    }
+    // A group of ordinary atoms markup drops the braces of is ended as the
+    // atom it leads would be.
+    let mathml = "<math><munder><mo>∑</mo><mi>a</mi></munder>\
+                  <mrow><mi>a</mi><mo>\"</mo><mn>2</mn></mrow></math>";
+    let once = convert(mathml, Format::MathML, Format::LaTeX).unwrap();
+    let twice = latex_via_mathml(&once);
+    assert_eq!(latex_via_mathml(&twice), twice, "{once}");
+}
+
+#[test]
+fn ascii_operators_keep_their_class() {
+    // `"` alone is ordinary and `-` a binary operator: another class is
+    // written as its class atom, which reads back as that class.
+    for (mathml, latex) in [
+        (r#"<mo data-mjx-texclass="BIN">"</mo>"#, r#"a\mathbin{"}2"#),
+        (r#"<mo data-mjx-texclass="REL">-</mo>"#, r"a\mathrel{-}2"),
+    ] {
+        let mathml = format!("<math><mi>a</mi>{mathml}<mn>2</mn></math>");
+        let written = convert(&mathml, Format::MathML, Format::LaTeX).unwrap();
+        assert_eq!(written.replace(' ', ""), latex.replace(' ', ""), "{mathml}");
+        assert_eq!(latex_via_mathml(&written), written, "{written}");
+        assert_eq!(compact_latex_again(&written), written, "{written}");
     }
 }

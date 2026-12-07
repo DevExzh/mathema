@@ -902,7 +902,7 @@ fn layout_node(node: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
             let kern = glyph_run_kern(*kind, s, ctx.size()).unwrap_or_default();
             let mut children = Vec::new();
             let (mut width, mut height, mut depth) = (0.0f64, 0.0f64, 0.0f64);
-            for ch in s.chars() {
+            for ch in run_glyphs(s) {
                 if !children.is_empty() {
                     width += kern;
                 }
@@ -2255,8 +2255,11 @@ fn layout_row_segment_arena(
 /// `\mathrel{\approx\approx}`), which TeX sets side by side in their class
 /// atom, or `None` for a symbol of one glyph. mathtools sets the two glyphs
 /// of a relation it composes (`\colonapprox`) 1.2mu closer.
+/// A variation selector or other default-ignorable character (`≨︀`) draws
+/// nothing and takes no advance: a symbol of one glyph besides such
+/// characters is that glyph, as the first glyph of the symbol is drawn.
 fn glyph_run_kern(kind: SymbolKind, s: &str, size: f64) -> Option<f64> {
-    let mut chars = s.chars();
+    let mut chars = run_glyphs(s);
     if kind == SymbolKind::LargeOp || chars.next().is_none() || chars.next().is_none() {
         return None;
     }
@@ -2265,6 +2268,13 @@ fn glyph_run_kern(kind: SymbolKind, s: &str, size: f64) -> Option<f64> {
     } else {
         0.0
     })
+}
+
+/// The glyphs of a symbol of several that are drawn: all but
+/// default-ignorable characters.
+fn run_glyphs(s: &str) -> impl Iterator<Item = char> + '_ {
+    s.chars()
+        .filter(|&ch| !crate::unicode::is_default_ignorable(ch))
 }
 
 /// A symbol of several glyphs: each as the symbol of one glyph it is, side
@@ -2276,8 +2286,7 @@ fn layout_glyph_run_arena(
     arena: &mut LayoutArena,
     ctx: &ArenaLayoutCtx,
 ) -> LayoutBoxId {
-    let glyphs: SmallVec<[LayoutBoxId; 4]> = s
-        .chars()
+    let glyphs: SmallVec<[LayoutBoxId; 4]> = run_glyphs(s)
         .map(|ch| {
             layout_symbol_arena(
                 SymbolKind::Ordinary,

@@ -1338,16 +1338,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   glyph's command (`\mathrel{\approx\approx}`, `\mathrel{::=}`,
   `\mathbin{--}`, was `\mathrel{≈≈}`, raw Unicode pdfLaTeX rejects, or a
   row that read back as separate atoms), each glyph braced as an ordinary
-  atom when TeX would space it from its neighbour (`\mathrel{{=}{+}}`). The
-  LaTeX reader reads such a class atom of glyphs TeX sets side by side back
-  as one symbol of that class, and the MathML writer marks the run with its
-  class (`<mo data-mjx-texclass="REL">≈≈</mo>`), as MathJax classes an
-  unlisted `<mo>` by its first glyph's range. Layout draws every glyph of a
-  symbol of several (it drew the first one only), a relation mathtools
-  composes (`\colonapprox`) with its glyphs 1.2mu closer, as mathtools sets
-  them. Zero `lspace` and `rspace` make such an `<mo>` ordinary whichever
-  glyph comes first (`<mo lspace="0" rspace="0">≈∶</mo>` was a relation,
-  `∶≈` ordinary).
+  atom when TeX would space it from its neighbour (`\mathrel{{=}{+}}`). A
+  glyph with no canonical command is spelled by the command of its class
+  (`\upuparrows`, `\circledast`). Brackets, large operators, combining
+  marks and variation selectors make no such run. The LaTeX reader reads a
+  class atom of glyphs TeX sets side by side back as one symbol of that
+  class, and the MathML writer marks the run with its class
+  (`<mo data-mjx-texclass="REL">≈≈</mo>`), as MathJax classes an unlisted
+  `<mo>` by its first glyph's range, with TeX's spaces around a binary
+  operator or after punctuation (`lspace="0.2222em"`). An ordinary run of
+  TeX specials is no operator name (`<mo>##</mo>` is `\mathord{\#\#}`, was
+  `\operatorname{\#\#}`). A run the operator dictionary does not list has
+  the class of its first glyph alone (`<mo>∶≈≈</mo>` is
+  `\mathrel{\vcentcolon\approx\approx}`, was an ordinary atom). Layout
+  draws every glyph of a symbol of several (it drew the first one only),
+  without room for a variation selector (`&lvertneqq;`), a relation
+  mathtools composes (`\colonapprox`) with its glyphs 1.2mu closer, as
+  mathtools sets them. Zero `lspace` and `rspace` make such an `<mo>`
+  ordinary whichever glyph comes first (`<mo lspace="0" rspace="0">≈∶</mo>`
+  was a relation, `∶≈` ordinary).
+- An empty atom after a large operator with an empty body is written once:
+  `\sum^x{}a` gained a `{}` on every trip through MathML. A group of
+  ordinary atoms after such an operator is ended by `{}` as the atom it
+  leads is, so the spelling does not change when MathML drops its braces.
+- An ASCII operator glyph of a class its bare spelling is not read with is
+  written as its class atom (`\mathbin{"}`, `\mathrel{-}`, was `"` and
+  `-`, an ordinary atom and a binary operator).
 - A script on nothing after a large operator is its braced body on every
   route (`\sum{{}_1}` read from MathML is `\sum {{}_{1}}`, was
   `\sum\relax{}_{1}`), unless a second operator follows, which stays the

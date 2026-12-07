@@ -852,11 +852,29 @@ fn output_ends_with_empty_body_nary(arena: &AstArena, id: NodeId) -> bool {
 /// before anything else, or the end of the list, `\relax` adds no atom.
 fn push_empty_body_separator(buf: &mut LatexBuffer, arena: &AstArena, next: Option<NodeId>) {
     // A combining mark after `{}` would mark nothing.
-    let ordinary = |next| {
+    // A group of ordinary atoms only counts as one (`\sum_1{}{a2}`): markup
+    // drops its braces, which spaces alike, and the separator must not
+    // change with them. Any other group keeps its braces, or its class.
+    let plain = |next| {
         crate::ast::normalize::is_ordinary(arena, next, 0)
             && !matches!(*arena.node(next), CompactNode::Symbol(_, sid)
                 if arena.str_val(sid).chars().next().is_some_and(is_combining_mark))
     };
+    let ordinary = |next| match *arena.node(next) {
+        CompactNode::Row(span) => {
+            let children = arena.children(span);
+            !children.is_empty() && children.iter().all(|&child| plain(child))
+        },
+        _ => plain(next),
+    };
+    // An empty ordinary atom next is written `{}` itself, which ends the body
+    // as the separator would: both would read back as two atoms
+    // (`\sum^x{}{}a` from `\sum^x{}a`).
+    if next.is_some_and(|next| {
+        arena.attrs(next).is_none() && crate::ast::normalize::is_empty_ordinary(arena, next)
+    }) {
+        return;
+    }
     if next.is_some_and(ordinary) {
         buf.push_str("{}");
     } else {
@@ -3778,10 +3796,13 @@ fn write_symbol_spelling(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) {
             '%' | '#' | '$' | '&' | '_' | '^' | '{' | '}' | '~' | '\\'
         )
     });
+    // A run of glyphs (`##`, `∂_`) is no name: it is written as its class
+    // atom below, which reads back as the run.
     if s.chars().count() > 1
         && (s.chars().all(char::is_alphabetic)
             || (kind == SymbolKind::Ordinary
-                && (first_is_ascii_letter || has_operator_name_escape)))
+                && (first_is_ascii_letter
+                    || has_operator_name_escape && glyph_run_spelling(kind, s).is_none())))
     {
         // A generic MathML `<mo>` does not carry TeX's starred
         // `operatorname` distinction.  Preserve the historical unstarred
@@ -3825,10 +3846,18 @@ fn write_symbol_spelling(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) {
     // maps to BinaryOp), so retain that class explicitly; otherwise a run
     // such as `−-B` would write as `-- B` and reparse with two BinaryOps.
     if ch == '\u{2212}' {
-        if kind == SymbolKind::Ordinary {
-            buf.push_str("\\mathord{-}");
-        } else {
-            buf.push('-');
+        match kind {
+            SymbolKind::Ordinary => buf.push_str("\\mathord{-}"),
+            SymbolKind::BinaryOp => buf.push('-'),
+            // A relation or punctuation keeps its class (`\mathrel{-}`).
+            _ => {
+                let wrapper = explicit_class_wrapper(kind);
+                buf.push_str(wrapper.unwrap_or_default());
+                buf.push('-');
+                if wrapper.is_some() {
+                    buf.push('}');
+                }
+            },
         }
         return;
     }
@@ -3861,6 +3890,17 @@ fn write_symbol_spelling(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) {
             '/' => write_class_char(buf, kind, ch),
             ':' if kind != SymbolKind::Relation => write_class_char(buf, kind, ch),
             '\'' | '`' | '\\' | '^' | '_' | '~' | '\0'..=' ' | '\u{7F}' => {
+                write_class_char(buf, kind, ch)
+            },
+            // A glyph the reader classes otherwise keeps its class in its
+            // class atom (`\mathbin{"}`, as `"` alone is ordinary).
+            // Braces have their own spelling, and letters and digits stay
+            // themselves.
+            _ if explicit_class_wrapper(kind).is_some()
+                && ch.is_ascii_punctuation()
+                && !matches!(ch, '{' | '}')
+                && crate::unicode::symbols::ascii_class(ch) != Some(kind) =>
+            {
                 write_class_char(buf, kind, ch)
             },
             _ => {
@@ -4052,10 +4092,12 @@ fn glyph_run_member(ch: char) -> Option<(SymbolKind, RunGlyph)> {
         '+' | '*' | '=' | '<' | '>' | ':' | ',' | ';' | '/' | '!' | '.' | '?' => {
             crate::unicode::symbols::ascii_class(ch).map(|kind| (kind, RunGlyph::Character(ch)))
         },
-        _ if ch.is_ascii() => {
-            (ch.is_ascii_graphic() && !ch.is_ascii_alphanumeric() && !matches!(ch, '{' | '}'))
-                .then_some((SymbolKind::Ordinary, RunGlyph::Ordinary(ch)))
-        },
+        // Brackets and bars (`(`, `|`) are read as delimiters, braces as
+        // groups.
+        _ if ch.is_ascii() => (ch.is_ascii_graphic()
+            && !ch.is_ascii_alphanumeric()
+            && !matches!(ch, '{' | '}' | '(' | ')' | '[' | ']' | '|'))
+        .then_some((SymbolKind::Ordinary, RunGlyph::Ordinary(ch))),
         _ => match crate::unicode::symbols::unicode_to_latex_entry(ch) {
             Some((command, kind)) => matches!(
                 kind,
@@ -4104,6 +4146,13 @@ fn package_run_member(ch: char) -> Option<(SymbolKind, RunGlyph)> {
         _ => matches!(escape::spelling(ch, Place::Compound), Spelling::Raw)
             .then_some((SymbolKind::Ordinary, RunGlyph::Ordinary(ch))),
     }
+}
+
+/// Whether `ch` can be one glyph of a [glyph run](crate::unicode::operators::is_glyph_run):
+/// LaTeX spells it so that the reader reads it back as itself, a relation,
+/// binary operator, punctuation or ordinary symbol.
+pub(crate) fn is_run_glyph(ch: char) -> bool {
+    glyph_run_member(ch).is_some()
 }
 
 /// How a run of operator glyphs (`<mo>≈≈</mo>`, `<mo>::=</mo>`) of class
