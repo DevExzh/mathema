@@ -1210,7 +1210,9 @@ struct GlyphClassHasher(u64);
 
 impl std::hash::Hasher for GlyphClassHasher {
     fn finish(&self) -> u64 {
-        self.0
+        // The table indexes buckets by the low bits, which a product takes
+        // from the key's low bits only (the class): fold the high half in.
+        self.0 ^ (self.0 >> 32)
     }
 
     fn write(&mut self, bytes: &[u8]) {
