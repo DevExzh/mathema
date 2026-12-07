@@ -383,6 +383,11 @@ pub(super) fn with_ordinary_atoms(expr: &CompactExpr) -> Option<CompactExpr> {
             *arena.node_mut_in_place(id) = ordinary(content);
         }
     }
+    // A class atom without its colors is read back as the reader reads its
+    // spelling: settle each one so. (One the arena has no room for stays.)
+    for index in 0..arena.node_count() as u32 {
+        let _ = crate::ast::normalize::settle_class_atom(arena, NodeId::new(index));
+    }
     Some(expr)
 }
 

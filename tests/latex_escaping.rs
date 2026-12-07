@@ -1697,6 +1697,186 @@ fn assert_written_stably(source: &str, expected: &str) {
     assert_eq!(twice, once, "{source}");
 }
 
+/// A class atom's argument holds leading scripts on an atom of another class
+/// in their group, as the reader reads `\mathord{{}_{2}\lneq}`; `\sideset` in
+/// one gave them bare, written as a group that a whole formula opens. TeX
+/// sets both as the atom's class (`a\mathord{{}_{2}\lneq}b` and
+/// `a\mathord{{{}_{2}\lneq}}b` are 24.62pt in pdfLaTeX; `a{}_{2}\lneq b`,
+/// the second write before, is 27.40pt).
+#[test]
+fn leading_scripts_in_a_class_atom_are_its_group() {
+    for (source, expected) in [
+        (r"\mathord{\sideset{_2}{}\lneq}", r"\mathord{{}_{2}\lneq}"),
+        (
+            r"a\mathord{\sideset{_2}{}\lneq}b",
+            r"a\mathord{{}_{2}\lneq}b",
+        ),
+        (
+            r"x^{\mathord{\sideset{_2}{}\lneq}}",
+            r"x^{\mathord{{}_{2}\lneq}}",
+        ),
+        (
+            r"{}_1\mathord{\sideset{_2}{}\lneq}",
+            r"{{}_{1}\mathord{{}_{2}\lneq}}",
+        ),
+        (r"\mathbin{\sideset{_2}{}\lneq}", r"\mathbin{{}_{2}\lneq}"),
+    ] {
+        assert_written_stably(source, expected);
+    }
+}
+
+/// A class atom of a run of glyphs (`\mathord{=\in}`) is read as the run's
+/// symbol, and so is one that is such a run once an empty color in it is
+/// dropped (`a\mathord{=\in\color{red}}^ab`, `a\mathord{=\in}^ab` and
+/// `a{\mathord{=\in}}^ab` are all 28.86pt in pdfLaTeX). The atom was
+/// written in a group, which the second write took for the symbol's.
+#[test]
+fn class_atoms_of_glyph_runs_take_scripts_as_the_run() {
+    for (source, expected) in [
+        (r"\mathord{=\in\color{}}^a", r"\mathord{=\in}^a"),
+        (r"\mathord{=\in\color{}}'", r"\mathord{=\in}^{\prime}"),
+        (r"\mathrel{=\in\color{}}^a", r"\mathrel{=\in}^a"),
+        (r"\mathbin{--\color{}}^2", r"\mathbin{--}^{2}"),
+        (r"x_{\mathord{=\in\color{}}}", r"x_{\mathord{=\in}}"),
+        (
+            r"a{\mathrel{\approx\approx\color{}}}b",
+            r"a\mathord{\mathrel{\approx\approx}}b",
+        ),
+    ] {
+        assert_written_stably(source, expected);
+    }
+}
+
+/// An ordinary atom of a large operator is MathJax's ORD row around its
+/// `<mo>`, also as the base of leading scripts in a color
+/// (`\textcolor{red}{{}_1{\sum}}`): read as a bare `<mo>` there, a second
+/// MathML pass lost the class and grouped the scripts once more.
+#[test]
+fn ordinary_operators_keep_their_row_through_mathml() {
+    for source in [
+        r"\textcolor{red}{{}_1{\sum}}",
+        r"{}_1{\sum}",
+        r"a\mathord{\int}b",
+        r"{\sum}_1",
+    ] {
+        let once =
+            mathema::convert(source, mathema::Format::LaTeX, mathema::Format::MathML).unwrap();
+        assert!(
+            once.contains(r#"data-mjx-texclass="ORD""#),
+            "{source}: {once}"
+        );
+        let twice =
+            mathema::convert(&once, mathema::Format::MathML, mathema::Format::MathML).unwrap();
+        assert_eq!(twice, once, "{source}");
+        let latex = mathema::from_mathml(&once).unwrap().to_latex().unwrap();
+        let back =
+            mathema::convert(&latex, mathema::Format::LaTeX, mathema::Format::MathML).unwrap();
+        assert_eq!(back, once, "{source} via {latex}");
+    }
+}
+
+/// A color the writer does not write leaves its content as an ordinary atom
+/// or a group, and a class atom it was in is then written as the reader reads
+/// that spelling: a run of glyphs as its symbol, leading scripts on an atom of
+/// another class in their group. pdfLaTeX sets the colored and the written
+/// forms alike (`a{\color{red}\to\to}_1b` and
+/// `a\mathord{\rightarrow\rightarrow}_{1}b` are 34.06pt,
+/// `a{\mathrel{+\color{red}-}}b` and `a\mathord{\mathrel{+-}}b` 25.13pt,
+/// `a\textcolor{red}{{}_1;}b` and `a\mathord{{}_{1};}b` 16.84pt).
+#[test]
+fn class_atoms_without_their_colors_are_read_as_written() {
+    // Conversion drops such a color before it normalizes, as the group of
+    // its content, where the writer alone writes the ordinary atom; TeX
+    // sets the two spellings alike.
+    for (source, written, converted) in [
+        (
+            r"{\color{}\to\to}_1",
+            r"\mathord{\rightarrow\rightarrow}_{1}",
+            r"{\rightarrow \rightarrow}_{1}",
+        ),
+        (
+            r"\textcolor{}{\to\equiv}^2",
+            r"\mathord{\rightarrow\equiv}^{2}",
+            r"{\rightarrow \equiv}^{2}",
+        ),
+        (
+            r"a\textcolor{}{_1;}b",
+            r"a\mathord{{}_{1};}b",
+            r"a {{}_{1};}b",
+        ),
+    ] {
+        let [heap, compact] = normalized_latex(source).expect("reads");
+        assert_eq!((&*heap, &*compact), (written, written), "{source}");
+        assert_eq!(
+            normalized_latex(written).expect("reads back"),
+            [heap, compact]
+        );
+        let once =
+            mathema::convert(source, mathema::Format::LaTeX, mathema::Format::LaTeX).unwrap();
+        assert_eq!(once, converted, "{source}");
+        let twice =
+            mathema::convert(&once, mathema::Format::LaTeX, mathema::Format::LaTeX).unwrap();
+        assert_eq!(twice, once, "{source}");
+    }
+    for (source, expected) in [
+        (r"{\mathrel{+\color{}-}}", r"\mathord{\mathrel{+-}}"),
+        (r"\mathord{/\color{}\times}^2", r"\mathord{/\times}^{2}"),
+        (r"\mathord\textcolor{}{_1;}", r"\mathord{{}_{1};}"),
+        (r"a\mathrel{\textcolor{}{_1;}}b", r"a\mathrel{{}_{1};} b"),
+        (
+            r"\mathord\textcolor{}{^2\mathclose{}}",
+            r"\mathord{{}^{2}\mathclose{}}",
+        ),
+    ] {
+        assert_written_stably(source, expected);
+    }
+}
+
+/// Class atoms that normalization settles (leading scripts in their group,
+/// glyph runs, colors the LaTeX writer drops) settle through every format:
+/// after one trip, LaTeX → OMML, MathML or MTEF → LaTeX gives the same LaTeX
+/// each time, and MathML → MathML the same MathML. An OMML box around such a
+/// group once held a second box, which read back as one more `\mathord` per
+/// trip (`a{{}_1+}b` grew by 10 characters a trip).
+#[test]
+fn settled_class_atoms_are_stable_through_every_format() {
+    use mathema::Format::{LaTeX, MathML, Mtef, Omml};
+    let trip = |latex: &str, via: mathema::Format| {
+        mathema::convert(&mathema::convert(latex, LaTeX, via).unwrap(), via, LaTeX).unwrap()
+    };
+    for source in [
+        r"a{{}_1+}b",
+        r"a{{}^{2}+}b",
+        r"\sideset{'}{}\sum",
+        r"x\sideset{_1}{}\int y",
+        r"\mathop{{}_1<}",
+        r"\mathord{{}_2\lneq}",
+        r"\mathord{\sideset{_2}{}\lneq}",
+        r"\mathord\color{}\mathinner{\sideset{_1}{}\lneq}",
+        r"\mathord{=\in\color{}}^a",
+        r"{\mathrel{+\color{}-}}",
+        r"\mathord\textcolor{}{_1;}",
+        r"\textcolor{red}{{}_1{\sum}}",
+        r"{\displaystyle^2\mathord\color{}=\in}_1",
+        r"^{\mathinner{}_a\mathord\color{}=\in}",
+        r"{_1\mathpunct{}\mathord{=\in\color{}}}-",
+    ] {
+        for via in [Omml, MathML, Mtef] {
+            let first = trip(source, via);
+            let mut last = trip(&first, via);
+            for _ in 0..3 {
+                let next = trip(&last, via);
+                assert_eq!(next, last, "{source} via {via:?}");
+                last = next;
+            }
+        }
+        let once = mathema::convert(source, LaTeX, MathML).unwrap();
+        let twice = mathema::convert(&once, MathML, MathML).unwrap();
+        let thrice = mathema::convert(&twice, MathML, MathML).unwrap();
+        assert_eq!(thrice, twice, "{source}");
+    }
+}
+
 /// A group around an operator whose scripts are empty is an ordinary atom
 /// (`a{\prod^{}}b`, 19.52pt in pdfLaTeX; `a\mathord{\prod}b`, 19.02pt, lacks
 /// only the empty script's \scriptspace). The empty scripts are not written,
@@ -2931,8 +3111,10 @@ fn braced_atoms_survive_every_format() {
         (r"{-}'", UnicodeMath, r"{\mathord{-}}^{\prime}"),
         // A scripted space in its group is one factor of a fraction.
         (r"\frac{{\,}_{x}}{x}", UnicodeMath, r"\frac{{\,}_x}{x}"),
-        // Leading scripts on an operator in braces.
-        (r"a{{}^{2}+}b", Omml, r"a{{}^{2}+}b"),
+        // Leading scripts on an operator in braces: OMML's box is the class
+        // atom, which holds them in their group (`\mathord`, as TeX sets
+        // the group).
+        (r"a{{}^{2}+}b", Omml, r"a\mathord{{}^{2}+}b"),
         (r"\left({},\right)", Omml, r"\left( {}, \right)"),
     ] {
         let (written, back, _) = via(source, format);
@@ -3107,6 +3289,14 @@ fn arb_latex() -> impl Strategy<Value = String> {
         r"_1\mathbf\textcolor{d}{\sideset{_2}{}\lneq}'",
         r"\sum\mathbf\textcolor{a}{\sideset{_2}{}\lneq}'",
         r"\textcolor{d}{\sideset{_2}{}\lneq}",
+        r"\mathord{\sideset{_2}{}\lneq}",
+        r"\mathrel{\sideset{^2}{}-}",
+        r"\mathord{=\in\color{}}",
+        r"\mathrel{\approx\approx\color{}}",
+        r"{\mathrel{+\color{}-}}",
+        r"\textcolor{}{\to\equiv}",
+        r"\mathord\textcolor{}{_1;}",
+        r"\mathbin{\textcolor{}{^2\lneq}}",
     ])
     .prop_map(String::from);
     leaf.prop_recursive(4, 40, 5, |inner| {

@@ -453,6 +453,9 @@ struct Emitter<'a> {
     in_name: bool,
     /// The last run of such letters.
     name_run: Option<NameRun>,
+    /// The group a box being written holds, which the box already makes one
+    /// atom: a second box around it would be read back as another atom.
+    box_group: NodeId,
 }
 
 /// Letters of a name of a function, as written in one run.
@@ -491,6 +494,7 @@ impl<'a> Emitter<'a> {
             seen: HashSet::new(),
             in_name: false,
             name_run: None,
+            box_group: NodeId::NONE,
         }
     }
 
@@ -514,6 +518,7 @@ impl<'a> Emitter<'a> {
             seen: HashSet::new(),
             in_name: false,
             name_run: None,
+            box_group: NodeId::NONE,
         }
     }
 
@@ -1119,6 +1124,13 @@ impl<'a> Emitter<'a> {
         self.in_name = in_name;
     }
 
+    /// The content of a box (`m:e`), a group of which is the box's own.
+    fn box_arg(&mut self, content: NodeId, fmt: Fmt) {
+        let outer = std::mem::replace(&mut self.box_group, content);
+        self.arg("m:e", content, fmt);
+        self.box_group = outer;
+    }
+
     fn children(&mut self, span: NodeSpan, fmt: Fmt) {
         let arena = self.arena;
         self.seq(arena.children(span), fmt);
@@ -1264,12 +1276,13 @@ impl<'a> Emitter<'a> {
             // A group around one atom of another class (`{{}^{2}+}`) is an
             // ordinary atom, which a box keeps.
             CompactNode::Row(span)
-                if matches!(self.arena.children(span), &[only]
+                if id != self.box_group
+                    && (matches!(self.arena.children(span), &[only]
                     if !crate::ast::normalize::is_ordinary(self.arena, only, 0))
-                    || crate::ast::normalize::group_edges_keep_class(
-                        self.arena,
-                        self.arena.children(span),
-                    ) =>
+                        || crate::ast::normalize::group_edges_keep_class(
+                            self.arena,
+                            self.arena.children(span),
+                        )) =>
             {
                 self.open("m:box");
                 self.open("m:e");
@@ -1641,7 +1654,7 @@ impl<'a> Emitter<'a> {
             CompactNode::MathAtom { atom_type, content } => match atom_type {
                 MathAtomType::Ord => {
                     self.open("m:box");
-                    self.arg("m:e", content, fmt);
+                    self.box_arg(content, fmt);
                     self.close("m:box");
                 },
                 MathAtomType::Op => {
@@ -1649,7 +1662,7 @@ impl<'a> Emitter<'a> {
                     self.open("m:boxPr");
                     self.on("m:opEmu");
                     self.close("m:boxPr");
-                    self.arg("m:e", content, fmt);
+                    self.box_arg(content, fmt);
                     self.close("m:box");
                 },
                 _ => {
