@@ -1555,6 +1555,65 @@ fn braced_script_bases_are_stable() {
     }
 }
 
+/// A relation or binary operator under scripts is written bare: a group
+/// around it would be an ordinary atom, which the reader reads back so.
+/// pdfLaTeX sets `a\lneq_a b` 27.75pt wide and `a{\lneq}_a b` 22.19pt,
+/// `a\uplus_a b` 25.53pt and `a{\uplus}_a b` 21.08pt.
+#[test]
+fn class_symbols_take_scripts_bare() {
+    for (source, expected) in [
+        (r"a\lneq_a b", r"a\lneq_ab"),
+        (r"a\perp'b", r"a\perp^{\prime}b"),
+        (r"a\uplus_a b", r"a\uplus_ab"),
+        (r"\gtrless'", r"\gtrless^{\prime}"),
+        (r"a\coloneqq^a b", r"a\coloneqq^ab"),
+        // A sign of more than one character with a command of its own.
+        (r"a\coloncolonminus'b", r"a\Coloneq^{\prime}b"),
+        (
+            r"'_''_'''\lneq_!!;!_'Z",
+            r"{}_{\prime}^{\prime}{}_{\prime}^{\prime} {}^{\prime\prime}\lneq_!!;!_{\prime}Z",
+        ),
+        // A group around one is an ordinary atom.
+        (r"{\lneq}_a", r"{\mathord{\lneq}}_a"),
+        (r"\mathrel{\lneq}_a", r"\mathrel{\lneq}_a"),
+    ] {
+        let [heap, compact] = normalized_latex(source).expect("reads");
+        assert_eq!(compact, expected, "{source}");
+        assert_eq!(heap, expected, "{source}");
+        let [heap_again, compact_again] = normalized_latex(&compact).expect("reads back");
+        assert_eq!(compact_again, compact, "{source}");
+        assert_eq!(heap_again, heap, "{source}");
+        let once =
+            mathema::convert(source, mathema::Format::LaTeX, mathema::Format::LaTeX).unwrap();
+        assert_eq!(once, expected, "{source}");
+        let twice =
+            mathema::convert(&once, mathema::Format::LaTeX, mathema::Format::LaTeX).unwrap();
+        assert_eq!(twice, once, "{source}");
+    }
+    #[cfg(feature = "render")]
+    {
+        let width = |source: &str| {
+            let options = mathema::render::RenderOptions::default();
+            mathema::from_latex(source)
+                .unwrap()
+                .prepare_render(&options)
+                .unwrap()
+                .geometry(&options)
+                .unwrap()
+                .width_px
+        };
+        for (bare, braced) in [
+            (r"a\lneq_a b", r"a{\lneq}_a b"),
+            (r"a\uplus_a b", r"a{\uplus}_a b"),
+        ] {
+            assert!(width(bare) > width(braced) + 1.0, "{bare}");
+            let written =
+                mathema::convert(bare, mathema::Format::LaTeX, mathema::Format::LaTeX).unwrap();
+            assert!((width(&written) - width(bare)).abs() < 1e-3, "{bare}");
+        }
+    }
+}
+
 /// Scripts on a stack of operator class, or on leading scripts, are written
 /// on a group, an ordinary atom in TeX: pdfLaTeX sets `a{\underbrace{x}}_1b`
 /// as wide as `a\mathord{\underbrace{x}}_1b` (32.06pt), not with the thin

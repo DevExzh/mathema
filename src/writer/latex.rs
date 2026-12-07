@@ -1003,13 +1003,15 @@ fn write_postscript_base(buf: &mut LatexBuffer, arena: &AstArena, base: NodeId) 
                 write_script_base(buf, arena, base);
             }
         },
-        // A glyph of another class than ordinary needs no group, which would
-        // make it an ordinary atom (`\cdots^2` is an inner atom).
-        CompactNode::Symbol(kind, _)
+        // A sign of another class than ordinary needs no group, which would
+        // make it an ordinary atom (`\cdots^2` is an inner atom), whether it is
+        // written as its command (`\lneq_a`, `\perp_a`, `\Coloneq_a`) or in a
+        // class command (`\mathrel{⫷}_a`), which is read back as the atom
+        // `is_classed_script_base` writes so.
+        CompactNode::Symbol(kind, sid)
             if kind != SymbolKind::LargeOp
-                && script_base_char(arena, base).is_some_and(|ch| {
-                    !ch.is_ascii() && !ch.is_alphabetic() && !symbol_is_class_atom(kind, ch)
-                })
+                && !arena.str_val(sid).is_empty()
+                && !arena.str_val(sid).chars().any(char::is_alphabetic)
                 && !would_merge_with_buffer(buf, arena, base)
                 && crate::ast::atoms::braces_make_ordinary(arena, base) =>
         {
@@ -5319,9 +5321,10 @@ fn script_base_needs_braces(arena: &AstArena, id: NodeId) -> bool {
 }
 
 /// Whether the symbol writer spells the glyph `ch` as a class command with its
-/// argument (`\mathrel{…}`) or a character token. Such an atom is grouped like
-/// the `MathAtom` it reads back as. (A large operator's `\mathop{…}` is not:
-/// its scripts are limits, which a group would take away.)
+/// argument (`\mathrel{…}`) or a character token. Such a letter is grouped as
+/// a script base; any other sign of a class is not (`write_postscript_base`).
+/// (A large operator's `\mathop{…}` is not: its scripts are limits, which a
+/// group would take away.)
 fn symbol_is_class_atom(kind: SymbolKind, ch: char) -> bool {
     match kind {
         SymbolKind::LargeOp | SymbolKind::Ordinary => false,
