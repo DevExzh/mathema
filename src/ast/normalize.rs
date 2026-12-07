@@ -2498,7 +2498,7 @@ pub(crate) fn group_edges_keep_class(arena: &AstArena, children: &[NodeId]) -> b
 /// Whether `id` is a leading script on an atom of another class than
 /// ordinary, which the LaTeX writer writes without a group (`{}_{b}+`): a group
 /// of it alone is an ordinary atom of its own, `{{}_{b}+}`.
-fn is_classed_prescripts(arena: &AstArena, id: NodeId) -> bool {
+pub(crate) fn is_classed_prescripts(arena: &AstArena, id: NodeId) -> bool {
     matches!(*arena.node(id), CompactNode::PreScripts { base, .. }
         if crate::ast::atoms::braces_make_ordinary(arena, base))
 }

@@ -107,6 +107,7 @@ fn mathml_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
         // `{\sum x}`) is annotated as MathJax writes it.
         CompactNode::MathAtom { atom_type: MathAtomType::Ord, content }
             if ord_group_c(arena, content)
+                || ord_prescripts_group_c(arena, content)
                 || matches!(*arena.node(content), CompactNode::Symbol(kind, _) if ord_symbol_in_row(kind)) =>
         {
             None
@@ -3390,6 +3391,16 @@ fn ord_delimiter(kind: SymbolKind) -> bool {
     )
 }
 
+/// Whether an ordinary atom holds leading scripts on an atom of another class
+/// in their group, as normalization settles `\mathord{{}_{2}\lneq}`: it is
+/// MathJax's ORD row, where a plain `<mrow>` would be read back as the group
+/// alone, without the atom.
+fn ord_prescripts_group_c(arena: &AstArena, content: NodeId) -> bool {
+    matches!(*arena.node(content), CompactNode::Row(span)
+        if matches!(*arena.children(span), [only]
+            if crate::ast::normalize::is_classed_prescripts(arena, only)))
+}
+
 /// Whether an ordinary atom of one symbol of `kind` is written in an ORD row:
 /// a delimiter ([`ord_delimiter`]), and a large operator, whose `<mo>` alone
 /// the reader takes for the operator (`{}_{1}{\sum}`, MathJax's
@@ -5417,7 +5428,9 @@ fn write_bare_node_fast(
                 && is_bmod(atom_type, arena.str_val(name), limits)
             {
                 buf.push_str(BMOD);
-            } else if atom_type == MathAtomType::Ord && ord_group_c(arena, content) {
+            } else if atom_type == MathAtomType::Ord
+                && (ord_group_c(arena, content) || ord_prescripts_group_c(arena, content))
+            {
                 // amsmath's `\mod`, `\mathord{\operatorname{…}}`, TeX's empty
                 // ordinary atom `{}` and a group around another atom
                 // (`{\sum x}`), as MathJax writes them.
