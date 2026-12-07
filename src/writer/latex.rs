@@ -621,11 +621,11 @@ fn write_sequence(
             write_script_node(buf, arena, id);
         } else {
             write_node(buf, arena, id);
-            // An empty-body nary operator followed by another node needs an
-            // explicit `{}` body, otherwise the next node would be re-parsed as
-            // the operator's body.
+            // An empty-body nary operator followed by another node needs its
+            // body ended, otherwise the next node would be re-parsed as the
+            // operator's body.
             if i + 1 < children.len() && ends_with_empty_body_nary(arena, id) {
-                push_empty_body_separator(buf, arena, children.get(i + 1).copied());
+                push_empty_body_separator(buf, arena, Some(id), children.get(i + 1).copied());
             }
         }
         if buf.len() == written {
@@ -702,7 +702,7 @@ fn write_escaped_undefined_command(
                 .last()
                 .is_some_and(|&last| ends_with_empty_body_nary(arena, last));
         if empty_nary_body {
-            push_empty_body_separator(buf, arena, None);
+            push_empty_body_separator(buf, arena, None, None);
         }
         // Rows of nothing write nothing: the `\}` follows the node before them.
         if !empty_nary_body
@@ -847,13 +847,71 @@ fn output_ends_with_empty_body_nary(arena: &AstArena, id: NodeId) -> bool {
     }
 }
 
-/// Ends an operator's empty body before `next`, which would otherwise be read
-/// as the body. Before an ordinary atom, an empty one (`{}`) spaces alike;
-/// before anything else (the empty atom included), or the end of the list,
-/// `\relax` adds no atom.
-fn push_empty_body_separator(buf: &mut LatexBuffer, arena: &AstArena, next: Option<NodeId>) {
+/// The operator that an output ends with, whose empty body a separator ends.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TrailingOperator {
+    /// A large operator symbol without a body of its own (MathML's bare
+    /// `<mo>∑</mo>`), which is written with the next sibling as its body.
+    Bare,
+    /// A Nary without scripts, which MathML writes as a bare `<mo>`.
+    Plain,
+    /// A Nary with empty scripts only (`\sum^{}`), which LaTeX writes without
+    /// them, as [`TrailingOperator::Plain`], but MathML writes scripted.
+    EmptyScripts,
+    /// A Nary with a script, which MathML writes scripted and without a body.
+    Scripted,
+}
+
+/// The [`TrailingOperator`] of a node that [`ends_with_empty_body_nary`]
+/// holds for, along the path [`output_ends_with_empty_body_nary`] takes.
+fn trailing_operator(arena: &AstArena, id: NodeId) -> TrailingOperator {
+    match *arena.node(id) {
+        CompactNode::PreScripts { base, .. } | CompactNode::Nary { body: base, .. }
+            if is_bare_large_op(arena, base) =>
+        {
+            TrailingOperator::Bare
+        },
+        CompactNode::PreScripts { base, .. } => trailing_operator(arena, base),
+        CompactNode::Nary { sub, sup, body, .. } if is_empty_body(arena, body) => {
+            if !sub.is_some() && !sup.is_some() {
+                TrailingOperator::Plain
+            } else if is_effectively_empty_arg(arena, sub) && is_effectively_empty_arg(arena, sup) {
+                TrailingOperator::EmptyScripts
+            } else {
+                TrailingOperator::Scripted
+            }
+        },
+        CompactNode::Nary { body, .. } => trailing_operator(arena, body),
+        _ => TrailingOperator::Plain,
+    }
+}
+
+/// Ends the empty body of the operator that `operator`'s output ends with
+/// (see [`trailing_operator`]) before `next`, which would otherwise be read
+/// as the body. TeX sets `\relax` and an empty group `{}` there alike
+/// (`\sum_{1}\relax a` is as wide as `\sum_{1}{}a`), but `{}` is read back
+/// as the body, an atom more:
+///
+/// - Before an empty atom `{}`, `\relax` keeps the operator and the atom
+///   apart (`\int\relax{}`; `\int{}` would be an integral of the atom).
+///   After a bare operator symbol the atom is its body already. So it is
+///   after empty scripts, which are not written: MathML keeps them, and the
+///   operator written without them would read back from MathML as bare.
+/// - Before an ordinary atom, `{}` is written after an operator without
+///   scripts: MathML writes it as a bare `<mo>`, which its reader gives the
+///   next sibling as its body, so only the empty atom keeps the two apart
+///   on a MathML trip. A scripted operator keeps no body in MathML, where
+///   `{}` would gain an `<mrow/>` on each trip (`\sum_{1}{}a`): `\relax`.
+/// - Before anything else, or at the end of the list, `{}` would add space:
+///   `\relax`.
+fn push_empty_body_separator(
+    buf: &mut LatexBuffer,
+    arena: &AstArena,
+    operator: Option<NodeId>,
+    next: Option<NodeId>,
+) {
     // A combining mark after `{}` would mark nothing.
-    // A group of ordinary atoms only counts as one (`\sum_1{}{a2}`): markup
+    // A group of ordinary atoms only counts as one (`\sum{}{a2}`): markup
     // drops its braces, which spaces alike, and the separator must not
     // change with them. Any other group keeps its braces, or its class.
     let plain = |next| {
@@ -868,15 +926,20 @@ fn push_empty_body_separator(buf: &mut LatexBuffer, arena: &AstArena, next: Opti
         },
         _ => plain(next),
     };
-    // An empty ordinary atom next is written `{}` itself, which the reader
-    // would take as the body: `\int{}` is an integral of `{}`, one atom
-    // where the tree has two. Another `{}` before it would add an atom
-    // (`\sum^x{}{}a` from `\sum^x{}a` on each trip through MathML), so end
-    // the body with `\relax`, which TeX sets alike (`\int\relax{}` is as
-    // wide as `\int{}`) and which reads back as the operator and the atom.
-    let empty_atom =
-        |next| arena.attrs(next).is_none() && crate::ast::normalize::is_empty_ordinary(arena, next);
-    if next.is_some_and(|next| !empty_atom(next) && ordinary(next)) {
+    let trailing = operator.map_or(TrailingOperator::Plain, |operator| {
+        trailing_operator(arena, operator)
+    });
+    let empty_atom = next.is_some_and(|next| {
+        arena.attrs(next).is_none() && crate::ast::normalize::is_empty_ordinary(arena, next)
+    });
+    if empty_atom {
+        if !matches!(
+            trailing,
+            TrailingOperator::Bare | TrailingOperator::EmptyScripts
+        ) {
+            buf.command("relax");
+        }
+    } else if trailing != TrailingOperator::Scripted && next.is_some_and(ordinary) {
         buf.push_str("{}");
     } else {
         buf.command("relax");
@@ -2110,8 +2173,8 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                         } else {
                             write_node(buf, arena, child_id);
                         }
-                        // A large operator with an empty body must keep an
-                        // explicit empty group before the next fenced item.
+                        // A large operator with an empty body must have its
+                        // body ended before the next fenced item.
                         // The normal row writer adds this boundary, while the
                         // fenced loop writes children directly.
                         if (literal_close || index + 1 < content_ids.len())
@@ -2120,6 +2183,7 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                             push_empty_body_separator(
                                 buf,
                                 arena,
+                                Some(child_id),
                                 content_ids.get(index + 1).copied(),
                             );
                         }
@@ -4947,7 +5011,7 @@ fn write_large_op_chain(buf: &mut LatexBuffer, arena: &AstArena, ops: &[NodeId])
             break i + 1;
         };
         if !reads_as_nary_body(arena, body) {
-            push_empty_body_separator(buf, arena, Some(body));
+            push_empty_body_separator(buf, arena, None, Some(body));
             break i + 1;
         }
         if !writes_empty_group(arena, body) {

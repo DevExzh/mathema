@@ -1392,11 +1392,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `\sum^x{}a` gained a `{}` on every trip through MathML. A group of
   ordinary atoms after such an operator is ended by `{}` as the atom it
   leads is, so the spelling does not change when MathML drops its braces.
-- That empty atom is written after `\relax` (`\int\relax{}`, as wide in TeX
-  as `\int{}`), so it reads back as the operator and the atom: it was
-  written `\int{}`, an integral of the atom, and `a{b{\int\relax{}}}` was
-  written `a{b{\int{}}}` and then `ab{\int{}}`. From MathML, `\sum^x{}a` is
-  now `\sum^x\relax{}a`.
+- A large operator with no body is ended by `\relax` before an empty atom
+  (`\int\relax{}`, as wide in TeX as `\int{}`), so that the two read back
+  as the operator and the atom: it was written `\int{}`, an integral of
+  the atom, and `a{b{\int\relax{}}}` was written `a{b{\int{}}}` and then
+  `ab{\int{}}`. A scripted operator is ended by `\relax` before an
+  ordinary atom too (`\sum_{1}\relax a`, as wide as `\sum_{1}{}a`):
+  MathML keeps it without a body, where the `{}` was read as one, so
+  `\sum_1 a` through MathML gained an `<mrow/>`. An operator without
+  scripts keeps `{}` there, as MathML would give it the atom as its body,
+  and so does one with empty scripts only, which LaTeX does not write. The
+  MathML writer marks an ordinary atom around a bodyless operator and
+  empty atoms as an ORD row (`\mathord{\sum^x\relax{}}`), which a plain
+  row would make the operator embellished and lose the class of.
 - An ASCII operator glyph of a class its bare spelling is not read with is
   written as its class atom (`\mathbin{"}`, `\mathrel{-}`, was `"` and
   `-`, an ordinary atom and a binary operator).

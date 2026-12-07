@@ -1,15 +1,16 @@
-//! A large operator with no body followed by an empty atom `{}`. TeX sets
-//! `\int\relax{}`, `\int{}` and `\int{}{}` alike (the operator, then an empty
-//! ordinary atom), but the reader takes `{}` right after the operator as its
-//! body. The writer therefore ends an empty body with `\relax` before such an
-//! atom, so that every tree is written one way that reads back as itself.
+//! A large operator with no body followed by another atom. The reader takes
+//! what follows the operator as its body, `{}` included: TeX sets
+//! `\int\relax{}`, `\int{}` and `\int{}{}` alike, and `\sum_{1}\relax a` like
+//! `\sum_{1}{}a`, but `{}` would read back as one atom more or one less. The
+//! writer therefore ends an empty body with `\relax`, so that every tree is
+//! written one way that reads back as itself.
 
 use mathema::ast::normalize::normalize_compact_expr;
 use mathema::reader::Reader;
 use mathema::reader::latex::LatexReader;
 use mathema::writer::Writer;
 use mathema::writer::latex::LatexWriter;
-use mathema::{Config, Format, convert};
+use mathema::{Config, Format, LatexProfile, convert, convert_with};
 
 /// The tree of `latex` and its LaTeX, through the raw reader and writer.
 fn read_and_write(latex: &str) -> Option<(String, String)> {
@@ -110,14 +111,124 @@ fn nearby_shapes_are_stable() {
 }
 
 #[test]
-fn mathml_adds_no_empty_atom() {
-    // MathML writes the operator and the empty atom as two siblings, which
-    // its reader may read back as an operator with no body and the atom:
-    // one trip settles, without a second `{}`.
-    fn via_mathml(latex: &str) -> String {
-        let mathml = convert(latex, Format::LaTeX, Format::MathML).unwrap();
-        convert(&mathml, Format::MathML, Format::LaTeX).unwrap()
+fn an_empty_body_before_an_ordinary_atom_ends_with_relax() {
+    for (latex, expected) in [
+        (r"\sum_1\relax a", r"\sum_{1}\relax a"),
+        (r"\sum^x\relax a", r"\sum^x\relax a"),
+        (r"\int_0\relax 2", r"\int_{0}\relax2"),
+        (r"\sum_1\relax{a2}", r"\sum_{1}\relax a2"),
+        (r"a{b{\sum_1\relax a}}", r"a{b{\sum_{1}\relax a}}"),
+    ] {
+        check_written(latex, expected, true);
     }
+    // Without scripts, MathML would give the operator the atom as its body:
+    // the empty atom `{}` keeps them apart, as TeX sets them alike.
+    for (latex, expected) in [
+        (r"\int\relax 2", r"\int{}2"),
+        (r"\sum\relax a", r"\sum{}a"),
+        (r"\sum\relax{a2}", r"\sum{}a2"),
+    ] {
+        assert_written(latex, expected);
+        assert_eq!(via_mathml(expected), expected, "{latex}");
+    }
+}
+
+/// LaTeX through MathML and back.
+fn via_mathml(latex: &str) -> String {
+    let mathml = convert(latex, Format::LaTeX, Format::MathML).unwrap();
+    convert(&mathml, Format::MathML, Format::LaTeX).unwrap()
+}
+
+#[test]
+fn one_trip_through_mathml_settles() {
+    // MathML has an operator and the atom after it as siblings, which its
+    // reader reads as an operator with no body and the atom. That is written
+    // with `\relax`, which reads back as the same two atoms; `{}` would become
+    // the body and gain an `<mrow/>` on the next trip.
+    for (latex, once) in [
+        (r"\sum_1a", r"\sum_{1}\relax a"),
+        (r"\sum^xa", r"\sum^x\relax a"),
+        (r"\int'a", r"\int\nolimits^{\prime}\relax a"),
+        (r"\sum_{10}^{20}k", r"\sum_{10}^{20}\relax k"),
+    ] {
+        assert_eq!(via_mathml(latex), once, "{latex}");
+        assert_eq!(via_mathml(once), once, "{latex}");
+        assert_eq!(
+            convert(once, Format::LaTeX, Format::MathML).unwrap(),
+            convert(latex, Format::LaTeX, Format::MathML).unwrap(),
+            "{latex} -> {once}"
+        );
+    }
+    let mathml = "<math><munder><mo>∑</mo><mn>1</mn></munder><mi>a</mi></math>";
+    let latex = convert(mathml, Format::MathML, Format::LaTeX).unwrap();
+    assert_eq!(latex, r"\sum_{1}\relax a");
+    let again = convert(&latex, Format::LaTeX, Format::MathML).unwrap();
+    assert_eq!(
+        again,
+        convert(mathml, Format::MathML, Format::MathML).unwrap()
+    );
+    assert_eq!(
+        convert(&again, Format::MathML, Format::LaTeX).unwrap(),
+        latex
+    );
+}
+
+#[test]
+fn an_operator_with_empty_atoms_keeps_its_class_through_mathml() {
+    // `\mathord{\sum^x\relax{}}` is an ORD row in MathML: as a plain row it
+    // would be the operator embellished by the empty atom, and read back
+    // without the class.
+    for (latex, once) in [
+        (r"{\sum'{}}", r"\mathord{\sum^{\prime}\relax{}}"),
+        (r"{\int^x{}}", r"\mathord{\int\nolimits^x\relax{}}"),
+        (r"a\mathord{\sum^x\relax{}}b", r"a\mathord{\sum^x\relax{}}b"),
+    ] {
+        let mathml = convert(latex, Format::LaTeX, Format::MathML).unwrap();
+        assert!(
+            mathml.contains(r#"<mrow data-mjx-texclass="ORD"><m"#),
+            "{mathml}"
+        );
+        assert_eq!(via_mathml(latex), once, "{latex}");
+        assert_eq!(via_mathml(once), once, "{latex}");
+        assert_eq!(
+            convert(once, Format::LaTeX, Format::MathML).unwrap(),
+            mathml,
+            "{latex}"
+        );
+    }
+}
+
+#[test]
+fn empty_scripts_before_an_empty_atom_settle_through_mathml() {
+    // LaTeX drops the empty script MathML keeps (`<mover>` of an empty
+    // row): the operator is written as one without scripts, whose `{}`
+    // MathML reads as its body.
+    for latex in [r"\sum^{}{}", r"\sum_{}{}", r"a{\coprod_{}{}}"] {
+        let once = via_mathml(latex);
+        assert_eq!(via_mathml(&once), once, "{latex}");
+    }
+}
+
+#[test]
+fn the_pdflatex_profile_writes_the_same_separator() {
+    let config = Config::default().with_latex_profile(LatexProfile::PdfLaTeX);
+    for (latex, expected) in [
+        (r"\int\relax{}", r"\int\relax{}"),
+        (r"a{b{\int\relax{}}}", r"a{b{\int\relax{}}}"),
+        (r"\sum_1\relax a", r"\sum_{1}\relax a"),
+    ] {
+        let once = convert_with(latex, Format::LaTeX, Format::LaTeX, &config).unwrap();
+        assert_eq!(once, expected, "{latex}");
+        assert_eq!(
+            convert_with(&once, Format::LaTeX, Format::LaTeX, &config).unwrap(),
+            once
+        );
+    }
+}
+
+#[test]
+fn mathml_adds_no_empty_atom() {
+    // The empty atom after the operator stays one atom: no second `{}`.
     for latex in [
         r"\int{}",
         r"\int\relax{}",
