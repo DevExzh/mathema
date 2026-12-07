@@ -5214,7 +5214,11 @@ fn is_braced_ordinary(arena: &AstArena, id: NodeId, script_base: bool) -> bool {
         {
             false
         },
-        CompactNode::Symbol(kind, _) if !script_base || kind != SymbolKind::LargeOp => false,
+        // A sign written in a class command is read back in that atom.
+        CompactNode::Symbol(kind, sid) if !script_base || kind != SymbolKind::LargeOp => {
+            explicit_class_wrapper(kind).is_some()
+                && single_char(arena.str_val(sid)).is_some_and(|ch| symbol_is_class_atom(kind, ch))
+        },
         CompactNode::Operator { .. } if !script_base => false,
         CompactNode::Nary {
             sub,
@@ -5323,13 +5327,33 @@ fn script_base_needs_braces(arena: &AstArena, id: NodeId) -> bool {
 /// Whether the symbol writer spells the glyph `ch` as a class command with its
 /// argument (`\mathrel{…}`) or a character token. Such a letter is grouped as
 /// a script base; any other sign of a class is not (`write_postscript_base`).
+/// An ordinary atom of such a sign is written as a group of it, as the reader
+/// reads `{\mathbin{•}}` and `\mathord{\mathbin{•}}` (`is_braced_ordinary`).
 /// (A large operator's `\mathop{…}` is not: its scripts are limits, which a
 /// group would take away.)
 fn symbol_is_class_atom(kind: SymbolKind, ch: char) -> bool {
     match kind {
         SymbolKind::LargeOp | SymbolKind::Ordinary => false,
+        // As `write_symbol_spelling` spells it: a command of the class (the
+        // canonical one, another of the same glyph, a package's), or the
+        // minus sign's hyphen, or an invisible operator's empty atom.
         SymbolKind::Relation | SymbolKind::BinaryOp if !ch.is_ascii() => {
-            mapped_symbol_kind(ch) != Some(kind)
+            if matches!(ch, '\u{2212}' | '\u{2061}'..='\u{2064}')
+                || crate::unicode::symbols::command_for_class(ch, kind).is_some()
+            {
+                return false;
+            }
+            match crate::unicode::symbols::unicode_to_latex_entry(ch) {
+                Some((_, class)) => class != kind,
+                None => {
+                    (needs_escape(ch, Place::Class) && !is_no_token(ch))
+                        || crate::latex::packages::package_command_for_symbol(
+                            ch.encode_utf8(&mut [0; 4]),
+                            kind,
+                        )
+                        .is_none()
+                },
+            }
         },
         _ => matches!(
             escape::spelling(ch, Place::Class),
@@ -5589,6 +5613,31 @@ fn is_underbrace(arena: &AstArena, id: NodeId) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// [`super::symbol_is_class_atom`] holds of a relation or binary sign
+    /// that is no ASCII character exactly when the symbol writer spells it in
+    /// `\mathrel{…}` or `\mathbin{…}`.
+    #[test]
+    fn class_atoms_are_the_signs_written_in_a_class_command() {
+        use super::{LatexBuffer, LossReport, symbol_is_class_atom, write_symbol_spelling};
+        use crate::ast::SymbolKind;
+        use crate::error::LatexProfile;
+        for ch in (0x80..0x11_0000).filter_map(char::from_u32) {
+            for (kind, wrapper) in [
+                (SymbolKind::Relation, "\\mathrel{"),
+                (SymbolKind::BinaryOp, "\\mathbin{"),
+            ] {
+                let mut buf = LatexBuffer::new(false, LossReport::default(), LatexProfile::KaTeX);
+                write_symbol_spelling(&mut buf, kind, ch.encode_utf8(&mut [0; 4]));
+                let written = buf.finish();
+                assert_eq!(
+                    symbol_is_class_atom(kind, ch),
+                    written.starts_with(wrapper),
+                    "{ch:?} {kind:?}: {written}"
+                );
+            }
+        }
+    }
+
     /// [`super::writes_as_genfrac_delimiter`] takes a character exactly when
     /// the reader takes what [`super::write_delim`] spells it as, on either
     /// side.

@@ -1614,6 +1614,41 @@ fn class_symbols_take_scripts_bare() {
     }
 }
 
+/// An ordinary atom of a sign the writer spells in a class command
+/// (`{\textbullet}`, a binary `•`) is written as a group of that command,
+/// which the reader reads as it reads `\mathord{\mathbin{•}}`; one of a sign
+/// with a command of its class stays `\mathord{…}`. pdfLaTeX sets
+/// `a{\mathbin{\bullet}}b` and `a\mathord{\mathbin{\bullet}}b` 14.58pt wide.
+#[test]
+fn ordinary_signs_in_a_class_command_are_groups() {
+    for (source, expected) in [
+        (r"a{\textbullet}", r"a{\mathbin{•}}"),
+        (r"a{\textbullet}b", r"a{\mathbin{•}}b"),
+        (r"a\mathord{\textbullet}b", r"a{\mathbin{•}}b"),
+        (r"a{\textbullet}_1b", r"a{\mathbin{•}}_{1}b"),
+        (
+            r"3ddotgmathord{{\textbullet}ic}",
+            r"3ddotgmathord{\mathbin{•}}ic",
+        ),
+        (r"a{\mathbin{•}}b", r"a{\mathbin{•}}b"),
+        (r"a{\lneq}b", r"a\mathord{\lneq}b"),
+        (r"a{\perp}b", r"a\mathord{\perp}b"),
+    ] {
+        let [heap, compact] = normalized_latex(source).expect("reads");
+        assert_eq!(compact, expected, "{source}");
+        assert_eq!(heap, expected, "{source}");
+        let [heap_again, compact_again] = normalized_latex(&compact).expect("reads back");
+        assert_eq!(compact_again, compact, "{source}");
+        assert_eq!(heap_again, heap, "{source}");
+        let once =
+            mathema::convert(source, mathema::Format::LaTeX, mathema::Format::LaTeX).unwrap();
+        assert_eq!(once, expected, "{source}");
+        let twice =
+            mathema::convert(&once, mathema::Format::LaTeX, mathema::Format::LaTeX).unwrap();
+        assert_eq!(twice, once, "{source}");
+    }
+}
+
 /// Scripts on a stack of operator class, or on leading scripts, are written
 /// on a group, an ordinary atom in TeX: pdfLaTeX sets `a{\underbrace{x}}_1b`
 /// as wide as `a\mathord{\underbrace{x}}_1b` (32.06pt), not with the thin
@@ -2736,6 +2771,8 @@ fn arb_latex() -> impl Strategy<Value = String> {
         r"\coloneqq'",
         r"\coloncolonminus_1",
         r"\mathrel{⫷}_1",
+        r"{\textbullet}",
+        r"\textbullet ",
         r"\lneq ",
         r"\uplus ",
         "''",
