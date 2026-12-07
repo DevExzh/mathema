@@ -2932,6 +2932,20 @@ fn arb_latex() -> impl Strategy<Value = String> {
         ";",
         r"\bf ",
         r"\rm ",
+        // Operators with empty scripts in groups, stacks on leading scripts
+        // after an operator, scripted relations made operators by
+        // `\sideset`, and an operator alone in a color switch.
+        r"{\prod^{}}",
+        r"{\int_{}}",
+        r"^{}",
+        r"_{}",
+        r"\int\overbrace{_1x}",
+        r"\sum\underbrace{_1a}",
+        r"\overbrace{_1x}",
+        r"\int\sideset{}{'}\lneq_1",
+        r"\sideset{}{_1}\lneq ",
+        r"\sum\circledast_1",
+        r"\overset{1}{\color{red}\sum}",
     ])
     .prop_map(String::from);
     leaf.prop_recursive(4, 40, 5, |inner| {
