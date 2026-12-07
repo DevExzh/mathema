@@ -1774,21 +1774,33 @@ fn stacks_on_leading_scripts_take_scripts_as_ordinary_atoms() {
     }
 }
 
-/// A group is an operator's ordinary body only if it is the whole body: in
-/// `\int {\lneq^{\prime}}_{1}` it is the base of the body's scripts. (TeX
-/// rejects `\sideset` on a relation; the two spellings are the same width.)
+/// An operator's body in a group is an ordinary atom, under scripts too, as
+/// TeX sets it: pdfLaTeX sets `a\int{>_a}'b` and `a\int {{>_a}^{\prime}}b`
+/// both 35.00pt wide, and `a\int{=}_{}b` as `a\int{=}b` but for the empty
+/// script's \scriptspace (27.86pt, 27.36pt), where `a\int =b` is 31.24pt.
+/// A body without that atom whose spelling begins with a group (scripts on
+/// scripts, which `\sideset` makes) is written as the atom it is read as.
 #[test]
-fn a_group_under_scripts_is_no_ordinary_operator_body() {
+fn a_group_under_scripts_is_an_ordinary_operator_body() {
     for (source, expected) in [
-        (r"\int\sideset{}{_1}\lneq'", r"\int {\lneq^{\prime}}_{1}"),
-        (r"\sum\sideset{}{'}\lneq_1", r"\sum {\lneq_{1}}^{\prime}"),
+        (r"a\int{=}_{}b", r"a\int {=}b"),
+        (r"a\sum{\neq}_{}b", r"a\sum {\neq}b"),
+        (r"a\int{>_a}'b", r"a\int {{>_a}^{\prime}}b"),
+        (r"\int{\lneq'}_1", r"\int {{\lneq^{\prime}}_{1}}"),
+        (r"\int\sideset{}{_1}\lneq'", r"\int {{\lneq^{\prime}}_{1}}"),
+        (r"\sum\sideset{}{'}\lneq_1", r"\sum {{\lneq_{1}}^{\prime}}"),
         (
             r"\iint\sideset{}{'}\lneq'",
-            r"\iint {\lneq^{\prime}}^{\prime}",
+            r"\iint {{\lneq^{\prime}}^{\prime}}",
         ),
     ] {
         assert_written_stably(source, expected);
     }
+    // The body is the ordinary atom, as `a\int{=}b` reads.
+    let mathml = |source: &str| {
+        mathema::convert(source, mathema::Format::LaTeX, mathema::Format::MathML).unwrap()
+    };
+    assert_eq!(mathml(r"a\int{=}_{}b"), mathml(r"a\int{=}b"));
 }
 
 /// An unresolved color is written on the raw route as an ordinary atom of
@@ -3007,7 +3019,12 @@ fn arb_latex() -> impl Strategy<Value = String> {
         r"\overset{1}{\color{red}\sum}",
         r"\underset{a}{\textcolor{red}{\prod_{}}}",
         r"\color{}\iint\relax{}_1",
+        // Braced signs with scripts or primes as an operator's body, and
         // `\mathord` on stacks on leading scripts.
+        r"\int{=}_{}",
+        r"\sum{\neq}^{}",
+        r"\int{>_a}'",
+        r"{\in'}'",
         r"\mathord{\overset{a}{{}_1+}}_1",
         r"\mathord\stackrel{}{_1\textbullet}",
     ])

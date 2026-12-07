@@ -4042,7 +4042,7 @@ impl LatexCompactParser {
             let (rest, body) = body?;
             self.record_element_range(input, rest, body);
             let body = self.nary_body(body);
-            let body = self.grouped_body(&input[..input.len() - rest.len()], body);
+            let body = self.grouped_body(input, body);
             (rest, body)
         };
         // A declaration scoping the rest of the list (`\sum \bf a \over b`,
@@ -8044,12 +8044,11 @@ impl LatexCompactParser {
     }
 
     /// The body of an operator that is a group around an atom of another
-    /// class (`\sum{\to}`, `\sum{\,}`): an ordinary atom, as TeX sets it.
-    /// `source` is the body's source, which must be that one group: in
-    /// `\int{\lneq'}_1` the group is a script base only.
+    /// class (`\sum{\to}`, `\sum{\,}`): an ordinary atom, as TeX sets it,
+    /// under scripts too (`\int{=}_1`, `\int{>_a}'`).
     fn grouped_body(&mut self, source: &str, body: NodeId) -> NodeId {
         if crate::ast::atoms::braced_body_is_ordinary(&self.arena, body)
-            && super::capture_braced(source).is_some_and(|(rest, _)| rest.trim().is_empty())
+            && source.trim_start().starts_with('{')
         {
             return self.arena.push_node(CompactNode::MathAtom {
                 atom_type: MathAtomType::Ord,

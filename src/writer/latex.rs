@@ -4816,7 +4816,7 @@ fn write_nary_body(buf: &mut LatexBuffer, arena: &AstArena, body: NodeId) {
     {
         // A group that is one already, and an atom of another class, which a
         // group would make an ordinary one (`\sum\,`, `\sum\to`).
-        write_node(buf, arena, body);
+        write_bare_body(buf, arena, body);
     } else if let CompactNode::PreScripts { base, .. } = *arena.node(body)
         && has_visible_prescripts(arena, body)
         && !prescripts_written_bare(arena, base)
@@ -4834,9 +4834,29 @@ fn write_nary_body(buf: &mut LatexBuffer, arena: &AstArena, body: NodeId) {
     } else if crate::ast::atoms::braced_body_is_ordinary(arena, body) {
         // A group would be read as an ordinary atom of it
         // (`\int\overbrace{x}`, an operator with limits).
-        write_node(buf, arena, body);
+        write_bare_body(buf, arena, body);
     } else {
         write_braced(buf, arena, body);
+    }
+}
+
+/// An operator's body without a group of its own. One whose spelling begins
+/// with a group (`{\lneq^{\prime}}_{1}`, scripts on scripts) is read as an
+/// ordinary atom where a group makes one (`grouped_body`, with
+/// `atoms::braced_body_is_ordinary`), as TeX sets it: it is written as that
+/// atom, `{{\lneq^{\prime}}_{1}}`.
+fn write_bare_body(buf: &mut LatexBuffer, arena: &AstArena, body: NodeId) {
+    let start = buf.len();
+    write_node(buf, arena, body);
+    if !buf.stopped()
+        && !matches!(*arena.node(body), CompactNode::MathAtom { .. })
+        && crate::ast::atoms::braced_body_is_ordinary(arena, body)
+        && buf[start..].trim_start().starts_with('{')
+    {
+        buf.truncate_text(start);
+        buf.push('{');
+        write_node(buf, arena, body);
+        buf.push('}');
     }
 }
 
