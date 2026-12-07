@@ -489,6 +489,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   parentheses), reads a grouped space as an ordinary atom (`〖 〗`, was an
   inner one), writes a prime on a grouped operator as a superscript
   (`{-}'` is `−^′`) and no longer warns about `{}`, which U+200B keeps.
+- **Breaking (output):** UnicodeMath's invisible brackets `〖…〗` are TeX's
+  braces, a group, as UTN #28 section 3.18 has them ("an arbitrary
+  grouping", not displayed): the reader reads `x〖a+〗y`, `a〖+〗b` and
+  `〖∑ a〗` as an ordinary atom (LaTeX `x{a+}y`, `a\mathord{+}b`,
+  `{\sum a}`), `〖〗` as TeX's empty atom `{}` and a group around an
+  ordinary atom as that atom (`x〖x/x〗y` is `x\frac{x}{x}y`), where it read
+  an inner atom (`\mathinner`, 1.67pt wider on each side beside a letter).
+  A group around a symbol that takes no prime (`〖′〗′` is TeX `{'}'`) or
+  around a bar stays a group. A group in a base, a bound or an n-aryand
+  only groups, as before; one around a function's argument is a group as
+  anywhere else (`sin⁡〖x+y〗` is `\sin\mathord{x+y}`, the same width as
+  before).
+  The writer writes an ordinary atom around another atom in `〖…〗` (`{-}'`
+  is `〖−〗′`, `\frac{\mathord{-}}{b}` is `〖−〗/b`) instead of warning,
+  `\mathinner` with a warning that its class is lost, a prescripted group
+  as `(_c)〖xy〗`, which stays one operand under another prescript, and TeX's
+  empty atom with a script or an accent as `〖〖〗〗` (`{{}}^f x`), since
+  U+200B before a script leads what follows.
+  UTN #28 has the brackets "not displayed on build up", and Word builds
+  them up to nothing (OMML has no group). TeX's reading agrees with Word's
+  where the group holds several ordinary atoms, as Word writes it (an
+  n-aryand, a function's argument, `〖10〗^3`), but not where it holds or
+  starts or ends with another class: `a〖+〗b` and `a〖=〗b` are an
+  ordinary atom in TeX and a binary operator or relation in Word, and
+  `x〖sin x〗` and `f〖(x)〗g` are an ordinary atom in TeX and the function
+  and the fence in Word.
+- **Breaking (output):** quoted text in UnicodeMath is a factor of an
+  operand, as UTN #28 section 3.15 writes `"rate"="distance"/"time"`: a
+  fraction bar after it takes it as (part of) the numerator (`"t"/b` is
+  `\frac{\text{t}}{b}`, `x"t"/b` is `\frac{x\text{t}}{b}`), where the
+  reader read the bar and what follows as more text (`\text{t/b}`), and
+  sometimes the whole input. Text is still no n-aryand (`∏ 〖"t"_x〗`).
 - **Breaking (output):** leading scripts on a binary operator, relation or
   other non-ordinary atom keep its class, as TeX sets `x{}_b+y` (a binary
   `+`, 4.44pt wider than `x{{}_b+}y`): such a node is written without the
@@ -1333,6 +1365,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An `<mo>` of several operator glyphs that no package names as one symbol
+  (`≈≈`, `::=`, `−−`) is written to LaTeX as its class atom around each
+  glyph's command (`\mathrel{\approx\approx}`, `\mathrel{::=}`,
+  `\mathbin{--}`, was `\mathrel{≈≈}`, raw Unicode pdfLaTeX rejects, or a
+  row that read back as separate atoms), each glyph braced as an ordinary
+  atom when TeX would space it from its neighbour (`\mathrel{{=}{+}}`). A
+  glyph with no canonical command is spelled by the command of its class
+  (`\upuparrows`, `\circledast`). Brackets, large operators, combining
+  marks and variation selectors make no such run. The LaTeX reader reads a
+  class atom of glyphs TeX sets side by side back as one symbol of that
+  class, and the MathML writer marks the run with its class
+  (`<mo data-mjx-texclass="REL">≈≈</mo>`), as MathJax classes an unlisted
+  `<mo>` by its first glyph's range. An ordinary run of
+  TeX specials is no operator name (`<mo>##</mo>` is `\mathord{\#\#}`, was
+  `\operatorname{\#\#}`). A run the operator dictionary does not list has
+  the class of its first glyph alone (`<mo>∶≈≈</mo>` is
+  `\mathrel{\vcentcolon\approx\approx}`, was an ordinary atom). Layout
+  draws every glyph of a symbol of several (it drew the first one only),
+  without room for a variation selector (`&lvertneqq;`), a relation
+  mathtools composes (`\colonapprox`) with its glyphs 1.2mu closer, as
+  mathtools sets them. Zero `lspace` and `rspace` make such an `<mo>`
+  ordinary whichever glyph comes first (`<mo lspace="0" rspace="0">≈∶</mo>`
+  was a relation, `∶≈` ordinary).
+- An empty atom after a large operator with an empty body is written once:
+  `\sum^x{}a` gained a `{}` on every trip through MathML. A group of
+  ordinary atoms after such an operator is ended by `{}` as the atom it
+  leads is, so the spelling does not change when MathML drops its braces.
+- An ASCII operator glyph of a class its bare spelling is not read with is
+  written as its class atom (`\mathbin{"}`, `\mathrel{-}`, was `"` and
+  `-`, an ordinary atom and a binary operator).
+- A script on nothing after a large operator is its braced body on every
+  route (`\sum{{}_1}` read from MathML is `\sum {{}_{1}}`, was
+  `\sum\relax{}_{1}`), unless a second operator follows, which stays the
+  first one's body (`\sum {\int}{}^{2}`).
+- With `Config::function_intent`, an inner atom after a named function
+  (`\operatorname{s}\mathinner{x}`) is its argument as the content MathML
+  writes it as, so a second marked write equals the first.
+
 - The LaTeX reader reads every dimension pdfTeX reads, with TeX's value
   (TeX: The Program, §448-§458), in `\kern`, `\hskip`, `\mkern`, `\mskip`,
   `\hspace`, `\mspace`, `\rule`, `\raisebox`, `\genfrac`, `\above` and
@@ -1873,6 +1943,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **UnicodeMath/MathML style round-trips recover all 13 text styles.**
   `unstyled_char` now reverses BoldItalic, Script, BoldScript, Fraktur,
   BoldFraktur, and every SansSerif variant in addition to the original four.
+- The UnicodeMath writer sets apart what the reader's number lexer would
+  read as one number across two nodes: a number that starts with its
+  decimal point after a digit (`0 .1′`, `2 .5_3`, which the reader joined
+  into one number with the script), a number ending in its point before
+  digits (`2. 5′`), and a point of punctuation before a number or a
+  number before one (`b. .5′`, `.5 .(2)`). An ordinary point still goes
+  into a number with the digits next to it, which TeX draws the same
+  (`x=.25`, `1.5` of MathML `<mn>1</mn><mo>.</mo><mn>5</mn>`), but not
+  digits under a bound or an accent (`2. 2┬x`).
+- The UnicodeMath writer puts a bound above or below that starts with an
+  arrow in parentheses (`α┴(→̂)`), not only a bare arrow: the reader takes an
+  arrow first after `┴` or `┬` as a stretchy accent, and an accent after it
+  as that accent's (`α┴→̂` is `\hat{\overrightarrow{α}}`).
 
 ### Performance
 

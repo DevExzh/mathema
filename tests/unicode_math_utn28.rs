@@ -8,6 +8,8 @@ use mathema::{Format, convert};
 const EXAMPLES: &[(&str, &str)] = &[
     ("1/2", r"\frac{1}{2}"),
     ("abc/d", r"\frac{abc}{d}"),
+    // Section 3.15: quoted text is a factor of an operand.
+    ("\"rate\"=\"distance\"/\"time\"", r"\text{rate}= \frac{\text{distance}}{\text{time}}"),
     ("(a + c)/d", r"\frac{a+ c}{d}"),
     ("((a + c))/d", r"\frac{\left( a+c \right)}{d}"),
     ("a/(b+c/(d+f))", r"\frac{a}{b+ \frac{c}{d+ f}}"),
@@ -108,7 +110,6 @@ const GAPS: &[(&str, &str)] = &[
     ("⒨(a&b@c&d)", r"\begin{pmatrix} a & b \\ c & d \end{pmatrix}"),
     ("â", r"\hat{a}"),
     ("(a+b) ̂", r"\hat{a+b}"),
-    ("\"rate\"=\"distance\"/\"time\"", r"\text{rate}= \frac{\text{distance}}{\text{time}}"),
     ("⬆x", r"\smash{x}"),
     ("E=mc^2#(30)", r"E= m{c}^{2}\tag{30}"),
 ];

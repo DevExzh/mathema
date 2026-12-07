@@ -17,3 +17,4 @@ cc be440f8912d001656f72298aa003f43686681b904ad55dc39adb2f16ef768d09 # shrinks to
 cc b627b783756ce47d4b8329c74304d2ac251283bd5005b5940f036b990b0379ca # shrinks to source = "\\textcolor{red}{\\lim{{}\\sideset{}{^2}\\sum }}"
 cc 30db4d2a4109a62c1f2a00a4b19c8cf264e4881538d637775d372db857a037a4 # shrinks to source = "\\hat{\\frac{\\lim{\\textbullet}}{}}"
 cc d65021c67765ce899c0c0c6ede97f7a67bbe8338dfd93b821a5cd785f972b242 # shrinks to source = "{\\frac{}{'{{\\leq_1}}_2}}"
+cc 78ac37712cdcfed6f62ac1bf13780ac026c2394045f2ba76dfbad8a44cc0cc41 # shrinks to nodes = [Row([Superscript { base: Symbol(Ordinary, "\\"), sup: Symbol(BinaryOp, "%%") }])]

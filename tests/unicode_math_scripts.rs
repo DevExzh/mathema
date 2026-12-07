@@ -19,10 +19,10 @@ fn nary_fraction_boundaries_keep_empty_and_scripted_operators_scoped() {
     let scripted_unicode = convert(scripted_nary, Format::LaTeX, Format::UnicodeMath).unwrap();
     // Movable limits in a numerator are drawn as scripts, which `∑2` keeps
     // (UTN #28 section 3.4).
-    assert_eq!(scripted_unicode, "〖∑2_1^xxxx _x〗/x xx");
+    assert_eq!(scripted_unicode, "〖∑2_1^xxxx 〗_x/x xx");
     let scripted_back = convert(&scripted_unicode, Format::UnicodeMath, Format::MathML).unwrap();
     assert!(
-        scripted_back.contains("<mfrac><msub><msubsup>"),
+        scripted_back.contains(r#"<mfrac><msub><mrow data-mjx-texclass="ORD"><msubsup>"#),
         "{scripted_back}"
     );
 
@@ -90,12 +90,14 @@ const READS: &[(&str, &str, &str)] = &[
     ("x\u{200B}_1", "x〖〗_1", r"x{}_{1}"),
     // A script with no base is a leading script of what follows.
     ("_1 F_1", "(_1)F_1", r"{{}_{1}F_{1}}"),
-    // An empty leading script argument or base stays a group.
-    ("〖〗_1〖〗", "(_1)〖〗", r"{}_{1}\mathinner{}"),
-    ("〖〗^〖〗|", "(^〖〗)|", r"{{}^{\mathinner{}}|}"),
-    ("x^〖〗", "x^〖〗", r"x^{\mathinner{}}"),
-    // An invisible group around an empty-base script is kept.
-    ("〖〖〗_1〗y", "〖〖〗_1〗y", r"\mathinner{{}_{1}}y"),
+    // An empty leading script argument or base stays a group: TeX's empty
+    // atom.
+    ("〖〗_1〖〗", "(_1)〖〗", r"{{}_{1}{}}"),
+    ("〖〗^〖〗|", "(^〖〗)|", r"{{}^{{}}|}"),
+    ("x^〖〗", "x^〖〗", r"x^{{}}"),
+    // An invisible group around an empty-base script is TeX's group, set
+    // as the leading script of what follows (`{{}_1}y`).
+    ("〖〖〗_1〗y", "(_1)y", r"{{}_{1}y}"),
     // Scripts bind tighter than a fraction bar.
     ("x^2/y", "x^2/y", r"\frac{x^{2}}{y}"),
     ("a/b^2", "a/b^2", r"\frac{a}{b^{2}}"),
@@ -126,8 +128,8 @@ const READS: &[(&str, &str, &str)] = &[
     // A grouped denominator keeps its accent.
     ("x/〖ab〗̅", "x/〖ab〗̅", r"\frac{x}{\overline{ab}}"),
     // Empty operands are empty groups.
-    ("\u{200B}/y", "〖〗/y", r"\frac{\mathinner{}}{y}"),
-    ("√\u{200B}", "√〖〗", r"\sqrt{\mathinner{}}"),
+    ("\u{200B}/y", "〖〗/y", r"\frac{{}}{y}"),
+    ("√\u{200B}", "√〖〗", r"\sqrt{{}}"),
     ("\u{200B}̂", "〖〗̂", r"\hat{}"),
     // Adjacent numbers and a number after a fraction stay apart.
     ("1 12′", "1 12′", r"1{12}^{\prime}"),
@@ -255,8 +257,8 @@ const LATEX: &[&str] = &[
     "x^{\\prime}",
     "{}'",
     "x^{'}",
-    "a\\mathinner{}_1",
-    "{}^{\\mathinner{}}|",
+    "a{}_1",
+    "{}^{\\mathord{}}|",
     "{}^{\\prime}y",
     "{}_1 xy",
     "{}_1 \\frac{a}{b}",
@@ -269,7 +271,7 @@ const LATEX: &[&str] = &[
     "{ab}_1",
     "x\\prime",
     "x_1\\prime",
-    "\\mathinner{{}_1}y",
+    "{{}_1}y",
     "\\frac{x}{y^3}2",
     "{}_1\\frac{a}{b}",
     "\\frac{\\left(a+b\\right)}{c}",
@@ -513,7 +515,7 @@ fn a_sibling_prime_after_any_token_reads_back_a_sibling() {
         r"\hat{x}",
         r"\,",
         r"\quad",
-        r"\mathinner{\sum+}'",
+        r"\mathord{\sum+}'",
         r"\mathrm{\sum+}'",
         // Round 9: a branch of `\mathchoice`, text a styled run quotes, a
         // name ending in punctuation.
@@ -819,7 +821,7 @@ fn round_ten_spellings_read_back_on_every_route() {
         (
             Format::LaTeX,
             r"\bigl({\sum+}\prime\prime^n\bigr.",
-            "├1(∑ +├0 ║′┤0  ├0 ║′┤0 ^n┤1 ",
+            "├1(〖∑ +〗 ′′^n┤1 ",
         ),
         (Format::UnicodeMath, "x⏞", "⏞x"),
         (Format::UnicodeMath, "x⏞+y", "⏞x+y"),

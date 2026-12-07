@@ -347,6 +347,30 @@ fn a_second_write_marks_the_same() {
 }
 
 #[test]
+fn an_inner_atom_is_an_argument_as_the_content_it_is_written_as() {
+    // MathML has no inner class: `\mathinner{x}` is written `<mi>x</mi>`,
+    // which reads back as an operand. Unless the first write marks it too,
+    // the second marked write differs (`fuzz_latex_roundtrip`).
+    for (latex, count) in [
+        (r"\operatorname{s}\mathinner{x}", 1),
+        (r"\operatorname{s}\mathinner{x}+\operatorname{t}y", 2),
+        (r"\operatorname{s}\mathinner{\frac{a}{b}}", 1),
+    ] {
+        let parsed = from_latex(latex).unwrap();
+        let plain = parsed.to_mathml().unwrap();
+        let once = parsed.to_mathml_with(&on()).unwrap();
+        assert_eq!(applications(&once), count, "{latex}: {once}");
+        let reread = from_mathml(&once).unwrap();
+        assert_eq!(
+            reread.expr(),
+            from_mathml(&plain).unwrap().expr(),
+            "{latex}"
+        );
+        assert_eq!(reread.to_mathml_with(&on()).unwrap(), once, "{latex}");
+    }
+}
+
+#[test]
 fn a_row_with_the_same_intent_that_mathema_did_not_write_stays_a_row() {
     let negation =
         r#"<math><mi>a</mi><mrow intent="$f:function($x)"><mo>-</mo><mi>x</mi></mrow></math>"#;

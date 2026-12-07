@@ -406,6 +406,14 @@ pub(crate) fn mo_class(text: &str) -> MoClass {
         match single_char(trimmed) {
             Some(ch) => listed.or_else(|| crate::unicode::symbols::operator_glyph_kind(ch)),
             None if is_compound_relation(trimmed) => Some(SymbolKind::Relation),
+            // A run the list does not have is the class of its first glyph
+            // on its own (`∶≈≈` a relation, as `\vcentcolon\approx\approx`
+            // is in TeX), as a lone glyph is.
+            None if listed.is_none() && is_glyph_run(trimmed) => trimmed
+                .chars()
+                .next()
+                .and_then(crate::unicode::symbols::operator_glyph_kind)
+                .filter(|&kind| is_plain_listed_kind(Some(kind))),
             None => listed,
         }
     };
@@ -439,22 +447,82 @@ pub(crate) fn is_compound_relation(text: &str) -> bool {
     matches!(text.len(), 4 | 6) && COMPOUND_RELATIONS.contains(&text)
 }
 
-/// Whether an explicit `data-mjx-texclass` on `<mo>` replaces its default
-/// class: any lone glyph except listed fences, delimiters and
-/// large operators, which keep their reader-specific handling, and a
-/// relation a package composes of several glyphs.
-pub(crate) fn mo_texclass_overrides(text: &str, class: MoClass) -> bool {
+/// Whether `text` is several operator glyphs that no package names as one
+/// symbol (`≈≈`, `::=`, `−−`), each a relation, binary operator,
+/// punctuation or ordinary symbol that LaTeX's class atoms spell glyph by
+/// glyph: no letter, digit, space, combining mark or variation selector
+/// (`≨︀` is one glyph), no bracket and no large operator. Such an `<mo>` is
+/// one atom of its class, as TeX's `\mathrel{\approx\approx}` is, whatever
+/// class its first glyph has on its own.
+pub(crate) fn is_glyph_run(text: &str) -> bool {
+    let mut chars = text.chars();
+    chars.next().is_some()
+        && chars.next().is_some()
+        && !is_compound_relation(text)
+        && text.chars().all(|ch| {
+            !ch.is_alphanumeric()
+                && !ch.is_whitespace()
+                && !ch.is_control()
+                && !crate::writer::latex::is_combining_mark(ch)
+                && !crate::unicode::is_default_ignorable(ch)
+                && crate::writer::latex::is_run_glyph(ch)
+        })
+}
+
+/// Whether a class that a glyph run's first glyph has on the list leaves it
+/// a plain operator, whose class a marker or zero spacing may change: a
+/// relation, binary operator or punctuation, but no bracket or fence.
+fn is_plain_listed_kind(listed: Option<crate::ast::SymbolKind>) -> bool {
     use crate::ast::SymbolKind;
-    let text = text.trim();
-    if single_char(text).is_none() {
-        return class.kind == SymbolKind::Relation && is_compound_relation(text);
-    }
-    class.listed.is_none_or(|kind| {
+    listed.is_none_or(|kind| {
         matches!(
             kind,
             SymbolKind::Relation | SymbolKind::BinaryOp | SymbolKind::Punctuation
         )
     })
+}
+
+/// Whether an explicit `data-mjx-texclass` naming `marked` on `<mo>` replaces
+/// its default class: any lone glyph except listed fences, delimiters and
+/// large operators, which keep their reader-specific handling; a relation a
+/// package composes of several glyphs; and a [glyph run](is_glyph_run) made
+/// ordinary, binary, a relation or punctuation, the classes TeX's class
+/// atoms give it.
+pub(crate) fn mo_texclass_overrides(
+    text: &str,
+    class: MoClass,
+    marked: crate::ast::SymbolKind,
+) -> bool {
+    use crate::ast::SymbolKind;
+    let text = text.trim();
+    if single_char(text).is_none() {
+        return class.kind == SymbolKind::Relation && is_compound_relation(text)
+            || matches!(
+                marked,
+                SymbolKind::Ordinary
+                    | SymbolKind::BinaryOp
+                    | SymbolKind::Relation
+                    | SymbolKind::Punctuation
+            ) && is_plain_listed_kind(class.listed)
+                && is_glyph_run(text);
+    }
+    is_plain_listed_kind(class.listed)
+}
+
+/// Whether zero `lspace` and `rspace` make an `<mo>` ordinary. A lone glyph
+/// the list has keeps its reading, except a colon (KaTeX's `{:}`). Any other
+/// text is judged as a whole: a run of operator glyphs or a relation a
+/// package composes (`≈∶` as `∶≈`) is ordinary whichever glyph comes first,
+/// unless that glyph makes it a bracket or fence.
+pub(crate) fn mo_zero_spacing_is_ordinary(text: &str, class: MoClass) -> bool {
+    let text = text.trim();
+    if class.listed.is_none() {
+        return true;
+    }
+    if single_char(text).is_some() {
+        return text == ":";
+    }
+    is_plain_listed_kind(class.listed) && (is_glyph_run(text) || is_compound_relation(text))
 }
 
 /// The class an `<mo>` marked `data-mjx-texclass="…"` with this `kind` reads
@@ -488,11 +556,14 @@ pub(crate) fn texclass_kind(name: &str) -> Option<crate::ast::SymbolKind> {
 
 /// The `data-mjx-texclass` a writer must put on `<mo>text</mo>` so it reads
 /// back with class `kind`, or `None` when the default reading already gives
-/// `kind` (or no marker can change it).
+/// `kind` (or no marker can change it). A run of glyphs is always marked:
+/// MathJax classes an unlisted `<mo>` by the range of its first glyph
+/// (`≈≈` and `..` as binary operators), not by the first glyph the list has.
 pub(crate) fn mo_texclass_marker(text: &str, kind: crate::ast::SymbolKind) -> Option<&'static str> {
     let marker = texclass_name(kind)?;
     let class = mo_class(text);
-    if class.kind == kind || !mo_texclass_overrides(text, class) {
+    let unmarked = class.kind == kind && !is_glyph_run(text);
+    if unmarked || !mo_texclass_overrides(text, class, kind) {
         return None;
     }
     Some(marker)

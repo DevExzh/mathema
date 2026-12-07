@@ -3063,15 +3063,13 @@ impl<'a> MathmlCompactParser<'a> {
         // content may carry an explicit opening or closing spacing class.
         let marked_bar = vertical_line && attrs.non_fence;
         if let Some(marked_kind) = attrs.symbol_kind.filter(|&kind| {
-            crate::unicode::operators::mo_texclass_overrides(name, class)
+            crate::unicode::operators::mo_texclass_overrides(name, class, kind)
                 || marked_bar && matches!(kind, SymbolKind::Open | SymbolKind::Close)
         }) {
             kind = marked_kind;
         } else if attrs.zero_lspace
             && attrs.zero_rspace
-            // A colon without its spaces is KaTeX's `{:}`; other listed
-            // glyphs keep their reading.
-            && (class.listed.is_none() || name == ":")
+            && crate::unicode::operators::mo_zero_spacing_is_ordinary(name, class)
             || marked_bar && attrs.fixed_literal && attrs.form == FenceRole::Inferred
         {
             kind = SymbolKind::Ordinary;

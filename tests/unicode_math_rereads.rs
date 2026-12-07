@@ -38,8 +38,12 @@ fn rows_n_aryands_and_scripted_bases_read_back() {
         ("∑〖^n⌉〗", "∑ 〖〖〗^n⌉〗"),
         // A script on a base with leading scripts, as a numerator.
         ("〖_2⟨〗⁻¹¦y", "〖(_2)⟨〗^−1¦y"),
-        // An invisible group is an inner atom, which reads back as one.
-        ("x〖x/x〗y", "x〖x/x〗y"),
+        // An invisible group is TeX's group: around a fraction, the
+        // fraction itself.
+        ("x〖x/x〗y", "x x/x y"),
+        // Around an operator, an ordinary atom, which reads back as one.
+        ("x〖+〗y", "x〖+〗y"),
+        ("x〖a+〗y", "x〖a+〗y"),
     ] {
         assert_eq!(rereads(input, Format::UnicodeMath), written, "{input}");
         let read = from_unicode_math(input).unwrap();

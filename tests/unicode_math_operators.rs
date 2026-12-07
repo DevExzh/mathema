@@ -686,7 +686,7 @@ const OPERANDS: &[(&str, &str, &str)] = &[
     (
         r"{\left|a\right|}_1",
         "〖├|a┤|〗_1",
-        r"\mathinner{\left| a \right|}_{1}",
+        r"{\left| a \right|}_{1}",
     ),
     (
         r"\frac{\left|a\right|}{\left|b\right|}",
@@ -710,17 +710,17 @@ const OPERANDS: &[(&str, &str, &str)] = &[
         r"\sqrt[n]{\sum\limits_i a}xx",
     ),
     (r"\sqrt[4]{x}", "∜x", r"\sqrt[4]{x}"),
-    (
-        r"{\sideset{_1}{}{x}}_2",
-        "〖(_1)x〗_2",
-        r"\mathinner{{{}_{1}x}}_{2}",
-    ),
-    (r"\sqrt[n]{{}}", "√(n&〖〗)", r"\sqrt[n]{\mathinner{}}"),
-    (r"\hat{\,}", "〖 〗̂", r"\hat{\mathinner{\,}}"),
+    (r"{\sideset{_1}{}{x}}_2", "〖(_1)x〗_2", r"{{{}_{1}x}}_{2}"),
+    (r"\sqrt[n]{{}}", "√(n&〖〗)", r"\sqrt[n]{{}}"),
+    (r"\hat{\,}", "〖 〗̂", r"\hat{\,}"),
     (r"\frac{a\dagger}{b}", "(a†)/b", r"\frac{a\dagger}{b}"),
     (r"\sideset{_1}{}{s}in", "(_1)s in", r"{{}_{1}s}in"),
     (r"a-\frac{b}{c}", "a−b/c", r"a- \frac{b}{c}"),
-    (r"\frac{\mathord{-}}{b}", "(−)/b", r"\frac{-}{b}"),
+    (
+        r"\frac{\mathord{-}}{b}",
+        "〖−〗/b",
+        r"\frac{\mathord{-}}{b}",
+    ),
     (
         r"\frac{{\sum a}^2}{b}",
         "〖∑ a〗^2/b",
@@ -803,7 +803,7 @@ const OPERANDS: &[(&str, &str, &str)] = &[
         r"∑_i 〖s in〗 b",
         r"\sum\limits_i {sin}b",
     ),
-    (r"\mathinner{log}x", r"〖l og〗x", r"\mathinner{log}x"),
+    (r"\mathinner{log}x", r"〖l og〗x", r"\mathord{log}x"),
     (
         r"\int {max}\,dx",
         r"∫ 〖m ax〗 dx",

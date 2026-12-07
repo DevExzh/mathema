@@ -2804,6 +2804,8 @@ fn symbol_attributes(
     }
     if let Some(marker) = marker {
         attribute("data-mjx-texclass", marker);
+        // Only an ordinary marker carries its spacing: MathJax adds an
+        // explicit `lspace`/`rspace` to the class's own spacing.
         if marker == "ORD" {
             attribute("lspace", "0em");
             attribute("rspace", "0em");
@@ -4113,10 +4115,11 @@ fn applied_atom(atom: MathAtomType) -> Applied {
 }
 
 /// A class atom whose class MathML has no way to write (`\mathbin{x}`,
-/// `\mathord{x}`) is written as its content, which is then what is read back
-/// (`<mi>x</mi>`, an operand): the content's class, not the atom's.
+/// `\mathord{x}`, `\mathinner{x}`) is written as its content, which is then
+/// what is read back (`<mi>x</mi>`, an operand): the content's class, not
+/// the atom's. An inner atom is always written so.
 fn applied_atom_content(atom: MathAtomType, written_as_content: bool, content: Applied) -> Applied {
-    if written_as_content && atom_symbol_kind(atom).is_some() {
+    if atom == MathAtomType::Inner || written_as_content && atom_symbol_kind(atom).is_some() {
         content
     } else {
         applied_atom(atom)
