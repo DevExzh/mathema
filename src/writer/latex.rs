@@ -3904,23 +3904,7 @@ fn write_symbol_spelling(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) {
             // `\&` is an ordinary atom; KaTeX's `\And` is its binary form.
             '&' if kind == SymbolKind::BinaryOp => buf.push_str("\\And"),
             ':' if kind == SymbolKind::Punctuation => buf.push_str("\\colon"),
-            // A `/` is ordinary in math, a `:` a relation.
-            '/' => write_class_char(buf, kind, ch),
-            ':' if kind != SymbolKind::Relation => write_class_char(buf, kind, ch),
-            '\'' | '`' | '\\' | '^' | '_' | '~' | '\0'..=' ' | '\u{7F}' => {
-                write_class_char(buf, kind, ch)
-            },
-            // A glyph the reader classes otherwise keeps its class in its
-            // class atom (`\mathbin{"}`, as `"` alone is ordinary).
-            // Braces have their own spelling, and letters and digits stay
-            // themselves.
-            _ if explicit_class_wrapper(kind).is_some()
-                && ch.is_ascii_punctuation()
-                && !matches!(ch, '{' | '}')
-                && crate::unicode::symbols::ascii_class(ch) != Some(kind) =>
-            {
-                write_class_char(buf, kind, ch)
-            },
+            _ if ascii_in_class_atom(kind, ch) => write_class_char(buf, kind, ch),
             _ => {
                 write_char(buf, ch, Place::Class);
             },
@@ -4023,6 +4007,27 @@ fn write_class_char(buf: &mut LatexBuffer, kind: SymbolKind, ch: char) {
     write_char(buf, ch, Place::Class);
     if wrapper.is_some() {
         buf.push('}');
+    }
+}
+
+/// Whether the symbol writer spells the ASCII `ch` of `kind` as
+/// `write_class_char` does, in the class command when `kind` has one (past
+/// the spellings of its own it tries first: `\ldotp`, `\And`, `\colon`).
+fn ascii_in_class_atom(kind: SymbolKind, ch: char) -> bool {
+    match ch {
+        // A `/` is ordinary in math, a `:` a relation.
+        '/' => true,
+        ':' => kind != SymbolKind::Relation,
+        '\'' | '`' | '\\' | '^' | '_' | '~' | '\0'..=' ' | '\u{7F}' => true,
+        // A glyph the reader classes otherwise keeps its class in its class
+        // atom (`\mathbin{"}`, as `"` alone is ordinary). Braces have their
+        // own spelling, and letters and digits stay themselves.
+        _ => {
+            explicit_class_wrapper(kind).is_some()
+                && ch.is_ascii_punctuation()
+                && !matches!(ch, '{' | '}')
+                && crate::unicode::symbols::ascii_class(ch) != Some(kind)
+        },
     }
 }
 
@@ -5597,9 +5602,13 @@ fn symbol_is_class_atom(kind: SymbolKind, ch: char) -> bool {
         SymbolKind::LargeOp | SymbolKind::Ordinary => false,
         // As `write_symbol_spelling` spells it: a command of the class (the
         // canonical one, another of the same glyph, a package's), or the
-        // minus sign's hyphen, or an invisible operator's empty atom.
+        // minus sign's hyphen (a relation's in `\mathrel`), or an invisible
+        // operator's empty atom.
+        SymbolKind::Relation | SymbolKind::BinaryOp if ch == '\u{2212}' => {
+            kind == SymbolKind::Relation
+        },
         SymbolKind::Relation | SymbolKind::BinaryOp if !ch.is_ascii() => {
-            if matches!(ch, '\u{2212}' | '\u{2061}'..='\u{2064}')
+            if matches!(ch, '\u{2061}'..='\u{2064}')
                 || crate::unicode::symbols::command_for_class(ch, kind).is_some()
             {
                 return false;
@@ -5619,10 +5628,19 @@ fn symbol_is_class_atom(kind: SymbolKind, ch: char) -> bool {
                 },
             }
         },
-        _ => matches!(
-            escape::spelling(ch, Place::Class),
-            Spelling::Token | Spelling::Code
-        ),
+        // A character token, or an ASCII glyph in its class command.
+        _ => {
+            matches!(
+                escape::spelling(ch, Place::Class),
+                Spelling::Token | Spelling::Code
+            ) || (ch.is_ascii()
+                && explicit_class_wrapper(kind).is_some()
+                && !matches!(
+                    (ch, kind),
+                    ('.' | ':', SymbolKind::Punctuation) | ('&', SymbolKind::BinaryOp)
+                )
+                && ascii_in_class_atom(kind, ch))
+        },
     }
 }
 
@@ -5885,7 +5903,7 @@ mod tests {
         use super::{LatexBuffer, LossReport, symbol_is_class_atom, write_symbol_spelling};
         use crate::ast::SymbolKind;
         use crate::error::LatexProfile;
-        for ch in (0x80..0x11_0000).filter_map(char::from_u32) {
+        for ch in (0..0x11_0000).filter_map(char::from_u32) {
             for (kind, wrapper) in [
                 (SymbolKind::Relation, "\\mathrel{"),
                 (SymbolKind::BinaryOp, "\\mathbin{"),
