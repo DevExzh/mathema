@@ -2111,27 +2111,9 @@ fn normalize_compact_node_with_identifiers(
             normalize_compact_node_with_identifiers(arena, script, d, rules)?;
             normalize_compact_node_with_identifiers(arena, script_script, d, rules)?;
         },
-        CompactNode::MathAtom { atom_type, content } => {
+        CompactNode::MathAtom { content, .. } => {
             normalize_compact_node_with_identifiers(arena, content, d, rules)?;
-            // A class atom of operator glyphs is one symbol of its class, as
-            // the reader reads it (`\mathrel{\approx\approx}`); so is one
-            // that is such a run only once normalized
-            // (`\mathrel{\approx\approx\color{}}`, the empty color dropped).
-            if let Some((kind, text)) =
-                crate::latex::parse::glyph_run_text(arena, atom_type, content)
-            {
-                let sid = arena.push_str(&text);
-                *arena.node_mut_in_place(id) = CompactNode::Symbol(kind, sid);
-                return Ok(());
-            }
-            // So are they in a class atom's argument (`\mathord{{}_{2}\lneq}`),
-            // which `\sideset` in one writes so: the atom's class is its own
-            // either way.
-            if is_classed_prescripts(arena, content) {
-                let span = arena.push_children(&[content])?;
-                let content = arena.push_node(CompactNode::Row(span));
-                *arena.node_mut_in_place(id) = CompactNode::MathAtom { atom_type, content };
-            }
+            settle_class_atom(arena, id)?;
         },
         CompactNode::StructuredOperator { content, .. } => {
             normalize_compact_node_with_identifiers(arena, content, d, rules.in_name())?;
@@ -2519,6 +2501,30 @@ pub(crate) fn group_edges_keep_class(arena: &AstArena, children: &[NodeId]) -> b
 fn is_classed_prescripts(arena: &AstArena, id: NodeId) -> bool {
     matches!(*arena.node(id), CompactNode::PreScripts { base, .. }
         if crate::ast::atoms::braces_make_ordinary(arena, base))
+}
+
+/// Give the class atom at `id` the form the reader gives its spelling,
+/// once what it holds is settled (normalized, or colors the LaTeX writer
+/// does not write dropped from it):
+/// - A class atom of operator glyphs is one symbol of its class, as the
+///   reader reads `\mathrel{\approx\approx}`; so is one that is such a run
+///   only without an empty color (`\mathord{=\in\color{}}`).
+/// - Leading scripts on an atom of another class are their group in it, as
+///   the reader reads `\mathord{{}_{2}\lneq}` and as TeX sets a color
+///   (see the `Color` arm); `\sideset` in a class atom gives them bare.
+pub(crate) fn settle_class_atom(arena: &mut AstArena, id: NodeId) -> crate::error::Result<()> {
+    let CompactNode::MathAtom { atom_type, content } = *arena.node(id) else {
+        return Ok(());
+    };
+    if let Some((kind, text)) = crate::latex::parse::glyph_run_text(arena, atom_type, content) {
+        let sid = arena.push_str(&text);
+        *arena.node_mut_in_place(id) = CompactNode::Symbol(kind, sid);
+    } else if is_classed_prescripts(arena, content) {
+        let span = arena.push_children(&[content])?;
+        let content = arena.push_node(CompactNode::Row(span));
+        *arena.node_mut_in_place(id) = CompactNode::MathAtom { atom_type, content };
+    }
+    Ok(())
 }
 
 /// Whether the one node of a group keeps the group around it: a declaration

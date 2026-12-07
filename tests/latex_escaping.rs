@@ -1774,6 +1774,63 @@ fn ordinary_operators_keep_their_row_through_mathml() {
     }
 }
 
+/// A color the writer does not write leaves its content as an ordinary atom
+/// or a group, and a class atom it was in is then written as the reader reads
+/// that spelling: a run of glyphs as its symbol, leading scripts on an atom of
+/// another class in their group. pdfLaTeX sets the colored and the written
+/// forms alike (`a{\color{red}\to\to}_1b` and
+/// `a\mathord{\rightarrow\rightarrow}_{1}b` are 34.06pt,
+/// `a{\mathrel{+\color{red}-}}b` and `a\mathord{\mathrel{+-}}b` 25.13pt,
+/// `a\textcolor{red}{{}_1;}b` and `a\mathord{{}_{1};}b` 16.84pt).
+#[test]
+fn class_atoms_without_their_colors_are_read_as_written() {
+    // Conversion drops such a color before it normalizes, as the group of
+    // its content, where the writer alone writes the ordinary atom; TeX
+    // sets the two spellings alike.
+    for (source, written, converted) in [
+        (
+            r"{\color{}\to\to}_1",
+            r"\mathord{\rightarrow\rightarrow}_{1}",
+            r"{\rightarrow \rightarrow}_{1}",
+        ),
+        (
+            r"\textcolor{}{\to\equiv}^2",
+            r"\mathord{\rightarrow\equiv}^{2}",
+            r"{\rightarrow \equiv}^{2}",
+        ),
+        (
+            r"a\textcolor{}{_1;}b",
+            r"a\mathord{{}_{1};}b",
+            r"a {{}_{1};}b",
+        ),
+    ] {
+        let [heap, compact] = normalized_latex(source).expect("reads");
+        assert_eq!((&*heap, &*compact), (written, written), "{source}");
+        assert_eq!(
+            normalized_latex(written).expect("reads back"),
+            [heap, compact]
+        );
+        let once =
+            mathema::convert(source, mathema::Format::LaTeX, mathema::Format::LaTeX).unwrap();
+        assert_eq!(once, converted, "{source}");
+        let twice =
+            mathema::convert(&once, mathema::Format::LaTeX, mathema::Format::LaTeX).unwrap();
+        assert_eq!(twice, once, "{source}");
+    }
+    for (source, expected) in [
+        (r"{\mathrel{+\color{}-}}", r"\mathord{\mathrel{+-}}"),
+        (r"\mathord{/\color{}\times}^2", r"\mathord{/\times}^{2}"),
+        (r"\mathord\textcolor{}{_1;}", r"\mathord{{}_{1};}"),
+        (r"a\mathrel{\textcolor{}{_1;}}b", r"a\mathrel{{}_{1};} b"),
+        (
+            r"\mathord\textcolor{}{^2\mathclose{}}",
+            r"\mathord{{}^{2}\mathclose{}}",
+        ),
+    ] {
+        assert_written_stably(source, expected);
+    }
+}
+
 /// A group around an operator whose scripts are empty is an ordinary atom
 /// (`a{\prod^{}}b`, 19.52pt in pdfLaTeX; `a\mathord{\prod}b`, 19.02pt, lacks
 /// only the empty script's \scriptspace). The empty scripts are not written,
@@ -3189,6 +3246,10 @@ fn arb_latex() -> impl Strategy<Value = String> {
         r"\mathrel{\sideset{^2}{}-}",
         r"\mathord{=\in\color{}}",
         r"\mathrel{\approx\approx\color{}}",
+        r"{\mathrel{+\color{}-}}",
+        r"\textcolor{}{\to\equiv}",
+        r"\mathord\textcolor{}{_1;}",
+        r"\mathbin{\textcolor{}{^2\lneq}}",
     ])
     .prop_map(String::from);
     leaf.prop_recursive(4, 40, 5, |inner| {
