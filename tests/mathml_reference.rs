@@ -793,10 +793,13 @@ fn a_function_after_a_large_operator_is_spaced_not_its_scripts() {
 
 #[test]
 fn an_empty_atom_beside_a_function_is_kept() {
-    // `〖〗` is an empty inner atom, written as an empty `<mrow>`: after a
-    // function's name it is no argument, and it reads back as itself.
+    // `〖〗` is TeX's empty atom `{}`, written as MathJax's empty ORD row:
+    // after a function's name it is no argument, and it reads back as itself.
     let built = convert("sec〖〗x", UnicodeMath, MathML).unwrap();
-    assert_eq!(inner(&built), "<mi>sec</mi><mrow></mrow><mi>x</mi>");
+    assert_eq!(
+        inner(&built),
+        r#"<mi>sec</mi><mrow data-mjx-texclass="ORD"></mrow><mi>x</mi>"#
+    );
     let again = from_mathml(&built).unwrap().to_mathml().unwrap();
     assert_eq!(again, built);
 }

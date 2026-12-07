@@ -2543,7 +2543,7 @@ fn braced_atoms_survive_every_format() {
         (r"a{}^2{\quad}b", UnicodeMath, r"a {{}^{2}{\quad }}b"),
         (r"{}^2{}", UnicodeMath, r"{{}^{2}{}}"),
         (r"a{~}^2b", UnicodeMath, r"a{\ }^{2}b"),
-        (r"{-}'", UnicodeMath, r"-^{\prime}"),
+        (r"{-}'", UnicodeMath, r"{\mathord{-}}^{\prime}"),
         // A scripted space in its group is one factor of a fraction.
         (r"\frac{{\,}_{x}}{x}", UnicodeMath, r"\frac{{\,}_x}{x}"),
         // Leading scripts on an operator in braces.

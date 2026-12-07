@@ -1,0 +1,264 @@
+//! UnicodeMath that `fuzz_unicode_math_roundtrip` found written so that it
+//! read back otherwise: each input is checked as the fuzz target checks raw
+//! UnicodeMath, its spelling through `convert()` is pinned, and it reads back
+//! the same through LaTeX and MathML.
+
+use mathema::{Format, convert, from_latex, from_mathml};
+
+#[path = "support/unicode_math_roundtrip.rs"]
+#[allow(dead_code)]
+mod support;
+
+/// `input` written as UnicodeMath, after checking that it reads back as it
+/// was on every route.
+fn settles(input: &str) -> String {
+    if let Some((kind, what)) = support::check(input, Format::UnicodeMath) {
+        panic!("{kind} of UnicodeMath {input}\n  {what}");
+    }
+    let mathml = |unicode: &str| {
+        let mathml = convert(unicode, Format::UnicodeMath, Format::MathML).unwrap();
+        support::structure(&convert(&mathml, Format::MathML, Format::MathML).unwrap())
+    };
+    let wanted = mathml(input);
+    let written = convert(input, Format::UnicodeMath, Format::UnicodeMath).unwrap();
+    assert_eq!(mathml(&written), wanted, "{input} written {written}");
+    for via in [Format::LaTeX, Format::MathML] {
+        let there = convert(&written, Format::UnicodeMath, via).unwrap();
+        // What the writer reports lost is not expected back (MathML's
+        // `<mover>` on a letter is a movable bound, `α^β`).
+        let read = match via {
+            Format::LaTeX => from_latex(&there),
+            _ => from_mathml(&there),
+        }
+        .unwrap();
+        let (back, losses) = read.to_unicode_math_with_diagnostics().unwrap();
+        if !losses.is_empty() {
+            continue;
+        }
+        assert_eq!(
+            mathml(&back),
+            wanted,
+            "{input} through {via:?}: {there} / {back}"
+        );
+        // It settles, as the fuzz target asks: written again, it is written
+        // the same.
+        let again = convert(&back, Format::UnicodeMath, Format::UnicodeMath).unwrap();
+        assert_eq!(
+            convert(&again, Format::UnicodeMath, Format::UnicodeMath).unwrap(),
+            again,
+            "{input} through {via:?}: {back}"
+        );
+    }
+    written
+}
+
+#[test]
+fn an_accent_on_an_arrow_above_or_below_stays_on_the_arrow() {
+    // An arrow first after `┴` or `┬` is a stretchy accent, and an accent
+    // after it that accent's (`α┴→̂` is `\hat{\overrightarrow{α}}`): an arrow
+    // with an accent above something is written in parentheses.
+    for (input, written) in [
+        ("α┴α┴→̂α┴α┴", "α┴(α┴(→̂)) \"α┴α┴\""),
+        ("α┴(→̂)", "α┴(→̂)"),
+        ("α┬(→̂)", "α┬(→̂)"),
+        // A bare arrow is the accent, and one in parentheses the bound.
+        ("α┴→̂", "〖α┴→〗̂"),
+        ("α┴(→)", "α┴(→)"),
+    ] {
+        assert_eq!(settles(input), written, "{input}");
+    }
+}
+
+#[test]
+fn a_number_after_a_number_stays_apart() {
+    // The reader joins digits and a point after them into one number: a
+    // number that starts with its point is set apart from a digit before it
+    // where it keeps a script of its own.
+    for (input, written) in [
+        ("! 0 .100'", "!0 .100′"),
+        ("0 .1^2", "0 .1^2"),
+        ("2 .5_3", "2 .5_3"),
+        ("x_1 .5", "x_1 .5"),
+        ("1.5 .5", "1.5 .5"),
+        // Unscripted, they are one number either way.
+        ("0 .100", "0.100"),
+        ("1. 5", "1.5"),
+    ] {
+        assert_eq!(settles(input), written, "{input}");
+    }
+}
+
+#[test]
+fn an_invisible_group_is_a_tex_group() {
+    // UTN #28 section 3.18: `〖…〗` delimits an arbitrary grouping, not
+    // displayed, which is TeX's `{…}`: an ordinary atom, not an inner one.
+    for (input, written, latex) in [
+        ("x〖a+〗y", "x〖a+〗y", r"x\mathord{a+}y"),
+        ("a〖+〗b", "a〖+〗b", r"a\mathord{+}b"),
+        ("a〖∑ x〗b", "a〖∑ x〗b", r"a{\sum\limits x}b"),
+        ("x〖a+b〗y", "x〖a+b〗y", r"x\mathord{a+ b}y"),
+        // TeX's empty atom.
+        ("a〖〗=b", "a\u{200B}=b", r"a{}= b"),
+        // A group around an ordinary atom is that atom.
+        ("x〖x/x〗y", "x x/x y", r"x\frac{x}{x}y"),
+        ("x〖a〗y", "xay", r"xay"),
+        // An empty group before function apply and a script is the
+        // script's empty base, as before a script (UTN #28 section 3.5).
+        ("〖〗\u{2061}₁∫", "(_1)∫ ", r"{}_{1}\int\nolimits"),
+        // So is one before a script character in a script.
+        ("1|_〖〗₁b", "1|_((_1)b)", r"1|_{{{}_{1}b}}"),
+        // A group in a base or an n-aryand only groups.
+        ("〖a+b〗^2", "〖a+b〗^2", r"{a+ b}^{2}"),
+        ("∑〖a+b〗", "∑ 〖a+b〗", r"\sum\limits {a+ b}"),
+    ] {
+        assert_eq!(settles(input), written, "{input}");
+        assert_eq!(
+            convert(input, Format::UnicodeMath, Format::LaTeX).unwrap(),
+            latex,
+            "{input}"
+        );
+        assert!(!latex.contains("mathinner"));
+    }
+    // An inner atom is still written in a group, with a warning.
+    let read = from_latex(r"x\mathinner{a+b}y").unwrap();
+    let (written, losses) = read.to_unicode_math_with_diagnostics().unwrap();
+    assert_eq!(written, "x〖a+b〗y");
+    assert!(
+        losses
+            .iter()
+            .any(|loss| loss.message.contains(r"\mathinner")),
+        "{losses:?}"
+    );
+}
+
+/// `input` in `from` written as UnicodeMath, after checking that it reads
+/// back as it was.
+fn settles_from(input: &str, from: Format) -> String {
+    if let Some((kind, what)) = support::check(input, from) {
+        panic!("{kind} of {from:?} {input}\n  {what}");
+    }
+    convert(input, from, Format::UnicodeMath).unwrap()
+}
+
+#[test]
+fn text_is_a_factor_of_a_fraction() {
+    // UTN #28 section 3.15 writes "rate"="distance"/"time": quoted text is
+    // a factor of an operand, so a fraction bar after it takes it (and a
+    // group around it) as the numerator, not as more text.
+    for (input, written, latex) in [
+        ("\"t\"/b", "\"t\"/b", r"\frac{\text{t}}{b}"),
+        ("〖\"t\"〗/b", "\"t\"/b", r"\frac{\text{t}}{b}"),
+        ("〖\"rate\"〗/2", "\"rate\"/2", r"\frac{\text{rate}}{2}"),
+        ("v=〖\"d\"〗/t", "v=\"d\"/t", r"v= \frac{\text{d}}{t}"),
+        (
+            "〖\"distance\"〗/〖\"time\"〗",
+            "\"distance\"/\"time\"",
+            r"\frac{\text{distance}}{\text{time}}",
+        ),
+        ("x〖\"t\"〗/b", "(x \"t\")/b", r"\frac{x\text{t}}{b}"),
+        ("\"t\"_2/b", "\"t\"_2/b", r"\frac{{\text{t}}_{2}}{b}"),
+        ("a/\"t\"", "a/\"t\"", r"\frac{a}{\text{t}}"),
+        // Nothing around it turns into text.
+        (
+            "■(b&(_√〖\"t\"〗^2/10))",
+            "■(b&((_(√))\"t\"^2/10))",
+            r"\begin{matrix} b & \left( \frac{{{}_{\surd}{\text{t}}^{2}}}{10} \right) \end{matrix}",
+        ),
+        (
+            "〖b〗^((a)!〖\"t\"〗〖α+β〗/α∞)",
+            "b^(((a)! \"t\"〖α+β〗)/α∞)",
+            r"b^{\frac{\left( a \right)!\text{t}\mathord{\alpha+ \beta}}{\alpha}\infty}",
+        ),
+    ] {
+        assert_eq!(settles(input), written, "{input}");
+        assert_eq!(
+            convert(input, Format::UnicodeMath, Format::LaTeX).unwrap(),
+            latex,
+            "{input}"
+        );
+    }
+}
+
+#[test]
+fn leading_scripts_on_leading_scripts_stay_one_operand() {
+    // A prescripted group is the base of a prescript before it: it is
+    // written `(_c)〖…〗`, one operand, not `〖〗_c〖…〗`, two.
+    for (input, written) in [
+        ("(_a)(_c)〖xy〗", "(_a)(_c)〖xy〗"),
+        ("(_a^b)(_c^d)〖xy〗", "(_a^b)(_c^d)〖xy〗"),
+        ("(_a)〖(_c)〖xy〗〗", "(_a)(_c)〖xy〗"),
+        ("(_c)〖xy〗", "(_c)〖xy〗"),
+        ("a〖〗^2〖 〗b", "a(^2)〖〗b"),
+    ] {
+        assert_eq!(settles(input), written, "{input}");
+    }
+    assert_eq!(
+        settles_from(r"a{}^2{\quad}b", Format::LaTeX),
+        "a(^2)〖\u{2003}〗b"
+    );
+}
+
+#[test]
+fn a_grouped_prime_takes_a_prime() {
+    // A group around a symbol that takes no prime is TeX's group, which
+    // does (`{'}'`): the prime after it is its superscript.
+    assert_eq!(settles("〖′〗′"), "〖′〗′");
+    assert_eq!(
+        convert("〖′〗′", Format::UnicodeMath, Format::LaTeX).unwrap(),
+        r"{\mathord{\prime}}^{\prime}"
+    );
+    assert_eq!(settles("′′"), "′′");
+}
+
+#[test]
+fn numbers_written_next_to_each_other_stay_apart() {
+    // Where the reader's number lexer would read one number across two
+    // nodes, a space sets them apart.
+    for (input, written) in [
+        ("b.〖.5〗′", "b. .5′"),
+        ("x.〖.5〗′", "x. .5′"),
+        ("〖.5〗.(2)", ".5 .(2)"),
+        // An ordinary point goes into the number as TeX reads it.
+        ("x=.25", "x=.25"),
+    ] {
+        assert_eq!(settles(input), written, "{input}");
+    }
+    // LaTeX writes `2.5^{\prime}`, which TeX sets the same and its reader
+    // reads as one number, so only the UnicodeMath routes are checked.
+    assert_eq!(settles_from("〖2.〗5′", Format::UnicodeMath), "2. 5′");
+    for (input, from, written) in [
+        ("b.{.5}'", Format::LaTeX, "b.〖.5〗′"),
+        (
+            "<math><mn>2.</mn><msup><mn>5</mn><mo>′</mo></msup></math>",
+            Format::MathML,
+            "2. 5′",
+        ),
+        (
+            "<math><mi>b</mi><mo>.</mo><msup><mn>.5</mn><mo>′</mo></msup></math>",
+            Format::MathML,
+            "b. .5′",
+        ),
+        (
+            "<math><mn>1</mn><mo>.</mo><mn>5</mn></math>",
+            Format::MathML,
+            "1.5",
+        ),
+    ] {
+        assert_eq!(settles_from(input, from), written, "{input}");
+    }
+}
+
+#[test]
+fn an_empty_atom_with_a_script_is_not_a_leading_script() {
+    // U+200B or `〖〗` before a script is the script's empty base, which
+    // leads what follows: TeX's empty atom `{{}}` with a script is written
+    // in a group.
+    for (input, written) in [
+        ("〖〖〗〗^f x", "〖〖〗〗^f x"),
+        ("〖〖〗〗_a x", "〖〖〗〗_a x"),
+    ] {
+        assert_eq!(settles(input), written, "{input}");
+    }
+    assert_eq!(settles_from("{{}}^f x", Format::LaTeX), "〖〖〗〗^f x");
+    assert_eq!(settles_from("{{}}_a x", Format::LaTeX), "〖〖〗〗_a x");
+}
