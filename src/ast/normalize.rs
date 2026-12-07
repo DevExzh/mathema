@@ -344,11 +344,45 @@ fn ordinary_operator_body(arena: &mut AstArena, content: NodeId) {
 /// node: the trees from both agree. An operator taken as a body takes the node after it first, as the
 /// reader nests `\sum\int x`, up to [`MAX_OPERATOR_BODY_NESTING`].
 fn attach_operator_bodies(arena: &mut AstArena, list: &mut SmallVec<[NodeId; 8]>) {
-    if list.len() < 2 || !list.iter().any(|&id| takes_operator_body(arena, id)) {
+    if list.len() < 2 || !list.iter().any(|&id| writes_next_as_body(arena, id)) {
         return;
     }
     let mut reversed: SmallVec<[NodeId; 8]> = SmallVec::with_capacity(list.len());
     for &id in list.iter().rev() {
+        // Leading scripts on an atom of another class would make it an
+        // ordinary atom in the group the body is written in (`{{}_{2}=}`):
+        // the scripts on nothing are the body and the atom follows it,
+        // as `\sum{}_2=x` is read.
+        if let Some(&next) = reversed.last()
+            && is_classed_prescripts(arena, next)
+            && arena.attrs(next).is_none()
+            && writes_next_as_body(arena, id)
+            && let CompactNode::PreScripts {
+                base,
+                pre_sub,
+                pre_sup,
+            } = *arena.node(next)
+        {
+            let nothing = arena.push_node(CompactNode::Row(NodeSpan::EMPTY));
+            *arena.node_mut_in_place(next) = match (pre_sub.is_some(), pre_sup.is_some()) {
+                (true, true) => CompactNode::SubSup {
+                    base: nothing,
+                    sub: pre_sub,
+                    sup: pre_sup,
+                },
+                (true, false) => CompactNode::Subscript {
+                    base: nothing,
+                    sub: pre_sub,
+                },
+                _ => CompactNode::Superscript {
+                    base: nothing,
+                    sup: pre_sup,
+                },
+            };
+            reversed.pop();
+            reversed.push(base);
+            reversed.push(next);
+        }
         if let Some(&body) = reversed.last()
             && is_operator_body(arena, body)
             && let Some(operator) = trailing_operator(arena, id)
@@ -397,6 +431,7 @@ fn merge_into_bodies(
             && let CompactNode::Nary { body, .. } = *arena.node(holder)
             && crate::writer::latex::is_bare_large_op(arena, body)
             && is_operator_body(arena, next)
+            && !is_classed_prescripts(arena, next)
             && operator_body_nesting(arena, list[i]) < MAX_OPERATOR_BODY_NESTING
             && !list
                 .get(i + 1..i + 3)
@@ -443,6 +478,17 @@ fn merge_into_bodies(
         i += 1;
     }
     Ok(())
+}
+
+/// Whether the LaTeX writer writes the node after `id` as the body of an
+/// operator `id` is or ends with: one normalization gives the body, or a
+/// bare large operator symbol (`write_large_op_chain`).
+fn writes_next_as_body(arena: &AstArena, id: NodeId) -> bool {
+    crate::writer::latex::is_bare_large_op(arena, id)
+        || matches!(
+            *arena.node(id),
+            CompactNode::PreScripts { .. } | CompactNode::Nary { .. }
+        ) && crate::writer::latex::trailing_operator(arena, id).is_some()
 }
 
 /// Take the body of an n-ary operator from the end of `reversed`, the rest of
@@ -2689,7 +2735,7 @@ fn is_idotsint_row(arena: &AstArena, span: NodeSpan) -> bool {
 }
 
 /// Whether `children` are the three symbols `∫⋯∫` of `\idotsint`.
-fn is_idotsint_ids(arena: &AstArena, children: &[NodeId]) -> bool {
+pub(crate) fn is_idotsint_ids(arena: &AstArena, children: &[NodeId]) -> bool {
     if children.len() != 3 {
         return false;
     }

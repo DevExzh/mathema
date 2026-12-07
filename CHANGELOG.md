@@ -1408,8 +1408,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   was `\int {\int x}`, also before a script on nothing), an ORD row of an
   operator and one node is that operator with its body (`{\prod a}`, was
   `\mathord{\prod a}` after one trip), digits or text after a body join it
-  as MathML joins them (`\sum {1}1` is `\sum {11}`), and a binary body
-  written `\mathbin{=}` is not braced.
+  as MathML joins them (`\sum {1}1` is `\sum {11}`; adjacent `\text` runs
+  join too, `\sum {\text{f}}\text{i}` is `\sum {\text{fi}}`, as they
+  already join elsewhere), and a binary body written `\mathbin{=}` is not
+  braced. Leading scripts on a sign after an operator without a body stay
+  outside it: the scripts on nothing are the body and the sign follows,
+  keeping its class (`\sum_1\relax{}_2=x` is `\sum_{1} {{}_{2}}= x`). An
+  `\idotsint` body is written bare, an operator as TeX sets it
+  (`\int \idotsint x`), and one in a group stays an ordinary atom
+  (`\int {\idotsint}`, an ORD row in MathML).
 - An ASCII operator glyph of a class its bare spelling is not read with is
   written as its class atom (`\mathbin{"}`, `\mathrel{-}`, was `"` and
   `-`, an ordinary atom and a binary operator).

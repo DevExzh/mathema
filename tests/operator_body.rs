@@ -469,3 +469,65 @@ fn tokens_after_a_body_join_it() {
         assert_written(latex, expected);
     }
 }
+
+/// Leading scripts on an atom of another class after an operator without a
+/// body: the scripts on nothing are the body and the atom follows it bare,
+/// as `\sum{}_2=x` is read, so it keeps its class (TeX would make
+/// `{{}_{2}=}` an ordinary atom, 2.8pt narrower).
+#[test]
+fn leading_scripts_on_a_sign_leave_it_outside_the_body() {
+    for (sign, written, mathml) in [
+        ("=", "= ", "<mo>=</mo>"),
+        ("+", "+ ", "<mo>+</mo>"),
+        (r"\leq ", r"\leq ", "<mo>≤</mo>"),
+        (",", ",", "<mo>,</mo>"),
+        ("(", "(", "<mo>(</mo>"),
+        (r"\mathrel{y}", r"\mathrel{y} ", ""),
+    ] {
+        let expected = format!(r"\sum_{{1}} {{{{}}_{{2}}}}{written}x");
+        assert_written(&format!(r"\sum_1\relax{{}}_2{sign}x"), &expected);
+        assert_written(&format!(r"\sum_1{{}}_2{sign}x"), &expected);
+        if !mathml.is_empty() {
+            let source = format!(
+                "<math><munder><mo>∑</mo><mn>1</mn></munder><mmultiscripts>{mathml}\
+                 <mprescripts/><mn>2</mn><none/></mmultiscripts><mi>x</mi></math>"
+            );
+            let once = convert(&source, Format::MathML, Format::LaTeX).unwrap();
+            assert_eq!(once.replace(r"\limits", ""), expected, "{source}");
+            let bare = source.replace("<munder><mo>∑</mo><mn>1</mn></munder>", "<mo>∑</mo>");
+            assert_eq!(
+                convert(&bare, Format::MathML, Format::LaTeX).unwrap(),
+                format!(r"\sum {{{{}}_{{2}}}}{written}x"),
+                "{bare}"
+            );
+        }
+    }
+}
+
+/// `\idotsint` after an operator is its body and an operator in TeX; a
+/// group makes it an ordinary atom (1.4pt narrower before `+`), and the two
+/// spellings stay apart.
+#[test]
+fn an_idotsint_body_is_written_bare() {
+    for (source, expected) in [
+        (r"\int\relax\idotsint+", r"\int \idotsint+"),
+        (r"\int\idotsint x", r"\int \idotsint x"),
+        // A group makes it an ordinary atom, and the tree keeps that.
+        (r"\int {\idotsint}+", r"\int {\idotsint}+"),
+        (r"\iint\relax\idotsint x", r"\iint \idotsint x"),
+    ] {
+        assert_written(source, expected);
+    }
+    let source = "<math><mo>∫</mo><mo>∫</mo><mo>⋯</mo><mo>∫</mo><mo>+</mo></math>";
+    let once = convert(source, Format::MathML, Format::LaTeX).unwrap();
+    assert_eq!(once, r"\int \idotsint+");
+    assert_written(&once, &once);
+    for latex in [r"\int \idotsint+", r"\int {\idotsint}+"] {
+        let mathml = convert(latex, Format::LaTeX, Format::MathML).unwrap();
+        assert_eq!(
+            convert(&mathml, Format::MathML, Format::LaTeX).unwrap(),
+            latex,
+            "{mathml}"
+        );
+    }
+}

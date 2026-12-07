@@ -702,14 +702,15 @@ fn bare_large_operator_before_a_sibling_uses_the_nary_body_spelling() {
             r"\prod \sum x",
         ),
         ("<math><mo>∫</mo><mo>∫</mo></math>", r"\int {\int}"),
-        // `\idotsint` is one body element and takes no body itself.
+        // `\idotsint` is one body element and takes no body itself; it is
+        // written bare, an operator as TeX sets it, as the reader reads it.
         (
             "<math><mo>∫</mo><mo>∫</mo><mo>⋯</mo><mo>∫</mo><mi>x</mi></math>",
-            r"\int {\idotsint}x",
+            r"\int \idotsint x",
         ),
         (
             "<math><mo>∫</mo><mo>∫</mo><mo>∫</mo><mo>⋯</mo><mo>∫</mo></math>",
-            r"\int \int {\idotsint}",
+            r"\int \int \idotsint",
         ),
         ("<math><mo>∫</mo><mo>+</mo><mi>x</mi></math>", r"\int +x"),
         ("<math><mo>∫</mo><mo>=</mo><mi>x</mi></math>", r"\int =x"),

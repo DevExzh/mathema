@@ -3361,6 +3361,7 @@ fn ord_group(content: &MathNode) -> bool {
     match content {
         MathNode::Row(children) => {
             children.is_empty()
+                || is_idotsint(children)
                 || children.iter().any(|child| {
                     matches!(child, MathNode::MathAtom {
                         atom_type: MathAtomType::Ord,
@@ -3377,11 +3378,26 @@ fn ord_group(content: &MathNode) -> bool {
     }
 }
 
+/// Whether `children` are the `∫⋯∫` of `\idotsint`.
+fn is_idotsint(children: &[MathNode]) -> bool {
+    matches!(
+        children,
+        [
+            MathNode::Symbol(SymbolKind::LargeOp, a),
+            MathNode::Symbol(SymbolKind::Ordinary, dots),
+            MathNode::Symbol(SymbolKind::LargeOp, b),
+        ]
+            if a == "\u{222B}" && b == "\u{222B}" && dots == "\u{22EF}"
+    )
+}
+
 /// [`ord_group`] for compact trees.
 fn ord_group_c(arena: &AstArena, content: NodeId) -> bool {
     match *arena.node(content) {
         CompactNode::Row(span) => {
             span.is_empty()
+                // `\idotsint`, an operator, is an ordinary atom in a group.
+                || crate::ast::normalize::is_idotsint_ids(arena, arena.children(span))
                 || arena.children(span).iter().any(|&child| {
                     matches!(*arena.node(child), CompactNode::MathAtom {
                         atom_type: MathAtomType::Ord,

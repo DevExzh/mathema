@@ -4863,6 +4863,11 @@ fn write_nary_body(buf: &mut LatexBuffer, arena: &AstArena, body: NodeId) -> boo
         // An empty atom after the operator.
         buf.push_str("{}");
         false
+    } else if is_idotsint_row(arena, body) {
+        // The reader reads `\int\idotsint` with this body, and TeX sets the
+        // second operator as one; a group would make it an ordinary atom.
+        write_idotsint(buf);
+        false
     } else if let CompactNode::MathAtom {
         atom_type: MathAtomType::Ord,
         content,
@@ -5076,10 +5081,9 @@ fn write_large_op_chain(buf: &mut LatexBuffer, arena: &AstArena, ops: &[NodeId])
             buf.push(' ');
         }
         if rest.len() >= 3 && is_idotsint_triple(arena, &rest[..3]) {
-            // `\idotsint` takes no body of its own.
-            buf.push('{');
+            // `\idotsint` takes no body of its own, and is written bare as
+            // the body of an n-ary operator is (`write_nary_body`).
             write_idotsint(buf);
-            buf.push('}');
             break i + 4;
         }
         if is_bare_large_op(arena, body)

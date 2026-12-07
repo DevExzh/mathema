@@ -351,6 +351,10 @@ pub(crate) fn body_keeps_class(arena: &AstArena, id: NodeId) -> bool {
             ) && body_keeps_class(arena, base)
         },
         CompactNode::Symbol(SymbolKind::LargeOp | SymbolKind::BinaryOp, _) => false,
+        // `\idotsint` is an operator that takes no body.
+        CompactNode::Row(span) => {
+            crate::ast::normalize::is_idotsint_ids(arena, arena.children(span))
+        },
         // amsmath's `\colon` begins with a punctuation atom.
         CompactNode::Symbol(SymbolKind::Punctuation, sid) if arena.str_val(sid) == ":" => true,
         CompactNode::Symbol(kind, sid) => !matches!(
