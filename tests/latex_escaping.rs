@@ -2726,6 +2726,24 @@ fn arb_latex() -> impl Strategy<Value = String> {
         r"\mathop{x}",
         r"\mathinner{a}",
         r"\color{red}",
+        // Signs of a class under scripts, bare and in braces.
+        r"\lneq_a",
+        r"{\lneq}_a",
+        r"\perp'",
+        r"{\perp}'",
+        r"\uplus^2",
+        r"{\uplus}^{\prime}",
+        r"\coloneqq'",
+        r"\coloncolonminus_1",
+        r"\mathrel{⫷}_1",
+        r"\lneq ",
+        r"\uplus ",
+        "''",
+        "_!",
+        "!",
+        ";",
+        r"\bf ",
+        r"\rm ",
     ])
     .prop_map(String::from);
     leaf.prop_recursive(4, 40, 5, |inner| {
@@ -2740,6 +2758,9 @@ fn arb_latex() -> impl Strategy<Value = String> {
             1 => list.clone().prop_map(|x| format!("z_{{{x}}}")),
             1 => list.clone().prop_map(|x| format!(r"\textcolor{{red}}{{{x}}}")),
             1 => list.clone().prop_map(|x| format!(r"\mathbf{{{x}}}")),
+            1 => (list.clone(), list.clone()).prop_map(|(a, b)| format!(r"{{{a}\atop {b}}}")),
+            1 => (list.clone(), list.clone())
+                .prop_map(|(a, b)| format!(r"\genfrac{{}}{{}}{{0pt}}{{}}{{{a}}}{{{b}}}")),
             1 => (prop::sample::select(vec!["", "c", "|c|", "cc"]), list)
                 .prop_map(|(spec, x)| format!(r"\begin{{array}}{{{spec}}}{x}\end{{array}}")),
         ]
@@ -2758,6 +2779,10 @@ proptest! {
             prop_assert_eq!(&heap_again, &heap, "heap: {}", source);
             let [_, compact_again] = normalized_latex(&compact).expect("reads back");
             prop_assert_eq!(&compact_again, &compact, "compact: {}", source);
+        }
+        if let Ok(once) = mathema::convert(&source, mathema::Format::LaTeX, mathema::Format::LaTeX) {
+            let twice = mathema::convert(&once, mathema::Format::LaTeX, mathema::Format::LaTeX);
+            prop_assert_eq!(twice.ok(), Some(once), "convert: {}", source);
         }
     }
 }
