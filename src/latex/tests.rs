@@ -4744,8 +4744,9 @@ fn script_grouping_follows_the_content_of_an_unwritable_color() {
 #[test]
 fn nested_script_arguments_keep_only_their_visible_base_and_markers() {
     for (input, equivalent) in [
-        (r"a^{^{\color{red}}}+b", "a+b"),
-        (r"a_{_{\color{red}}}+b", "a+b"),
+        // Scripts on nothing leave the empty ordinary atom.
+        (r"a^{^{\color{red}}}+b", "a^{{}}+b"),
+        (r"a_{_{\color{red}}}+b", "a_{{}}+b"),
         (r"a^{x^{\color{red}}}+b", "a^x+b"),
         (r"a_{x_{\color{red}}}+b", "a_x+b"),
         (r"a^{x_{\color{red}}^2}+b", "a^{x^2}+b"),

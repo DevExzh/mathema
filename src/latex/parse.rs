@@ -3713,6 +3713,12 @@ impl LatexCompactParser {
             (true, true) => CompactNode::SubSup { base, sub, sup },
             (true, false) => CompactNode::Subscript { base, sub },
             (false, true) => CompactNode::Superscript { base, sup },
+            // Empty scripts on nothing (`{}_{}`, `\relax^{}`) leave TeX's
+            // empty ordinary atom, as `{}`, not nothing.
+            (false, false) if self.is_empty_row(base) => {
+                let empty = self.arena.push_node(CompactNode::Row(NodeSpan::EMPTY));
+                return Ok((rest, self.empty_ordinary(empty)));
+            },
             (false, false) => return Ok((rest, base)),
         };
         Ok((rest, self.arena.push_node(node)))
@@ -6870,6 +6876,22 @@ impl LatexCompactParser {
                 movable_limits: true,
             }),
             (false, false) => with_post,
+        };
+        // With its limits, the whole is amsmath's `\mathop{…}`, an operator,
+        // whatever classes the side-scripted glyph alone. amsmath sets an
+        // empty box, an ordinary atom, before it (`\hbox to\dimen@{}`), so
+        // the operator is spaced from that box, not from what precedes it.
+        let stacked = if stacked == with_post {
+            stacked
+        } else {
+            if items.is_empty() {
+                let empty = self.arena.push_node(CompactNode::Row(NodeSpan::EMPTY));
+                items.push(self.empty_ordinary(empty));
+            }
+            self.arena.push_node(CompactNode::MathAtom {
+                atom_type: MathAtomType::Op,
+                content: stacked,
+            })
         };
 
         items.push(stacked);

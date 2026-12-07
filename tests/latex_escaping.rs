@@ -1535,7 +1535,7 @@ fn braced_script_bases_are_stable() {
         (r"{}^2\overset{a}{=}^3K", r"{}^{2}\overset{a}{=}^{3}K"),
         // Scripts on an operator alone are written on it in braces, an
         // ordinary atom, which an operator before it is ended by `{}` for.
-        ("\\intop_$\n_$\n\\intop_$\n_$\n_@", r"\int{}{\int}_@"),
+        ("\\intop_$\n_$\n\\intop_$\n_$\n_@", r"\int{}{\int{}}_@"),
         (
             r"{\mathbf{\sideset{_1}{^2}\sum x~}_-}",
             r"\mathbf{{{}_{1}\sum}^{2}x\ }_-",
@@ -1601,10 +1601,79 @@ fn scripts_on_a_braced_stack_space_as_an_ordinary_atom() {
     assert!(width(r"a\overset{a}{=}^2b") > width(r"a\mathord{\overset{a}{=}}^2b") + 1.0);
 }
 
+/// amsmath sets `\sideset` as an empty box (an ordinary atom) and then
+/// `\mathop{…}`, so with limits it is an operator, unlike a plain stack on
+/// a scripted sum. Empty scripts on nothing (`{}_{}`) are TeX's empty
+/// ordinary atom, not nothing.
+#[cfg(feature = "render")]
+#[test]
+fn sideset_is_an_operator_and_empty_scripts_keep_their_atom() {
+    let width = |source: &str| {
+        let options = mathema::render::RenderOptions::default();
+        mathema::from_latex(source)
+            .unwrap()
+            .prepare_render(&options)
+            .unwrap()
+            .geometry(&options)
+            .unwrap()
+            .width_px
+    };
+    let latex = |source: &str| {
+        mathema::convert(source, mathema::Format::LaTeX, mathema::Format::LaTeX).unwrap()
+    };
+    let mathml = |source: &str| {
+        mathema::convert(source, mathema::Format::LaTeX, mathema::Format::MathML).unwrap()
+    };
+    for (source, written, operator, ordinary) in [
+        (
+            r"a\sideset{}{'}\sum_i b",
+            r"a{}\mathop{\underset{i}{{\sum}^{\prime}}}b",
+            r"a{}\mathop{\underset{i}{{\sum}'}}b",
+            r"a{}\underset{i}{{\sum}'}b",
+        ),
+        (
+            r"a\sideset{_1}{^2}\sum_i^n b",
+            r"a{}\mathop{\underset{i}{\overset{n}{{{}_{1}\sum}^{2}}}}b",
+            r"a{}\mathop{\underset{i}{\overset{n}{{}_1{\sum}^2}}}b",
+            r"a{}\underset{i}{\overset{n}{{}_1{\sum}^2}}b",
+        ),
+    ] {
+        let (got, want) = (width(source), width(operator));
+        assert!((got - want).abs() < 1e-3, "{source}: {got} vs {want}");
+        assert!(got > width(ordinary) + 1.0, "{source}");
+        assert_eq!(latex(source), written);
+        assert_eq!(latex(written), written);
+        assert!(mathml(source).contains(r#"<mrow data-mjx-texclass="OP"><munder"#));
+    }
+    // A plain stack on a scripted sum stays an ordinary atom.
+    let plain = r"a\underset{i}{{\sum}'}b";
+    assert_eq!(latex(plain), r"a\underset{i}{{\sum}^{\prime}}b");
+    assert!(width(r"a\sideset{}{'}\sum_i b") > width(plain) + 1.0);
+    assert!(!mathml(plain).contains("OP"));
+
+    for (source, written, same) in [
+        (r"{}_{}=x", r"{}= x", r"{}=x"),
+        (r"{}^{}=x", r"{}= x", r"{}=x"),
+        (r"{}_{}\sin", r"{}\sin", r"{}\sin"),
+        (r"\max{}_{}", r"\max{}", r"\max{}"),
+    ] {
+        let (got, want) = (width(source), width(same));
+        assert!((got - want).abs() < 1e-3, "{source}: {got} vs {want}");
+        assert_eq!(latex(source), written);
+        assert!(
+            mathml(source).contains(r#"<mrow data-mjx-texclass="ORD"></mrow>"#),
+            "{source}"
+        );
+    }
+    assert!(width(r"{}_{}=x") > width(r"=x") + 1.0);
+    assert!(width(r"{}_{}\sin") > width(r"\sin") + 1.0);
+}
+
 #[test]
 fn fenced_content_is_normalized_as_a_list() {
     for (source, latex) in [
-        (r"\left( ' {}_{} \right)", r"\left( {}^{\prime} \right)"),
+        // `{}_{}` is the empty ordinary atom `{}`.
+        (r"\left( ' {}_{} \right)", r"\left( {{}^{\prime}{}} \right)"),
         (r"\left( 1{}2 \right)", r"\left( 1{}2 \right)"),
         (
             r"\left( {a{b}}\middle|{}c \right)",

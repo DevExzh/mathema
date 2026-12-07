@@ -432,7 +432,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `<mrow data-mjx-texclass="ORD"></mrow>` (as MathJax does; an empty `mrow`
   without the class is still nothing), OMML an empty `m:box`, UnicodeMath
   U+200B; MTEF reports it lost. `\relax`, a dropped colour and other empty
-  rows add nothing. In `\ce`, a sign glued to what follows (`(-x)`, `+x`,
+  rows add nothing. Empty scripts on nothing (`{}_{}`, `{}^{}`, a doubled
+  script) leave that atom, as TeX does: `{}_{}=x` is `{}= x`, was `= x`. In `\ce`, a sign glued to what follows (`(-x)`, `+x`,
   `A -B`) or alone (`\ce{+}`) is an ordinary atom, as mhchem writes it
   (`{-}`), not a binary operator between `{}` atoms; an escaped one
   (`\ce{A\+B}`) stays an operator.
@@ -460,8 +461,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`a+\color{red}` keeps the `+` ordinary), and `\sideset{}{}\sum` keeps
   amsmath's empty box, an ordinary atom, before the operator. `\sideset`
   sets its scripts and operator in the surrounding list rather than in a
-  group (`x\sideset{_1}{}\sum_1 y` is `x\underset{1}{{}_{1}\sum}y`, was
-  `x{\underset{1}{{}_{1}\sum}y}`), unless a line break is among them. A
+  group, and with limits the operator is an operator atom after that empty
+  box, as amsmath's `\mathop` (`x\sideset{_1}{}\sum_1 y` is
+  `x{}\mathop{\underset{1}{{}_{1}\sum}}y`, was
+  `x{\underset{1}{{}_{1}\sum}y}`, an ordinary atom), unless a line break is
+  among them. A
   stack on a relation takes scripts without a group
   (`\overset{a}{=}^{2}`, as amsmath sets it a relation), while scripts on
   another stack or on leading scripts are written on a group
