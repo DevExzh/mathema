@@ -1905,9 +1905,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **UnicodeMath/MathML style round-trips recover all 13 text styles.**
   `unstyled_char` now reverses BoldItalic, Script, BoldScript, Fraktur,
   BoldFraktur, and every SansSerif variant in addition to the original four.
-- The UnicodeMath writer sets a number that starts with its decimal point
-  apart from a digit before it (`0 .1′`, `2 .5_3`), which the reader joined
-  into one number with the script (`0.1′`).
+- The UnicodeMath writer sets apart what the reader's number lexer would
+  read as one number across two nodes: a number that starts with its
+  decimal point after a digit (`0 .1′`, `2 .5_3`, which the reader joined
+  into one number with the script), a number ending in its point before
+  digits (`2. 5′`), and a point of punctuation before a number or a
+  number before one (`b. .5′`, `.5 .(2)`). An ordinary point still goes
+  into a number with the digits next to it, which TeX draws the same
+  (`x=.25`, `1.5` of MathML `<mn>1</mn><mo>.</mo><mn>5</mn>`), but not
+  digits under a bound or an accent (`2. 2┬x`).
 - The UnicodeMath writer puts a bound above or below that starts with an
   arrow in parentheses (`α┴(→̂)`), not only a bare arrow: the reader takes an
   arrow first after `┴` or `┬` as a stretchy accent, and an accent after it

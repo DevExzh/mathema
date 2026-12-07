@@ -211,6 +211,44 @@ fn a_grouped_prime_takes_a_prime() {
 }
 
 #[test]
+fn numbers_written_next_to_each_other_stay_apart() {
+    // Where the reader's number lexer would read one number across two
+    // nodes, a space sets them apart.
+    for (input, written) in [
+        ("b.〖.5〗′", "b. .5′"),
+        ("x.〖.5〗′", "x. .5′"),
+        ("〖.5〗.(2)", ".5 .(2)"),
+        // An ordinary point goes into the number as TeX reads it.
+        ("x=.25", "x=.25"),
+    ] {
+        assert_eq!(settles(input), written, "{input}");
+    }
+    // LaTeX writes `2.5^{\prime}`, which TeX sets the same and its reader
+    // reads as one number, so only the UnicodeMath routes are checked.
+    assert_eq!(settles_from("〖2.〗5′", Format::UnicodeMath), "2. 5′");
+    for (input, from, written) in [
+        ("b.{.5}'", Format::LaTeX, "b.〖.5〗′"),
+        (
+            "<math><mn>2.</mn><msup><mn>5</mn><mo>′</mo></msup></math>",
+            Format::MathML,
+            "2. 5′",
+        ),
+        (
+            "<math><mi>b</mi><mo>.</mo><msup><mn>.5</mn><mo>′</mo></msup></math>",
+            Format::MathML,
+            "b. .5′",
+        ),
+        (
+            "<math><mn>1</mn><mo>.</mo><mn>5</mn></math>",
+            Format::MathML,
+            "1.5",
+        ),
+    ] {
+        assert_eq!(settles_from(input, from), written, "{input}");
+    }
+}
+
+#[test]
 fn an_empty_atom_with_a_script_is_not_a_leading_script() {
     // U+200B or `〖〗` before a script is the script's empty base, which
     // leads what follows: TeX's empty atom `{{}}` with a script is written

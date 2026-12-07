@@ -3425,7 +3425,7 @@ impl CompactParser {
         if (self.dot_run.0..self.dot_run.1).contains(&offset) {
             return Err(parse_error(input, nom::error::ErrorKind::Digit));
         }
-        let (rest, num) = take_while1(|c: char| c.is_ascii_digit() || c == '.')(input)?;
+        let (rest, num) = take_while1(is_number_char)(input)?;
         self.tick(num.len());
         if num.chars().all(|c| c == '.') {
             self.dot_run = (offset, offset + num.len());
@@ -3482,16 +3482,7 @@ impl CompactParser {
     /// A run of math alphanumeric digits (`𝟏𝟐`, as the writer writes
     /// `\mathbf{12}`; UTN #28 section 4.1): a number.
     fn parse_math_digits<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
-        // Digits, with a decimal point between two of them as in `17.2`.
-        let mut end = 0;
-        for (at, c) in input.char_indices() {
-            let point =
-                c == '.' && end > 0 && input[at + 1..].chars().next().is_some_and(is_math_digit);
-            if !is_math_digit(c) && !point {
-                break;
-            }
-            end = at + c.len_utf8();
-        }
+        let end = math_number_len(input);
         if end == 0 {
             return Err(parse_error(input, nom::error::ErrorKind::Digit));
         }
@@ -3608,6 +3599,71 @@ fn negated_operator(input: &str) -> Option<(&str, char)> {
     let op = rest.chars().next()?;
     let negated = crate::unicode::symbols::precomposed_negation(op)?;
     Some((&rest[op.len_utf8()..], negated))
+}
+
+/// A character of a number the reader reads in ASCII (`17.2`, `.5`).
+fn is_number_char(c: char) -> bool {
+    c.is_ascii_digit() || c == '.'
+}
+
+/// The length of the run of math digits at the start of `input`, with a
+/// decimal point between two of them as in `𝟏𝟕.𝟐`.
+fn math_number_len(input: &str) -> usize {
+    let mut end = 0;
+    for (at, c) in input.char_indices() {
+        let point =
+            c == '.' && end > 0 && input[at + 1..].chars().next().is_some_and(is_math_digit);
+        if !is_math_digit(c) && !point {
+            break;
+        }
+        end = at + c.len_utf8();
+    }
+    end
+}
+
+/// The length of the number the reader reads at the start of `input`, or
+/// 0: a run of ASCII digits and points that is not only points, or a run of
+/// math digits.
+fn number_len(input: &str) -> usize {
+    let ascii = input.len() - input.trim_start_matches(is_number_char).len();
+    if ascii > 0 {
+        return if input[..ascii].bytes().all(|b| b == b'.') {
+            0
+        } else {
+            ascii
+        };
+    }
+    math_number_len(input)
+}
+
+/// The number the reader reads across the end of `before` and the start of
+/// `after` written right after it (`2.` and `5`, `b.` and `.5`, `.5` and
+/// `.(`, `𝟏` and `𝟐`): how much of `after` it takes, or `None` when it reads
+/// no number across.
+pub(crate) fn number_across(before: &str, after: &str) -> Option<usize> {
+    let joins = |c: char| is_number_char(c) || is_math_digit(c);
+    let mut kept = before.trim_end_matches(joins).len();
+    // A literal point (`\.`) is no number's.
+    if kept < before.len() && before[..kept].ends_with('\\') {
+        kept += 1;
+    }
+    let tail = &before[kept..];
+    let head = &after[..after.len() - after.trim_start_matches(joins).len()];
+    if tail.is_empty() || head.is_empty() {
+        return None;
+    }
+    // The numbers the reader reads from the tail on: one that starts in the
+    // tail and ends past it reads across.
+    let joined = format!("{tail}{head}");
+    let mut at = 0;
+    while at < tail.len() {
+        match number_len(&joined[at..]) {
+            0 => at += joined[at..].chars().next().map_or(1, char::len_utf8),
+            len if at + len > tail.len() => return Some(at + len - tail.len()),
+            len => at += len,
+        }
+    }
+    None
 }
 
 /// The primes UTN #28 superscripts automatically after a base (′ ″ ‴ ⁗), and

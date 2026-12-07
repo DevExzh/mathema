@@ -3704,6 +3704,12 @@ fn write_structured_nodes_with_style(
             || previous_operator,
             || takes_prime && last.is_none_or(|(node, _)| takes_prime_after(node)),
             || last.is_some_and(|(node, style)| ends_in_null_side(node, false, style)),
+            || {
+                (
+                    last.is_some_and(|(node, _)| ends_in_ordinary_point(node)),
+                    is_ordinary_point(node),
+                )
+            },
             edge,
             current,
         );
@@ -4306,9 +4312,9 @@ fn write_script_base(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyl
 
 use crate::reader::unicode_math::{
     breaks_naryand, breaks_operand_at, delimiter_kind, is_alphanumeric, is_nary_char,
-    is_prime as is_prime_char, is_run_char, opening_fence, pair_bars_at, pairs_bars, phantom_sign,
-    reads_as_naryand, reads_as_script_run, reads_as_text, starts_signed_script_operand,
-    symbol_takes_prime, takes_box_operand,
+    is_prime as is_prime_char, is_run_char, number_across, opening_fence, pair_bars_at, pairs_bars,
+    phantom_sign, reads_as_naryand, reads_as_script_run, reads_as_text,
+    starts_signed_script_operand, symbol_takes_prime, takes_box_operand,
 };
 
 /// Whether the reader would give the primes right after `node` to it: not
@@ -5981,6 +5987,12 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
                     || last
                         .is_some_and(|(node, paired, style)| ends_in_null_side(node, paired, style))
             },
+            || {
+                (
+                    last.is_some_and(|(node, _, _)| ends_in_ordinary_point(node)),
+                    is_ordinary_point(selected),
+                )
+            },
             edge,
             first,
         );
@@ -6109,12 +6121,14 @@ fn continues_naryand(out: &str, start: usize, applied: &[usize]) -> bool {
 /// after a named function, a digit after a digit, and a prime after a node
 /// that takes it as a superscript (UTN #28 reads `y′` as `y` primed, so the
 /// sibling prime of LaTeX `y{'}` is written `y ′`).
+#[allow(clippy::too_many_arguments)]
 fn separate_following_operand(
     out: &mut dyn UnicodeSink,
     start: usize,
     previous_operator: impl FnOnce() -> bool,
     takes_prime: impl FnOnce() -> bool,
     null_side: impl FnOnce() -> bool,
+    ordinary_points: impl FnOnce() -> (bool, bool),
     previous: OperandEdge,
     current: OperandEdge,
 ) {
@@ -6142,17 +6156,26 @@ fn separate_following_operand(
             || pairs_bars(first)
             || matches!(first, '\u{2308}' | '\u{230A}'));
     let previous_operator = (alphanumeric || signed || first == '.') && previous_operator();
-    // Adjacent numbers would read as one (`1 12′` is not `112′`).
-    // So would math digits (`𝟏 𝟐` is not `𝟏𝟐`).
-    let digit = |c: char| c.is_ascii_digit() || crate::reader::unicode_math::is_math_digit(c);
-    // So would a number that starts with its decimal point (`0 .1′` is not
-    // `0.1′`).
-    let decimal = |written: &str| {
-        written
-            .strip_prefix('.')
-            .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
-    };
-    let digits = (digit(first) || decimal(&out[start..])) && out[..start].ends_with(digit);
+    // Adjacent numbers would read as one (`1 12′` is not `112′`, `𝟏 𝟐` is
+    // not `𝟏𝟐`, `0 .1′` is not `0.1′`, `2. 5′` is not `2.5′`, `b. .5′` is
+    // not `b..5′`), as the reader's number lexer says. An ordinary point
+    // before digits starts their number, as TeX reads it the same
+    // (`x=.25`); a point of punctuation is set apart (`separate_point`).
+    let digits = number_across(&out[..start], &out[start..]).is_some_and(|taken| {
+        // An ordinary point, written alone, goes into a number with the
+        // digits next to it, as TeX reads it the same (`x=.25`, and `1.5` of
+        // `1`, `.` and `5`, and `2._x`); a point of punctuation does not
+        // (`.5 .(2)`, and see `separate_point`), nor a number that starts
+        // with its point (`b. .5′`).
+        // A bound or an accent on the digits would go on the number
+        // (`2. 2┬x`); a script on its last digit is drawn the same.
+        let (previous_point, current_point) = ordinary_points();
+        let decorated = out[start + taken..]
+            .starts_with(|c: char| matches!(c, '┬' | '┴') || is_unicode_combining_accent(c));
+        decorated
+            || !((previous_point && first.is_ascii_digit())
+                || (current_point && first == '.' && taken == 1))
+    });
     // A point would go on with the number that ends a script, a denominator
     // or an n-aryand (`x^2 .5` is not `x^2.5`).
     let point = first == '.';
@@ -6203,10 +6226,61 @@ fn separate_following_operand(
     }
 }
 
-/// Set a digit at `out[start..]` apart from the point before it, which the
-/// reader would take as the number's decimal point.
+/// Whether `node` is an ordinary point (TeX's `.`, which its numbers have),
+/// not one of punctuation (`\ldotp`), or one with scripts.
+fn is_ordinary_point(node: &MathNode) -> bool {
+    match node {
+        MathNode::Subscript { base, .. }
+        | MathNode::Superscript { base, .. }
+        | MathNode::SubSup { base, .. } => is_ordinary_point(base),
+        MathNode::Symbol(kind, glyph) => glyph == "." && *kind != SymbolKind::Punctuation,
+        _ => false,
+    }
+}
+
+/// [`is_ordinary_point`] for compact trees.
+fn is_ordinary_point_c(arena: &AstArena, id: NodeId) -> bool {
+    match *arena.node(id) {
+        CompactNode::Subscript { base, .. }
+        | CompactNode::Superscript { base, .. }
+        | CompactNode::SubSup { base, .. } => is_ordinary_point_c(arena, base),
+        CompactNode::Symbol(kind, sid) => {
+            kind != SymbolKind::Punctuation && arena.str_val(sid) == "."
+        },
+        _ => false,
+    }
+}
+
+/// Whether `node` is written ending in an ordinary point: the point, or an
+/// n-aryand, a prescripts' base or a row ending in one (`∑ .`, `(_2).`).
+fn ends_in_ordinary_point(node: &MathNode) -> bool {
+    match node {
+        MathNode::Nary { body, .. } | MathNode::PreScripts { base: body, .. } => {
+            ends_in_ordinary_point(body)
+        },
+        MathNode::Row(children) => children.last().is_some_and(ends_in_ordinary_point),
+        _ => is_ordinary_point(node),
+    }
+}
+
+/// [`ends_in_ordinary_point`] for compact trees.
+fn ends_in_ordinary_point_c(arena: &AstArena, id: NodeId) -> bool {
+    match *arena.node(id) {
+        CompactNode::Nary { body, .. } | CompactNode::PreScripts { base: body, .. } => {
+            ends_in_ordinary_point_c(arena, body)
+        },
+        CompactNode::Row(span) => arena
+            .children(span)
+            .last()
+            .is_some_and(|&last| ends_in_ordinary_point_c(arena, last)),
+        _ => is_ordinary_point_c(arena, id),
+    }
+}
+
+/// Set what is at `out[start..]` apart from the point of punctuation before
+/// it, which the reader would take into a number (`. 5`, `b. .5`).
 fn separate_point(out: &mut dyn UnicodeSink, start: usize) {
-    if out[..start].ends_with('.') && out[start..].starts_with(|c: char| c.is_ascii_digit()) {
+    if out[..start].ends_with('.') && number_across(&out[..start], &out[start..]).is_some() {
         out.insert(start, ' ');
     }
 }
@@ -6281,6 +6355,7 @@ fn separate_after_script(
         || previous_operator,
         takes_prime,
         null_side,
+        || (false, false),
         OperandEdge::Break,
         OperandEdge::Break,
     );
@@ -7675,6 +7750,12 @@ fn write_structured_nodes_c_with_style(
             || previous_operator,
             || takes_prime && last.is_none_or(|(id, _)| takes_prime_after_c(arena, id)),
             || last.is_some_and(|(id, style)| ends_in_null_side_c(arena, id, false, style)),
+            || {
+                (
+                    last.is_some_and(|(id, _)| ends_in_ordinary_point_c(arena, id)),
+                    is_ordinary_point_c(arena, id),
+                )
+            },
             edge,
             current,
         );
@@ -8646,6 +8727,14 @@ fn write_nodes_c_tracking(
                     written == LastWritten::FencedPrimes
                         || ends_in_null_side_c(arena, id, written == LastWritten::Paired, style)
                 })
+            },
+            || {
+                (
+                    last.is_some_and(|(previous, _, _, _)| {
+                        ends_in_ordinary_point_c(arena, previous)
+                    }),
+                    is_ordinary_point_c(arena, selected),
+                )
             },
             edge,
             first,
