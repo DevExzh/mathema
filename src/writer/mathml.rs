@@ -107,7 +107,7 @@ fn mathml_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
         // `{\sum x}`) is annotated as MathJax writes it.
         CompactNode::MathAtom { atom_type: MathAtomType::Ord, content }
             if ord_group_c(arena, content)
-                || matches!(*arena.node(content), CompactNode::Symbol(kind, _) if ord_delimiter(kind)) =>
+                || matches!(*arena.node(content), CompactNode::Symbol(kind, _) if ord_symbol_in_row(kind)) =>
         {
             None
         },
@@ -2621,7 +2621,7 @@ fn write_node_in(
             {
                 write_symbol_marked(w, kind, s, marker, false)
             } else if *atom_type == MathAtomType::Ord
-                && matches!(content.as_ref(), MathNode::Symbol(kind, _) if ord_delimiter(*kind))
+                && matches!(content.as_ref(), MathNode::Symbol(kind, _) if ord_symbol_in_row(*kind))
             {
                 write_atom_group(w, content, "ORD", false, display_style)
             } else {
@@ -3388,6 +3388,14 @@ fn ord_delimiter(kind: SymbolKind) -> bool {
         kind,
         SymbolKind::Open | SymbolKind::Close | SymbolKind::Fence
     )
+}
+
+/// Whether an ordinary atom of one symbol of `kind` is written in an ORD row:
+/// a delimiter ([`ord_delimiter`]), and a large operator, whose `<mo>` alone
+/// the reader takes for the operator (`{}_{1}{\sum}`, MathJax's
+/// `<mrow data-mjx-texclass="ORD"><mo>∑</mo></mrow>`).
+fn ord_symbol_in_row(kind: SymbolKind) -> bool {
+    ord_delimiter(kind) || kind == SymbolKind::LargeOp
 }
 
 fn annotated_atom_class(atom: MathAtomType) -> Option<&'static str> {
@@ -5420,7 +5428,7 @@ fn write_bare_node_fast(
             {
                 write_mo_symbol_marked_fast(buf, kind, arena.str_val(sid), marker, false);
             } else if atom_type == MathAtomType::Ord
-                && matches!(*arena.node(content), CompactNode::Symbol(kind, _) if ord_delimiter(kind))
+                && matches!(*arena.node(content), CompactNode::Symbol(kind, _) if ord_symbol_in_row(kind))
             {
                 write_atom_group_fast(buf, arena, content, "ORD", false, display_style);
             } else {

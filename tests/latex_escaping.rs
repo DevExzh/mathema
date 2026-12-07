@@ -1746,6 +1746,34 @@ fn class_atoms_of_glyph_runs_take_scripts_as_the_run() {
     }
 }
 
+/// An ordinary atom of a large operator is MathJax's ORD row around its
+/// `<mo>`, also as the base of leading scripts in a color
+/// (`\textcolor{red}{{}_1{\sum}}`): read as a bare `<mo>` there, a second
+/// MathML pass lost the class and grouped the scripts once more.
+#[test]
+fn ordinary_operators_keep_their_row_through_mathml() {
+    for source in [
+        r"\textcolor{red}{{}_1{\sum}}",
+        r"{}_1{\sum}",
+        r"a\mathord{\int}b",
+        r"{\sum}_1",
+    ] {
+        let once =
+            mathema::convert(source, mathema::Format::LaTeX, mathema::Format::MathML).unwrap();
+        assert!(
+            once.contains(r#"data-mjx-texclass="ORD""#),
+            "{source}: {once}"
+        );
+        let twice =
+            mathema::convert(&once, mathema::Format::MathML, mathema::Format::MathML).unwrap();
+        assert_eq!(twice, once, "{source}");
+        let latex = mathema::from_mathml(&once).unwrap().to_latex().unwrap();
+        let back =
+            mathema::convert(&latex, mathema::Format::LaTeX, mathema::Format::MathML).unwrap();
+        assert_eq!(back, once, "{source} via {latex}");
+    }
+}
+
 /// A group around an operator whose scripts are empty is an ordinary atom
 /// (`a{\prod^{}}b`, 19.52pt in pdfLaTeX; `a\mathord{\prod}b`, 19.02pt, lacks
 /// only the empty script's \scriptspace). The empty scripts are not written,
