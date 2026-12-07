@@ -1837,8 +1837,9 @@ fn an_ordinary_atom_of_an_operator_and_its_written_body_is_a_group() {
     }
 }
 
-/// `\color` reads an operator alone as `\textcolor` does, as the symbol, and
-/// both read an operator whose scripts are empty as alone.
+/// `\color` reads an operator alone as `\textcolor` does, as the symbol. An
+/// operator whose scripts are empty keeps them (TeX sets their
+/// \scriptspace), and is written as the symbol it reads back as.
 #[test]
 fn a_color_switch_holds_a_lone_operator_as_its_symbol() {
     for (source, expected) in [

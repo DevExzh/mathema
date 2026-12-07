@@ -1161,11 +1161,19 @@ fn write_compound_limits(
             }
         }
     };
+    // An operator whose scripts are empty is written as the symbol it is
+    // without them (`\textcolor{a}{\prod}`), which a color reads as that.
+    let core = arena.operator_core(base);
     if matches!(arena.node(base), CompactNode::Color { .. })
-        && matches!(
-            arena.node(arena.operator_core(base)),
+        && (matches!(
+            arena.node(core),
             CompactNode::Symbol(SymbolKind::LargeOp, _) | CompactNode::Operator { .. }
-        )
+        ) || matches!(*arena.node(core), CompactNode::Nary {
+                op, sub, sup, body, limits: LimitStyle::Default,
+            } if is_latex_nary(op)
+                && is_effectively_empty_arg(arena, sub)
+                && is_effectively_empty_arg(arena, sup)
+                && is_empty_body(arena, body)))
     {
         // Both profiles move the limits of a starred operator name with style.
         if movable {

@@ -7924,24 +7924,13 @@ impl LatexCompactParser {
     }
 
     /// The content of a color. An operator alone in the group is the symbol: no
-    /// operand belongs to it, and an empty script is none, as LaTeX writes
-    /// `\prod_{}` as `\prod`. (Text that names no color is dropped from LaTeX
+    /// operand belongs to it. (Text that names no color is dropped from LaTeX
     /// output, and the group with it.)
     fn color_content(&mut self, content: NodeId, color: &str) -> NodeId {
         let named = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'#' | b'!');
-        let empty = |id: NodeId| !id.is_some() || self.is_empty_row(id);
         if !color.is_empty()
             && color.bytes().all(named)
-            && let CompactNode::Nary {
-                op,
-                sub,
-                sup,
-                body,
-                limits: LimitStyle::Default,
-            } = *self.arena.node(content)
-            && empty(sub)
-            && empty(sup)
-            && self.is_empty_row(body)
+            && let Some(op) = self.lone_operator(content)
         {
             let sid = self.push_char_str(op);
             let symbol = CompactNode::Symbol(SymbolKind::LargeOp, sid);
