@@ -5348,13 +5348,16 @@ fn symbol_is_class_atom(kind: SymbolKind, ch: char) -> bool {
             }
             match crate::unicode::symbols::unicode_to_latex_entry(ch) {
                 Some((_, class)) => class != kind,
+                // A package's command (the sorted table first, which costs
+                // less than the hashed one).
                 None => {
                     (needs_escape(ch, Place::Class) && !is_no_token(ch))
-                        || crate::latex::packages::package_command_for_symbol(
-                            ch.encode_utf8(&mut [0; 4]),
-                            kind,
-                        )
-                        .is_none()
+                        || (crate::latex::packages::package_symbol_kind(ch) != Some(kind)
+                            && crate::latex::packages::package_command_for_symbol(
+                                ch.encode_utf8(&mut [0; 4]),
+                                kind,
+                            )
+                            .is_none())
                 },
             }
         },
