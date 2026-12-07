@@ -1873,6 +1873,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **UnicodeMath/MathML style round-trips recover all 13 text styles.**
   `unstyled_char` now reverses BoldItalic, Script, BoldScript, Fraktur,
   BoldFraktur, and every SansSerif variant in addition to the original four.
+- The UnicodeMath writer sets a number that starts with its decimal point
+  apart from a digit before it (`0 .1′`, `2 .5_3`), which the reader joined
+  into one number with the script (`0.1′`).
 
 ### Performance
 
