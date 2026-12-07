@@ -688,18 +688,18 @@ fn bare_large_operator_before_a_sibling_uses_the_nary_body_spelling() {
             "<math><mo>∫</mo><mo>⋯</mo><mo>∫</mo><mo>*</mo></math>",
             r"\idotsint*",
         ),
-        // A chain nests as the reader groups it.
+        // A chain nests as the reader reads it, bare.
         (
             "<math><mo>∫</mo><mo>∫</mo><mi>x</mi></math>",
-            r"\int {\int x}",
+            r"\int \int x",
         ),
         (
             "<math><mo>∫</mo><mo>∫</mo><mo>∫</mo><mi>x</mi></math>",
-            r"\int {\int {\int x}}",
+            r"\int \int \int x",
         ),
         (
             "<math><mo>∏</mo><mo>∑</mo><mi>x</mi></math>",
-            r"\prod {\sum x}",
+            r"\prod \sum x",
         ),
         ("<math><mo>∫</mo><mo>∫</mo></math>", r"\int {\int}"),
         // `\idotsint` is one body element and takes no body itself.
@@ -709,7 +709,7 @@ fn bare_large_operator_before_a_sibling_uses_the_nary_body_spelling() {
         ),
         (
             "<math><mo>∫</mo><mo>∫</mo><mo>∫</mo><mo>⋯</mo><mo>∫</mo></math>",
-            r"\int {\int {\idotsint}}",
+            r"\int \int {\idotsint}",
         ),
         ("<math><mo>∫</mo><mo>+</mo><mi>x</mi></math>", r"\int +x"),
         ("<math><mo>∫</mo><mo>=</mo><mi>x</mi></math>", r"\int =x"),
@@ -788,7 +788,7 @@ fn empty_base_script_body_and_fence_separator_after_a_large_operator() {
         // A fence separator is not read as the integral's body.
         (
             r"\left\langle\int\middle| x\right\rangle",
-            r"\left\langle \int\relax \middle| x \right\rangle",
+            r"\left\langle \int \middle| x \right\rangle",
         ),
         // Outside a fence `\middle` is a plain delimiter and can be a body.
         (r"\intop\middle -!", r"\int {-}!"),
@@ -2375,8 +2375,8 @@ fn scripted_base_before_a_script_without_a_base_is_idempotent() {
 fn zero_width_nary_bodies_keep_following_tokens_stable() {
     let config = Config::default();
     for (input, expected) in [
-        (r"\int\kern0pt gray", r"\int{}gray"),
-        (r"\int\hspace{} gray", r"\int{}gray"),
+        (r"\int\kern0pt gray", r"\int gray"),
+        (r"\int\hspace{} gray", r"\int gray"),
         (r"\int\kern0pt", r"\int"),
         (r"\int\hspace{}", r"\int"),
     ] {
@@ -3286,9 +3286,11 @@ fn middle_large_operator_delimiters_remain_scalar() {
         crate::ast::MathNode::Identifier("ene".into()),
     ]);
     let direct_latex = LatexWriter::write(&direct, &config).unwrap();
-    assert!(
-        direct_latex.starts_with("\\int{}"),
-        "explicit empty operator lost its body boundary: {direct_latex:?}"
+    // The next node is written as the body the reader gives it, as TeX
+    // sets the two alike.
+    assert_eq!(
+        direct_latex, first,
+        "an operator without a body takes the next node as its body"
     );
     let mut reparsed = LatexReader::parse_compact(&direct_latex, &config).unwrap();
     normalize_compact_expr(&mut reparsed.expr).unwrap();

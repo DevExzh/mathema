@@ -226,7 +226,7 @@ fn script_rejected_command(input: &str) -> Option<&'static str> {
 }
 
 /// Whether the next command is a text-size or math-style declaration. Keep
-/// in step with the LaTeX writer's `reads_as_nary_body`.
+/// in step with `ast::normalize::is_operator_body`.
 fn starts_declaration(input: &str) -> bool {
     let Some(rest) = input.strip_prefix('\\') else {
         return false;

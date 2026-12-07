@@ -87,7 +87,7 @@ fn mathml_number_script_arguments_are_braced() {
         ),
         (
             "<math><mrow><munderover><mo>∑</mo><mn>10</mn><mn>20</mn></munderover><mi>k</mi></mrow></math>",
-            r"\sum_{10}^{20}\relax k",
+            r"\sum_{10}^{20} k",
         ),
     ];
     for (input, expected) in cases {

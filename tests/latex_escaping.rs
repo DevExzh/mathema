@@ -231,12 +231,13 @@ fn unnamed_large_operator_keeps_its_neighbours_apart() {
         *sub = Some(bx(id("α")));
     }
     assert_eq!(write(vec![scripted]), r"\mathop{8}_\alpha a");
-    // `\sum` in the body does not take the next sibling as its own body.
+    // `\sum` in the body takes the next sibling as its own body, as the
+    // reader reads it.
     let mut nested = nary('8', None, None, LimitStyle::Default);
     if let MathNode::Nary { body, .. } = &mut nested {
         *body = bx(nary('∑', None, None, LimitStyle::Default));
     }
-    assert_eq!(write(vec![nested, id("y")]), r"\mathop{8}\sum{}y");
+    assert_eq!(write(vec![nested, id("y")]), r"\mathop{8}\sum y");
     let power = MathNode::superscript(nary('8', None, None, LimitStyle::Default), id("y"));
     assert_eq!(write(vec![power]), r"{\mathord{\mathop{8}}}^y");
 }
@@ -358,7 +359,7 @@ fn only_delimiters_follow_left_and_right() {
     );
     assert_eq!(
         write(vec![middle]),
-        r"\left( \sum\relax \middle. \mathord{a\}}y \right)"
+        r"\left( \sum \middle. \mathord{a\}}y \right)"
     );
     // A sizing command is dropped from what is no delimiter.
     for (delim, latex) in [
@@ -506,7 +507,7 @@ fn color_arguments_are_inert() {
 #[test]
 fn dropped_colors_leave_a_stable_expression() {
     for (input, latex) in [
-        (r"\color{}\int\\ x", r"\int\relax\\ x"),
+        (r"\color{}\int\\ x", r"\int\\ x"),
         (r"a^'{\color{red_b}{}'}Ze", r"a^{\prime} {{}^{\prime}Z}e"),
         (r"1\textcolor{a=b}{2}3", "123"),
         (r"\alpha\textcolor{é}{x}", r"\alpha x"),
@@ -2223,7 +2224,7 @@ fn heap_and_compact_normalize_alike() {
 fn colored_operator_tokens_stay_operators() {
     use mathema::Format::LaTeX;
     for (source, latex) in [
-        ("_1\\textcolor{}\\int\u{300}", "{}_{1}\\int\\relax \u{300}"),
+        ("_1\\textcolor{}\\int\u{300}", "{}_{1}\\int {\u{300}}"),
         (
             r"\foo{\textcolor{}\int}",
             r"\mathord{\text{\textbackslash{}foo}\{\int \}}",
@@ -2433,11 +2434,12 @@ fn braced_operators_are_ordinary() {
         (r"\sum)^{+}x", r"\sum )^+x"),
         (r"\sum\colon x", r"\sum \colon x"),
         (r"\sum{\colon}x", r"\sum {\colon}x"),
-        // An empty group is the body, an ordinary atom; no body is ended
-        // with `\relax`, which adds none, unless an ordinary atom follows.
+        // An empty group is the body, an ordinary atom. An operator without
+        // a body is written with the next atom as its body, as the reader
+        // reads it: TeX sets the two alike.
         (r"\sum{},", r"\sum{},"),
-        (r"\int\relax(x", r"\int\relax(x"),
-        (r"\int\relax x", r"\int{}x"),
+        (r"\int\relax(x", r"\int (x"),
+        (r"\int\relax x", r"\int x"),
         // amsmath's empty box before an operator in `\sideset`.
         (r"(\sideset{}{}\int x", r"({}\int x"),
         // A switch with nothing after it is no atom: the `+` stays last.
@@ -3315,8 +3317,8 @@ fn empheq_sides_are_math() {
         (r"left={\lfloor}", r"\lfloor\left. @ \right."),
         (r"right=\Uparrow", r"\left. @ \right.\Uparrow"),
         (r"left=\Rightarrow", r"\Rightarrow \left. @ \right."),
-        (r"left={\int}", r"\int\relax\left. @ \right."),
-        (r"left=\sum", r"\sum\relax\left. @ \right."),
+        (r"left={\int}", r"\int \left. @ \right."),
+        (r"left=\sum", r"\sum \left. @ \right."),
         (r"left={{x=\empheqlbrace}}", r"{x=}\left\{ @ \right."),
         (r"left={ {x=\empheqlbrace} }", r"{x=}\left\{ @ \right."),
         // A group of the command alone is the command.

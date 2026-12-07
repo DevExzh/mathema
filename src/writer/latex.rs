@@ -621,11 +621,18 @@ fn write_sequence(
             write_script_node(buf, arena, id);
         } else {
             write_node(buf, arena, id);
-            // An empty-body nary operator followed by another node needs its
-            // body ended, otherwise the next node would be re-parsed as the
-            // operator's body.
-            if i + 1 < children.len() && ends_with_empty_body_nary(arena, id) {
-                push_empty_body_separator(buf, arena, Some(id), children.get(i + 1).copied());
+            // The reader takes the node after an operator without a body as
+            // its body: write it as one.
+            if ends_with_empty_body_nary(arena, id) {
+                let taken = write_sibling_bodies(buf, arena, &children[i + 1..]);
+                if taken > 0 {
+                    i += taken;
+                    ends_with_command =
+                        appended_ends_with_letter_command(buf, output_start, ends_with_command);
+                    spacing_prev = Some(id);
+                    i += 1;
+                    continue;
+                }
             }
         }
         if buf.len() == written {
@@ -694,7 +701,7 @@ fn write_escaped_undefined_command(
             before
                 .last()
                 .is_some_and(|&operator| is_bare_large_op(arena, operator))
-                && reads_as_nary_body(arena, last)
+                && crate::ast::normalize::is_operator_body(arena, last)
                 && !is_idotsint_triple_at_end(arena, before)
         });
         let empty_nary_body = !last_is_body
@@ -702,7 +709,7 @@ fn write_escaped_undefined_command(
                 .last()
                 .is_some_and(|&last| ends_with_empty_body_nary(arena, last));
         if empty_nary_body {
-            push_empty_body_separator(buf, arena, None, None);
+            push_empty_body_separator(buf);
         }
         // Rows of nothing write nothing: the `\}` follows the node before them.
         if !empty_nary_body
@@ -807,11 +814,16 @@ fn ends_with_empty_body_nary(arena: &AstArena, id: NodeId) -> bool {
     matches!(
         *arena.node(id),
         CompactNode::PreScripts { .. } | CompactNode::Nary { .. }
-    ) && output_ends_with_empty_body_nary(arena, id)
+    ) && trailing_operator(arena, id).is_some()
 }
 
+/// The operator without a body that the LaTeX of `id`, a leading-script or
+/// n-ary node, ends with (see [`ends_with_empty_body_nary`]): a Nary node
+/// with an effectively empty body, or a bare large operator symbol. The
+/// reader takes the next sibling as its body, and normalization gives it
+/// that body (`ast::normalize`).
 #[inline(never)]
-fn output_ends_with_empty_body_nary(arena: &AstArena, id: NodeId) -> bool {
+pub(crate) fn trailing_operator(arena: &AstArena, id: NodeId) -> Option<NodeId> {
     match *arena.node(id) {
         // A leading script is written as a group with its base, which ends
         // the operator's list; without scripts, or before an atom of another
@@ -825,125 +837,95 @@ fn output_ends_with_empty_body_nary(arena: &AstArena, id: NodeId) -> bool {
                 .into_iter()
                 .all(|script| script.is_none() || is_effectively_empty_arg(arena, script)) =>
         {
-            is_bare_large_op(arena, base) || output_ends_with_empty_body_nary(arena, base)
+            if is_bare_large_op(arena, base) {
+                Some(base)
+            } else {
+                trailing_operator(arena, base)
+            }
         },
-        CompactNode::PreScripts { .. } => false,
+        CompactNode::PreScripts { .. } => None,
         CompactNode::Nary { body, .. } if is_empty_body(arena, body) => {
-            is_empty_body_nary(arena, id)
+            is_empty_body_nary(arena, id).then_some(id)
         },
         // A body written bare (`\sum \int{}x`) ends the output.
         CompactNode::Nary { op, body, .. } if is_latex_nary(op) => {
-            matches!(
+            if matches!(
                 *arena.node(body),
                 CompactNode::PreScripts { .. } | CompactNode::Nary { .. }
             ) && crate::ast::atoms::body_keeps_class(arena, body)
-                && output_ends_with_empty_body_nary(arena, body)
+            {
+                trailing_operator(arena, body)
+            } else {
+                None
+            }
         },
         // Without a command: `\mathop{…}` and its body (`write_unnamed_nary`).
         CompactNode::Nary { body, .. } => {
-            is_bare_large_op(arena, body) || output_ends_with_empty_body_nary(arena, body)
-        },
-        _ => false,
-    }
-}
-
-/// The operator that an output ends with, whose empty body a separator ends.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum TrailingOperator {
-    /// A large operator symbol without a body of its own (MathML's bare
-    /// `<mo>∑</mo>`), which is written with the next sibling as its body.
-    Bare,
-    /// A Nary without scripts, which MathML writes as a bare `<mo>`.
-    Plain,
-    /// A Nary with empty scripts only (`\sum^{}`), which LaTeX writes without
-    /// them, as [`TrailingOperator::Plain`], but MathML writes scripted.
-    EmptyScripts,
-    /// A Nary with a script, which MathML writes scripted and without a body.
-    Scripted,
-}
-
-/// The [`TrailingOperator`] of a node that [`ends_with_empty_body_nary`]
-/// holds for, along the path [`output_ends_with_empty_body_nary`] takes.
-fn trailing_operator(arena: &AstArena, id: NodeId) -> TrailingOperator {
-    match *arena.node(id) {
-        CompactNode::PreScripts { base, .. } | CompactNode::Nary { body: base, .. }
-            if is_bare_large_op(arena, base) =>
-        {
-            TrailingOperator::Bare
-        },
-        CompactNode::PreScripts { base, .. } => trailing_operator(arena, base),
-        CompactNode::Nary { sub, sup, body, .. } if is_empty_body(arena, body) => {
-            if !sub.is_some() && !sup.is_some() {
-                TrailingOperator::Plain
-            } else if is_effectively_empty_arg(arena, sub) && is_effectively_empty_arg(arena, sup) {
-                TrailingOperator::EmptyScripts
+            if is_bare_large_op(arena, body) {
+                Some(body)
             } else {
-                TrailingOperator::Scripted
+                trailing_operator(arena, body)
             }
         },
-        CompactNode::Nary { body, .. } => trailing_operator(arena, body),
-        _ => TrailingOperator::Plain,
+        _ => None,
     }
 }
 
-/// Ends the empty body of the operator that `operator`'s output ends with
-/// (see [`trailing_operator`]) before `next`, which would otherwise be read
-/// as the body. TeX sets `\relax` and an empty group `{}` there alike
-/// (`\sum_{1}\relax a` is as wide as `\sum_{1}{}a`), but `{}` is read back
-/// as the body, an atom more:
-///
-/// - Before an empty atom `{}`, `\relax` keeps the operator and the atom
-///   apart (`\int\relax{}`; `\int{}` would be an integral of the atom).
-///   After a bare operator symbol the atom is its body already. So it is
-///   after empty scripts, which are not written: MathML keeps them, and the
-///   operator written without them would read back from MathML as bare.
-/// - Before an ordinary atom, `{}` is written after an operator without
-///   scripts: MathML writes it as a bare `<mo>`, which its reader gives the
-///   next sibling as its body, so only the empty atom keeps the two apart
-///   on a MathML trip. A scripted operator keeps no body in MathML, where
-///   `{}` would gain an `<mrow/>` on each trip (`\sum_{1}{}a`): `\relax`.
-/// - Before anything else, or at the end of the list, `{}` would add space:
-///   `\relax`.
-fn push_empty_body_separator(
-    buf: &mut LatexBuffer,
-    arena: &AstArena,
-    operator: Option<NodeId>,
-    next: Option<NodeId>,
-) {
-    // A combining mark after `{}` would mark nothing.
-    // A group of ordinary atoms only counts as one (`\sum{}{a2}`): markup
-    // drops its braces, which spaces alike, and the separator must not
-    // change with them. Any other group keeps its braces, or its class.
-    let plain = |next| {
-        crate::ast::normalize::is_ordinary(arena, next, 0)
-            && !matches!(*arena.node(next), CompactNode::Symbol(_, sid)
-                if arena.str_val(sid).chars().next().is_some_and(is_combining_mark))
-    };
-    let ordinary = |next| match *arena.node(next) {
-        CompactNode::Row(span) => {
-            let children = arena.children(span);
-            !children.is_empty() && children.iter().all(|&child| plain(child))
-        },
-        _ => plain(next),
-    };
-    let trailing = operator.map_or(TrailingOperator::Plain, |operator| {
-        trailing_operator(arena, operator)
-    });
-    let empty_atom = next.is_some_and(|next| {
-        arena.attrs(next).is_none() && crate::ast::normalize::is_empty_ordinary(arena, next)
-    });
-    if empty_atom {
-        if !matches!(
-            trailing,
-            TrailingOperator::Bare | TrailingOperator::EmptyScripts
-        ) {
-            buf.command("relax");
+/// Write the siblings that the reader takes as the body of the operator the
+/// output ends with (see [`ends_with_empty_body_nary`]), as that body, and
+/// return how many. TeX sets an operator and the atom after it alike,
+/// whether or not the atom is the operator's body (`\sum_{1}\relax a` is
+/// as wide as `\sum_{1}a`), and MathML keeps the body as the next sibling,
+/// so nothing keeps them apart. A body that ends with an operator without a
+/// body of its own takes the next sibling in turn. Past
+/// [`MAX_OPERATOR_BODY_NESTING`](crate::ast::normalize::MAX_OPERATOR_BODY_NESTING)
+/// operators nested so, an empty atom ends the body, as normalization keeps
+/// such a run apart.
+fn write_sibling_bodies(buf: &mut LatexBuffer, arena: &AstArena, siblings: &[NodeId]) -> usize {
+    let mut taken = 0;
+    while let Some(&body) = siblings.get(taken) {
+        if !crate::ast::normalize::is_operator_body(arena, body) {
+            break;
         }
-    } else if trailing != TrailingOperator::Scripted && next.is_some_and(ordinary) {
-        buf.push_str("{}");
-    } else {
-        buf.command("relax");
+        if taken + crate::ast::normalize::operator_body_nesting(arena, body)
+            >= crate::ast::normalize::MAX_OPERATOR_BODY_NESTING
+        {
+            buf.push_str("{}");
+            break;
+        }
+        // A bare large operator symbol takes the next node as its body; one
+        // that takes none is a body as the last of a chain is.
+        if is_bare_large_op(arena, body)
+            && siblings
+                .get(taken + 1)
+                .is_some_and(|&next| crate::ast::normalize::is_operator_body(arena, next))
+        {
+            buf.push(' ');
+            taken += write_large_op_chain(buf, arena, &siblings[taken..]);
+            break;
+        }
+        if !writes_empty_group(arena, body) {
+            buf.push(' ');
+        }
+        let bare = write_nary_body(buf, arena, body);
+        taken += 1;
+        // An operator the body ends with in a group of its own takes nothing
+        // after it (`{{}_{1}\sum}`).
+        if !bare || !ends_with_empty_body_nary(arena, body) {
+            break;
+        }
     }
+    taken
+}
+
+/// Ends the empty body of the operator the output ends with before a closing
+/// delimiter that the reader would otherwise take as the body (`\}` in an
+/// escaped command, a literal closing delimiter of a fence). An empty closing
+/// atom spaces as that delimiter does, so TeX sets the two alike, and MathJax
+/// and KaTeX know it.
+/// It is spelled as that atom is written as the body it is read as.
+fn push_empty_body_separator(buf: &mut LatexBuffer) {
+    buf.push_str(" \\mathclose{}");
 }
 
 /// True if the node is a Nary operator, read back as one, with an
@@ -2199,19 +2181,25 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                         } else {
                             write_node(buf, arena, child_id);
                         }
-                        // A large operator with an empty body must have its
-                        // body ended before the next fenced item.
-                        // The normal row writer adds this boundary, while the
-                        // fenced loop writes children directly.
-                        if (literal_close || index + 1 < content_ids.len())
-                            && ends_with_empty_body_nary(arena, child_id)
-                        {
-                            push_empty_body_separator(
-                                buf,
-                                arena,
-                                Some(child_id),
-                                content_ids.get(index + 1).copied(),
-                            );
+                        // As in a row, the reader takes the next item up to a
+                        // `\middle` as the body of an operator without one,
+                        // and a literal closing delimiter after the last.
+                        if ends_with_empty_body_nary(arena, child_id) {
+                            let run = &content_ids[next..];
+                            let end = run
+                                .iter()
+                                .position(|&id| matches!(*arena.node(id), CompactNode::Middle(_)))
+                                .unwrap_or(run.len());
+                            let taken = write_sibling_bodies(buf, arena, &run[..end]);
+                            next += taken;
+                            let last = content_ids[next - 1];
+                            if literal_close
+                                && next == content_ids.len()
+                                && (ends_with_empty_body_nary(arena, last)
+                                    || is_bare_large_op(arena, last))
+                            {
+                                push_empty_body_separator(buf);
+                            }
                         }
                         ends_with_command =
                             appended_ends_with_letter_command(buf, output_start, ends_with_command);
@@ -4868,11 +4856,13 @@ fn prescript_has_non_attachable_base(arena: &AstArena, id: NodeId) -> bool {
     is_bare_space_prescript_base(arena, base)
 }
 
-/// Write the (non-empty) body of an n-ary operator, after its separator.
-fn write_nary_body(buf: &mut LatexBuffer, arena: &AstArena, body: NodeId) {
+/// Write the (non-empty) body of an n-ary operator, after its separator, and
+/// return whether it is written without a group of its own.
+fn write_nary_body(buf: &mut LatexBuffer, arena: &AstArena, body: NodeId) -> bool {
     if writes_empty_group(arena, body) {
         // An empty atom after the operator.
         buf.push_str("{}");
+        false
     } else if let CompactNode::MathAtom {
         atom_type: MathAtomType::Ord,
         content,
@@ -4884,32 +4874,49 @@ fn write_nary_body(buf: &mut LatexBuffer, arena: &AstArena, body: NodeId) {
         buf.push('{');
         write_node(buf, arena, content);
         buf.push('}');
+        false
     } else if is_braced_ordinary(arena, body, false)
         || crate::ast::atoms::body_keeps_class(arena, body)
     {
         // A group that is one already, and an atom of another class, which a
         // group would make an ordinary one (`\sum\,`, `\sum\to`).
-        write_bare_body(buf, arena, body);
+        write_bare_body(buf, arena, body)
     } else if let CompactNode::PreScripts { base, .. } = *arena.node(body)
         && has_visible_prescripts(arena, body)
         && !prescripts_written_bare(arena, base)
     {
         // Leading scripts are already written as one `{{}_{C}f}` group.
         write_node(buf, arena, body);
+        false
     } else if is_numeric_argument(arena, body) {
         write_always_braced(buf, arena, body);
+        false
     } else if is_script_with_empty_base(arena, body) {
         // The group is read back as a row holding one stand-alone script,
         // so spell it as one: `\int {{}^{2}}`, not `\int {{}^2}`.
         buf.push('{');
         write_node_slice(buf, arena, &[body], false);
         buf.push('}');
+        false
     } else if crate::ast::atoms::braced_body_is_ordinary(arena, body) {
         // A group would be read as an ordinary atom of it
         // (`\int\overbrace{x}`, an operator with limits).
-        write_bare_body(buf, arena, body);
+        write_bare_body(buf, arena, body)
+    } else if let CompactNode::Symbol(SymbolKind::BinaryOp, _) = *arena.node(body) {
+        // A binary atom is an ordinary one after the operator either way;
+        // one written `\mathbin{=}` is read back as that atom, not as an
+        // ordinary atom of it.
+        let start = buf.len();
+        write_node(buf, arena, body);
+        if !buf.stopped() && !buf[start..].starts_with("\\mathbin{") {
+            buf.truncate_text(start);
+            write_braced(buf, arena, body);
+            return false;
+        }
+        true
     } else {
         write_braced(buf, arena, body);
+        false
     }
 }
 
@@ -4918,7 +4925,7 @@ fn write_nary_body(buf: &mut LatexBuffer, arena: &AstArena, body: NodeId) {
 /// ordinary atom where a group makes one (`grouped_body`, with
 /// `atoms::braced_body_is_ordinary`), as TeX sets it: it is written as that
 /// atom, `{{\lneq^{\prime}}_{1}}`.
-fn write_bare_body(buf: &mut LatexBuffer, arena: &AstArena, body: NodeId) {
+fn write_bare_body(buf: &mut LatexBuffer, arena: &AstArena, body: NodeId) -> bool {
     let start = buf.len();
     write_node(buf, arena, body);
     if !buf.stopped()
@@ -4930,7 +4937,9 @@ fn write_bare_body(buf: &mut LatexBuffer, arena: &AstArena, body: NodeId) {
         buf.push('{');
         write_node(buf, arena, body);
         buf.push('}');
+        return false;
     }
+    true
 }
 
 /// The only character of `text`.
@@ -4943,7 +4952,7 @@ fn single_char(text: &str) -> Option<char> {
 /// True for a large operator symbol that is not yet an n-ary node. One
 /// without a command is written `\mathop{…}`, which takes no body.
 #[inline(always)]
-fn is_bare_large_op(arena: &AstArena, id: NodeId) -> bool {
+pub(crate) fn is_bare_large_op(arena: &AstArena, id: NodeId) -> bool {
     matches!(*arena.node(id), CompactNode::Symbol(SymbolKind::LargeOp, sid)
         if is_named_large_op(arena.str_val(sid)))
 }
@@ -5041,23 +5050,6 @@ fn write_literal_glyph(buf: &mut LatexBuffer, ch: char, kind: Option<SymbolKind>
     }
 }
 
-/// Whether the reader takes `id` as the body of a preceding n-ary operator.
-/// A row or cell break ends the body; `\middle` is not read as a fence
-/// separator there; a size or style declaration applies to the rest of the
-/// list, as in the parser's `starts_declaration`. A script on nothing is
-/// a body, braced (`\sum {{}_{1}}`, as the reader reads `\sum{}_1`), not
-/// the operator's limit.
-fn reads_as_nary_body(arena: &AstArena, id: NodeId) -> bool {
-    !matches!(
-        *arena.node(id),
-        CompactNode::Newline
-            | CompactNode::ColAlign(_)
-            | CompactNode::Middle(_)
-            | CompactNode::SizeScale(_)
-            | CompactNode::StyleSwitch(_)
-    )
-}
-
 /// Nesting limit for a chain of bare large operators. Longer chains start a
 /// new chain, which keeps the output well within the reader's depth limit
 /// (and the writer iterative) while every chain still reads back the same.
@@ -5065,21 +5057,19 @@ const MAX_LARGE_OP_NESTING: usize = 32;
 
 /// Write a bare large operator `ops[0]` together with the body the reader
 /// will give it, and return the number of sibling nodes written. A body
-/// that is itself a bare operator nests its own body, `\int {\int x}`, as
+/// that is itself a bare operator nests its own body, `\int \int x`, as
 /// the reader groups `\int\int x`; a `∫⋯∫` triple is one `\idotsint` body.
-/// A sibling that cannot be a body gets an explicit empty body, as an
-/// empty-body Nary does.
+/// A sibling that cannot be a body ends the operator's list itself.
 fn write_large_op_chain(buf: &mut LatexBuffer, arena: &AstArena, ops: &[NodeId]) -> usize {
-    let mut open = 0;
+    let mut nested = 0;
     let mut i = 0;
-    let consumed = loop {
+    loop {
         write_node(buf, arena, ops[i]);
         let rest = &ops[i + 1..];
         let Some(&body) = rest.first() else {
             break i + 1;
         };
-        if !reads_as_nary_body(arena, body) {
-            push_empty_body_separator(buf, arena, None, Some(body));
+        if !crate::ast::normalize::is_operator_body(arena, body) {
             break i + 1;
         }
         if !writes_empty_group(arena, body) {
@@ -5092,26 +5082,21 @@ fn write_large_op_chain(buf: &mut LatexBuffer, arena: &AstArena, ops: &[NodeId])
             buf.push('}');
             break i + 4;
         }
-        // A script on nothing after the inner operator is no reason to
-        // nest: `\sum {\int}{}^{2}`, as the reader groups `\sum\int{}^2`.
         if is_bare_large_op(arena, body)
-            && open < MAX_LARGE_OP_NESTING
-            && rest.get(1).is_some_and(|&next| {
-                reads_as_nary_body(arena, next) && !is_script_with_empty_base(arena, next)
-            })
+            && nested < MAX_LARGE_OP_NESTING
+            && rest
+                .get(1)
+                .is_some_and(|&next| crate::ast::normalize::is_operator_body(arena, next))
         {
-            buf.push('{');
-            open += 1;
+            // Written bare, as the n-ary operator with that body is
+            // (`\int \sum x`): the reader nests the bodies.
+            nested += 1;
             i += 1;
             continue;
         }
         write_nary_body(buf, arena, body);
         break i + 2;
-    };
-    for _ in 0..open {
-        buf.push('}');
     }
-    consumed
 }
 
 /// Write a node wrapped in braces. If the node is a single simple token,
@@ -5624,7 +5609,7 @@ fn is_braced_ordinary(arena: &AstArena, id: NodeId, script_base: bool) -> bool {
 
 /// The operator of a row of two nodes that is written as that operator with
 /// the second node as its body, and read back so: an operator without a body
-/// before an empty ordinary atom (`\int{}`, see `push_empty_body_separator`)
+/// before an empty ordinary atom (`\int{}`, see `write_sibling_bodies`)
 /// or a script on an empty base (`\int {{}_{1}}`, see `write_nodes`).
 fn operator_written_with_body(arena: &AstArena, row: NodeId) -> Option<NodeId> {
     let CompactNode::Row(span) = *arena.node(row) else {

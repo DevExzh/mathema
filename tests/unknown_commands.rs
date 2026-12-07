@@ -603,7 +603,7 @@ fn by_default_undefined_commands_are_written_as_inert_text() {
         // and a group holding only a script without a base.
         (
             r"\foo{t\int}",
-            r"\mathord{\text{\textbackslash{}foo}\{t\int\relax\}}",
+            r"\mathord{\text{\textbackslash{}foo}\{t\int \mathclose{}\}}",
         ),
         (
             r"\foo{{}''}",
@@ -859,11 +859,11 @@ fn an_escaped_group_starting_with_a_scripted_empty_group_is_set_off() {
     for (input, expected) in [
         (
             r"\foo{{{'\displaystyle x}}\int}",
-            r"\mathord{\text{\textbackslash{}foo}\{ {{}^{\prime}\displaystyle x}\int\relax\}}",
+            r"\mathord{\text{\textbackslash{}foo}\{ {{}^{\prime}\displaystyle x}\int \mathclose{}\}}",
         ),
         (
             r"\left({\ahpha {{{' \displaystyle x}} \int }\textcolor{}{x}}\right)",
-            r"\left( \mathord{\text{\textbackslash{}ahpha}\{ {{}^{\prime}\displaystyle x}\int\relax\}}\mathord{x} \right)",
+            r"\left( \mathord{\text{\textbackslash{}ahpha}\{ {{}^{\prime}\displaystyle x}\int \mathclose{}\}}\mathord{x} \right)",
         ),
         (
             r"\foo{{{}_]\displaystyle x}y}",

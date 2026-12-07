@@ -197,6 +197,301 @@ fn normalize_nodes_keeping_breaks(
     *nodes = settled;
 }
 
+/// The most n-ary operators nested as bodies of one another that a list is
+/// given (`\sum\sum x`): a longer run starts a new one, which keeps a
+/// formula within the reader's depth limit. The LaTeX writer ends the empty
+/// body of the operator before such a run with an empty atom.
+pub(crate) const MAX_OPERATOR_BODY_NESTING: usize = 32;
+
+/// Whether the LaTeX reader takes `id`, after an n-ary operator, as its body.
+/// A row or cell break ends the body; `\middle` is not read as a fence
+/// separator there; a size or style declaration applies to the rest of the
+/// list, as in the parser's `starts_declaration`. The LaTeX writer spells
+/// the pair as the reader reads it.
+pub(crate) fn is_operator_body(arena: &AstArena, id: NodeId) -> bool {
+    !matches!(
+        *arena.node(id),
+        CompactNode::Newline
+            | CompactNode::ColAlign(_)
+            | CompactNode::Middle(_)
+            | CompactNode::SizeScale(_)
+            | CompactNode::StyleSwitch(_)
+    )
+}
+
+/// How deep n-ary operators are nested as bodies in `id`, counting `id`,
+/// up to one more than [`MAX_OPERATOR_BODY_NESTING`].
+pub(crate) fn operator_body_nesting(arena: &AstArena, mut id: NodeId) -> usize {
+    let mut depth = 0;
+    while depth <= MAX_OPERATOR_BODY_NESTING
+        && let CompactNode::Nary { body, .. } = *arena.node(id)
+    {
+        depth += 1;
+        if !body.is_some() {
+            break;
+        }
+        id = body;
+    }
+    depth
+}
+
+/// The n-ary operator without a body that `id` ends with as the LaTeX writer
+/// writes it (`writer::latex::trailing_operator`: `id` itself, the base of
+/// leading scripts, a body written bare), which takes the next node of its
+/// list as its body. One with typesetting attributes keeps them to itself.
+/// A bare large operator symbol (`<mo>∑</mo>`) is left as it is: the writer
+/// writes it with its body (`write_large_op_chain`).
+fn trailing_operator(arena: &AstArena, id: NodeId) -> Option<NodeId> {
+    if !matches!(
+        *arena.node(id),
+        CompactNode::PreScripts { .. } | CompactNode::Nary { .. }
+    ) || arena.attrs(id).is_some()
+    {
+        return None;
+    }
+    crate::writer::latex::trailing_operator(arena, id).filter(|&operator| {
+        matches!(*arena.node(operator), CompactNode::Nary { .. }) && arena.attrs(operator).is_none()
+    })
+}
+
+/// The character of a large operator symbol that the LaTeX reader reads as
+/// an n-ary operator.
+fn large_operator_char(text: &str) -> Option<char> {
+    let mut chars = text.chars();
+    let op = chars.next()?;
+    (chars.next().is_none() && crate::unicode::symbols::is_latex_nary(op)).then_some(op)
+}
+
+/// Whether `id` ends with an n-ary operator without a body.
+fn takes_operator_body(arena: &AstArena, id: NodeId) -> bool {
+    trailing_operator(arena, id).is_some()
+}
+
+/// Whether `id` is a group in which an n-ary operator may take the next node
+/// as its body (see [`attach_operator_bodies`]).
+fn holds_operator_without_body(arena: &AstArena, id: NodeId) -> bool {
+    matches!(*arena.node(id), CompactNode::Row(span)
+    if arena.children(span).windows(2).any(|pair| {
+        takes_operator_body(arena, pair[0]) && is_operator_body(arena, pair[1])
+    }))
+}
+
+/// A group beside other nodes of a list that holds only an n-ary operator
+/// with the body it took (`a{\int\relax{}}`) is an ordinary atom of it, as
+/// the LaTeX reader reads `a{\int{}}` and TeX sets both: neither a group of
+/// one node, which would open, nor the operator alone. (MathML's plain row
+/// is read as such a group.)
+fn operator_group(arena: &mut AstArena, id: NodeId) {
+    let operator = match *arena.node(id) {
+        CompactNode::Row(span) => match *arena.children(span) {
+            [only] if matches!(*arena.node(only), CompactNode::Nary { .. }) => only,
+            _ => return,
+        },
+        // The group of one node was replaced by it.
+        node @ CompactNode::Nary { .. } => arena.push_node(node),
+        // A group of leading scripts stays one (`{{}^{a}\int x}`).
+        _ => return,
+    };
+    *arena.node_mut_in_place(id) = CompactNode::MathAtom {
+        atom_type: MathAtomType::Ord,
+        content: operator,
+    };
+}
+
+/// An ordinary atom of a large operator symbol and one node
+/// (`<mrow data-mjx-texclass="ORD"><mo>∏</mo><mi>a</mi></mrow>`) is the
+/// operator with that node as its body, as the LaTeX reader reads the
+/// `{\prod a}` the writer writes for it.
+fn ordinary_operator_body(arena: &mut AstArena, content: NodeId) {
+    let CompactNode::Row(span) = *arena.node(content) else {
+        return;
+    };
+    // A row that is one operator with the body it took.
+    if let [only] = *arena.children(span)
+        && let node @ CompactNode::Nary { .. } = *arena.node(only)
+        && arena.attrs(only).is_none()
+    {
+        *arena.node_mut_in_place(content) = node;
+        return;
+    }
+    let [operator, body] = *arena.children(span) else {
+        return;
+    };
+    let CompactNode::Symbol(SymbolKind::LargeOp, sid) = *arena.node(operator) else {
+        return;
+    };
+    let Some(op) = large_operator_char(arena.str_val(sid)) else {
+        return;
+    };
+    if arena.attrs(operator).is_some()
+        || !is_operator_body(arena, body)
+        || operator_body_nesting(arena, body) >= MAX_OPERATOR_BODY_NESTING
+    {
+        return;
+    }
+    *arena.node_mut_in_place(content) = CompactNode::Nary {
+        op,
+        sub: NodeId::NONE,
+        sup: NodeId::NONE,
+        body,
+        limits: LimitStyle::Default,
+    };
+}
+
+/// Give an n-ary operator without a body the node after it as its body, as
+/// the LaTeX reader reads `\sum_{1}a`. TeX sets the two alike either way
+/// (`\sum_{1}\relax a` is as wide), and MathML keeps the body as the next
+/// node: the trees from both agree. An operator taken as a body takes the node after it first, as the
+/// reader nests `\sum\int x`, up to [`MAX_OPERATOR_BODY_NESTING`].
+fn attach_operator_bodies(arena: &mut AstArena, list: &mut SmallVec<[NodeId; 8]>) {
+    if list.len() < 2 || !list.iter().any(|&id| takes_operator_body(arena, id)) {
+        return;
+    }
+    let mut reversed: SmallVec<[NodeId; 8]> = SmallVec::with_capacity(list.len());
+    for &id in list.iter().rev() {
+        if let Some(&body) = reversed.last()
+            && is_operator_body(arena, body)
+            && let Some(operator) = trailing_operator(arena, id)
+            && let Some(body) = operator_body_chain(arena, &mut reversed)
+            && let CompactNode::Nary { body: slot, .. } = arena.node_mut_in_place(operator)
+        {
+            *slot = body;
+        }
+        reversed.push(id);
+    }
+    reversed.reverse();
+    *list = reversed;
+}
+
+/// The n-ary operator whose body ends `id` (`\sum x`, `\int\sum x`, a base
+/// of leading scripts), as the next node of the list follows it.
+fn last_body_holder(arena: &AstArena, id: NodeId) -> Option<NodeId> {
+    let (mut id, mut holder) = (id, None);
+    for _ in 0..=2 * MAX_OPERATOR_BODY_NESTING {
+        match *arena.node(id) {
+            CompactNode::PreScripts { base, .. } => id = base,
+            CompactNode::Nary { body, .. } if crate::ast::atoms::is_nary_with_body(arena, id) => {
+                holder = Some(id);
+                id = body;
+            },
+            _ => return holder,
+        }
+    }
+    None
+}
+
+/// A body and the node after it that would be one token as neighbours in a
+/// list (digits, text: `\sum {1}1`) are one body, as MathML, which has no
+/// group around a body, reads them: TeX sets the two alike.
+fn merge_into_bodies(
+    arena: &mut AstArena,
+    list: &mut SmallVec<[NodeId; 8]>,
+    rules: Rules,
+) -> crate::error::Result<()> {
+    let mut i = 0;
+    while i + 1 < list.len() {
+        let next = list[i + 1];
+        // A large operator symbol that a group of its own ended as a body
+        // takes the next node as the writer writes it (`\sum\prod x`).
+        if let Some(holder) = last_body_holder(arena, list[i])
+            && let CompactNode::Nary { body, .. } = *arena.node(holder)
+            && crate::writer::latex::is_bare_large_op(arena, body)
+            && is_operator_body(arena, next)
+            && operator_body_nesting(arena, list[i]) < MAX_OPERATOR_BODY_NESTING
+            && !list
+                .get(i + 1..i + 3)
+                .is_some_and(|rest| is_idotsint_ids(arena, &[body, rest[0], rest[1]]))
+            && let CompactNode::Symbol(_, sid) = *arena.node(body)
+            && let Some(op) = large_operator_char(arena.str_val(sid))
+        {
+            *arena.node_mut_in_place(body) = CompactNode::Nary {
+                op,
+                sub: NodeId::NONE,
+                sup: NodeId::NONE,
+                body: next,
+                limits: LimitStyle::Default,
+            };
+            list.remove(i + 1);
+            continue;
+        }
+        if let Some(holder) = last_body_holder(arena, list[i])
+            && let CompactNode::Nary { body, .. } = *arena.node(holder)
+            && !matches!(
+                *arena.node(body),
+                CompactNode::Nary { .. } | CompactNode::PreScripts { .. }
+            )
+        {
+            let merged = settle_list(arena, SmallVec::from_slice(&[body, next]), rules)?;
+            let token = |id: NodeId| {
+                std::mem::discriminant(arena.node(id)) == std::mem::discriminant(arena.node(body))
+                    && matches!(
+                        *arena.node(id),
+                        CompactNode::Number(_) | CompactNode::Text(..) | CompactNode::Identifier(_)
+                    )
+            };
+            if let [one] = *merged
+                && token(next)
+                && token(one)
+            {
+                if let CompactNode::Nary { body: slot, .. } = arena.node_mut_in_place(holder) {
+                    *slot = one;
+                }
+                list.remove(i + 1);
+                continue;
+            }
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
+/// Take the body of an n-ary operator from the end of `reversed`, the rest of
+/// its list from last to first: the next node, and if that is a bare large
+/// operator symbol, the run of them each taking the next as its body as the
+/// writer writes them (`write_large_op_chain`, `\int\prod\bigcup x`), which
+/// become n-ary operators with those bodies. A run that would nest too deep,
+/// or the `∫⋯∫` of `\idotsint`, is left as it is.
+fn operator_body_chain(
+    arena: &mut AstArena,
+    reversed: &mut SmallVec<[NodeId; 8]>,
+) -> Option<NodeId> {
+    reversed.last()?;
+    let mut run = 1;
+    while let Some(&operator) = reversed.len().checked_sub(run).map(|at| &reversed[at])
+        && crate::writer::latex::is_bare_large_op(arena, operator)
+        && let Some(&next) = reversed.len().checked_sub(run + 1).map(|at| &reversed[at])
+        && is_operator_body(arena, next)
+    {
+        let at = reversed.len() - run;
+        if at >= 2 && is_idotsint_ids(arena, &[reversed[at], reversed[at - 1], reversed[at - 2]]) {
+            return None;
+        }
+        run += 1;
+    }
+    let last = reversed[reversed.len() - run];
+    if run + operator_body_nesting(arena, last) > MAX_OPERATOR_BODY_NESTING {
+        return None;
+    }
+    let mut body = last;
+    for at in reversed.len() - run + 1..reversed.len() {
+        let operator = reversed[at];
+        let CompactNode::Symbol(_, sid) = *arena.node(operator) else {
+            return None;
+        };
+        let op = large_operator_char(arena.str_val(sid))?;
+        *arena.node_mut_in_place(operator) = CompactNode::Nary {
+            op,
+            sub: NodeId::NONE,
+            sup: NodeId::NONE,
+            body,
+            limits: LimitStyle::Default,
+        };
+        body = operator;
+    }
+    reversed.truncate(reversed.len() - run);
+    Some(body)
+}
+
 /// Normalize the nodes of a list in a name: the argument of a function there
 /// is no part of the name.
 fn normalize_in_name_math(nodes: &mut [MathNode], depth: usize, rules: Rules) {
@@ -1031,6 +1326,22 @@ fn normalize_span_keeping_breaks(
     // Phase 1: recursively normalize each child node.
     // Collect IDs first to avoid borrow conflicts with arena.
     let mut child_ids: SmallVec<[NodeId; 8]> = arena.children(span).into();
+    // Groups whose operator takes a body here (see `operator_group`).
+    // A lone group opens (`open_lone_group`); an empty row is nothing.
+    let lone = child_ids
+        .iter()
+        .filter(|&&id| !matches!(*arena.node(id), CompactNode::Row(span) if span.is_empty()))
+        .nth(1)
+        .is_none();
+    let operator_groups: SmallVec<[NodeId; 2]> = if rules.leading_only || lone {
+        SmallVec::new()
+    } else {
+        child_ids
+            .iter()
+            .copied()
+            .filter(|&id| holds_operator_without_body(arena, id))
+            .collect()
+    };
     if rules.identifiers == Identifiers::Joined {
         normalize_in_name(arena, &child_ids, d, rules)?;
     } else {
@@ -1046,6 +1357,10 @@ fn normalize_span_keeping_breaks(
                 _ => normalize_compact_node_with_identifiers(arena, id, d, rules)?,
             }
         }
+    }
+
+    for &id in &operator_groups {
+        operator_group(arena, id);
     }
 
     // Markup scopes each style switch's run (`<mstyle>`): decide on that.
@@ -1118,6 +1433,10 @@ fn normalize_span_keeping_breaks(
     }
 
     let mut settled = settle_list(arena, flattened, rules)?;
+    if !rules.leading_only {
+        attach_operator_bodies(arena, &mut settled);
+        merge_into_bodies(arena, &mut settled, rules)?;
+    }
     let (mut all, mut passes) = (false, 0);
     while !rules.leading_only
         && rules.keeps_arguments
@@ -2111,8 +2430,11 @@ fn normalize_compact_node_with_identifiers(
             normalize_compact_node_with_identifiers(arena, script, d, rules)?;
             normalize_compact_node_with_identifiers(arena, script_script, d, rules)?;
         },
-        CompactNode::MathAtom { content, .. } => {
+        CompactNode::MathAtom { atom_type, content } => {
             normalize_compact_node_with_identifiers(arena, content, d, rules)?;
+            if atom_type == MathAtomType::Ord && !rules.leading_only {
+                ordinary_operator_body(arena, content);
+            }
         },
         CompactNode::StructuredOperator { content, .. } => {
             normalize_compact_node_with_identifiers(arena, content, d, rules.in_name())?;
@@ -2363,7 +2685,11 @@ pub(crate) fn is_effectively_empty_node(arena: &AstArena, id: NodeId) -> bool {
 /// True for a Row span that is the canonical `\idotsint` expansion
 /// `\int \cdots \int`.
 fn is_idotsint_row(arena: &AstArena, span: NodeSpan) -> bool {
-    let children = arena.children(span);
+    is_idotsint_ids(arena, arena.children(span))
+}
+
+/// Whether `children` are the three symbols `∫⋯∫` of `\idotsint`.
+fn is_idotsint_ids(arena: &AstArena, children: &[NodeId]) -> bool {
     if children.len() != 3 {
         return false;
     }

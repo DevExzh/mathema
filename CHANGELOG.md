@@ -1389,22 +1389,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ordinary whichever glyph comes first (`<mo lspace="0" rspace="0">≈∶</mo>`
   was a relation, `∶≈` ordinary).
 - An empty atom after a large operator with an empty body is written once:
-  `\sum^x{}a` gained a `{}` on every trip through MathML. A group of
-  ordinary atoms after such an operator is ended by `{}` as the atom it
-  leads is, so the spelling does not change when MathML drops its braces.
-- A large operator with no body is ended by `\relax` before an empty atom
-  (`\int\relax{}`, as wide in TeX as `\int{}`), so that the two read back
-  as the operator and the atom: it was written `\int{}`, an integral of
-  the atom, and `a{b{\int\relax{}}}` was written `a{b{\int{}}}` and then
-  `ab{\int{}}`. A scripted operator is ended by `\relax` before an
-  ordinary atom too (`\sum_{1}\relax a`, as wide as `\sum_{1}{}a`):
-  MathML keeps it without a body, where the `{}` was read as one, so
-  `\sum_1 a` through MathML gained an `<mrow/>`. An operator without
-  scripts keeps `{}` there, as MathML would give it the atom as its body,
-  and so does one with empty scripts only, which LaTeX does not write. The
-  MathML writer marks an ordinary atom around a bodyless operator and
-  empty atoms as an ORD row (`\mathord{\sum^x\relax{}}`), which a plain
-  row would make the operator embellished and lose the class of.
+  `\sum^x{}a` gained a `{}` on every trip through MathML.
+- A large operator with no body takes the node after it as its body when
+  it is normalized, as the LaTeX reader reads `\sum_{1}a` and as TeX sets
+  the two alike (`\sum_{1}\relax a` is as wide), and the LaTeX writer
+  writes the pair so: MathML's `<munder>∑…</munder><mi>a</mi>` is
+  `\sum_{1} a` (was `\sum_{1}{}a`, which gained an `<mrow/>` through
+  MathML), and `a{b{\int\relax{}}}` is `ab{\int{}}`, the ordinary atom
+  `{\int{}}` is (was `a{b{\int{}}}`, then `ab{\int{}}`). No `\relax` is
+  written, which MathJax does not define. Before a literal closing
+  delimiter, which would be read as the body, the body is an empty closing
+  atom (`\mathclose{}`), which TeX spaces as the delimiter. The MathML
+  writer marks an ordinary atom around a list that holds the ORD row of an
+  operator with its body as one too (`\mathord{{\sum x}1}`), which the
+  reader would otherwise open. MathML's operators settle in one trip:
+  under leading scripts and in rows the bare `<mo>∑</mo>` takes its body
+  too, a run of them is written as the reader nests it (`\int \int x`,
+  was `\int {\int x}`, also before a script on nothing), an ORD row of an
+  operator and one node is that operator with its body (`{\prod a}`, was
+  `\mathord{\prod a}` after one trip), digits or text after a body join it
+  as MathML joins them (`\sum {1}1` is `\sum {11}`), and a binary body
+  written `\mathbin{=}` is not braced.
 - An ASCII operator glyph of a class its bare spelling is not read with is
   written as its class atom (`\mathbin{"}`, `\mathrel{-}`, was `"` and
   `-`, an ordinary atom and a binary operator).

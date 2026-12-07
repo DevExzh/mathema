@@ -3354,21 +3354,19 @@ fn write_big_delim_fast(buf: &mut XmlBuffer, class: &str, delim: BigDelim<'_>) {
 /// of another atom (`{\sum x}`). A letter, number or symbol is written as
 /// itself (a delimiter too, unless its marker cannot class it, see
 /// [`ord_delimiter`]), and a list (`\mathord{Vc}`), leading scripts or
-/// another atom as before. A list of an operator and empty atoms after it
-/// (`\mathord{\sum^x\relax{}}`) is an ORD row too: MathML would take the
-/// plain row for the operator embellished by the empty atoms, and its reader
-/// would not give the list its class back.
+/// another atom as before. A list that holds the ORD row of an operator with
+/// its body (`\mathord{{\sum x}1}`) is one too: the reader would open the
+/// plain row of ordinary atoms, which LaTeX writes as a group of them.
 fn ord_group(content: &MathNode) -> bool {
     match content {
-        MathNode::Row(children) => match &children[..] {
-            [] => true,
-            [operator, rest @ ..] => {
-                !rest.is_empty()
-                    && bodyless_operator(operator)
-                    && rest
-                        .iter()
-                        .all(crate::ast::normalize::is_empty_ordinary_math)
-            },
+        MathNode::Row(children) => {
+            children.is_empty()
+                || children.iter().any(|child| {
+                    matches!(child, MathNode::MathAtom {
+                        atom_type: MathAtomType::Ord,
+                        content,
+                    } if matches!(**content, MathNode::Nary { .. }))
+                })
         },
         MathNode::Symbol(..)
         | MathNode::Identifier(_)
@@ -3379,43 +3377,17 @@ fn ord_group(content: &MathNode) -> bool {
     }
 }
 
-/// A large operator without a body, written as its `<mo>` with any scripts.
-fn bodyless_operator(node: &MathNode) -> bool {
-    match node {
-        MathNode::Nary { body, .. } => {
-            matches!(&**body, MathNode::Row(children) if children.is_empty())
-        },
-        MathNode::PreScripts { base, .. } => bodyless_operator(base),
-        MathNode::Symbol(SymbolKind::LargeOp, _) => true,
-        _ => false,
-    }
-}
-
-/// [`bodyless_operator`] for compact trees.
-fn bodyless_operator_c(arena: &AstArena, id: NodeId) -> bool {
-    match *arena.node(id) {
-        CompactNode::Nary { body, .. } => {
-            !body.is_some()
-                || matches!(*arena.node(body), CompactNode::Row(span) if span.is_empty())
-        },
-        CompactNode::PreScripts { base, .. } => bodyless_operator_c(arena, base),
-        CompactNode::Symbol(SymbolKind::LargeOp, _) => true,
-        _ => false,
-    }
-}
-
 /// [`ord_group`] for compact trees.
 fn ord_group_c(arena: &AstArena, content: NodeId) -> bool {
     match *arena.node(content) {
-        CompactNode::Row(span) => match arena.children(span) {
-            [] => true,
-            &[operator, ref rest @ ..] => {
-                !rest.is_empty()
-                    && bodyless_operator_c(arena, operator)
-                    && rest
-                        .iter()
-                        .all(|&atom| crate::ast::normalize::is_empty_ordinary(arena, atom))
-            },
+        CompactNode::Row(span) => {
+            span.is_empty()
+                || arena.children(span).iter().any(|&child| {
+                    matches!(*arena.node(child), CompactNode::MathAtom {
+                        atom_type: MathAtomType::Ord,
+                        content,
+                    } if matches!(*arena.node(content), CompactNode::Nary { .. }))
+                })
         },
         CompactNode::Symbol(..)
         | CompactNode::Identifier(_)
