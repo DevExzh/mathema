@@ -76,6 +76,42 @@ pub(crate) fn mark_atom(text: &str) -> Option<AtomType> {
         .map(accent_atom)
 }
 
+/// Whether TeX sets `atoms`, a list of its own (the content of a class atom
+/// such as `\mathrel{…}`), without space anywhere: once Rules 5 and 6 have
+/// made the binary atoms that may be ordinary, none is left, and no two
+/// neighbours are spaced in any style. Such a list looks like its glyphs
+/// set side by side, as one MathML `<mo>` of them is.
+pub(crate) fn is_unspaced_list(atoms: &[AtomType]) -> bool {
+    use AtomType::{Bin, Close, Inner, Op, Open, Ord, Punct, Rel};
+    let mut prev: Option<AtomType> = None;
+    for (i, &atom) in atoms.iter().enumerate() {
+        let atom = if atom == Bin {
+            let next = atoms.get(i + 1).copied();
+            // A binary atom left as one is spaced on both sides.
+            if !matches!(prev, None | Some(Bin | Op | Rel | Open | Punct))
+                && !matches!(next, None | Some(Rel | Close | Punct))
+            {
+                return false;
+            }
+            Ord
+        } else {
+            atom
+        };
+        let unspaced = match (prev, atom) {
+            (None, _) => true,
+            (_, Op | Inner | Bin) | (Some(Op | Inner | Punct | Bin), _) => false,
+            (Some(Open), _) => true,
+            (Some(Ord | Close), right) => matches!(right, Ord | Open | Close | Punct),
+            (Some(Rel), right) => matches!(right, Rel | Close | Punct),
+        };
+        if !unspaced {
+            return false;
+        }
+        prev = Some(atom);
+    }
+    true
+}
+
 #[inline]
 pub(crate) fn is_invisible(text: &str) -> bool {
     // U+2061 to U+2064 alone.
@@ -460,4 +496,43 @@ pub fn adjust_bin_context(
     }
 
     (l, r)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AtomType::{Bin, Close, Inner, Op, Open, Ord, Punct, Rel};
+    use super::is_unspaced_list;
+
+    #[test]
+    fn unspaced_lists_follow_the_spacing_table() {
+        // `≈≈`, `::=` (`:` is a relation), `−−` (each binary operator is
+        // ordinary in a list of its own), `..`, `()`.
+        for atoms in [
+            &[Rel, Rel][..],
+            &[Rel, Rel, Rel],
+            &[Bin, Bin],
+            &[Ord, Ord, Ord],
+            &[Open, Close],
+            &[Ord, Punct],
+            &[Rel, Punct],
+        ] {
+            assert!(is_unspaced_list(atoms), "{atoms:?}");
+        }
+        // `=+`: the `+` after a relation is ordinary, spaced from it, as
+        // `−=` spaces its ordinary `−` from the relation; `,,` spaces after
+        // the first comma; an operator or inner atom is spaced from an
+        // ordinary one; `a+b` keeps its binary operator.
+        for atoms in [
+            &[Rel, Bin][..],
+            &[Bin, Rel],
+            &[Rel, Ord],
+            &[Punct, Punct],
+            &[Ord, Op],
+            &[Inner, Ord],
+            &[Ord, Bin, Ord],
+            &[Ord, Rel],
+        ] {
+            assert!(!is_unspaced_list(atoms), "{atoms:?}");
+        }
+    }
 }

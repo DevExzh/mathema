@@ -1333,6 +1333,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An `<mo>` of several operator glyphs that no package names as one symbol
+  (`≈≈`, `::=`, `−−`) is written to LaTeX as its class atom around each
+  glyph's command (`\mathrel{\approx\approx}`, `\mathrel{::=}`,
+  `\mathbin{--}`, was `\mathrel{≈≈}`, raw Unicode pdfLaTeX rejects, or a
+  row that read back as separate atoms), each glyph braced as an ordinary
+  atom when TeX would space it from its neighbour (`\mathrel{{=}{+}}`). The
+  LaTeX reader reads such a class atom of glyphs TeX sets side by side back
+  as one symbol of that class, and the MathML writer marks the run with its
+  class (`<mo data-mjx-texclass="REL">≈≈</mo>`), as MathJax classes an
+  unlisted `<mo>` by its first glyph's range. Layout draws every glyph of a
+  symbol of several (it drew the first one only), a relation mathtools
+  composes (`\colonapprox`) with its glyphs 1.2mu closer, as mathtools sets
+  them. Zero `lspace` and `rspace` make such an `<mo>` ordinary whichever
+  glyph comes first (`<mo lspace="0" rspace="0">≈∶</mo>` was a relation,
+  `∶≈` ordinary).
+- A script on nothing after a large operator is its braced body on every
+  route (`\sum{{}_1}` read from MathML is `\sum {{}_{1}}`, was
+  `\sum\relax{}_{1}`), unless a second operator follows, which stays the
+  first one's body (`\sum {\int}{}^{2}`).
+- With `Config::function_intent`, an inner atom after a named function
+  (`\operatorname{s}\mathinner{x}`) is its argument as the content MathML
+  writes it as, so a second marked write equals the first.
+
 - The LaTeX reader reads every dimension pdfTeX reads, with TeX's value
   (TeX: The Program, §448-§458), in `\kern`, `\hskip`, `\mkern`, `\mskip`,
   `\hspace`, `\mspace`, `\rule`, `\raisebox`, `\genfrac`, `\above` and

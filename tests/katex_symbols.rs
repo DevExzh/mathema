@@ -219,10 +219,10 @@ fn colon_compounds_read_back_from_mathml_as_relations() {
             "{command}"
         );
     }
-    // Two glyphs no package composes keep the reading they had.
+    // Two glyphs no package composes are a relation of their commands.
     assert_eq!(
         latex("<mi>a</mi><mo>\u{2248}\u{2248}</mo><mi>b</mi>"),
-        "a\\mathrel{\u{2248}\u{2248}} b"
+        r"a\mathrel{\approx\approx} b"
     );
     // A class atom around one is written with its class, and keeps it.
     for input in [

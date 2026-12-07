@@ -1275,13 +1275,17 @@ fn write_script_arg(
     let written = &buf[start..];
     // A base may be a command and its argument, a script argument may not: TeX
     // would take the command alone. So a single glyph spelled `\char…`,
-    // `\mathrel{…}` or `\mathop{…}` is grouped here. Every other spelling above
+    // `\mathrel{…}` or `\mathop{…}`, or a run of glyphs in its class atom,
+    // is grouped here. Every other spelling above
     // is one argument already; one that is not would render differently from
     // the AST, so it fails debug builds (tests and fuzzing), and release
     // builds still group it.
     if !is_one_tex_argument(written) {
         debug_assert!(
-            is_script_base_token(arena, written_script_content(arena, arg)),
+            {
+                let content = written_script_content(arena, arg);
+                is_script_base_token(arena, content) || is_written_glyph_run(arena, content)
+            },
             "script argument `{written}` is not one TeX token"
         );
         buf.insert_text(start, "{");
@@ -3974,6 +3978,9 @@ fn explicit_class_wrapper(kind: SymbolKind) -> Option<&'static str> {
 /// any of its characters.
 #[cold]
 fn write_compound_symbol(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) {
+    if write_glyph_run(buf, kind, s) {
+        return;
+    }
     let wrapper = match kind {
         SymbolKind::LargeOp => Some("\\mathop{"),
         SymbolKind::Ordinary | SymbolKind::Fence | SymbolKind::Alphabetic => {
@@ -4010,9 +4017,151 @@ fn write_compound_symbol(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) {
     }
 }
 
+/// How one glyph of a [glyph run](crate::unicode::operators::is_glyph_run)
+/// is spelled.
+#[derive(Clone, Copy)]
+enum RunGlyph {
+    /// An ASCII operator character, or `-` for the minus sign.
+    Character(char),
+    /// A command of the symbol table or a package.
+    Command(&'static str),
+    /// Any other glyph, as the ordinary symbol it is on its own: an ASCII
+    /// character token (``\char`(``) or a non-ASCII glyph no command names.
+    Ordinary(char),
+}
+
+/// The spelling of one glyph of a glyph run and the class the LaTeX reader
+/// gives that spelling: a relation, binary operator, punctuation or ordinary
+/// symbol, as [`crate::latex::parse`] takes the glyphs of a class atom.
+/// `None` for a glyph that reads back as no such symbol (a bracket, a large
+/// operator).
+fn glyph_run_member(ch: char) -> Option<(SymbolKind, RunGlyph)> {
+    match ch {
+        // The reader reads `-` as the minus sign, as it reads a lone
+        // `<mo>-</mo>` written so.
+        '\u{2212}' | '-' => Some((SymbolKind::BinaryOp, RunGlyph::Character('-'))),
+        '+' | '*' | '=' | '<' | '>' | ':' | ',' | ';' | '/' | '!' | '.' | '?' => {
+            crate::unicode::symbols::ascii_class(ch).map(|kind| (kind, RunGlyph::Character(ch)))
+        },
+        _ if ch.is_ascii() => {
+            (ch.is_ascii_graphic() && !ch.is_ascii_alphanumeric() && !matches!(ch, '{' | '}'))
+                .then_some((SymbolKind::Ordinary, RunGlyph::Ordinary(ch)))
+        },
+        _ => match crate::unicode::symbols::unicode_to_latex_entry(ch) {
+            Some((command, kind)) => matches!(
+                kind,
+                SymbolKind::Ordinary
+                    | SymbolKind::Relation
+                    | SymbolKind::BinaryOp
+                    | SymbolKind::Punctuation
+            )
+            .then_some((kind, RunGlyph::Command(command))),
+            // A sign only a package names as an operator (mathtools'
+            // `\vcentcolon`, `∶`). Any other is ordinary as itself, as the
+            // reader reads a glyph the core table does not list.
+            None => match crate::latex::packages::package_symbol_kind(ch) {
+                Some(
+                    kind @ (SymbolKind::Relation | SymbolKind::BinaryOp | SymbolKind::Punctuation),
+                ) => crate::latex::packages::package_command_for_symbol(
+                    ch.encode_utf8(&mut [0; 4]),
+                    kind,
+                )
+                .map(|command| (kind, RunGlyph::Command(command))),
+                _ => matches!(escape::spelling(ch, Place::Compound), Spelling::Raw)
+                    .then_some((SymbolKind::Ordinary, RunGlyph::Ordinary(ch))),
+            },
+        },
+    }
+}
+
+/// How a run of operator glyphs (`<mo>≈≈</mo>`, `<mo>::=</mo>`) of class
+/// `kind` is written: a class atom of the glyphs' own spellings,
+/// `\mathrel{\approx\approx}`, which TeX sets as the glyphs side by side.
+/// Where TeX would space some of them (`\mathrel{=+}`), each is braced, an
+/// ordinary atom: `\mathrel{{=}{+}}`. The reader reads either back as the
+/// one symbol. The class command, the glyphs, and whether they are braced;
+/// `None` when a glyph has no spelling that reads back as itself.
+fn glyph_run_spelling(
+    kind: SymbolKind,
+    s: &str,
+) -> Option<(&'static str, smallvec::SmallVec<[RunGlyph; 4]>, bool)> {
+    let wrapper = match kind {
+        // A bar or letter class has no class atom: the glyphs are written as
+        // an ordinary one.
+        SymbolKind::Ordinary | SymbolKind::Fence | SymbolKind::Alphabetic => "\\mathord{",
+        SymbolKind::Relation => "\\mathrel{",
+        SymbolKind::BinaryOp => "\\mathbin{",
+        SymbolKind::Punctuation => "\\mathpunct{",
+        _ => return None,
+    };
+    // The reader reads `-` back as the minus sign: the run it reads must be
+    // one too, not a relation a package names (`∶-` is `\coloneq`'s `∶−`).
+    let read = if s.contains('-') {
+        Cow::Owned(s.replace('-', "\u{2212}"))
+    } else {
+        Cow::Borrowed(s)
+    };
+    if !crate::unicode::operators::is_glyph_run(&read) {
+        return None;
+    }
+    let mut members: smallvec::SmallVec<[RunGlyph; 4]> = smallvec::SmallVec::new();
+    let mut atoms: smallvec::SmallVec<[crate::ast::atoms::AtomType; 4]> = smallvec::SmallVec::new();
+    for ch in s.chars() {
+        let (class, glyph) = glyph_run_member(ch)?;
+        members.push(glyph);
+        atoms.push(crate::ast::atoms::symbol_atom(
+            class,
+            ch.encode_utf8(&mut [0; 4]),
+        ));
+    }
+    Some((
+        wrapper,
+        members,
+        !crate::ast::atoms::is_unspaced_list(&atoms),
+    ))
+}
+
+/// Whether the symbol is a glyph run written as its class atom, which takes
+/// scripts as that atom (`\mathrel{\approx\approx}^{2}`).
+fn is_written_glyph_run(arena: &AstArena, id: NodeId) -> bool {
+    matches!(*arena.node(id), CompactNode::Symbol(kind, sid)
+        if glyph_run_spelling(kind, arena.str_val(sid)).is_some())
+}
+
+/// Write a run of operator glyphs as [`glyph_run_spelling`] spells it.
+/// Returns `false`, writing nothing, when it has no such spelling.
+fn write_glyph_run(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) -> bool {
+    let Some((wrapper, members, braced)) = glyph_run_spelling(kind, s) else {
+        return false;
+    };
+    buf.push_str(wrapper);
+    for glyph in members {
+        if braced {
+            buf.push('{');
+        }
+        match glyph {
+            RunGlyph::Character(ch) => buf.push(ch),
+            RunGlyph::Command(command) => buf.command(command),
+            RunGlyph::Ordinary(ch) => {
+                let place = if ch.is_ascii() {
+                    Place::Ordinary
+                } else {
+                    Place::Compound
+                };
+                write_char(buf, ch, place);
+            },
+        }
+        if braced {
+            buf.push('}');
+        }
+    }
+    buf.push('}');
+    true
+}
+
 /// Combining diacritical marks, which would attach to whatever precedes them
 /// if written outside an explicit atom.
-pub(super) fn is_combining_mark(ch: char) -> bool {
+pub(crate) fn is_combining_mark(ch: char) -> bool {
     matches!(
         ch,
         '\u{0300}'..='\u{036F}'
@@ -4667,9 +4816,10 @@ fn write_literal_glyph(buf: &mut LatexBuffer, ch: char, kind: Option<SymbolKind>
 
 /// Whether the reader takes `id` as the body of a preceding n-ary operator.
 /// A row or cell break ends the body; `\middle` is not read as a fence
-/// separator there; an empty-base script would become a limit; a size or
-/// style declaration applies to the rest of the list, as in the parser's
-/// `starts_declaration`.
+/// separator there; a size or style declaration applies to the rest of the
+/// list, as in the parser's `starts_declaration`. A script on nothing is
+/// a body, braced (`\sum {{}_{1}}`, as the reader reads `\sum{}_1`), not
+/// the operator's limit.
 fn reads_as_nary_body(arena: &AstArena, id: NodeId) -> bool {
     !matches!(
         *arena.node(id),
@@ -4678,7 +4828,7 @@ fn reads_as_nary_body(arena: &AstArena, id: NodeId) -> bool {
             | CompactNode::Middle(_)
             | CompactNode::SizeScale(_)
             | CompactNode::StyleSwitch(_)
-    ) && !is_script_with_empty_base(arena, id)
+    )
 }
 
 /// Nesting limit for a chain of bare large operators. Longer chains start a
@@ -4715,11 +4865,13 @@ fn write_large_op_chain(buf: &mut LatexBuffer, arena: &AstArena, ops: &[NodeId])
             buf.push('}');
             break i + 4;
         }
+        // A script on nothing after the inner operator is no reason to
+        // nest: `\sum {\int}{}^{2}`, as the reader groups `\sum\int{}^2`.
         if is_bare_large_op(arena, body)
             && open < MAX_LARGE_OP_NESTING
-            && rest
-                .get(1)
-                .is_some_and(|&next| reads_as_nary_body(arena, next))
+            && rest.get(1).is_some_and(|&next| {
+                reads_as_nary_body(arena, next) && !is_script_with_empty_base(arena, next)
+            })
         {
             buf.push('{');
             open += 1;
@@ -5118,6 +5270,10 @@ fn write_script_base(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
     let id = written_script_content(arena, id);
     if is_idotsint_row(arena, id) {
         write_idotsint(buf);
+        return;
+    }
+    if is_written_glyph_run(arena, id) {
+        write_node(buf, arena, id);
         return;
     }
     if !is_script_base_token(arena, id) {
@@ -7720,21 +7876,24 @@ mod tests {
         for (mo, glyphs, expected) in [
             (":=", ":=", r"a\mathrel{:=} b"),
             ("=:", "=:", r"a\mathrel{=:} b"),
-            ("\u{2248}:", "\u{2248}:", "a\\mathrel{\u{2248}:} b"),
-            ("\u{2212}:", "\u{2212}:", "a\\mathbin{\u{2212}:} b"),
+            ("\u{2248}:", "\u{2248}:", r"a\mathrel{\approx:} b"),
+            // TeX spaces a relation from the ordinary atom the binary
+            // operator after it becomes: braces make both ordinary.
+            ("=+", "=+", r"a\mathrel{{=}{+}} b"),
+            ("\u{2212}:", "\u{2212}:", r"a\mathbin{{-}{:}} b"),
             (
                 "\u{2260}\u{2260}",
                 "\u{2260}\u{2260}",
-                "a\\mathrel{\u{2260}\u{2260}} b",
+                r"a\mathrel{\neq\neq} b",
             ),
             ("{&amp;}", "{&amp;}", r"a\mathopen{\{\&\}}b"),
         ] {
             let xml = format!("<math><mi>a</mi><mo>{mo}</mo><mi>b</mi></math>");
             let latex = crate::from_mathml(&xml).unwrap().to_latex().unwrap();
             assert_eq!(latex, expected, "{mo}");
-            // The LaTeX reader splits the class group into one atom per
-            // glyph, so the first reparse is a fixed point that still carries
-            // every character.
+            // The LaTeX reader reads a run of glyphs TeX sets unspaced in a
+            // class atom as one symbol again, and a bracket's as one atom
+            // per glyph, a fixed point that still carries every character.
             let reparsed = crate::from_latex(&latex).unwrap();
             let glyph_text: String = reparsed
                 .to_mathml()

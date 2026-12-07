@@ -556,6 +556,48 @@ fn classify_char(c: char) -> SymbolKind {
         .unwrap_or_else(|| unreachable!("classify_char called with non-symbol byte: {c:?}"))
 }
 
+/// One glyph of a run in a class atom (`\mathrel{\approx\approx}`) and its
+/// TeX atom: an ordinary symbol, relation, binary operator or punctuation of
+/// one glyph, or one braced, which is ordinary. Brackets, bars and large
+/// operators keep their own handling.
+fn run_glyph(arena: &AstArena, id: NodeId) -> Option<(char, crate::ast::atoms::AtomType)> {
+    if arena.attrs(id).is_some() {
+        return None;
+    }
+    let glyph = |id: NodeId| match *arena.node(id) {
+        CompactNode::Symbol(kind, sid)
+            if matches!(
+                kind,
+                SymbolKind::Ordinary
+                    | SymbolKind::Relation
+                    | SymbolKind::BinaryOp
+                    | SymbolKind::Punctuation
+            ) && arena.attrs(id).is_none() =>
+        {
+            let text = arena.str_val(sid);
+            let mut chars = text.chars();
+            let ch = chars.next()?;
+            chars
+                .next()
+                .is_none()
+                .then(|| (ch, crate::ast::atoms::symbol_atom(kind, text)))
+        },
+        _ => None,
+    };
+    match *arena.node(id) {
+        CompactNode::Symbol(..) => glyph(id),
+        CompactNode::MathAtom {
+            atom_type: MathAtomType::Ord,
+            content,
+        } => glyph(content).map(|(ch, _)| (ch, crate::ast::atoms::AtomType::Ord)),
+        CompactNode::Row(span) => match arena.children(span) {
+            &[only] => glyph(only).map(|(ch, _)| (ch, crate::ast::atoms::AtomType::Ord)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 fn negate_char(ch: char) -> Option<char> {
     match ch {
         '=' => Some('\u{2260}'),
@@ -4464,6 +4506,56 @@ impl LatexCompactParser {
         Ok((rest, self.push_ascii_math_symbol(c)))
     }
 
+    /// The class atom `\mathrel{…}` and its kin around `content`. Out of
+    /// line: `dispatch_command` recurses with every `\left`, so its frame
+    /// bounds how deep a debug build nests.
+    #[inline(never)]
+    fn class_atom(&mut self, atom_type: MathAtomType, content: NodeId) -> NodeId {
+        self.glyph_run_symbol(atom_type, content)
+            .unwrap_or_else(|| {
+                self.arena
+                    .push_node(CompactNode::MathAtom { atom_type, content })
+            })
+    }
+
+    /// `\mathrel{\approx\approx}`: a class atom of operator glyphs that TeX
+    /// sets side by side, without space between any two, is one symbol of
+    /// the atom's class, as MathML's `<mo>≈≈</mo>` is. Each glyph is a
+    /// symbol, or one in braces (`\mathrel{{=}{+}}`), an ordinary atom. A
+    /// run that a package names as one relation (`\colonapprox`) is not
+    /// that relation, whose glyphs mathtools sets closer.
+    #[cold]
+    fn glyph_run_symbol(&mut self, atom_type: MathAtomType, content: NodeId) -> Option<NodeId> {
+        let kind = match atom_type {
+            MathAtomType::Ord => SymbolKind::Ordinary,
+            MathAtomType::Rel => SymbolKind::Relation,
+            MathAtomType::Bin => SymbolKind::BinaryOp,
+            MathAtomType::Punct => SymbolKind::Punctuation,
+            _ => return None,
+        };
+        let CompactNode::Row(span) = *self.arena.node(content) else {
+            return None;
+        };
+        let members = self.arena.children(span);
+        if members.len() < 2 {
+            return None;
+        }
+        let mut text = String::new();
+        let mut atoms: SmallVec<[crate::ast::atoms::AtomType; 4]> = SmallVec::new();
+        for &member in members {
+            let (glyph, atom) = run_glyph(&self.arena, member)?;
+            text.push(glyph);
+            atoms.push(atom);
+        }
+        if !crate::unicode::operators::is_glyph_run(&text)
+            || !crate::ast::atoms::is_unspaced_list(&atoms)
+        {
+            return None;
+        }
+        let sid = self.arena.push_str(&text);
+        Some(self.arena.push_node(CompactNode::Symbol(kind, sid)))
+    }
+
     fn push_ascii_math_symbol(&mut self, c: char) -> NodeId {
         let kind = classify_char(c);
         // Remap ASCII characters that have distinct math semantics.
@@ -4854,13 +4946,7 @@ impl LatexCompactParser {
                     "mathinner" => MathAtomType::Inner,
                     _ => MathAtomType::Ord,
                 };
-                Ok((
-                    input,
-                    self.arena.push_node(CompactNode::MathAtom {
-                        atom_type,
-                        content: arg_id,
-                    }),
-                ))
+                Ok((input, self.class_atom(atom_type, arg_id)))
             },
 
             // `\char` is a math-mode primitive used by the LaTeX writer for

@@ -898,6 +898,29 @@ fn layout_node(node: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
         {
             layout_text_run(s, ctx, false, ctx.styled_face)
         },
+        MathNode::Symbol(kind, s) if glyph_run_kern(*kind, s, ctx.size()).is_some() => {
+            let kern = glyph_run_kern(*kind, s, ctx.size()).unwrap_or_default();
+            let mut children = Vec::new();
+            let (mut width, mut height, mut depth) = (0.0f64, 0.0f64, 0.0f64);
+            for ch in s.chars() {
+                if !children.is_empty() {
+                    width += kern;
+                }
+                let glyph =
+                    layout_node(&MathNode::Symbol(SymbolKind::Ordinary, ch.to_string()), ctx);
+                let (w, h, d) = (glyph.width, glyph.height, glyph.depth);
+                children.push(PositionedBox::new(width, 0.0, glyph));
+                width += w;
+                height = height.max(h);
+                depth = depth.max(d);
+            }
+            LayoutBox {
+                width,
+                height,
+                depth,
+                kind: BoxKind::HBox { children },
+            }
+        },
         MathNode::Symbol(kind, s) => {
             if let Some(ch) = s.chars().next() {
                 if *kind == SymbolKind::LargeOp && ctx.branch_style().is_display() {
@@ -2228,12 +2251,77 @@ fn layout_row_segment_arena(
     })
 }
 
+/// The kern between the glyphs of a symbol of several (`<mo>≈≈</mo>`,
+/// `\mathrel{\approx\approx}`), which TeX sets side by side in their class
+/// atom, or `None` for a symbol of one glyph. mathtools sets the two glyphs
+/// of a relation it composes (`\colonapprox`) 1.2mu closer.
+fn glyph_run_kern(kind: SymbolKind, s: &str, size: f64) -> Option<f64> {
+    let mut chars = s.chars();
+    if kind == SymbolKind::LargeOp || chars.next().is_none() || chars.next().is_none() {
+        return None;
+    }
+    Some(if crate::unicode::operators::is_compound_relation(s) {
+        -1.2 / 18.0 * size
+    } else {
+        0.0
+    })
+}
+
+/// A symbol of several glyphs: each as the symbol of one glyph it is, side
+/// by side.
+#[cold]
+fn layout_glyph_run_arena(
+    s: &str,
+    kern: f64,
+    arena: &mut LayoutArena,
+    ctx: &ArenaLayoutCtx,
+) -> LayoutBoxId {
+    let glyphs: SmallVec<[LayoutBoxId; 4]> = s
+        .chars()
+        .map(|ch| {
+            layout_symbol_arena(
+                SymbolKind::Ordinary,
+                ch.encode_utf8(&mut [0; 4]),
+                arena,
+                ctx,
+            )
+        })
+        .collect();
+    let (mut width, mut height, mut depth) = (0.0f64, 0.0f64, 0.0f64);
+    let start = arena.begin_children();
+    for (i, &id) in glyphs.iter().enumerate() {
+        if i > 0 {
+            width += kern;
+        }
+        let glyph = arena.get(id);
+        let (w, h, d) = (glyph.width, glyph.height, glyph.depth);
+        arena.push_child(ArenaPositionedBox {
+            dx: width,
+            dy: 0.0,
+            id,
+        });
+        width += w;
+        height = height.max(h);
+        depth = depth.max(d);
+    }
+    let children = arena.finish_children(start);
+    arena.alloc(ArenaLayoutBox {
+        width,
+        height,
+        depth,
+        kind: ArenaBoxKind::HBox { children },
+    })
+}
+
 fn layout_symbol_arena(
     kind: SymbolKind,
     s: &str,
     arena: &mut LayoutArena,
     ctx: &ArenaLayoutCtx,
 ) -> LayoutBoxId {
+    if let Some(kern) = glyph_run_kern(kind, s, ctx.size()) {
+        return layout_glyph_run_arena(s, kern, arena, ctx);
+    }
     if let Some(ch) = s.chars().next() {
         if kind == SymbolKind::LargeOp && ctx.branch_style().is_display() {
             let size = ctx.size() * metrics::display_op_scale(ch);
