@@ -2113,6 +2113,17 @@ fn normalize_compact_node_with_identifiers(
         },
         CompactNode::MathAtom { atom_type, content } => {
             normalize_compact_node_with_identifiers(arena, content, d, rules)?;
+            // A class atom of operator glyphs is one symbol of its class, as
+            // the reader reads it (`\mathrel{\approx\approx}`); so is one
+            // that is such a run only once normalized
+            // (`\mathrel{\approx\approx\color{}}`, the empty color dropped).
+            if let Some((kind, text)) =
+                crate::latex::parse::glyph_run_text(arena, atom_type, content)
+            {
+                let sid = arena.push_str(&text);
+                *arena.node_mut_in_place(id) = CompactNode::Symbol(kind, sid);
+                return Ok(());
+            }
             // So are they in a class atom's argument (`\mathord{{}_{2}\lneq}`),
             // which `\sideset` in one writes so: the atom's class is its own
             // either way.

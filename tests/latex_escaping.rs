@@ -1724,6 +1724,28 @@ fn leading_scripts_in_a_class_atom_are_its_group() {
     }
 }
 
+/// A class atom of a run of glyphs (`\mathord{=\in}`) is read as the run's
+/// symbol, and so is one that is such a run once an empty color in it is
+/// dropped (`a\mathord{=\in\color{red}}^ab`, `a\mathord{=\in}^ab` and
+/// `a{\mathord{=\in}}^ab` are all 28.86pt in pdfLaTeX). The atom was
+/// written in a group, which the second write took for the symbol's.
+#[test]
+fn class_atoms_of_glyph_runs_take_scripts_as_the_run() {
+    for (source, expected) in [
+        (r"\mathord{=\in\color{}}^a", r"\mathord{=\in}^a"),
+        (r"\mathord{=\in\color{}}'", r"\mathord{=\in}^{\prime}"),
+        (r"\mathrel{=\in\color{}}^a", r"\mathrel{=\in}^a"),
+        (r"\mathbin{--\color{}}^2", r"\mathbin{--}^{2}"),
+        (r"x_{\mathord{=\in\color{}}}", r"x_{\mathord{=\in}}"),
+        (
+            r"a{\mathrel{\approx\approx\color{}}}b",
+            r"a\mathord{\mathrel{\approx\approx}}b",
+        ),
+    ] {
+        assert_written_stably(source, expected);
+    }
+}
+
 /// A group around an operator whose scripts are empty is an ordinary atom
 /// (`a{\prod^{}}b`, 19.52pt in pdfLaTeX; `a\mathord{\prod}b`, 19.02pt, lacks
 /// only the empty script's \scriptspace). The empty scripts are not written,
@@ -3137,6 +3159,8 @@ fn arb_latex() -> impl Strategy<Value = String> {
         r"\textcolor{d}{\sideset{_2}{}\lneq}",
         r"\mathord{\sideset{_2}{}\lneq}",
         r"\mathrel{\sideset{^2}{}-}",
+        r"\mathord{=\in\color{}}",
+        r"\mathrel{\approx\approx\color{}}",
     ])
     .prop_map(String::from);
     leaf.prop_recursive(4, 40, 5, |inner| {
