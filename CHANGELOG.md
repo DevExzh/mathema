@@ -1876,6 +1876,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The UnicodeMath writer sets a number that starts with its decimal point
   apart from a digit before it (`0 .1′`, `2 .5_3`), which the reader joined
   into one number with the script (`0.1′`).
+- The UnicodeMath writer puts a bound above or below that starts with an
+  arrow in parentheses (`α┴(→̂)`), not only a bare arrow: the reader takes an
+  arrow first after `┴` or `┬` as a stretchy accent, and an accent after it
+  as that accent's (`α┴→̂` is `\hat{\overrightarrow{α}}`).
 
 ### Performance
 

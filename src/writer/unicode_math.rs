@@ -2416,14 +2416,15 @@ fn write_bound(
     if !line {
         let start = out.len();
         write_arg(out);
-        // A bare arrow above or below is read as a stretchy accent
-        // (`\\overrightarrow`); in parentheses it is the script it was.
-        let mut written = out[start..].chars();
+        // An arrow first above or below is read as a stretchy accent
+        // (`\\overrightarrow`), and an accent after it as that accent's
+        // (`α┴→̂` is `\\hat{\\overrightarrow{α}}`); in parentheses it is the
+        // script it was (`α┴(→̂)`).
         if matches!(mark, '┴' | '┬')
-            && written
+            && out[start..]
+                .chars()
                 .next()
                 .is_some_and(crate::reader::unicode_math::is_stretchy_arrow)
-            && written.next().is_none()
         {
             out.insert(start, '(');
             out.push(')');

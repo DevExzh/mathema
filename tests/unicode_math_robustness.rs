@@ -3,7 +3,7 @@
 //! UnicodeMath, its spelling through `convert()` is pinned, and it reads back
 //! the same through LaTeX and MathML.
 
-use mathema::{Format, convert};
+use mathema::{Format, convert, from_latex, from_mathml};
 
 #[path = "support/unicode_math_roundtrip.rs"]
 #[allow(dead_code)]
@@ -24,7 +24,17 @@ fn settles(input: &str) -> String {
     assert_eq!(mathml(&written), wanted, "{input} written {written}");
     for via in [Format::LaTeX, Format::MathML] {
         let there = convert(&written, Format::UnicodeMath, via).unwrap();
-        let back = convert(&there, via, Format::UnicodeMath).unwrap();
+        // What the writer reports lost is not expected back (MathML's
+        // `<mover>` on a letter is a movable bound, `α^β`).
+        let read = match via {
+            Format::LaTeX => from_latex(&there),
+            _ => from_mathml(&there),
+        }
+        .unwrap();
+        let (back, losses) = read.to_unicode_math_with_diagnostics().unwrap();
+        if !losses.is_empty() {
+            continue;
+        }
         assert_eq!(mathml(&back), wanted, "{input} through {via:?}: {there} / {back}");
         assert_eq!(
             convert(&back, Format::UnicodeMath, Format::UnicodeMath).unwrap(),
@@ -33,6 +43,23 @@ fn settles(input: &str) -> String {
         );
     }
     written
+}
+
+#[test]
+fn an_accent_on_an_arrow_above_or_below_stays_on_the_arrow() {
+    // An arrow first after `┴` or `┬` is a stretchy accent, and an accent
+    // after it that accent's (`α┴→̂` is `\hat{\overrightarrow{α}}`): an arrow
+    // with an accent above something is written in parentheses.
+    for (input, written) in [
+        ("α┴α┴→̂α┴α┴", "α┴(α┴(→̂)) \"α┴α┴\""),
+        ("α┴(→̂)", "α┴(→̂)"),
+        ("α┬(→̂)", "α┬(→̂)"),
+        // A bare arrow is the accent, and one in parentheses the bound.
+        ("α┴→̂", "〖α┴→〗̂"),
+        ("α┴(→)", "α┴(→)"),
+    ] {
+        assert_eq!(settles(input), written, "{input}");
+    }
 }
 
 #[test]
