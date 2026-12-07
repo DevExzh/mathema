@@ -5229,7 +5229,11 @@ fn is_braced_ordinary(arena: &AstArena, id: NodeId, script_base: bool) -> bool {
             body,
             limits: LimitStyle::Default,
             ..
-        } if !script_base && !sub.is_some() && !sup.is_some() && is_empty_body(arena, body) => {
+        } if !script_base
+            && is_effectively_empty_arg(arena, sub)
+            && is_effectively_empty_arg(arena, sup)
+            && is_empty_body(arena, body) =>
+        {
             false
         },
         _ => crate::ast::atoms::braces_make_ordinary(arena, content),

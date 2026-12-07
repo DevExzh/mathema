@@ -1681,6 +1681,42 @@ fn ordinary_atoms_of_scripted_atoms_take_scripts_in_two_groups() {
     }
 }
 
+/// `source` is written `expected` on the raw route (heap and compact) and
+/// through `convert()`, and `expected` reads back to itself.
+fn assert_written_stably(source: &str, expected: &str) {
+    let [heap, compact] = normalized_latex(source).expect("reads");
+    assert_eq!(compact, expected, "{source}");
+    assert_eq!(heap, expected, "{source}");
+    let [heap_again, compact_again] = normalized_latex(&compact).expect("reads back");
+    assert_eq!(compact_again, compact, "{source}");
+    assert_eq!(heap_again, heap, "{source}");
+    let once = mathema::convert(source, mathema::Format::LaTeX, mathema::Format::LaTeX).unwrap();
+    assert_eq!(once, expected, "{source}");
+    let twice = mathema::convert(&once, mathema::Format::LaTeX, mathema::Format::LaTeX).unwrap();
+    assert_eq!(twice, once, "{source}");
+}
+
+/// A group around an operator whose scripts are empty is an ordinary atom
+/// (`a{\prod^{}}b`, 19.52pt in pdfLaTeX; `a\mathord{\prod}b`, 19.02pt, lacks
+/// only the empty script's \scriptspace). The empty scripts are not written,
+/// so the group is `\mathord`: `{\prod}` alone would read as the operator.
+#[test]
+fn operators_with_empty_scripts_in_groups_are_ordinary_atoms() {
+    for (source, expected) in [
+        (r"{\prod^{}}", r"\mathord{\prod}"),
+        (r"a{\prod^{}}b", r"a\mathord{\prod}b"),
+        (r"{\int_{}}", r"\mathord{\int}"),
+        (r"{\iint_{}}", r"\mathord{\iint}"),
+        (r"a{\sum^{}_{}}b", r"a\mathord{\sum}b"),
+        (
+            r"\left({\prod_{}}\right)",
+            r"\left( \mathord{\prod} \right)",
+        ),
+    ] {
+        assert_written_stably(source, expected);
+    }
+}
+
 /// Scripts on a stack of operator class, or on leading scripts, are written
 /// on a group, an ordinary atom in TeX: pdfLaTeX sets `a{\underbrace{x}}_1b`
 /// as wide as `a\mathord{\underbrace{x}}_1b` (32.06pt), not with the thin
