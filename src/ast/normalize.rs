@@ -2088,8 +2088,17 @@ fn normalize_compact_node_with_identifiers(
                 },
             }
         },
-        CompactNode::Color { content, .. } => {
+        CompactNode::Color { color, content } => {
             normalize_compact_node_with_identifiers(arena, content, d, rules)?;
+            // TeX sets a color as a group: leading scripts on an atom of
+            // another class in one are its group, an ordinary atom, as the
+            // reader reads them in the argument (`\textcolor{d}{{}_{2}\lneq}`)
+            // and as `\sideset` in a color writes them.
+            if is_classed_prescripts(arena, content) {
+                let span = arena.push_children(&[content])?;
+                let content = arena.push_node(CompactNode::Row(span));
+                *arena.node_mut_in_place(id) = CompactNode::Color { color, content };
+            }
         },
         CompactNode::MathChoice {
             display,

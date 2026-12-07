@@ -1774,6 +1774,75 @@ fn stacks_on_leading_scripts_take_scripts_as_ordinary_atoms() {
     }
 }
 
+/// Leading scripts are written on an empty group (`{}_{1}-`), which the
+/// reader reads as an empty ordinary atom before their base until
+/// normalization joins them, so a group around an atom whose class is that
+/// base's (in a font, a color, under scripts) changes no class it sees: an
+/// ordinary atom of one is written `\mathord{…}`, and leading scripts on one
+/// in a group. (`\mathord` sets one ordinary atom, as TeX's group does.)
+#[test]
+fn atoms_of_leading_scripts_are_written_as_ordinary_atoms() {
+    for (source, expected) in [
+        (
+            r"\mathord{\mathbf{{}_1-}_1}",
+            r"\mathord{\mathbf{{}_{1}-}_{1}}",
+        ),
+        (
+            r"^2\textcolor{d}{\sideset{_2}{}\lneq}_!",
+            r"{{}^{2}{\textcolor{d}{{}_{2}\lneq}}_!}",
+        ),
+        (
+            r"\mathord{\mathbf{'<}_1}",
+            r"\mathord{\mathbf{{}^{\prime}<}_{1}}",
+        ),
+        (
+            r"\mathord{\overset{}{_1-}^2}",
+            r"\mathord{\overset{}{{}_{1}-}^{2}}",
+        ),
+        (
+            r"{\mathrm{\sideset{^2}{}\lneq}^2}",
+            r"\mathord{\mathrm{{}^{2}\lneq}^{2}}",
+        ),
+        // In a color under a font, and leading scripts on those again.
+        (
+            r"_1\mathbf\textcolor{d}{\sideset{_2}{}\lneq}'",
+            r"{{}_{1}\mathbf{\textcolor{d}{{}_{2}\lneq}}^{\prime}}",
+        ),
+        (
+            r"_1\mathbf{^2\textcolor{d}{\sideset{_2}{}\lneq}}'",
+            r"{{}_{1}\mathbf{{{}^{2}\textcolor{d}{{}_{2}\lneq}}}^{\prime}}",
+        ),
+        // A color is a group in TeX: leading scripts in one are their group,
+        // as the reader reads them in the argument, an ordinary atom.
+        (
+            r"\sum\mathbf\textcolor{a}{\sideset{_2}{}\lneq}'",
+            r"\sum {\mathbf{\textcolor{a}{{}_{2}\lneq}}^{\prime}}",
+        ),
+        // A stack takes the class of what it stacks on (amsmath's
+        // `\overset`), so a group of leading scripts on one on a relation is
+        // an ordinary atom, and stays one.
+        (
+            r"a{_1\stackrel{}{_1\leq}}b",
+            r"a {{}_{1}\overset{}{{}_{1}\leq}}b",
+        ),
+    ] {
+        assert_written_stably(source, expected);
+    }
+    // So does one on a font (a list, as it is) on an operator.
+    assert_written_stably(
+        r"a{_1\mathrm{_1\sum}'}b",
+        r"a {{}_{1}\mathrm{{}_{1}\sum}^{\prime}}b",
+    );
+    for source in [r"a{_1\stackrel{}{_1\leq}}b", r"a{_1\mathrm{_1\sum}'}b"] {
+        let mathml =
+            mathema::convert(source, mathema::Format::LaTeX, mathema::Format::MathML).unwrap();
+        assert!(
+            mathml.contains("<mi>a</mi><mrow><mmultiscripts>"),
+            "{mathml}"
+        );
+    }
+}
+
 /// An operator's body in a group is an ordinary atom, under scripts too, as
 /// TeX sets it: pdfLaTeX sets `a\int{>_a}'b` and `a\int {{>_a}^{\prime}}b`
 /// both 35.00pt wide, and `a\int{=}_{}b` as `a\int{=}b` but for the empty
@@ -3028,6 +3097,14 @@ fn arb_latex() -> impl Strategy<Value = String> {
         r"{\in'}'",
         r"\mathord{\overset{a}{{}_1+}}_1",
         r"\mathord\stackrel{}{_1\textbullet}",
+        // Ordinary atoms and leading scripts on atoms of leading scripts.
+        r"\mathord{\mathbf{{}_1-}_1}",
+        r"^2\textcolor{d}{\sideset{_2}{}\lneq}_!",
+        r"\mathord{\mathbf{'<}_1}",
+        r"\mathord{\overset{}{_1-}^2}",
+        r"_1\mathbf\textcolor{d}{\sideset{_2}{}\lneq}'",
+        r"\sum\mathbf\textcolor{a}{\sideset{_2}{}\lneq}'",
+        r"\textcolor{d}{\sideset{_2}{}\lneq}",
     ])
     .prop_map(String::from);
     leaf.prop_recursive(4, 40, 5, |inner| {

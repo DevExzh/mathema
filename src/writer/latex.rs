@@ -5553,7 +5553,7 @@ fn is_braced_ordinary(arena: &AstArena, id: NodeId, script_base: bool) -> bool {
         {
             false
         },
-        _ => crate::ast::atoms::braces_make_ordinary(arena, content),
+        _ => crate::ast::atoms::written_braces_make_ordinary(arena, content),
     }
 }
 

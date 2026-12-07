@@ -265,6 +265,66 @@ pub(crate) fn braces_make_ordinary(arena: &AstArena, id: NodeId) -> bool {
     }
 }
 
+/// Whether braces around `id`, as the LaTeX writer spells it, make an
+/// ordinary atom of it as the LaTeX reader reads that spelling
+/// (`braces_make_ordinary`). Leading scripts are written on an empty group
+/// (`{}_{1}-`), which the reader reads as an empty ordinary atom before
+/// their base until normalization joins them: an atom whose class is that
+/// of leading scripts' base (`\mathbf{{}_{1}-}_{1}`,
+/// `\overset{}{{}_{1}-}^{2}`) begins with an ordinary atom where the reader
+/// judges braces, and a group around it changes no class it sees. The
+/// writer writes an ordinary atom of one as `\mathord{…}`, which TeX sets
+/// as the same ordinary atom. Leading scripts alone in a group stay that
+/// group (`a{{}^{2}+}b`, see `normalize::group_edges_keep_class`).
+pub(crate) fn written_braces_make_ordinary(arena: &AstArena, id: NodeId) -> bool {
+    braces_make_ordinary(arena, id)
+        && (matches!(*arena.node(id), CompactNode::PreScripts { .. })
+            || !class_from_leading_scripts(arena, id))
+}
+
+/// Whether the class `classify_node_c_in` gives `id` is that of the base of
+/// leading scripts: the node it follows to find the class is a `PreScripts`.
+fn class_from_leading_scripts(arena: &AstArena, mut id: NodeId) -> bool {
+    for _ in 0..=crate::ast::MAX_AST_DEPTH {
+        id = match *arena.node(id) {
+            CompactNode::PreScripts { .. } => return true,
+            CompactNode::Subscript { base, .. }
+            | CompactNode::Superscript { base, .. }
+            | CompactNode::SubSup { base, .. } => {
+                if is_nary_with_body(arena, base) || scripts_group_their_base(arena, base) {
+                    return false;
+                }
+                base
+            },
+            CompactNode::Overscript {
+                base, over: mark, ..
+            }
+            | CompactNode::Underscript {
+                base, under: mark, ..
+            } => {
+                if let CompactNode::Symbol(_, sid) = *arena.node(mark)
+                    && mark_atom(arena.str_val(sid)).is_some()
+                {
+                    return false;
+                }
+                base
+            },
+            CompactNode::UnderOver { base, .. } => base,
+            CompactNode::AlignedCell { content, .. }
+            | CompactNode::SpannedCell { content, .. }
+            | CompactNode::Cancel { content, .. }
+            | CompactNode::RaiseBox { content, .. }
+            | CompactNode::Color { content, .. } => content,
+            CompactNode::Styled(_, span) => match arena.children(span).first() {
+                Some(&first) => first,
+                None => return false,
+            },
+            _ => return false,
+        };
+    }
+    false
+}
+
 /// Whether `id`, as the body of a large operator, is an atom whose class a
 /// group around it would change: glue, a named operator, a relation,
 /// punctuation, a delimiter, an inner atom, another operator with its body
