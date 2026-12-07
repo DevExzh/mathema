@@ -16,3 +16,4 @@ cc 38394e7d65379848cf200b00f0b66ede7203c9d26a9eb6e74530ca8522a1391e # shrinks to
 cc be440f8912d001656f72298aa003f43686681b904ad55dc39adb2f16ef768d09 # shrinks to source = "\\left[\\middle|\\left[\\middle|'\\sideset{}{^2}\\sum \\right.\\right."
 cc b627b783756ce47d4b8329c74304d2ac251283bd5005b5940f036b990b0379ca # shrinks to source = "\\textcolor{red}{\\lim{{}\\sideset{}{^2}\\sum }}"
 cc 30db4d2a4109a62c1f2a00a4b19c8cf264e4881538d637775d372db857a037a4 # shrinks to source = "\\hat{\\frac{\\lim{\\textbullet}}{}}"
+cc d65021c67765ce899c0c0c6ede97f7a67bbe8338dfd93b821a5cd785f972b242 # shrinks to source = "{\\frac{}{'{{\\leq_1}}_2}}"

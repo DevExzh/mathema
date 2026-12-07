@@ -268,6 +268,21 @@ pub(crate) fn body_keeps_class(arena: &AstArena, id: NodeId) -> bool {
     }
 }
 
+/// Whether a brace group around `base` with scripts after it is read as those
+/// scripts on `base`, not on an ordinary atom of it: the LaTeX writer braces a
+/// scripted atom (`{\bmod^{2}}^{\prime}`) and an n-ary operator with its body
+/// (`{\sum x}^{2}`) under scripts, so those spellings stay what they were. It
+/// writes an ordinary atom of one under scripts in two groups
+/// (`{{\leq_{1}}}_{2}`), which the reader takes as that atom.
+pub(crate) fn braced_base_takes_scripts(arena: &AstArena, base: NodeId) -> bool {
+    match *arena.node(base) {
+        CompactNode::Subscript { .. }
+        | CompactNode::Superscript { .. }
+        | CompactNode::SubSup { .. } => true,
+        _ => is_nary_with_body(arena, base),
+    }
+}
+
 /// Whether `id` is an n-ary operator holding a body, which LaTeX writes as a
 /// group under scripts.
 pub(crate) fn is_nary_with_body(arena: &AstArena, id: NodeId) -> bool {

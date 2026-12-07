@@ -1018,9 +1018,12 @@ fn write_postscript_base(buf: &mut LatexBuffer, arena: &AstArena, base: NodeId) 
             write_script_base_token(buf, arena, base);
         },
         CompactNode::MathAtom { content, .. } if is_braced_ordinary(arena, base, true) => {
-            buf.push('{');
+            // One group around what takes the scripts itself would be read
+            // so: an ordinary atom of it is a group in another.
+            let twice = crate::ast::atoms::braced_base_takes_scripts(arena, content);
+            buf.push_str(if twice { "{{" } else { "{" });
             write_node(buf, arena, content);
-            buf.push('}');
+            buf.push_str(if twice { "}}" } else { "}" });
         },
         _ => write_script_base(buf, arena, base),
     }

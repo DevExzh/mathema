@@ -1649,6 +1649,38 @@ fn ordinary_signs_in_a_class_command_are_groups() {
     }
 }
 
+/// A group around a scripted atom or an operator with its body, with scripts
+/// after it, is read as scripts on that atom (`{\leq_1}_2`), so an ordinary
+/// atom of one under scripts is written in two groups and read back so.
+/// Either is one ordinary atom in TeX: pdfLaTeX sets `a{{\leq_1}}_2b`,
+/// `a{\leq_1}_2b` and `a\mathord{\leq_1}_2b` 26.33pt wide, and
+/// `a{}_1{{\leq_1}}_!b` and `a{{}_{1}{{\leq_{1}}}_!}b` 29.09pt.
+#[test]
+fn ordinary_atoms_of_scripted_atoms_take_scripts_in_two_groups() {
+    for (source, expected) in [
+        (r"{}_1{{\leq_1}}_!", r"{{}_{1}{{\leq_{1}}}_!}"),
+        (r"a{{\leq_1}}_2b", r"a{{\leq_{1}}}_{2}b"),
+        (r"a{{\leq_1}}^{2}_3b", r"a{{\leq_{1}}}_{3}^{2}b"),
+        (r"{{\sum x}}_2", r"{{\sum x}}_{2}"),
+        // Scripts on scripts, and on an operator with its body.
+        (r"a{\leq_1}_2b", r"a{\leq_{1}}_{2}b"),
+        (r"{\sum x}_2", r"{\sum x}_{2}"),
+    ] {
+        let [heap, compact] = normalized_latex(source).expect("reads");
+        assert_eq!(compact, expected, "{source}");
+        assert_eq!(heap, expected, "{source}");
+        let [heap_again, compact_again] = normalized_latex(&compact).expect("reads back");
+        assert_eq!(compact_again, compact, "{source}");
+        assert_eq!(heap_again, heap, "{source}");
+        let once =
+            mathema::convert(source, mathema::Format::LaTeX, mathema::Format::LaTeX).unwrap();
+        assert_eq!(once, expected, "{source}");
+        let twice =
+            mathema::convert(&once, mathema::Format::LaTeX, mathema::Format::LaTeX).unwrap();
+        assert_eq!(twice, once, "{source}");
+    }
+}
+
 /// Scripts on a stack of operator class, or on leading scripts, are written
 /// on a group, an ordinary atom in TeX: pdfLaTeX sets `a{\underbrace{x}}_1b`
 /// as wide as `a\mathord{\underbrace{x}}_1b` (32.06pt), not with the thin
@@ -2772,6 +2804,9 @@ fn arb_latex() -> impl Strategy<Value = String> {
         r"\coloncolonminus_1",
         r"\mathrel{⫷}_1",
         r"{\textbullet}",
+        r"{{\leq_1}}",
+        r"{{\leq_1}}_2",
+        r"{\leq_1}",
         r"\textbullet ",
         r"\lneq ",
         r"\uplus ",
