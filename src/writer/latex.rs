@@ -5217,7 +5217,7 @@ fn is_braced_ordinary(arena: &AstArena, id: NodeId, script_base: bool) -> bool {
         CompactNode::Overscript { .. }
         | CompactNode::Underscript { .. }
         | CompactNode::UnderOver { .. }
-            if stacks_on_prescripts(arena, content) =>
+            if !script_base && stacks_on_prescripts(arena, content) =>
         {
             false
         },

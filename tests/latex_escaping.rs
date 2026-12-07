@@ -1744,6 +1744,25 @@ fn operator_bodies_a_group_makes_ordinary_are_written_bare() {
     }
 }
 
+/// Scripts on a stack on leading scripts are written on a group, which is
+/// already the ordinary atom: `a{\underset{}{\overbrace{{{}_{1}a}}}}_{2}b`
+/// and the same with `\mathord` inside are both 32.06pt in pdfLaTeX.
+#[test]
+fn stacks_on_leading_scripts_take_scripts_in_one_group() {
+    for (source, expected) in [
+        (
+            r"\underset{}\overbrace{_1a}_2",
+            r"{\underset{}{\overbrace{{{}_{1}a}}}}_{2}",
+        ),
+        (
+            r"\overbrace{_a,}^''",
+            r"{\overbrace{{}_{a},}^{\prime}}^{\prime}",
+        ),
+    ] {
+        assert_written_stably(source, expected);
+    }
+}
+
 /// Scripts on a stack of operator class, or on leading scripts, are written
 /// on a group, an ordinary atom in TeX: pdfLaTeX sets `a{\underbrace{x}}_1b`
 /// as wide as `a\mathord{\underbrace{x}}_1b` (32.06pt), not with the thin
