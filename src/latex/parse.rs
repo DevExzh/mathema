@@ -556,6 +556,39 @@ fn classify_char(c: char) -> SymbolKind {
         .unwrap_or_else(|| unreachable!("classify_char called with non-symbol byte: {c:?}"))
 }
 
+/// The symbol a class atom of operator glyphs is read as (see
+/// `Parser::glyph_run_symbol`): its class and the glyphs, or `None` when the
+/// content is no such run. The LaTeX writer spells such an atom as that run.
+pub(crate) fn glyph_run_text(
+    arena: &AstArena,
+    atom_type: MathAtomType,
+    content: NodeId,
+) -> Option<(SymbolKind, String)> {
+    let kind = match atom_type {
+        MathAtomType::Ord => SymbolKind::Ordinary,
+        MathAtomType::Rel => SymbolKind::Relation,
+        MathAtomType::Bin => SymbolKind::BinaryOp,
+        MathAtomType::Punct => SymbolKind::Punctuation,
+        _ => return None,
+    };
+    let CompactNode::Row(span) = *arena.node(content) else {
+        return None;
+    };
+    let members = arena.children(span);
+    if members.len() < 2 {
+        return None;
+    }
+    let mut text = String::new();
+    let mut atoms: SmallVec<[crate::ast::atoms::AtomType; 4]> = SmallVec::new();
+    for &member in members {
+        let (glyph, atom) = run_glyph(arena, member)?;
+        text.push(glyph);
+        atoms.push(atom);
+    }
+    (crate::unicode::operators::is_glyph_run(&text) && crate::ast::atoms::is_unspaced_list(&atoms))
+        .then_some((kind, text))
+}
+
 /// One glyph of a run in a class atom (`\mathrel{\approx\approx}`) and its
 /// TeX atom: an ordinary symbol, relation, binary operator or punctuation of
 /// one glyph, or one braced, which is ordinary. Brackets, bars and large
@@ -4526,32 +4559,7 @@ impl LatexCompactParser {
     /// that relation, whose glyphs mathtools sets closer.
     #[cold]
     fn glyph_run_symbol(&mut self, atom_type: MathAtomType, content: NodeId) -> Option<NodeId> {
-        let kind = match atom_type {
-            MathAtomType::Ord => SymbolKind::Ordinary,
-            MathAtomType::Rel => SymbolKind::Relation,
-            MathAtomType::Bin => SymbolKind::BinaryOp,
-            MathAtomType::Punct => SymbolKind::Punctuation,
-            _ => return None,
-        };
-        let CompactNode::Row(span) = *self.arena.node(content) else {
-            return None;
-        };
-        let members = self.arena.children(span);
-        if members.len() < 2 {
-            return None;
-        }
-        let mut text = String::new();
-        let mut atoms: SmallVec<[crate::ast::atoms::AtomType; 4]> = SmallVec::new();
-        for &member in members {
-            let (glyph, atom) = run_glyph(&self.arena, member)?;
-            text.push(glyph);
-            atoms.push(atom);
-        }
-        if !crate::unicode::operators::is_glyph_run(&text)
-            || !crate::ast::atoms::is_unspaced_list(&atoms)
-        {
-            return None;
-        }
+        let (kind, text) = glyph_run_text(&self.arena, atom_type, content)?;
         let sid = self.arena.push_str(&text);
         Some(self.arena.push_node(CompactNode::Symbol(kind, sid)))
     }

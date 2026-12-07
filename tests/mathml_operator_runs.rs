@@ -77,8 +77,30 @@ fn glyph_runs_are_one_operator_of_their_commands() {
         // TeX would space the relation from the binary operator made
         // ordinary after it: each glyph is braced, an ordinary atom.
         ("=+", r"a\mathrel{{=}{+}} b"),
+        // `⇈` has no canonical command, only `\upuparrows`; MathML's
+        // dictionary does not list it, so the run is ordinary.
+        ("⇈⇈", r"a\mathord{\upuparrows\upuparrows}b"),
     ] {
         assert_stable(&math(&format!("<mo>{mo}</mo>")), latex);
+    }
+    // A glyph only a command of one class spells keeps that command in a run
+    // the reader made of it (fuzz_latex_roundtrip found `{⇈}` written raw).
+    for latex in [
+        r"\mathord{\upuparrows < < <}",
+        r"a\mathrel{\upuparrows\upuparrows}b",
+        // A color the writer cannot write leaves its glyphs an ordinary
+        // atom, written as the run the reader makes of it.
+        r"A\color{_}<<",
+        r"A\color{__}$\upuparrows<<<",
+    ] {
+        let once = convert(latex, Format::LaTeX, Format::LaTeX).unwrap();
+        assert!(once.is_ascii(), "{latex} -> {once}");
+        assert_eq!(
+            convert(&once, Format::LaTeX, Format::LaTeX).unwrap(),
+            once,
+            "{latex}"
+        );
+        assert_eq!(compact_latex_again(&once), once, "{latex}");
     }
 }
 

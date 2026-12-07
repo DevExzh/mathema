@@ -3175,6 +3175,15 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                 buf.push('}');
                 return;
             }
+            // Operator glyphs the reader reads back as one symbol of the
+            // atom's class (`\mathord{<<}`) are written as that run, which
+            // the reader reads back as the same spelling.
+            if let Some((kind, text)) =
+                crate::latex::parse::glyph_run_text(arena, atom_type, content)
+                && write_glyph_run(buf, kind, &text)
+            {
+                return;
+            }
             let cmd = match atom_type {
                 MathAtomType::Ord => "\\mathord",
                 MathAtomType::Op => unreachable!(),
@@ -4056,21 +4065,44 @@ fn glyph_run_member(ch: char) -> Option<(SymbolKind, RunGlyph)> {
                     | SymbolKind::Punctuation
             )
             .then_some((kind, RunGlyph::Command(command))),
-            // A sign only a package names as an operator (mathtools'
-            // `\vcentcolon`, `∶`). Any other is ordinary as itself, as the
-            // reader reads a glyph the core table does not list.
-            None => match crate::latex::packages::package_symbol_kind(ch) {
-                Some(
-                    kind @ (SymbolKind::Relation | SymbolKind::BinaryOp | SymbolKind::Punctuation),
-                ) => crate::latex::packages::package_command_for_symbol(
-                    ch.encode_utf8(&mut [0; 4]),
-                    kind,
-                )
-                .map(|command| (kind, RunGlyph::Command(command))),
-                _ => matches!(escape::spelling(ch, Place::Compound), Spelling::Raw)
-                    .then_some((SymbolKind::Ordinary, RunGlyph::Ordinary(ch))),
+            // A glyph only a core command of one class spells, with no
+            // canonical spelling (`\upuparrows`, `⇈`), is that command, as
+            // `write_symbol` writes it; the reader reads it back so.
+            None => match core_run_command(ch) {
+                Some((kind, command)) => Some((kind, RunGlyph::Command(command))),
+                None => package_run_member(ch),
             },
         },
+    }
+}
+
+/// A core command of an operator or ordinary class that spells `ch`, when no
+/// canonical command does (`\upuparrows`, `⇈`), as `write_symbol` spells it.
+fn core_run_command(ch: char) -> Option<(SymbolKind, &'static str)> {
+    [
+        SymbolKind::Relation,
+        SymbolKind::BinaryOp,
+        SymbolKind::Punctuation,
+        SymbolKind::Ordinary,
+    ]
+    .into_iter()
+    .find_map(|kind| {
+        crate::unicode::symbols::command_for_class(ch, kind).map(|command| (kind, command))
+    })
+}
+
+/// A glyph of a run that no core command spells.
+fn package_run_member(ch: char) -> Option<(SymbolKind, RunGlyph)> {
+    // A sign only a package names as an operator (mathtools' `\vcentcolon`,
+    // `∶`). Any other is ordinary as itself, as the reader reads a glyph the
+    // core table does not list.
+    match crate::latex::packages::package_symbol_kind(ch) {
+        Some(kind @ (SymbolKind::Relation | SymbolKind::BinaryOp | SymbolKind::Punctuation)) => {
+            crate::latex::packages::package_command_for_symbol(ch.encode_utf8(&mut [0; 4]), kind)
+                .map(|command| (kind, RunGlyph::Command(command)))
+        },
+        _ => matches!(escape::spelling(ch, Place::Compound), Spelling::Raw)
+            .then_some((SymbolKind::Ordinary, RunGlyph::Ordinary(ch))),
     }
 }
 
