@@ -420,6 +420,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   all 14 text styles, so the "writers never panic" properties exercise the full
   AST. (UnicodeMath remains a deliberately lossy linear format and is not
   asserted idempotent — see the test note.)
+- **`fuzz_cross_roundtrip`** converts LaTeX up to five times through MathML,
+  OMML, MTEF and UnicodeMath and back, and MathML, OMML and MTEF through
+  themselves. The output must settle by the third trip back to LaTeX and by
+  the second within a format; it must not cycle or grow on every trip.
+  `tests/cross_roundtrip.rs` runs the same check on fixed shapes.
 
 ### Changed
 
