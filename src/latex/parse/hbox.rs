@@ -170,19 +170,18 @@ impl LatexCompactParser {
                 continue;
             }
             // The LaTeX writer's spelling of a backslash in text, which every
-            // engine reads: one literal character of this run. In bold and
-            // typewriter text the math symbol is another glyph than the
-            // text's, and the writer spells it otherwise.
+            // engine reads: one literal character of this run. In
+            // roman bold text it is the bold symbol, and typewriter text has
+            // its own glyph.
+            let bold = matches!(style, TextStyle::Bold | TextStyle::BoldItalic);
+            let math = if bold {
+                BOLD_TEXT_BACKSLASH_MATH
+            } else {
+                TEXT_BACKSLASH_MATH
+            };
             if token == "$"
-                && !matches!(
-                    style,
-                    TextStyle::Bold
-                        | TextStyle::BoldItalic
-                        | TextStyle::SansSerifBold
-                        | TextStyle::SansSerifBoldItalic
-                        | TextStyle::Monospace
-                )
-                && let Some(remaining) = after.strip_prefix(TEXT_BACKSLASH_MATH)
+                && style != TextStyle::Monospace
+                && let Some(remaining) = after.strip_prefix(math)
             {
                 rest = remaining;
                 continue;

@@ -673,6 +673,10 @@ const MAX_TEXT_ACCENT_DEPTH: usize = 16;
 /// (`\textbackslash`, which MathJax 4's text macros lack).
 pub(super) const TEXT_BACKSLASH_MATH: &str = "\\backslash$";
 
+/// What follows the opening `$` of `$\boldsymbol{\backslash}$`, the LaTeX
+/// writer's backslash in bold text.
+pub(super) const BOLD_TEXT_BACKSLASH_MATH: &str = "\\boldsymbol{\\backslash}$";
+
 /// Process raw LaTeX text-mode content: strip braces, handle `~`, `\ `, dashes,
 /// accents, etc.
 fn clean_text_content(raw: &str) -> String {
@@ -823,6 +827,10 @@ fn push_text_content(out: &mut String, raw: &str, depth: usize) {
             b'$' if raw[i + 1..].starts_with(TEXT_BACKSLASH_MATH) => {
                 out.push('\\');
                 i += 1 + TEXT_BACKSLASH_MATH.len();
+            },
+            b'$' if raw[i + 1..].starts_with(BOLD_TEXT_BACKSLASH_MATH) => {
+                out.push('\\');
+                i += 1 + BOLD_TEXT_BACKSLASH_MATH.len();
             },
             b'~' => {
                 out.push('\u{00A0}');
@@ -4554,6 +4562,24 @@ impl LatexCompactParser {
     /// line: `dispatch_command` recurses with every `\left`, so its frame
     /// bounds how deep a debug build nests.
     #[inline(never)]
+    /// `\mathord{\dagger}`, the LaTeX writer's ordinary dagger (LaTeX's
+    /// `\dag`, which MathJax lacks), is that ordinary symbol; `group` is the
+    /// argument's source.
+    #[cold]
+    fn ordinary_dagger(&mut self, group: &str, content: NodeId) -> Option<NodeId> {
+        let CompactNode::Symbol(SymbolKind::BinaryOp, sid) = *self.arena.node(content) else {
+            return None;
+        };
+        matches!(
+            braced(group.trim()).map(str::trim),
+            Some(r"\dagger" | r"\ddagger")
+        )
+        .then(|| {
+            self.arena
+                .push_node(CompactNode::Symbol(SymbolKind::Ordinary, sid))
+        })
+    }
+
     fn class_atom(&mut self, atom_type: MathAtomType, content: NodeId) -> NodeId {
         self.glyph_run_symbol(atom_type, content)
             .unwrap_or_else(|| {
@@ -4954,6 +4980,12 @@ impl LatexCompactParser {
                 {
                     let node = CompactNode::Symbol(SymbolKind::LargeOp, sid);
                     return Ok((input, self.arena.push_node(node)));
+                }
+                if name == "mathord"
+                    && let Some(node) =
+                        self.ordinary_dagger(&source[..source.len() - input.len()], arg_id)
+                {
+                    return Ok((input, node));
                 }
                 let atom_type = match name {
                     "mathop" => MathAtomType::Op,

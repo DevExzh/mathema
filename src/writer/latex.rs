@@ -4013,13 +4013,17 @@ fn write_symbol_spelling(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) {
         buf.command(name);
         return;
     }
-    let command = match (kind, ch) {
-        (SymbolKind::Ordinary, '†') => Some("dag"),
-        (SymbolKind::Ordinary, '‡') => Some("ddag"),
-        // Many core commands (`\boxdot`) have no canonical reverse entry;
-        // any command with the same glyph and class reparses identically.
-        _ => canonical_command.or_else(|| crate::unicode::symbols::command_for_class(ch, kind)),
-    };
+    // LaTeX's `\dag` and `\ddag` are these in math, and MathJax has neither.
+    if kind == SymbolKind::Ordinary && matches!(ch, '†' | '‡') {
+        buf.push_str("\\mathord{");
+        buf.command(if ch == '†' { "dagger" } else { "ddagger" });
+        buf.push('}');
+        return;
+    }
+    // Many core commands (`\boxdot`) have no canonical reverse entry; any
+    // command with the same glyph and class reparses identically.
+    let command =
+        canonical_command.or_else(|| crate::unicode::symbols::command_for_class(ch, kind));
     if let Some(cmd) = command {
         // For example, U+2223 has the relation command `\mid`. Preserve
         // the ordinary atom class when the source gave it ordinary spacing.
@@ -4527,6 +4531,7 @@ fn delimiter_command(ch: char, kind: Option<SymbolKind>) -> Option<&'static str>
 }
 
 fn write_delim_with_class(buf: &mut LatexBuffer, delim: &str, kind: Option<SymbolKind>) {
+    let delim = fence_delimiter(delim);
     let mut chars = delim.chars();
     // Only TeX delimiters get a command name; any other glyph that the lenient
     // reader allowed keeps its literal spelling.
@@ -4664,22 +4669,23 @@ fn write_delim(buf: &mut LatexBuffer, delim: &str) {
     write_delim_with_class(buf, delim, None);
 }
 
-/// Whether `\left`, `\middle` and `\right` can be given `delim`: nothing, or one
-/// glyph that TeX reads as one token after them. A letter would join the
-/// command's name (a non-ASCII one too, in XeTeX and LuaTeX), and of the
-/// ASCII characters only TeX's delimiters are one: TeX, KaTeX and MathJax all
-/// reject `\right,` (and `\^` is an accent and takes what follows). MathML's
-/// `<mfenced>` and the other formats allow any text.
+/// Whether `\left`, `\middle` and `\right` can be given `delim`: nothing, or
+/// one of TeX's delimiters, as [`write_delim`] spells it. TeX, KaTeX and
+/// MathJax reject any other character (`\right,`, `\left\to`), and KaTeX
+/// and MathJax stmaryrd's `\llbracket` too. MathML's `<mfenced>` and the
+/// other formats allow any text.
 fn writes_as_delimiter(delim: &str) -> bool {
-    match delim.as_bytes() {
-        [] => true,
-        [byte] => matches!(
-            byte,
-            b'(' | b')' | b'[' | b']' | b'{' | b'}' | b'|' | b'/' | b'\\' | b'<' | b'>' | b'.'
-        ),
-        _ => single_char(delim).is_some_and(|ch| {
-            !ch.is_whitespace() && !ch.is_control() && !ch.is_alphabetic() && !is_combining_mark(ch)
-        }),
+    let delim = fence_delimiter(delim);
+    writes_as_genfrac_delimiter(delim) && !matches!(delim, "\u{27E6}" | "\u{27E7}")
+}
+
+/// The delimiter that `delim` is written as: the angle brackets of other
+/// blocks are TeX's `\langle` and `\rangle`.
+fn fence_delimiter(delim: &str) -> &str {
+    match delim {
+        "\u{2329}" | "\u{3008}" => "\u{27E8}",
+        "\u{232A}" | "\u{3009}" => "\u{27E9}",
+        _ => delim,
     }
 }
 
@@ -5438,10 +5444,8 @@ fn write_styled_text(buf: &mut LatexBuffer, style: TextStyle, text: &str) {
     for wrapper in wrappers {
         buf.push_str(wrapper);
     }
-    let bold = matches!(
-        style,
-        Bold | BoldItalic | SansSerifBold | SansSerifBoldItalic
-    );
+    // LaTeX's (OT1) text backslash is bold in roman bold text only.
+    let bold = matches!(style, Bold | BoldItalic);
     write_text_content(buf, text, style == Monospace, bold);
     for _ in wrappers {
         buf.push('}');
@@ -5449,9 +5453,13 @@ fn write_styled_text(buf: &mut LatexBuffer, style: TextStyle, text: &str) {
 }
 
 /// Write decoded text so that text-mode syntax and ligatures cannot change it.
-/// Text in a text box. A backslash is `$\backslash$` (see [`escape`]), except
-/// in bold text, where that math symbol would not be bold: there it stays
-/// `\textbackslash{}`, which MathJax 4 lacks.
+/// A backslash in bold text.
+const BOLD_TEXT_BACKSLASH: &str = r"$\boldsymbol{\backslash}$";
+
+/// Text in a text box. A backslash is `$\backslash$` (see [`escape`]), and in
+/// roman bold text (`bold`) `$\boldsymbol{\backslash}$`: each is what
+/// LaTeX's `\textbackslash` (which MathJax 4 lacks) sets there in its default
+/// OT1 encoding.
 fn write_text_content(buf: &mut LatexBuffer, text: &str, monospace: bool, bold: bool) {
     let place = if monospace {
         Place::Monospace
@@ -5489,7 +5497,7 @@ fn write_text_content(buf: &mut LatexBuffer, text: &str, monospace: bool, bold: 
         if is_joining_mark(ch) && (literal_marks || joins(buf)) {
             write_char_code(buf, ch, "{}");
         } else if ch == '\\' && bold && !monospace {
-            buf.push_str(r"\textbackslash{}");
+            buf.push_str(BOLD_TEXT_BACKSLASH);
         } else if !write_char(buf, ch, place) {
             buf.report.char(ch);
             continue;
@@ -6971,7 +6979,10 @@ mod tests {
         assert_eq!(normalized_latex("x³"), normalized_latex("x^3"));
         let fenced = r"\left(x\middle³f\right)";
         let canonical = normalized_latex(fenced);
-        assert!(canonical.contains(r"\middle³"), "{canonical}");
+        assert!(
+            canonical.contains(r"\middle. \mathord{\char`³}"),
+            "{canonical}"
+        );
         assert_eq!(canonical, normalized_latex(&canonical));
     }
 
@@ -7055,13 +7066,18 @@ mod tests {
 
     #[test]
     fn dagger_commands_preserve_math_class() {
-        for (ordinary, text, binary) in [
-            (r"\dag", r"\textdagger", r"\dagger"),
-            (r"\ddag", r"\textdaggerdbl", r"\ddagger"),
+        for (ordinary, text, binary, written) in [
+            (r"\dag", r"\textdagger", r"\dagger", r"\mathord{\dagger}"),
+            (
+                r"\ddag",
+                r"\textdaggerdbl",
+                r"\ddagger",
+                r"\mathord{\ddagger}",
+            ),
         ] {
             for (input, expected) in [
-                (format!("a{text}*b"), format!("a{ordinary}* b")),
-                (format!("a{ordinary}*b"), format!("a{ordinary}* b")),
+                (format!("a{text}*b"), format!("a{written}* b")),
+                (format!("a{ordinary}*b"), format!("a{written}* b")),
                 (format!("a{binary}*b"), format!("a{binary} * b")),
             ] {
                 let first = roundtrip(&input);
@@ -8332,14 +8348,18 @@ mod tests {
                 r"\left\ulcorner x\right\urcorner",
                 r"\left\ulcorner x \right\urcorner",
             ),
-            (r"\left⟦ a\right⟧x", r"\left\llbracket a \right\rrbracket x"),
+            // stmaryrd's, which KaTeX and MathJax take for no delimiter.
+            (
+                r"\left⟦ a\right⟧x",
+                r"\left. \mathopen{\llbracket}a\mathclose{\rrbracket} \right.x",
+            ),
             (
                 r"\left\Arrowvert x\right\bracevert",
                 r"\left\Arrowvert x \right\bracevert",
             ),
             (
                 r"\left\langle x\middle⦀ y\right.",
-                r"\left\langle x \middle⦀ y \right.",
+                r"\left\langle x \middle. \mathord{⦀}y \right.",
             ),
         ] {
             let first = roundtrip(input);

@@ -662,7 +662,7 @@ const KATEX_ONLY: &[&str] = &[
 ];
 
 /// LaTeX text symbols MathJax lacks (`\degree` is gensymb's: MathJax's `gensymb` extension and pdfLaTeX's `gensymb` package).
-const TEXT_SYMBOLS: &[&str] = &[r"\copyright", r"\dag", r"\ddag", r"\degree", r"\pounds"];
+const TEXT_SYMBOLS: &[&str] = &[r"\copyright", r"\degree", r"\pounds"];
 
 /// Missing in MathJax 3 only; `\oiint` and `\oiiint` need a package in pdfLaTeX, `\iddots` is also missing in KaTeX and needs `mathdots`.
 const MATHJAX_3: &[&str] = &[
@@ -695,12 +695,9 @@ const PACKAGES: &[&str] = &[
     r"\varointclockwise",
 ];
 
-/// A backslash in bold text, which MathJax 4 lacks.
-const BOLD_TEXT: &[&str] = &[r"\textbackslash"];
-
 /// Every allowed token and the list it is on.
 fn allowed() -> BTreeMap<&'static str, &'static str> {
-    let lists: [(&str, &[&str]); 8] = [
+    let lists: [(&str, &[&str]); 7] = [
         ("PORTABLE", PORTABLE),
         ("MATHTOOLS", MATHTOOLS),
         ("KATEX_ONLY", KATEX_ONLY),
@@ -708,7 +705,6 @@ fn allowed() -> BTreeMap<&'static str, &'static str> {
         ("MATHJAX_3", MATHJAX_3),
         ("NOT_KATEX", NOT_KATEX),
         ("PACKAGES", PACKAGES),
-        ("BOLD_TEXT", BOLD_TEXT),
     ];
     let mut allowed = BTreeMap::new();
     for (name, list) in lists {
@@ -795,6 +791,88 @@ fn inputs() -> Vec<(String, Format, String)> {
         .collect()
 }
 
+/// TeX's delimiters, as the writer spells them after `\left`, `\middle` and
+/// `\right`: what TeX (with amssymb) and MathJax take there. KaTeX lacks the
+/// three of [`NOT_KATEX`] and takes no corner there.
+const DELIMITERS: &[&str] = &[
+    "(",
+    ")",
+    "[",
+    "]",
+    "/",
+    "|",
+    ".",
+    "<",
+    ">",
+    r"\{",
+    r"\}",
+    r"\|",
+    r"\backslash",
+    r"\langle",
+    r"\rangle",
+    r"\lceil",
+    r"\rceil",
+    r"\lfloor",
+    r"\rfloor",
+    r"\uparrow",
+    r"\downarrow",
+    r"\updownarrow",
+    r"\Uparrow",
+    r"\Downarrow",
+    r"\Updownarrow",
+    r"\vert",
+    r"\Vert",
+    r"\lvert",
+    r"\rvert",
+    r"\lVert",
+    r"\rVert",
+    r"\lgroup",
+    r"\rgroup",
+    r"\lmoustache",
+    r"\rmoustache",
+    r"\ulcorner",
+    r"\urcorner",
+    r"\llcorner",
+    r"\lrcorner",
+    r"\arrowvert",
+    r"\Arrowvert",
+    r"\bracevert",
+];
+
+/// Check that every `\left`, `\middle` and `\right` in `latex` is followed
+/// by one of [`DELIMITERS`].
+fn check_fence_delimiters(latex: &str, input: &str) {
+    let mut rest = latex;
+    while let Some(at) = rest.find('\\') {
+        rest = &rest[at + 1..];
+        let end = rest
+            .find(|ch: char| !ch.is_ascii_alphabetic())
+            .unwrap_or(rest.len());
+        let word = &rest[..end];
+        rest = &rest[end.max(1).min(rest.len())..];
+        if !matches!(word, "left" | "middle" | "right") {
+            continue;
+        }
+        let delimiter = match rest.strip_prefix('\\') {
+            Some(after) => {
+                let len = after
+                    .find(|ch: char| !ch.is_ascii_alphabetic())
+                    .unwrap_or(after.len())
+                    .max(1)
+                    .min(after.len());
+                &rest[..1 + len]
+            },
+            None => rest
+                .get(..rest.chars().next().map_or(0, char::len_utf8))
+                .unwrap_or(""),
+        };
+        assert!(
+            DELIMITERS.contains(&delimiter),
+            "\\{word} {delimiter:?} in {latex:?} (from {input:?}) is no TeX delimiter"
+        );
+    }
+}
+
 /// Check the tokens of the LaTeX written for `input`, and return them.
 fn check(
     allowed: &BTreeMap<&str, &str>,
@@ -819,6 +897,9 @@ fn every_command_the_writer_emits_is_classified() {
     let allowed = allowed();
     let mut unknown = Vec::new();
     for (token, format, input) in inputs() {
+        if let Ok(latex) = convert(&input, format, Format::LaTeX) {
+            check_fence_delimiters(&latex, &input);
+        }
         let written = check(&allowed, &input, format, &mut unknown);
         assert!(
             written.contains(&token),
@@ -848,7 +929,8 @@ fn every_command_the_writer_emits_is_classified() {
     );
 }
 
-/// MathJax 3 and 4 have no `\relax`: the writer never uses it as a separator.
+/// MathJax 3 and 4 have no `\relax`: the writer never uses it as a
+/// separator. Nor does it write text commands they lack.
 #[test]
 fn the_writer_does_not_write_relax() {
     assert!(!allowed().contains_key(r"\relax"));
@@ -869,9 +951,10 @@ fn the_writer_does_not_write_relax() {
         ),
         (
             r"\textbf{a\textbackslash b}",
-            r"\textbf{a\textbackslash{}b}",
+            r"\textbf{a$\boldsymbol{\backslash}$b}",
         ),
         (r"x\nsubset y\notni z", r"x\not\subset y\not\ni z"),
+        (r"\dag x\ddag", r"\mathord{\dagger}x\mathord{\ddagger}"),
     ] {
         assert_eq!(
             convert(source, Format::LaTeX, Format::LaTeX).unwrap(),
@@ -903,6 +986,18 @@ fn fences_take_only_tex_delimiters() {
             r#"<math><mfenced open="/" close="|"><mi>a</mi></mfenced></math>"#,
             r"\left/ a \right|",
         ),
+        (
+            r#"<math><mfenced open="&#x27E6;" close="&#x2192;"><mi>a</mi></mfenced></math>"#,
+            r"\left. \mathopen{\llbracket}a\mathclose{\rightarrow} \right.",
+        ),
+        (
+            r#"<math><mfenced open="&#x2223;" close="&#x2984;"><mi>a</mi></mfenced></math>"#,
+            r"\left. \mathopen{\mid}a\mathclose{\rBrace} \right.",
+        ),
+        (
+            r#"<math><mfenced open="&#x3008;" close="&#x232A;"><mi>a</mi></mfenced></math>"#,
+            r"\left\langle a \right\rangle",
+        ),
     ] {
         let written = convert(mathml, Format::MathML, Format::LaTeX).unwrap();
         assert_eq!(written, latex);
@@ -910,5 +1005,27 @@ fn fences_take_only_tex_delimiters() {
             convert(&written, Format::LaTeX, Format::LaTeX).unwrap(),
             latex
         );
+    }
+}
+
+/// Whatever a fence holds, what follows `\left`, `\middle` and `\right` is a
+/// TeX delimiter.
+#[test]
+fn every_fence_character_is_written_as_a_delimiter() {
+    let candidates = (0x21..0x3_0000).filter_map(char::from_u32).filter(|&ch| {
+        ch.is_ascii_punctuation()
+            || (!ch.is_alphanumeric()
+                && (mathema::unicode::symbols::unicode_to_latex(ch).is_some()
+                    || ('\u{2000}'..='\u{2BFF}').contains(&ch)
+                    || ('\u{3000}'..='\u{303F}').contains(&ch)))
+    });
+    for ch in candidates {
+        let mathml = format!(
+            "<math><mfenced open=\"&#x{code:X};\" close=\"&#x{code:X};\" separators=\"&#x{code:X};\"><mi>a</mi><mi>b</mi></mfenced></math>",
+            code = u32::from(ch)
+        );
+        if let Ok(latex) = convert(&mathml, Format::MathML, Format::LaTeX) {
+            check_fence_delimiters(&latex, &mathml);
+        }
     }
 }

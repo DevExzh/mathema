@@ -185,14 +185,12 @@
 \curlywedge	L	\\curlywedge
 \curvearrowleft	L	\\curvearrowleft
 \curvearrowright	L	\\curvearrowright
-\dag	L	\\dag
 \dagger	L	†
 \daleth	L	ℸ
 \dashleftarrow	L	\\dashleftarrow
 \dashrightarrow	L	\\dashrightarrow
 \dashv	L	⊣
 \dblcolon	L	\\dblcolon
-\ddag	L	\\ddag
 \ddagger	L	‡
 \ddddot	L	\\ddddot*
 \dddot	L	\\dddot{}
@@ -555,7 +553,6 @@
 \tanh	L	\\tanh
 \tau	L	τ
 \text	L	ˡ
-\textbackslash	L	\\textbf{\\char92{}}
 \textbf	L	\\textbf{}
 \textcolor	L	\\red
 \textit	L	\\emph\u{0}

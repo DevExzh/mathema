@@ -47,21 +47,28 @@ above. `tests/latex_vocabulary.rs` pins every command and environment the
 writer was seen to emit: a new one fails that test until it is checked in
 these engines and listed. The writer's choices for portability:
 
-- In text, a backslash is `$\backslash$`, a caret `\^{}` and a tilde
-  `\~{}`: MathJax 4's text macros have no `\textbackslash`,
-  `\textasciicircum` or `\textasciitilde`. Bold text keeps
-  `\textbackslash{}` (the math symbol would not be bold), which MathJax 4
-  shows in red.
+- In text, a backslash is `$\backslash$` (in roman bold text
+  `$\boldsymbol{\backslash}$`), a caret `\^{}` and a tilde `\~{}`: MathJax
+  4's text macros have no `\textbackslash`, `\textasciicircum` or
+  `\textasciitilde`. In LaTeX's default OT1 font encoding these have the
+  widths of the commands they replace. Under `\usepackage[T1]{fontenc}`,
+  `\^{}` and `\~{}` are the accents, each 1.11pt narrower than the ASCII
+  glyphs, and KaTeX, like OT1 LaTeX, draws them raised.
 - A row break before `[` or `*` is `\\[0pt]`, which in TeX is the same as
   `\\`. No output uses `\relax` as a separator, except undefined commands
   written with `UndefinedCommands::Keep`; MathJax has no `\relax`, so
   define it there as an empty macro (`tex: {macros: {relax: ''}}`) if you
   use that mode.
 - Negated relations without a command in all engines are `\not\subset`,
-  `\not\supset`, `\not\equiv` and `\not\ni`.
-- `\left`, `\middle` and `\right` take only TeX's delimiters; other fence
-  characters are written as `\mathopen{…}`/`\mathclose{…}` atoms next to a
-  null delimiter `.`.
+  `\not\supset`, `\not\equiv` and `\not\ni`. An ordinary dagger is
+  `\mathord{\dagger}` (LaTeX's `\dag` in math, which MathJax lacks).
+- `\left`, `\middle` and `\right` take only TeX's delimiters (with
+  amssymb's corners); 〈 and 〉 (U+2329, U+232A, U+3008, U+3009) are
+  `\langle` and `\rangle`. Other fence characters, such as `,`, `→`, `∣`
+  or MathType's double brackets ⟦ ⟧, are written as `\mathopen{…}`,
+  `\middle. \mathord{…}` and `\mathclose{…}` atoms beside a null
+  delimiter `.`, so they do not stretch. stmaryrd's `\llbracket` does
+  stretch after `\left` in pdfLaTeX, but KaTeX and MathJax reject it there.
 
 Some commands have no portable spelling of the same meaning and width. The
 writer keeps TeX's and KaTeX's, and these constructs depend on the engine:
@@ -70,17 +77,17 @@ writer keeps TeX's and KaTeX's, and these constructs depend on the engine:
 |---|---|---|
 | `\coloneqq`, `\Coloneqq`, `\eqqcolon`, `\coloneq`, `\eqcolon`, `\dblcolon`, `\colonapprox`, `\colonsim` and their capitals, `\approxcolon`, `\simcolon`, `\vcentcolon`; `\overbracket`, `\underbracket`; `dcases`, `dcases*`, `rcases`, `rcases*`, `drcases`, `matrix*`, `smallmatrix*` | MathJax default; pdfLaTeX without `mathtools` | MathJax's `mathtools` extension (`[tex]/mathtools`; it lacks `\vcentcolon`, and MathJax 3's lacks `\approxcolon`, `\simcolon`); `\usepackage{mathtools}`. KaTeX lacks `smallmatrix*`. |
 | `\cancel`, `\bcancel`, `\xcancel`, `\boldsymbol`, `\textcolor`, `\colorbox`, `\fcolorbox` | MathJax with only `base` and `ams` | The default configuration autoloads them. |
-| `\copyright`, `\pounds`, `\dag`, `\ddag` | MathJax | |
+| `\copyright`, `\pounds` | MathJax | |
 | `\degree` | MathJax default; pdfLaTeX without `gensymb` | MathJax's `gensymb` extension; `\usepackage{gensymb}`. |
 | `\char`, `\footnotesize`, `\oiint`, `\oiiint` | MathJax 3 (`\oiint`, `\oiiint`: pdfLaTeX without `esint`) | MathJax 4 has them. |
 | `\iddots` | MathJax 3, KaTeX, pdfLaTeX without `mathdots` | |
-| `\Arrowvert`, `\arrowvert`, `\bracevert`, `\iiiint`, `\idotsint` | KaTeX 0.16.47 | |
-| `\angl`, `\Overrightarrow`, `\overgroup`, `\undergroup`, `\overleftharpoon`, `\overrightharpoon`, `\overlinesegment`, `\underlinesegment`, `\utilde`, `\widecheck`, `\llbracket`, `\rrbracket`, `\lBrace`, `\rBrace`, `\imageof`, `\origof`, `\minuso`, `\approxcoloncolon`, `\simcoloncolon` | MathJax; pdfLaTeX without a package that defines them | KaTeX extensions with no standard package. |
+| `\Arrowvert`, `\arrowvert`, `\bracevert`, `\iiiint`, `\idotsint`; the corners `\ulcorner`, `\urcorner`, `\llcorner`, `\lrcorner` after `\left`, `\middle` or `\right` | KaTeX 0.16.47 | |
+| `\angl`, `\Overrightarrow`, `\overgroup`, `\undergroup`, `\overleftharpoon`, `\overrightharpoon`, `\overlinesegment`, `\underlinesegment`, `\utilde`, `\widecheck`, `\llbracket`, `\rrbracket`, `\lBrace`, `\rBrace`, `\imageof`, `\origof`, `\minuso`, `\approxcoloncolon`, `\simcoloncolon` | MathJax; pdfLaTeX without a package that defines them | KaTeX extensions; stmaryrd defines `\llbracket`, `\rrbracket`, `\lBrace` and `\rBrace`, the others have no standard package. |
 | `\centernot`, `\cellcolor`, `\multicolumn`, `\reflectbox`, `\mathreflectbox`, `\raisebox`, `\mapsfrom`, `\varointclockwise`, `\ointctrclockwise` | Varies: MathJax and KaTeX lack most; `\centernot` and `\cellcolor` are MathJax extensions (`centernot`, `colortbl`) | `centernot`, `colortbl`, `graphicx`, `stmaryrd`, `esint` in pdfLaTeX. |
 
 Other limits: MathJax 3 without its `textmacros` extension shows the
-contents of `\text{…}` verbatim, so text-mode spellings such as `\^{}` or
-`$\backslash$` appear as typed; MathJax 4 loads `textmacros` by default.
+contents of `\text{…}` verbatim apart from `$…$`, so text-mode spellings
+such as `\^{}` appear as typed; MathJax 4 loads `textmacros` by default.
 KaTeX rejects a large operator written bare as a script (`x_\sum`, which TeX
 and MathJax accept) and a combining mark directly after `$` or `{` in text.
 

@@ -424,16 +424,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - LaTeX output works in MathJax 3 and 4 as well as KaTeX and pdfLaTeX for
-  more input: a backslash, caret and tilde in text are `$\backslash$`,
-  `\^{}` and `\~{}` (MathJax 4 has no `\textbackslash`,
-  `\textasciicircum`, `\textasciitilde`; bold text keeps `\textbackslash{}`),
+  more input: a backslash, caret and tilde in text are `$\backslash$`
+  (`$\boldsymbol{\backslash}$` in roman bold text), `\^{}` and `\~{}` (MathJax 4
+  has no `\textbackslash`, `\textasciicircum`, `\textasciitilde`; under T1
+  fontenc the last two are the narrower accents),
   a row break before `[` or `*` is `\\[0pt]` instead of `\\ \relax`, a
   combining mark that would join a text box's `$` is a `\char` code instead
   of following `\relax`, `\nsubset`, `\nsupset`, `\nequiv` and `\notni`
-  are `\not\subset`, `\not\supset`, `\not\equiv` and `\not\ni`, and
-  `\left`, `\middle` and `\right` take only TeX's delimiters (any other
-  character is a `\mathopen`/`\mathclose` atom beside a null delimiter).
-  The reader reads `$\backslash$` in text and `\not\ni` back. A test pins
+  are `\not\subset`, `\not\supset`, `\not\equiv` and `\not\ni`, an
+  ordinary dagger is `\mathord{\dagger}` instead of `\dag`, and `\left`,
+  `\middle` and `\right` take only TeX's delimiters, 〈〉 written
+  `\langle`/`\rangle` (any other character, ⟦⟧ and `→` too, is a
+  `\mathopen`/`\mathclose` atom beside a null delimiter). The reader reads
+  `$\backslash$` and `$\boldsymbol{\backslash}$` in text,
+  `\mathord{\dagger}` and `\not\ni` back. A test pins
   the writer's command vocabulary; `docs/latex-output.md` lists the
   commands that some engine lacks.
 

@@ -3240,7 +3240,7 @@ fn middle_large_operator_delimiters_remain_scalar() {
     normalize_compact_expr(&mut reparsed.expr).unwrap();
     let second = LatexWriter::write_compact(&reparsed.expr, &config).unwrap();
     assert!(
-        first.contains(r"\middle") && first.contains('∫'),
+        first.contains(r"\middle. \mathord{\int}"),
         "fenced middle delimiter lost: {first:?}"
     );
     assert_eq!(first, second, "fenced middle delimiter changed");
