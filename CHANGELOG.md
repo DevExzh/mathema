@@ -1416,7 +1416,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   keeping its class (`\sum_1\relax{}_2=x` is `\sum_{1} {{}_{2}}= x`). An
   `\idotsint` body is written bare, an operator as TeX sets it
   (`\int \idotsint x`), and one in a group stays an ordinary atom
-  (`\int {\idotsint}`, an ORD row in MathML).
+  (`\int {\idotsint}`, an ORD row in MathML). A group that is one operator with its
+  body only once bodies are attached or joined keeps its braces, an ordinary
+  atom as TeX sets it (`x{\oint {1}1}y` is `x{\oint {11}}y`, not
+  `x\oint {11}y`), and OMML boxes a group that ends with an operator without
+  a body (`{\lim\iint}\prod`), so the next node is not read as its body.
 - An ASCII operator glyph of a class its bare spelling is not read with is
   written as its class atom (`\mathbin{"}`, `\mathrel{-}`, was `"` and
   `-`, an ordinary atom and a binary operator).

@@ -531,3 +531,45 @@ fn an_idotsint_body_is_written_bare() {
         );
     }
 }
+
+/// A group that is one operator with its body only once bodies are attached
+/// or what follows the body is joined to it is still a group, an ordinary
+/// atom in TeX: without it the operator would space as one (1.67pt wider).
+#[test]
+fn a_group_that_becomes_an_operator_with_its_body_keeps_its_braces() {
+    for (source, expected) in [
+        (r"x{\oint\text{a}\text{}}y", r"x{\oint {\text{a}}}y"),
+        (
+            r"\left(x{\oint\nolimits\text{a}\text{}}\right)",
+            r"\left( x{\oint\nolimits {\text{a}}} \right)",
+        ),
+        (r"\iint{\oint\relax\prod\,}x", r"\iint {\oint \prod \,}x"),
+        (r"x{\oint {1}1}y", r"x{\oint {11}}y"),
+        (r"\iint{\oint\relax a}x", r"\iint {\oint a}x"),
+    ] {
+        assert_written(source, expected);
+        // MathML keeps no `\nolimits` on an operator without scripts.
+        let mathml = convert(expected, Format::LaTeX, Format::MathML).unwrap();
+        assert_eq!(
+            convert(&mathml, Format::MathML, Format::LaTeX).unwrap(),
+            expected.replace(r"\nolimits", ""),
+            "{mathml}"
+        );
+    }
+}
+
+/// A group that ends with an operator without a body is boxed in OMML: its
+/// children written in line would give the operator the next node as its
+/// body on reading, and the first write would not be read back as written.
+#[test]
+fn omml_boxes_a_group_ending_with_an_operator_without_body() {
+    for latex in [r"{\lim\iint}\prod", r"a{b\iint}c"] {
+        let once = convert(latex, Format::LaTeX, Format::Omml).unwrap();
+        assert!(once.contains("<m:box>"), "{latex}: {once}");
+        assert_eq!(
+            convert(&once, Format::Omml, Format::Omml).unwrap(),
+            once,
+            "{latex}"
+        );
+    }
+}

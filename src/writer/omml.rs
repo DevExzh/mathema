@@ -1282,7 +1282,8 @@ impl<'a> Emitter<'a> {
                         || crate::ast::normalize::group_edges_keep_class(
                             self.arena,
                             self.arena.children(span),
-                        )) =>
+                        )
+                        || ends_with_operator_without_body(self.arena, span)) =>
             {
                 self.open("m:box");
                 self.open("m:e");
@@ -2013,6 +2014,17 @@ struct Host {
     bold: bool,
     italic: bool,
     color: Option<[u8; 3]>,
+}
+
+/// Whether a group ends with an n-ary operator without a body
+/// (`{\lim\iint}`): written bare, the reader would give it the next node as
+/// its body, so a box keeps the group.
+fn ends_with_operator_without_body(arena: &AstArena, span: NodeSpan) -> bool {
+    arena.children(span).len() >= 2
+        && arena
+            .children(span)
+            .last()
+            .is_some_and(|&last| crate::writer::latex::trailing_operator(arena, last).is_some())
 }
 
 /// Whether a lone glyph reads back from a plain OMML run with an operator

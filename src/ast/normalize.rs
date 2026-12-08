@@ -262,33 +262,51 @@ fn large_operator_char(text: &str) -> Option<char> {
     (chars.next().is_none() && crate::unicode::symbols::is_latex_nary(op)).then_some(op)
 }
 
-/// Whether `id` ends with an n-ary operator without a body.
-fn takes_operator_body(arena: &AstArena, id: NodeId) -> bool {
-    trailing_operator(arena, id).is_some()
-}
-
-/// Whether `id` is a group in which an n-ary operator may take the next node
-/// as its body (see [`attach_operator_bodies`]).
+/// Whether `id` is a group in which an n-ary operator without a body takes
+/// the next node as its body (see [`attach_operator_bodies`]).
 fn holds_operator_without_body(arena: &AstArena, id: NodeId) -> bool {
     matches!(*arena.node(id), CompactNode::Row(span)
     if arena.children(span).windows(2).any(|pair| {
-        takes_operator_body(arena, pair[0]) && is_operator_body(arena, pair[1])
+        trailing_operator(arena, pair[0]).is_some() && is_operator_body(arena, pair[1])
+    }))
+}
+
+/// Whether `id` is a group of more than one node holding an n-ary operator,
+/// which may become that operator with its body alone once bodies are
+/// attached (`{\int\relax a}`) or what follows a body is merged into it
+/// (`{\oint {1}1}`, `{\oint\text{a}\text{}}`): see [`operator_group`].
+fn holds_operator_with_more(arena: &AstArena, id: NodeId) -> bool {
+    matches!(*arena.node(id), CompactNode::Row(span)
+    if span.len() >= 2 && arena.children(span).iter().any(|&child| {
+        matches!(*arena.node(child), CompactNode::Nary { .. } | CompactNode::PreScripts { .. })
     }))
 }
 
 /// A group beside other nodes of a list that holds only an n-ary operator
-/// with the body it took (`a{\int\relax{}}`) is an ordinary atom of it, as
+/// with the body it took (`a{\int\relax{}}`), or one that is that operator
+/// once what followed its body joined the body (`a{\oint {1}1}`), is an
+/// ordinary atom of it, as
 /// the LaTeX reader reads `a{\int{}}` and TeX sets both: neither a group of
 /// one node, which would open, nor the operator alone. (MathML's plain row
 /// is read as such a group.)
-fn operator_group(arena: &mut AstArena, id: NodeId) {
+fn operator_group(arena: &mut AstArena, id: NodeId, took_body: bool) {
+    // Unless it took the next node here, an operator must have a body: one
+    // without is left to the group rules.
+    let has_body = |arena: &AstArena, nary: NodeId| {
+        took_body || crate::ast::atoms::is_nary_with_body(arena, nary)
+    };
     let operator = match *arena.node(id) {
         CompactNode::Row(span) => match *arena.children(span) {
-            [only] if matches!(*arena.node(only), CompactNode::Nary { .. }) => only,
+            [only]
+                if matches!(*arena.node(only), CompactNode::Nary { .. })
+                    && has_body(arena, only) =>
+            {
+                only
+            },
             _ => return,
         },
         // The group of one node was replaced by it.
-        node @ CompactNode::Nary { .. } => arena.push_node(node),
+        node @ CompactNode::Nary { .. } if has_body(arena, id) => arena.push_node(node),
         // A group of leading scripts stays one (`{{}^{a}\int x}`).
         _ => return,
     };
@@ -314,7 +332,12 @@ fn ordinary_operator_body(arena: &mut AstArena, content: NodeId) {
         *arena.node_mut_in_place(content) = node;
         return;
     }
-    let [operator, body] = *arena.children(span) else {
+    // An operator and the body it takes, which may be a run of bare
+    // operators each taking the next (`<mo>∮</mo><mo>∏</mo><mspace/>`).
+    let Some((&operator, rest)) = arena.children(span).split_first() else {
+        return;
+    };
+    let Some((&last, run)) = rest.split_last() else {
         return;
     };
     let CompactNode::Symbol(SymbolKind::LargeOp, sid) = *arena.node(operator) else {
@@ -324,9 +347,21 @@ fn ordinary_operator_body(arena: &mut AstArena, content: NodeId) {
         return;
     };
     if arena.attrs(operator).is_some()
-        || !is_operator_body(arena, body)
-        || operator_body_nesting(arena, body) >= MAX_OPERATOR_BODY_NESTING
+        || !is_operator_body(arena, last)
+        || !run
+            .iter()
+            .all(|&id| crate::writer::latex::is_bare_large_op(arena, id))
+        // Each operator of the run takes the next, so the chain takes all.
+        || !rest.iter().all(|&id| is_operator_body(arena, id))
+        || run.len() + operator_body_nesting(arena, last) >= MAX_OPERATOR_BODY_NESTING
     {
+        return;
+    }
+    let mut reversed: SmallVec<[NodeId; 8]> = rest.iter().rev().copied().collect();
+    let Some(body) = operator_body_chain(arena, &mut reversed) else {
+        return;
+    };
+    if !reversed.is_empty() {
         return;
     }
     *arena.node_mut_in_place(content) = CompactNode::Nary {
@@ -1379,13 +1414,14 @@ fn normalize_span_keeping_breaks(
         .filter(|&&id| !matches!(*arena.node(id), CompactNode::Row(span) if span.is_empty()))
         .nth(1)
         .is_none();
-    let operator_groups: SmallVec<[NodeId; 2]> = if rules.leading_only || lone {
+    let operator_groups: SmallVec<[(NodeId, bool); 2]> = if rules.leading_only || lone {
         SmallVec::new()
     } else {
         child_ids
             .iter()
             .copied()
-            .filter(|&id| holds_operator_without_body(arena, id))
+            .filter(|&id| holds_operator_with_more(arena, id))
+            .map(|id| (id, holds_operator_without_body(arena, id)))
             .collect()
     };
     if rules.identifiers == Identifiers::Joined {
@@ -1405,8 +1441,8 @@ fn normalize_span_keeping_breaks(
         }
     }
 
-    for &id in &operator_groups {
-        operator_group(arena, id);
+    for &(id, took_body) in &operator_groups {
+        operator_group(arena, id, took_body);
     }
 
     // Markup scopes each style switch's run (`<mstyle>`): decide on that.
@@ -2375,7 +2411,14 @@ fn normalize_compact_node_with_identifiers(
             if sup.is_some() {
                 normalize_compact_node_with_identifiers(arena, sup, d, rules.beside())?;
             }
+            // A group body that becomes one operator with its body is an
+            // ordinary atom of it (`\iint{\oint\relax a}`), as in a list.
+            let grouped = !rules.leading_only && holds_operator_with_more(arena, body);
+            let took_body = grouped && holds_operator_without_body(arena, body);
             normalize_compact_node_with_identifiers(arena, body, d, rules.beside())?;
+            if grouped {
+                operator_group(arena, body, took_body);
+            }
         },
 
         CompactNode::Accent { base, .. } => {
