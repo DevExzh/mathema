@@ -35,6 +35,13 @@ const SHAPES: &[&str] = &[
     r"\operatorname{+}x",
     r"\operatorname{a:b}x",
     r"\mathop{:}x",
+    // A line ending is a space: it neither breaks a line after a relation
+    // nor parts a base from its scripts.
+    "a+b=\nc+d",
+    "\\sum\n_o x",
+    "K\\bf\\overbracket*\n_o\\rm.",
+    "x\r\n'\n_2",
+    "a\n\nb",
     // Settle at the last trip their route allows.
     r"\C",
     r"\erf",

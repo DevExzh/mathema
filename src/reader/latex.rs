@@ -1326,16 +1326,34 @@ mod tests {
         );
     }
 
+    /// As in TeX, a line ending is a space, which math ignores: it breaks
+    /// no line and parts no base from its scripts.
     #[test]
-    fn top_level_source_newline_parse_compact() {
-        let result = LatexReader::parse_compact("a+b=\nc+d", &Config::default()).unwrap();
-        let roots = result.expr.arena.children(result.expr.roots);
-        assert!(
-            roots
-                .iter()
-                .any(|&id| matches!(result.expr.arena.node(id), CompactNode::Newline)),
-            "top-level source newline should be retained in compact roots"
-        );
+    fn a_source_newline_is_a_space() {
+        let config = Config::default();
+        for (input, spaced) in [
+            ("a+b=\nc+d", "a+b= c+d"),
+            ("\\sum\n_o x", "\\sum _o x"),
+            ("\\bf x=\ny\\rm z", "\\bf x= y\\rm z"),
+            ("\\overbracket*\r\n_o", "\\overbracket* _o"),
+        ] {
+            let result = LatexReader::parse_compact(input, &config).unwrap();
+            let roots = result.expr.arena.children(result.expr.roots);
+            assert!(
+                !roots
+                    .iter()
+                    .any(|&id| matches!(result.expr.arena.node(id), CompactNode::Newline)),
+                "{input:?}"
+            );
+            let latex = |result: CompactParseResult| {
+                LatexWriter::write_compact(&result.expr, &config).unwrap()
+            };
+            assert_eq!(
+                latex(result),
+                latex(LatexReader::parse_compact(spaced, &config).unwrap()),
+                "{input:?}"
+            );
+        }
     }
 
     #[test]

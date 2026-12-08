@@ -64,14 +64,6 @@ fn skip_ws_bytes(input: &[u8]) -> usize {
         .unwrap_or(input.len())
 }
 
-#[inline]
-fn skip_horizontal_ws_bytes(input: &[u8]) -> usize {
-    input
-        .iter()
-        .position(|&b| !matches!(b, b' ' | b'\t'))
-        .unwrap_or(input.len())
-}
-
 /// Trim leading/trailing ASCII whitespace like `str::trim`, but keep a single
 /// trailing whitespace character when it immediately follows a backslash. This
 /// prevents destroying backslash-space commands such as `\ ` or `\\ ` during
@@ -169,9 +161,7 @@ fn consume_limit_modifiers(mut input: &str) -> (&str, Option<LimitStyle>) {
                 .is_none_or(|ch| !ch.is_ascii_alphabetic())
                 .then_some((rest, next_style))
         }) else {
-            // Preserve whitespace that was inspected but did not belong to a
-            // following modifier. In particular, a top-level newline must
-            // remain visible to parse_scripts and the row parser.
+            // Leave whitespace that did not lead to a modifier unread.
             return (input, style);
         };
         style = Some(next_style);
@@ -190,23 +180,6 @@ fn starts_limit_modifier(input: &str) -> bool {
             .next()
             .is_none_or(|ch| !ch.is_ascii_alphabetic())
     })
-}
-
-#[inline]
-fn consume_source_newline(input: &str) -> Option<&str> {
-    input
-        .strip_prefix("\r\n")
-        .or_else(|| input.strip_prefix('\n'))
-        .or_else(|| input.strip_prefix('\r'))
-}
-
-fn source_newline_is_hard_break(full_input: &str, newline_at: &str) -> bool {
-    let consumed_len = full_input.len().saturating_sub(newline_at.len());
-    full_input[..consumed_len]
-        .chars()
-        .rev()
-        .find(|ch| !matches!(ch, ' ' | '\t' | '\n' | '\r'))
-        .is_some_and(|ch| matches!(ch, '=' | '<' | '>' | ':' | ';'))
 }
 
 /// The command at the start of `input` that cannot be a script argument
@@ -2330,6 +2303,63 @@ fn text_regions(input: &str) -> Vec<(usize, usize)> {
     regions
 }
 
+/// The byte range of the first blank line in `input` (a line ending, then
+/// spaces or tabs, then another line ending) outside comments and `\verb`,
+/// with the number of such lines. TeX reads a blank line as `\par`, which
+/// ends a paragraph and is an error in math; KaTeX and MathJax read it as a
+/// space, as this reader does.
+fn blank_lines(input: &str) -> Option<(Span, usize)> {
+    let bytes = input.as_bytes();
+    if !bytes.iter().any(|&b| matches!(b, b'\r' | b'\n')) {
+        return None;
+    }
+    let line_end = |i: usize| match bytes.get(i) {
+        Some(b'\r') if bytes.get(i + 1) == Some(&b'\n') => Some(i + 2),
+        Some(b'\r' | b'\n') => Some(i + 1),
+        _ => None,
+    };
+    let (mut first, mut count) = (None, 0);
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' => {
+                // The comment runs up to its line ending, which still ends
+                // the line.
+                i += input[i..].find(['\r', '\n']).unwrap_or(input.len() - i);
+            },
+            b'\\' => {
+                i = super::preprocess::find_verb_end(input, i).unwrap_or_else(|| {
+                    // A control symbol takes the next character whole.
+                    i + 1 + input[i + 1..].chars().next().map_or(0, char::len_utf8)
+                });
+            },
+            b'\r' | b'\n' => {
+                let after = line_end(i).unwrap_or(i + 1);
+                let blank = after + skip_blanks(&bytes[after..]);
+                match line_end(blank) {
+                    Some(end) => {
+                        first.get_or_insert(Span::new(i, end));
+                        count += 1;
+                        // The second line ending may start the next blank line.
+                        i = blank;
+                    },
+                    None => i = after,
+                }
+            },
+            _ => i += 1,
+        }
+    }
+    first.map(|span| (span, count))
+}
+
+#[inline]
+fn skip_blanks(input: &[u8]) -> usize {
+    input
+        .iter()
+        .position(|&b| !matches!(b, b' ' | b'\t'))
+        .unwrap_or(input.len())
+}
+
 /// Parse a LaTeX string into a compact arena representation.
 ///
 /// This is the primary entry point for LaTeX parsing. The parser operates
@@ -2376,6 +2406,24 @@ fn parse_compact_colored(input: &str, config: &Config) -> Result<CompactParseRes
         parser.warn(format!(
             "{error}; parsed the original source without macro expansion"
         ));
+    }
+    if let Some((span, count)) = blank_lines(trimmed) {
+        let offset = trimmed.as_ptr() as usize - input.as_ptr() as usize;
+        let more = match count {
+            1 => String::new(),
+            n => format!(" ({n} blank lines)"),
+        };
+        parser.push_diagnostic_with_code(
+            Diagnostic {
+                kind: DiagnosticKind::Warning,
+                message: format!(
+                    "a blank line is a paragraph break (`\\par`) in TeX, which math does not \
+                     allow; read it as a space{more}"
+                ),
+                span: Some(Span::new(offset + span.start, offset + span.end)),
+            },
+            DiagnosticCode::ReaderRecovery,
+        );
     }
     match parser.parse_node_list(&processed) {
         Ok(("", ids)) => {
@@ -2715,11 +2763,6 @@ pub(crate) struct LatexCompactParser {
     /// A row standing for a macro's expansion (`\mod{a+b}`), whose items
     /// join the list it is read in.
     spliced_row: Option<NodeId>,
-    /// Whether the current old-style font declaration began in the top-level
-    /// expression. Such scopes retain Mathema's existing hard source-newline
-    /// behavior while nested group parsers continue to treat newlines as
-    /// ordinary whitespace.
-    font_scope_preserve_breaks: bool,
     /// A middle delimiter can remain nested in a fraction within this fence.
     in_left_right: bool,
     /// Whether the list being read is a `\left…\right` fence's own list,
@@ -2811,7 +2854,6 @@ impl LatexCompactParser {
             infix_reported: HashSet::new(),
             implicit_base_script: None,
             spliced_row: None,
-            font_scope_preserve_breaks: false,
             in_left_right: false,
             fence_list: false,
             sideset_depth: 0,
@@ -3323,20 +3365,8 @@ impl LatexCompactParser {
                     nom::error::ErrorKind::TooLarge,
                 )));
             }
-            if self.depth == 1 {
-                let skip = skip_horizontal_ws_bytes(rest.as_bytes());
-                rest = &rest[skip..];
-                if let Some(after_newline) = consume_source_newline(rest) {
-                    if source_newline_is_hard_break(input, rest) {
-                        ids.push(self.arena.push_node(CompactNode::Newline));
-                    }
-                    rest = after_newline;
-                    continue;
-                }
-            } else {
-                let (r, _) = ws(rest)?;
-                rest = r;
-            }
+            let (r, _) = ws(rest)?;
+            rest = r;
             let element_input = rest;
             match self.parse_element(rest) {
                 Ok((r, id)) => {
@@ -3460,7 +3490,7 @@ impl LatexCompactParser {
                     }
             )
             && self
-                .script_marker_at(&input[self.skip_script_ws(input.as_bytes())..])
+                .script_marker_at(&input[skip_ws_bytes(input.as_bytes())..])
                 .is_some()
         {
             // Braces make a TeX ordinary atom. Preserve that boundary when
@@ -3591,7 +3621,7 @@ impl LatexCompactParser {
     /// Whether scripts follow at `input`, as [`Self::parse_scripts`] reads
     /// them.
     fn scripts_follow(&self, input: &str) -> bool {
-        let start = &input[self.skip_script_ws(input.as_bytes())..];
+        let start = &input[skip_ws_bytes(input.as_bytes())..];
         let (_, start) = self.split_transparent_before_field(start, false);
         self.script_marker_at(start).is_some()
     }
@@ -3758,7 +3788,7 @@ impl LatexCompactParser {
     /// another list of postfix fields.
     #[inline]
     fn parse_scripts<'a>(&mut self, input: &'a str, base: NodeId) -> IResult<&'a str, NodeId> {
-        let start = &input[self.skip_script_ws(input.as_bytes())..];
+        let start = &input[skip_ws_bytes(input.as_bytes())..];
         let (skipped, start) = self.split_transparent_before_field(start, false);
         if self.script_marker_at(start).is_none() {
             return Ok((start, base));
@@ -3845,7 +3875,7 @@ impl LatexCompactParser {
             .iter()
             .find_map(|name| strip_control_word(rest, name))
         {
-            rest = &after[self.skip_script_ws(after.as_bytes())..];
+            rest = &after[skip_ws_bytes(after.as_bytes())..];
         }
         if rest.len() != input.len()
             && (self.script_marker_at(rest).is_some()
@@ -3916,7 +3946,7 @@ impl LatexCompactParser {
         let (mut sub, mut sup) = (NodeId::NONE, NodeId::NONE);
         let mut saw_unicode = false;
         loop {
-            let spaced = &input[self.skip_script_ws(input.as_bytes())..];
+            let spaced = &input[skip_ws_bytes(input.as_bytes())..];
             let (skipped, next) = self.split_transparent_before_field(spaced, placement.is_some());
             if next.starts_with('\\')
                 && let Some(current) = placement.as_deref_mut()
@@ -3995,7 +4025,7 @@ impl LatexCompactParser {
                     .push_node(CompactNode::Symbol(SymbolKind::Ordinary, sid)),
             );
         }
-        let next = &rest[self.skip_script_ws(rest.as_bytes())..];
+        let next = &rest[skip_ws_bytes(rest.as_bytes())..];
         let rest = if let Some(arg) = next.strip_prefix('^') {
             let (rest, extra) = self.parse_script_arg(arg, false)?;
             ids.push(extra);
@@ -4004,15 +4034,6 @@ impl LatexCompactParser {
             rest
         };
         Ok((rest, self.flatten_single(&ids)))
-    }
-
-    #[inline]
-    fn skip_script_ws(&self, input: &[u8]) -> usize {
-        if self.depth == 1 || (self.font_scope_preserve_breaks && self.depth <= 2) {
-            skip_horizontal_ws_bytes(input)
-        } else {
-            skip_ws_bytes(input)
-        }
     }
 
     /// Parse an n-ary operator with optional limits and a body.
@@ -4401,7 +4422,7 @@ impl LatexCompactParser {
                 let len = ch.len_utf8();
                 let scripted_nbsp = ch == '\u{00a0}' && {
                     let rest = &input[len..];
-                    self.script_marker_at(&rest[self.skip_script_ws(rest.as_bytes())..])
+                    self.script_marker_at(&rest[skip_ws_bytes(rest.as_bytes())..])
                         .is_some()
                 };
                 if decode_script_scalar(ch).is_some() || scripted_nbsp {
@@ -7993,7 +8014,7 @@ impl LatexCompactParser {
             return base;
         };
         // The writer braces the base of a script.
-        let scripts = &rest[self.skip_script_ws(rest.as_bytes())..];
+        let scripts = &rest[skip_ws_bytes(rest.as_bytes())..];
         if self.script_marker_at(scripts).is_some() {
             return base;
         }
@@ -8009,7 +8030,7 @@ impl LatexCompactParser {
     /// an operator has, before or after it (`a{\sum}`).
     fn ordinary_operator(&mut self, rest: &str, base: NodeId) -> Option<NodeId> {
         self.lone_operator(base)?;
-        let scripts = &rest[self.skip_script_ws(rest.as_bytes())..];
+        let scripts = &rest[skip_ws_bytes(rest.as_bytes())..];
         if starts_limit_modifier(scripts) || self.script_marker_at(scripts).is_some() {
             return None;
         }
@@ -8040,7 +8061,7 @@ impl LatexCompactParser {
             return None;
         }
         if !crate::ast::atoms::braces_make_ordinary(&self.arena, base)
-            || starts_limit_modifier(&rest[self.skip_script_ws(rest.as_bytes())..])
+            || starts_limit_modifier(&rest[skip_ws_bytes(rest.as_bytes())..])
         {
             return None;
         }
@@ -8748,11 +8769,7 @@ impl LatexCompactParser {
     ) -> IResult<&'a str, NodeId> {
         let style = legacy_font_style(name).expect("legacy font command");
         let (input, _) = ws(input)?;
-        let previous = self.font_scope_preserve_breaks;
-        self.font_scope_preserve_breaks = self.depth == 1;
-        let scoped = self.parse_font_scope(input, style);
-        self.font_scope_preserve_breaks = previous;
-        let (rest, ids) = scoped?;
+        let (rest, ids) = self.parse_font_scope(input, style)?;
         Ok((rest, self.flatten_single(&ids)))
     }
 
@@ -8776,19 +8793,7 @@ impl LatexCompactParser {
             let mut rest = input;
             loop {
                 self.ensure_node_budget(rest)?;
-                if self.font_scope_preserve_breaks {
-                    rest = &rest[skip_horizontal_ws_bytes(rest.as_bytes())..];
-                    if let Some(after) = consume_source_newline(rest) {
-                        if source_newline_is_hard_break(input, rest) {
-                            self.flush_font_run(style, &mut run, &mut ids);
-                            ids.push(self.arena.push_node(CompactNode::Newline));
-                        }
-                        rest = after;
-                        continue;
-                    }
-                } else {
-                    rest = ws(rest)?.0;
-                }
+                rest = ws(rest)?.0;
                 if is_table_boundary(rest)
                     || rest.starts_with('}')
                     || is_cr_row_separator(rest)

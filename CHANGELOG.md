@@ -428,6 +428,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- LaTeX: a line ending in math is a space, as in TeX, and math ignores it.
+  The reader no longer reads a top-level source line as a unit: a line
+  ending after `=`, `<`, `>`, `:` or `;` no longer breaks the line (write
+  `\\` for that), and one before a script or a limit modifier no
+  longer parts it from its base (`\sum` then `_o` on the next line is
+  `\sum_o`, `\overbracket*` then `_o` is `\overbracket*_o`), in old-style
+  font switches (`\bf`) too. A blank line, which TeX reads as `\par` and
+  refuses in math, is still read as a space, as KaTeX and MathJax read it,
+  now with a warning in either mode. In `\SI`, `\si` and `\unit`, a space
+  between two unit macros no longer parts them (`\kilo \gram` is kg).
 - LaTeX output works in MathJax 3 and 4 as well as KaTeX and pdfLaTeX for
   more input: a backslash, caret and tilde in text are `$\backslash$`
   (`$\boldsymbol{\backslash}$` in roman bold text), `\^{}` and `\~{}` (MathJax 4

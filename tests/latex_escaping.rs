@@ -1536,7 +1536,7 @@ fn braced_script_bases_are_stable() {
         (r"{}^2\overset{a}{=}^3K", r"{}^{2}\overset{a}{=}^{3}K"),
         // Scripts on an operator alone are written on it in braces, an
         // ordinary atom, which an operator before it is ended by `{}` for.
-        ("\\intop_$\n_$\n\\intop_$\n_$\n_@", r"\int{}{\int{}}_@"),
+        ("\\intop_$\n_$\n\\intop_$\n_$\n_@", r"\int{}\int {{}_{@}}"),
         (
             r"{\mathbf{\sideset{_1}{^2}\sum x~}_-}",
             r"\mathbf{{}\mathop{{{}_{1}\sum}^{2}}x\ }_-",

@@ -728,7 +728,7 @@ fn an_escaped_group_starting_with_leading_scripts_is_stable() {
     for (input, expected) in [
         (
             "imMpod'''_$\n_$,4\t\tn\\txettbfexttt{'\n\n=\n'\n'\n'}n",
-            r"imMpo{d}^{\prime\prime\prime}{},4n\mathord{\text{$\backslash$txettbfexttt}\{ {}^{\prime}=^{\prime}{}^{\prime}{}^{\prime}\}}n",
+            r"imMpo{d}^{\prime\prime\prime},4n\mathord{\text{$\backslash$txettbfexttt}\{ {}^{\prime}=^{\prime}{}^{\prime}{}^{\prime}\}}n",
         ),
         (
             r"\foo{' = ' ' '}",

@@ -2074,26 +2074,13 @@ fn svg_top_level_linebreak_stacks_lines() {
     );
 }
 
+/// A source line ending is a space, as in TeX, and breaks no line.
 #[test]
-fn svg_top_level_source_newline_stacks_lines() {
+fn svg_source_newline_is_a_space() {
     let single = latex_to_svg("a+b=c+d");
-    let multiline = latex_to_svg("a+b=\nc+d");
-    assert_valid_svg(&single, "single line");
-    assert_valid_svg(&multiline, "source newline");
-    assert_ne!(single, multiline, "source newline should change layout");
-
-    let single_h = extract_svg_dimension(&single, "height");
-    let multiline_h = extract_svg_dimension(&multiline, "height");
-    let single_w = extract_svg_dimension(&single, "width");
-    let multiline_w = extract_svg_dimension(&multiline, "width");
-    assert!(
-        multiline_h > single_h * 1.5,
-        "source newline should stack lines vertically: single={single_h}, multiline={multiline_h}"
-    );
-    assert!(
-        multiline_w < single_w,
-        "source newline should split content into narrower lines: single={single_w}, multiline={multiline_w}"
-    );
+    for multiline in ["a+b=\nc+d", "a+b\n=c\r\n+d", "a+b=\n\nc+d"] {
+        assert_eq!(latex_to_svg(multiline), single, "{multiline:?}");
+    }
 }
 
 /// Extract a numeric dimension from the SVG root element.

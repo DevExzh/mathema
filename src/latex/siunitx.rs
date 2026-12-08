@@ -418,6 +418,16 @@ fn parse_units(body: &str) -> Vec<Item> {
                     continue;
                 }
                 let name: String = chars[start..i].iter().collect();
+                // TeX reads a control word without the spaces after it, so
+                // `\kilo \gram` is `\kilo\gram`. A space before literal unit
+                // text still parts it from the macro.
+                let spaces = chars[i..]
+                    .iter()
+                    .take_while(|c| c.is_ascii_whitespace())
+                    .count();
+                if chars.get(i + spaces) == Some(&'\\') {
+                    i += spaces;
+                }
                 match unit_macro(&name) {
                     Some(UnitTok::Prefix(t)) => {
                         if has_base {

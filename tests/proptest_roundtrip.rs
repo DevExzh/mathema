@@ -346,7 +346,7 @@ fn dump(expr: &mathema::CompactExpr) -> String {
 }
 
 /// LaTeX whose parse holds size declarations, style switches and line breaks
-/// in every kind of list.
+/// in every kind of list, with source line endings between its items.
 fn arb_declaration_latex() -> impl Strategy<Value = String> {
     let leaf = prop_oneof![
         Just("x".to_string()),
@@ -367,7 +367,11 @@ fn arb_declaration_latex() -> impl Strategy<Value = String> {
         .prop_map(|name| format!("\\{name} ")),
     ];
     leaf.prop_recursive(4, 32, 4, |inner| {
-        let list = prop::collection::vec(inner, 1..=4).prop_map(|items| items.concat());
+        // Items are parted by nothing, a space or a line ending, which TeX
+        // reads as a space.
+        let item = (inner, prop::sample::select(vec!["", " ", "\n", "\r\n"]))
+            .prop_map(|(item, separator)| item + separator);
+        let list = prop::collection::vec(item, 1..=4).prop_map(|items| items.concat());
         prop_oneof![
             3 => list.clone(),
             2 => list.clone().prop_map(|s| format!("{{{s}}}")),

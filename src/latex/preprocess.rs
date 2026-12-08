@@ -266,7 +266,8 @@ fn prepare_source(input: &str, direct_leading_plim: bool) -> (Cow<'_, str>, bool
             stripped
                 .get_or_insert_with(|| String::with_capacity(input.len()))
                 .push_str(&input[copy_from..start]);
-            // Preserve the line ending for the parser's line-break handling.
+            // Keep the line ending, which still ends the line: a blank line
+            // after the comment is still blank.
             let end = tail.find(['\r', '\n']).unwrap_or(tail.len());
             copy_from = start + end;
             offset = copy_from;
