@@ -1411,7 +1411,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   judge spacing and grouping give the brace with scripts beside it the
   operator class. With no script, `\mathop{\overbrace{x}}\nolimits` stays
   in `\mathop` (written `\mathop{\overbrace{x}}`): KaTeX sets a bare brace
-  as an ordinary atom, without the operator's thin spaces.
+  as an inner atom, not with the operator's spacing.
 - The MathML reader reads the thin spaces the writer gives an operator name
   of a colon (`\operatorname{:}`, `<mo data-mathema-operator="name"
   lspace="0.1667em" rspace="0.1667em">:</mo>`) as the name's own, as it does

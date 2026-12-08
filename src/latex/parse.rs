@@ -3438,8 +3438,8 @@ impl LatexCompactParser {
     /// the writer's spelling for KaTeX) places them beside the brace itself,
     /// as `\overbrace{x}\nolimits_o` does. With no script the `\mathop`
     /// atom stays (`\mathop{\overbrace{x}}\nolimits`): TeX sets it as the
-    /// bare brace, but KaTeX sets a bare brace as an ordinary atom, without
-    /// the operator's thin spaces. Out of line, so that the frame of
+    /// bare brace, but KaTeX sets a bare brace as an inner atom, not with
+    /// the operator's spacing. Out of line, so that the frame of
     /// [`Self::parse_element`], which deep nesting repeats, does not grow.
     #[inline(never)]
     fn scripts_on_mathop(

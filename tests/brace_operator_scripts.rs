@@ -164,8 +164,8 @@ fn a_brace_in_mathop_reads_as_the_brace() {
 
 /// With no script after `\nolimits` the brace stays in `\mathop`: TeX sets
 /// `\mathop{\overbrace{x}}\nolimits` as the bare brace, but KaTeX sets a
-/// bare brace as an ordinary atom, without the operator's thin spaces
-/// (`a\overbrace{x}b`). Both profiles write the `\mathop`, which KaTeX,
+/// bare brace as an inner atom, not with the operator's spacing
+/// (`a\overbrace{x}+b`). Both profiles write the `\mathop`, which KaTeX,
 /// MathJax and pdfLaTeX set as an operator, and read it back as written.
 #[test]
 fn an_unscripted_brace_in_mathop_stays_an_operator() {
