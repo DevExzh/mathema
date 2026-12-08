@@ -1913,8 +1913,8 @@ fn tokenize(input: &str) -> Vec<Token> {
                 ));
                 i = after + name_len;
                 // Horizontal source whitespace terminates a control word; it is
-                // not one of the replacement or argument tokens. Keep physical
-                // line endings for the parser's paragraph handling.
+                // not one of the replacement or argument tokens. A line ending
+                // stays in the stream, where the parser reads it as a space.
                 while matches!(input.as_bytes().get(i), Some(b' ' | b'\t')) {
                     i += 1;
                 }

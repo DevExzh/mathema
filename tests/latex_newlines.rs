@@ -88,6 +88,8 @@ fn a_line_ending_is_a_space() {
         // mhchem and siunitx.
         ("\\ce{2H2 +\nO2}", r"\ce{2H2 + O2}"),
         ("\\SI{3}{\\kilo\n\\gram}", r"\SI{3}{\kilo\gram}"),
+        ("\\SI{3}{\\kilo g}", r"\SI{3}{\kilo\gram}"),
+        ("\\SI{3}{\\kilo\ng}", r"\SI{3}{\kilo\gram}"),
     ] {
         assert_reads_as(input, spaced);
     }
