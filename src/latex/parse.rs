@@ -4558,10 +4558,6 @@ impl LatexCompactParser {
         Ok((rest, self.push_ascii_math_symbol(c)))
     }
 
-    /// The class atom `\mathrel{…}` and its kin around `content`. Out of
-    /// line: `dispatch_command` recurses with every `\left`, so its frame
-    /// bounds how deep a debug build nests.
-    #[inline(never)]
     /// `\mathord{\dagger}`, the LaTeX writer's ordinary dagger (LaTeX's
     /// `\dag`, which MathJax lacks), is that ordinary symbol; `group` is the
     /// argument's source.
@@ -4580,6 +4576,10 @@ impl LatexCompactParser {
         })
     }
 
+    /// The class atom `\mathrel{…}` and its kin around `content`. Out of
+    /// line: `dispatch_command` recurses with every `\left`, so its frame
+    /// bounds how deep a debug build nests.
+    #[inline(never)]
     fn class_atom(&mut self, atom_type: MathAtomType, content: NodeId) -> NodeId {
         self.glyph_run_symbol(atom_type, content)
             .unwrap_or_else(|| {
