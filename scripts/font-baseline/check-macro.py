@@ -139,8 +139,10 @@ def main(scratch):
     assert native(scratch/"target-second") == base
     graph = run(first, target, "wasm-tree", "tree", "--locked", "-p", "consumer", "--target",
                 "wasm32-unknown-unknown", "-e", "normal,build")
-    version = tomllib.loads((GEN / "Cargo.toml").read_text())["package"]["version"]
-    assert f"mathema-fonts v{version} (proc-macro)" in graph.stdout and "read-fonts v0.46.0" in graph.stdout
+    manifest = tomllib.loads((GEN / "Cargo.toml").read_text())
+    version = manifest["package"]["version"]
+    read_fonts = manifest["dependencies"]["read-fonts"].lstrip("=")
+    assert f"mathema-fonts v{version} (proc-macro)" in graph.stdout and f"read-fonts v{read_fonts}" in graph.stdout
     target_graph = run(first, target, "wasm-target-tree", "tree", "--locked", "-p", "consumer",
                        "--target", "wasm32-unknown-unknown", "-e", "normal,build,no-proc-macro")
     assert "read-fonts" not in target_graph.stdout
