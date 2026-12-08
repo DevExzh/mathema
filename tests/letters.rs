@@ -587,11 +587,12 @@ fn arguments_of_functions() {
         let omml = convert(&source, Format::MathML, Format::Omml).unwrap();
         assert!(omml.contains("y</m:t></m:r></m:e></m:func>"), "{omml}");
     }
-    // An empty argument does not take what follows it.
+    // An empty argument does not take what follows it, and is an empty box:
+    // an empty `m:e` would make `f` a name alone.
     let empty = "<math><mi>f</mi><mo>&#x2061;</mo><mrow/><mi>z</mi></math>";
     assert_eq!(
         functions(&convert(empty, Format::MathML, Format::Omml).unwrap()),
-        ["<m:func><m:fName>f</m:fName><m:e></m:e></m:func>"]
+        ["<m:func><m:fName>f</m:fName><m:e><m:box><m:e></m:e></m:box></m:e></m:func>"]
     );
     // In a fence too, as a tree and as an arena.
     let fenced = "<math><mrow><mo>(</mo><mi>f</mi><mo>&#x2061;</mo><mrow><mi>x</mi><mi>y</mi></mrow><mi>z</mi><mo>)</mo></mrow></math>";
@@ -918,10 +919,10 @@ fn applications_are_paired() {
             assert_eq!(omml_again(&written), written, "{source}");
         }
     }
-    // A style switch is no name, and a middle delimiter neither that nor an
-    // argument.
+    // A style switch is a name, which OMML writes as an empty box; a middle
+    // delimiter is neither a name nor an argument.
     for (source, kept) in [
-        ("\\displaystyle\u{2061}{ab}z", false),
+        ("\\displaystyle\u{2061}{ab}z", true),
         ("\\left(\\middle|\u{2061}{ab}z\\right)", false),
         ("\\left(f\u{2061}\\middle|\u{2061}{ab}z\\right)", false),
         // Opening a group joins two numbers, and what followed the second is
@@ -933,8 +934,8 @@ fn applications_are_paired() {
         ),
         (r"{}^2\mathrm{}x", false),
         (r"{}^2\mathrm{}\mathrm{}", false),
-        // An empty group or a zero space is no name.
-        ("\\operatorname{{}\u{2061}\\mathord{ab}}z", false),
+        // `{}` is a name, as OMML writes it; a zero space is none.
+        ("\\operatorname{{}\u{2061}\\mathord{ab}}z", true),
         ("\\operatorname{\\kern0pt\u{2061}\\mathord{ab}}z", false),
     ] {
         let read = mathema::from_latex(source).unwrap();

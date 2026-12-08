@@ -1561,11 +1561,10 @@ const OPENING_PASSES: usize = 4;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Role {
     Application,
-    /// A style switch is no name.
-    Switch,
     /// A middle delimiter is neither a name nor an argument.
     Middle,
-    /// An empty group is no name: normalization drops it.
+    /// An empty group is no name: normalization drops it. A style switch
+    /// and `{}` are names, which the OMML writer writes as an empty box.
     Empty,
     /// A zero space is nothing: normalization drops it.
     Nothing,
@@ -1587,20 +1586,10 @@ pub(crate) fn is_empty_ordinary_node(arena: &AstArena, node: &CompactNode) -> bo
     } if matches!(*arena.node(content), CompactNode::Row(span) if span.is_empty()))
 }
 
-/// Heap form of [`is_empty_ordinary`].
-pub(crate) fn is_empty_ordinary_math(node: &MathNode) -> bool {
-    matches!(node, MathNode::MathAtom {
-        atom_type: MathAtomType::Ord,
-        content,
-    } if matches!(&**content, MathNode::Row(children) if children.is_empty()))
-}
-
 fn role(arena: &AstArena, id: NodeId) -> Role {
     match *arena.node(id) {
-        CompactNode::StyleSwitch(_) => Role::Switch,
         CompactNode::Middle(_) => Role::Middle,
         CompactNode::Row(span) if span.is_empty() => Role::Empty,
-        _ if is_empty_ordinary(arena, id) => Role::Empty,
         CompactNode::Space(width) if width == Rational::zero() => Role::Nothing,
         _ if applies_to_next(arena, id) => Role::Application,
         _ => Role::Other,
@@ -1610,9 +1599,7 @@ fn role(arena: &AstArena, id: NodeId) -> Role {
 /// Heap form of [`role`].
 fn role_math(node: &MathNode) -> Role {
     match node {
-        MathNode::StyleSwitch(_) => Role::Switch,
         MathNode::Row(nodes) if nodes.is_empty() => Role::Empty,
-        node if is_empty_ordinary_math(node) => Role::Empty,
         node if is_zero_space_math(node) => Role::Nothing,
         node if applies_to_next_math(node) => Role::Application,
         _ => Role::Other,
@@ -1634,7 +1621,7 @@ fn arguments(roles: impl Iterator<Item = Role>) -> SmallVec<[bool; 8]> {
         .collect();
     let mut i = 0;
     while i < at.len() {
-        let name = !matches!(at[i].1, Role::Switch | Role::Middle | Role::Empty);
+        let name = !matches!(at[i].1, Role::Middle | Role::Empty);
         if name
             && at
                 .get(i + 1)

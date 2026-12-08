@@ -456,6 +456,12 @@ struct Emitter<'a> {
     /// The group a box being written holds, which the box already makes one
     /// atom: a second box around it would be read back as another atom.
     box_group: NodeId,
+    /// Whether something is before what is being written in its OMML
+    /// container: U+2061 that starts a sequence would apply it.
+    preceded: bool,
+    /// Whether something follows what is being written in its OMML
+    /// container: U+2061 that ends a sequence would apply to it.
+    followed: bool,
 }
 
 /// Letters of a name of a function, as written in one run.
@@ -495,6 +501,8 @@ impl<'a> Emitter<'a> {
             in_name: false,
             name_run: None,
             box_group: NodeId::NONE,
+            preceded: false,
+            followed: false,
         }
     }
 
@@ -519,6 +527,8 @@ impl<'a> Emitter<'a> {
             in_name: false,
             name_run: None,
             box_group: NodeId::NONE,
+            preceded: false,
+            followed: false,
         }
     }
 
@@ -1017,43 +1027,97 @@ impl<'a> Emitter<'a> {
     // ── Structure ───────────────────────────────────────────────────────
 
     /// Write a sequence of siblings; `[name, U+2061, argument]` becomes
-    /// `m:func`.
+    /// `m:func`. OMML has U+2061 only in `m:func`: a run of it applies the
+    /// nodes beside it in its container, so one written as a run must have
+    /// its own name before it and nothing after it, or nothing before it.
+    /// Otherwise a name or an argument that is not there, or writes nothing,
+    /// is an empty box.
     fn seq(&mut self, ids: &[NodeId], fmt: Fmt) {
         let previous_style = self.style;
+        let (preceded, followed) = (self.preceded, self.followed);
         let mut i = 0;
         while i < ids.len() {
-            if let CompactNode::StyleSwitch(value) = *self.arena.node(ids[i]) {
+            let applied = i + 1 < ids.len() && self.is_apply(ids[i + 1]);
+            // A switch that U+2061 applies is its name, an empty box: the
+            // node before it is not.
+            if let CompactNode::StyleSwitch(value) = *self.arena.node(ids[i])
+                && !applied
+            {
                 self.style = MathStyle::branch_from_switch(value);
                 self.loss("OMML output does not preserve math style or size switches");
                 i += 1;
                 continue;
             }
-            if i + 1 < ids.len() && self.is_apply(ids[i + 1]) {
-                self.open("m:func");
-                self.name(ids[i], fmt);
-                self.open("m:e");
-                if let Some(&arg) = ids.get(i + 2) {
-                    let in_name = std::mem::replace(&mut self.in_name, false);
-                    self.node(arg, fmt);
-                    self.in_name = in_name;
-                }
-                self.close("m:e");
-                self.close("m:func");
-                i += 3;
+            let (name, apply) = if applied {
+                (Some(ids[i]), i + 1)
+            } else if i == 0 && self.is_apply(ids[0]) && (preceded || followed && ids.len() == 1) {
+                // U+2061 that applies nothing, after something.
+                (None, 0)
             } else {
+                self.preceded = preceded || i > 0;
+                self.followed = followed || i + 1 < ids.len();
                 self.node(ids[i], fmt);
                 i += 1;
+                continue;
+            };
+            let arg = ids.get(apply + 1).copied();
+            if let (Some(name), None, false) = (name, arg, followed) {
+                // U+2061 that ends its container: an `m:func` with an empty
+                // `m:e` would be a name alone (`\operatorname*{…}`).
+                (self.preceded, self.followed) = (preceded || i > 0, true);
+                self.operand(name, fmt);
+                (self.preceded, self.followed) = (true, false);
+                self.node(ids[apply], fmt);
+                break;
             }
+            self.alone();
+            self.open("m:func");
+            self.name(name.unwrap_or(NodeId::NONE), fmt);
+            self.open("m:e");
+            let in_name = std::mem::replace(&mut self.in_name, false);
+            self.operand(arg.unwrap_or(NodeId::NONE), fmt);
+            self.in_name = in_name;
+            self.close("m:e");
+            self.close("m:func");
+            i = apply + 2;
         }
+        (self.preceded, self.followed) = (preceded, followed);
         self.style = previous_style;
+    }
+
+    /// Start writing what is alone in its container; returns what was
+    /// beside the node before.
+    fn alone(&mut self) -> (bool, bool) {
+        (
+            std::mem::replace(&mut self.preceded, false),
+            std::mem::replace(&mut self.followed, false),
+        )
     }
 
     fn name(&mut self, id: NodeId, fmt: Fmt) {
         self.open("m:fName");
         let in_name = std::mem::replace(&mut self.in_name, true);
-        self.node(id, fmt);
+        self.operand(id, fmt);
         self.in_name = in_name;
         self.close("m:fName");
+    }
+
+    /// Write the name or the argument of U+2061. One that writes nothing
+    /// (`\\`, `\text{}`, `\!`) is written as an empty box, the form of `{}`:
+    /// an empty `m:fName` holds no node, so that the node before the function
+    /// would be taken for its name, and an empty `m:e` makes the function a
+    /// name alone.
+    fn operand(&mut self, id: NodeId, fmt: Fmt) {
+        let start = self.buf.logical_len();
+        if id.is_some() {
+            self.node(id, fmt);
+        }
+        if self.buf.logical_len() == start {
+            self.open("m:box");
+            self.open("m:e");
+            self.close("m:e");
+            self.close("m:box");
+        }
     }
 
     /// Write letters of a name of a function, in one run with those before
@@ -1112,6 +1176,7 @@ impl<'a> Emitter<'a> {
         // As in the reader, what a name has beside it is no part of it.
         let in_name = self.in_name;
         self.in_name &= tag == "m:e";
+        let beside = self.alone();
         self.open(tag);
         if id.is_some() && self.sized {
             self.sized_arg(tag, id, fmt);
@@ -1122,6 +1187,24 @@ impl<'a> Emitter<'a> {
             self.close(tag);
         }
         self.in_name = in_name;
+        (self.preceded, self.followed) = beside;
+    }
+
+    /// The body of an n-ary operator. A body that writes nothing (`\mbox{}`)
+    /// is an empty box: the reader takes the node after an operator with an
+    /// empty `m:e` for its body, as it does in a list.
+    fn body(&mut self, body: NodeId, fmt: Fmt) {
+        let start = self.buf.logical_len();
+        self.arg("m:e", body, fmt);
+        if body.is_some() && self.buf.logical_len() - start == "<m:e></m:e>".len() {
+            self.buf.truncate(start);
+            self.open("m:e");
+            self.open("m:box");
+            self.open("m:e");
+            self.close("m:e");
+            self.close("m:box");
+            self.close("m:e");
+        }
     }
 
     /// The content of a box (`m:e`), a group of which is the box's own.
@@ -1465,7 +1548,7 @@ impl<'a> Emitter<'a> {
                 self.close("m:naryPr");
                 self.with_style(style.sub(), |e| e.arg("m:sub", sub, fmt));
                 self.with_style(style.sup(), |e| e.arg("m:sup", sup, fmt));
-                self.with_style(style, |e| e.arg("m:e", body, fmt));
+                self.with_style(style, |e| e.body(body, fmt));
                 self.close("m:nary");
             },
             CompactNode::Accent {
@@ -1734,11 +1817,13 @@ impl<'a> Emitter<'a> {
             }
             self.close("m:dPr");
         }
+        let beside = self.alone();
         for segment in &segments {
             self.open("m:e");
             self.seq(segment, fmt);
             self.close("m:e");
         }
+        (self.preceded, self.followed) = beside;
         self.close("m:d");
     }
 

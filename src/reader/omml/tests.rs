@@ -871,6 +871,46 @@ fn func_is_function_application() {
     }
 }
 
+/// An empty `m:fName` is the function's own empty name, `{}`: it does not
+/// take the run before the function for its name.
+#[test]
+fn empty_function_name_takes_no_sibling() {
+    let apply = MathNode::Symbol(SymbolKind::Ordinary, "\u{2061}".into());
+    let empty = MathNode::MathAtom {
+        atom_type: MathAtomType::Ord,
+        content: Box::new(MathNode::Row(Vec::new())),
+    };
+    let arg = "<m:e><m:r><m:t>x</m:t></m:r></m:e>";
+    for name in [
+        "<m:fName></m:fName>",
+        "<m:fName/>",
+        "<m:fName><m:r><m:t></m:t></m:r></m:fName>",
+        // No `m:fName` at all.
+        "",
+    ] {
+        let input = omath(&format!("{}<m:func>{name}{arg}</m:func>", run("&gt;")));
+        let nodes = parse(&input);
+        assert_eq!(
+            nodes[1],
+            MathNode::Row(vec![empty.clone(), apply.clone(), id("x")]),
+            "{name}: {nodes:?}"
+        );
+        let mathml = crate::convert(&input, crate::Format::Omml, crate::Format::MathML).unwrap();
+        assert!(
+            mathml.contains(r#"<mo>&gt;</mo><mrow data-mjx-texclass="ORD"></mrow><mo>⁡</mo>"#),
+            "{name}: {mathml}"
+        );
+        // Written back, the name is an empty box, and the `>` stays outside.
+        let omml = crate::convert(&input, crate::Format::Omml, crate::Format::Omml).unwrap();
+        assert!(
+            omml.contains(
+                "<m:r><m:t>&gt;</m:t></m:r><m:func><m:fName><m:box><m:e></m:e></m:box></m:fName>"
+            ),
+            "{name}: {omml}"
+        );
+    }
+}
+
 #[test]
 fn explicit_upright_style_is_kept() {
     let node = parse_one(&omath(

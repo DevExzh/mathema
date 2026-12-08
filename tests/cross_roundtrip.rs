@@ -64,6 +64,35 @@ const SHAPES: &[&str] = &[
     // Function application.
     r"\sin x",
     "\\operatorname{f}\u{2061}(x)",
+    // An application whose name OMML writes as nothing: written with an
+    // empty `m:fName`, it took the node before it for its name on the next
+    // trip, and did not settle by trip 2 through OMML.
+    ">\n\u{2061};",
+    ">\\\\\u{2061};",
+    "a\\\\\u{2061}(x)",
+    "a\\text{}\u{2061}\\sin x",
+    "a\\!\u{2061};",
+    "a\\\\\u{2061}",
+    // An argument OMML writes as nothing: written as an empty `m:e`, it
+    // made the function a name alone; as a run, it took the node after it.
+    "a\u{2061}\\text{}b",
+    "\\cos\u{2061}\\mbox{}\\sum",
+    // U+2061 at the start, at the end, doubled; after an operator, a
+    // relation, a fence and named functions.
+    "\u{2061}x",
+    "a\u{2061}",
+    "\\sin\u{2061}",
+    "\\operatorname{f}\u{2061}",
+    "\\mathrm{sin}\u{2061}",
+    "\u{2061}\u{2061}x",
+    "f\u{2061}\u{2061}x",
+    "f\u{2061}g\u{2061}x",
+    "+\u{2061}x",
+    ">\u{2061}x",
+    "(\u{2061}x",
+    "\\left(x\\right)\u{2061}x",
+    "\\sin\u{2061}\\sin\u{2061}x",
+    "\\operatorname{f}\u{2061}\\operatorname{g}\u{2061}x",
     // Refused by strict reading, read leniently.
     r"\frac{a",
     "",

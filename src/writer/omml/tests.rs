@@ -240,6 +240,72 @@ fn function_application_is_written_as_func() {
     assert_eq!(reparse(&out), vec![node]);
 }
 
+fn omml_of_latex(source: &str) -> String {
+    crate::convert(source, crate::Format::LaTeX, crate::Format::Omml).unwrap()
+}
+
+/// What U+2061 applies is never an empty `m:fName`: a name that writes
+/// nothing is an empty box, so the node before it stays outside the
+/// function.
+#[test]
+fn function_name_that_writes_nothing_is_an_empty_box() {
+    for source in [
+        "a\\\\\u{2061}x",
+        "a\\text{}\u{2061}x",
+        "a\\!\u{2061}x",
+        ">\\mbox{}\u{2061};",
+    ] {
+        let out = omml_of_latex(source);
+        assert!(!out.contains("<m:fName></m:fName>"), "{source}: {out}");
+        assert!(
+            out.contains("</m:r><m:func><m:fName><m:box><m:e></m:e></m:box></m:fName><m:e>"),
+            "{source}: {out}"
+        );
+        // Read and written again, it is the same.
+        let again = crate::convert(&out, crate::Format::Omml, crate::Format::Omml).unwrap();
+        assert_eq!(again, out, "{source}");
+    }
+}
+
+/// U+2061 with no argument is written as a run: an `m:func` with an empty
+/// `m:e` is a name alone, `\operatorname*{…}`. An argument that writes
+/// nothing is an empty box, so the node after it stays outside.
+#[test]
+fn function_application_with_no_argument_or_an_empty_one() {
+    let apply = MathNode::Symbol(SymbolKind::Ordinary, "\u{2061}".into());
+    let empty = "<m:box><m:e></m:e></m:box>";
+    for (nodes, expected) in [
+        (
+            vec![id("a"), apply.clone()],
+            "<m:r><m:t>a</m:t></m:r><m:r><m:t>\u{2061}</m:t></m:r>".to_owned(),
+        ),
+        (
+            vec![id("a"), MathNode::LineBreak, apply.clone()],
+            format!("<m:r><m:t>a</m:t></m:r>{empty}<m:r><m:t>\u{2061}</m:t></m:r>"),
+        ),
+        (
+            vec![id("a"), apply.clone(), MathNode::LineBreak, id("b")],
+            format!(
+                "<m:func><m:fName><m:r><m:t>a</m:t></m:r></m:fName><m:e>{empty}</m:e></m:func><m:r><m:t>b</m:t></m:r>"
+            ),
+        ),
+    ] {
+        let out = write(MathNode::Row(nodes.clone()));
+        assert!(out.contains(&expected), "{nodes:?}: {out}");
+    }
+    let out = write(MathNode::Row(vec![id("a"), apply.clone()]));
+    assert_eq!(reparse(&out), vec![id("a"), apply]);
+    for source in ["\\sin\u{2061}", "x^2\u{2061}", ">\u{2061}"] {
+        let out = omml_of_latex(source);
+        assert!(!out.contains("m:func"), "{source}: {out}");
+        let mathml = crate::convert(&out, crate::Format::Omml, crate::Format::MathML).unwrap();
+        assert!(
+            mathml.ends_with("<mo>\u{2061}</mo></math>") && !mathml.contains("structured-operator"),
+            "{source}: {mathml}"
+        );
+    }
+}
+
 #[test]
 fn delimiter_properties_follow_schema_order() {
     // CT_DPr: begChr, sepChr, endChr.

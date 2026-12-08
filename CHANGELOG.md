@@ -1398,6 +1398,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A function application (U+2061) whose name or argument writes nothing in
+  OMML (`\\`, `\text{}`, `\!`, a style switch, `\mbox{}`) no longer changes
+  what is applied on the way through OMML. The writer wrote an empty
+  `m:fName`, which the reader dropped, so the node before the function became
+  its name (`>\\⁡;` gave `func(>, ;)`); it now writes an empty box there, the
+  form of `{}`, and the reader reads an empty or missing `m:fName` as `{}`,
+  as Word shows a placeholder for it. An empty argument is an empty box too:
+  an empty `m:e` is the form of a name alone, so `a⁡` and `a⁡\\b` became
+  `\operatorname*{a}`, dropping U+2061. U+2061 that ends its container is
+  written as a run after its name; one that applies nothing after something
+  else, and the body of a large operator that writes nothing, are written
+  with an empty box, which the reader does not fill with a neighbour.
+  Normalization pairs a style switch and `{}` with the U+2061 after them as
+  the OMML writer does, so the argument after them stays one.
 - The LaTeX writer writes scripts beside a horizontal brace or bracket as
   the operator it is, in `\mathop` with `\nolimits`
   (`\mathop{\overbracket{x}}\nolimits_o`), and no longer in a group

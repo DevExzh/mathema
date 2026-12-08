@@ -1153,6 +1153,18 @@ impl<'i> Parser<'i> {
         matches!(*self.arena.node(id), CompactNode::Row(span) if span.is_empty())
     }
 
+    /// Whether `id` holds nothing: an empty row, or rows of empty rows only.
+    fn is_blank(&self, id: NodeId) -> bool {
+        let mut stack = vec![id];
+        while let Some(id) = stack.pop() {
+            let CompactNode::Row(span) = *self.arena.node(id) else {
+                return false;
+            };
+            stack.extend_from_slice(self.arena.children(span));
+        }
+        true
+    }
+
     fn symbol(&mut self, kind: SymbolKind, s: &str) -> NodeId {
         let sid = self.arena.push_str(s);
         self.arena.push_node(CompactNode::Symbol(kind, sid))
@@ -2611,7 +2623,20 @@ impl<'i> Parser<'i> {
                 _ => self.unknown(&c, "m:func")?,
             }
         }
-        let name = self.or_empty(name);
+        // An empty name (Word shows a placeholder for it) is still the
+        // function's own: read it as `{}`, the form of an empty `m:box`, as
+        // an empty row would be dropped and leave what is before the
+        // function as its name.
+        let name = match name {
+            Some(id) if !self.is_blank(id) => id,
+            _ => {
+                let content = self.empty_row();
+                self.arena.push_node(CompactNode::MathAtom {
+                    atom_type: MathAtomType::Ord,
+                    content,
+                })
+            },
+        };
         let arg = self.or_empty(arg);
         if self.is_empty_row(arg) {
             return Ok(self.arena.push_node(CompactNode::StructuredOperator {
