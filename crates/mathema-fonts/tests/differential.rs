@@ -7,6 +7,16 @@ use std::{
     path::Path,
 };
 
+/// The lowercase hex SHA-256 of `bytes`.
+fn sha256_hex(bytes: impl AsRef<[u8]>) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .fold(String::with_capacity(64), |mut hex, byte| {
+            write!(hex, "{byte:02x}").unwrap();
+            hex
+        })
+}
+
 include!("inputs/family.rs");
 
 const FACES: [&str; 13] = [
@@ -32,7 +42,7 @@ fn oracle(name: &str, bytes: &[u8]) {
         fs::create_dir_all(p.parent().unwrap()).unwrap();
         fs::write(p, bytes).unwrap();
     }
-    let digest = format!("{:x}", Sha256::digest(bytes));
+    let digest = sha256_hex(bytes);
     let expected = HASHES
         .lines()
         .find_map(|line| {
@@ -384,15 +394,15 @@ fn matches_frozen_renderer_for_every_gid_and_scalar() {
     lookups(&maps, &aliases, sections[15]);
     assert_eq!(glyph_count, 14514);
     assert_eq!(
-        format!("{:x}", Sha256::digest(data)),
+        sha256_hex(data),
         include_str!("inputs/payload.sha256").trim()
     );
     eprintln!(
-        "{glyph_count} glyphs, {} paths, {} contours, {} bytes, sha256 {:x}",
+        "{glyph_count} glyphs, {} paths, {} contours, {} bytes, sha256 {}",
         paths.paths.len() / 4 - 1,
         paths.contours.len() / 4 - 1,
         data.len(),
-        Sha256::digest(data)
+        sha256_hex(data)
     );
     if let Some(dir) = std::env::var_os("MATHEMA_FONT_DUMP_DIR") {
         fs::write(Path::new(&dir).join("Mathema-v2.bin"), data).unwrap();
@@ -407,7 +417,7 @@ fn source_fonts_match_frozen_hashes() {
     for line in manifest.lines() {
         let (hash, name) = line.split_once("  ").unwrap();
         let bytes = fs::read(dir.join(name)).unwrap();
-        assert_eq!(format!("{:x}", Sha256::digest(&bytes)), hash, "{name}");
+        assert_eq!(sha256_hex(&bytes), hash, "{name}");
         total += bytes.len();
     }
     assert_eq!(total, 1882416);
