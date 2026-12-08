@@ -873,6 +873,73 @@ fn check_fence_delimiters(latex: &str, input: &str) {
     }
 }
 
+/// The commands whose argument KaTeX takes `\limits` and `\nolimits` after:
+/// it rejects them after any other group, such as a brace's
+/// (`\overbrace{x}\nolimits`), with "Limit controls must follow a math
+/// operator".
+const LIMIT_CONTROL_GROUPS: &[&str] = &[r"\mathop", r"\operatorname", r"\operatorname*"];
+
+/// Check that every `\limits` and `\nolimits` in `latex` that follows a
+/// group follows the argument of one of [`LIMIT_CONTROL_GROUPS`].
+fn check_limit_controls(latex: &str, input: &str) {
+    let bytes = latex.as_bytes();
+    let escaped = |at: usize| {
+        bytes[..at]
+            .iter()
+            .rev()
+            .take_while(|&&b| b == b'\\')
+            .count()
+            % 2
+            == 1
+    };
+    for (at, _) in latex.match_indices("limits") {
+        let start = match at.checked_sub(3) {
+            Some(start) if &latex[start..at] == r"\no" => start,
+            _ if at >= 1 && &latex[at - 1..at] == "\\" => at - 1,
+            _ => continue,
+        };
+        if latex[at + 6..].starts_with(|ch: char| ch.is_ascii_alphabetic()) {
+            continue;
+        }
+        // Skip earlier limit controls: the last one wins.
+        let mut end = start;
+        while let Some(before) = latex[..end]
+            .strip_suffix(r"\limits")
+            .or_else(|| latex[..end].strip_suffix(r"\nolimits"))
+        {
+            end = before.len();
+        }
+        if !latex[..end].ends_with('}') || escaped(end - 1) {
+            continue;
+        }
+        let mut depth = 0usize;
+        let mut open = None;
+        for index in (0..end).rev() {
+            match bytes[index] {
+                b'}' if !escaped(index) => depth += 1,
+                b'{' if !escaped(index) => {
+                    depth -= 1;
+                    if depth == 0 {
+                        open = Some(index);
+                        break;
+                    }
+                },
+                _ => {},
+            }
+        }
+        let open = open.unwrap_or_else(|| panic!("unbalanced {latex:?}"));
+        let owner = LIMIT_CONTROL_GROUPS
+            .iter()
+            .find(|command| latex[..open].ends_with(*command));
+        assert!(
+            owner.is_some(),
+            "{} after a group in {latex:?} (from {input:?}): KaTeX takes it only after {}",
+            &latex[start..at + 6],
+            LIMIT_CONTROL_GROUPS.join(", ")
+        );
+    }
+}
+
 /// Check the tokens of the LaTeX written for `input`, and return them.
 fn check(
     allowed: &BTreeMap<&str, &str>,
@@ -899,6 +966,7 @@ fn every_command_the_writer_emits_is_classified() {
     for (token, format, input) in inputs() {
         if let Ok(latex) = convert(&input, format, Format::LaTeX) {
             check_fence_delimiters(&latex, &input);
+            check_limit_controls(&latex, &input);
         }
         let written = check(&allowed, &input, format, &mut unknown);
         assert!(
@@ -1027,5 +1095,42 @@ fn every_fence_character_is_written_as_a_delimiter() {
         if let Ok(latex) = convert(&mathml, Format::MathML, Format::LaTeX) {
             check_fence_delimiters(&latex, &mathml);
         }
+    }
+}
+
+/// `\limits` and `\nolimits` follow an operator KaTeX knows, also on a
+/// horizontal brace, whatever format it is written from.
+#[test]
+fn limit_controls_follow_an_operator() {
+    for (format, source) in [
+        (Format::LaTeX, r"a\overbrace{x}\nolimits_o b"),
+        (Format::LaTeX, r"\underbracket{x}\nolimits^o_a"),
+        (Format::LaTeX, r"K\bf\overbracket*\nolimits_o\rm."),
+        (Format::LaTeX, r"{}_c\underbrace{x}\nolimits_o"),
+        (
+            Format::LaTeX,
+            r"\mathop{\overbrace{x}}\limits_o\operatorname*{f}\nolimits_a\sum\limits_a",
+        ),
+        (
+            Format::MathML,
+            "<math><msub><munder><mi>x</mi><mo>\u{23DF}</mo></munder><mi>n</mi></msub></math>",
+        ),
+        (
+            Format::MathML,
+            "<math><msub><mrow><mover><mi>x</mi><mo>\u{23DE}</mo></mover></mrow><mi>n</mi></msub></math>",
+        ),
+        (Format::UnicodeMath, "a〖⏟x〗_o b"),
+    ] {
+        let latex = convert(source, format, Format::LaTeX).unwrap();
+        assert!(latex.contains("limits"), "{latex:?}");
+        check_limit_controls(&latex, source);
+    }
+    for bad in [
+        r"\overbrace{x}\nolimits_o",
+        r"{\sum}\limits_a",
+        r"\mathop{x}\nolimits{\underbrace{x}}\limits\nolimits_o",
+    ] {
+        let caught = std::panic::catch_unwind(|| check_limit_controls(bad, bad));
+        assert!(caught.is_err(), "{bad:?} passes");
     }
 }

@@ -137,6 +137,21 @@ pub(super) fn classify_node_in(node: &MathNode, style: MathStyle) -> AtomType {
     classify_node_depth(node, style, 0)
 }
 
+/// A horizontal brace over or under its base (`\overbrace`, `\underbrace`),
+/// as [`crate::ast::brace_side`] judges a stack: an operator that takes
+/// scripts beside it with `\nolimits`.
+fn is_brace(node: &MathNode) -> bool {
+    match node {
+        MathNode::Overscript { over: mark, .. } => {
+            matches!(&**mark, MathNode::Symbol(_, text) if text == "\u{23DE}")
+        },
+        MathNode::Underscript { under: mark, .. } => {
+            matches!(&**mark, MathNode::Symbol(_, text) if text == "\u{23DF}")
+        },
+        _ => false,
+    }
+}
+
 /// Depth-limited classification to prevent stack overflow on malicious ASTs.
 fn classify_node_depth(node: &MathNode, style: MathStyle, depth: usize) -> AtomType {
     // Bail to safe default if recursion is too deep
@@ -165,8 +180,8 @@ fn classify_node_depth(node: &MathNode, style: MathStyle, depth: usize) -> AtomT
         MathNode::Nary { .. } => AtomType::Op,
         // Scripts on an n-ary operator script a group, `{\sum x}^2`,
         // `{\int}_a`, and so do scripts on a stack of another class than a
-        // relation or binary operator, or on leading scripts (see
-        // `atoms::scripts_group_their_base`).
+        // relation or binary operator, other than a horizontal brace, or on
+        // leading scripts (see `atoms::scripts_group_their_base`).
         MathNode::Subscript { base, .. }
         | MathNode::Superscript { base, .. }
         | MathNode::SubSup { base, .. }
@@ -176,10 +191,11 @@ fn classify_node_depth(node: &MathNode, style: MathStyle, depth: usize) -> AtomT
                     MathNode::Overscript { .. }
                         | MathNode::Underscript { .. }
                         | MathNode::UnderOver { .. }
-                ) && !matches!(
-                    classify_node_depth(base, MathStyle::Text, depth + 1),
-                    AtomType::Rel | AtomType::Bin
-                )) =>
+                ) && !is_brace(base)
+                    && !matches!(
+                        classify_node_depth(base, MathStyle::Text, depth + 1),
+                        AtomType::Rel | AtomType::Bin
+                    )) =>
         {
             AtomType::Ord
         },

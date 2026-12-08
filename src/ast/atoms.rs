@@ -198,17 +198,22 @@ pub(crate) fn nary_body_atom_c(
 /// scripts would be limits too (`{\overset{a}{\underbrace{x}}}^{2}`), and
 /// leading scripts (`{{}_{1}\sum}^{2}`), and an n-ary operator, with its
 /// body or not (`{\sum x}^{2}`, `{\int}_{a}`). A stack on a relation or binary
-/// operator takes scripts as it is (`\overset{a}{=}^{2}`). The LaTeX writer
-/// braces such a base, and the classifiers give the scripted node the class
-/// of that group, so the renderer, MathML and LaTeX agree.
+/// operator takes scripts as it is (`\overset{a}{=}^{2}`), and so does a
+/// horizontal brace, an operator that takes them beside it with `\nolimits`
+/// (`\mathop{\overbrace{x}}\nolimits_{2}`, see [`crate::ast::brace_side`]).
+/// The LaTeX writer braces such a base, and the classifiers give the scripted
+/// node the class of that group, so the renderer, MathML and LaTeX agree.
 pub(crate) fn scripts_group_their_base(arena: &AstArena, base: NodeId) -> bool {
     match *arena.node(base) {
         CompactNode::Overscript { .. }
         | CompactNode::Underscript { .. }
-        | CompactNode::UnderOver { .. } => !matches!(
-            classify_node_c_in(arena, base, MathStyle::Text),
-            AtomType::Rel | AtomType::Bin
-        ),
+        | CompactNode::UnderOver { .. } => {
+            crate::ast::brace_side(arena, base).is_none()
+                && !matches!(
+                    classify_node_c_in(arena, base, MathStyle::Text),
+                    AtomType::Rel | AtomType::Bin
+                )
+        },
         // An n-ary operator under scripts other than its own limits.
         CompactNode::PreScripts { .. } | CompactNode::Nary { .. } => true,
         _ => false,

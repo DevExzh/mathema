@@ -42,6 +42,13 @@ const SHAPES: &[&str] = &[
     "K\\bf\\overbracket*\n_o\\rm.",
     "x\r\n'\n_2",
     "a\n\nb",
+    // Lost its braces on the second LaTeX write: a bracket with scripts
+    // beside it was written as an ordinary group.
+    r"K{\overbracket{*}\nolimits_o.}",
+    r"\overbrace{x}\nolimits_a^b y",
+    r"\underbracket{x}\nolimits_o",
+    r"\mathop{\overbrace{x}}\nolimits_a^b y",
+    r"{}_c\mathop{\underbrace{x}}\nolimits_o",
     // Settle at the last trip their route allows.
     r"\C",
     r"\erf",

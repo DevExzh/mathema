@@ -2511,7 +2511,12 @@ fn braces_over_operators_take_labels() {
             r"{\overrightarrow{\mathop{e}}}_n",
         ),
         (r"{\underbrace{x}}_n", r"{\underbrace{x}}_n"),
-        (r"\underbrace{x}\nolimits_n", r"{\underbrace{x}}_n"),
+        // Beside the brace, as an operator: a group would be ordinary, and
+        // KaTeX takes `\nolimits` only after `\mathop`.
+        (
+            r"\underbrace{x}\nolimits_n",
+            r"\mathop{\underbrace{x}}\nolimits_n",
+        ),
         (r"\underset{n}{\underbrace{x}}", r"\underbrace{x}_n"),
         (r"\overset{⏞}{x}", r"\overbrace{x}"),
     ] {

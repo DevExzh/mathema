@@ -1050,6 +1050,17 @@ fn write_postscript_base(buf: &mut LatexBuffer, arena: &AstArena, base: NodeId) 
             write_math_atom_op(buf, arena, content);
             buf.push_str("\\nolimits");
         },
+        // A horizontal brace is an operator whose scripts are limits
+        // (`\overbrace`, `\underbracket`): scripts beside it take
+        // `\nolimits`, which the reader reads back so (`brace_side`). A group
+        // would make it an ordinary atom. KaTeX takes `\nolimits` only after
+        // `\mathop`, which in TeX makes the same box, so both profiles write
+        // `\mathop{\overbrace{x}}\nolimits_o`.
+        _ if crate::ast::brace_side(arena, base).is_some() => {
+            buf.push_str("\\mathop{");
+            write_node(buf, arena, base);
+            buf.push_str("}\\nolimits");
+        },
         // A font command is one atom already: `\mathbf{F}_{x}`.
         _ if matches!(
             *arena.node(written_script_content(arena, base)),
