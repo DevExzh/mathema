@@ -3436,7 +3436,10 @@ impl LatexCompactParser {
     /// placed by `style`. A horizontal brace is an operator already:
     /// `\nolimits` on it in `\mathop` (`\mathop{\overbrace{x}}\nolimits_o`,
     /// the writer's spelling for KaTeX) places them beside the brace itself,
-    /// as `\overbrace{x}\nolimits_o` does. Out of line, so that the frame of
+    /// as `\overbrace{x}\nolimits_o` does. With no script the `\mathop`
+    /// atom stays (`\mathop{\overbrace{x}}\nolimits`): TeX sets it as the
+    /// bare brace, but KaTeX sets a bare brace as an ordinary atom, without
+    /// the operator's thin spaces. Out of line, so that the frame of
     /// [`Self::parse_element`], which deep nesting repeats, does not grow.
     #[inline(never)]
     fn scripts_on_mathop(
@@ -3447,6 +3450,7 @@ impl LatexCompactParser {
         style: LimitStyle,
     ) -> NodeId {
         if style == LimitStyle::SubSup
+            && (sub.is_some() || sup.is_some())
             && let CompactNode::MathAtom {
                 atom_type: MathAtomType::Op,
                 content,

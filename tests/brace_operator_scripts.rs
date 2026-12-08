@@ -146,16 +146,97 @@ fn a_brace_in_mathop_reads_as_the_brace() {
             r"{}_c\overbrace{x}\nolimits_o",
             r"{}_c\mathop{\overbrace{x}}\nolimits_o",
         ),
-        (r"\overbrace{x}", r"\mathop{\overbrace{x}}\nolimits"),
     ] {
         assert_eq!(tree(wrapped), tree(bare), "{wrapped}");
     }
+    // With no script `\nolimits` places nothing: the class atom stays.
+    assert_ne!(
+        tree(r"\mathop{\overbrace{x}}\nolimits"),
+        tree(r"\overbrace{x}")
+    );
     // Other limit controls keep the class atom, whose scripts are its own.
     assert_ne!(
         tree(r"\mathop{\overbrace{x}}\limits_o"),
         tree(r"\overbrace{x}\limits_o")
     );
     assert_ne!(tree(r"\mathop{\overbrace{x}}_o"), tree(r"\overbrace{x}_o"));
+}
+
+/// With no script after `\nolimits` the brace stays in `\mathop`: TeX sets
+/// `\mathop{\overbrace{x}}\nolimits` as the bare brace, but KaTeX sets a
+/// bare brace as an ordinary atom, without the operator's thin spaces
+/// (`a\overbrace{x}b`). Both profiles write the `\mathop`, which KaTeX,
+/// MathJax and pdfLaTeX set as an operator, and read it back as written.
+#[test]
+fn an_unscripted_brace_in_mathop_stays_an_operator() {
+    let cases = [
+        (
+            r"\mathop{\overbrace{x}}\nolimits",
+            r"\mathop{\overbrace{x}}",
+        ),
+        (
+            r"a\mathop{\overbrace{x}}\nolimits b",
+            r"a\mathop{\overbrace{x}}b",
+        ),
+        (
+            r"a\mathop{\underbracket{x}}\limits\nolimits b",
+            r"a\mathop{\underbracket{x}}b",
+        ),
+        (
+            r"a\mathop{\overbracket{x}}\nolimits\nolimits b",
+            r"a\mathop{\overbracket{x}}b",
+        ),
+        (
+            r"\displaystyle a\mathop{\underbrace{x}}\nolimits b",
+            r"\displaystyle a\mathop{\underbrace{x}}b",
+        ),
+        // Leading scripts are no scripts after the limit control.
+        (
+            r"{}_c\mathop{\underbrace{x}}\nolimits",
+            r"{}_{c}\mathop{\underbrace{x}}",
+        ),
+        // Nor is a script on an empty group after it.
+        (
+            r"\mathop{\overbrace{x}}\nolimits{}_o",
+            r"\mathop{\overbrace{x}}{}_{o}",
+        ),
+        (
+            r"K\bf\mathop{\overbracket{*}}\nolimits\rm.",
+            r"K{\mathbf{\mathop{\overbracket{*}}}\mathrm{.}}",
+        ),
+        // A script after the limit control still places it beside the brace.
+        (
+            r"{}_c\mathop{\underbrace{x}}\nolimits_o",
+            r"{}_{c}\mathop{\underbrace{x}}\nolimits_o",
+        ),
+        // TeX and KaTeX reject a limit control after a group. The reader
+        // takes it on the operator in the group, as for
+        // `{\mathop{x}\nolimits}\nolimits_o`, which it writes
+        // `\mathop{x}\nolimits_o`.
+        (
+            r"{\mathop{\overbrace{x}}\nolimits}\nolimits_o",
+            r"\mathop{\overbrace{x}}\nolimits_o",
+        ),
+    ];
+    for profile in [LatexProfile::KaTeX, LatexProfile::PdfLaTeX] {
+        let config = Config::default().with_latex_profile(profile);
+        for (input, written) in cases {
+            let latex = convert_with(input, Format::LaTeX, Format::LaTeX, &config).unwrap();
+            assert_eq!(latex, written, "{profile:?}: {input}");
+            assert_eq!(
+                convert_with(&latex, Format::LaTeX, Format::LaTeX, &config).unwrap(),
+                latex,
+                "{profile:?}: {input}"
+            );
+        }
+    }
+    for (input, written) in cases {
+        assert_eq!(raw(input).as_deref(), Some(written), "raw route: {input}");
+        assert_stable(input);
+        assert_eq!(tree(written), tree(input), "{input}");
+    }
+    // The bare brace is still written bare.
+    assert_eq!(raw(r"a\overbrace{x}b").unwrap(), r"a\overbrace{x}b");
 }
 
 /// The brace with scripts beside it, from each format, is written in
