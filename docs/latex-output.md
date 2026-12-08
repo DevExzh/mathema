@@ -43,7 +43,7 @@ External tool checks for this profile are described in
 
 The default profile's output is meant to work unchanged in MathJax 3 and 4
 with their default TeX input, in KaTeX, and in pdfLaTeX with the packages
-above. `tests/latex_vocabulary.rs` pins every command and environment the
+above. `tests/latex_vocabulary_fixtures.rs` pins every command and environment the
 writer was seen to emit: a new one fails that test until it is checked in
 these engines and listed. The writer's choices for portability:
 
