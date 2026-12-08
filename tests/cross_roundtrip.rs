@@ -49,6 +49,13 @@ const SHAPES: &[&str] = &[
     r"\underbracket{x}\nolimits_o",
     r"\mathop{\overbrace{x}}\nolimits_a^b y",
     r"{}_c\mathop{\underbrace{x}}\nolimits_o",
+    // Lost its `\mathop`, and the operator's spacing in KaTeX, with no
+    // script after `\nolimits`.
+    r"a\mathop{\overbrace{x}}\nolimits b",
+    r"{}_c\mathop{\underbrace{x}}\nolimits",
+    r"\mathop{\overbracket{x}}\limits\nolimits{}_o",
+    r"{\mathop{\overbrace{x}}\nolimits}\nolimits_o",
+    r"K\bf\mathop{\underbracket{*}}\nolimits\rm.",
     // Settle at the last trip their route allows.
     r"\C",
     r"\erf",
