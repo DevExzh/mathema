@@ -878,8 +878,9 @@ fn names_in_several_runs() {
     assert_eq!(omml_again(&written), written);
 }
 
-/// Applications that have no function (first, or after an argument) hold no
-/// group, and neither does what follows an empty argument.
+/// An application that has no function (first) holds no group, and neither
+/// does what follows an empty argument. One after an argument applies the
+/// application before it (`f⁡g⁡x`), as OMML nests them.
 #[test]
 fn applications_are_paired() {
     let a = "<mo>&#x2061;</mo>";
@@ -887,7 +888,7 @@ fn applications_are_paired() {
     for (source, kept) in [
         (format!("<mi>f</mi>{a}{ab}"), true),
         (format!("{a}{ab}"), false),
-        (format!("<mi>f</mi>{a}<mi>g</mi>{a}{ab}"), false),
+        (format!("<mi>f</mi>{a}<mi>g</mi>{a}{ab}"), true),
         (format!("<mi>f</mi>{a}<mrow/><mi>g</mi>{a}{ab}"), true),
         (
             format!("<mfenced separators=''><mi>f</mi>{a}<mrow/><mi>g</mi>{a}{ab}</mfenced>"),
@@ -898,7 +899,7 @@ fn applications_are_paired() {
             true,
         ),
         // A number that another joins is still one argument.
-        (format!("<mi>f</mi>{a}<mn>2</mn><mn>3</mn>{a}{ab}"), false),
+        (format!("<mi>f</mi>{a}<mn>2</mn><mn>3</mn>{a}{ab}"), true),
     ] {
         let source = format!("<math>{source}<mi>z</mi></math>");
         let read = from_mathml(&source).unwrap();
@@ -919,10 +920,11 @@ fn applications_are_paired() {
             assert_eq!(omml_again(&written), written, "{source}");
         }
     }
-    // A style switch is a name, which OMML writes as an empty box; a middle
-    // delimiter is neither a name nor an argument.
+    // A style switch is no name (what is before it is), and a middle
+    // delimiter neither that nor an argument.
     for (source, kept) in [
-        ("\\displaystyle\u{2061}{ab}z", true),
+        ("\\displaystyle\u{2061}{ab}z", false),
+        ("x\\displaystyle\u{2061}{ab}z", true),
         ("\\left(\\middle|\u{2061}{ab}z\\right)", false),
         ("\\left(f\u{2061}\\middle|\u{2061}{ab}z\\right)", false),
         // Opening a group joins two numbers, and what followed the second is

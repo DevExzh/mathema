@@ -1399,19 +1399,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - A function application (U+2061) whose name or argument writes nothing in
-  OMML (`\\`, `\text{}`, `\!`, a style switch, `\mbox{}`) no longer changes
-  what is applied on the way through OMML. The writer wrote an empty
-  `m:fName`, which the reader dropped, so the node before the function became
-  its name (`>\\⁡;` gave `func(>, ;)`); it now writes an empty box there, the
-  form of `{}`, and the reader reads an empty or missing `m:fName` as `{}`,
-  as Word shows a placeholder for it. An empty argument is an empty box too:
-  an empty `m:e` is the form of a name alone, so `a⁡` and `a⁡\\b` became
+  OMML (`\\`, `\text{}`, `\!`, `\mbox{}`) no longer changes what is applied
+  on the way through OMML. The writer wrote an empty `m:fName`, which the
+  reader dropped, so the node before the function became its name (`>\\⁡;`
+  gave `func(>, ;)`); it now writes an empty box there, the form of `{}`,
+  and the reader reads an empty or missing `m:fName` as `{}`, as Word shows
+  a placeholder for it. An empty argument is an empty box too: an empty
+  `m:e` is the form of a name alone, so `a⁡` and `a⁡\\b` became
   `\operatorname*{a}`, dropping U+2061. U+2061 that ends its container is
-  written as a run after its name; one that applies nothing after something
-  else, and the body of a large operator that writes nothing, are written
-  with an empty box, which the reader does not fill with a neighbour.
-  Normalization pairs a style switch and `{}` with the U+2061 after them as
-  the OMML writer does, so the argument after them stays one.
+  written as a run after its name, and a style switch between a name and
+  U+2061 is passed over, as in MathML. Applications in a row (`f⁡g⁡x`) are
+  written nested, as the reader reads an `m:func` before a U+2061 run, and
+  U+2061 that starts a group after something has an empty box for its name
+  rather than taking the node before the group. The body of a large
+  operator that is empty or writes nothing (`\int\\x`, `\int\mbox{}b`) is
+  an empty box where something follows the operator, which the reader then
+  does not take for the body; at the end of its list it stays empty.
+  Normalization pairs `{}` and a chained application with the U+2061 after
+  them, and passes over a style switch, as the OMML writer does, so the
+  argument after them stays one.
 - The LaTeX writer writes scripts beside a horizontal brace or bracket as
   the operator it is, in `\mathop` with `\nolimits`
   (`\mathop{\overbracket{x}}\nolimits_o`), and no longer in a group

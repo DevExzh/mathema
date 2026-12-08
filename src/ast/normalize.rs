@@ -1563,10 +1563,12 @@ enum Role {
     Application,
     /// A middle delimiter is neither a name nor an argument.
     Middle,
-    /// An empty group is no name: normalization drops it. A style switch
-    /// and `{}` are names, which the OMML writer writes as an empty box.
+    /// An empty group is no name: normalization drops it. `{}` is a name,
+    /// an atom, which the OMML writer writes as an empty box.
     Empty,
-    /// A zero space is nothing: normalization drops it.
+    /// A zero space is nothing: normalization drops it. A style switch is
+    /// no atom (MathML's `mstyle` is transparent): what is before it is the
+    /// name, as the OMML writer pairs them.
     Nothing,
     Other,
 }
@@ -1589,6 +1591,7 @@ pub(crate) fn is_empty_ordinary_node(arena: &AstArena, node: &CompactNode) -> bo
 fn role(arena: &AstArena, id: NodeId) -> Role {
     match *arena.node(id) {
         CompactNode::Middle(_) => Role::Middle,
+        CompactNode::StyleSwitch(_) => Role::Nothing,
         CompactNode::Row(span) if span.is_empty() => Role::Empty,
         CompactNode::Space(width) if width == Rational::zero() => Role::Nothing,
         _ if applies_to_next(arena, id) => Role::Application,
@@ -1599,6 +1602,7 @@ fn role(arena: &AstArena, id: NodeId) -> Role {
 /// Heap form of [`role`].
 fn role_math(node: &MathNode) -> Role {
     match node {
+        MathNode::StyleSwitch(_) => Role::Nothing,
         MathNode::Row(nodes) if nodes.is_empty() => Role::Empty,
         node if is_zero_space_math(node) => Role::Nothing,
         node if applies_to_next_math(node) => Role::Application,
@@ -1608,7 +1612,8 @@ fn role_math(node: &MathNode) -> Role {
 
 /// Which nodes of a list are the argument of a function: they are paired from
 /// left to right, as the OMML writer writes them. An application that is first
-/// or that follows an argument (`f⁡g⁡x`) has no function.
+/// has no function; one after an argument (`f⁡g⁡x`) applies the application
+/// before it.
 fn arguments(roles: impl Iterator<Item = Role>) -> SmallVec<[bool; 8]> {
     let roles: SmallVec<[Role; 8]> = roles.collect();
     let mut found: SmallVec<[bool; 8]> = smallvec::smallvec![false; roles.len()];
@@ -1627,10 +1632,12 @@ fn arguments(roles: impl Iterator<Item = Role>) -> SmallVec<[bool; 8]> {
                 .get(i + 1)
                 .is_some_and(|&(_, role)| role == Role::Application)
         {
+            // An application is the name of one after it (`f⁡x⁡y`), as
+            // the OMML writer nests them.
             if let Some(&(argument, role)) = at.get(i + 2) {
                 found[argument] = role != Role::Middle;
             }
-            i += 3;
+            i += 2;
         } else {
             i += 1;
         }
