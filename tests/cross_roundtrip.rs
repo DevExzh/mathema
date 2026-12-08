@@ -1,0 +1,120 @@
+//! The check of `fuzz_cross_roundtrip` on fixed shapes: trips through every
+//! writable format settle by the trip their route sets, never cycle and never
+//! grow on every trip.
+
+#[path = "support/cross_roundtrip.rs"]
+mod support;
+
+use mathema::Format;
+use support::{ROUTES, Route, Trace, check_all, config_for, fault, settled_at, trips};
+
+/// Shapes that once grew or failed to settle on some route, and one of each
+/// class that settles late (see `Route::settles_by`).
+const SHAPES: &[&str] = &[
+    // Grew by one `\mathord{…}` on every LaTeX → OMML → LaTeX trip.
+    "a{{}_1+}b",
+    r"\sideset{'}{}\sum",
+    r"\sum_1a",
+    r"{\lim\iint}\prod",
+    r"x{\oint\text{a}\text{}}y",
+    // Settled at trip 4 through MTEF, whose reader took bboldx's ⅀ for an
+    // ordinary symbol.
+    r"\mathop{⅀}{{}_1}^3",
+    r"\mathop{⅀}{{}_1^2}^3",
+    r"\bbsum'_/'_''",
+    r"\bbsum x",
+    // Settle at the last trip their route allows.
+    r"\C",
+    r"\erf",
+    r"'^\int",
+    "01111.1\t0101.1",
+    r"\char2",
+    r"\lime\lime",
+    r"T\color{}AX",
+    r"\d\d",
+    r"\qquad~",
+    r"\gray",
+    r"G\atop",
+    // Function application.
+    r"\sin x",
+    "\\operatorname{f}\u{2061}(x)",
+    // Refused by strict reading, read leniently.
+    r"\frac{a",
+    "",
+];
+
+#[test]
+fn shapes_settle() {
+    for shape in SHAPES {
+        if let Err(what) = check_all(shape) {
+            panic!("{what}");
+        }
+    }
+}
+
+#[test]
+fn growth_repro_is_converted_on_every_route() {
+    let input = "a{{}_1+}b";
+    let config = config_for(input);
+    for route in ROUTES {
+        let trace = trips(input, route, &config).expect("converted");
+        assert!(trace.failure.is_none(), "{route:?}: {trace:?}");
+        assert!(settled_at(&trace.outputs).is_some(), "{route:?}: {trace:?}");
+    }
+}
+
+/// The committed LaTeX fuzzing seeds, which are left out of the published
+/// crate.
+#[test]
+fn seeds_settle() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fuzz/seeds/latex");
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries {
+        let path = entry.unwrap().path();
+        let source = std::fs::read_to_string(&path).unwrap();
+        if let Err(what) = check_all(&source) {
+            panic!("{}: {what}", path.display());
+        }
+    }
+}
+
+fn trace(outputs: &[&str]) -> Trace {
+    Trace {
+        outputs: outputs.iter().map(|&o| o.to_owned()).collect(),
+        failure: None,
+    }
+}
+
+/// The check finds what it is for on outputs made up for it.
+#[test]
+fn faults_are_found() {
+    let via = Route::Via(Format::Omml);
+    let within = Route::Within(Format::Omml);
+    assert_eq!(fault(via, &trace(&["x", "x"])), None);
+    assert_eq!(fault(via, &trace(&["x", "y", "z", "z"])), None);
+    assert_eq!(fault(within, &trace(&["x", "y", "y"])), None);
+    assert!(fault(within, &trace(&["x", "y", "z", "z"])).is_some());
+    // The old growth, one `\mathord{…}` more on every trip.
+    let mut grown = vec!["a{{}_1+}b".to_owned()];
+    for _ in 0..support::TRIPS {
+        let last = grown.last().unwrap();
+        grown.push(format!("\\mathord{{{last}}}"));
+    }
+    let grown = Trace {
+        outputs: grown,
+        failure: None,
+    };
+    assert_eq!(
+        fault(via, &grown).as_deref(),
+        Some("the output grows on every trip")
+    );
+    assert_eq!(
+        fault(via, &trace(&["x", "a", "bb", "a", "bb", "a"])).as_deref(),
+        Some("the outputs cycle with period 2")
+    );
+    let mut failed = trace(&["x", "y"]);
+    failed.failure = Some((2, "refused".to_owned()));
+    assert!(fault(via, &failed).is_some());
+}

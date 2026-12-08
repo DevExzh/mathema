@@ -763,7 +763,7 @@ impl Decoder<'_> {
                     .or_else(|| {
                         op_slot
                             .and_then(|id| self.single_char(id))
-                            .filter(|ch| crate::unicode::symbols::nary_op_to_latex(*ch).is_some())
+                            .filter(|&ch| crate::unicode::symbols::is_latex_nary(ch))
                     })
                     .or_else(|| {
                         if op_slot.is_none() {

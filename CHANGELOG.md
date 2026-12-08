@@ -420,6 +420,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   all 14 text styles, so the "writers never panic" properties exercise the full
   AST. (UnicodeMath remains a deliberately lossy linear format and is not
   asserted idempotent — see the test note.)
+- **`fuzz_cross_roundtrip`** converts LaTeX up to five times through MathML,
+  OMML, MTEF and UnicodeMath and back, and MathML, OMML and MTEF through
+  themselves. The output must settle by the third trip back to LaTeX and by
+  the second within a format; it must not cycle or grow on every trip.
+  `tests/cross_roundtrip.rs` runs the same check on fixed shapes.
 
 ### Changed
 
@@ -1383,6 +1388,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The MTEF reader reads bboldx's ⅀ (`\bbsum`, `\mathop{⅀}`) in MTEF 5's
+  general big-operator template as the large operator the LaTeX reader
+  reads, as it reads `\sum` (it read an ordinary ⅀ beside its body, which
+  lost the operator's spacing and centring, and a group of leading scripts
+  after it changed on three trips through MTEF before it settled).
 - An `<mo>` of several operator glyphs that no package names as one symbol
   (`≈≈`, `::=`, `−−`) is written to LaTeX as its class atom around each
   glyph's command (`\mathrel{\approx\approx}`, `\mathrel{::=}`,

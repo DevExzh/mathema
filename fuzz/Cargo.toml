@@ -80,3 +80,8 @@ doc = false
 name = "fuzz_mtef_ole"
 path = "fuzz_targets/fuzz_mtef_ole.rs"
 doc = false
+
+[[bin]]
+name = "fuzz_cross_roundtrip"
+path = "fuzz_targets/fuzz_cross_roundtrip.rs"
+doc = false
