@@ -3402,6 +3402,33 @@ impl LatexCompactParser {
             .filter(|marker| *marker != ScriptMarker::Primes || !self.in_operator_name)
     }
 
+    /// The scripts `sub` and `sup` on the class atom `base` (`\mathop{…}`),
+    /// placed by `style`. A horizontal brace is an operator already:
+    /// `\nolimits` on it in `\mathop` (`\mathop{\overbrace{x}}\nolimits_o`,
+    /// the writer's spelling for KaTeX) places them beside the brace itself,
+    /// as `\overbrace{x}\nolimits_o` does. Out of line, so that the frame of
+    /// [`Self::parse_element`], which deep nesting repeats, does not grow.
+    #[inline(never)]
+    fn scripts_on_mathop(
+        &mut self,
+        base: NodeId,
+        sub: NodeId,
+        sup: NodeId,
+        style: LimitStyle,
+    ) -> NodeId {
+        if style == LimitStyle::SubSup
+            && let CompactNode::MathAtom {
+                atom_type: MathAtomType::Op,
+                content,
+            } = *self.arena.node(base)
+            && crate::ast::brace_side(&self.arena, content).is_some()
+        {
+            return self.make_script_node(content, sub, sup);
+        }
+        let scripted = self.make_script_node(base, sub, sup);
+        self.apply_limit_style(scripted, style)
+    }
+
     /// Parse one element: an atom optionally followed by scripts.
     #[inline]
     fn parse_element<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
@@ -3552,8 +3579,7 @@ impl LatexCompactParser {
                 return Ok((rest, self.make_script_node(named, sub, sup)));
             }
             let style = modifier.unwrap_or(default_style);
-            let scripted = self.make_script_node(base, sub, sup);
-            return Ok((rest, self.apply_limit_style(scripted, style)));
+            return Ok((rest, self.scripts_on_mathop(base, sub, sup, style)));
         }
 
         // `\underbrace` is a `\mathop` with `\limits`: its scripts are labels.

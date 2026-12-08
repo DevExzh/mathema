@@ -41,6 +41,8 @@ const SHAPES: &[&str] = &[
     r"K{\overbracket{*}\nolimits_o.}",
     r"\overbrace{x}\nolimits_a^b y",
     r"\underbracket{x}\nolimits_o",
+    r"\mathop{\overbrace{x}}\nolimits_a^b y",
+    r"{}_c\mathop{\underbrace{x}}\nolimits_o",
     // Settle at the last trip their route allows.
     r"\C",
     r"\erf",

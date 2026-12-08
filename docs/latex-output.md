@@ -59,6 +59,13 @@ these engines and listed. The writer's choices for portability:
   written with `UndefinedCommands::Keep`; MathJax has no `\relax`, so
   define it there as an empty macro (`tex: {macros: {relax: ''}}`) if you
   use that mode.
+- Scripts beside a horizontal brace (`\overbrace`, `\underbrace`,
+  `\overbracket`, `\underbracket`), an operator whose scripts are
+  otherwise limits, are `\mathop{\overbrace{x}}\nolimits_o` in both
+  profiles: KaTeX rejects `\overbrace{x}\nolimits_o` ("Limit controls must
+  follow a math operator"), and pdfLaTeX sets both as the same box. The
+  writer puts `\limits` and `\nolimits` only after an operator command or
+  the argument of `\mathop` or `\operatorname`.
 - Negated relations without a command in all engines are `\not\subset`,
   `\not\supset`, `\not\equiv` and `\not\ni`. An ordinary dagger is
   `\mathord{\dagger}` (LaTeX's `\dag` in math, which MathJax lacks).
