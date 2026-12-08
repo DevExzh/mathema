@@ -648,6 +648,9 @@ fn negate_char(ch: char) -> Option<char> {
         '\u{227A}' => Some('\u{2280}'),
         '\u{227B}' => Some('\u{2281}'),
         '\u{2203}' => Some('\u{2204}'),
+        // The LaTeX writer's `\not\ni`: `\notni` is in neither MathJax nor
+        // amssymb.
+        '\u{220B}' => Some('\u{220C}'),
         _ => None,
     }
 }
@@ -665,6 +668,10 @@ fn text_character_code(input: &str) -> Option<(&str, char)> {
 /// Nesting bound for braced accent arguments (`\'{\'{…}}`) decoded recursively.
 /// Deeper accents are dropped and their argument decoded inline.
 const MAX_TEXT_ACCENT_DEPTH: usize = 16;
+
+/// What follows the opening `$` of `$\backslash$`, a backslash in text
+/// (`\textbackslash`, which MathJax 4's text macros lack).
+pub(super) const TEXT_BACKSLASH_MATH: &str = "\\backslash$";
 
 /// Process raw LaTeX text-mode content: strip braces, handle `~`, `\ `, dashes,
 /// accents, etc.
@@ -813,6 +820,10 @@ fn push_text_content(out: &mut String, raw: &str, depth: usize) {
             b'{' | b'}' => {
                 i += 1;
             }, // strip grouping braces
+            b'$' if raw[i + 1..].starts_with(TEXT_BACKSLASH_MATH) => {
+                out.push('\\');
+                i += 1 + TEXT_BACKSLASH_MATH.len();
+            },
             b'~' => {
                 out.push('\u{00A0}');
                 i += 1;

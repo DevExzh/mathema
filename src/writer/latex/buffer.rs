@@ -48,6 +48,15 @@ pub(super) struct LatexBuffer {
     words: std::collections::HashSet<String>,
 }
 
+/// Negated relations written as `\not` and the relation (`\not\subset` for
+/// `\nsubset`).
+const NOT_SPELLED: [(&str, &str); 4] = [
+    ("nsubset", "subset"),
+    ("nsupset", "supset"),
+    ("nequiv", "equiv"),
+    ("notni", "ni"),
+];
+
 /// The empty symbol: `?`'s closing atom without the glyph.
 const EMPTY_ATOM: &str = "\\mathclose{}";
 
@@ -259,9 +268,16 @@ impl LatexBuffer {
         self.push_str(&decimal);
     }
 
-    /// Write the control sequence `\name`.
+    /// Write the control sequence `\name`, or for a negated relation that
+    /// neither MathJax nor KaTeX nor amssymb defines, its `\not` form, which
+    /// all of them read as that relation.
     #[inline]
     pub(super) fn command(&mut self, name: &str) {
+        if let Some(&(_, relation)) = NOT_SPELLED.iter().find(|&&(negated, _)| negated == name) {
+            self.command_with_suffix("not", "");
+            self.command_with_suffix(relation, "");
+            return;
+        }
         self.command_with_suffix(name, "");
     }
 
@@ -328,39 +344,6 @@ impl LatexBuffer {
         }
         if self.empty_atom_end != usize::MAX && self.empty_atom_end > at {
             self.empty_atom_end += text.len();
-        }
-    }
-
-    /// [`Self::insert_text`] at each of the ascending offsets `at`, in one pass.
-    pub(super) fn insert_text_at_each(&mut self, at: &[usize], text: &str) {
-        if self.short_atom_at != usize::MAX {
-            self.settle_short_atom(None);
-        }
-        let Some(&first) = at.first() else {
-            return;
-        };
-        if !self.text.fits(text.len().saturating_mul(at.len())) {
-            return;
-        }
-        debug_assert!(!text.starts_with(extends_word) && !ends_with_word(text));
-        self.record(text);
-        let tail = self.text.split_off(first);
-        let mut from = first;
-        for &at in at {
-            self.text.push_str(&tail[from - first..at - first]);
-            self.text.push_str(text);
-            from = at;
-        }
-        self.text.push_str(&tail[from - first..]);
-        let moved = |end: usize| text.len() * at.partition_point(|&at| at < end);
-        for end in &mut self.command_ends {
-            *end += moved(*end);
-        }
-        if self.word_end != usize::MAX {
-            self.word_end += moved(self.word_end);
-        }
-        if self.empty_atom_end != usize::MAX {
-            self.empty_atom_end += moved(self.empty_atom_end);
         }
     }
 
@@ -528,7 +511,8 @@ mod tests {
         buf.push('x');
         buf.command("sum");
         buf.insert_text(0, "{");
-        buf.insert_text_at_each(&[1, 2], "{}");
+        buf.insert_text(2, "{}");
+        buf.insert_text(1, "{}");
         buf.push('y');
         assert_eq!(&buf[..], r"{{}x{}\sum y");
         buf.truncate_text(buf.len() - 2);
@@ -608,7 +592,9 @@ mod tests {
         assert_eq!(buf.finish(), r"x\foo\relax{}");
 
         let mut buf = undefined("xy");
-        buf.insert_text_at_each(&[0, 1, 2], "{-}");
+        for at in [2, 1, 0] {
+            buf.insert_text(at, "{-}");
+        }
         buf.push_str("{a}");
         assert_eq!(buf.finish(), r"{-}x{-}y{-}\foo\relax{a}");
 

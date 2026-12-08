@@ -54,10 +54,7 @@ fn failed_pu_rewrite_is_a_lenient_warning_with_output() {
             .collect();
         assert_eq!(warnings.len(), 1, "{input}: {:?}", result.diagnostics());
         let written = result.to_latex().unwrap();
-        assert!(
-            written.contains(r"\textbackslash{}pu"),
-            "{input}: {written}"
-        );
+        assert!(written.contains(r"$\backslash$pu"), "{input}: {written}");
         // The kept text reads back unchanged.
         let again = convert_with(&written, Format::LaTeX, Format::LaTeX, &lenient()).unwrap();
         assert_eq!(again, written, "{input}");

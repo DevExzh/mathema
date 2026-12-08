@@ -149,7 +149,7 @@ fn authored_red_text_is_not_an_undefined_command() {
     assert!(!contains_undefined(&parsed.expr().nodes));
     assert_eq!(
         parsed.to_latex().unwrap(),
-        r"\textcolor{#CC0000}{\text{\textbackslash{}foo}}a"
+        r"\textcolor{#CC0000}{\text{$\backslash$foo}}a"
     );
 }
 
@@ -277,7 +277,7 @@ fn context_commands_out_of_context_are_misplaced() {
         (
             r"x\end{matrix}",
             r"misplaced control sequence \end",
-            r"x\mathord{\text{\textbackslash{}end}\{matrix\}}",
+            r"x\mathord{\text{$\backslash$end}\{matrix\}}",
         ),
         (
             r"x\multicolumn{1}{c}{y}",
@@ -288,7 +288,7 @@ fn context_commands_out_of_context_are_misplaced() {
         (
             r"\xymatrix{\end>}",
             r"misplaced control sequence \end",
-            r"\begin{array}{c} \mathord{\text{\textbackslash{}end}}> \end{array}",
+            r"\begin{array}{c} \mathord{\text{$\backslash$end}}> \end{array}",
         ),
     ] {
         let parsed = from_latex(input).unwrap();
@@ -314,7 +314,7 @@ fn mathml_uses_merror_and_reads_it_back() {
     );
     assert_eq!(
         convert(&written, Format::MathML, Format::LaTeX).unwrap(),
-        r"\mathord{\text{\textbackslash{}foo}\{a\}\{\}}x"
+        r"\mathord{\text{$\backslash$foo}\{a\}\{\}}x"
     );
     // Groups beside the command are no arguments on the way back.
     for input in [
@@ -388,7 +388,7 @@ fn dangerous_primitives_stay_inert_text() {
     // In both modes they are spelled like the default inert text, with their
     // groups as literal braces.
     let escaped =
-        |name: &str, rest: &str| format!(r"\mathord{{\text{{\textbackslash{{}}{name}}}{rest}}}");
+        |name: &str, rest: &str| format!(r"\mathord{{\text{{$\backslash${name}}}{rest}}}");
     for (input, expected) in [
         (r"\input{/etc/passwd}", escaped("input", r"\{/etc/passwd\}")),
         (
@@ -427,44 +427,44 @@ fn merror_reads_only_undefined_names_as_commands() {
     for (body, expected) in [
         (
             "<merror><mtext>\\left</mtext></merror><mo>(</mo>",
-            r"\text{\textbackslash{}left}(",
+            r"\text{$\backslash$left}(",
         ),
         (
             "<merror><mtext>\\begin</mtext><mrow><mi>x</mi></mrow></merror>",
-            r"\text{\textbackslash{}begin}x",
+            r"\text{$\backslash$begin}x",
         ),
         (
             "<merror><mtext>\\def</mtext><mrow><mi>x</mi></mrow></merror>",
-            r"\text{\textbackslash{}def}x",
+            r"\text{$\backslash$def}x",
         ),
         (
             "<merror><mtext>\\frac</mtext><mrow><mi>a</mi></mrow><mrow><mi>b</mi></mrow></merror>",
-            r"\text{\textbackslash{}frac}ab",
+            r"\text{$\backslash$frac}ab",
         ),
         (
             "<merror><mtext>\\alpha</mtext></merror>",
-            r"\text{\textbackslash{}alpha}",
+            r"\text{$\backslash$alpha}",
         ),
         (
             "<merror><mtext>\\mathbf</mtext><mrow><mi>x</mi></mrow></merror>",
-            r"\text{\textbackslash{}mathbf}x",
+            r"\text{$\backslash$mathbf}x",
         ),
         (
             "<merror><mtext>\\text</mtext><mrow><mi>x</mi></mrow></merror>",
-            r"\text{\textbackslash{}text}x",
+            r"\text{$\backslash$text}x",
         ),
         (
             "<merror><mtext>\\sqrt</mtext></merror><mrow><mi>a</mi><mi>b</mi></mrow>",
-            r"\text{\textbackslash{}sqrt}ab",
+            r"\text{$\backslash$sqrt}ab",
         ),
         (
             "<merror><mtext>\\immediate</mtext></merror><merror><mtext>\\write</mtext></merror>\
              <mn>18</mn><mrow><mi>l</mi><mi>s</mi></mrow>",
-            r"\text{\textbackslash{}immediate\textbackslash{}write}18ls",
+            r"\text{$\backslash$immediate$\backslash$write}18ls",
         ),
         (
             "<merror><mtext>\\input</mtext><mrow><mo>/</mo><mi>e</mi></mrow></merror>",
-            r"\text{\textbackslash{}input}/e",
+            r"\text{$\backslash$input}/e",
         ),
         // Undefined and misplaced names do read back as commands.
         ("<merror><mtext>\\foo</mtext></merror>", r"\foo"),
@@ -530,14 +530,14 @@ fn write_all(expr: &mathema::MathExpr, config: &Config) -> [String; 3] {
 fn api_names_that_are_not_undefined_commands_are_written_as_text() {
     // Even with `Keep`, such a name is escaped text.
     for (name, text) in [
-        (r"}\input{x", r"\}\textbackslash{}input\{x"),
-        ("\\", r"\textbackslash{}"),
+        (r"}\input{x", r"\}$\backslash$input\{x"),
+        ("\\", r"$\backslash$"),
         ("", ""),
         ("foo", "foo"),
-        (r"\foo1", r"\textbackslash{}foo1"),
-        (r"\alpha", r"\textbackslash{}alpha"),
-        (r"\input", r"\textbackslash{}input"),
-        (r"\lstinputlisting", r"\textbackslash{}lstinputlisting"),
+        (r"\foo1", r"$\backslash$foo1"),
+        (r"\alpha", r"$\backslash$alpha"),
+        (r"\input", r"$\backslash$input"),
+        (r"\lstinputlisting", r"$\backslash$lstinputlisting"),
     ] {
         let [tex, mathml, _] = write_all(&with_name(name), &keep());
         assert_eq!(
@@ -551,7 +551,7 @@ fn api_names_that_are_not_undefined_commands_are_written_as_text() {
     assert_eq!(tex, r"\foo{a}{}b");
     assert!(mathml.contains(r"<merror><mtext>\foo</mtext>"), "{mathml}");
     let [tex, ..] = write_all(&with_name(r"\foo"), &Config::default());
-    assert_eq!(tex, r"\mathord{\text{\textbackslash{}foo}\{a\}\{\}}b");
+    assert_eq!(tex, r"\mathord{\text{$\backslash$foo}\{a\}\{\}}b");
     // UnicodeMath text cannot hold its own quote.
     let [_, _, unicode] = write_all(&with_name("\"x"), &keep());
     assert_eq!(unicode, "\"\u{FF02}x\"(a)()b");
@@ -565,53 +565,44 @@ fn serde_input_is_validated_when_written() {
         .deserialize_ast_slice(json.as_bytes(), serde_json::from_slice)
         .unwrap();
     let [tex, ..] = write_all(&expr, &keep());
-    assert_eq!(tex, r"\mathord{\text{\}\textbackslash{}input\{x}}");
+    assert_eq!(tex, r"\mathord{\text{\}$\backslash$input\{x}}");
 }
 
 #[test]
 fn by_default_undefined_commands_are_written_as_inert_text() {
     for (input, expected) in [
-        (r"\foo x", r"\mathord{\text{\textbackslash{}foo}}x"),
-        (
-            r"\foo{a}{}x",
-            r"\mathord{\text{\textbackslash{}foo}\{a\}\{\}}x",
-        ),
-        (
-            r"\foo\bar x",
-            r"\mathord{\text{\textbackslash{}foo}}\bar{x}",
-        ),
+        (r"\foo x", r"\mathord{\text{$\backslash$foo}}x"),
+        (r"\foo{a}{}x", r"\mathord{\text{$\backslash$foo}\{a\}\{\}}x"),
+        (r"\foo\bar x", r"\mathord{\text{$\backslash$foo}}\bar{x}"),
         (
             r"\foo\baz{ab}",
-            r"\mathord{\text{\textbackslash{}foo}}\mathord{\text{\textbackslash{}baz}\{ab\}}",
+            r"\mathord{\text{$\backslash$foo}}\mathord{\text{$\backslash$baz}\{ab\}}",
         ),
         (
             r"x\end{matrix}",
-            r"x\mathord{\text{\textbackslash{}end}\{matrix\}}",
+            r"x\mathord{\text{$\backslash$end}\{matrix\}}",
         ),
-        (
-            r"\foo{a}^2",
-            r"{\mathord{\text{\textbackslash{}foo}\{a\}}}^{2}",
-        ),
+        (r"\foo{a}^2", r"{\mathord{\text{$\backslash$foo}\{a\}}}^{2}"),
         // A script left without a base at the end of a group stays one: a
         // closing brace takes no leading scripts.
         (
             r"\foo{a^2{}^3}",
-            r"\mathord{\text{\textbackslash{}foo}\{a^{2}{}^{3}\}}",
+            r"\mathord{\text{$\backslash$foo}\{a^{2}{}^{3}\}}",
         ),
-        (r"\foo{a-}", r"\mathord{\text{\textbackslash{}foo}\{a- \}}"),
+        (r"\foo{a-}", r"\mathord{\text{$\backslash$foo}\{a- \}}"),
         // Found by fuzzing: an operator with an empty body before the brace,
         // and a group holding only a script without a base.
         (
             r"\foo{t\int}",
-            r"\mathord{\text{\textbackslash{}foo}\{t\int \mathclose{}\}}",
+            r"\mathord{\text{$\backslash$foo}\{t\int \mathclose{}\}}",
         ),
         (
             r"\foo{{}''}",
-            r"\mathord{\text{\textbackslash{}foo}\{{}^{\prime\prime}\}}",
+            r"\mathord{\text{$\backslash$foo}\{{}^{\prime\prime}\}}",
         ),
         (
             r"\text{a}\foo\text{b}",
-            r"\text{a}\mathord{\text{\textbackslash{}foo}}\text{b}",
+            r"\text{a}\mathord{\text{$\backslash$foo}}\text{b}",
         ),
     ] {
         let first = latex_default(input);
@@ -625,7 +616,7 @@ fn by_default_undefined_commands_are_written_as_inert_text() {
         "<math><merror><mtext>\\foo</mtext><mrow><mi>a</mi></mrow></merror></math>",
         &Config::default(),
     );
-    assert_eq!(tex, r"\mathord{\text{\textbackslash{}foo}\{a\}}");
+    assert_eq!(tex, r"\mathord{\text{$\backslash$foo}\{a\}}");
 }
 
 #[test]
@@ -737,35 +728,35 @@ fn an_escaped_group_starting_with_leading_scripts_is_stable() {
     for (input, expected) in [
         (
             "imMpod'''_$\n_$,4\t\tn\\txettbfexttt{'\n\n=\n'\n'\n'}n",
-            r"imMpo{d}^{\prime\prime\prime}{},4n\mathord{\text{\textbackslash{}txettbfexttt}\{ {}^{\prime}=^{\prime}{}^{\prime}{}^{\prime}\}}n",
+            r"imMpo{d}^{\prime\prime\prime}{},4n\mathord{\text{$\backslash$txettbfexttt}\{ {}^{\prime}=^{\prime}{}^{\prime}{}^{\prime}\}}n",
         ),
         (
             r"\foo{' = ' ' '}",
-            r"\mathord{\text{\textbackslash{}foo}\{ {}^{\prime}=^{\prime}{}^{\prime}{}^{\prime}\}}",
+            r"\mathord{\text{$\backslash$foo}\{ {}^{\prime}=^{\prime}{}^{\prime}{}^{\prime}\}}",
         ),
         (
             r"\foo{{}^2x{}^4{}^5}",
-            r"\mathord{\text{\textbackslash{}foo}\{ {{}^{2}x}{}^{4}{}^{5}\}}",
+            r"\mathord{\text{$\backslash$foo}\{ {{}^{2}x}{}^{4}{}^{5}\}}",
         ),
         (
             r"\foo{{}^2x{}^4{}^5y}",
-            r"\mathord{\text{\textbackslash{}foo}\{ {{}^{2}x}{}^{4} {{}^{5}y}\}}",
+            r"\mathord{\text{$\backslash$foo}\{ {{}^{2}x}{}^{4} {{}^{5}y}\}}",
         ),
         (
             r"\foo{{}^1{}^2x{}^4{}^5}",
-            r"\mathord{\text{\textbackslash{}foo}\{^{1} {{}^{2}x}{}^{4}{}^{5}\}}",
+            r"\mathord{\text{$\backslash$foo}\{^{1} {{}^{2}x}{}^{4}{}^{5}\}}",
         ),
         (
             r"\foo{{}^2=^3{}^4{}^5}",
-            r"\mathord{\text{\textbackslash{}foo}\{ {}^{2}=^{3}{}^{4}{}^{5}\}}",
+            r"\mathord{\text{$\backslash$foo}\{ {}^{2}=^{3}{}^{4}{}^{5}\}}",
         ),
         (
             r"\foo{{}^2x{}^4}",
-            r"\mathord{\text{\textbackslash{}foo}\{ {{}^{2}x}{}^{4}\}}",
+            r"\mathord{\text{$\backslash$foo}\{ {{}^{2}x}{}^{4}\}}",
         ),
         (
             r"\foo{{}^2x{}^4y}",
-            r"\mathord{\text{\textbackslash{}foo}\{ {{}^{2}x} {{}^{4}y}\}}",
+            r"\mathord{\text{$\backslash$foo}\{ {{}^{2}x} {{}^{4}y}\}}",
         ),
     ] {
         let first = latex_default(input);
@@ -783,7 +774,7 @@ fn an_empty_nary_body_before_a_trailing_script_keeps_its_group() {
     let first = latex_default(input);
     assert_eq!(
         first,
-        r"\mathord{\text{\textbackslash{}foo}\{ {}^{\prime}\int{}{}^{\prime}\}}"
+        r"\mathord{\text{$\backslash$foo}\{ {}^{\prime}\int{}{}^{\prime}\}}"
     );
     assert_eq!(latex_default(&first), first, "{input} is not stable");
 }
@@ -814,7 +805,7 @@ fn dangerous_commands_are_never_live() {
         let read = mathema::from_latex(&format!(r"x\{command}{{a}}")).unwrap();
         assert_eq!(
             read.to_latex_with(&keep).unwrap(),
-            format!(r"x\mathord{{\text{{\textbackslash{{}}{command}}}\{{a\}}}}")
+            format!(r"x\mathord{{\text{{$\backslash${command}}}\{{a\}}}}")
         );
     }
     for input in [
@@ -859,15 +850,15 @@ fn an_escaped_group_starting_with_a_scripted_empty_group_is_set_off() {
     for (input, expected) in [
         (
             r"\foo{{{'\displaystyle x}}\int}",
-            r"\mathord{\text{\textbackslash{}foo}\{ {{}^{\prime}\displaystyle x}\int \mathclose{}\}}",
+            r"\mathord{\text{$\backslash$foo}\{ {{}^{\prime}\displaystyle x}\int \mathclose{}\}}",
         ),
         (
             r"\left({\ahpha {{{' \displaystyle x}} \int }\textcolor{}{x}}\right)",
-            r"\left( \mathord{\text{\textbackslash{}ahpha}\{ {{}^{\prime}\displaystyle x}\int \mathclose{}\}}\mathord{x} \right)",
+            r"\left( \mathord{\text{$\backslash$ahpha}\{ {{}^{\prime}\displaystyle x}\int \mathclose{}\}}\mathord{x} \right)",
         ),
         (
             r"\foo{{{}_]\displaystyle x}y}",
-            r"\mathord{\text{\textbackslash{}foo}\{ {{}_{]}\displaystyle x}y\}}",
+            r"\mathord{\text{$\backslash$foo}\{ {{}_{]}\displaystyle x}y\}}",
         ),
     ] {
         let first = raw_latex(input);

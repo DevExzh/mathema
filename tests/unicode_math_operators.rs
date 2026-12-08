@@ -200,9 +200,9 @@ const READS: &[(&str, &str, &str)] = &[
     ("a/<b", "a≮b", r"a\nless b"),
     ("a/>b", "a≯b", r"a\ngtr b"),
     ("a/∈B", "a∉B", r"a\notin B"),
-    ("a/≡b", "a≢b", r"a\nequiv b"),
+    ("a/≡b", "a≢b", r"a\not\equiv b"),
     ("a/≤b", "a≰b", r"a\nleq b"),
-    ("A/⊂B", "A⊄B", r"A\nsubset B"),
+    ("A/⊂B", "A⊄B", r"A\not\subset B"),
     // Section 3.5: a function name and its argument are one n-aryand; the
     // differential ⅆ ends the integrand (section 3.4).
     ("∫ sin x ⅆx", "∫ sin xⅆx", r"\int\nolimits {\sin xⅆx}"),

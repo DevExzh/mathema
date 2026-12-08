@@ -585,7 +585,7 @@ fn apostrophes_are_not_two_superscripts() {
 fn text_is_inert() {
     let text = |style, s: &str| write(vec![MathNode::Text(style, s.into())]);
     for (s, latex) in [
-        (r"\input{a}", r"\text{\textbackslash{}input\{a\}}"),
+        (r"\input{a}", r"\text{$\backslash$input\{a\}}"),
         ("a b", r"\text{a b}"),
         ("a\nb\tc", "\\text{a b\tc}"),
         ("a\n\0\nb", r"\text{a  b}"),
@@ -1312,7 +1312,7 @@ fn long_text_and_names_are_linear() {
 fn combining_mark_in_inline_math() {
     let mathml = "<math><menclose notation='actuarial'><mi>&#x301;</mi></menclose></math>";
     let latex = mathema::from_mathml(mathml).unwrap().to_latex().unwrap();
-    assert_eq!(latex, "\\angl{$\\relax \u{301}$}");
+    assert_eq!(latex, "\\angl{$\\char769 $}");
     assert_eq!(reread(&latex).to_latex().unwrap(), latex);
 }
 
@@ -1472,7 +1472,7 @@ fn dropped_text_between_inline_math() {
         ),
         (
             "\\angl{$\\foo\u{30a}\\relax\u{30a}'\\foo$}",
-            "\\angl{$\\mathord{\\text{\\textbackslash{}foo}}\\relax \u{30a}{\\relax \u{30a}}^{\\prime}\\mathord{\\text{\\textbackslash{}foo}}$}",
+            "\\angl{$\\mathord{\\text{$\\backslash$foo}}\\char778 {\\char778 }^{\\prime}\\mathord{\\text{$\\backslash$foo}}$}",
         ),
         (
             "\\angl{$x\\char`\\\\$\\r\0}",
@@ -2326,7 +2326,7 @@ fn scripts_beside_middle_delimiters_are_stable() {
     for (source, latex) in [
         (
             r"\ip{'\middle''}d",
-            r"\left\langle {}^{\prime} \middle' {}^{\prime} \middle| d \right\rangle",
+            r"\left\langle {}^{\prime} \middle. \mathord{\char`'}{}^{\prime} \middle| d \right\rangle",
         ),
         (
             r"\left('\middle|'\right)",
@@ -2407,16 +2407,16 @@ fn colored_operator_tokens_stay_operators() {
         ("_1\\textcolor{}\\int\u{300}", "{}_{1}\\int {\u{300}}"),
         (
             r"\foo{\textcolor{}\int}",
-            r"\mathord{\text{\textbackslash{}foo}\{\int \}}",
+            r"\mathord{\text{$\backslash$foo}\{\int \}}",
         ),
         (r"\textcolor{red}\sum x", r"\textcolor{red}{\sum}x"),
         (
             r"\foo{\idotsint}",
-            r"\mathord{\text{\textbackslash{}foo}\{\idotsint\}}",
+            r"\mathord{\text{$\backslash$foo}\{\idotsint\}}",
         ),
         (
             r"\foo{\textcolor{}\int+}",
-            r"\mathord{\text{\textbackslash{}foo}\{\int +\}}",
+            r"\mathord{\text{$\backslash$foo}\{\int +\}}",
         ),
     ] {
         assert_eq!(mathema::convert(source, LaTeX, LaTeX).unwrap(), latex);
@@ -3533,19 +3533,19 @@ fn empheq_sides_are_math() {
         (r"right=x\empheqrbrace y", r"\left. @x \right\}y"),
         (
             r"right=\empheqrbrace\empheqrbrack",
-            r"\left. @ \right\}\mathord{\text{\textbackslash{}empheqrbrack}}",
+            r"\left. @ \right\}\mathord{\text{$\backslash$empheqrbrack}}",
         ),
         (
             r"left=\empheqlbrace\empheqlbrack",
-            r"\mathord{\text{\textbackslash{}empheqlbrace}}\left[ @ \right.",
+            r"\mathord{\text{$\backslash$empheqlbrace}}\left[ @ \right.",
         ),
         (
             r"left={x\empheqlbrace}y",
-            r"x\mathord{\text{\textbackslash{}empheqlbrace}}y\left. @ \right.",
+            r"x\mathord{\text{$\backslash$empheqlbrace}}y\left. @ \right.",
         ),
         (
             r"right=x\empheqfoo",
-            r"\left. @ \right.x\mathord{\text{\textbackslash{}empheqfoo}}",
+            r"\left. @ \right.x\mathord{\text{$\backslash$empheqfoo}}",
         ),
         // Math of its own, declarations too.
         (r"left={a\over b}", r"\frac{a}{b}\left. @ \right."),

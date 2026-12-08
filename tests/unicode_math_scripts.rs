@@ -224,8 +224,8 @@ const READS: &[(&str, &str, &str)] = &[
     ("∑_i′ a", "∑_i^′ a", r"\sum\limits_i^{\prime} a"),
     // In text, `\\` is a backslash; a backslash before the last quote ends
     // the text, and any other backslash is literal.
-    ("\"C:\\\"", "\"C:\\\\\"", r"\text{C:\textbackslash{}}"),
-    ("\"a\\b\"", "\"a\\\\b\"", r"\text{a\textbackslash{}b}"),
+    ("\"C:\\\"", "\"C:\\\\\"", r"\text{C:$\backslash$}"),
+    ("\"a\\b\"", "\"a\\\\b\"", r"\text{a$\backslash$b}"),
     // A word in a decorated group stays unquoted.
     (
         "〖〖ab〗┬n〗^2",

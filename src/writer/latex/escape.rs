@@ -149,9 +149,13 @@ const fn ascii_spelling(ch: char, place: Place) -> Spelling {
         ('{' | '}', Ordinary | Identifier) => Token,
         ('{' | '}' | '#' | '$' | '%' | '&', _) => Backslash,
         ('_', Name | Text) => Backslash,
-        ('\\', Text) => Fixed(r"\textbackslash{}"),
-        ('^', Text) => Fixed(r"\textasciicircum{}"),
-        ('~', Text) => Fixed(r"\textasciitilde{}"),
+        // MathJax 4's text macros have none of `\textbackslash`,
+        // `\textasciicircum` and `\textasciitilde`. LaTeX's OT1 text font
+        // sets these two as the accents, and `\textbackslash` as the math
+        // symbol.
+        ('\\', Text) => Fixed(r"$\backslash$"),
+        ('^', Text) => Fixed(r"\^{}"),
+        ('~', Text) => Fixed(r"\~{}"),
         ('\\', Accent) => Fixed(r"\backslash"),
         ('\\' | '^' | '_' | '~', _) => Token,
         (_, Name | Text | Monospace) => Raw,

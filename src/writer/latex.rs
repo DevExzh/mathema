@@ -752,24 +752,32 @@ fn write_undefined_command_group(buf: &mut LatexBuffer, arena: &AstArena, group:
 /// A `[` after a row break `\\` (even past white space) is read as the
 /// break's optional spacing argument by LaTeX and by this crate's table
 /// parser, so the bracketed content would vanish. If the output written from
-/// `start` (just after a `\\`) begins with `[`, put `\relax` before it, which
-/// stops LaTeX's `\@ifnextchar` and is no atom (`{}` is an empty ordinary
-/// one): `\\ \relax [b]` reads back as the literal bracket.
+/// `start` (just after a `\\` and the white space after it) begins with `[`,
+/// give the break an explicit spacing of nothing, `\\[0pt]`: the bracket
+/// after it is literal, and amsmath's breaks are `\\[0pt]` without one. No
+/// atom goes between (`{}` is an empty ordinary one), and TeX, KaTeX and
+/// MathJax all read it (MathJax has no `\relax`).
 ///
 /// A leading `*` can likewise be taken as the starred break `\\*`: LaTeX's
 /// `\@ifstar` looks for the star with `\@ifnextchar`, which skips spaces.
-/// `\relax` stops it too: `{}*` would turn the star into a spaced binary
-/// operator, and `{*}` into an ordinary atom.
+/// The star comes before the bracket, so after `\\[0pt]` it is literal too:
+/// `{}*` would turn the star into a spaced binary operator, and `{*}` into an
+/// ordinary atom.
 fn guard_row_break_argument(buf: &mut LatexBuffer, start: usize) {
     let Some(rest) = buf.get(start..) else {
         return;
     };
     let offset = rest.len() - rest.trim_start().len();
-    let at = start + offset;
     if let Some(b'[' | b'*') = rest.as_bytes().get(offset) {
-        buf.insert_text(at, "\\relax ");
+        let at = buf[..start].trim_end().len();
+        debug_assert!(buf[..at].ends_with("\\\\"));
+        buf.insert_text(at, ROW_BREAK_NO_SPACE);
     }
 }
+
+/// The spacing argument a row break `\\` is given when a bracket or star
+/// follows it (see [`guard_row_break_argument`]).
+const ROW_BREAK_NO_SPACE: &str = "[0pt]";
 
 /// The preamble rule at a column boundary: arydshln's `:` when dashed.
 fn column_rule(dashes: RuleDashes, boundary: usize) -> char {
@@ -4658,16 +4666,17 @@ fn write_delim(buf: &mut LatexBuffer, delim: &str) {
 
 /// Whether `\left`, `\middle` and `\right` can be given `delim`: nothing, or one
 /// glyph that TeX reads as one token after them. A letter would join the
-/// command's name (a non-ASCII one too, in XeTeX and LuaTeX), and the control
-/// symbols of `# $ % & _ ^ ~` are no delimiters (`\^` is an accent and takes
-/// what follows). MathML's `<mfenced>` and the other formats allow any text.
+/// command's name (a non-ASCII one too, in XeTeX and LuaTeX), and of the
+/// ASCII characters only TeX's delimiters are one: TeX, KaTeX and MathJax all
+/// reject `\right,` (and `\^` is an accent and takes what follows). MathML's
+/// `<mfenced>` and the other formats allow any text.
 fn writes_as_delimiter(delim: &str) -> bool {
     match delim.as_bytes() {
         [] => true,
-        [byte] => {
-            byte.is_ascii_punctuation()
-                && !matches!(byte, b'#' | b'$' | b'%' | b'&' | b'_' | b'^' | b'~')
-        },
+        [byte] => matches!(
+            byte,
+            b'(' | b')' | b'[' | b']' | b'{' | b'}' | b'|' | b'/' | b'\\' | b'<' | b'>' | b'.'
+        ),
         _ => single_char(delim).is_some_and(|ch| {
             !ch.is_whitespace() && !ch.is_control() && !ch.is_alphabetic() && !is_combining_mark(ch)
         }),
@@ -5320,7 +5329,7 @@ fn write_hbox_content(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                 rest = tail;
             }
             if style == TextStyle::Normal {
-                write_text_content(buf, &text, false);
+                write_text_content(buf, &text, false, false);
             } else {
                 write_styled_text(buf, style, &text);
             }
@@ -5354,13 +5363,16 @@ fn write_hbox_content(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
             if buf.stopped() {
                 return;
             }
-            // A combining mark would join the math shift or brace before it.
-            let joined: smallvec::SmallVec<[usize; 2]> = buf[start..]
+            // A combining mark would join the math shift or brace before it:
+            // write it by its code, as `separate_leading_mark` does.
+            let joined: smallvec::SmallVec<[(usize, char); 2]> = buf[start..]
                 .match_indices(is_joining_mark)
-                .map(|(at, _)| start + at)
-                .filter(|&at| at == start || ends_with_brace(&buf[start..at]))
+                .map(|(at, mark)| (start + at, mark.chars().next().unwrap_or_default()))
+                .filter(|&(at, _)| at == start || ends_with_brace(&buf[start..at]))
                 .collect();
-            buf.insert_text_at_each(&joined, r"\relax ");
+            for &(at, mark) in joined.iter().rev() {
+                buf.replace_char(at, &escape::char_code(mark, " "));
+            }
             buf.push('$');
             rest = tail;
         }
@@ -5426,14 +5438,21 @@ fn write_styled_text(buf: &mut LatexBuffer, style: TextStyle, text: &str) {
     for wrapper in wrappers {
         buf.push_str(wrapper);
     }
-    write_text_content(buf, text, style == Monospace);
+    let bold = matches!(
+        style,
+        Bold | BoldItalic | SansSerifBold | SansSerifBoldItalic
+    );
+    write_text_content(buf, text, style == Monospace, bold);
     for _ in wrappers {
         buf.push('}');
     }
 }
 
 /// Write decoded text so that text-mode syntax and ligatures cannot change it.
-fn write_text_content(buf: &mut LatexBuffer, text: &str, monospace: bool) {
+/// Text in a text box. A backslash is `$\backslash$` (see [`escape`]), except
+/// in bold text, where that math symbol would not be bold: there it stays
+/// `\textbackslash{}`, which MathJax 4 lacks.
+fn write_text_content(buf: &mut LatexBuffer, text: &str, monospace: bool, bold: bool) {
     let place = if monospace {
         Place::Monospace
     } else {
@@ -5469,6 +5488,8 @@ fn write_text_content(buf: &mut LatexBuffer, text: &str, monospace: bool) {
             |buf: &LatexBuffer| buf.ends_with(['{', '}', '$']) || ends_with_control_symbol(buf);
         if is_joining_mark(ch) && (literal_marks || joins(buf)) {
             write_char_code(buf, ch, "{}");
+        } else if ch == '\\' && bold && !monospace {
+            buf.push_str(r"\textbackslash{}");
         } else if !write_char(buf, ch, place) {
             buf.report.char(ch);
             continue;
@@ -6807,7 +6828,7 @@ mod tests {
             ),
             (
                 r"\xymatrix{a\\[b]c}",
-                r"\begin{array}{c} a \\ \relax [b]c \end{array}",
+                r"\begin{array}{c} a \\[0pt] [b]c \end{array}",
             ),
             (
                 r"\begin{matrix}a\\{[}b]\end{matrix}",
@@ -6818,7 +6839,8 @@ mod tests {
                 r"\begin{aligned} a & = b \\ \mathord{[}c] & = d \end{aligned}",
             ),
             (r"a\\{[}b]", r"a\\ \mathord{[}b]"),
-            (r"a\\ \relax[b]", r"a\\ \relax [b]"),
+            (r"a\\ \relax[b]", r"a\\[0pt] [b]"),
+            (r"a\\[0pt] [b]", r"a\\[0pt] [b]"),
             // `\hline` already ends the break, and later cells are unaffected.
             (
                 r"\begin{array}{|c|}\hline a\\\hline{[}b]\end{array}",
@@ -6886,14 +6908,14 @@ mod tests {
         for (input, expected) in [
             (
                 r"\begin{array}{c}a\\\relax*b\end{array}",
-                r"\begin{array}{c} a \\ \relax * b \end{array}",
+                r"\begin{array}{c} a \\[0pt] * b \end{array}",
             ),
             (
                 r"\begin{matrix}a\\\relax*^2b\end{matrix}",
-                r"\begin{matrix} a \\ \relax *^{2}b \end{matrix}",
+                r"\begin{matrix} a \\[0pt] *^{2}b \end{matrix}",
             ),
-            (r"a\\\relax*b", r"a\\ \relax * b"),
-            (r"\left(a\\\relax*b\right)", r"\left( a\\ \relax *b \right)"),
+            (r"a\\\relax*b", r"a\\[0pt] * b"),
+            (r"\left(a\\\relax*b\right)", r"\left( a\\[0pt] *b \right)"),
             // A star later in the row is not at the break.
             (
                 r"\begin{array}{c}a\\b*c\end{array}",
@@ -6912,7 +6934,7 @@ mod tests {
         assert_eq!(first, normalized_latex(&first));
         assert_eq!(
             first,
-            r"{{}^{\prime}\mathord{\mid}}{\mathord{\text{\textbackslash{}midfle}}}^{\prime}o{e}^{\prime}"
+            r"{{}^{\prime}\mathord{\mid}}{\mathord{\text{$\backslash$midfle}}}^{\prime}o{e}^{\prime}"
         );
     }
 
@@ -7143,8 +7165,9 @@ mod tests {
         )]);
         let text_output = LatexWriter::write(&text, &config).unwrap();
         assert!(text_output.starts_with(r"\text{"), "{text_output}");
-        assert!(text_output.contains(r"\textasciitilde{}"), "{text_output}");
-        assert!(text_output.contains(r"\textasciicircum{}"), "{text_output}");
+        assert!(text_output.contains(r"\~{}"), "{text_output}");
+        assert!(text_output.contains(r"\^{}"), "{text_output}");
+        assert!(text_output.contains(r"$\backslash$"), "{text_output}");
         assert!(!text_output.contains(r"\char`"), "{text_output}");
     }
 

@@ -15,6 +15,13 @@ declares `amsmath`, `amssymb`, and `xcolor`, matching
 [LaTeX output](latex-output.md). Optional
 writer constructs require additional packages and are kept outside this gate.
 
+MathJax and KaTeX are not run by this script, because they need Node.js
+packages. The LaTeX writer's output was checked in MathJax 3.2.2, MathJax
+4.1.3 and KaTeX 0.16.47 under the configurations listed in
+[LaTeX output](latex-output.md#mathjax-katex-and-pdflatex); the commands
+it may emit are pinned, without a Node.js dependency, by
+`tests/latex_vocabulary.rs`, which `cargo test` runs.
+
 The MathML 3 and ECMA-376 schemas are intentionally kept outside the source
 tree. Set `MATHEMA_MATHML_XSD` to a local MathML 3 schema and
 `MATHEMA_OMML_XSD` to `shared-math.xsd`. The directory containing that file

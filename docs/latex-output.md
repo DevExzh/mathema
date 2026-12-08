@@ -38,3 +38,56 @@ are emitted with xcolor's `HTML` model, so they remain valid in this profile.
 
 External tool checks for this profile are described in
 [External compatibility checks](compatibility.md).
+
+## MathJax, KaTeX and pdfLaTeX
+
+The default profile's output is meant to work unchanged in MathJax 3 and 4
+with their default TeX input, in KaTeX, and in pdfLaTeX with the packages
+above. `tests/latex_vocabulary.rs` pins every command and environment the
+writer was seen to emit: a new one fails that test until it is checked in
+these engines and listed. The writer's choices for portability:
+
+- In text, a backslash is `$\backslash$`, a caret `\^{}` and a tilde
+  `\~{}`: MathJax 4's text macros have no `\textbackslash`,
+  `\textasciicircum` or `\textasciitilde`. Bold text keeps
+  `\textbackslash{}` (the math symbol would not be bold), which MathJax 4
+  shows in red.
+- A row break before `[` or `*` is `\\[0pt]`, which in TeX is the same as
+  `\\`. No output uses `\relax` as a separator, except undefined commands
+  written with `UndefinedCommands::Keep`; MathJax has no `\relax`, so
+  define it there as an empty macro (`tex: {macros: {relax: ''}}`) if you
+  use that mode.
+- Negated relations without a command in all engines are `\not\subset`,
+  `\not\supset`, `\not\equiv` and `\not\ni`.
+- `\left`, `\middle` and `\right` take only TeX's delimiters; other fence
+  characters are written as `\mathopen{…}`/`\mathclose{…}` atoms next to a
+  null delimiter `.`.
+
+Some commands have no portable spelling of the same meaning and width. The
+writer keeps TeX's and KaTeX's, and these constructs depend on the engine:
+
+| Commands | Missing in | Remedy |
+|---|---|---|
+| `\coloneqq`, `\Coloneqq`, `\eqqcolon`, `\coloneq`, `\eqcolon`, `\dblcolon`, `\colonapprox`, `\colonsim` and their capitals, `\approxcolon`, `\simcolon`, `\vcentcolon`; `\overbracket`, `\underbracket`; `dcases`, `dcases*`, `rcases`, `rcases*`, `drcases`, `matrix*`, `smallmatrix*` | MathJax default; pdfLaTeX without `mathtools` | MathJax's `mathtools` extension (`[tex]/mathtools`; it lacks `\vcentcolon`, and MathJax 3's lacks `\approxcolon`, `\simcolon`); `\usepackage{mathtools}`. KaTeX lacks `smallmatrix*`. |
+| `\cancel`, `\bcancel`, `\xcancel`, `\boldsymbol`, `\textcolor`, `\colorbox`, `\fcolorbox` | MathJax with only `base` and `ams` | The default configuration autoloads them. |
+| `\copyright`, `\pounds`, `\dag`, `\ddag` | MathJax | |
+| `\degree` | MathJax default; pdfLaTeX without `gensymb` | MathJax's `gensymb` extension; `\usepackage{gensymb}`. |
+| `\char`, `\footnotesize`, `\oiint`, `\oiiint` | MathJax 3 (`\oiint`, `\oiiint`: pdfLaTeX without `esint`) | MathJax 4 has them. |
+| `\iddots` | MathJax 3, KaTeX, pdfLaTeX without `mathdots` | |
+| `\Arrowvert`, `\arrowvert`, `\bracevert`, `\iiiint`, `\idotsint` | KaTeX 0.16.47 | |
+| `\angl`, `\Overrightarrow`, `\overgroup`, `\undergroup`, `\overleftharpoon`, `\overrightharpoon`, `\overlinesegment`, `\underlinesegment`, `\utilde`, `\widecheck`, `\llbracket`, `\rrbracket`, `\lBrace`, `\rBrace`, `\imageof`, `\origof`, `\minuso`, `\approxcoloncolon`, `\simcoloncolon` | MathJax; pdfLaTeX without a package that defines them | KaTeX extensions with no standard package. |
+| `\centernot`, `\cellcolor`, `\multicolumn`, `\reflectbox`, `\mathreflectbox`, `\raisebox`, `\mapsfrom`, `\varointclockwise`, `\ointctrclockwise` | Varies: MathJax and KaTeX lack most; `\centernot` and `\cellcolor` are MathJax extensions (`centernot`, `colortbl`) | `centernot`, `colortbl`, `graphicx`, `stmaryrd`, `esint` in pdfLaTeX. |
+
+Other limits: MathJax 3 without its `textmacros` extension shows the
+contents of `\text{…}` verbatim, so text-mode spellings such as `\^{}` or
+`$\backslash$` appear as typed; MathJax 4 loads `textmacros` by default.
+KaTeX rejects a large operator written bare as a script (`x_\sum`, which TeX
+and MathJax accept) and a combining mark directly after `$` or `{` in text.
+
+These results are from MathJax 3.2.2 (`mathjax-full`) and 4.1.3
+(`@mathjax/src`) with the `input/tex` component's default packages
+(autoload, noundefined, newcommand, require, configmacros; textmacros in 4)
+and separately with only `base` and `ams`, from KaTeX 0.16.47
+(`throwOnError`, strict warnings recorded), and from pdfLaTeX (TeX Live)
+with `amsmath`, `amssymb`, `xcolor` and the optional packages above. See
+[External compatibility checks](compatibility.md).

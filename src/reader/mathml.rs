@@ -8380,10 +8380,7 @@ mod tests {
         let xml = r#"<math><mtable><mtr><mi>x</mi></mtr><mtr><mtd columnalign="right"><mtext>A#--B\c</mtext></mtd></mtr></mtable></math>"#;
         let parsed = crate::from_mathml(xml).unwrap();
         let latex = parsed.to_latex().unwrap();
-        assert!(
-            latex.contains(r"\text{A\#-{}-B\textbackslash{}c}"),
-            "{latex}"
-        );
+        assert!(latex.contains(r"\text{A\#-{}-B$\backslash$c}"), "{latex}");
         let recovered = crate::from_latex(&latex).unwrap().to_mathml().unwrap();
         assert!(recovered.contains(r"<mtext>A#--B\c</mtext>"), "{recovered}");
     }

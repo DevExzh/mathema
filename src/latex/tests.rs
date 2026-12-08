@@ -2353,7 +2353,7 @@ fn scripted_base_before_a_script_without_a_base_is_idempotent() {
         (
             &default,
             "2eg\\gg\\chooeHcu~\\{$_-_-",
-            r"2eg\gg \mathord{\text{\textbackslash{}chooeHcu}}\ \{{}_{-}{}_{-}",
+            r"2eg\gg \mathord{\text{$\backslash$chooeHcu}}\ \{{}_{-}{}_{-}",
         ),
         (&keep, r"\foo \{ {}^2 '", r"\foo\{{}^{2}{}^{\prime}"),
         (&default, r"\{^2 {}^3", r"\{^{2}{}^{3}"),

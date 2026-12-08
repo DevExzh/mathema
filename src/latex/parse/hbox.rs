@@ -169,6 +169,24 @@ impl LatexCompactParser {
                 rest = remaining;
                 continue;
             }
+            // The LaTeX writer's spelling of a backslash in text, which every
+            // engine reads: one literal character of this run. In bold and
+            // typewriter text the math symbol is another glyph than the
+            // text's, and the writer spells it otherwise.
+            if token == "$"
+                && !matches!(
+                    style,
+                    TextStyle::Bold
+                        | TextStyle::BoldItalic
+                        | TextStyle::SansSerifBold
+                        | TextStyle::SansSerifBoldItalic
+                        | TextStyle::Monospace
+                )
+                && let Some(remaining) = after.strip_prefix(TEXT_BACKSLASH_MATH)
+            {
+                rest = remaining;
+                continue;
+            }
             let close = match token {
                 "$" => Some("$"),
                 r"\(" => Some(r"\)"),
