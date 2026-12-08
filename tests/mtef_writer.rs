@@ -206,6 +206,23 @@ const BOTH: &[&str] = &[
     r"\int\limits_0^1 f",
     r"\sum\nolimits_{i} x",
     r"\bigoplus_{i} V_i",
+    // Large operators without a template of their own, held in the
+    // general big-operator template; bboldx's `\bbsum` has no LaTeX name of
+    // its own (it is written `\mathop{⅀}`).
+    r"\bbsum x",
+    r"\bbsum_{i=1}^{n} x_i",
+    r"\bbsum\nolimits_{i} x",
+    r"\mathop{⅀}{{}_1}^3",
+    r"\mathop{⅀}{{}_1^2}^3",
+    r"\bigodot_i x",
+    r"\bigotimes_i x",
+    r"\biguplus_i x",
+    r"\bigsqcup_i x",
+    r"\bigvee_i x",
+    r"\bigwedge_i x",
+    r"\oiint_S f",
+    r"\oiiint_V f",
+    r"\intop x",
     r"\lim_{x\to 0} \frac{\sin x}{x}",
     r"\max_{a} b",
     r"\limsup_{n} a_n",

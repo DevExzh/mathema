@@ -17,6 +17,12 @@ const SHAPES: &[&str] = &[
     r"\sum_1a",
     r"{\lim\iint}\prod",
     r"x{\oint\text{a}\text{}}y",
+    // Settled at trip 4 through MTEF, whose reader took bboldx's ⅀ for an
+    // ordinary symbol.
+    r"\mathop{⅀}{{}_1}^3",
+    r"\mathop{⅀}{{}_1^2}^3",
+    r"\bbsum'_/'_''",
+    r"\bbsum x",
     // Settle at the last trip their route allows.
     r"\C",
     r"\erf",

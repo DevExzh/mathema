@@ -1370,6 +1370,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The MTEF reader reads bboldx's ⅀ (`\bbsum`, `\mathop{⅀}`) in MTEF 5's
+  general big-operator template as the large operator the LaTeX reader
+  reads, as it reads `\sum` (it read an ordinary ⅀ beside its body, which
+  lost the operator's spacing and centring, and a group of leading scripts
+  after it changed on three trips through MTEF before it settled).
 - An `<mo>` of several operator glyphs that no package names as one symbol
   (`≈≈`, `::=`, `−−`) is written to LaTeX as its class atom around each
   glyph's command (`\mathrel{\approx\approx}`, `\mathrel{::=}`,
