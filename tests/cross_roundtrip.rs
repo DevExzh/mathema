@@ -23,6 +23,18 @@ const SHAPES: &[&str] = &[
     r"\mathop{⅀}{{}_1^2}^3",
     r"\bbsum'_/'_''",
     r"\bbsum x",
+    // Grew by two `\hspace{0.1667em}` on every LaTeX → MathML → LaTeX trip:
+    // the reader took an operator name's thin spaces on a colon for its
+    // author's.
+    r"\operatorname{:}x",
+    r"\operatorname*{:}x",
+    r"a\operatorname{:}b",
+    r"\operatorname{:}_a^b x",
+    r"\operatorname{=}x",
+    r"\operatorname{,}x",
+    r"\operatorname{+}x",
+    r"\operatorname{a:b}x",
+    r"\mathop{:}x",
     // Settle at the last trip their route allows.
     r"\C",
     r"\erf",

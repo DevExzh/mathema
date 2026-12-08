@@ -5,9 +5,11 @@
 //! itself, up to [`TRIPS`] times with [`mathema::convert_with`], the path of
 //! [`mathema::convert`] (which refuses a tree too deep before it normalizes).
 //! The outputs must reach a fixed point by the trip [`Route::settles_by`] sets,
-//! must not cycle, and must not grow on every trip.
+//! must not cycle, and must not grow on every trip. The input's first
+//! conversion may only fail where it is refused: unread, beyond a limit, or
+//! not representable in the format.
 
-use mathema::{Config, Format, Strictness, convert_with, from_latex_with};
+use mathema::{Config, Error, Format, Strictness, convert_with, from_latex_with};
 
 /// How many trips a route makes at most.
 pub const TRIPS: usize = 5;
@@ -79,15 +81,35 @@ pub struct Trace {
     pub failure: Option<(usize, String)>,
 }
 
-/// Make the trips of `route` from LaTeX `input`; `None` when the input is not
-/// converted at all.
+/// Whether the input's first conversion refuses it rather than fails: the
+/// LaTeX is not read, a limit is reached, or the format cannot hold it.
+pub fn refused(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::LatexParse { .. }
+            | Error::Unsupported(_)
+            | Error::InputTooLarge { .. }
+            | Error::LimitExceeded { .. }
+            | Error::OutputLimit { .. }
+    )
+}
+
+/// Make the trips of `route` from LaTeX `input`; `None` when the input is
+/// [`refused`]. Any other error of the first conversion is a failure of
+/// trip 0.
 pub fn trips(input: &str, route: Route, config: &Config) -> Option<Trace> {
     let (format, first) = match route {
         Route::Via(format) => (format, input.to_owned()),
-        Route::Within(format) => (
-            format,
-            convert_with(input, Format::LaTeX, format, config).ok()?,
-        ),
+        Route::Within(format) => match convert_with(input, Format::LaTeX, format, config) {
+            Ok(first) => (format, first),
+            Err(error) if refused(&error) => return None,
+            Err(error) => {
+                return Some(Trace {
+                    outputs: vec![input.to_owned()],
+                    failure: Some((0, error.to_string())),
+                });
+            },
+        },
     };
     let mut outputs = Vec::with_capacity(TRIPS + 1);
     outputs.push(first);
@@ -97,8 +119,7 @@ pub fn trips(input: &str, route: Route, config: &Config) -> Option<Trace> {
         let next = match route {
             Route::Via(_) => match convert_with(last, Format::LaTeX, format, config) {
                 Ok(text) => convert_with(&text, format, Format::LaTeX, config),
-                // The input itself is refused.
-                Err(_) if trip == 1 => return None,
+                Err(error) if trip == 1 && refused(&error) => return None,
                 Err(error) => Err(error),
             },
             Route::Within(_) => convert_with(last, format, format, config),

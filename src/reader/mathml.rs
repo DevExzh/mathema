@@ -3074,6 +3074,11 @@ impl<'a> MathmlCompactParser<'a> {
         {
             kind = SymbolKind::Ordinary;
         } else if name == ":"
+            && !(attrs.named_operator
+                && crate::unicode::operators::has_operator_name_spaces(
+                    get_attr(start, "lspace").as_deref(),
+                    get_attr(start, "rspace").as_deref(),
+                ))
             && let Some(spaces) = self.authored_colon_spaces(start)
         {
             // Unspaced, between its own spaces.

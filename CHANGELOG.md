@@ -1388,6 +1388,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The MathML reader reads the thin spaces the writer gives an operator name
+  of a colon (`\operatorname{:}`, `<mo data-mathema-operator="name"
+  lspace="0.1667em" rspace="0.1667em">:</mo>`) as the name's own, as it does
+  for `\operatorname{=}`. It read them as an author's spaces around the
+  colon, so each trip through MathML added two `\hspace{0.1667em}`. A
+  colon between other spaces still keeps them.
 - The MTEF reader reads bboldx's ⅀ (`\bbsum`, `\mathop{⅀}`) in MTEF 5's
   general big-operator template as the large operator the LaTeX reader
   reads, as it reads `\sum` (it read an ordinary ⅀ beside its body, which

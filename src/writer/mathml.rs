@@ -2851,9 +2851,8 @@ fn is_ordinary_bar(kind: SymbolKind, text: &str) -> bool {
     kind == SymbolKind::Fence && matches!(text, "|" | "‖")
 }
 
-/// TeX's space around a relation, and its `\,`.
+/// TeX's space around a relation.
 const THICK_SPACE: &str = "0.2778em";
-const THIN_SPACE: &str = "0.1667em";
 
 fn write_symbol_marked(
     w: &mut XmlWriter,
@@ -3539,8 +3538,8 @@ fn operator_attributes(
     if needs_operator_marker(name, limits, scripted) {
         attribute("data-mathema-operator", "name");
     }
-    attribute("lspace", THIN_SPACE);
-    attribute("rspace", THIN_SPACE);
+    attribute("lspace", crate::unicode::operators::OPERATOR_NAME_SPACE);
+    attribute("rspace", crate::unicode::operators::OPERATOR_NAME_SPACE);
 }
 
 /// Whether a function is `<mi>name</mi>`, with U+2061 after it and its
