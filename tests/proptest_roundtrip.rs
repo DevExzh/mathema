@@ -270,6 +270,17 @@ fn arb_roundtrip_node() -> impl Strategy<Value = MathNode> {
                 .prop_map(|(op, limits, sub, sup, body)| MathNode::nary(op, Some(sub), Some(sup), body, limits)),
             1 => prop::collection::vec(inner.clone(), 1..=3)
                 .prop_map(MathNode::Row),
+            // Horizontal braces, operators whose scripts are limits unless
+            // `\nolimits` puts them beside.
+            1 => (inner.clone(), prop::sample::select(vec![
+                ('\u{23B4}', AccentPosition::Above),
+                ('\u{23B5}', AccentPosition::Below),
+                ('\u{23DE}', AccentPosition::Above),
+                ('\u{23DF}', AccentPosition::Below),
+            ]))
+                .prop_map(|(base, (brace, position))| MathNode::accent(base, brace, position, true)),
+            1 => prop::collection::vec(inner.clone(), 1..=2)
+                .prop_map(|nodes| MathNode::Styled(TextStyle::Bold, nodes)),
         ]
     })
 }

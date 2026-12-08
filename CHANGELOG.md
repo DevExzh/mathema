@@ -1388,6 +1388,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The LaTeX writer writes scripts beside a horizontal brace or bracket as
+  the operator it is with `\nolimits` (`\overbracket{x}\nolimits_o`), as the
+  reader reads it, and no longer in a group (`{\overbracket{x}}_o`), which
+  is an ordinary atom: it lost the operator's spacing, and a group around
+  it (`K{\overbracket{x}\nolimits_o.}`) was dropped on the second write.
 - The MathML reader reads the thin spaces the writer gives an operator name
   of a colon (`\operatorname{:}`, `<mo data-mathema-operator="name"
   lspace="0.1667em" rspace="0.1667em">:</mo>`) as the name's own, as it does
