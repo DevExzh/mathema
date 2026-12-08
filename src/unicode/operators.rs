@@ -509,6 +509,20 @@ pub(crate) fn mo_texclass_overrides(
     is_plain_listed_kind(class.listed)
 }
 
+/// The `lspace` and `rspace` the MathML writer gives the `<mo>` of an
+/// operator name (`data-mathema-operator="name"`): TeX's thin space beside an
+/// operator atom.
+pub(crate) const OPERATOR_NAME_SPACE: &str = "0.1667em";
+
+/// Whether an `<mo>` marked as an operator name has only the spaces the
+/// writer gives every operator name, which are the name's own and not an
+/// author's spacing of its glyph (a colon between its author's spaces).
+pub(crate) fn has_operator_name_spaces(lspace: Option<&str>, rspace: Option<&str>) -> bool {
+    [lspace, rspace]
+        .iter()
+        .all(|side| side.is_some_and(|value| value.trim() == OPERATOR_NAME_SPACE))
+}
+
 /// Whether zero `lspace` and `rspace` make an `<mo>` ordinary. A lone glyph
 /// the list has keeps its reading, except a colon (KaTeX's `{:}`). Any other
 /// text is judged as a whole: a run of operator glyphs or a relation a
