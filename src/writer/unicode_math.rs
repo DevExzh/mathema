@@ -8788,13 +8788,24 @@ fn write_nodes_c_tracking(
 thread_local! {
     /// Calls of [`row_edges`] and [`row_edges_c`] on this thread.
     static ROW_EDGES_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The calls a test allows before [`count_row_edges_call`] panics, so a
+    /// return of exponential work fails at once instead of running for ages.
+    static ROW_EDGES_BUDGET: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
 }
 
-/// Counts a call of [`row_edges`] or [`row_edges_c`] (in tests).
+/// Counts a call of [`row_edges`] or [`row_edges_c`] (in tests), panicking
+/// past the test's budget.
 #[inline]
 fn count_row_edges_call() {
     #[cfg(test)]
-    ROW_EDGES_CALLS.with(|calls| calls.set(calls.get() + 1));
+    {
+        let calls = ROW_EDGES_CALLS.with(|calls| {
+            calls.set(calls.get() + 1);
+            calls.get()
+        });
+        let budget = ROW_EDGES_BUDGET.with(std::cell::Cell::get);
+        assert!(calls <= budget, "row_edges called over {budget} times");
+    }
 }
 
 /// The edges a row of nodes written one after another starts and ends with,
@@ -9676,10 +9687,22 @@ mod tests {
                 63,
             ),
         ];
-        fn steps(write: impl FnOnce()) -> usize {
+        /// The calls `write` makes, panicking as soon as they pass `budget`.
+        fn calls(what: &str, budget: usize, write: impl FnOnce()) -> usize {
             ROW_EDGES_CALLS.with(|calls| calls.set(0));
-            write();
-            ROW_EDGES_CALLS.with(std::cell::Cell::get)
+            ROW_EDGES_BUDGET.with(|limit| limit.set(budget));
+            let written = std::panic::catch_unwind(std::panic::AssertUnwindSafe(write));
+            ROW_EDGES_BUDGET.with(|limit| limit.set(usize::MAX));
+            let calls = ROW_EDGES_CALLS.with(std::cell::Cell::get);
+            if let Err(panic) = written {
+                let message = panic
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+                    .or_else(|| panic.downcast_ref::<&str>().copied())
+                    .unwrap_or("");
+                panic!("{what}: {message} ({calls} calls)");
+            }
+            calls
         }
         use crate::reader::Reader;
         let run = || {
@@ -9701,19 +9724,15 @@ mod tests {
                 };
                 let result = result.unwrap_or_else(|e| panic!("{open}: {e}"));
                 let expr = heap.unwrap_or_else(|e| panic!("{open}: {e}")).expr;
-                let compact = steps(|| drop(result.to_unicode_math().unwrap()));
-                let tree = steps(|| drop(UnicodeMathWriter::write(&expr, &config).unwrap()));
                 // Each level asks once about each row below it: about
                 // `depth²` calls in all (`2^depth` before).
-                let bound = 4 * depth * depth;
-                assert!(
-                    compact <= bound,
-                    "{open} (compact): {compact} calls at depth {depth}"
-                );
-                assert!(
-                    tree <= bound,
-                    "{open} (tree): {tree} calls at depth {depth}"
-                );
+                let budget = 4 * depth * depth;
+                calls(&format!("{open} (compact)"), budget, || {
+                    drop(result.to_unicode_math().unwrap());
+                });
+                calls(&format!("{open} (tree)"), budget, || {
+                    drop(UnicodeMathWriter::write(&expr, &config).unwrap());
+                });
             }
         };
         std::thread::Builder::new()

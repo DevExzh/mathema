@@ -1,9 +1,14 @@
-//! Every writer takes time bounded by a polynomial in the nesting of its
-//! input. The UnicodeMath writer once took time doubling with each level of
-//! a row holding only a row (`\textstyle{\textstyle{…}}`, a MathML `<mrow>`
-//! around an `<apply>`, `<lambda>` or `<mlongdiv>`): a minute at 32 levels,
-//! far longer than the age of the universe at 64. (The exact work bound is a
-//! unit test of the writer, which counts its steps.)
+//! Every writer takes time bounded by a polynomial in the nesting of the
+//! shapes below: rows holding only a row and their neighbours. This is no
+//! claim for every shape: the LaTeX writer's `write_expr` still takes time
+//! doubling every three levels of some mixed MathML nestings (`<mrow>` with
+//! `<mo>∑</mo>`, `<apply><power/>`, `<mmultiscripts>` with `<mprescripts/>`),
+//! a known open bug. The UnicodeMath writer once took time
+//! doubling with each level of a row holding only a row
+//! (`\textstyle{\textstyle{…}}`, a MathML `<mrow>` around an `<apply>`,
+//! `<lambda>` or `<mlongdiv>`): a minute at 32 levels, far longer than the age
+//! of the universe at 64. (The exact work bound is a unit test of the writer,
+//! which counts its calls.)
 
 use std::sync::mpsc;
 use std::time::Duration;
@@ -14,9 +19,9 @@ use mathema::reader::latex::LatexReader;
 use mathema::reader::mathml::MathmlReader;
 use mathema::{ConvertResult, Format, MathExpr};
 
-/// Generous bound for every conversion below in an unoptimized build; each
-/// takes milliseconds.
-const BUDGET: Duration = Duration::from_secs(120);
+/// Generous bound for every conversion of one shape below in an unoptimized
+/// build; all of them take a few milliseconds.
+const BUDGET: Duration = Duration::from_secs(15);
 
 /// (format, open, close, deepest nesting the reader accepts up to 64)
 const NESTS: &[(&str, &str, &str, usize)] = &[
@@ -116,7 +121,7 @@ fn write_all(result: &ConvertResult, expr: &MathExpr) {
 }
 
 #[test]
-fn every_writer_takes_polynomial_time_in_the_nesting() {
+fn writers_take_polynomial_time_in_nested_rows() {
     for &(format, open, close, depth) in NESTS {
         let (done, finished) = mpsc::channel();
         // Left running on failure: the test process ends with the test.
