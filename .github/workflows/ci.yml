@@ -271,7 +271,8 @@ jobs:
       - name: Run each fuzz target briefly
         # -timeout: an input taking over 25 s fails the run (libFuzzer's
         # default, 1200 s, would let a slow input pass unnoticed). Local
-        # campaigns use 10 s; hosted runners are slower.
+        # campaigns use 10 s; hosted runners are slower. libFuzzer checks
+        # every 13 s, so a hang is reported 25-38 s in.
         run: |
           for target in $(cargo +nightly fuzz list); do
             echo "::group::fuzz $target"
