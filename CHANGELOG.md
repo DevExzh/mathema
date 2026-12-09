@@ -1427,6 +1427,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reported (a fuzz input of `fuzz_unicode_math_roundtrip`). Each glyph of
   such a run that is not an ordinary symbol of its own is now written in a
   group of its own inside the run's group (`〖〖=〗∂〗`).
+- UnicodeMath reads an accent after primes as a script as the last
+  prime's accent, as it does elsewhere. `x_′̂` was read as `x_′` followed by
+  the combining hat as text, though `′̂` is an accent on the prime, so
+  `-┬(′̂)`, written `-┬′̂`, read back as an accent over `-┬′` (a fuzz input of
+  `fuzz_unicode_math_roundtrip`).
 - UnicodeMath breaks a letter from a letter with a script after it where
   the two make a function name. `l{n}_{n}` was written `ln_n`, which reads
   back as the function `ln` with a subscript, with no loss reported; it is

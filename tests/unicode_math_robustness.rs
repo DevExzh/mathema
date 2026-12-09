@@ -480,6 +480,26 @@ fn a_letter_before_a_scripted_letter_makes_no_name() {
     assert_eq!(settles("l n_n"), "l n_n");
 }
 
+/// A combining accent after a prime is an accent on the prime (`′̂`), but
+/// as a script the reader took the primes alone and the accent as text after
+/// them, so `-┬(′̂)`, written `-┬′̂`, read back as an accent over `-┬′`
+/// (`fuzz_unicode_math_roundtrip`, pieces `9c 7e af 90 7d fc`).
+#[test]
+fn an_accent_on_a_prime_script_stays_on_the_prime() {
+    assert_eq!(
+        pieces(&[0x9c, 0x7e, 0xaf, 0x90, 0x7d, 0xfc]),
+        "-┬('\u{302})"
+    );
+    assert_eq!(support::check("-┬('\u{302})", Format::UnicodeMath), None);
+    for (input, written) in [
+        ("x┬('\u{302})", "x┬′\u{302}"),
+        ("x_(′\u{302})", "x_′\u{302}"),
+        ("x^(′′\u{302})", "x′^′\u{302}"),
+    ] {
+        assert_eq!(settles(input), written, "{input}");
+    }
+}
+
 /// A run of operator glyphs that is one ordinary atom but holds glyphs of
 /// other classes (`\mathord{\mathord{=}\partial}`, the symbol `=∂`) is not
 /// read back from its plain group, `〖=∂〗`, whose `=` is a relation spaced

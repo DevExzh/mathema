@@ -1894,9 +1894,14 @@ impl CompactParser {
         {
             return Ok(colored);
         }
-        // A run of primes is one argument (`x^′′`), as after a base.
+        // A run of primes is one argument (`x^′′`), as after a base. An
+        // accent suffix is the last prime's, as anywhere else (`′̂`), not
+        // text after the script (`x_′̂`).
         if input.starts_with(is_prime) {
-            let (rest, primes) = self.parse_primes(input);
+            let (mut rest, mut primes) = self.parse_primes(input);
+            if let Some(last) = primes.last_mut() {
+                (rest, *last) = self.with_accents(rest, *last);
+            }
             return Ok((rest, self.flatten_single(&primes)));
         }
         // Combining and wide accent suffixes are part of a single
@@ -4526,6 +4531,21 @@ fn classify_unicode_symbol(ch: char) -> SymbolKind {
 #[cfg(test)]
 mod tests {
     use super::{is_math_digit, is_number_char, math_number_len};
+
+    /// An accent suffix after primes as a script is the last prime's, as it
+    /// is in parentheses and outside a script.
+    #[test]
+    fn an_accent_after_primes_in_a_script_is_the_last_primes() {
+        let mathml = |input: &str| {
+            crate::from_unicode_math(input)
+                .unwrap()
+                .to_mathml()
+                .unwrap()
+        };
+        assert_eq!(mathml("x_′\u{302}"), mathml("x_(′\u{302})"));
+        assert_eq!(mathml("x^′′\u{302}"), mathml("x^(′′\u{302})"));
+        assert_eq!(mathml("-┬′\u{302}"), mathml("-┬(′\u{302})"));
+    }
 
     /// [`super::number_across`] as it was, reading every number from the
     /// start of the run of number characters before.
