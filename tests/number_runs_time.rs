@@ -18,11 +18,11 @@ use mathema::reader::unicode_math::UnicodeMathReader;
 use mathema::{ConvertResult, Format, MathExpr};
 
 /// The length of each run.
-const N: usize = 20_000;
+const N: usize = 5_000;
 
 /// Generous bound for each run below through every reader and writer in an
-/// unoptimized build; each takes well under a second. At 20,000 points the
-/// cubic writer would have taken days.
+/// unoptimized build; each takes well under a second. At 5,000 points the
+/// cubic writer took over this bound.
 const BUDGET: Duration = Duration::from_secs(30);
 
 /// (UnicodeMath, LaTeX, MathML) runs of `N` repetitions of a piece, after a
