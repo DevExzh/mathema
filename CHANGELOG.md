@@ -2175,6 +2175,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   without reading input (a 128 KiB input used about 1.9 GB). Cells are now
   only created for records that are present, and node count and nesting depth
   are bounded by `Config`.
+- The UnicodeMath writer took time cubic in a run of points written one by
+  one (`....`, LaTeX `{.}{.}`, MathML `<mo>.</mo><mo>.</mo>`) and quadratic in
+  one after a digit or a run of backslashes: after each node it asked whether
+  the reader would read a number across, reading every number from the start
+  of the run again, point by point. 1,080 points took 20 s in a fuzzing build
+  and 1,600 took 1.2 s optimized; the input limit allowed hours. It now looks
+  back only as far as the number that could go on, and remembers the runs of
+  points and backslashes it has found, so the work is linear (20,000 points:
+  under a millisecond). Output is unchanged.
 - The UnicodeMath reader backtracked exponentially: an unclosed bracket under
   a script, n-ary operator, radical or matrix was parsed again by every
   fallback at every nesting level (an 830-byte input used 10 GB and nested
