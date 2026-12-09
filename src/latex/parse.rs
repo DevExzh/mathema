@@ -2726,6 +2726,84 @@ pub(crate) fn reads_as_undefined_command(spelling: &str) -> bool {
         if arena.undefined_command(*only) == Some(spelling))
 }
 
+/// The rest of a run of numbers parted only by white space (`1 2 3`), after
+/// its first number, by address in the text being parsed: see
+/// `LatexCompactParser::note_digit_run`.
+struct DigitRun {
+    /// The start of the second part and of the last.
+    start: usize,
+    last: usize,
+    /// The end of the last part, and of the text.
+    end: usize,
+    text_end: usize,
+    /// The decimal point of the last part but one with a decimal point.
+    second_last_dot: Option<usize>,
+    /// Whether U+2061 follows the run, perhaps opening a group.
+    applied_after: bool,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The parts of numbers and commands adding nothing to the list that
+    /// the reader has looked at on this thread.
+    static LOOK_AHEAD_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The steps a test allows before [`count_look_ahead_step`] panics, so
+    /// looking ahead over a run again for each of its parts fails at once
+    /// instead of running for ages.
+    static LOOK_AHEAD_BUDGET: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
+}
+
+/// Counts a step of looking ahead (in tests), panicking past the test's
+/// budget.
+#[inline]
+fn count_look_ahead_step() {
+    #[cfg(test)]
+    {
+        let steps = LOOK_AHEAD_STEPS.with(|steps| {
+            steps.set(steps.get() + 1);
+            steps.get()
+        });
+        let budget = LOOK_AHEAD_BUDGET.with(std::cell::Cell::get);
+        assert!(steps <= budget, "looked ahead over {budget} steps");
+    }
+}
+
+/// The end of the digits from `start` (a digit) with an optional decimal
+/// point and digits after it, and whether there is a point.
+fn number_part(bytes: &[u8], start: usize) -> (usize, bool) {
+    count_look_ahead_step();
+    let mut i = start;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        i += 1;
+    }
+    if i + 1 < bytes.len() && bytes[i] == b'.' && bytes[i + 1].is_ascii_digit() {
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_digit() {
+            i += 1;
+        }
+        return (i, true);
+    }
+    (i, false)
+}
+
+/// Past the spaces, tabs and line endings from `i`.
+fn past_line_space(bytes: &[u8], mut i: usize) -> usize {
+    while bytes
+        .get(i)
+        .is_some_and(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
+    {
+        i += 1;
+    }
+    i
+}
+
+/// Whether U+2061 comes next after white space, perhaps opening a group that
+/// the row it is in takes in (`1 2{⁡x}`).
+fn applies_after(text: &str) -> bool {
+    text.trim_start_matches([' ', '\t', '\r', '\n', '{'])
+        .starts_with('\u{2061}')
+}
+
 pub(crate) struct LatexCompactParser {
     pub(crate) arena: AstArena,
     depth: u32,
@@ -2777,6 +2855,14 @@ pub(crate) struct LatexCompactParser {
     /// Whether the element last read in a list is U+2061, so a number read
     /// next is its argument (see `parse_number`).
     applied: bool,
+    /// The run of digits parted by white space that `parse_number` read the
+    /// first part of alone last, so the rest is read without looking ahead
+    /// again. Boxed: most parses meet none.
+    digit_run: Option<Box<DigitRun>>,
+    /// The start and end of the run of commands TeX adds nothing to the list
+    /// for that `past_transparent_commands` read last, and the end of the
+    /// text it is in, by address.
+    transparent_run: std::cell::Cell<(usize, usize, usize)>,
     /// A row standing for a macro's expansion (`\mod{a+b}`), whose items
     /// join the list it is read in.
     spliced_row: Option<NodeId>,
@@ -2874,6 +2960,8 @@ impl LatexCompactParser {
             infix_reported: HashSet::new(),
             implicit_base_script: None,
             applied: false,
+            digit_run: None,
+            transparent_run: std::cell::Cell::new((0, 0, 0)),
             spliced_row: None,
             in_left_right: false,
             fence_list: false,
@@ -3925,13 +4013,7 @@ impl LatexCompactParser {
 
     #[cold]
     fn skip_transparent_commands<'a>(&self, input: &'a str, placement: bool) -> &'a str {
-        let mut rest = input;
-        while let Some(after) = TRANSPARENT_COMMANDS
-            .iter()
-            .find_map(|name| strip_control_word(rest, name))
-        {
-            rest = &after[skip_ws_bytes(after.as_bytes())..];
-        }
+        let rest = self.past_transparent_commands(input);
         if rest.len() != input.len()
             && (self.script_marker_at(rest).is_some()
                 || placement && consume_limit_modifiers(rest).1.is_some())
@@ -3940,6 +4022,33 @@ impl LatexCompactParser {
         } else {
             input
         }
+    }
+
+    /// `input` past the commands at its start that TeX adds nothing to the
+    /// list for, and the white space after each. Each of a run of them is
+    /// looked past in turn, so the end of the run is noted to be found again
+    /// from any command in it without reading the run again.
+    #[inline(never)]
+    fn past_transparent_commands<'a>(&self, input: &'a str) -> &'a str {
+        let address = input.as_ptr() as usize;
+        let text_end = address + input.len();
+        let (start, end, noted_end) = self.transparent_run.get();
+        if (start..end).contains(&address) && noted_end == text_end {
+            return &input[end - address..];
+        }
+        let mut rest = input;
+        while let Some(after) = TRANSPARENT_COMMANDS
+            .iter()
+            .find_map(|name| strip_control_word(rest, name))
+        {
+            count_look_ahead_step();
+            rest = &after[skip_ws_bytes(after.as_bytes())..];
+        }
+        if rest.len() != input.len() && self.in_open_buffer(input) {
+            self.transparent_run
+                .set((address, text_end - rest.len(), text_end));
+        }
+        rest
     }
 
     /// Report the equation metadata in `skipped`, the source
@@ -4635,57 +4744,43 @@ impl LatexCompactParser {
     /// parser that deep nesting repeats.
     #[inline(never)]
     fn parse_number<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
+        if let Some(first) = self.next_in_digit_run(input) {
+            let sid = self.arena.push_str(&input[..first]);
+            return Ok((
+                &input[first..],
+                self.arena.push_node(CompactNode::Number(sid)),
+            ));
+        }
         let bytes = input.as_bytes();
-        // Digits with an optional decimal point and digits after it, from
-        // `start` (a digit): their end and whether there is a point.
-        let part = |start: usize| {
-            let mut i = start;
-            while i < bytes.len() && bytes[i].is_ascii_digit() {
-                i += 1;
-            }
-            if i + 1 < bytes.len() && bytes[i] == b'.' && bytes[i + 1].is_ascii_digit() {
-                i += 1;
-                while i < bytes.len() && bytes[i].is_ascii_digit() {
-                    i += 1;
-                }
-                return (i, true);
-            }
-            (i, false)
-        };
-        let past_space = |mut i: usize| {
-            while bytes
-                .get(i)
-                .is_some_and(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
-            {
-                i += 1;
-            }
-            i
-        };
         // We know bytes[0] is a digit from byte dispatch.
-        let (first, mut point) = part(0);
+        let (first, mut point) = number_part(bytes, 0);
         // The parts after the first that join it: their starts and ends.
         let mut parts: SmallVec<[(usize, usize); 4]> = SmallVec::new();
         let mut end = first;
         loop {
-            let next = past_space(end);
+            let next = past_line_space(bytes, end);
             if next == end || !bytes.get(next).is_some_and(u8::is_ascii_digit) {
                 break;
             }
-            let (after, has_point) = part(next);
+            let (after, has_point) = number_part(bytes, next);
             // A script or a prime after the part is the part's alone, as
             // normalization does not join a scripted number.
             if point && has_point
-                || matches!(bytes.get(past_space(after)), Some(b'^' | b'_' | b'\''))
+                || matches!(
+                    bytes.get(past_line_space(bytes, after)),
+                    Some(b'^' | b'_' | b'\'')
+                )
             {
                 break;
             }
             parts.push((next, after));
             (end, point) = (after, point || has_point);
         }
-        // U+2061 may open a group that the row it is in takes in (`1 2{⁡x}`).
-        let ahead = input[end..].trim_start_matches([' ', '\t', '\r', '\n', '{']);
-        let applied = self.applied || ahead.starts_with('\u{2061}');
+        let applied = self.applied || applies_after(&input[end..]);
         let (end, sid) = if parts.is_empty() || !applied {
+            if !self.applied && matches!(bytes.get(first), Some(b' ' | b'\t' | b'\r' | b'\n')) {
+                self.note_digit_run(input, first);
+            }
             (first, self.arena.push_str(&input[..first]))
         } else {
             let mut number = String::from(&input[..first]);
@@ -4698,6 +4793,69 @@ impl LatexCompactParser {
             &input[end..],
             self.arena.push_node(CompactNode::Number(sid)),
         ))
+    }
+
+    /// After `parse_number` read the first part of `input` alone (it ends at
+    /// `first`) with no U+2061 before it: note the rest of the run of parts
+    /// parted only by white space, each of which is read next and would
+    /// otherwise look ahead to the end of the run again. The run ends before
+    /// a part with a script or a prime, where every look-ahead in it stops.
+    #[inline(never)]
+    fn note_digit_run(&mut self, input: &str, first: usize) {
+        let bytes = input.as_bytes();
+        let start = past_line_space(bytes, first);
+        if start == first || !bytes.get(start).is_some_and(u8::is_ascii_digit) {
+            return;
+        }
+        // The start of the last part, and the decimal points of the last two
+        // parts with one.
+        let (mut last, mut dots, mut end) = (start, [None; 2], first);
+        loop {
+            let next = past_line_space(bytes, end);
+            if next == end || !bytes.get(next).is_some_and(u8::is_ascii_digit) {
+                break;
+            }
+            let (after, _) = number_part(bytes, next);
+            if matches!(
+                bytes.get(past_line_space(bytes, after)),
+                Some(b'^' | b'_' | b'\'')
+            ) {
+                break;
+            }
+            if let Some(dot) = bytes[next..after].iter().position(|&b| b == b'.') {
+                dots = [dots[1], Some(next + dot)];
+            }
+            (last, end) = (next, after);
+        }
+        if end > first && self.in_open_buffer(input) {
+            let address = input.as_ptr() as usize;
+            self.digit_run = Some(Box::new(DigitRun {
+                start: address + start,
+                last: address + last,
+                end: address + end,
+                text_end: address + input.len(),
+                second_last_dot: dots[0].map(|dot| address + dot),
+                applied_after: applies_after(&input[end..]),
+            }));
+        }
+    }
+
+    /// The end of the number `parse_number` reads at `input` when that is in
+    /// the run [`note_digit_run`](Self::note_digit_run) noted last and is
+    /// read alone, found without looking ahead: what follows joins it only
+    /// if U+2061 follows the run, another part follows, and two decimal
+    /// points do not, which would end the number before the second.
+    fn next_in_digit_run(&self, input: &str) -> Option<usize> {
+        let run = self.digit_run.as_ref()?;
+        let address = input.as_ptr() as usize;
+        let alone = !run.applied_after
+            || address >= run.last
+            || run.second_last_dot.is_some_and(|dot| address < dot);
+        (!self.applied
+            && alone
+            && (run.start..run.end).contains(&address)
+            && address + input.len() == run.text_end)
+            .then(|| number_part(input.as_bytes(), 0).0)
     }
 
     /// Parse a single letter as an identifier.
@@ -11005,5 +11163,56 @@ mod tests {
                 "{source}: {latex}"
             );
         }
+    }
+
+    /// Reading a run of numbers parted by white space, or of commands adding
+    /// nothing to the list, looks at each of its parts a few times, not once
+    /// for each part before it: 5,000 numbers once took 12.5 million steps.
+    #[test]
+    fn runs_are_looked_ahead_over_in_linear_steps() {
+        use super::{LOOK_AHEAD_BUDGET, LOOK_AHEAD_STEPS};
+        const PARTS: usize = 5_000;
+        let f = '\u{2061}';
+        let runs = [
+            "1 ".repeat(PARTS),
+            "1\t".repeat(PARTS),
+            "1\r\n".repeat(PARTS),
+            "1.5 ".repeat(PARTS),
+            "1 2.5 ".repeat(PARTS / 2),
+            format!("{}2^n", "1 ".repeat(PARTS)),
+            format!("{}2'", "1 ".repeat(PARTS)),
+            format!("{}{f}x", "1 ".repeat(PARTS)),
+            format!("{}{f}x", "1.5 ".repeat(PARTS)),
+            format!("{f}{}", "1 ".repeat(PARTS)),
+            format!("{}{f}{}", "1 ".repeat(PARTS / 2), "1 ".repeat(PARTS / 2)),
+            format!("{}2{{{f}x}}", "1 ".repeat(PARTS)),
+            format!("\\mathrm{{{}}}", "1 ".repeat(PARTS)),
+            "\\relax".repeat(PARTS),
+            "\\nonumber ".repeat(PARTS),
+            "\\notag\\relax ".repeat(PARTS / 2),
+            format!("x{}^2", "\\relax ".repeat(PARTS)),
+        ];
+        let run = move || {
+            for input in &runs {
+                LOOK_AHEAD_STEPS.with(|steps| steps.set(0));
+                LOOK_AHEAD_BUDGET.with(|budget| budget.set(4 * PARTS));
+                let parsed = std::panic::catch_unwind(|| {
+                    super::parse_compact(input, &crate::error::Config::default())
+                });
+                LOOK_AHEAD_BUDGET.with(|budget| budget.set(usize::MAX));
+                let steps = LOOK_AHEAD_STEPS.with(std::cell::Cell::get);
+                let head: String = input.chars().take(24).collect();
+                match parsed {
+                    Ok(parsed) => drop(parsed.unwrap_or_else(|e| panic!("{head:?}: {e}"))),
+                    Err(_) => panic!("{head:?}…: over {} steps ({steps})", 4 * PARTS),
+                }
+            }
+        };
+        std::thread::Builder::new()
+            .stack_size(64 << 20)
+            .spawn(run)
+            .unwrap()
+            .join()
+            .unwrap();
     }
 }
