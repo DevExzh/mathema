@@ -262,3 +262,23 @@ fn an_empty_atom_with_a_script_is_not_a_leading_script() {
     assert_eq!(settles_from("{{}}^f x", Format::LaTeX), "〖〖〗〗^f x");
     assert_eq!(settles_from("{{}}_a x", Format::LaTeX), "〖〖〗〗_a x");
 }
+
+/// A backslash before a math digit longer than one byte (`\𝟿`, four bytes)
+/// escapes the whole character: writing a number after it found the number's
+/// start one byte into the digit and panicked.
+#[test]
+fn an_escaped_math_digit_is_one_character() {
+    use mathema::error::Config;
+    use mathema::reader::Reader;
+    use mathema::reader::unicode_math::UnicodeMathReader;
+    use mathema::writer::Writer;
+    use mathema::writer::unicode_math::UnicodeMathWriter;
+    for input in ["x\\\\𝟿\\\\", "x\\𝟿1", "1\\𝟏2", "a\\é3", "\\𝟿\\𝟿"] {
+        if let Ok(parsed) = UnicodeMathReader::parse(input, &Config::default()) {
+            let _ = UnicodeMathWriter::write(&parsed.expr, &Config::default());
+        }
+        for to in [Format::UnicodeMath, Format::MathML, Format::LaTeX] {
+            let _ = convert(input, Format::UnicodeMath, to);
+        }
+    }
+}

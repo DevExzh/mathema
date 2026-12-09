@@ -3639,9 +3639,10 @@ fn number_len(input: &str) -> usize {
 pub(crate) fn number_across(before: &str, after: &str) -> Option<usize> {
     let joins = |c: char| is_number_char(c) || is_math_digit(c);
     let mut kept = before.trim_end_matches(joins).len();
-    // A literal point (`\.`) is no number's.
+    // A literal point (`\.`) is no number's, nor is any other character a
+    // backslash escapes (`\𝟿`, four bytes long).
     if kept < before.len() && before[..kept].ends_with('\\') {
-        kept += 1;
+        kept += before[kept..].chars().next().map_or(0, char::len_utf8);
     }
     let tail = &before[kept..];
     let head = &after[..after.len() - after.trim_start_matches(joins).len()];

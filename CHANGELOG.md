@@ -1398,6 +1398,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Writing UnicodeMath no longer panics when a backslash escapes a character
+  longer than one byte before a number (`x\\𝟿\\`, `\𝟿1`): the number's
+  start was found one byte into the escaped character.
 - The name and the argument of a function application (U+2061) no longer
   take in the text or number beside them. Normalization joins neighbouring
   texts, numbers and the letters of a name, and an application is held flat
