@@ -370,6 +370,26 @@ pub(super) fn layout_nary(
     limits: LimitStyle,
     ctx: &LayoutCtx,
 ) -> LayoutBox {
+    // The operator is set first, then its body, then the two are put
+    // together: only this frame is on the stack while the body is laid out.
+    let operator = nary_operator(op, color, body, ctx);
+    let body_box = layout_node(body, ctx);
+    nary_with_body(op, sub, sup, limits, ctx, operator, body_box)
+}
+
+/// A large operator laid out before its body: the glyph, centered on the
+/// axis by `axis_delta`, at `op_size`, its italic correction `op_ic`, and the
+/// space after it.
+struct NaryOperator {
+    op_box: LayoutBox,
+    op_size: f64,
+    op_ic: f64,
+    axis_delta: f64,
+    thin_space: f64,
+}
+
+/// The operator of [`layout_nary`].
+fn nary_operator(op: char, color: Option<&str>, body: &MathNode, ctx: &LayoutCtx) -> NaryOperator {
     let p = &ctx.params;
     let size = ctx.size();
     // The space between the operator and its operand.
@@ -402,10 +422,37 @@ pub(super) fn layout_nary(
         0.0
     };
 
-    let body_box = layout_node(body, ctx);
     // Italic correction of the operator glyph (lost once it is wrapped in an
     // HBox), used to offset side-set scripts diagonally (e.g. integral limits).
     let op_ic = m.italic * op_size;
+    NaryOperator {
+        op_box,
+        op_size,
+        op_ic,
+        axis_delta,
+        thin_space,
+    }
+}
+
+/// The operator of [`layout_nary`] with its limits and laid-out body.
+fn nary_with_body(
+    op: char,
+    sub: Option<&MathNode>,
+    sup: Option<&MathNode>,
+    limits: LimitStyle,
+    ctx: &LayoutCtx,
+    operator: NaryOperator,
+    body_box: LayoutBox,
+) -> LayoutBox {
+    let NaryOperator {
+        op_box,
+        op_size,
+        op_ic,
+        axis_delta,
+        thin_space,
+    } = operator;
+    let p = &ctx.params;
+    let size = ctx.size();
     // Capture body dimensions before any move
     let body_w = body_box.width;
     let body_h = body_box.height;

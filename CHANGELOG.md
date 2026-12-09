@@ -2184,6 +2184,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   enforces `Config::max_nodes` and `Config::max_depth`, failing with
   `Error::LimitExceeded` in Strict and Lenient mode; nesting that used to fail
   with `Error::UnicodeMathParse` now reports `LimitKind::Depth`.
+- The UnicodeMath reader did not count a parenthesized denominator
+  (`1/(1/(1/(…`) as a level of nesting, so about 19 KB of input overflowed
+  an 8 MiB stack. It now counts the fraction above such a denominator, and
+  the n-ary operator above its n-aryand, as levels of the tree, and stops
+  reading past the depth limit (`1/(∑▒(1/(∑▒(…` stops after 64 of each).
+  Chains it reads in a loop (`1/1/1/…`, `a¦b¦c…`, a base with stacked
+  accents `x̂̂̂…` or forced bounds) built trees deeper than
+  `Config::max_depth`, which `UnicodeMathReader::parse` then overflowed the
+  stack converting, and that reader returned trees past the limit
+  (65 nested `■(` matrices, 129 nested `1/(`) that `from_unicode_math`
+  refused. Both now fail with `Error::LimitExceeded` of `LimitKind::Depth`,
+  `UnicodeMathReader::parse` exactly where `from_unicode_math` does, and a
+  chain of accents no longer recurses once per accent. Every input
+  `from_unicode_math` accepted is still accepted.
+- The deepest nesting each reader accepts now converts to every format and
+  renders on a quarter less than 2 MiB of stack (the default of a spawned
+  thread) in an unoptimized build, and on a quarter less than 1 MiB (the
+  WebAssembly default) in an optimized one, and so does input nested far
+  past the limit, which is refused. Unoptimized builds used up to 4.3 MiB
+  writing MathML at the limit, about 2.1 MiB reading LaTeX, normalizing or
+  refusing `∑▒(∑▒(…`, and 1.9 MiB laying out nested accents
+  (`\hat{\hat{…}}`) for `write_expr`; the most is now 1.33 MiB.
+  `tests/stack_budget.rs` fails with the name of the input and stage when a
+  change takes the margin away; CI runs it unoptimized and optimized.
 - The UnicodeMath writer took time doubling with each level of a row holding
   only a row: it asked such a row for the edges it starts and ends with, and
   each question asked the inner row both again. Nested style switches

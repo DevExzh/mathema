@@ -1177,15 +1177,17 @@ impl<'a> MathmlCompactParser<'a> {
                         && name == "mstyle"
                         && has_explicit_text_size(&e);
                     body_in_text_style |= text_sized;
+                    // One `?` for the four: each is a copy of the result in
+                    // this frame, which every nested element keeps.
                     let id = if text_sized && !empty {
-                        self.parse_mstyle(&e, true)?
+                        self.parse_mstyle(&e, true)
                     } else if in_semantics {
-                        self.content_child(name, &e, empty)?
+                        self.content_child(name, &e, empty)
                     } else if empty {
-                        self.parse_empty_element(name, &e)?
+                        self.parse_empty_element(name, &e)
                     } else {
-                        self.parse_element_by_name(name, &e)?
-                    };
+                        self.parse_element_by_name(name, &e)
+                    }?;
                     self.restore_style(previous);
                     let id = if empty
                         || self.named_identifiers.is_empty() && self.application.is_none()
@@ -3423,111 +3425,173 @@ impl<'a> MathmlCompactParser<'a> {
         start: &quick_xml::events::BytesStart<'_>,
     ) -> Result<NodeId> {
         match name {
-            "mn" => {
-                let text = self.read_text_content(name)?;
-                let sid = self.arena.push_str(&text);
-                Ok(self.arena.push_node(CompactNode::Number(sid)))
-            },
+            "mn" => self.parse_mn(name),
             "mi" => self.parse_mi(name, start),
-            "mo" => {
-                let text = self.read_text_content(name)?;
-                Ok(self.operator_token(&text, start))
-            },
-            "mtext" => {
-                let mathvariant = get_attr(start, "mathvariant")
-                    .and_then(|variant| mathvariant_to_style(&variant))
-                    .unwrap_or(TextStyle::Normal);
-                let text = self.read_text_content(name)?;
-                let sid = self.arena.push_str(&text);
-                Ok(self.arena.push_node(CompactNode::Text(mathvariant, sid)))
-            },
+            "mo" => self.parse_mo(name, start),
+            "mtext" => self.parse_mtext(name, start),
             "ms" => self.parse_ms(start),
-            "mglyph" => {
-                // Glyph by font reference; we cannot load arbitrary fonts, so
-                // fall back to the `alt` text (or the referenced character).
-                let alt = get_attr(start, "alt").unwrap_or_default();
-                self.skip_element(name)?;
-                let sid = self.arena.push_str(&alt);
-                Ok(self
-                    .arena
-                    .push_node(CompactNode::Text(TextStyle::Normal, sid)))
-            },
+            "mglyph" => self.parse_mglyph(name, start),
             "mspace" => Ok(self.mspace(start)),
             "mrow" => self.parse_mrow(start),
             "mfrac" => self.parse_mfrac(start),
-            "msqrt" => {
-                let id = self.parse_child_id(name)?;
-                Ok(self.arena.push_node(CompactNode::Sqrt(id)))
-            },
-            "mroot" => {
-                let children = self.parse_children(name)?;
-                let (radicand, index) = self.two_child_ids(children);
-                Ok(self.arena.push_node(CompactNode::Root { index, radicand }))
-            },
-            "msub" => {
-                let children = self.parse_children(name)?;
-                let (base, sub) = self.two_child_ids(children);
-                if let Some(node) = self.scripted_operator(base, sub, NodeId::NONE, false) {
-                    return Ok(node);
-                }
-                Ok(self.arena.push_node(CompactNode::Subscript { base, sub }))
-            },
-            "msup" => {
-                let children = self.parse_children(name)?;
-                let (base, sup) = self.two_child_ids(children);
-                if let Some(node) = self.scripted_operator(base, NodeId::NONE, sup, false) {
-                    return Ok(node);
-                }
-                Ok(self.arena.push_node(CompactNode::Superscript { base, sup }))
-            },
-            "msubsup" => {
-                let children = self.parse_children(name)?;
-                let (base, sub, sup) = self.three_child_ids(children);
-                if let Some(node) = self.scripted_operator(base, sub, sup, false) {
-                    return Ok(node);
-                }
-                Ok(self.arena.push_node(CompactNode::SubSup { base, sub, sup }))
-            },
+            "msqrt" => self.parse_msqrt(name),
+            "mroot" => self.parse_mroot(name),
+            "msub" => self.parse_msub(name),
+            "msup" => self.parse_msup(name),
+            "msubsup" => self.parse_msubsup(name),
             "mover" => self.parse_mover(start),
             "munder" => self.parse_munder(start),
             "munderover" => self.parse_munderover(start),
             "mfenced" => self.parse_mfenced(start),
             "mtable" => self.parse_mtable(start),
-            "mphantom" => {
-                let id = self.parse_child_id(name)?;
-                Ok(self
-                    .arena
-                    .push_node(CompactNode::Phantom(id, PhantomKind::Full)))
-            },
+            "mphantom" => self.parse_mphantom(name),
             "menclose" => self.parse_menclose(start),
             "mstyle" => self.parse_mstyle(start, false),
             "merror" => self.parse_merror(),
-            "mpadded" => {
-                let content = self.parse_child_id(name)?;
-                Ok(self.padded(start, content))
-            },
+            "mpadded" => self.parse_mpadded(name, start),
             "mmultiscripts" => self.parse_multiscripts_element(name),
             "maction" => self.parse_maction(start),
-            "semantics" => {
-                let children = self.parse_children(name)?;
-                if let Some(&first) = children.first() {
-                    Ok(first)
-                } else {
-                    Ok(self.empty_row())
-                }
-            },
-            "annotation" | "annotation-xml" => {
-                let _text = self.read_text_content(name)?;
-                Ok(self.empty_row())
-            },
-            _ => {
-                if content::is_content_element(name) {
-                    return self.parse_content_element(name, start, false);
-                }
-                let children = self.parse_children(name)?;
-                Ok(self.flatten_ids(&children))
-            },
+            "semantics" => self.parse_semantics(name),
+            "annotation" | "annotation-xml" => self.parse_annotation(name),
+            _ => self.parse_other_element(name, start),
         }
+    }
+
+    /// `<mn>`: a number.
+    fn parse_mn(&mut self, name: &str) -> Result<NodeId> {
+        let text = self.read_text_content(name)?;
+        let sid = self.arena.push_str(&text);
+        Ok(self.arena.push_node(CompactNode::Number(sid)))
+    }
+
+    /// `<mo>`: an operator.
+    fn parse_mo(
+        &mut self,
+        name: &str,
+        start: &quick_xml::events::BytesStart<'_>,
+    ) -> Result<NodeId> {
+        let text = self.read_text_content(name)?;
+        Ok(self.operator_token(&text, start))
+    }
+
+    /// `<mtext>`: text in its `mathvariant`.
+    fn parse_mtext(
+        &mut self,
+        name: &str,
+        start: &quick_xml::events::BytesStart<'_>,
+    ) -> Result<NodeId> {
+        let mathvariant = get_attr(start, "mathvariant")
+            .and_then(|variant| mathvariant_to_style(&variant))
+            .unwrap_or(TextStyle::Normal);
+        let text = self.read_text_content(name)?;
+        let sid = self.arena.push_str(&text);
+        Ok(self.arena.push_node(CompactNode::Text(mathvariant, sid)))
+    }
+
+    /// `<mglyph>`: its `alt` text, as no font can be loaded.
+    fn parse_mglyph(
+        &mut self,
+        name: &str,
+        start: &quick_xml::events::BytesStart<'_>,
+    ) -> Result<NodeId> {
+        // Glyph by font reference; we cannot load arbitrary fonts, so
+        // fall back to the `alt` text (or the referenced character).
+        let alt = get_attr(start, "alt").unwrap_or_default();
+        self.skip_element(name)?;
+        let sid = self.arena.push_str(&alt);
+        Ok(self
+            .arena
+            .push_node(CompactNode::Text(TextStyle::Normal, sid)))
+    }
+
+    /// `<msqrt>`.
+    fn parse_msqrt(&mut self, name: &str) -> Result<NodeId> {
+        let id = self.parse_child_id(name)?;
+        Ok(self.arena.push_node(CompactNode::Sqrt(id)))
+    }
+
+    /// `<mroot>`: its radicand, then its index.
+    fn parse_mroot(&mut self, name: &str) -> Result<NodeId> {
+        let children = self.parse_children(name)?;
+        let (radicand, index) = self.two_child_ids(children);
+        Ok(self.arena.push_node(CompactNode::Root { index, radicand }))
+    }
+
+    /// `<msub>`.
+    fn parse_msub(&mut self, name: &str) -> Result<NodeId> {
+        let children = self.parse_children(name)?;
+        let (base, sub) = self.two_child_ids(children);
+        if let Some(node) = self.scripted_operator(base, sub, NodeId::NONE, false) {
+            return Ok(node);
+        }
+        Ok(self.arena.push_node(CompactNode::Subscript { base, sub }))
+    }
+
+    /// `<msup>`.
+    fn parse_msup(&mut self, name: &str) -> Result<NodeId> {
+        let children = self.parse_children(name)?;
+        let (base, sup) = self.two_child_ids(children);
+        if let Some(node) = self.scripted_operator(base, NodeId::NONE, sup, false) {
+            return Ok(node);
+        }
+        Ok(self.arena.push_node(CompactNode::Superscript { base, sup }))
+    }
+
+    /// `<msubsup>`.
+    fn parse_msubsup(&mut self, name: &str) -> Result<NodeId> {
+        let children = self.parse_children(name)?;
+        let (base, sub, sup) = self.three_child_ids(children);
+        if let Some(node) = self.scripted_operator(base, sub, sup, false) {
+            return Ok(node);
+        }
+        Ok(self.arena.push_node(CompactNode::SubSup { base, sub, sup }))
+    }
+
+    /// `<mphantom>`.
+    fn parse_mphantom(&mut self, name: &str) -> Result<NodeId> {
+        let id = self.parse_child_id(name)?;
+        Ok(self
+            .arena
+            .push_node(CompactNode::Phantom(id, PhantomKind::Full)))
+    }
+
+    /// `<mpadded>`.
+    fn parse_mpadded(
+        &mut self,
+        name: &str,
+        start: &quick_xml::events::BytesStart<'_>,
+    ) -> Result<NodeId> {
+        let content = self.parse_child_id(name)?;
+        Ok(self.padded(start, content))
+    }
+
+    /// `<semantics>`: its first child.
+    fn parse_semantics(&mut self, name: &str) -> Result<NodeId> {
+        let children = self.parse_children(name)?;
+        if let Some(&first) = children.first() {
+            Ok(first)
+        } else {
+            Ok(self.empty_row())
+        }
+    }
+
+    /// `<annotation>` and `<annotation-xml>` outside `<semantics>`: nothing.
+    fn parse_annotation(&mut self, name: &str) -> Result<NodeId> {
+        let _text = self.read_text_content(name)?;
+        Ok(self.empty_row())
+    }
+
+    /// Any other element: Content MathML, or the row of its children.
+    fn parse_other_element(
+        &mut self,
+        name: &str,
+        start: &quick_xml::events::BytesStart<'_>,
+    ) -> Result<NodeId> {
+        if content::is_content_element(name) {
+            return self.parse_content_element(name, start, false);
+        }
+        let children = self.parse_children(name)?;
+        Ok(self.flatten_ids(&children))
     }
 
     #[inline(never)]
@@ -3928,6 +3992,17 @@ impl<'a> MathmlCompactParser<'a> {
 
     #[inline(never)]
     fn parse_mtable(&mut self, start: &quick_xml::events::BytesStart<'_>) -> Result<NodeId> {
+        self.warn_unrepresented_table_attributes(start);
+        let table_columns = parse_column_aligns(get_attr(start, "columnalign"));
+        let table =
+            self.with_table_style(start, true, |p| p.parse_table("mtable", &table_columns))?;
+        self.finish_table(start, table)
+    }
+
+    /// Warn of the attributes of an `<mtable>` that are not represented.
+    /// (Out of [`Self::parse_mtable`], whose frame every nested table keeps
+    /// on the stack.)
+    fn warn_unrepresented_table_attributes(&mut self, start: &quick_xml::events::BytesStart<'_>) {
         for attribute in [
             "rowalign",
             "columnwidth",
@@ -3944,10 +4019,6 @@ impl<'a> MathmlCompactParser<'a> {
                 ));
             }
         }
-        let table_columns = parse_column_aligns(get_attr(start, "columnalign"));
-        let table =
-            self.with_table_style(start, true, |p| p.parse_table("mtable", &table_columns))?;
-        self.finish_table(start, table)
     }
 
     #[inline(never)]
@@ -4223,6 +4294,20 @@ impl<'a> MathmlCompactParser<'a> {
         table_root: bool,
         parse: impl FnOnce(&mut Self) -> Result<T>,
     ) -> Result<T> {
+        let previous = self.enter_table_style(start, table_root);
+        let result = parse(self);
+        (self.style_display, self.style_level) = previous;
+        result
+    }
+
+    /// Set the style of the table part that `start` opens, and return the
+    /// style around it. (Out of [`Self::with_table_style`], whose frame every
+    /// nested table keeps on the stack.)
+    fn enter_table_style(
+        &mut self,
+        start: &quick_xml::events::BytesStart<'_>,
+        table_root: bool,
+    ) -> (bool, i64) {
         let previous = (self.style_display, self.style_level);
         if table_root {
             self.style_display = false;
@@ -4234,13 +4319,21 @@ impl<'a> MathmlCompactParser<'a> {
             self.style_display = display;
             self.style_level = level;
         }
-        let result = parse(self);
-        (self.style_display, self.style_level) = previous;
-        result
+        previous
     }
 
     fn parse_table_cell(&mut self) -> Result<SmallVec<[NodeId; 8]>> {
-        let mut nodes = self.parse_children("mtd")?;
+        let nodes = self.parse_children("mtd")?;
+        self.settle_table_cell(nodes)
+    }
+
+    /// The children of a table cell as its cell list. (Out of
+    /// [`Self::parse_table_cell`], whose frame every nested table keeps on the
+    /// stack.)
+    fn settle_table_cell(
+        &mut self,
+        mut nodes: SmallVec<[NodeId; 8]>,
+    ) -> Result<SmallVec<[NodeId; 8]>> {
         // The MathML writer represents a cell's inherited TeX style as a
         // leading mstyle. Parsing that mstyle naturally creates one wrapper
         // Row, while LaTeX table cells store the marker directly in their
@@ -4563,109 +4656,55 @@ impl<'a> MathmlCompactParser<'a> {
             self.checkpoint()?;
             let index = table.cells.len() - start;
             let event = self.reader_read_event();
-            if index >= max_columns {
-                // At the rectangular limit only whitespace or the end of the
-                // row can follow. Check the borrowed token before interning it.
-                match &event {
-                    Ok(Event::Text(text)) if text.as_ref().trim().is_empty() => continue,
-                    Ok(Event::CData(text)) if text.as_ref().trim().is_empty() => continue,
-                    Ok(Event::GeneralRef(reference))
-                        if crate::unicode::resolve_entity(reference.as_ref())
-                            .is_some_and(|text| text.trim().is_empty()) =>
-                    {
-                        continue;
-                    },
-                    Ok(
-                        Event::Start(_)
-                        | Event::Empty(_)
-                        | Event::Text(_)
-                        | Event::CData(_)
-                        | Event::GeneralRef(_),
-                    ) => {
-                        return Err(table_length_error());
-                    },
-                    _ => {},
-                }
+            if index >= max_columns && past_row_limit(&event)? {
+                continue;
             }
             let empty = matches!(event, Ok(Event::Empty(_)));
-            let (children, own_alignment, cell_span, left_boundaries, right_boundaries) =
-                match event {
-                    Ok(Event::Start(e) | Event::Empty(e)) => {
-                        let name = e.local_name().into_inner();
-                        if name == "mtd" {
-                            if get_attr(&e, "rowspan").is_some_and(|value| value.trim() != "1") {
-                                self.style_warning(
+            let (children, own_alignment, cell_span, boundaries) = match event {
+                Ok(Event::Start(e) | Event::Empty(e)) => {
+                    let name = e.local_name().into_inner();
+                    if name == "mtd" {
+                        if get_attr(&e, "rowspan").is_some_and(|value| value.trim() != "1") {
+                            self.style_warning(
                                     "MathML mtd rowspan is not represented; the cell was treated as one row"
                                         .into(),
                                 );
-                            }
-                            let attributes = table_cell_attributes(&e);
-                            if has_mathsize(&e) {
-                                self.unsupported_size(name);
-                            }
-                            let span =
-                                parse_column_span(attributes.columnspan, max_columns - index)?;
-                            let children = if empty {
-                                SmallVec::new()
-                            } else {
-                                self.with_table_style(&e, false, Self::parse_table_cell)?
-                            };
-                            (
-                                children,
-                                attributes.columnalign,
-                                span,
-                                parse_boundary_attr(
-                                    attributes.left_boundaries,
-                                    attributes.left_rule,
-                                    attributes.left_padding,
-                                )?,
-                                parse_boundary_attr(
-                                    attributes.right_boundaries,
-                                    attributes.right_rule,
-                                    attributes.right_padding,
-                                )?,
-                            )
+                        }
+                        let mut attributes = table_cell_attributes(&e);
+                        if has_mathsize(&e) {
+                            self.unsupported_size(name);
+                        }
+                        let span =
+                            parse_column_span(attributes.columnspan.take(), max_columns - index)?;
+                        let children = if empty {
+                            SmallVec::new()
                         } else {
-                            let child = if empty {
-                                self.parse_empty_element(name, &e)?
-                            } else {
-                                self.parse_element_by_name(name, &e)?
-                            };
-                            (
-                                smallvec::smallvec![child],
-                                None,
-                                1,
-                                SmallVec::new(),
-                                SmallVec::new(),
-                            )
-                        }
-                    },
-                    Ok(Event::End(e)) if e.local_name().into_inner() == parent_tag => break,
-                    Ok(Event::Eof) => {
-                        self.note_unclosed(parent_tag);
-                        break;
-                    },
-                    Err(error) => {
-                        return Err(Error::MathmlParse {
-                            message: format!("XML error: {error}"),
-                        });
-                    },
-                    Ok(event) => {
-                        let Some(text) = character_data(event) else {
-                            continue;
+                            self.with_table_style(&e, false, Self::parse_table_cell)?
                         };
-                        if text.trim().is_empty() {
-                            continue;
-                        }
-                        (
-                            smallvec::smallvec![self.classify_text_compact(&text)],
-                            None,
-                            1,
-                            SmallVec::new(),
-                            SmallVec::new(),
-                        )
-                    },
-                };
+                        let boundaries = cell_boundaries(&mut attributes)?;
+                        (children, attributes.columnalign, span, boundaries)
+                    } else {
+                        let child = if empty {
+                            self.parse_empty_element(name, &e)
+                        } else {
+                            self.parse_element_by_name(name, &e)
+                        }?;
+                        single_cell(child)
+                    }
+                },
+                Ok(Event::End(e)) if e.local_name().into_inner() == parent_tag => break,
+                Ok(Event::Eof) => {
+                    self.note_unclosed(parent_tag);
+                    break;
+                },
+                Err(error) => return Err(row_read_error(error)),
+                Ok(event) => {
+                    let Some(child) = self.row_text(event) else {
+                        continue;
+                    };
+                    single_cell(child)
+                },
+            };
             // The first cell of `mlabeledtr` is a row label, not a data cell.
             // The shared array model has no label slot, so consume it while
             // retaining the remaining cells in their authored columns.
@@ -4673,50 +4712,80 @@ impl<'a> MathmlCompactParser<'a> {
                 label_consumed = true;
                 continue;
             }
-            let alignment = cell_alignment(inherited, index, own_alignment);
-            let new_columns = index + cell_span;
-            if new_columns > table.columns.len() {
-                self.arena
-                    .ensure_node_budget(new_columns - table.columns.len())?;
-            }
-            while table.columns.len() < index + cell_span {
-                table.columns.push(alignment);
-            }
-            let id = if cell_span == 1
-                && left_boundaries.is_empty()
-                && right_boundaries.is_empty()
-                && table.columns[index] == alignment
-            {
-                let span = self.arena.push_children(&children)?;
-                self.arena.push_node(CompactNode::Row(span))
-            } else if cell_span == 1 && left_boundaries.is_empty() && right_boundaries.is_empty() {
-                let content = self.flatten_ids(&children);
-                self.arena
-                    .push_node(CompactNode::AlignedCell { alignment, content })
-            } else {
-                let content = self.flatten_ids(&children);
-                let left_boundaries = self.arena.push_span_boundaries(&left_boundaries);
-                let right_boundaries = self.arena.push_span_boundaries(&right_boundaries);
-                self.arena.push_node(CompactNode::SpannedCell {
-                    alignment,
-                    span: cell_span as u16,
-                    left_boundaries,
-                    right_boundaries,
-                    content,
-                })
-            };
-            table.cells.push(id);
-            if cell_span > 1 {
-                if table.span_padding.is_none() {
-                    self.arena.ensure_node_budget(1)?;
-                }
-                let padding = *table.span_padding.get_or_insert_with(|| self.empty_row());
-                table
-                    .cells
-                    .resize(table.cells.len() + cell_span - 1, padding);
-            }
+            self.push_table_cell(
+                table,
+                inherited,
+                index,
+                (children, own_alignment, cell_span, boundaries),
+            )?;
         }
         Ok(table.cells.len() - start)
+    }
+
+    /// The text between the cells of a table row as a cell, unless it is
+    /// whitespace or no character data.
+    fn row_text(&mut self, event: Event<'_>) -> Option<NodeId> {
+        let text = character_data(event)?;
+        if text.trim().is_empty() {
+            return None;
+        }
+        Some(self.classify_text_compact(&text))
+    }
+
+    /// Put the cell read at column `index` of a row in `table`, with the
+    /// columns it adds. (Out of [`Self::parse_table_row`], whose frame every
+    /// nested table keeps on the stack.)
+    fn push_table_cell(
+        &mut self,
+        table: &mut MathmlTable,
+        inherited: &[ColumnAlign],
+        index: usize,
+        item: RowItem,
+    ) -> Result<()> {
+        let (children, own_alignment, cell_span, (left_boundaries, right_boundaries)) = item;
+        let alignment = cell_alignment(inherited, index, own_alignment);
+        let new_columns = index + cell_span;
+        if new_columns > table.columns.len() {
+            self.arena
+                .ensure_node_budget(new_columns - table.columns.len())?;
+        }
+        while table.columns.len() < index + cell_span {
+            table.columns.push(alignment);
+        }
+        let id = if cell_span == 1
+            && left_boundaries.is_empty()
+            && right_boundaries.is_empty()
+            && table.columns[index] == alignment
+        {
+            let span = self.arena.push_children(&children)?;
+            self.arena.push_node(CompactNode::Row(span))
+        } else if cell_span == 1 && left_boundaries.is_empty() && right_boundaries.is_empty() {
+            let content = self.flatten_ids(&children);
+            self.arena
+                .push_node(CompactNode::AlignedCell { alignment, content })
+        } else {
+            let content = self.flatten_ids(&children);
+            let left_boundaries = self.arena.push_span_boundaries(&left_boundaries);
+            let right_boundaries = self.arena.push_span_boundaries(&right_boundaries);
+            self.arena.push_node(CompactNode::SpannedCell {
+                alignment,
+                span: cell_span as u16,
+                left_boundaries,
+                right_boundaries,
+                content,
+            })
+        };
+        table.cells.push(id);
+        if cell_span > 1 {
+            if table.span_padding.is_none() {
+                self.arena.ensure_node_budget(1)?;
+            }
+            let padding = *table.span_padding.get_or_insert_with(|| self.empty_row());
+            table
+                .cells
+                .resize(table.cells.len() + cell_span - 1, padding);
+        }
+        Ok(())
     }
 
     fn is_empty_row_id(&self, id: NodeId) -> bool {
@@ -5908,6 +5977,73 @@ fn table_cell_attributes(start: &quick_xml::events::BytesStart<'_>) -> TableCell
         }
     }
     result
+}
+
+/// An item of a table row: its children, its own `columnalign`, the columns
+/// it spans and its left and right boundaries.
+type RowItem = (SmallVec<[NodeId; 8]>, Option<String>, usize, CellBoundaries);
+
+/// The left and right boundaries of a table cell.
+type CellBoundaries = (SmallVec<[SpanBoundary; 2]>, SmallVec<[SpanBoundary; 2]>);
+
+/// The left and right boundaries of a cell, taken from its attributes.
+fn cell_boundaries(attributes: &mut TableCellAttributes) -> Result<CellBoundaries> {
+    Ok((
+        parse_boundary_attr(
+            attributes.left_boundaries.take(),
+            attributes.left_rule.take(),
+            attributes.left_padding.take(),
+        )?,
+        parse_boundary_attr(
+            attributes.right_boundaries.take(),
+            attributes.right_rule.take(),
+            attributes.right_padding.take(),
+        )?,
+    ))
+}
+
+/// A row item that is one cell of one column holding `child`.
+fn single_cell(child: NodeId) -> RowItem {
+    (
+        smallvec::smallvec![child],
+        None,
+        1,
+        (SmallVec::new(), SmallVec::new()),
+    )
+}
+
+/// The error of a table row that could not be read.
+#[cold]
+fn row_read_error(error: Error) -> Error {
+    Error::MathmlParse {
+        message: format!("XML error: {error}"),
+    }
+}
+
+/// Whether a table row at its rectangular limit skips `event`: only
+/// whitespace or the end of the row can follow. The borrowed token is checked
+/// before it is interned. (Out of `parse_table_row`, whose frame every nested
+/// table keeps on the stack.)
+#[cold]
+fn past_row_limit(event: &Result<Event<'_>>) -> Result<bool> {
+    match event {
+        Ok(Event::Text(text)) if text.as_ref().trim().is_empty() => Ok(true),
+        Ok(Event::CData(text)) if text.as_ref().trim().is_empty() => Ok(true),
+        Ok(Event::GeneralRef(reference))
+            if crate::unicode::resolve_entity(reference.as_ref())
+                .is_some_and(|text| text.trim().is_empty()) =>
+        {
+            Ok(true)
+        },
+        Ok(
+            Event::Start(_)
+            | Event::Empty(_)
+            | Event::Text(_)
+            | Event::CData(_)
+            | Event::GeneralRef(_),
+        ) => Err(table_length_error()),
+        _ => Ok(false),
+    }
 }
 
 fn parse_boundary_attr(
