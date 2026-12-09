@@ -24,8 +24,10 @@
 //!   part of five or more digits (`12345` → `12\,345`, `0.123456` →
 //!   `0.123\,456`), and a compact uncertainty, either given (`1.2(3)`) or
 //!   converted from `\pm` (`1.2\pm0.1` → `1.2(1)`, `1.23\pm0.5` →
-//!   `1.23(50)`). Spaces and `\,` in a number are ignored. Input that is not
-//!   a number in this sense is kept as it is.
+//!   `1.23(50)`). Leading zeros are dropped (`0822.5` → `822.5`) and a
+//!   negative zero loses its sign (`-0` → `0`). Spaces, braces and `\,` in a
+//!   number are ignored (`2E{3}` → `2\times10^{3}`). Input that is not a
+//!   number in this sense is kept as it is.
 //! * `\si{<unit>}` / `\unit{<unit>}` (v3) — a formatted unit; see below.
 //! * `\SI{<number>}{<unit>}` / `\qty{<number>}{<unit>}` (v3) — number, `\,`,
 //!   unit. A unit that is exactly `\degree`, `\arcminute` or `\arcsecond`
@@ -59,9 +61,13 @@
 //! * `\cancel` and `\highlight{colour}` wrap the next unit in `\cancel{…}` /
 //!   `\textcolor{colour}{…}`.
 //!
-//! As siunitx reports an error for them and goes on, a second prefix, power
-//! or qualifier for the same unit, a postfix power or qualifier before any
-//! unit and a prefix, power or `\per` after the last unit are dropped.
+//! siunitx reports an error for a second prefix, power, qualifier or `\per`
+//! of the same unit, a postfix power or qualifier before any unit and a
+//! prefix, power or `\per` after the last unit, and goes on without them;
+//! here each is a warning (in either mode, as for an undefined command) and
+//! is dropped the same way. As in siunitx's recovery, a prefix and power that
+//! no unit follows at all are printed (`\si{\kilo}` → `\mathrm{k}`,
+//! `\si{\square}` → `{}^{2}`), while `\si{\metre\kilo}` is just `m`.
 //!
 //! The unit macros are siunitx v3's: the SI base and coherent derived units,
 //! `\kilogram`, `\gram`, the non-SI units accepted for use with the SI
@@ -77,7 +83,9 @@
 //! unit macros become their symbols (`\per` a `/`, `\squared` `^{2}`,
 //! `\square X` `X^{2}`, `\of{q}` `\ (q)`); spaces are ignored (`k g` and
 //! `k \gram` are both `\mathrm{kg}`); `.` and `~` separate factors with `\,`;
-//! `/` is printed as is; `^` and `_` take one token or group, as TeX does, and
+//! `/` is printed as is; unit macros inside a group or a script are expanded
+//! too (`{\kilo\metre}^2` → `\mathrm{{km}}^{2}`, `m_{\kilo}` →
+//! `\mathrm{m}_{\mathrm{k}}`); `^` and `_` take one token or group, as TeX does, and
 //! apply to the text since the last separator or script (`kg m^2` →
 //! `\mathrm{kgm}^{2}`, `s^-1` → `\mathrm{s}^{-}\mathrm{1}`); digits are text
 //! (`m2` → `\mathrm{m2}`). Every other command keeps its meaning inside the
@@ -95,8 +103,16 @@
 //!   deprecated `\celsius`) is siunitx's `°C`, two characters.
 //! * The parser expands gensymb's `\degree`, `\celsius`, `\micro`, `\ohm`
 //!   and KaTeX's `\N` before a unit is read, so their expansions (`°`, `℃`,
-//!   `µ`, `Ω`, `\mathbb{N}`) are read back as the unit macros; typed as
-//!   glyphs in a unit they count as the macros too.
+//!   `µ`, `Ω`, `\mathbb{N}`) are read back as the unit macros. The unit
+//!   argument the translator sees cannot tell these from the same text typed
+//!   in the unit, so a typed `°`, `µ`, `Ω` or `℃` counts as the macro too
+//!   (`℃` prints `°C`), and a typed `\si{\mathbb{N}}` is a newton where
+//!   siunitx prints ℕ. (`ℕ`, `\mathbb N` and `\R` are left alone.)
+//! * A user's `\newcommand` of a unit macro's name (`\metre`) applies inside
+//!   units too; in LaTeX siunitx's own definition wins there.
+//! * In symbolic input, the arguments of `\of`, `\tothe` and `\raiseto` are
+//!   kept as written; siunitx does the same for `\of` (`\of{\kilo}` is an
+//!   undefined `\kilo` in both).
 //! * In a literal unit, a `^` or `_` with nothing after it is dropped but the
 //!   text before it is kept, and a `/` with nothing before it is kept;
 //!   siunitx drops that text and that slash.
@@ -132,15 +148,31 @@ use super::capture_braced;
 ///
 /// Returns `(remaining_input, latex)`. Always succeeds; malformed input yields
 /// a best-effort (possibly empty) translation.
+#[cfg(test)]
 #[must_use]
 pub fn translate<'a>(name: &str, input: &'a str) -> (&'a str, String) {
+    let (rest, latex, _) = translate_reporting(name, input);
+    (rest, latex)
+}
+
+/// [`translate`], also returning the errors siunitx reports for a unit and
+/// recovers from (a part with no unit, a part given twice, a power or
+/// qualifier before the first unit), as warning messages.
+#[must_use]
+pub fn translate_reporting<'a>(name: &str, input: &'a str) -> (&'a str, String, Vec<String>) {
+    let mut warnings = Vec::new();
+    let (rest, latex) = translate_into(name, input, &mut warnings);
+    (rest, latex, warnings)
+}
+
+fn translate_into<'a>(name: &str, input: &'a str, warnings: &mut Vec<String>) -> (&'a str, String) {
     let input = skip_optional(input);
     match name {
         "num" => map1(input, num_to_latex),
         "ang" => map1(input, ang_to_latex),
-        "si" | "unit" => map1(input, unit_to_latex),
+        "si" | "unit" => map1(input, |body| format_unit(body, warnings).latex),
         "numlist" => map1(input, numlist_to_latex),
-        "SI" | "qty" => si_qty(name, input),
+        "SI" | "qty" => si_qty(name, input, warnings),
         "numrange" => {
             let (r1, a) = grab(input);
             let (r2, b) = grab(r1);
@@ -157,11 +189,11 @@ pub fn translate<'a>(name: &str, input: &'a str) -> (&'a str, String) {
                 (Some(a), Some(b)) => {
                     // siunitx's `range-units = repeat`: each end carries the
                     // unit (an empty unit leaves no trailing `\,`).
-                    let unit = u.unwrap_or("");
+                    let unit = format_unit(u.unwrap_or(""), warnings);
                     let out = format!(
                         "{}{RANGE_PHRASE}{}",
-                        quantity_to_latex(a, unit),
-                        quantity_to_latex(b, unit)
+                        quantity_to_latex(a, &unit),
+                        quantity_to_latex(b, &unit)
                     );
                     (r3, out)
                 },
@@ -172,7 +204,10 @@ pub fn translate<'a>(name: &str, input: &'a str) -> (&'a str, String) {
             let (r1, list) = grab(input);
             let (r2, u) = grab(r1);
             match list {
-                Some(list) => (r2, silist_to_latex(list, u.unwrap_or(""))),
+                Some(list) => {
+                    let unit = format_unit(u.unwrap_or(""), warnings);
+                    (r2, silist_to_latex(list, &unit))
+                },
                 None => (input, String::new()),
             }
         },
@@ -195,7 +230,7 @@ fn grab(input: &str) -> (&str, Option<&str>) {
 }
 
 /// Apply a one-argument translator to the next `{...}` group.
-fn map1(input: &str, f: impl Fn(&str) -> String) -> (&str, String) {
+fn map1(input: &str, f: impl FnOnce(&str) -> String) -> (&str, String) {
     match capture_braced(input) {
         Some((rest, body)) => (rest, f(body)),
         None => (input, String::new()),
@@ -203,11 +238,11 @@ fn map1(input: &str, f: impl Fn(&str) -> String) -> (&str, String) {
 }
 /// `\SI` / `\qty`: a number followed by a unit, with `\qty`'s single-argument
 /// form falling back to the `physics` auto-sized parentheses.
-fn si_qty<'a>(name: &str, input: &'a str) -> (&'a str, String) {
+fn si_qty<'a>(name: &str, input: &'a str, warnings: &mut Vec<String>) -> (&'a str, String) {
     let (r1, num) = grab(input);
     let (r2, unit) = grab(r1);
     match (num, unit) {
-        (Some(n), Some(u)) => (r2, quantity_to_latex(n, u)),
+        (Some(n), Some(u)) => (r2, quantity_to_latex(n, &format_unit(u, warnings))),
         (Some(x), None) if name == "qty" => (r1, format!("\\left({x}\\right)")),
         (Some(x), None) => (r1, num_to_latex(x)),
         (None, _) => (input, String::new()),
@@ -217,22 +252,15 @@ fn si_qty<'a>(name: &str, input: &'a str) -> (&'a str, String) {
 /// A quantity: the number, siunitx's `quantity-product` (`\,`) and the unit.
 /// siunitx sets the product empty for a unit that is just `\degree`,
 /// `\arcminute` or `\arcsecond`; an empty unit leaves no product either.
-fn quantity_to_latex(number: &str, unit: &str) -> String {
+fn quantity_to_latex(number: &str, unit: &Unit) -> String {
     let mut out = num_to_latex(number);
-    let unit_latex = unit_to_latex(unit);
-    if unit_latex.is_empty() {
+    if unit.latex.is_empty() {
         return out;
     }
-    let toks = tokenize(unit);
-    let mut words = toks.iter().filter(|tok| **tok != Tok::Space);
-    let angle = matches!(
-        (words.next(), words.next()),
-        (Some(Tok::Word("degree" | "arcminute" | "arcsecond")), None)
-    );
-    if !angle {
+    if !unit.angle {
         out.push_str("\\,");
     }
-    out.push_str(&unit_latex);
+    out.push_str(&unit.latex);
     out
 }
 
@@ -363,6 +391,16 @@ fn take_digits(s: &str) -> (&str, &str) {
 }
 
 /// Parse a cleaned number, or `None` when it is not one siunitx reads.
+/// [`parse_number`], reading a number with braces in it (`2E{3}`) without
+/// them, as siunitx does.
+fn read_number(s: &str) -> Option<Number> {
+    parse_number(s).or_else(|| {
+        s.contains(['{', '}'])
+            .then(|| s.replace(['{', '}'], ""))
+            .and_then(|bare| parse_number(&bare))
+    })
+}
+
 fn parse_number(s: &str) -> Option<Number> {
     let mut number = Number::default();
     let mut rest = s;
@@ -419,7 +457,7 @@ fn parse_number(s: &str) -> Option<Number> {
 /// Format a single number, or keep the input when it is not a number.
 fn format_number(tok: &str) -> String {
     let tok = tok.trim();
-    match parse_number(tok) {
+    match read_number(tok) {
         Some(number) => render_number(&number),
         None => tok.to_string(),
     }
@@ -428,14 +466,21 @@ fn format_number(tok: &str) -> String {
 fn render_number(number: &Number) -> String {
     let mut out = String::with_capacity(32);
     out.push_str(&number.comparator);
-    out.push_str(&number.sign);
+    // Leading zeros are dropped (`0822.5` is `822.5`), keeping one before
+    // the decimal marker (`print-zero-integer`: `.5` is `0.5`).
+    let integer = number.integer.trim_start_matches('0');
+    let decimal = number.decimal.as_deref().unwrap_or("");
+    // `retain-negative-zero = false`: `-0` and `-0.0` lose their sign.
     let mantissa = !number.integer.is_empty() || number.decimal.is_some();
+    let zero = mantissa && integer.is_empty() && decimal.bytes().all(|b| b == b'0');
+    if !(zero && number.sign == "-") {
+        out.push_str(&number.sign);
+    }
     if mantissa {
-        if number.integer.is_empty() {
-            // `\num{.5}` → `0.5` (`print-zero-integer`).
+        if integer.is_empty() {
             out.push('0');
         } else {
-            out.push_str(&group_int(&number.integer));
+            out.push_str(&group_int(integer));
         }
         // `\num{1.}` → `1` (`retain-explicit-decimal-marker = false`).
         if let Some(decimal) = number.decimal.as_deref().filter(|d| !d.is_empty()) {
@@ -469,8 +514,8 @@ fn render_number(number: &Number) -> String {
 /// `1.23(50)`, `1.2 \pm 0.05` → `1.20(5)`); a zero uncertainty is dropped
 /// (`retain-zero-uncertainty = false`). An exponent may follow either part.
 fn compact_uncertainty(value: &str, unc: &str) -> Option<String> {
-    let mut value = parse_number(value)?;
-    let unc = parse_number(unc)?;
+    let mut value = read_number(value)?;
+    let unc = read_number(unc)?;
     if value.uncertainty.is_some()
         || unc.uncertainty.is_some()
         || !unc.comparator.is_empty()
@@ -935,11 +980,30 @@ fn abbreviation(name: &str) -> Option<&'static [&'static str]> {
     })
 }
 
-/// Translate a `\si{...}` / `\unit{...}` body into upright LaTeX.
-#[must_use]
-pub fn unit_to_latex(body: &str) -> String {
+/// A formatted unit argument.
+struct Unit {
+    latex: String,
+    /// The argument is just `\degree`, `\arcminute` or `\arcsecond`.
+    angle: bool,
+}
+
+/// Translate a `\si{...}` / `\unit{...}` body into upright LaTeX, adding
+/// the errors siunitx reports to `warnings`.
+fn format_unit(body: &str, warnings: &mut Vec<String>) -> Unit {
     let toks = tokenize(body);
-    if is_symbolic(&toks) {
+    let mut words = toks.iter().filter(|tok| **tok != Tok::Space);
+    let angle = matches!(
+        (words.next(), words.next()),
+        (Some(Tok::Word("degree" | "arcminute" | "arcsecond")), None)
+    );
+    Unit {
+        latex: unit_latex(&toks, warnings),
+        angle,
+    }
+}
+
+fn unit_latex(toks: &[Tok<'_>], warnings: &mut Vec<String>) -> String {
+    if is_symbolic(toks) {
         // `\kWh` alone sets `inter-unit-product` empty (siunitx's per-unit
         // options apply when the unit is one token).
         let product = if toks
@@ -951,12 +1015,12 @@ pub fn unit_to_latex(body: &str) -> String {
         } else {
             "\\,"
         };
-        format_symbolic(&parse_symbolic(&toks), product)
+        format_symbolic(&parse_symbolic(toks, warnings), product)
     } else {
         let mut items = Vec::with_capacity(toks.len());
         let mut i = 0;
         while i < toks.len() {
-            expand_literal(&toks, &mut i, &mut items, 0);
+            expand_literal(toks, &mut i, &mut items, 0);
         }
         format_literal(&items)
     }
@@ -1011,15 +1075,30 @@ struct Parsed {
 }
 
 impl Parsed {
-    fn apply(&mut self, sym: Sym, arg: Option<String>) {
-        // A part given twice is an error in siunitx, which keeps the first.
-        fn set<T>(slot: &mut Option<T>, value: T) {
+    /// Apply the unit macro `name`. A part siunitx rejects is reported and
+    /// ignored, as siunitx goes on after its error.
+    fn apply(&mut self, name: &str, sym: Sym, arg: Option<String>, warnings: &mut Vec<String>) {
+        // A part given twice: siunitx keeps the first.
+        fn set<T>(
+            slot: &mut Option<T>,
+            value: T,
+            kind: &str,
+            name: &str,
+            warnings: &mut Vec<String>,
+        ) {
             if slot.is_none() {
                 *slot = Some(value);
+            } else {
+                warnings.push(format!("duplicate {kind} part \\{name}; ignored"));
             }
         }
+        fn before_unit(kind: &str, name: &str, warnings: &mut Vec<String>) {
+            warnings.push(format!(
+                "found {kind} part before the first unit: \\{name}; ignored"
+            ));
+        }
         match sym {
-            Sym::Prefix(p) => set(&mut self.next.prefix, p),
+            Sym::Prefix(p) => set(&mut self.next.prefix, p, "prefix", name, warnings),
             Sym::Unit(u) => {
                 let mut part = std::mem::take(&mut self.next);
                 part.unit = u;
@@ -1028,40 +1107,67 @@ impl Parsed {
             Sym::Compound(names) => {
                 for name in names {
                     if let Some(sym) = symbolic(name) {
-                        self.apply(sym, None);
+                        self.apply(name, sym, None, warnings);
                     }
                 }
             },
-            Sym::PrePower(n) => set(&mut self.next.power, n.to_string()),
-            Sym::RaiseTo => set(&mut self.next.power, arg.unwrap_or_default()),
-            Sym::PostPower(n) => {
-                if let Some(last) = self.units.last_mut() {
-                    set(&mut last.power, n.to_string());
+            Sym::PrePower(n) => set(&mut self.next.power, n.to_string(), "power", name, warnings),
+            Sym::RaiseTo => set(
+                &mut self.next.power,
+                arg.unwrap_or_default(),
+                "power",
+                name,
+                warnings,
+            ),
+            Sym::PostPower(_) | Sym::ToThe => {
+                let power = match sym {
+                    Sym::PostPower(n) => n.to_string(),
+                    _ => arg.unwrap_or_default(),
+                };
+                match self.units.last_mut() {
+                    Some(last) => set(&mut last.power, power, "power", name, warnings),
+                    None => before_unit("power", name, warnings),
                 }
             },
-            Sym::ToThe => {
-                if let Some(last) = self.units.last_mut() {
-                    set(&mut last.power, arg.unwrap_or_default());
+            Sym::Per => {
+                if self.next.per {
+                    warnings.push(format!("duplicate per part \\{name}; ignored"));
                 }
+                self.next.per = true;
             },
-            Sym::Per => self.next.per = true,
-            Sym::Of => {
-                if let Some(last) = self.units.last_mut() {
-                    set(&mut last.qualifier, arg.unwrap_or_default());
-                }
+            Sym::Of => match self.units.last_mut() {
+                Some(last) => set(
+                    &mut last.qualifier,
+                    arg.unwrap_or_default(),
+                    "qualifier",
+                    name,
+                    warnings,
+                ),
+                None => before_unit("qualifier", name, warnings),
             },
-            Sym::Cancel => set(&mut self.next.special, Special::Cancel),
+            Sym::Cancel => set(
+                &mut self.next.special,
+                Special::Cancel,
+                "special",
+                name,
+                warnings,
+            ),
             Sym::Highlight => set(
                 &mut self.next.special,
                 Special::Highlight(arg.unwrap_or_default()),
+                "special",
+                name,
+                warnings,
             ),
         }
     }
 }
 
-/// Parse a symbolic input into its units. Parts left waiting after the last
-/// unit are dropped, as siunitx does after reporting them.
-fn parse_symbolic(toks: &[Tok<'_>]) -> Vec<UnitPart> {
+/// Parse a symbolic input into its units. A `\per`, power or prefix left
+/// waiting after the last unit is reported; siunitx then drops it, but
+/// prints a prefix and power that no unit at all follows (`\si{\kilo}` is
+/// `k`, `\si{\square}` is `^{2}`).
+fn parse_symbolic(toks: &[Tok<'_>], warnings: &mut Vec<String>) -> Vec<UnitPart> {
     let mut parsed = Parsed::default();
     let mut i = 0;
     while i < toks.len() {
@@ -1075,14 +1181,36 @@ fn parse_symbolic(toks: &[Tok<'_>]) -> Vec<UnitPart> {
             } else {
                 None
             };
-            parsed.apply(sym, arg);
+            parsed.apply(w, sym, arg, warnings);
         }
     }
-    let mut units = parsed.units;
+    let Parsed { mut units, next } = parsed;
+    let printed = units.is_empty() && (next.prefix.is_some() || next.power.is_some());
+    for (kind, present) in [
+        ("per", next.per),
+        ("power", next.power.is_some()),
+        ("prefix", next.prefix.is_some()),
+    ] {
+        if present {
+            let fate = if printed && kind != "per" {
+                "printed alone"
+            } else {
+                "ignored"
+            };
+            warnings.push(format!("found {kind} part with no unit; {fate}"));
+        }
+    }
     for unit in &mut units {
         if unit.per {
             unit.power = negate_power(unit.power.as_deref().unwrap_or("1"));
         }
+    }
+    if printed {
+        units.push(UnitPart {
+            prefix: next.prefix,
+            power: next.power,
+            ..UnitPart::default()
+        });
     }
     units
 }
@@ -1104,10 +1232,16 @@ fn format_symbolic(units: &[UnitPart], product: &str) -> String {
         if i > 0 {
             out.push_str(product);
         }
-        let mut part = String::from("\\mathrm{");
-        push_escaped(&mut part, unit.prefix.unwrap_or(""));
-        push_escaped(&mut part, unit.unit);
-        part.push('}');
+        let symbol = format!("{}{}", unit.prefix.unwrap_or(""), unit.unit);
+        let mut part = String::new();
+        if symbol.is_empty() {
+            // A power with no unit (`\si{\square}`) has an empty base.
+            part.push_str("{}");
+        } else {
+            part.push_str("\\mathrm{");
+            push_escaped(&mut part, &symbol);
+            part.push('}');
+        }
         if let Some(qualifier) = &unit.qualifier {
             part.push_str("_{\\mathrm{");
             push_source(&mut part, qualifier);
@@ -1161,7 +1295,8 @@ fn expand_literal(toks: &[Tok<'_>], i: &mut usize, out: &mut Vec<Lit>, depth: us
         Tok::Char('~') => out.push(Lit::Char('.')),
         Tok::Char(c) => out.push(Lit::Char(c)),
         Tok::Symbol(s) => out.push(Lit::Source(s.to_string())),
-        Tok::Group(g) => out.push(Lit::Group(g.to_string())),
+        // siunitx's unit macros hold inside groups too (`{\kilo\metre}`).
+        Tok::Group(g) => out.push(expanded_group(g, depth)),
         Tok::Word(w) => match symbolic(w) {
             None => out.push(Lit::Source(format!("\\{w} "))),
             Some(sym) => expand_symbol(sym, toks, i, out, depth),
@@ -1188,21 +1323,19 @@ fn expand_symbol(sym: Sym, toks: &[Tok<'_>], i: &mut usize, out: &mut Vec<Lit>, 
         Sym::ToThe => {
             let arg = take_arg(toks, i).unwrap_or_default();
             out.push(Lit::Char('^'));
-            out.push(Lit::Group(arg));
+            out.push(expanded_group(&arg, depth));
         },
         Sym::PrePower(n) => {
             // `\square X` is `X^{2}`.
-            if expand_next(toks, i, out, depth) {
-                out.push(Lit::Char('^'));
-                out.push(Lit::Group(n.to_string()));
-            }
+            expand_next(toks, i, out, depth);
+            out.push(Lit::Char('^'));
+            out.push(Lit::Group(n.to_string()));
         },
         Sym::RaiseTo => {
             let arg = take_arg(toks, i).unwrap_or_default();
-            if expand_next(toks, i, out, depth) {
-                out.push(Lit::Char('^'));
-                out.push(Lit::Group(arg));
-            }
+            expand_next(toks, i, out, depth);
+            out.push(Lit::Char('^'));
+            out.push(expanded_group(&arg, depth));
         },
         Sym::Of => {
             // `\of{q}` prints a space and `(q)`, with `q` expanded too.
@@ -1250,7 +1383,18 @@ fn expand_next(toks: &[Tok<'_>], i: &mut usize, out: &mut Vec<Lit>, depth: usize
     true
 }
 
-/// Expand TeX source (an `\of` argument) into `out`.
+/// A group (or a macro argument) with the unit macros in it expanded.
+fn expanded_group(source: &str, depth: usize) -> Lit {
+    let mut inner = Vec::new();
+    expand_source(source, &mut inner, depth);
+    let mut text = String::new();
+    for lit in &inner {
+        push_lit(&mut text, lit);
+    }
+    Lit::Group(text)
+}
+
+/// Expand TeX source (an `\of` argument or a group) into `out`.
 fn expand_source(source: &str, out: &mut Vec<Lit>, depth: usize) {
     if depth >= MAX_LITERAL_DEPTH {
         out.push(Lit::Group(source.to_string()));
@@ -1332,6 +1476,9 @@ fn add_literal(out: &mut String, separator: &mut &str, text: &mut String) {
 
 fn push_lit(out: &mut String, lit: &Lit) {
     match lit {
+        // A `_` or `^` reaching here is inside a group or a script, where it
+        // stays a script marker.
+        Lit::Char(c @ ('_' | '^')) => out.push(*c),
         Lit::Char(c) => push_escaped(out, c.encode_utf8(&mut [0; 4])),
         Lit::Source(s) => out.push_str(s),
         Lit::Group(g) => {
@@ -1398,7 +1545,7 @@ pub fn numlist_to_latex(body: &str) -> String {
 }
 
 /// `\SIlist{a;b;c}{unit}` → `a u, b u and c u` (`list-units = repeat`).
-fn silist_to_latex(body: &str, unit: &str) -> String {
+fn silist_to_latex(body: &str, unit: &Unit) -> String {
     let items: Vec<String> = body
         .split(';')
         .map(str::trim)
@@ -1719,7 +1866,7 @@ mod tests {
         (r"\si{\per\metre\squared}", r"\mathrm{m}^{-2}"),
         (r"\si{\square\metre\of{x}}", r"\mathrm{m}_{\mathrm{x}}^{2}"),
         (r"\si{\metre\per}", r"\mathrm{m}"),
-        (r"\si{\kilo}", r""),
+        (r"\si{\kilo}", r"\mathrm{k}"),
         (r"\si{}", r""),
         (r"\si{ }", r""),
         (r"\si{m..s}", r"\mathrm{m}\,\,\mathrm{s}"),
@@ -1739,11 +1886,129 @@ mod tests {
             r"\si{\Hz\per\square\metre}",
             r"\mathrm{Hz}\,\mathrm{m}^{-2}",
         ),
+        // Unit macros inside groups and script arguments of a literal unit.
+        (
+            r"\si{\kilogram\per{\metre\cubed}}",
+            r"\mathrm{kg}/\mathrm{{m^{3}}}",
+        ),
+        (r"\si{{\kilo\metre}}", r"\mathrm{{km}}"),
+        (r"\si{kg/{\metre\cubed}}", r"\mathrm{kg}/\mathrm{{m^{3}}}"),
+        (r"\si{m_{\kilo}}", r"\mathrm{m}_{\mathrm{k}}"),
+        (r"\si{{\pmol}}", r"\mathrm{{pmol}}"),
+        (r"\si{{\kilo\metre}^2}", r"\mathrm{{km}}^{2}"),
+        (r"\si{m^{\kilo}}", r"\mathrm{m}^{k}"),
+        (r"\si{m^\metre}", r"\mathrm{m}^{m}"),
+        (r"\si{m\tothe{\kilo}}", r"\mathrm{m}^{k}"),
+        (r"\si{\raiseto{\kilo}m}", r"\mathrm{m}^{k}"),
+        (r"\si{m\square}", r"\mathrm{m}^{2}"),
+        (r"\si{{m_e}}", r"\mathrm{{m_e}}"),
+        // Symbolic `\of` keeps its argument, as siunitx does.
+        (r"\si{\metre\of{\kilo}}", r"\mathrm{m}_{\mathrm{\kilo}}"),
+        // Parts with no unit: printed when no unit at all follows.
+        (r"\si{\square}", r"{}^{2}"),
+        (r"\si{\kilo\square}", r"\mathrm{k}^{2}"),
+        (r"\si{\per}", r""),
+        (r"\si{\per\kilo}", r"\mathrm{k}"),
+        (r"\si{\metre\kilo}", r"\mathrm{m}"),
+        (r"\si{\tothe{\kilo}}", r""),
+        (r"\SI{5}{\kilo\metre\milli}", r"5\,\mathrm{km}"),
+        (
+            r"\qtyrange{1}{2}{\kilo}",
+            r"1\,\mathrm{k}\text{ to }2\,\mathrm{k}",
+        ),
+        // Numbers: braces, leading zeros, negative zero.
+        (r"\num{2E{3}}", r"2\times10^{3}"),
+        (r"\num{{1}.5}", r"1.5"),
+        (r"\num{0822.5}", r"822.5"),
+        (r"\num{00}", r"0"),
+        (r"\num{0.5}", r"0.5"),
+        (r"\num{-0}", r"0"),
+        (r"\num{-0.0}", r"0.0"),
+        (r"\num{-0.\pm0.001}", r"0.000(1)"),
+        (r"\num{-e3}", r"-10^{3}"),
+        // Known limitation: the parser's expansions of `\N` and `\celsius`.
+        (r"\si{\mathbb{N}}", r"\mathrm{N}"),
+        (r"\si{℃}", r"\mathrm{°C}"),
     ];
 
     /// Rewrites TeX rejects too (a double superscript), so they are reading
     /// errors.
     const AUDIT_ERRORS: &[&str] = &[r"\si{m^2^3}"];
+
+    /// The inputs siunitx reports an error for and recovers from, and the
+    /// warnings they give, in either mode.
+    const WARNINGS: &[(&str, &[&str])] = &[
+        (
+            r"\si{\per\squared}",
+            &[
+                r"found power part before the first unit: \squared; ignored",
+                "found per part with no unit; ignored",
+            ],
+        ),
+        (
+            r"\si{\squared\metre}",
+            &[r"found power part before the first unit: \squared; ignored"],
+        ),
+        (
+            r"\si{\kilo\mega\metre}",
+            &[r"duplicate prefix part \mega; ignored"],
+        ),
+        (
+            r"\si{\metre\squared\squared}",
+            &[r"duplicate power part \squared; ignored"],
+        ),
+        (
+            r"\si{\tothe{0.5}\metre}",
+            &[r"found power part before the first unit: \tothe; ignored"],
+        ),
+        (
+            r"\si{\metre\per}",
+            &["found per part with no unit; ignored"],
+        ),
+        (
+            r"\si{\kilo}",
+            &["found prefix part with no unit; printed alone"],
+        ),
+        (
+            r"\si{\square}",
+            &["found power part with no unit; printed alone"],
+        ),
+        (
+            r"\si{\kilo\square}",
+            &[
+                "found power part with no unit; printed alone",
+                "found prefix part with no unit; printed alone",
+            ],
+        ),
+        (r"\si{\per}", &["found per part with no unit; ignored"]),
+        (
+            r"\si{\per\kilo}",
+            &[
+                "found per part with no unit; ignored",
+                "found prefix part with no unit; printed alone",
+            ],
+        ),
+        (
+            r"\si{\metre\kilo}",
+            &["found prefix part with no unit; ignored"],
+        ),
+        (
+            r"\si{\tothe{\kilo}}",
+            &[r"found power part before the first unit: \tothe; ignored"],
+        ),
+        (
+            r"\SI{5}{\kilo\metre\milli}",
+            &["found prefix part with no unit; ignored"],
+        ),
+        // A unit repeated in a range is reported once.
+        (
+            r"\qtyrange{1}{2}{\kilo}",
+            &["found prefix part with no unit; printed alone"],
+        ),
+    ];
+
+    /// The undefined commands the table's rows are meant to give.
+    const UNDEFINED: &[&str] = &[r"\foo", r"\kilo"];
 
     #[test]
     fn audit_table_translations() {
@@ -1753,7 +2018,8 @@ mod tests {
     }
 
     /// Every rewrite in the table reads back, strictly, with no diagnostics
-    /// except the undefined-command warnings.
+    /// but the undefined-command warnings and the siunitx errors of
+    /// [`WARNINGS`].
     #[test]
     fn audit_table_reads_back() {
         for (input, _) in AUDIT {
@@ -1763,17 +2029,45 @@ mod tests {
                 continue;
             }
             let result = result.unwrap_or_else(|error| panic!("{input}: {error}"));
-            for diagnostic in result.diagnostics() {
-                assert!(
-                    diagnostic
-                        .message
-                        .starts_with(r"undefined control sequence \foo"),
-                    "{input}: {diagnostic:?}"
-                );
-            }
+            let expected: Vec<String> = WARNINGS
+                .iter()
+                .filter(|(row, _)| row == input)
+                .flat_map(|(_, messages)| messages.iter().map(|m| format!("{input}: {m}")))
+                .collect();
+            let siunitx: Vec<String> = result
+                .diagnostics()
+                .iter()
+                .filter(|d| {
+                    !UNDEFINED
+                        .iter()
+                        .any(|name| d.message == format!("undefined control sequence {name}"))
+                })
+                .map(|d| d.message.clone())
+                .collect();
+            assert_eq!(siunitx, expected, "{input}");
             result
                 .to_mathml()
                 .unwrap_or_else(|error| panic!("{input}: {error}"));
+        }
+    }
+
+    /// The siunitx errors are warnings in either mode, once for a unit
+    /// however often it is printed.
+    #[test]
+    fn siunitx_errors_are_warnings_in_either_mode() {
+        for (input, messages) in WARNINGS {
+            assert!(AUDIT.iter().any(|(row, _)| row == input), "{input}");
+            let lenient = Config::default().with_strictness(Strictness::Lenient);
+            let result = from_latex_with(input, &lenient).unwrap();
+            let got: Vec<&str> = result
+                .diagnostics()
+                .iter()
+                .map(|d| d.message.as_str())
+                .collect();
+            let expected: Vec<String> = messages.iter().map(|m| format!("{input}: {m}")).collect();
+            assert_eq!(got, expected, "{input}");
+            let span = result.diagnostics()[0].span.expect("span");
+            assert_eq!((span.start, span.end), (0, input.len()), "{input}");
         }
     }
 

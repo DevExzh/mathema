@@ -49,6 +49,16 @@ const CASES: &[(&str, &str)] = &[
     (r"\si{\metre\cdot\second}", r"\mathrm{m\cdot s}"),
     (r"\si{s^-1}", r"\mathrm{s}^{-}\mathrm{1}"),
     (r"\si{m_e}", r"\mathrm{m}_{\mathrm{e}}"),
+    // Unit macros inside a group or a script of a literal unit.
+    (
+        r"\si{\kilogram\per{\metre\cubed}}",
+        r"\mathrm{kg}/\mathrm{{m^{3}}}",
+    ),
+    (r"\si{{\kilo\metre}}", r"\mathrm{{km}}"),
+    (r"\si{kg/{\metre\cubed}}", r"\mathrm{kg}/\mathrm{{m^{3}}}"),
+    (r"\si{m_{\kilo}}", r"\mathrm{m}_{\mathrm{k}}"),
+    // A prefix with no unit at all is printed (with a warning).
+    (r"\si{\kilo}", r"\mathrm{k}"),
     // Package macros the parser expands first are still unit macros.
     (r"\qty{30}{\degree}", r"30\mathrm{°}"),
     (r"\si{\degree\per\second}", r"\mathrm{°}\,\mathrm{s}^{-1}"),
@@ -57,6 +67,9 @@ const CASES: &[(&str, &str)] = &[
     (r"\num{0.123456}", r"0.123\,456"),
     (r"\num{1.2 \pm 0.1}", r"1.2(1)"),
     (r"\num{1.2e0}", r"1.2"),
+    (r"\num{2E{3}}", r"2\times10^{3}"),
+    (r"\num{0822.5}", r"822.5"),
+    (r"\num{-0}", r"0"),
     (r"\numrange{1}{10}", r"1\text{ to }10"),
     (
         r"\SIrange{1}{10}{\metre}",
@@ -102,4 +115,35 @@ fn unknown_unit_command_follows_the_undefined_command_rules() {
         assert!(latex.contains("foo"), "{latex}");
         assert!(!latex.contains(r"\mathrm{kfoo}"), "{latex}");
     }
+}
+
+/// Unit macros in a group of a literal unit are units, not undefined
+/// commands, and a dangling prefix is reported.
+#[test]
+fn unit_macros_in_groups_are_units() {
+    for input in [
+        r"\si{\kilogram\per{\metre\cubed}}",
+        r"\si{{\kilo\metre}}",
+        r"\si{kg/{\metre\cubed}}",
+        r"\si{m_{\kilo}}",
+        r"\si{{\pmol}}",
+    ] {
+        let result = mathema::from_latex_with(input, &Config::default()).unwrap();
+        assert!(
+            result.diagnostics().is_empty(),
+            "{input}: {:?}",
+            result.diagnostics()
+        );
+    }
+    let result =
+        mathema::from_latex_with(r"\SI{5}{\kilo\metre\milli}", &Config::default()).unwrap();
+    let [warning] = result.diagnostics() else {
+        panic!("{:?}", result.diagnostics());
+    };
+    assert!(
+        warning
+            .message
+            .ends_with("found prefix part with no unit; ignored"),
+        "{warning:?}"
+    );
 }

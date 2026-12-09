@@ -1412,8 +1412,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   k g), `.` and `~` are thin spaces, `/` stays, `^` and `_` take one token
   (`s^-1` is s⁻ then 1, as TeX reads it; write `s^{-1}`), digits are text
   (`m2` is m2), and other commands keep their meaning, so `m\cdot s` is a
-  centred dot, not "cdot". An unknown command in a unit is an undefined
-  command with its warning, as in other math, not its name as text.
+  centred dot, not "cdot"; unit macros inside a group or a script are
+  units too (`\si{\kilogram\per{\metre\cubed}}` is kg/m³). An unknown
+  command in a unit is an undefined command with its warning, as in other
+  math, not its name as text. The errors siunitx reports and recovers from
+  (a prefix, power or `\per` with no unit, a part given twice, a power
+  before the first unit) are warnings, in either mode; as in siunitx, a
+  prefix with no unit at all is printed (`\si{\kilo}` is k) and one after
+  the last unit is dropped (`\si{\metre\kilo}` is m).
   gensymb's `\degree`, `\micro`, `\ohm`, `\celsius` and KaTeX's `\N` act
   as siunitx's unit macros inside a unit (`\si{\N}` is newtons, not ℕ).
   `\degreeCelsius` is siunitx's °C rather than ℃. A quantity of `\degree`,
@@ -1423,7 +1429,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   more digits (`0.123\,456`), print a `\pm` uncertainty compactly
   (`\num{1.2\pm0.1}` is `1.2(1)`), drop a zero exponent (`1.2e0` is 1.2) and
   an explicit trailing decimal marker, read `d`/`D` exponents, read
-  `\num{e3}` as 10³ (it was `×10³`) and ignore spaces between digits.
+  `\num{e3}` as 10³ (it was `×10³`), ignore spaces and braces between
+  digits (`2E{3}` is 2×10³), drop leading zeros (`0822.5` is 822.5) and the
+  sign of a negative zero.
 - UnicodeMath keeps a run of operator glyphs that is one ordinary atom as
   one. `〖==〗` is TeX's `{==}`, read as one ordinary symbol (MathML
   `<mo data-mjx-texclass="ORD">==</mo>`, LaTeX `\mathord{==}`), but it was

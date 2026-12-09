@@ -5972,7 +5972,13 @@ impl LatexCompactParser {
                 (rest, latex)
             },
             "dv" | "pdv" | "fdv" => super::physics::translate_derivative(name, input),
-            _ => super::siunitx::translate(name, input),
+            _ => {
+                let (rest, latex, warnings) = super::siunitx::translate_reporting(name, input);
+                if !warnings.is_empty() {
+                    self.siunitx_warnings(input, rest, name, warnings);
+                }
+                (rest, latex)
+            },
         };
         let processed = preprocess_cow(&latex).map_err(|failure| {
             self.abort = Some(expansion_error(failure));
@@ -6005,6 +6011,28 @@ impl LatexCompactParser {
         let source = &input[..input.len() - rest.len()];
         self.translation_failed(input, name, source, &processed, &failure)
             .map(|id| (rest, id))
+    }
+
+    /// The errors siunitx reports for a unit and recovers from (a prefix
+    /// with no unit, a power given twice): a warning each, in either mode.
+    #[cold]
+    #[inline(never)]
+    fn siunitx_warnings(&mut self, input: &str, rest: &str, name: &str, warnings: Vec<String>) {
+        let source = &input[..input.len() - rest.len()];
+        let span = self
+            .source_span_of_command(name)
+            .zip(self.source_span_of(source))
+            .map(|(command, argument)| Span::new(command.start, argument.end));
+        for message in warnings {
+            self.push_diagnostic_with_code(
+                Diagnostic {
+                    kind: DiagnosticKind::Warning,
+                    message: format!("\\{name}{}: {message}", shorten(source)),
+                    span,
+                },
+                DiagnosticCode::ReaderInterpretation,
+            );
+        }
     }
 
     /// A package command whose rewrite does not read back (mhchem itself
