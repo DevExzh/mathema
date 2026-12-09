@@ -103,6 +103,8 @@ jobs:
         run: cargo test --features cli
       - name: Test (all features)
         run: cargo test --workspace --all-features --locked
+      - name: Test the stack budget of an optimized build (1 MiB less a quarter)
+        run: cargo test --release --all-features --locked --test stack_budget
 
   no-default-features:
     name: build (library-only consumer)

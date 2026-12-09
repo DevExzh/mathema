@@ -9,6 +9,10 @@
 //! the abort names it: `thread '<input> → <stage> on 1536 KiB' has
 //! overflowed its stack`. Make the frame smaller (move code that does not
 //! recurse out of the recursive function) rather than the budget larger.
+//!
+//! `cargo test --test stack_budget` checks the unoptimized budget;
+//! `cargo test --release --all-features --test stack_budget` the optimized
+//! one, with every renderer (CI runs both).
 
 use mathema::error::{Config, Error, LimitKind};
 use mathema::reader::Reader;
@@ -63,6 +67,12 @@ fn accepted() -> Vec<(&'static str, Source, Vec<u8>)> {
             text(nested(r"\left(", "x", r"\right)", 127)),
         ),
         ("LaTeX x^{", Latex, text(nested("x^{", "x", "}", 127))),
+        ("LaTeX \\hat{", Latex, text(nested(r"\hat{", "x", "}", 127))),
+        (
+            "LaTeX \\overbrace{",
+            Latex,
+            text(nested(r"\overbrace{", "x", "}", 64)),
+        ),
         (
             "LaTeX matrix",
             Latex,
@@ -87,6 +97,23 @@ fn accepted() -> Vec<(&'static str, Source, Vec<u8>)> {
             "UnicodeMath 1/(",
             UnicodeMath,
             text(nested("1/(", "x", ")", 128)),
+        ),
+        (
+            "UnicodeMath (x)̂",
+            UnicodeMath,
+            text(nested("(", "x", ")\u{0302}", 128)),
+        ),
+        (
+            "UnicodeMath ∑▒(",
+            UnicodeMath,
+            text(nested("\u{2211}\u{2592}(", "x", ")", 64)),
+        ),
+        // Parenthesized denominators and invisible groups are levels of
+        // recursion but only the fractions are levels of the tree.
+        (
+            "UnicodeMath 1/(〖",
+            UnicodeMath,
+            text(nested("1/(\u{3016}", "x", "\u{3017})", 128)),
         ),
         (
             "UnicodeMath 1/(▭(",
@@ -195,6 +222,21 @@ fn refused() -> Vec<(&'static str, Source, Vec<u8>)> {
             text(nested("1/(", "x", ")", DEEP)),
         ),
         // Built in a loop, not by recursion.
+        (
+            "UnicodeMath ∑▒(",
+            UnicodeMath,
+            text(nested("\u{2211}\u{2592}(", "x", ")", DEEP)),
+        ),
+        (
+            "UnicodeMath 1/(∑▒(",
+            UnicodeMath,
+            text(nested("1/(\u{2211}\u{2592}(", "x", "))", DEEP)),
+        ),
+        (
+            "UnicodeMath 1/(〖",
+            UnicodeMath,
+            text(nested("1/(\u{3016}", "x", "\u{3017})", DEEP)),
+        ),
         (
             "UnicodeMath 1/1/…",
             UnicodeMath,

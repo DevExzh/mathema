@@ -654,6 +654,19 @@ pub(super) fn layout_accent(
     ctx: &LayoutCtx,
 ) -> LayoutBox {
     let base_box = layout_node(base, ctx);
+    accent_over(base, base_box, accent, position, wide, ctx)
+}
+
+/// [`layout_accent`] with its base laid out as `base_box`. (Out of it, whose
+/// frame every level of nesting keeps on the stack.)
+fn accent_over(
+    base: &MathNode,
+    base_box: LayoutBox,
+    accent: char,
+    position: AccentPosition,
+    wide: bool,
+    ctx: &LayoutCtx,
+) -> LayoutBox {
     // MathML `&OverBar;` (U+203E, absent from the font) as an over-accent is
     // the stretchy bar accent.
     let accent = if accent == '\u{203E}' && matches!(position, AccentPosition::Above) {
