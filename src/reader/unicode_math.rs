@@ -4100,6 +4100,60 @@ pub(crate) fn reads_as_text_uncached(c: char) -> Option<bool> {
     }
 }
 
+/// Whether `〖run〗` is read back as `run`, one ordinary symbol: TeX's
+/// group around a run of operator glyphs (`〖==〗`, `〖≈≈〗`), which the
+/// normalizer settles into one symbol where TeX sets the glyphs unspaced.
+/// Not where the reader takes them otherwise: `〖...〗` is three
+/// punctuation marks, spaced, and `〖//〗` text.
+/// The last answer is kept: the writer asks about a symbol more than once.
+#[cold]
+#[inline(never)]
+pub(crate) fn reads_ordinary_glyph_run(run: &str) -> bool {
+    thread_local! {
+        static LAST: std::cell::RefCell<(String, bool)> =
+            const { std::cell::RefCell::new((String::new(), false)) };
+    }
+    let cached = LAST
+        .try_with(|last| {
+            let last = last.try_borrow().ok()?;
+            (last.0 == run && !run.is_empty()).then_some(last.1)
+        })
+        .ok()
+        .flatten();
+    if let Some(answer) = cached {
+        return answer;
+    }
+    let answer = read_ordinary_glyph_run(run);
+    let _ = LAST.try_with(|last| {
+        if let Ok(mut last) = last.try_borrow_mut() {
+            last.0.clear();
+            last.0.push_str(run);
+            last.1 = answer;
+        }
+    });
+    answer
+}
+
+/// [`reads_ordinary_glyph_run`], asking the reader.
+fn read_ordinary_glyph_run(run: &str) -> bool {
+    let mut source = String::with_capacity(run.len() + 6);
+    source.push('〖');
+    source.push_str(run);
+    source.push('〗');
+    let Ok(mut result) = UnicodeMathReader::parse_compact_located(&source, &Config::default())
+    else {
+        return false;
+    };
+    if crate::ast::normalize::normalize_compact_expr_for_markup(&mut result.expr).is_err() {
+        return false;
+    }
+    let arena = &result.expr.arena;
+    matches!(*arena.children(result.expr.roots), [only]
+        if arena.attrs(only).is_none()
+            && matches!(*arena.node(only), CompactNode::Symbol(SymbolKind::Ordinary, sid)
+                if arena.str_val(sid) == run))
+}
+
 /// Whether `c` is a symbol with a command, a letter, a blank or a
 /// combining mark, which the reader takes as math, never as text.
 fn known_not_text(c: char) -> bool {

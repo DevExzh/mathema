@@ -282,3 +282,67 @@ fn a_number_after_an_escaped_backslash_is_a_number() {
         settles(input);
     }
 }
+
+/// A group of operator glyphs TeX sets unspaced is one ordinary atom, read
+/// as one symbol (`〖==〗` is MathML `<mo data-mjx-texclass="ORD">==</mo>`,
+/// LaTeX `\mathord{==}`). It was written bare, `==`, which reads back as two
+/// relations (`fuzz_unicode_math_roundtrip`, bytes `29 2f e7 e7 30`).
+#[test]
+fn a_grouped_run_of_operators_stays_one_ordinary_atom() {
+    assert_eq!(
+        support::unicode_math(&mut support::Choices(&[0x2f, 0xe7, 0xe7, 0x30])),
+        "〖==〗"
+    );
+    for (input, written) in [
+        ("〖==〗", "〖==〗"),
+        ("a〖==〗b", "a〖==〗b"),
+        ("〖〖==〗〗", "〖==〗"),
+        ("〖<=〗", "〖<=〗"),
+        ("〖:=〗", "〖:=〗"),
+        // (LaTeX reads `-` as `−`.)
+        ("〖+−〗", "〖+−〗"),
+        ("〖!!〗", "〖!!〗"),
+        ("〖=:〗", "〖=:〗"),
+        ("〖≈≈〗", "〖≈≈〗"),
+        ("〖::=〗", "〖::=〗"),
+        ("(〖==〗)", "(〖==〗)"),
+        ("├(〖==〗┤)", "(〖==〗)"),
+        ("〖==〗〖<=〗", "〖==〗〖<=〗"),
+        ("x^〖==〗", "x^(〖==〗)"),
+        ("√〖==〗", "√(〖==〗)"),
+        ("〖==〗/2", "(〖==〗)/2"),
+        ("■(〖==〗&a)", "■(〖==〗&a)"),
+        // In a base the group only groups (`{==}^2`), and so it does
+        // around a group.
+        ("〖==〗^2", "〖==〗^2"),
+        ("〖〖==〗〗^2", "〖〖==〗〗^2"),
+        ("〖〖==〗〗\u{302}", "〖〖==〗〗\u{302}"),
+        ("〖〖==〗〗┬x", "〖〖==〗〗┬x"),
+        // Runs the reader does not read as one symbol stay groups.
+        ("〖−>〗", "〖−>〗"),
+        ("〖!=〗", "〖!=〗"),
+        ("〖...〗", "〖...〗"),
+    ] {
+        assert_eq!(settles(input), written, "{input}");
+    }
+    for (input, from, written) in [
+        (r"\mathord{==}", Format::LaTeX, "〖==〗"),
+        (r"a\mathord{<=}b", Format::LaTeX, "a〖<=〗b"),
+        (r"\mathord{==}^2", Format::LaTeX, "〖〖==〗〗^2"),
+        (r"\hat{\mathord{==}}", Format::LaTeX, "〖〖==〗〗\u{302}"),
+        (
+            r#"<math><mo data-mjx-texclass="ORD">==</mo></math>"#,
+            Format::MathML,
+            "〖==〗",
+        ),
+    ] {
+        assert_eq!(settles_from(input, from), written, "{input}");
+        let read = match from {
+            Format::LaTeX => from_latex(input),
+            _ => from_mathml(input),
+        }
+        .unwrap();
+        let (_, losses) = read.to_unicode_math_with_diagnostics().unwrap();
+        assert!(losses.is_empty(), "{input}: {losses:?}");
+    }
+}
