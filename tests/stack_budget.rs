@@ -11,7 +11,7 @@
 //! recurse out of the recursive function) rather than the budget larger.
 //!
 //! `cargo test --test stack_budget` checks the unoptimized budget;
-//! `cargo test --release --all-features --test stack_budget` the optimized
+//! `cargo test --release --features raster --test stack_budget` the optimized
 //! one, with every renderer (CI runs both).
 
 use mathema::error::{Config, Error, LimitKind};

@@ -294,11 +294,12 @@ impl UnicodeMathReader {
                 // A chain the parser builds in a loop (`a/b/c`, an operand
                 // with stacked accents) nests without entering an element,
                 // so the depth of the tree is checked here once more.
-                crate::ast::validate_read_depth(
-                    &parser.arena,
-                    roots,
-                    config.effective_max_depth(),
-                )?;
+                // A tree of no more nodes than the limit is no deeper, so
+                // the walk is skipped for the common small formula.
+                let limit = config.effective_max_depth();
+                if parser.arena.node_count() > limit.min(crate::ast::MAX_AST_DEPTH) {
+                    crate::ast::validate_read_depth(&parser.arena, roots, limit)?;
+                }
                 let (diagnostics, metadata) = parser.skip_diagnostics();
                 Ok(CompactParseResult::with_diagnostic_metadata(
                     CompactExpr::new(parser.arena, roots, DisplayStyle::Inline),
