@@ -809,9 +809,23 @@ fn unicode_math_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
         // (`∑ 〖a+b〗`): an ordinary run of operator glyphs, written in its
         // group, is read back there as its glyphs (`∏ 〖==〗` as two
         // relations).
-        CompactNode::Nary { body, .. } if naryand_glyph_run(arena, *body).is_some() => Some(
-            "UnicodeMath has no n-aryand of one ordinary run of operator glyphs; its glyphs are read back apart".into(),
-        ),
+        // The style the n-aryand is written in is not known here: any
+        // branch of a `\mathchoice` counts.
+        CompactNode::Nary { body, .. }
+            if [
+                MathStyle::Display,
+                MathStyle::Text,
+                MathStyle::Script,
+                MathStyle::ScriptScript,
+            ]
+            .into_iter()
+            .any(|style| naryand_glyph_run(arena, *body, style).is_some()) =>
+        {
+            Some(
+                "UnicodeMath has no n-aryand of one ordinary run of operator glyphs; its glyphs are read back apart"
+                    .into(),
+            )
+        },
         CompactNode::Symbol(kind, sid) => symbol_loss(*kind, arena.str_val(*sid)),
         CompactNode::Overscript { over, movable_limits: true, .. } if !is_overunder_line(arena, *over) => Some(
             "UnicodeMath uses a superscript for a movable upper bound; placement depends on its base".into(),
@@ -2252,9 +2266,10 @@ fn is_ordinary_glyph_run(kind: SymbolKind, glyph: &str) -> bool {
 }
 
 /// The glyphs of an n-aryand `body` that is an [ordinary glyph
-/// run](is_ordinary_glyph_run), which no spelling reads back as one there.
-fn naryand_glyph_run(arena: &AstArena, body: NodeId) -> Option<&str> {
-    match *arena.node(select_mathchoice_c(arena, body, MathStyle::Text)) {
+/// run](is_ordinary_glyph_run) in `style`, which no spelling reads back as
+/// one there.
+fn naryand_glyph_run(arena: &AstArena, body: NodeId, style: MathStyle) -> Option<&str> {
+    match *arena.node(select_mathchoice_c(arena, body, style)) {
         CompactNode::Symbol(kind, sid) if is_ordinary_glyph_run(kind, arena.str_val(sid)) => {
             Some(arena.str_val(sid))
         },
@@ -7002,7 +7017,7 @@ fn write_naryand_c(
     } else if matches!(*arena.node(id), CompactNode::Nary { .. }) {
         write_nary_c(out, arena, id, style, grouped);
         false
-    } else if let Some(glyph) = naryand_glyph_run(arena, id)
+    } else if let Some(glyph) = naryand_glyph_run(arena, id, style)
         && naryand_run_written_bare(glyph)
     {
         out.push_str(glyph);
@@ -10392,6 +10407,15 @@ mod tests {
                 "{source}"
             );
         }
+        // Whichever branch of a `\mathchoice` the run is in.
+        let (_, diagnostics) = crate::from_latex(r"\int\mathchoice{x}{x}{\mathord{==}}{x}")
+            .unwrap()
+            .to_unicode_math_with_diagnostics()
+            .unwrap();
+        assert!(
+            diagnostics.iter().any(|d| d.message.contains("n-aryand")),
+            "{diagnostics:?}"
+        );
     }
 
     /// A run of glyphs of other classes than ordinary, made one ordinary
