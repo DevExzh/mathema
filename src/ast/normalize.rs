@@ -12,6 +12,9 @@ use crate::ast::*;
 /// 3. Merge adjacent Text nodes with the same style
 ///    3b. Merge adjacent Number nodes
 ///    3c. Merge adjacent ASCII Identifier nodes in the name of an operator
+///
+///    None of them joins the name of a function, before U+2061 FUNCTION
+///    APPLICATION, or its argument, after it, with a neighbour.
 /// 4. Remove empty Rows from node lists
 pub fn normalize_expr(expr: &mut MathExpr) {
     // The compact normalizer is the one conversion uses. Attributes have
@@ -45,7 +48,8 @@ enum Identifiers {
 #[derive(Debug, Clone, Copy)]
 struct Rules {
     identifiers: Identifiers,
-    /// Whether the argument of a function is one node (see [`applies_to_next`]).
+    /// Whether the argument of a function is one node (see [`applies_to_next`]),
+    /// and the name and the argument join no neighbour ([`parts_application`]).
     keeps_arguments: bool,
     /// Restrict normalization to empty-base script attachment. This keeps
     /// reader grouping and token boundaries intact for parse-once writers
@@ -101,6 +105,33 @@ fn applies_to_next(arena: &AstArena, id: NodeId) -> bool {
 /// Heap form of [`applies_to_next`].
 fn applies_to_next_math(node: &MathNode) -> bool {
     matches!(node, MathNode::Symbol(_, text) if text == "\u{2061}")
+}
+
+/// Whether the nodes at `at` and `at + 1` of a list of `len` nodes stay apart
+/// because one of them is a part of a function application, `applies(i)`
+/// telling whether node `i` is U+2061: U+2061 just before the first makes it
+/// an argument, and U+2061 just after the second makes that a name. Neither
+/// joins a neighbour, so `\text{ab}\text{cd}⁡x` keeps the name `cd` (as
+/// MathML `<mi>S</mi><mi>I</mi><mo>⁡</mo>` has `I`), `12 3⁡x` the name `3`
+/// and `f⁡\text{a}\text{b}` the argument `a`. Every merge of texts, numbers
+/// and identifiers asks this where the target keeps arguments
+/// ([`Rules::keeps_arguments`]), and so does [`joins_next`], which predicts
+/// them. LaTeX and MTEF have no application (U+2061 is written `{}` or
+/// dropped), so there the parts join as their neighbours would: what is
+/// written reads back the same.
+pub(crate) fn parts_application(len: usize, at: usize, applies: impl Fn(usize) -> bool) -> bool {
+    at.checked_sub(1).is_some_and(&applies) || at + 2 < len && applies(at + 2)
+}
+
+/// For each node of a heap list but the last, whether it and the next stay
+/// apart by [`parts_application`] under `rules`.
+fn parted_applications_math(nodes: &[MathNode], rules: Rules) -> Vec<bool> {
+    (0..nodes.len().saturating_sub(1))
+        .map(|at| {
+            rules.keeps_arguments
+                && parts_application(nodes.len(), at, |i| applies_to_next_math(&nodes[i]))
+        })
+        .collect()
 }
 
 fn normalize_nodes_depth(nodes: &mut Vec<MathNode>, depth: usize) {
@@ -629,10 +660,14 @@ fn settle_nodes(mut flattened: Vec<MathNode>, rules: Rules) -> Vec<MathNode> {
     // (A group here is an argument, or holds something.)
     flattened.retain(|node| matches!(node, MathNode::Row(_)) || !is_zero_space_math(node));
 
-    // Phase 3: merge adjacent Text nodes with the same style
+    // Phase 3: merge adjacent Text nodes with the same style, but not into
+    // the name or the argument of a function (see `parts_application`).
+    let parted = parted_applications_math(&flattened, rules);
     let mut merged = Vec::with_capacity(flattened.len());
-    for node in flattened {
+    for (at, node) in flattened.into_iter().enumerate() {
         if let MathNode::Text(style, ref text) = node
+            && at > 0
+            && !parted[at - 1]
             && let Some(MathNode::Text(prev_style, prev_text)) = merged.last_mut()
             && *prev_style == style
         {
@@ -645,12 +680,15 @@ fn settle_nodes(mut flattened: Vec<MathNode>, rules: Rules) -> Vec<MathNode> {
     // Phase 3b: merge adjacent Number nodes
     let mut final_nodes = Vec::with_capacity(merged.len());
     let mut number_dots = None;
-    for node in merged {
+    let parted = parted_applications_math(&merged, rules);
+    for (at, node) in merged.into_iter().enumerate() {
         let node_dots = match &node {
             MathNode::Number(num) => number_decimal_points(num),
             _ => None,
         };
         if let MathNode::Number(ref num) = node
+            && at > 0
+            && !parted[at - 1]
             && let Some(MathNode::Number(prev_num)) = final_nodes.last_mut()
             && let (Some(previous_dots), Some(node_dots)) = (number_dots, node_dots)
             && previous_dots + node_dots <= 1
@@ -666,8 +704,11 @@ fn settle_nodes(mut flattened: Vec<MathNode>, rules: Rules) -> Vec<MathNode> {
     // Phase 3c: merge adjacent ASCII Identifier nodes of an operator's name.
     let merged_ids = if rules.identifiers == Identifiers::Joined {
         let mut merged_ids = Vec::with_capacity(final_nodes.len());
-        for node in final_nodes {
+        let parted = parted_applications_math(&final_nodes, rules);
+        for (at, node) in final_nodes.into_iter().enumerate() {
             if let MathNode::Identifier(ref text) = node
+                && at > 0
+                && !parted[at - 1]
                 && let Some(MathNode::Identifier(prev_text)) = merged_ids.last_mut()
                 && prev_text.is_ascii()
                 && text.is_ascii()
@@ -1915,16 +1956,17 @@ fn settle_list(
     let merged_ids = if rules.leading_only {
         splayed
     } else {
-        let merged = merge_runs(arena, splayed, |_, node| match node {
+        let parts = rules.keeps_arguments;
+        let merged = merge_runs(arena, splayed, parts, |_, node| match node {
             CompactNode::Text(style, sid) => Some((MergeKind::Text(style), sid)),
             _ => None,
         });
-        let final_nodes = merge_runs(arena, merged, |_, node| match node {
+        let final_nodes = merge_runs(arena, merged, parts, |_, node| match node {
             CompactNode::Number(sid) => Some((MergeKind::Number, sid)),
             _ => None,
         });
         if rules.identifiers == Identifiers::Joined {
-            merge_runs(arena, final_nodes, |arena, node| match node {
+            merge_runs(arena, final_nodes, parts, |arena, node| match node {
                 CompactNode::Identifier(sid) if arena.str_val(sid).is_ascii() => {
                     Some((MergeKind::Identifier, sid))
                 },
@@ -1964,8 +2006,14 @@ fn settle_list(
         }
         if empty_base_for_rules(arena, id, rules)
             && let Some(&next_id) = coalesced.last()
-            && !(rules.leading_only
-                && joins_next(arena, next_id, coalesced.iter().rev().nth(1).copied()))
+            && !(rules.leading_only && {
+                // As full normalization has them: the script, what it leads
+                // and the two nodes after that.
+                let mut around: SmallVec<[NodeId; 4]> = SmallVec::new();
+                around.push(id);
+                around.extend(coalesced.iter().rev().take(3).copied());
+                joins_next(arena, &around, 1)
+            })
             && let Some(prescripts) = leading_scripts_on(arena, id, next_id, rules)?
         {
             coalesced.pop();
@@ -2019,7 +2067,7 @@ fn leading_scripts_on(
         let Some(&first) = children.first() else {
             return Ok(None);
         };
-        if rules.leading_only && joins_next(arena, first, children.get(1).copied()) {
+        if rules.leading_only && joins_next(arena, &children, 0) {
             return Ok(None);
         }
         let Some(led) = leading_scripts_on(arena, script, first, rules)? else {
@@ -2048,14 +2096,20 @@ fn leading_scripts_on(
     }))
 }
 
-/// Whether full normalization joins `node` with `after` before a script on
-/// nothing before `node` leads it: texts of one style, numbers, and a text or
-/// number before a zero-width space it drops. A writer that leads `node`
-/// alone would have the reader lead only part of the joined run.
-pub(crate) fn joins_next(arena: &AstArena, node: NodeId, after: Option<NodeId>) -> bool {
-    let Some(after) = after else {
+/// Whether full normalization joins node `at` of `list` with the node after
+/// it before a script on nothing before it leads it: texts of one style,
+/// numbers, and a text or number before a zero-width space it drops; never
+/// the name or the argument of a function ([`parts_application`]), as rules
+/// that keep arguments have it (the leading-only pass's among them). A writer
+/// that leads the node alone would have the reader lead only part of the
+/// joined run.
+pub(crate) fn joins_next(arena: &AstArena, list: &[NodeId], at: usize) -> bool {
+    let (Some(&node), Some(&after)) = (list.get(at), list.get(at + 1)) else {
         return false;
     };
+    if parts_application(list.len(), at, |i| applies_to_next(arena, list[i])) {
+        return false;
+    }
     // As `merge_runs` joins them: alike attributes, and numbers of ASCII
     // digits with one decimal point at most (`½½` stays two numbers).
     let alike = arena.attrs(node) == arena.attrs(after);
@@ -2100,10 +2154,13 @@ fn merged_source_range(arena: &AstArena, ids: &[NodeId]) -> Option<crate::error:
 }
 
 /// Merge each run of adjacent nodes that `key` gives the same kind into the
-/// run's first node, interning the run's string once.
+/// run's first node, interning the run's string once. With `parts`, a run
+/// neither takes in nor goes on past the name or the argument of a function
+/// ([`parts_application`]).
 fn merge_runs(
     arena: &mut AstArena,
     ids: SmallVec<[NodeId; 8]>,
+    parts: bool,
     key: impl Fn(&AstArena, CompactNode) -> Option<(MergeKind, StrId)>,
 ) -> SmallVec<[NodeId; 8]> {
     // Most lists are already normalized. Delay allocating a replacement list
@@ -2126,6 +2183,10 @@ fn merge_runs(
             .then(|| number_decimal_points(arena.str_val(first_sid)))
             .flatten();
         while end < ids.len() {
+            // Not into the name or the argument of a function.
+            if parts && parts_application(ids.len(), end - 1, |j| applies_to_next(arena, ids[j])) {
+                break;
+            }
             let Some((next_kind, next_sid)) = key(arena, *arena.node(ids[end])) else {
                 break;
             };
@@ -3423,6 +3484,100 @@ mod tests {
             MathNode::Text(TextStyle::Normal, "hello".into()),
             MathNode::Text(TextStyle::Normal, " world".into()),
         ]));
+    }
+
+    /// Neither the name of a function nor its argument joins a neighbour, on
+    /// the heap pass (a tree the arena cannot hold) and the compact one alike;
+    /// runs away from U+2061 still join.
+    #[test]
+    fn application_parts_join_no_neighbour() {
+        let text = |s: &str| MathNode::Text(TextStyle::Normal, s.into());
+        let number = |s: &str| MathNode::Number(s.into());
+        let apply = || MathNode::Symbol(SymbolKind::Ordinary, "\u{2061}".into());
+        let x = || MathNode::Identifier("x".into());
+        let cases = [
+            // `\SS\I⁡d`, the fuzz repro, and its neighbours.
+            (
+                vec![text("\\SS"), text("\\I"), apply(), x()],
+                vec![text("\\SS"), text("\\I"), apply(), x()],
+            ),
+            (
+                vec![text("a"), text("b"), text("c"), apply(), x()],
+                vec![text("ab"), text("c"), apply(), x()],
+            ),
+            (
+                vec![number("12"), number("3"), apply(), x()],
+                vec![number("12"), number("3"), apply(), x()],
+            ),
+            (
+                vec![x(), apply(), text("a"), text("b"), text("c")],
+                vec![x(), apply(), text("a"), text("bc")],
+            ),
+            (
+                vec![x(), apply(), number("2"), number("3")],
+                vec![x(), apply(), number("2"), number("3")],
+            ),
+            // In a chain the middle node is an argument and a name.
+            (
+                vec![x(), apply(), text("a"), text("b"), apply(), x()],
+                vec![x(), apply(), text("a"), text("b"), apply(), x()],
+            ),
+            // Away from an application, runs join.
+            (
+                vec![x(), apply(), x(), text("a"), text("b")],
+                vec![x(), apply(), x(), text("ab")],
+            ),
+            (vec![number("1"), number("2"), x()], vec![number("12"), x()]),
+        ];
+        for (input, expected) in cases {
+            let mut heap = input.clone();
+            normalize_nodes_depth(&mut heap, 0);
+            assert_eq!(heap, expected, "heap {input:?}");
+            let mut compact =
+                CompactExpr::from_math_expr(&MathExpr::inline(input.clone())).unwrap();
+            normalize_compact_expr(&mut compact).unwrap();
+            assert_eq!(compact.to_math_expr().nodes, expected, "compact {input:?}");
+        }
+    }
+
+    /// LaTeX and MTEF have no application, and join its parts as any others.
+    #[test]
+    fn application_parts_join_where_arguments_are_not_kept() {
+        let text = |s: &str| MathNode::Text(TextStyle::Normal, s.into());
+        let apply = || MathNode::Symbol(SymbolKind::Ordinary, "\u{2061}".into());
+        let input = vec![text("a"), text("b"), apply(), text("c"), text("d")];
+        let joined = vec![text("ab"), apply(), text("cd")];
+        type Normalize = fn(&mut CompactExpr) -> crate::error::Result<()>;
+        let passes: [Normalize; 2] = [
+            normalize_compact_expr_opening_arguments,
+            normalize_compact_expr_keeping_identifiers,
+        ];
+        for normalize in passes {
+            let mut compact =
+                CompactExpr::from_math_expr(&MathExpr::inline(input.clone())).unwrap();
+            normalize(&mut compact).unwrap();
+            assert_eq!(compact.to_math_expr().nodes, joined);
+        }
+    }
+
+    /// `joins_next` predicts the merges: not into a name or an argument.
+    #[test]
+    fn joins_next_stops_at_application_parts() {
+        let mut arena = AstArena::new();
+        let mut text = |s: &str| {
+            let sid = arena.push_str(s);
+            arena.push_node(CompactNode::Text(TextStyle::Normal, sid))
+        };
+        let (a, b, c) = (text("a"), text("b"), text("c"));
+        let apply = {
+            let sid = arena.push_str("\u{2061}");
+            arena.push_node(CompactNode::Symbol(SymbolKind::Ordinary, sid))
+        };
+        assert!(joins_next(&arena, &[a, b, c, apply], 0));
+        assert!(!joins_next(&arena, &[a, b, c, apply], 1));
+        assert!(!joins_next(&arena, &[apply, a, b, c], 1));
+        assert!(joins_next(&arena, &[apply, a, b, c], 2));
+        assert!(!joins_next(&arena, &[a, b], 1));
     }
 
     #[test]

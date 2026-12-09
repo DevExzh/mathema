@@ -1398,6 +1398,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The name and the argument of a function application (U+2061) no longer
+  take in the text or number beside them. Normalization joins neighbouring
+  texts, numbers and the letters of a name, and an application is held flat
+  as `[name, U+2061, argument]`, so `\text{ab}\text{cd}⁡x` applied `abcd`,
+  `12 3⁡x` applied `123`, `f⁡\text{a}\text{b}` had the argument `ab`, and
+  `\SS\I⁡d` the name `\SS\I` (a fuzz input whose OMML did not settle). The
+  same happened to MathML (`<mtext>ab</mtext><mtext>cd</mtext><mo>⁡</mo>`,
+  `<mn>12</mn><mn>3</mn><mo>⁡</mo>`) and to OMML read from elsewhere, where a
+  run before an `m:func` joined its `m:fName` and one after it its `m:e`. A
+  node just before U+2061 or just after it now joins no other; runs away from
+  an application still join, and a number read as one (`f⁡23`) stays one.
+  In LaTeX input, digits parted by a space beside U+2061 (`f⁡2 3`) are now
+  two numbers, as the reader reads them. LaTeX itself has no application
+  (U+2061 is written `{}`), so LaTeX and MTEF output join the parts as
+  before (`\text{abcd}{}x`), and what is written converts to itself.
 - A function application (U+2061) whose name or argument writes nothing in
   OMML (`\\`, `\text{}`, `\!`, `\mbox{}`) no longer changes what is applied
   on the way through OMML. The writer wrote an empty `m:fName`, which the
