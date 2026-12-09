@@ -4118,9 +4118,10 @@ pub(crate) enum GlyphRunSpelling {
     None,
     /// In a group (`〖==〗`).
     Group,
-    /// In a group, with each glyph that is no ordinary symbol of its own in
-    /// a group of its own too, an ordinary atom (`〖〖=〗∂〗`): glyphs of
-    /// other classes beside each other are spaced, and do not make a run.
+    /// In a group, with each glyph that is no ordinary symbol of its own, and
+    /// each prime, in a group of its own too, an ordinary atom (`〖〖=〗∂〗`,
+    /// `〖!〖′〗〖†〗〗`): glyphs of other classes beside each other are
+    /// spaced, and a prime is a script on the glyph before it.
     GroupedGlyphs,
 }
 
@@ -4173,8 +4174,9 @@ pub(crate) fn write_glyph_run(out: &mut String, run: &str, spelling: GlyphRunSpe
     out.push('〖');
     let mut grouped = false;
     for glyph in run.chars() {
+        // A prime would be a script on the glyph before it (`〖!〖′〗〗`).
         if spelling == GlyphRunSpelling::GroupedGlyphs
-            && classify_unicode_symbol(glyph) != SymbolKind::Ordinary
+            && (classify_unicode_symbol(glyph) != SymbolKind::Ordinary || is_prime(glyph))
         {
             grouped = true;
             out.push('〖');

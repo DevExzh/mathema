@@ -476,8 +476,13 @@ fn a_run_with_glyphs_of_other_classes_stays_one_atom() {
         ("a〖〖=〗∂〗b", "a〖〖=〗∂〗b"),
         ("〖〖+〗〖=〗∂〗", "〖〖+〗〖=〗∂〗"),
         ("〖〖〖=〗∂〗〗^2", "〖〖〖=〗∂〗〗^2"),
+        // A prime would be a script on the glyph before it
+        // (`fuzz_unicode_math_roundtrip`, pieces `〖! ′ †〗`).
+        ("〖! ′ †〗", "〖!〖′〗〖†〗〗"),
+        ("a〖〖!〗〖′〗〖†〗〗b", "a〖!〖′〗〖†〗〗b"),
         // A run its plain group reads back keeps that group.
         ("〖==〗", "〖==〗"),
+        ("〖〖′〗〖′〗〗", "〖′′〗"),
     ] {
         assert_eq!(settles(input), written, "{input}");
     }

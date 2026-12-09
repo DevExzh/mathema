@@ -10200,6 +10200,7 @@ mod tests {
         assert_eq!(glyph_run_spelling("=="), GlyphRunSpelling::Group);
         assert_eq!(glyph_run_spelling("=∂"), GlyphRunSpelling::GroupedGlyphs);
         assert_eq!(glyph_run_spelling("+=∂"), GlyphRunSpelling::GroupedGlyphs);
+        assert_eq!(glyph_run_spelling("!′†"), GlyphRunSpelling::GroupedGlyphs);
         assert_eq!(glyph_run_spelling("..."), GlyphRunSpelling::None);
         let (compact, heap) = choice_latex(r"\mathord{\mathord{=}\partial}", DisplayStyle::Inline);
         assert_eq!(compact, "〖〖=〗∂〗");

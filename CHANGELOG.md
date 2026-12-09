@@ -1427,6 +1427,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reported (a fuzz input of `fuzz_unicode_math_roundtrip`). Each glyph of
   such a run that is not an ordinary symbol of its own is now written in a
   group of its own inside the run's group (`〖〖=〗∂〗`).
+- UnicodeMath keeps a prime in a run of operator glyphs made one ordinary
+  atom. `〖! ′ †〗` is the one ordinary symbol `!′†`, but in `〖!′†〗` the prime
+  is a superscript on `!`, and it was written bare, `!′†`, with no loss
+  reported (a fuzz input of `fuzz_unicode_math_roundtrip`). A prime in such
+  a run is now written in a group of its own (`〖!〖′〗〖†〗〗`).
 - UnicodeMath keeps primes in a superscript whose rest is an n-ary operator
   on a space. `x'^{\int\,}` was written `x′^(∫ \u{2009})`, which reads back
   with the operator and the space in a group of their own and is written
