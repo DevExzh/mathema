@@ -1544,26 +1544,14 @@ fn round_thirteen_byte_limits_never_change_the_spelling() {
     }
 }
 
-/// The least time of a few runs of `run`, in nanoseconds.
-fn least_time(mut run: impl FnMut()) -> u128 {
-    (0..9)
-        .map(|_| {
-            let start = std::time::Instant::now();
-            run();
-            start.elapsed().as_nanos()
-        })
-        .min()
-        .unwrap_or_default()
-        .max(1)
-}
-
 /// Round 14: quoting bare text before a run of empty atoms and finding the
 /// pairs around marked symbols take time linear in the output: sixteen
-/// times the input takes far less than 256 times as long (the least of a
-/// few runs, so that a loaded machine does not decide).
+/// times the input takes far less than 256 times as long. The small and
+/// large inputs are timed in turn and the least of each kept, so that load
+/// on the machine during one of them does not decide.
 #[test]
 fn round_fourteen_quotes_and_marked_pairs_scale_linearly() {
-    let quoted = |n: usize| {
+    let quoted = |n: usize| -> Box<dyn Fn()> {
         let input = format!(
             r"\mathrm{{☃{}x\rm\text{{a}}}}{}",
             "\u{200B}".repeat(n),
@@ -1572,25 +1560,35 @@ fn round_fourteen_quotes_and_marked_pairs_scale_linearly() {
         let parsed = mathema::from_latex(&input).unwrap();
         let unicode = parsed.to_unicode_math().unwrap();
         assert!(unicode.starts_with("\"☃\""), "{}", &unicode[..16]);
-        least_time(|| {
+        Box::new(move || {
             std::hint::black_box(parsed.to_unicode_math().unwrap());
         })
     };
-    let marked = |n: usize| {
+    let marked = |n: usize| -> Box<dyn Fn()> {
         let input = format!(
             "<math>{}</math>",
             "<mo>(</mo><mo>a</mo><mo>)</mo>".repeat(n)
         );
         let parsed = mathema::from_mathml(&input).unwrap();
-        least_time(|| {
+        Box::new(move || {
             std::hint::black_box(parsed.to_unicode_math_with_diagnostics().unwrap());
         })
     };
-    for (name, time) in [
-        ("quoted", &quoted as &dyn Fn(usize) -> u128),
+    let time = |run: &dyn Fn()| {
+        let start = std::time::Instant::now();
+        run();
+        start.elapsed().as_nanos().max(1)
+    };
+    for (name, build) in [
+        ("quoted", &quoted as &dyn Fn(usize) -> Box<dyn Fn()>),
         ("marked", &marked),
     ] {
-        let (small, large) = (time(256), time(4096));
+        let (small_run, large_run) = (build(256), build(4096));
+        let (mut small, mut large) = (u128::MAX, u128::MAX);
+        for _ in 0..9 {
+            small = small.min(time(&*small_run));
+            large = large.min(time(&*large_run));
+        }
         assert!(
             large < 64 * small,
             "{name}: {small} ns for 256, {large} ns for 4096"
