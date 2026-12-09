@@ -5655,24 +5655,21 @@ fn break_function_names_in(out: &mut dyn UnicodeSink, from: usize, to: usize) {
             continue;
         }
         let letters = |bytes: &[u8]| bytes.iter().take_while(|b| b.is_ascii_alphabetic()).count();
-        let end = start + letters(&out.as_bytes()[start..]);
+        let mut end = start + letters(&out.as_bytes()[start..]);
         if end - start > 1 {
-            // A name ends where its letters do and has at most 8.
-            let mut index = start.max(end.saturating_sub(8));
-            while index < end.min(to) {
-                index += 1;
-                if crate::unicode::symbols::unicode_math_operator_prefix(&out[index - 1..])
-                    .is_some()
-                {
-                    out.insert(index, ' ');
-                    to += 1;
-                    break;
+            let breaks = function_name_breaks(out, start, end, to);
+            if !breaks.is_empty() {
+                let mut broken = String::with_capacity(end - start + breaks.len());
+                let mut at = start;
+                for &index in &breaks {
+                    broken.push_str(&out[at..index]);
+                    broken.push(' ');
+                    at = index;
                 }
-            }
-            if index < end {
-                // Go on after the break.
-                start = index.max(start + 1);
-                continue;
+                broken.push_str(&out[at..end]);
+                out.replace_range(start..end, &broken);
+                to += breaks.len();
+                end += breaks.len();
             }
         }
         // What ends the letters is passed over, unless it opens a quoted
@@ -5686,6 +5683,46 @@ fn break_function_names_in(out: &mut dyn UnicodeSink, from: usize, to: usize) {
             start += 1;
         }
     }
+}
+
+/// Where to break the letters `out[start..end]` (before which index, in
+/// increasing order) so that the reader takes no function name from them: it
+/// takes the name a run of letters ends with (`Hlimin` is `Hli min`). The
+/// name is broken after its first letter (`Hm in`), and the letters on both
+/// sides of the break, each a run of its own, are broken in turn (`Hlimin`
+/// is broken `Hl im in`, not `Hlim in`, whose `lim` is a name).
+#[cold]
+#[inline(never)]
+fn function_name_breaks(
+    out: &dyn UnicodeSink,
+    start: usize,
+    end: usize,
+    to: usize,
+) -> SmallVec<[usize; 2]> {
+    let mut breaks = SmallVec::<[usize; 2]>::new();
+    let mut runs = SmallVec::<[(usize, usize); 4]>::new();
+    runs.push((start, end));
+    while let Some((first, last)) = runs.pop() {
+        // A name ends where its letters do and has at most 8. Where the
+        // letters end at a break, the space put there ends them.
+        let mut index = first.max(last.saturating_sub(8));
+        while index < last.min(to) {
+            index += 1;
+            let name = if last == end {
+                &out[index - 1..]
+            } else {
+                &out[index - 1..last]
+            };
+            if crate::unicode::symbols::unicode_math_operator_prefix(name).is_some() {
+                breaks.push(index);
+                runs.push((first, index));
+                runs.push((index, last));
+                break;
+            }
+        }
+    }
+    breaks.sort_unstable();
+    breaks
 }
 
 /// Whether `written` ends with a script that is only a sign (`x^-`), which
@@ -10094,5 +10131,34 @@ mod tests {
         };
         assert_eq!(written("h^\\'"), "h^\\'");
         assert_eq!(written("h^′"), "h′");
+    }
+
+    /// Letters broken before a function name they end with are broken so
+    /// that neither side ends with one (`Hlimin` is not `Hlim in`), once
+    /// for each break, however many names a run holds.
+    #[test]
+    fn function_names_are_broken_on_both_sides() {
+        let broken = |word: &str| {
+            let mut out = word.to_owned();
+            let end = out.len();
+            super::break_function_names(&mut out, 0, end);
+            out
+        };
+        for (word, written) in [
+            ("Hlimin", "Hl im in"),
+            ("xsin", "xs in"),
+            ("Hmin", "Hm in"),
+            ("cosecosecos", "c os ec os ec os"),
+            ("xlgcd", "xl g cd"),
+            ("Hlimx", "Hlimx"),
+            ("sin2", "sin2"),
+        ] {
+            assert_eq!(broken(word), written, "{word}");
+        }
+        // A long run is broken in time linear in its length.
+        let run = "cose".repeat(20_000) + "cos";
+        let out = broken(&run);
+        assert_eq!(out.len(), run.len() + 2 * 20_000 + 1);
+        assert!(out.ends_with("c os ec os"));
     }
 }

@@ -433,3 +433,27 @@ fn an_escaped_apostrophe_superscript_stays_a_superscript() {
         assert_eq!(settles(input), written, "{input}");
     }
 }
+
+/// The reader takes the function name a run of letters ends with (`Hlimin`
+/// is `Hli min`). Breaking such a name after its first letter starts a run
+/// of its own that may end with a name in turn: `HliminPr` was written
+/// `Hlim in Pr`, whose `lim` read back as a function.
+#[test]
+fn letters_broken_before_a_name_end_in_no_name() {
+    for (input, written) in [
+        ("HliminPr", "Hl im in Pr"),
+        ("Hlimin", "Hli min"),
+        ("xsinPr", "xs in Pr"),
+        ("HminPr", "Hm in Pr"),
+        ("Hlimx", "Hlimx"),
+    ] {
+        assert_eq!(settles(input), written, "{input}");
+    }
+    for (input, written) in [
+        ("cosecosecos", "c os ec os ec os"),
+        ("xlgcd", "xl g cd"),
+        (r"Hlimin\Pr", "Hl im in Pr"),
+    ] {
+        assert_eq!(settles_from(input, Format::LaTeX), written, "{input}");
+    }
+}
