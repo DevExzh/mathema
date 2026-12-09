@@ -28,6 +28,11 @@ trait UnicodeSink: std::ops::Deref<Target = str> {
     /// Note that a combining mark was written between null sides after a
     /// character that starts text (see [`join_text_marks`]).
     fn wrote_text_mark(&mut self) {}
+    /// The number the reader reads across `at`, which is written right
+    /// after what is before it ([`number_across`]).
+    fn number_across(&mut self, at: usize) -> Option<usize> {
+        number_across(&self[..at], &self[at..])
+    }
 }
 
 impl UnicodeSink for String {
@@ -69,6 +74,56 @@ struct UnicodeOutput<'a> {
     /// combining mark follows text between null sides ([`TEXT_MARKS`], see
     /// [`join_text_marks`]).
     passes: u8,
+    /// The runs of points and of backslashes last found, for
+    /// [`UnicodeSink::number_across`].
+    runs: [ByteRun; 2],
+}
+
+/// A run of one byte found in the output, which ends at `end` and starts at
+/// `start` (after a different byte): a run as long as it is written is
+/// scanned once, not again for each byte added to it.
+#[derive(Clone, Copy, Default)]
+struct ByteRun {
+    start: usize,
+    end: usize,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Bytes [`ByteRun::start`] has looked at on this thread.
+    static BYTE_RUN_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+impl ByteRun {
+    /// Where the run of `byte` that ends at `text[..end]` starts. The run
+    /// last found is taken as it is where it reaches `end` or goes on to
+    /// it: nothing before its end has changed since ([`Self::edited`]).
+    fn start(&mut self, text: &str, end: usize, byte: u8) -> usize {
+        if (self.start..=self.end).contains(&end) {
+            return self.start;
+        }
+        // Back to the end of this run if it goes on to `end`.
+        let floor = if end > self.end { self.end } else { 0 };
+        let bytes = text.as_bytes();
+        let mut start = end;
+        while start > floor && bytes[start - 1] == byte {
+            start -= 1;
+        }
+        #[cfg(test)]
+        BYTE_RUN_STEPS.with(|steps| steps.set(steps.get() + end - start + 1));
+        if start > floor || floor == 0 {
+            self.start = start;
+        }
+        self.end = end;
+        self.start
+    }
+
+    /// Note that the output changed from `at` on.
+    fn edited(&mut self, at: usize) {
+        if at < self.end {
+            *self = Self::default();
+        }
+    }
 }
 
 /// A pass of [`UnicodeOutput::passes`]: [`quote_bare_text`].
@@ -107,6 +162,7 @@ impl<'a> UnicodeOutput<'a> {
             buffer,
             expression,
             passes: 0,
+            runs: [ByteRun::default(); 2],
         }
     }
 
@@ -134,15 +190,19 @@ impl UnicodeSink for UnicodeOutput<'_> {
         self.buffer.push_str(value);
     }
     fn insert(&mut self, at: usize, value: char) {
+        self.edited(at);
         self.buffer.insert_str(at, value.encode_utf8(&mut [0; 4]));
     }
     fn insert_str(&mut self, at: usize, value: &str) {
+        self.edited(at);
         self.buffer.insert_str(at, value);
     }
     fn truncate(&mut self, at: usize) {
+        self.edited(at);
         self.buffer.truncate(at);
     }
     fn replace_range(&mut self, range: std::ops::Range<usize>, value: &str) {
+        self.edited(range.start);
         self.buffer.replace_range(range, value);
     }
     fn repeat_char(&mut self, value: char, count: usize) {
@@ -159,6 +219,27 @@ impl UnicodeSink for UnicodeOutput<'_> {
     }
     fn wrote_text_mark(&mut self) {
         self.passes |= TEXT_MARKS;
+    }
+    fn number_across(&mut self, at: usize) -> Option<usize> {
+        let text: &str = self.buffer;
+        let [points, backslashes] = &mut self.runs;
+        crate::reader::unicode_math::number_across_with(&text[..at], &text[at..], |end, byte| {
+            let run = if byte == b'.' {
+                &mut *points
+            } else {
+                &mut *backslashes
+            };
+            run.start(text, end, byte)
+        })
+    }
+}
+
+impl UnicodeOutput<'_> {
+    /// Note that the output changed from `at` on.
+    fn edited(&mut self, at: usize) {
+        for run in &mut self.runs {
+            run.edited(at);
+        }
     }
 }
 
@@ -6161,7 +6242,7 @@ fn separate_following_operand(
     // not `b..5′`), as the reader's number lexer says. An ordinary point
     // before digits starts their number, as TeX reads it the same
     // (`x=.25`); a point of punctuation is set apart (`separate_point`).
-    let digits = number_across(&out[..start], &out[start..]).is_some_and(|taken| {
+    let digits = out.number_across(start).is_some_and(|taken| {
         // An ordinary point, written alone, goes into a number with the
         // digits next to it, as TeX reads it the same (`x=.25`, and `1.5` of
         // `1`, `.` and `5`, and `2._x`); a point of punctuation does not
@@ -6280,7 +6361,7 @@ fn ends_in_ordinary_point_c(arena: &AstArena, id: NodeId) -> bool {
 /// Set what is at `out[start..]` apart from the point of punctuation before
 /// it, which the reader would take into a number (`. 5`, `b. .5`).
 fn separate_point(out: &mut dyn UnicodeSink, start: usize) {
-    if out[..start].ends_with('.') && number_across(&out[..start], &out[start..]).is_some() {
+    if out[..start].ends_with('.') && out.number_across(start).is_some() {
         out.insert(start, ' ');
     }
 }
@@ -8928,6 +9009,73 @@ mod tests {
         }
         for c in super::STRUCTURE_PREFIXES {
             assert_eq!(super::bare_text_read(c), Some(false), "{c:?}");
+        }
+    }
+
+    /// The writer asks, after each node, whether the reader would read a
+    /// number across it and the output before; a run of points or
+    /// backslashes before is looked at once as it grows, not again for each
+    /// node (a row of points once took time cubic in its length).
+    #[test]
+    fn runs_of_points_are_looked_at_once() {
+        use super::{Config, MathWriter, UnicodeMathWriter};
+        use crate::reader::Reader;
+        const N: usize = 4000;
+        let mathml = |run: &str| format!("<math>{run}</math>");
+        let inputs = [
+            ("um", ".".repeat(N)),
+            ("um", "..".repeat(N)),
+            ("um", ". ".repeat(N)),
+            ("latex", format!("1{}", "{.}".repeat(N))),
+            ("latex", format!("\\mathbf{{1}}{}", "{.}".repeat(N))),
+            ("latex", "\\backslash ".repeat(N)),
+            ("mathml", mathml(&"<mn>.</mn>".repeat(N))),
+            ("mathml", mathml(&"<mrow><mo>.</mo></mrow>".repeat(N))),
+            (
+                "mathml",
+                mathml(&format!("<mn>1</mn>{}", "<mo>.</mo>".repeat(N))),
+            ),
+            (
+                "mathml",
+                mathml(&format!(
+                    "{}<mn>1</mn>{}",
+                    "<mo>\\</mo>".repeat(N),
+                    "<mo>.</mo>".repeat(N)
+                )),
+            ),
+        ];
+        fn steps(write: impl FnOnce() -> String) -> (usize, usize) {
+            super::BYTE_RUN_STEPS.with(|steps| steps.set(0));
+            let written = write().len();
+            (super::BYTE_RUN_STEPS.with(std::cell::Cell::get), written)
+        }
+        let config = Config::default();
+        for (format, input) in &inputs {
+            let (result, expr) = match *format {
+                "um" => (
+                    crate::from_unicode_math(input),
+                    crate::reader::unicode_math::UnicodeMathReader::parse(input, &config),
+                ),
+                "latex" => (
+                    crate::from_latex(input),
+                    crate::reader::latex::LatexReader::parse(input, &config),
+                ),
+                _ => (
+                    crate::from_mathml(input),
+                    crate::reader::mathml::MathmlReader::parse(input, &config),
+                ),
+            };
+            let result = result.unwrap_or_else(|e| panic!("{format}: {e}"));
+            let expr = expr.unwrap_or_else(|e| panic!("{format}: {e}")).expr;
+            let compact = steps(|| result.to_unicode_math().unwrap());
+            let tree = steps(|| UnicodeMathWriter::write(&expr, &config).unwrap());
+            for (path, (steps, written)) in [("compact", compact), ("tree", tree)] {
+                assert!(written >= N, "{format} ({path}): {written} bytes");
+                assert!(
+                    steps <= 4 * written,
+                    "{format} ({path}): {steps} steps for {written} bytes"
+                );
+            }
         }
     }
 
