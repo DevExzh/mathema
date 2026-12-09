@@ -6904,7 +6904,17 @@ fn write_naryand_c(
     // ordinary atom (`∫〖_2,〗`); written bare, the reader takes the scripts
     // on nothing for the n-aryand and the atom for what follows it
     // (`∫ (_2),`), so the group is kept (`∫ 〖(_2),〗`).
-    let classed = is_classed_prescripts_group_c(arena, id);
+    let mut chosen = id;
+    while let CompactNode::MathChoice {
+        display,
+        text,
+        script,
+        script_script,
+    } = *arena.node(chosen)
+    {
+        chosen = style.choose(display, text, script, script_script);
+    }
+    let classed = is_classed_prescripts_group_c(arena, chosen);
     let id = select_mathchoice_c(arena, id, style);
     let plain = !classed
         && match *arena.node(id) {
@@ -10193,6 +10203,10 @@ mod tests {
         assert_eq!(written("∫〖〗′max"), "∫ 〖(^′)max〗");
         assert_eq!(written("∫ (_2),"), "∫ (_2),");
         assert_eq!(written("∫〖_2 x〗"), "∫ (_2)x");
+        // Also as the branch of a `\mathchoice` taken here.
+        let source = r"\int\mathchoice{{{}_2,}}{{{}_2,}}{x}{x}";
+        let (compact, _) = choice_latex(source, DisplayStyle::Inline);
+        assert_eq!(compact, "∫ 〖(_2),〗");
     }
 
     /// A group ending with a script on nothing keeps its group before what
