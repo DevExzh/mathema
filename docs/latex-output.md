@@ -69,6 +69,12 @@ these engines and listed. The writer's choices for portability:
   bare brace. The
   writer puts `\limits` and `\nolimits` only after an operator command or
   the argument of `\mathop` or `\operatorname`.
+- An integral whose limits go above and below in display style and beside
+  it otherwise (MathML's movable `munderover`) is `\intop_a^b`, which
+  pdfLaTeX, KaTeX and MathJax all read so; `\int` is `\intop\nolimits`,
+  and `\int\limits` keeps the limits above and below in text style too.
+  Its contour form is `\ointop`, and other integrals are
+  `\iint\displaylimits`; see the table below.
 - Negated relations without a command in all engines are `\not\subset`,
   `\not\supset`, `\not\equiv` and `\not\ni`. An ordinary dagger is
   `\mathord{\dagger}` (LaTeX's `\dag` in math, which MathJax lacks).
@@ -90,6 +96,7 @@ writer keeps TeX's and KaTeX's, and these constructs depend on the engine:
 | `\copyright`, `\pounds` | MathJax | |
 | `\degree` | MathJax default; pdfLaTeX without `gensymb` | MathJax's `gensymb` extension; `\usepackage{gensymb}`. |
 | `\char`, `\footnotesize`, `\oiint`, `\oiiint` | MathJax 3 (`\oiint`, `\oiiint`: pdfLaTeX without `esint`) | MathJax 4 has them. |
+| `\ointop`; `\displaylimits` (`\iint\displaylimits`) | `\ointop`: KaTeX 0.16.47, MathJax 3; `\displaylimits`: KaTeX, MathJax | MathJax 4 has `\ointop`. |
 | `\iddots` | MathJax 3, KaTeX, pdfLaTeX without `mathdots` | |
 | `\Arrowvert`, `\arrowvert`, `\bracevert`, `\iiiint`, `\idotsint`; the corners `\ulcorner`, `\urcorner`, `\llcorner`, `\lrcorner` after `\left`, `\middle` or `\right` | KaTeX 0.16.47 | |
 | `\angl`, `\Overrightarrow`, `\overgroup`, `\undergroup`, `\overleftharpoon`, `\overrightharpoon`, `\overlinesegment`, `\underlinesegment`, `\utilde`, `\widecheck`, `\llbracket`, `\rrbracket`, `\lBrace`, `\rBrace`, `\imageof`, `\origof`, `\minuso`, `\approxcoloncolon`, `\simcoloncolon` | MathJax; pdfLaTeX without a package that defines them | KaTeX extensions; stmaryrd defines `\llbracket`, `\rrbracket`, `\lBrace` and `\rBrace`, the others have no standard package. |

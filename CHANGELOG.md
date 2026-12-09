@@ -1398,6 +1398,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `\intop` keeps its limits above and below in display style. TeX's `\int`
+  is `\intop\nolimits`, but the reader took `\intop` for `\int`, so
+  `\displaystyle\intop_a^b x` was written `\int_a^b x`, about 4pt wider in
+  pdfLaTeX with the limits beside the sign. `\intop`, `\ointop` (no longer an
+  undefined command) and `\displaylimits` after an integral
+  (`\int\displaylimits`, which was dropped) now read as MathML's movable
+  `munderover`, the form MathJax gives `\intop`, and the LaTeX writer
+  spells that node `\intop_a^b`, which pdfLaTeX, KaTeX and MathJax all
+  read so (`\ointop`, `\iint\displaylimits` for other integrals), where
+  MathML input gave `\underset{a}{\overset{b}{\int}}`. OMML and MTEF, whose
+  limits do not move, write it as an n-ary placed as the equation's style
+  places it, with a diagnostic, where they wrote a stack around a plain
+  integral sign.
+- mathtools' optional arguments of `\overbracket` and `\underbracket`
+  (`\overbracket[1pt][3pt]{x}`: rule thickness and bracket height) are read.
+  The first `[` was taken for the bracket's argument, so `\overbracket[1pt]{x}`
+  was written `\overbracket{[}1pt]x`. The AST draws the bracket at its
+  default size, so the arguments are dropped with a diagnostic; neither
+  changes the width. An unclosed bracket is refused when strict.
+
 - A function application (U+2061) whose name or argument writes nothing in
   OMML (`\\`, `\text{}`, `\!`, `\mbox{}`) no longer changes what is applied
   on the way through OMML. The writer wrote an empty `m:fName`, which the

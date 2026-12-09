@@ -5,8 +5,8 @@ use crate::ast::*;
 use crate::error::{Config, Diagnostic, DiagnosticKind, LatexProfile, Result, TypesettingPolicy};
 use crate::unicode::fonts::style_to_latex_font;
 use crate::unicode::symbols::{
-    UNNAMED_NARY, is_latex_nary, latex_to_unicode, mapped_symbol_kind, nary_op_to_latex,
-    unicode_to_latex,
+    UNNAMED_NARY, display_limits_integral, is_latex_nary, latex_to_unicode, mapped_symbol_kind,
+    nary_op_to_latex, unicode_to_latex,
 };
 use crate::writer::Writer;
 use crate::writer::limits::OutputLimits;
@@ -1217,6 +1217,27 @@ fn write_compound_limits(
     // A placement with nothing to place is not read back.
     if !movable && !placed(lower) && !placed(upper) {
         return false;
+    }
+    // An integral whose limits move with the style: `\intop_a^b`, or
+    // `\iint\displaylimits_a^b`, which the reader reads as this node.
+    if movable
+        && (lower != NodeId::NONE || upper != NodeId::NONE)
+        && arena.attrs(base).is_none()
+        && let CompactNode::Symbol(SymbolKind::LargeOp, sid) = *arena.node(base)
+        && let Some((command, displaylimits)) =
+            single_char(arena.str_val(sid)).and_then(display_limits_integral)
+    {
+        buf.command(command);
+        if displaylimits {
+            buf.command("displaylimits");
+        }
+        for (marker, limit) in [('_', lower), ('^', upper)] {
+            if limit != NodeId::NONE {
+                buf.push(marker);
+                write_script_arg(buf, arena, limit, ScriptArgGroup::Minimal);
+            }
+        }
+        return true;
     }
     let write_limits = |buf: &mut LatexBuffer| {
         for (marker, limit) in [('_', lower), ('^', upper)] {
@@ -7742,6 +7763,75 @@ mod tests {
         let limit = roundtrip(r"\mathop{a+b}\limits^⎴");
         assert!(limit.contains(r"\mathop{a+ b}\limits^{⎴}"), "{limit}");
         assert!(!limit.contains("overbracket"), "{limit}");
+    }
+
+    /// `\int` is `\intop\nolimits`: the bare operator, and `\displaylimits`
+    /// after an integral, set its limits above and below in display style.
+    /// `\intop` is spelled the same by pdfLaTeX, KaTeX and MathJax.
+    #[test]
+    fn bare_integrals_keep_their_display_limits() {
+        for (input, expected) in [
+            (r"\intop_a^b x", r"\intop_a^bx"),
+            (r"\intop^b_a x", r"\intop_a^bx"),
+            (r"\intop_a x", r"\intop_ax"),
+            (r"\intop'_a", r"\intop_a^{\prime}"),
+            (r"\int\displaylimits_a^b x", r"\intop_a^bx"),
+            (r"\intop\nolimits\displaylimits_a^b", r"\intop_a^b"),
+            (r"\ointop_a", r"\ointop_a"),
+            (r"\oint\displaylimits^b", r"\ointop^b"),
+            (r"\iint\displaylimits_a^b", r"\iint\displaylimits_a^b"),
+            (r"\intop_{\intop_a^b}^c", r"\intop_{\intop_a^b}^c"),
+            (r"\intop_{}^b", r"\intop_{}^b"),
+            // The last placement modifier wins, as in TeX.
+            (r"\intop\limits_a^b x", r"\int\limits_a^b x"),
+            (r"\intop\nolimits_a^b x", r"\int\nolimits_a^b x"),
+            (r"\intop_a\nolimits^b x", r"\int\nolimits_a^b x"),
+            // Without limits there is nothing to place.
+            (r"\intop x", r"\int x"),
+            (r"\intop_{} x", r"\int x"),
+            (r"\int_a^b x", r"\int_a^b x"),
+            (r"\sum\displaylimits_a^b x", r"\sum_a^b x"),
+            (
+                r"\sideset{_1}{^2}\intop_a^b x",
+                r"{}\mathop{\underset{a}{\overset{b}{{{}_{1}\int}^{2}}}}x",
+            ),
+        ] {
+            assert_eq!(roundtrip(input), expected, "{input}");
+            assert_eq!(roundtrip(expected), expected, "{input}");
+        }
+    }
+
+    /// mathtools' `\overbracket[rule thickness][bracket height]{x}`: the
+    /// optional arguments are read, and dropped with a diagnostic.
+    #[test]
+    fn bracket_dimensions_are_read_and_dropped() {
+        for (input, expected) in [
+            (r"\overbracket[1pt]{x}", r"\overbracket{x}"),
+            (r"\overbracket[1pt][3pt]{x}^n", r"\overbracket{x}^n"),
+            (r"\underbracket [1pt] [2pt] {x}_n", r"\underbracket{x}_n"),
+            (r"\underbracket[{1]pt}]{x}", r"\underbracket{x}"),
+            (r"\overbracket[\]]{x}", r"\overbracket{x}"),
+            // A third bracket is no argument.
+            (r"\overbracket[1pt][2pt][3pt]{x}", r"\overbracket{[}3pt]x"),
+            (r"\overbracket[1pt]{x}[y]", r"\overbracket{x}[y]"),
+            (r"\overbracket{[}1pt]x", r"\overbracket{[}1pt]x"),
+        ] {
+            assert_eq!(roundtrip(input), expected, "{input}");
+            assert_eq!(roundtrip(expected), expected, "{input}");
+        }
+        let parsed = LatexReader::parse(r"\underbracket[1pt][2pt]{x}", &Config::default()).unwrap();
+        assert!(
+            parsed.diagnostics.iter().any(|d| d
+                .message
+                .contains(r"\underbracket optional arguments `[1pt][2pt]`")
+                && d.message.contains("dropped")),
+            "{:?}",
+            parsed.diagnostics
+        );
+        let plain = LatexReader::parse(r"\overbracket{x}", &Config::default()).unwrap();
+        assert!(plain.diagnostics.is_empty(), "{:?}", plain.diagnostics);
+        // An unclosed bracket is refused, as TeX's runaway argument.
+        assert!(LatexReader::parse(r"\overbracket[1pt{x}", &Config::default()).is_err());
     }
 
     #[test]

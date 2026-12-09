@@ -119,6 +119,19 @@ const SHAPES: &[&str] = &[
     "\\int\\mbox{}b",
     "^{n}\\int\\mbox{}x",
     "^{n}\\int\\\\\u{2061}\\sqrt{x}",
+    // Integrals whose limits move with the style (`\intop`), and brackets
+    // with mathtools' optional arguments.
+    r"\intop_a^b x",
+    r"\textstyle\intop_a x",
+    r"\ointop^b f",
+    r"\int\displaylimits_0^1 f",
+    r"\iint\displaylimits_D f",
+    r"\intop_{\intop_a^b}^{c}x",
+    r"\oint\nolimits^{\textcolor{red}{\iint}\intop_{1}}",
+    r"\sideset{_1}{^2}\intop_a^b x",
+    r"\overbracket[1pt]{x}",
+    r"\underbracket[1pt][2pt]{x+y}_n",
+    r"\overbracket[\]]{_i}\underbracket[1pt]{{}^2\mathord{}}_0^1",
     // Refused by strict reading, read leniently.
     r"\frac{a",
     "",
