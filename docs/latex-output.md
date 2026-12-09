@@ -73,8 +73,14 @@ these engines and listed. The writer's choices for portability:
   it otherwise (MathML's movable `munderover`) is `\intop_a^b`, which
   pdfLaTeX, KaTeX and MathJax all read so; `\int` is `\intop\nolimits`,
   and `\int\limits` keeps the limits above and below in text style too.
-  Its contour form is `\ointop`, and other integrals are
-  `\iint\displaylimits`; see the table below.
+  Other integrals have no such command in KaTeX or MathJax (`\ointop` is
+  only MathJax 4's, `\displaylimits` neither's), so they are
+  `\mathop{\oint}_a^b`, `\mathop{\iint}_a^b`: pdfLaTeX and MathJax move
+  those limits with the style, KaTeX sets them beside the sign. In
+  pdfLaTeX `\mathop{\oint}` is 0.82pt wider in text style (it loses the
+  sign's italic correction), and under amsmath's `\iint` a wide lower limit
+  is placed differently in display style. The pdfLaTeX profile writes the
+  exact `\ointop_a^b` and `\iint\displaylimits_a^b`.
 - Negated relations without a command in all engines are `\not\subset`,
   `\not\supset`, `\not\equiv` and `\not\ni`. An ordinary dagger is
   `\mathord{\dagger}` (LaTeX's `\dag` in math, which MathJax lacks).
@@ -96,7 +102,7 @@ writer keeps TeX's and KaTeX's, and these constructs depend on the engine:
 | `\copyright`, `\pounds` | MathJax | |
 | `\degree` | MathJax default; pdfLaTeX without `gensymb` | MathJax's `gensymb` extension; `\usepackage{gensymb}`. |
 | `\char`, `\footnotesize`, `\oiint`, `\oiiint` | MathJax 3 (`\oiint`, `\oiiint`: pdfLaTeX without `esint`) | MathJax 4 has them. |
-| `\ointop`; `\displaylimits` (`\iint\displaylimits`) | `\ointop`: KaTeX 0.16.47, MathJax 3; `\displaylimits`: KaTeX, MathJax | MathJax 4 has `\ointop`. |
+| `\ointop`, `\displaylimits` (pdfLaTeX profile only) | `\ointop`: KaTeX 0.16.47, MathJax 3; `\displaylimits`: KaTeX, MathJax | The default profile writes `\mathop{\oint}_a^b`, `\mathop{\iint}_a^b`. |
 | `\iddots` | MathJax 3, KaTeX, pdfLaTeX without `mathdots` | |
 | `\Arrowvert`, `\arrowvert`, `\bracevert`, `\iiiint`, `\idotsint`; the corners `\ulcorner`, `\urcorner`, `\llcorner`, `\lrcorner` after `\left`, `\middle` or `\right` | KaTeX 0.16.47 | |
 | `\angl`, `\Overrightarrow`, `\overgroup`, `\undergroup`, `\overleftharpoon`, `\overrightharpoon`, `\overlinesegment`, `\underlinesegment`, `\utilde`, `\widecheck`, `\llbracket`, `\rrbracket`, `\lBrace`, `\rBrace`, `\imageof`, `\origof`, `\minuso`, `\approxcoloncolon`, `\simcoloncolon` | MathJax; pdfLaTeX without a package that defines them | KaTeX extensions; stmaryrd defines `\llbracket`, `\rrbracket`, `\lBrace` and `\rBrace`, the others have no standard package. |

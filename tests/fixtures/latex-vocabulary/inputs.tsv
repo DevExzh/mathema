@@ -652,3 +652,7 @@ env:rcases	L	\\begin{rcases}a&b\\\\c&d\\end{rcases}
 env:rcases*	L	\\begin{rcases*}a&b\\\\c&d\\end{rcases*}
 env:smallmatrix	L	\\smqty{}
 env:smallmatrix*	L	\\begin{Vsmallmatrix*}[l]z&a\\end{Vsmallmatrix*}a
+\intop	M	<math><munderover><mo movablelimits="true">∫</mo><mi>a</mi><mi>b</mi></munderover><mi>x</mi></math>
+\mathop	M	<math><munderover><mo movablelimits="true">∬</mo><mi>a</mi><mi>b</mi></munderover><mi>x</mi></math>
+\mathop	M	<math><munder><mo movablelimits="true">∮</mo><mi>a</mi></munder><mi>x</mi></math>
+\mathop	M	<math><mover><mo movablelimits="true">∰</mo><mi>b</mi></mover></math>

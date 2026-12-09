@@ -1359,10 +1359,11 @@ pub(crate) fn bare_integral_char(command: &str) -> Option<char> {
         .find_map(|&(ch, name)| (name == command).then_some(ch))
 }
 
-/// How LaTeX spells integral `ch` with limits above and below in display
+/// How TeX spells integral `ch` with limits above and below in display
 /// style and beside it otherwise: its bare operator command (`intop`), or
 /// else its command, which the caller follows with `\displaylimits`
-/// (`("iint", true)`). The LaTeX reader reads both as that placement.
+/// (`("iint", true)`). The LaTeX reader reads both as that placement. Only
+/// `\intop` is also KaTeX's and MathJax's.
 #[inline]
 pub(crate) fn display_limits_integral(ch: char) -> Option<(&'static str, bool)> {
     if !is_integral_operator(ch) {

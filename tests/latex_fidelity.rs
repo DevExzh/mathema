@@ -555,20 +555,41 @@ fn bare_integral_limits_move_with_the_style() {
     for (input, latex) in [
         (r"\intop_a^b x", r"\intop_a^bx"),
         (r"\int\displaylimits_0^1 f", r"\intop_{0}^{1}f"),
-        (r"\ointop_C f", r"\ointop_Cf"),
-        (r"\iint\displaylimits_D f", r"\iint\displaylimits_Df"),
+        // KaTeX and MathJax lack `\ointop` and `\displaylimits`.
+        (r"\ointop_C f", r"\mathop{\oint}_Cf"),
+        (r"\iint\displaylimits_D f", r"\mathop{\iint}_Df"),
     ] {
         assert_eq!(stable_latex(input, Format::LaTeX), latex, "{input}");
         // Through MathML and back.
         let mathml = convert_with(input, Format::LaTeX, Format::MathML, &config).unwrap();
         assert!(
-            mathml.contains(r#"<mo movablelimits="true">"#),
+            mathml.contains(r#"<mo movablelimits="true">"#)
+                || mathml.contains(r#"data-mathema-limits="movable""#),
             "{input}: {mathml}"
         );
         assert_eq!(
             stable_latex(&mathml, Format::MathML),
             latex,
             "{input} via MathML"
+        );
+    }
+    // MathML's movable contour and double integrals, and pdfLaTeX's exact
+    // spellings of them.
+    let pdflatex = Config::default().with_latex_profile(mathema::LatexProfile::PdfLaTeX);
+    for (sign, latex, exact) in [
+        ("∮", r"\mathop{\oint}_a^bx", r"\ointop_a^bx"),
+        ("∬", r"\mathop{\iint}_a^bx", r"\iint\displaylimits_a^bx"),
+    ] {
+        let mathml = format!(
+            r#"<math><munderover><mo movablelimits="true">{sign}</mo><mi>a</mi><mi>b</mi></munderover><mi>x</mi></math>"#
+        );
+        assert_eq!(stable_latex(&mathml, Format::MathML), latex, "{sign}");
+        let written = convert_with(&mathml, Format::MathML, Format::LaTeX, &pdflatex).unwrap();
+        assert_eq!(written, exact, "{sign}");
+        assert_eq!(
+            convert_with(&written, Format::LaTeX, Format::LaTeX, &pdflatex).unwrap(),
+            exact,
+            "{sign}"
         );
     }
     // MathJax's MathML for `\intop_a^b x`.

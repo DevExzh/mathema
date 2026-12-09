@@ -169,6 +169,19 @@ fn consume_limit_modifiers(mut input: &str) -> (&str, Option<LimitStyle>) {
     }
 }
 
+/// Whether `input` starts with what can be the argument of `\overbracket`:
+/// a token or group, not the end of a list or a script.
+fn starts_bracket_body(input: &str) -> bool {
+    let input = &input[skip_ws_bytes(input.as_bytes())..];
+    !(input.is_empty()
+        || matches!(input.as_bytes()[0], b'}' | b'^' | b'_' | b'&' | b'\'')
+        || input.starts_with("\\\\")
+        || is_table_boundary(input)
+        || is_cr_row_separator(input)
+        || strip_control_word(input, "right").is_some()
+        || strip_control_word(input, "middle").is_some())
+}
+
 #[inline]
 fn starts_limit_modifier(input: &str) -> bool {
     let trimmed = &input[skip_ws_bytes(input.as_bytes())..];
@@ -4092,8 +4105,10 @@ impl LatexCompactParser {
             Some(_) => false,
         };
         // Empty limits alone are dropped as an n-ary's are.
-        let placed = |id: NodeId| id != NodeId::NONE && !self.is_empty_row(id);
-        if display_limits && (placed(sub_id) || placed(sup_id)) {
+        if display_limits
+            && (super::is_set_limit(&self.arena, sub_id)
+                || super::is_set_limit(&self.arena, sup_id))
+        {
             let node = match (sub_id != NodeId::NONE, sup_id != NodeId::NONE) {
                 (true, true) => CompactNode::UnderOver {
                     base: op_id,
@@ -6746,6 +6761,11 @@ impl LatexCompactParser {
                 break;
             };
             let Some(end) = super::optional_argument_end(inner) else {
+                // Lenient reading recovers as before: the `[` is the bracket's
+                // argument, and the command is kept.
+                if self.lenient {
+                    return Ok((input, ()));
+                }
                 return Err(nom::Err::Failure(nom::error::Error::new(
                     next,
                     nom::error::ErrorKind::Verify,
@@ -6754,14 +6774,24 @@ impl LatexCompactParser {
             dropped.push(&inner[..end]);
             rest = &inner[end + 1..];
         }
+        // So it does for optional arguments with no argument after them,
+        // which strict reading refuses as TeX does.
+        if self.lenient && !dropped.is_empty() && !starts_bracket_body(rest) {
+            return Ok((input, ()));
+        }
         if !dropped.is_empty() {
             let arguments: String = dropped.iter().map(|arg| format!("[{arg}]")).collect();
-            self.warn_with_code(
-                format!(
-                    "\\{name} optional arguments `{arguments}` (rule thickness, bracket height) were dropped; the bracket is drawn at its default size"
-                ),
-                DiagnosticCode::ReaderInterpretation,
+            let message = format!(
+                "\\{name} optional arguments `{arguments}` (rule thickness, bracket height) were dropped; the bracket is drawn at its default size"
             );
+            // Once, though lenient recovery may read the command again.
+            if !self
+                .diagnostics
+                .iter()
+                .any(|known| known.message == message)
+            {
+                self.warn_with_code(message, DiagnosticCode::ReaderInterpretation);
+            }
         }
         Ok((rest, ()))
     }

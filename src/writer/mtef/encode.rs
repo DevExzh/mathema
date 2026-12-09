@@ -2990,8 +2990,11 @@ impl<'a> Encoder<'a> {
                 Some(body) => self.slot_or_null(size, body)?,
                 None => self.null_line(size),
             }
-            self.slot(script, sub)?;
-            self.slot(script, sup)?;
+            let script_style = self.math_style.sub();
+            self.with_math_style(script_style, |this| {
+                this.slot(script, sub)?;
+                this.slot(script, sup)
+            })?;
             match known {
                 Some((_, _, glyphs)) => self.with_sign_size(id, size, |this| {
                     glyphs

@@ -1218,21 +1218,40 @@ fn write_compound_limits(
     if !movable && !placed(lower) && !placed(upper) {
         return false;
     }
-    // An integral whose limits move with the style: `\intop_a^b`, or
-    // `\iint\displaylimits_a^b`, which the reader reads as this node.
+    // An integral whose limits move with the style (`\intop_a^b`).
     if movable
-        && (lower != NodeId::NONE || upper != NodeId::NONE)
         && arena.attrs(base).is_none()
         && let CompactNode::Symbol(SymbolKind::LargeOp, sid) = *arena.node(base)
-        && let Some((command, displaylimits)) =
-            single_char(arena.str_val(sid)).and_then(display_limits_integral)
+        && let Some(sign) = single_char(arena.str_val(sid))
+        && let Some((command, displaylimits)) = display_limits_integral(sign)
+        // The reader makes this node only with a set limit; without one, it
+        // is written as the stack it is.
+        && (crate::latex::is_set_limit(arena, lower) || crate::latex::is_set_limit(arena, upper))
     {
-        buf.command(command);
-        if displaylimits {
-            buf.command("displaylimits");
+        // The reader keeps an empty limit beside a set one after a command,
+        // not after `\mathop{…}`.
+        let keeps_empty = sign == '∫' || buf.latex_profile == LatexProfile::PdfLaTeX;
+        if keeps_empty {
+            // `\intop`, which every engine reads so; pdfLaTeX also has
+            // `\ointop` and `\displaylimits`.
+            buf.command(command);
+            if displaylimits {
+                buf.command("displaylimits");
+            }
+        } else {
+            // KaTeX and MathJax have neither: `\mathop{\iint}` takes movable
+            // limits in pdfLaTeX and MathJax (KaTeX sets them beside it).
+            buf.push_str("\\mathop{");
+            buf.command(nary_op_to_latex(sign).unwrap_or(command));
+            buf.push('}');
         }
         for (marker, limit) in [('_', lower), ('^', upper)] {
-            if limit != NodeId::NONE {
+            let written = if keeps_empty {
+                limit != NodeId::NONE
+            } else {
+                crate::latex::is_set_limit(arena, limit)
+            };
+            if written {
                 buf.push(marker);
                 write_script_arg(buf, arena, limit, ScriptArgGroup::Minimal);
             }
@@ -7777,9 +7796,10 @@ mod tests {
             (r"\intop'_a", r"\intop_a^{\prime}"),
             (r"\int\displaylimits_a^b x", r"\intop_a^bx"),
             (r"\intop\nolimits\displaylimits_a^b", r"\intop_a^b"),
-            (r"\ointop_a", r"\ointop_a"),
-            (r"\oint\displaylimits^b", r"\ointop^b"),
-            (r"\iint\displaylimits_a^b", r"\iint\displaylimits_a^b"),
+            // KaTeX and MathJax lack `\ointop` and `\displaylimits`.
+            (r"\ointop_a", r"\mathop{\oint}_a"),
+            (r"\oint\displaylimits^b", r"\mathop{\oint}^b"),
+            (r"\iint\displaylimits_a^b", r"\mathop{\iint}_a^b"),
             (r"\intop_{\intop_a^b}^c", r"\intop_{\intop_a^b}^c"),
             (r"\intop_{}^b", r"\intop_{}^b"),
             // The last placement modifier wins, as in TeX.
@@ -7798,6 +7818,32 @@ mod tests {
         ] {
             assert_eq!(roundtrip(input), expected, "{input}");
             assert_eq!(roundtrip(expected), expected, "{input}");
+        }
+        // pdfLaTeX has the bare contour operator and `\displaylimits`, which
+        // are exact there; `\mathop{\oint}` loses its italic correction.
+        for (input, expected) in [
+            (r"\intop_a^b x", r"\intop_a^bx"),
+            (r"\ointop_a", r"\ointop_a"),
+            (r"\oint\displaylimits^b", r"\ointop^b"),
+            (r"\iint\displaylimits_a^b", r"\iint\displaylimits_a^b"),
+        ] {
+            assert_eq!(portable_roundtrip(input), expected, "{input}");
+            assert_eq!(portable_roundtrip(expected), expected, "{input}");
+        }
+        // Without a set limit the reader reads no such node, so none is
+        // written: no empty limit is spelled.
+        for mathml in [
+            r#"<math><munder><mo movablelimits="true">∰</mo><mrow/></munder><mi>x</mi></math>"#,
+            r#"<math><munderover><mo movablelimits="true">∫</mo><mrow/><mrow/></munderover><mi>x</mi></math>"#,
+        ] {
+            let config = Config::default();
+            let parsed = crate::reader::mathml::MathmlReader::parse(mathml, &config).unwrap();
+            let latex = LatexWriter::write(&parsed.expr, &config).unwrap();
+            assert!(
+                !latex.contains("_{}") && !latex.contains("displaylimits"),
+                "{latex}"
+            );
+            assert_eq!(roundtrip(&latex), latex, "{mathml}");
         }
     }
 
@@ -7830,8 +7876,40 @@ mod tests {
         );
         let plain = LatexReader::parse(r"\overbracket{x}", &Config::default()).unwrap();
         assert!(plain.diagnostics.is_empty(), "{:?}", plain.diagnostics);
-        // An unclosed bracket is refused, as TeX's runaway argument.
-        assert!(LatexReader::parse(r"\overbracket[1pt{x}", &Config::default()).is_err());
+        // An unclosed bracket, or one with no argument after it, is refused
+        // as TeX refuses it. Lenient reading recovers as before: the `[` is
+        // the bracket's argument.
+        let lenient = Config::default().with_strictness(crate::error::Strictness::Lenient);
+        for (input, expected) in [
+            (r"\overbracket[1pt{x}", r"\overbracket{[}1ptx"),
+            (r"\overbracket[1pt]", r"\overbracket{[}1pt]"),
+            (r"\underbracket[1pt]^2", r"\underbracket{[}1pt]^{2}"),
+        ] {
+            assert!(
+                LatexReader::parse(input, &Config::default()).is_err(),
+                "{input}"
+            );
+            let parsed = LatexReader::parse(input, &lenient).unwrap();
+            assert_eq!(
+                LatexWriter::write(&parsed.expr, &lenient).unwrap(),
+                expected
+            );
+            assert!(
+                !parsed
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.message.contains("dropped")),
+                "{input}"
+            );
+        }
+        // A body that is not read is recovered once, with one diagnostic.
+        let parsed = LatexReader::parse(r"\overbracket[1pt]{x", &lenient).unwrap();
+        let dropped = parsed
+            .diagnostics
+            .iter()
+            .filter(|d| d.message.contains("dropped"))
+            .count();
+        assert_eq!(dropped, 1, "{:?}", parsed.diagnostics);
     }
 
     #[test]
