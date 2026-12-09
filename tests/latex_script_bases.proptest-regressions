@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 5e6adfae4b3fd86d9ad58734401e7ee93b0bf9ab9c164817fa431e24c1a4d0ec # shrinks to nodes = [Nary { op: '\\', sub: None, sup: Some(Row([Identifier("x")])), body: Space(Rational { num: 0, den: 1 }), limits: Default }, SubSup { base: Row([Number("")]), sub: Row([]), sup: Number("") }]

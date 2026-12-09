@@ -449,7 +449,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   script. `\textsuperscript{2}` is an ordinary atom holding `{}^{2}`, as
   LaTeX's group is (`\mathord{^{2}}`), so it no longer takes the atom
   before it as its base (`x^1\textsuperscript{2}` is valid TeX). A package
-  rewrite refused for a double script (`\si{\square\cubic.}`) names it.
+  rewrite refused for a double script (`\si{\square\cubic.}`) names it. The
+  LaTeX writer writes `{}` for a script base it would otherwise write as
+  nothing or white space (a number of spaces, an operator body of no
+  width), so the script never joins one of its kind before it.
 - LaTeX: a line ending in math is a space, as in TeX, and math ignores it.
   The reader no longer reads a top-level source line as a unit: a line
   ending after `=`, `<`, `>`, `:` or `;` no longer breaks the line (write
