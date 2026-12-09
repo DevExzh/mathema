@@ -695,6 +695,12 @@ const PACKAGES: &[&str] = &[
     r"\varointclockwise",
 ];
 
+/// Written only with `LatexProfile::PdfLaTeX`, where they are exact: KaTeX
+/// 0.16.47 and MathJax 3 lack `\ointop`, and KaTeX and MathJax 3 and 4 lack
+/// `\displaylimits`. The default profile writes `\mathop{\oint}_a^b` and
+/// `\mathop{\iint}_a^b` instead, so neither is on [`allowed`].
+const PDFLATEX_ONLY: &[&str] = &[r"\displaylimits", r"\ointop"];
+
 /// Every allowed token and the list it is on.
 fn allowed() -> BTreeMap<&'static str, &'static str> {
     let lists: [(&str, &[&str]); 7] = [
@@ -1132,5 +1138,37 @@ fn limit_controls_follow_an_operator() {
     ] {
         let caught = std::panic::catch_unwind(|| check_limit_controls(bad, bad));
         assert!(caught.is_err(), "{bad:?} passes");
+    }
+}
+
+/// [`PDFLATEX_ONLY`] is written with `LatexProfile::PdfLaTeX` only, for
+/// MathML's movable contour and double integrals; the default profile writes
+/// neither (it is checked against [`allowed`] above).
+#[test]
+fn pdflatex_only_commands_follow_the_profile() {
+    let config = mathema::Config::default().with_latex_profile(mathema::LatexProfile::PdfLaTeX);
+    let mut seen = std::collections::BTreeSet::new();
+    for (_, format, input) in inputs() {
+        if let Ok(latex) = convert(&input, format, Format::LaTeX) {
+            for token in tokens(&latex) {
+                assert!(
+                    !PDFLATEX_ONLY.contains(&token.as_str()),
+                    "{token} in {latex:?}"
+                );
+            }
+        }
+        if let Ok(latex) = mathema::convert_with(&input, format, Format::LaTeX, &config) {
+            seen.extend(
+                tokens(&latex)
+                    .into_iter()
+                    .filter(|t| PDFLATEX_ONLY.contains(&t.as_str())),
+            );
+        }
+    }
+    for token in PDFLATEX_ONLY {
+        assert!(
+            seen.contains(*token),
+            "no input writes {token} with the pdfLaTeX profile"
+        );
     }
 }

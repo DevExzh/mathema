@@ -543,3 +543,142 @@ fn an_empty_group_is_an_ordinary_atom_on_every_route() {
         "x="
     );
 }
+
+/// `\int` is `\intop\nolimits`: `\intop` (and `\int\displaylimits`) sets the
+/// limits above and below in display style and beside the sign otherwise.
+/// MathML keeps that as a movable `munderover`, the form MathJax gives
+/// `\intop`. OMML and MTEF limits do not move, so they are placed as the
+/// style of the equation places them.
+#[test]
+fn bare_integral_limits_move_with_the_style() {
+    let config = Config::default();
+    for (input, latex) in [
+        (r"\intop_a^b x", r"\intop_a^bx"),
+        (r"\int\displaylimits_0^1 f", r"\intop_{0}^{1}f"),
+        // KaTeX and MathJax lack `\ointop` and `\displaylimits`.
+        (r"\ointop_C f", r"\mathop{\oint}_Cf"),
+        (r"\iint\displaylimits_D f", r"\mathop{\iint}_Df"),
+    ] {
+        assert_eq!(stable_latex(input, Format::LaTeX), latex, "{input}");
+        // Through MathML and back.
+        let mathml = convert_with(input, Format::LaTeX, Format::MathML, &config).unwrap();
+        assert!(
+            mathml.contains(r#"<mo movablelimits="true">"#)
+                || mathml.contains(r#"data-mathema-limits="movable""#),
+            "{input}: {mathml}"
+        );
+        assert_eq!(
+            stable_latex(&mathml, Format::MathML),
+            latex,
+            "{input} via MathML"
+        );
+    }
+    // MathML's movable contour and double integrals, and pdfLaTeX's exact
+    // spellings of them.
+    let pdflatex = Config::default().with_latex_profile(mathema::LatexProfile::PdfLaTeX);
+    for (sign, latex, exact) in [
+        ("∮", r"\mathop{\oint}_a^bx", r"\ointop_a^bx"),
+        ("∬", r"\mathop{\iint}_a^bx", r"\iint\displaylimits_a^bx"),
+    ] {
+        let mathml = format!(
+            r#"<math><munderover><mo movablelimits="true">{sign}</mo><mi>a</mi><mi>b</mi></munderover><mi>x</mi></math>"#
+        );
+        assert_eq!(stable_latex(&mathml, Format::MathML), latex, "{sign}");
+        let written = convert_with(&mathml, Format::MathML, Format::LaTeX, &pdflatex).unwrap();
+        assert_eq!(written, exact, "{sign}");
+        assert_eq!(
+            convert_with(&written, Format::LaTeX, Format::LaTeX, &pdflatex).unwrap(),
+            exact,
+            "{sign}"
+        );
+    }
+    // MathJax's MathML for `\intop_a^b x`.
+    let mathjax = r#"<math><munderover><mo movablelimits="true">∫</mo><mi>a</mi><mi>b</mi></munderover><mi>x</mi></math>"#;
+    assert_eq!(stable_latex(mathjax, Format::MathML), r"\intop_a^bx");
+    let msubsup = r#"<math><msubsup><mo>∫</mo><mi>a</mi><mi>b</mi></msubsup><mi>x</mi></math>"#;
+    assert_eq!(
+        stable_latex(msubsup, Format::MathML),
+        r"\int\nolimits_a^b x"
+    );
+
+    for (input, place, latex) in [
+        (r"\intop_a^b x", "undOvr", r"\int\limits_a^b{}x"),
+        (r"\textstyle\intop_a^b x", "subSup", r"\int\nolimits_a^b{}x"),
+    ] {
+        let (omml, diagnostics) =
+            convert_with_config_and_diagnostics(input, Format::LaTeX, Format::Omml, &config)
+                .unwrap();
+        assert!(
+            omml.contains(&format!(r#"<m:chr m:val="∫"/><m:limLoc m:val="{place}"/>"#)),
+            "{input}: {omml}"
+        );
+        assert!(
+            diagnostics
+                .iter()
+                .any(|d| d.message.contains("OMML n-ary limits do not move")),
+            "{input}: {diagnostics:?}"
+        );
+        assert_eq!(stable_latex(&omml, Format::Omml), latex, "{input} via OMML");
+    }
+    let mtef = mathema::from_latex(r"\intop_a^b x")
+        .unwrap()
+        .to_mtef_bytes(&mathema::MtefWriteOptions::default())
+        .unwrap();
+    let back = mathema::from_mtef_bytes(&mtef).unwrap().to_latex().unwrap();
+    assert_eq!(back, r"\int\limits_a^b x");
+}
+
+/// mathtools' `\overbracket[rule thickness][bracket height]{x}` and
+/// `\underbracket`: the optional arguments are read, not set as text, and
+/// dropped with a diagnostic, as the bracket is drawn at its default size.
+#[test]
+fn bracket_optional_arguments_are_dropped() {
+    for (input, latex) in [
+        (r"\overbracket[1pt]{x}", r"\overbracket{x}"),
+        (r"\overbracket[1pt][3pt]{x+y}^n", r"\overbracket{x+ y}^n"),
+        (
+            r"\underbracket[0.5pt] [4pt]{abc}_n",
+            r"\underbracket{abc}_n",
+        ),
+    ] {
+        let (out, messages) = written_with_messages(input, Format::LaTeX, &Config::default());
+        assert_eq!(out, latex, "{input}");
+        assert!(
+            messages
+                .iter()
+                .any(|m| m.contains("optional arguments") && m.contains("dropped")),
+            "{input}: {messages:?}"
+        );
+        assert_eq!(stable_latex(input, Format::LaTeX), latex, "{input}");
+        let mathml =
+            convert_with(input, Format::LaTeX, Format::MathML, &Config::default()).unwrap();
+        assert!(
+            !mathml.contains("1pt") && !mathml.contains('['),
+            "{input}: {mathml}"
+        );
+        assert_eq!(
+            stable_latex(&mathml, Format::MathML),
+            latex,
+            "{input} via MathML"
+        );
+    }
+    // Lenient reading recovers from an unclosed bracket.
+    assert!(
+        convert_with(
+            r"\overbracket[1pt{x}",
+            Format::LaTeX,
+            Format::LaTeX,
+            &Config::default()
+        )
+        .is_err()
+    );
+    assert!(
+        convert_with(
+            r"\overbracket[1pt{x}",
+            Format::LaTeX,
+            Format::LaTeX,
+            &lenient()
+        )
+        .is_ok()
+    );
+}

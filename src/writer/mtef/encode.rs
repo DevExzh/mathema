@@ -1267,6 +1267,9 @@ impl<'a> Encoder<'a> {
                 over,
                 movable_limits,
             } => {
+                if movable_limits && let Some(op) = self.movable_integral(base) {
+                    return self.movable_integral_nary(size, op, NodeId::NONE, over, base);
+                }
                 if self.compound_operator_limits(size, base, None, Some(over), movable_limits)? {
                     return Ok(());
                 }
@@ -1278,6 +1281,9 @@ impl<'a> Encoder<'a> {
                 under,
                 movable_limits,
             } => {
+                if movable_limits && let Some(op) = self.movable_integral(base) {
+                    return self.movable_integral_nary(size, op, under, NodeId::NONE, base);
+                }
                 if self.compound_operator_limits(size, base, Some(under), None, movable_limits)? {
                     return Ok(());
                 }
@@ -1290,6 +1296,9 @@ impl<'a> Encoder<'a> {
                 over,
                 movable_limits,
             } => {
+                if movable_limits && let Some(op) = self.movable_integral(base) {
+                    return self.movable_integral_nary(size, op, under, over, base);
+                }
                 if self.compound_operator_limits(
                     size,
                     base,
@@ -1495,6 +1504,35 @@ impl<'a> Encoder<'a> {
                 self.node(content, size)
             },
         }
+    }
+
+    /// The sign of an integral whose limits move with the style (`\intop`).
+    fn movable_integral(&self, base: NodeId) -> Option<char> {
+        let CompactNode::Symbol(crate::ast::SymbolKind::LargeOp, sid) = *self.arena.node(base)
+        else {
+            return None;
+        };
+        let text = self.arena.str_val(sid);
+        let op = text.chars().next()?;
+        (text.len() == op.len_utf8() && crate::unicode::symbols::is_integral_operator(op))
+            .then_some(op)
+    }
+
+    /// MTEF limits do not move with the style, so those of a movable integral
+    /// are placed as the current style places them.
+    fn movable_integral_nary(
+        &mut self,
+        size: Size,
+        op: char,
+        sub: NodeId,
+        sup: NodeId,
+        sign: NodeId,
+    ) -> Result<()> {
+        self.lose(
+            "MTEF n-ary limits do not move with the style; those of an integral were placed as this style places them",
+        );
+        let above_below = self.math_style.is_display();
+        self.nary_template(size, op, sub, sup, None, above_below, sign)
     }
 
     fn note_movable(&mut self, movable: bool) {
@@ -2910,13 +2948,30 @@ impl<'a> Encoder<'a> {
         else {
             return Ok(());
         };
-        let sub = sub.is_some().then_some(sub);
-        let sup = sup.is_some().then_some(sup);
         let above_below = match limits {
             LimitStyle::AboveBelow => true,
             LimitStyle::SubSup => false,
             LimitStyle::Default => !chars::is_integral(op),
         };
+        self.nary_template(size, op, sub, sup, Some(body), above_below, id)
+    }
+
+    /// An n-ary template for sign `op` (sized as node `sign`), its limits
+    /// and its body.
+    #[allow(clippy::too_many_arguments)]
+    fn nary_template(
+        &mut self,
+        size: Size,
+        op: char,
+        sub: NodeId,
+        sup: NodeId,
+        body: Option<NodeId>,
+        above_below: bool,
+        sign: NodeId,
+    ) -> Result<()> {
+        let id = sign;
+        let sub = sub.is_some().then_some(sub);
+        let sup = sup.is_some().then_some(sup);
         let script = size.script();
         let symbol = size.symbol();
         if self.v5 {
@@ -2931,9 +2986,15 @@ impl<'a> Encoder<'a> {
             };
             let variation = known.map_or(0, |(_, bits, _)| bits) | limit_bits;
             self.template(size, selector, variation);
-            self.slot_or_null(size, body)?;
-            self.slot(script, sub)?;
-            self.slot(script, sup)?;
+            match body {
+                Some(body) => self.slot_or_null(size, body)?,
+                None => self.null_line(size),
+            }
+            let script_style = self.math_style.sub();
+            self.with_math_style(script_style, |this| {
+                this.slot(script, sub)?;
+                this.slot(script, sup)
+            })?;
             match known {
                 Some((_, _, glyphs)) => self.with_sign_size(id, size, |this| {
                     glyphs
@@ -2965,7 +3026,7 @@ impl<'a> Encoder<'a> {
                 },
             );
         self.template(size, selector, u16::from(variation));
-        self.slot(size, Some(body))?;
+        self.slot(size, body)?;
         let script_style = self.math_style.sub();
         self.with_math_style(script_style, |this| {
             this.slot(script, sub)?;

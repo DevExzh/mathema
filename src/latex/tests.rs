@@ -5393,3 +5393,65 @@ fn split_token_attaches_only_diacritical_marks_to_a_character() {
     );
     assert_eq!(super::split_token(""), None);
 }
+
+/// `\intop` and `\int\displaylimits` read as MathML's movable under/over
+/// integral, whose limits go above and below in display style only; `\int`
+/// stays the n-ary node, whose integral keeps them beside.
+#[test]
+fn bare_integrals_read_as_movable_limits() {
+    let config = Config::default();
+    let movable = |input: &str| {
+        let parsed = LatexReader::parse(input, &config).unwrap();
+        match parsed.expr.nodes.as_slice() {
+            [
+                MathNode::UnderOver {
+                    base,
+                    movable_limits,
+                    ..
+                },
+                ..,
+            ]
+            | [
+                MathNode::Underscript {
+                    base,
+                    movable_limits,
+                    ..
+                },
+                ..,
+            ]
+            | [
+                MathNode::Overscript {
+                    base,
+                    movable_limits,
+                    ..
+                },
+                ..,
+            ] => {
+                assert!(*movable_limits, "{input}");
+                match &**base {
+                    MathNode::Symbol(crate::ast::SymbolKind::LargeOp, sign) => Some(sign.clone()),
+                    other => panic!("{input}: {other:?}"),
+                }
+            },
+            _ => None,
+        }
+    };
+    assert_eq!(movable(r"\intop_a^b x").as_deref(), Some("∫"));
+    assert_eq!(movable(r"\intop^b").as_deref(), Some("∫"));
+    assert_eq!(movable(r"\ointop_a").as_deref(), Some("∮"));
+    assert_eq!(movable(r"\int\displaylimits_a^b").as_deref(), Some("∫"));
+    assert_eq!(movable(r"\iint\displaylimits_a").as_deref(), Some("∬"));
+    assert_eq!(movable(r"\intop_{\intop_a}^b").as_deref(), Some("∫"));
+    for nary in [
+        r"\int_a^b x",
+        r"\intop\nolimits_a^b",
+        r"\intop\limits_a^b",
+        r"\intop x",
+        r"\sum\displaylimits_a^b",
+    ] {
+        assert_eq!(movable(nary), None, "{nary}");
+    }
+    // `\ointop` is a command now, not an undefined one.
+    let parsed = LatexReader::parse(r"\ointop", &config).unwrap();
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+}

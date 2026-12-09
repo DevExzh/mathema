@@ -1415,6 +1415,9 @@ impl<'a> Emitter<'a> {
                  rules, radicals and accents was dropped",
             );
         }
+        if let Some((op, sub, sup)) = movable_integral(self.arena, id) {
+            return self.movable_integral_nary(op, sub, sup, fmt);
+        }
         match *self.arena.node(id) {
             CompactNode::Number(sid) => self.leaf(sid, Leaf::Number, fmt),
             CompactNode::Identifier(sid) => self.leaf(sid, Leaf::Identifier, fmt),
@@ -1928,6 +1931,38 @@ impl<'a> Emitter<'a> {
         self.close("m:d");
     }
 
+    /// OMML n-ary limits do not move with the style, so those of a movable
+    /// integral are placed as the current style places them.
+    fn movable_integral_nary(&mut self, op: char, sub: NodeId, sup: NodeId, fmt: Fmt) {
+        let style = self.style;
+        self.loss(
+            "OMML n-ary limits do not move with the style; those of an integral were placed as this style places them",
+        );
+        self.open("m:nary");
+        self.open("m:naryPr");
+        let mut tmp = [0u8; 4];
+        self.val("m:chr", op.encode_utf8(&mut tmp));
+        self.val(
+            "m:limLoc",
+            if style.is_display() {
+                "undOvr"
+            } else {
+                "subSup"
+            },
+        );
+        if sub.is_none() {
+            self.on("m:subHide");
+        }
+        if sup.is_none() {
+            self.on("m:supHide");
+        }
+        self.close("m:naryPr");
+        self.with_style(style.sub(), |e| e.arg("m:sub", sub, fmt));
+        self.with_style(style.sup(), |e| e.arg("m:sup", sup, fmt));
+        self.with_style(style, |e| e.body(NodeId::NONE, fmt));
+        self.close("m:nary");
+    }
+
     fn over_under(&mut self, base: NodeId, script: NodeId, movable: bool, top: bool, fmt: Fmt) {
         let style = self.style;
         let (limit_tag, pos) = if top {
@@ -2207,10 +2242,43 @@ struct Host {
 /// its body, so a box keeps the group.
 fn ends_with_operator_without_body(arena: &AstArena, span: NodeSpan) -> bool {
     arena.children(span).len() >= 2
-        && arena
-            .children(span)
-            .last()
-            .is_some_and(|&last| crate::writer::latex::trailing_operator(arena, last).is_some())
+        && arena.children(span).last().is_some_and(|&last| {
+            crate::writer::latex::trailing_operator(arena, last).is_some()
+                || movable_integral(arena, last).is_some()
+        })
+}
+
+/// An integral whose limits move with the style (`\intop_a^b`), which is
+/// written as an n-ary without a body: its sign, lower and upper limit.
+fn movable_integral(arena: &AstArena, id: NodeId) -> Option<(char, NodeId, NodeId)> {
+    let (base, sub, sup) = match *arena.node(id) {
+        CompactNode::UnderOver {
+            base,
+            under,
+            over,
+            movable_limits: true,
+        } => (base, under, over),
+        CompactNode::Underscript {
+            base,
+            under,
+            movable_limits: true,
+        } => (base, under, NodeId::NONE),
+        CompactNode::Overscript {
+            base,
+            over,
+            movable_limits: true,
+        } => (base, NodeId::NONE, over),
+        _ => return None,
+    };
+    let CompactNode::Symbol(SymbolKind::LargeOp, sid) = *arena.node(base) else {
+        return None;
+    };
+    let text = arena.str_val(sid);
+    let op = text.chars().next()?;
+    (text.len() == op.len_utf8()
+        && arena.attrs(base).is_none()
+        && crate::unicode::symbols::is_integral_operator(op))
+    .then_some((op, sub, sup))
 }
 
 /// Whether a lone glyph reads back from a plain OMML run with an operator

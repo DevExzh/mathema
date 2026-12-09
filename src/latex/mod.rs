@@ -39,6 +39,19 @@ pub(crate) fn capture_braced(input: &str) -> Option<(&str, &str)> {
     None
 }
 
+/// Whether `limit` of an integral whose limits move with the style
+/// (`\intop_a^b`) is set: present and no empty group. The reader makes such
+/// an integral only when one limit is set, and the writer spells it with its
+/// limits only then.
+pub(crate) fn is_set_limit(
+    arena: &crate::ast::arena::AstArena,
+    limit: crate::ast::compact::NodeId,
+) -> bool {
+    use crate::ast::compact::{CompactNode, NodeId};
+    limit != NodeId::NONE
+        && !matches!(*arena.node(limit), CompactNode::Row(span) if arena.children(span).is_empty())
+}
+
 /// Find the first closing square bracket outside TeX groups. The caller
 /// supplies the contents after the optional argument's opening bracket.
 /// Literal control symbols and verbatim tokens do not change group depth.

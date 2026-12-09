@@ -169,6 +169,19 @@ fn consume_limit_modifiers(mut input: &str) -> (&str, Option<LimitStyle>) {
     }
 }
 
+/// Whether `input` starts with what can be the argument of `\overbracket`:
+/// a token or group, not the end of a list or a script.
+fn starts_bracket_body(input: &str) -> bool {
+    let input = &input[skip_ws_bytes(input.as_bytes())..];
+    !(input.is_empty()
+        || matches!(input.as_bytes()[0], b'}' | b'^' | b'_' | b'&' | b'\'')
+        || input.starts_with("\\\\")
+        || is_table_boundary(input)
+        || is_cr_row_separator(input)
+        || strip_control_word(input, "right").is_some()
+        || strip_control_word(input, "middle").is_some())
+}
+
 #[inline]
 fn starts_limit_modifier(input: &str) -> bool {
     let trimmed = &input[skip_ws_bytes(input.as_bytes())..];
@@ -2800,6 +2813,9 @@ pub(crate) struct LatexCompactParser {
     /// consults this immediately after parsing its operator so it does not
     /// append an empty placeholder as a trailing spacing atom.
     last_implicit_nary: Option<NodeId>,
+    /// The most recent sign read from a bare integral operator (`\intop`),
+    /// whose limits go above and below in display style, unlike `\int`'s.
+    bare_integral: Option<NodeId>,
     /// Undefined control words met so far, each with whether it is a macro
     /// left unexpanded (see `undefined_command`), so that each name is
     /// reported once however often it occurs or is re-parsed, and the number
@@ -2869,6 +2885,7 @@ impl LatexCompactParser {
             arrays_built: 0,
             source_ranges,
             last_implicit_nary: None,
+            bare_integral: None,
             undefined_commands: None,
             single_token: None,
             source: (0, 0),
@@ -4079,11 +4096,46 @@ impl LatexCompactParser {
             return Ok((input, op_id));
         };
         let op_char = self.arena.str_val(sid).chars().next().unwrap_or('\u{2211}');
+        // Before the scripts, which may hold another one.
+        let bare_integral = self.bare_integral == Some(op_id);
 
         // TeX accepts placement modifiers before, between, and after script
         // fields. The last modifier wins.
         let (input, ((sub_id, sup_id), modifier)) =
             self.parse_script_fields_with_limits(input, true)?;
+        // `\intop` and `\int\displaylimits` set an integral's limits above
+        // and below in display style. That is MathML's movable under/over
+        // node, not the default n-ary one, whose integral keeps them beside.
+        let display_limits = match modifier {
+            Some(LimitStyle::Default) => crate::unicode::symbols::is_integral_operator(op_char),
+            None => bare_integral,
+            Some(_) => false,
+        };
+        // Empty limits alone are dropped as an n-ary's are.
+        if display_limits
+            && (super::is_set_limit(&self.arena, sub_id)
+                || super::is_set_limit(&self.arena, sup_id))
+        {
+            let node = match (sub_id != NodeId::NONE, sup_id != NodeId::NONE) {
+                (true, true) => CompactNode::UnderOver {
+                    base: op_id,
+                    under: sub_id,
+                    over: sup_id,
+                    movable_limits: true,
+                },
+                (true, false) => CompactNode::Underscript {
+                    base: op_id,
+                    under: sub_id,
+                    movable_limits: true,
+                },
+                _ => CompactNode::Overscript {
+                    base: op_id,
+                    over: sup_id,
+                    movable_limits: true,
+                },
+            };
+            return Ok((input, self.arena.push_node(node)));
+        }
         let limit_style = modifier.unwrap_or(LimitStyle::Default);
         let (input, _) = ws(input)?;
 
@@ -5510,14 +5562,15 @@ impl LatexCompactParser {
                 ))
             },
 
-            // --- Intop (integral with limits style) ---
-            "intop" => {
-                let sid = self.push_char_str('\u{222B}');
-                Ok((
-                    input,
-                    self.arena
-                        .push_node(CompactNode::Symbol(SymbolKind::LargeOp, sid)),
-                ))
+            // --- Bare integral operators: limits above and below in display ---
+            "intop" | "ointop" => {
+                let op = crate::unicode::symbols::bare_integral_char(name).unwrap_or('\u{222B}');
+                let sid = self.push_char_str(op);
+                let id = self
+                    .arena
+                    .push_node(CompactNode::Symbol(SymbolKind::LargeOp, sid));
+                self.bare_integral = Some(id);
+                Ok((input, id))
             },
 
             // --- Reaction arrows (extensible) ---
@@ -6747,11 +6800,61 @@ impl LatexCompactParser {
     }
 
     fn parse_overbracket<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
+        let (input, ()) = self.skip_bracket_dimensions(input, "overbracket")?;
         self.parse_accent_wide(input, '\u{23B4}', AccentPosition::Above, true)
     }
 
     fn parse_underbracket<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
+        let (input, ()) = self.skip_bracket_dimensions(input, "underbracket")?;
         self.parse_accent_wide(input, '\u{23B5}', AccentPosition::Below, true)
+    }
+
+    /// mathtools' `\overbracket[rule thickness][bracket height]{x}`: the AST
+    /// draws a bracket at its default size, so the optional arguments are
+    /// read and dropped with a diagnostic. Neither changes the width.
+    fn skip_bracket_dimensions<'a>(&mut self, input: &'a str, name: &str) -> IResult<&'a str, ()> {
+        let mut rest = input;
+        let mut dropped = SmallVec::<[&str; 2]>::new();
+        while dropped.len() < 2 {
+            // `\@ifnextchar[` skips spaces before the bracket.
+            let next = &rest[skip_ws_bytes(rest.as_bytes())..];
+            let Some(inner) = next.strip_prefix('[') else {
+                break;
+            };
+            let Some(end) = super::optional_argument_end(inner) else {
+                // Lenient reading recovers as before: the `[` is the bracket's
+                // argument, and the command is kept.
+                if self.lenient {
+                    return Ok((input, ()));
+                }
+                return Err(nom::Err::Failure(nom::error::Error::new(
+                    next,
+                    nom::error::ErrorKind::Verify,
+                )));
+            };
+            dropped.push(&inner[..end]);
+            rest = &inner[end + 1..];
+        }
+        // So it does for optional arguments with no argument after them,
+        // which strict reading refuses as TeX does.
+        if self.lenient && !dropped.is_empty() && !starts_bracket_body(rest) {
+            return Ok((input, ()));
+        }
+        if !dropped.is_empty() {
+            let arguments: String = dropped.iter().map(|arg| format!("[{arg}]")).collect();
+            let message = format!(
+                "\\{name} optional arguments `{arguments}` (rule thickness, bracket height) were dropped; the bracket is drawn at its default size"
+            );
+            // Once, though lenient recovery may read the command again.
+            if !self
+                .diagnostics
+                .iter()
+                .any(|known| known.message == message)
+            {
+                self.warn_with_code(message, DiagnosticCode::ReaderInterpretation);
+            }
+        }
+        Ok((rest, ()))
     }
 
     /// Parse \left delim ... \right delim — zero-allocation delimiter interning.
@@ -7003,6 +7106,27 @@ impl LatexCompactParser {
                     .arena
                     .push_node(CompactNode::Symbol(SymbolKind::LargeOp, sid));
                 (glyph, sub, sup, body, limits)
+            },
+            // An integral with movable limits (`\intop_a^b`) likewise.
+            CompactNode::UnderOver {
+                base,
+                under,
+                over,
+                movable_limits: true,
+            } if self.is_nary_id(base) => (base, under, over, NodeId::NONE, LimitStyle::Default),
+            CompactNode::Underscript {
+                base,
+                under,
+                movable_limits: true,
+            } if self.is_nary_id(base) => {
+                (base, under, NodeId::NONE, NodeId::NONE, LimitStyle::Default)
+            },
+            CompactNode::Overscript {
+                base,
+                over,
+                movable_limits: true,
+            } if self.is_nary_id(base) => {
+                (base, NodeId::NONE, over, NodeId::NONE, LimitStyle::Default)
             },
             // Non-n-ary operator: hug it directly, no above/below limits to lift.
             _ => (

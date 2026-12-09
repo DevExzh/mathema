@@ -1421,6 +1421,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`\int\text{}⁡\text{a}\text{b}`) is written to OMML with an empty box
   for its body, as the reader would otherwise take U+2061 for the body and
   join the argument to the name's text.
+- `\intop` keeps its limits above and below in display style. TeX's `\int`
+  is `\intop\nolimits`, but the reader took `\intop` for `\int`, so
+  `\displaystyle\intop_a^b x` was written `\int_a^b x`, about 4pt wider in
+  pdfLaTeX with the limits beside the sign. `\intop`, `\ointop` (no longer an
+  undefined command) and `\displaylimits` after an integral (which was
+  dropped) now read as MathML's movable `munderover`, the form MathJax gives
+  `\intop`. The LaTeX writer spells that node `\intop_a^b`, which pdfLaTeX,
+  KaTeX and MathJax all read so, where MathML input gave
+  `\underset{a}{\overset{b}{\int}}`; other integrals, which have no such
+  command in KaTeX or MathJax, are `\mathop{\oint}_a^b`,
+  `\mathop{\iint}_a^b` (`\ointop`, `\iint\displaylimits` with the
+  pdfLaTeX profile). OMML and MTEF, whose limits do not move, write it as
+  an n-ary placed as the style at that node places it, with a diagnostic,
+  where they wrote a stack around a plain integral sign. MTEF version 5
+  now sets n-ary limits in script style, as version 3 did, so an integral
+  in a limit is placed as a script's.
+- mathtools' optional arguments of `\overbracket` and `\underbracket`
+  (`\overbracket[1pt][3pt]{x}`: rule thickness and bracket height) are read.
+  The first `[` was taken for the bracket's argument, so `\overbracket[1pt]{x}`
+  was written `\overbracket{[}1pt]x`. The AST draws the bracket at its
+  default size, so the arguments are dropped with a diagnostic; neither
+  changes the width. An unclosed bracket, or one with no argument after
+  it, is refused when strict, as TeX refuses it; lenient reading takes the
+  `[` for the argument, as before.
+
 - A function application (U+2061) whose name or argument writes nothing in
   OMML (`\\`, `\text{}`, `\!`, `\mbox{}`) no longer changes what is applied
   on the way through OMML. The writer wrote an empty `m:fName`, which the

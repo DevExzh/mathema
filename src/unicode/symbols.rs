@@ -1346,6 +1346,35 @@ pub(crate) fn is_integral_operator(ch: char) -> bool {
     matches!(ch, '∫'..='∰' | '∲' | '∳' | '⨌')
 }
 
+/// The bare operators of TeX's integral signs: `\int` is `\intop\nolimits`
+/// and `\oint` is `\ointop\nolimits`, so these place their limits above and
+/// below in display style, as `\displaylimits` does.
+const BARE_INTEGRALS: [(char, &str); 2] = [('∫', "intop"), ('∮', "ointop")];
+
+/// The integral sign of a bare integral operator command (`\intop`).
+#[inline]
+pub(crate) fn bare_integral_char(command: &str) -> Option<char> {
+    BARE_INTEGRALS
+        .iter()
+        .find_map(|&(ch, name)| (name == command).then_some(ch))
+}
+
+/// How TeX spells integral `ch` with limits above and below in display
+/// style and beside it otherwise: its bare operator command (`intop`), or
+/// else its command, which the caller follows with `\displaylimits`
+/// (`("iint", true)`). The LaTeX reader reads both as that placement. Only
+/// `\intop` is also KaTeX's and MathJax's.
+#[inline]
+pub(crate) fn display_limits_integral(ch: char) -> Option<(&'static str, bool)> {
+    if !is_integral_operator(ch) {
+        return None;
+    }
+    if let Some(&(_, name)) = BARE_INTEGRALS.iter().find(|&&(op, _)| op == ch) {
+        return Some((name, false));
+    }
+    nary_op_to_latex(ch).map(|name| (name, true))
+}
+
 /// Check whether a LaTeX command is an n-ary (large) operator.
 #[inline]
 pub fn is_nary_command(command: &str) -> bool {
