@@ -178,6 +178,20 @@ impl LatexBuffer {
     /// an operator's body written after its space is put in a group without
     /// being written again only when no such question was asked at its start
     /// (`write_bare_body`).
+    ///
+    /// Such a body follows the space its operator puts before it, and its
+    /// own spelling begins with optional spaces and a `{`. The other questions
+    /// about the output's end answer the same after that space and after a
+    /// `{`, so they are not noted:
+    /// - `would_merge_with_buffer` and the `.` after a digit ask whether the
+    ///   last character is a letter or digit, which neither is;
+    /// - the ``\char`'`` suffix in `escape.rs` and the backslash run of
+    ///   `ends_with_control_symbol` need a backslash or backquote before the
+    ///   body, and the run stops at the space or brace;
+    /// - `appended_ends_with_letter_command` and `ends_with_brace` read only
+    ///   the output written since a start of their own;
+    /// - the buffer's own word, empty-atom and short-atom ends are not at a
+    ///   space or a `{`.
     #[inline]
     pub(super) fn note_tail_read(&mut self) {
         self.tail_read = self.tail_read.min(self.text.len());

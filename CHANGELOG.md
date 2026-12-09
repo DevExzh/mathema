@@ -2225,7 +2225,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `to_latex` of `<munder>` in `<mmultiscripts>` in `<apply><int/>` took
   15 ms at 16 levels, doubling up to the 31 the reader accepts. The body is
   now written once and the group put around it, so the work grows linearly
-  with the nesting (under 0.1 ms at 32 levels). Output is unchanged.
+  with the nesting (under 0.1 ms at 32 levels). Output is unchanged. Past
+  the 100 reported messages, the LaTeX writer's diagnostics now count each
+  further message once ("1 more colors or characters were dropped"), as
+  below them, where writing a body again had counted it again at every
+  level.
 
 - **Fixed a stack-overflow denial-of-service in the MTEF reader.** Deeply
   nested MTEF input (PILE/template/line recursion) had no parse-depth limit and

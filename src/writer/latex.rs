@@ -316,7 +316,7 @@ fn check_read_back_depth(output: &str) -> Result<()> {
 
 /// What the output does not keep, when the caller asked for it. Reports are
 /// bounded: one per message, [`LossReport::LIMIT`] messages, and the number of
-/// the rest.
+/// the other messages, each counted once.
 #[derive(Default)]
 struct LossReport(Option<Box<Losses>>);
 
@@ -349,6 +349,9 @@ impl LossReport {
             return;
         }
         if losses.diagnostics.len() >= Self::LIMIT {
+            // Counted once, as a message below the cap is reported once,
+            // however often the writer meets it.
+            losses.messages.insert(message);
             losses.rest += 1;
             return;
         }
@@ -5032,15 +5035,31 @@ fn write_nary_body(buf: &mut LatexBuffer, arena: &AstArena, body: NodeId) -> boo
 /// the group. Writing every such body twice made the work double with each
 /// level of operators nested in bodies spelled so.
 fn write_bare_body(buf: &mut LatexBuffer, arena: &AstArena, body: NodeId) -> bool {
+    // Its spelling is the same in the group only after this space: the
+    // questions `LatexBuffer::note_tail_read` leaves unnoted answer the same
+    // after a space and after a `{`.
+    debug_assert!(
+        buf.stopped() || buf.ends_with(' '),
+        "an operator's body follows a space: {:?}",
+        &buf[buf.len().saturating_sub(40)..]
+    );
     let start = buf.len();
     let enclosing = buf.watch_tail();
     write_node(buf, arena, body);
-    let read_before_body = buf.unwatch_tail(enclosing) == start;
+    let read_before_body = buf.unwatch_tail(enclosing) == start || rewrite_bodies();
     if !buf.stopped()
         && !matches!(*arena.node(body), CompactNode::MathAtom { .. })
         && crate::ast::atoms::braced_body_is_ordinary(arena, body)
         && buf[start..].trim_start().starts_with('{')
     {
+        // Nothing reaches this today: the only noted question a body can ask
+        // before it writes anything is the sequence writer's space before
+        // leading scripts, asked after earlier children that wrote nothing,
+        // and no body taken here is spelled as such a row (an operator, a
+        // fence, scripts, a stack or an accent begins with its own command
+        // or group). It keeps the output right should one ever ask; the
+        // unit test `rewritten_bodies_are_spelled_as_inserted_groups` takes
+        // it for every body.
         if read_before_body {
             buf.truncate_text(start);
             buf.push('{');
@@ -5052,6 +5071,26 @@ fn write_bare_body(buf: &mut LatexBuffer, arena: &AstArena, body: NodeId) -> boo
         return false;
     }
     true
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Whether [`write_bare_body`] writes every body again in its group, as
+    /// it does after a noted question (in tests).
+    static REWRITE_BODIES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether a test asks [`write_bare_body`] to write every body again.
+#[inline]
+fn rewrite_bodies() -> bool {
+    #[cfg(test)]
+    {
+        REWRITE_BODIES.with(std::cell::Cell::get)
+    }
+    #[cfg(not(test))]
+    {
+        false
+    }
 }
 
 /// The only character of `text`.
@@ -8664,5 +8703,118 @@ mod tests {
             .unwrap()
             .join()
             .unwrap();
+    }
+
+    /// Past the cap on reported messages, each other message is counted
+    /// once, as each one below it is reported once: writing a body again
+    /// (`write_bare_body` once did, at every level) counts nothing twice.
+    #[test]
+    fn messages_past_the_cap_are_counted_once() {
+        let colors: String = (0..LossReport::LIMIT)
+            .map(|n| format!("\\textcolor{{#z{n}}}{{y}}"))
+            .collect();
+        let dropped = r"\text{\char127}";
+        for (body, rest) in [
+            (format!(r"\sum \prescript{{{dropped}}}{{b}}{{=}}"), 1),
+            (
+                format!(
+                    r"\sum \prescript{{{dropped}}}{{b}}{{\sum \prescript{{{dropped}}}{{b}}{{=}}}}"
+                ),
+                1,
+            ),
+            (
+                format!(r"\textcolor{{#zz}}{{y}}\sum \prescript{{{dropped}}}{{b}}{{=}}"),
+                2,
+            ),
+        ] {
+            let input = format!("{colors}{body}");
+            let expected = format!("{rest} more colors or characters were dropped");
+            let config = Config::default();
+            let result = crate::from_latex(&input).unwrap();
+            let (_, diagnostics) = result.to_latex_with_diagnostics().unwrap();
+            let expr = LatexReader::parse(&input, &config).unwrap().expr;
+            let (_, heap) =
+                crate::write_expr_with_diagnostics(&expr, crate::Format::LaTeX, &config).unwrap();
+            for diagnostics in [diagnostics, heap] {
+                assert_eq!(diagnostics.len(), LossReport::LIMIT + 1, "{body}");
+                assert_eq!(diagnostics.last().unwrap().message, expected, "{body}");
+            }
+        }
+    }
+
+    /// A body put in a group after it is written is spelled as the body
+    /// written again in the group, as [`write_bare_body`] still writes it
+    /// after a noted question about the output before it.
+    #[test]
+    fn rewritten_bodies_are_spelled_as_inserted_groups() {
+        let mut inputs: Vec<(&str, String)> = [
+            r"\sum {}_{c}x",
+            r"\sum \prescript{a}{b}{=}",
+            r"\int {\lneq^{\prime}}_{1}",
+            r"\sum \overbrace{x}^{a}",
+            r"\int \overbrace{x}",
+            r"\sum \to",
+            r"\sum {}_{c}{\sum {}_{d}x}",
+            r"\int \sum \prescript{a}{b}{\left(x\right)^{2}}",
+            r"\sum \textcolor{red}{{}_{c}x}",
+            r"\sum \foo{a}{}_{c}x",
+            r"\sum\limits_{i} {{}^{2}}\,x",
+        ]
+        .into_iter()
+        .map(|input| ("latex", input.to_owned()))
+        .collect();
+        for (open, close) in [
+            (
+                "<mmultiscripts><apply><power/><mrow><mo>&#x2211;</mo>",
+                "</mrow><cn>2</cn></apply><mprescripts/><mi>c</mi><none/></mmultiscripts>",
+            ),
+            (
+                "<apply><int/><mmultiscripts><munder><mrow>",
+                "</mrow><mo>_</mo></munder><mprescripts/><mi>c</mi><none/></mmultiscripts></apply>",
+            ),
+        ] {
+            let input = format!(
+                "<math>{}<mi>x</mi>{}</math>",
+                open.repeat(4),
+                close.repeat(4)
+            );
+            inputs.push(("mathml", input));
+        }
+        let write = |format: &str, input: &str, config: &Config, rewrite: bool| {
+            REWRITE_BODIES.with(|flag| flag.set(rewrite));
+            let expr = if format == "latex" {
+                LatexReader::parse(input, config).unwrap().expr
+            } else {
+                crate::reader::mathml::MathmlReader::parse(input, config)
+                    .unwrap()
+                    .expr
+            };
+            let heap = crate::write_expr_with_diagnostics(&expr, crate::Format::LaTeX, config);
+            let built = if format == "latex" {
+                crate::from_latex_with(input, config)
+            } else {
+                crate::from_mathml_with(input, config)
+            }
+            .unwrap()
+            .to_latex_with(config);
+            REWRITE_BODIES.with(|flag| flag.set(false));
+            (format!("{heap:?}"), format!("{built:?}"))
+        };
+        let mut grouped = 0;
+        for (format, input) in &inputs {
+            for config in [
+                Config::default(),
+                Config::default().with_latex_profile(LatexProfile::PdfLaTeX),
+                Config {
+                    undefined_commands: crate::UndefinedCommands::Keep,
+                    ..Config::default()
+                },
+            ] {
+                let inserted = write(format, input, &config, false);
+                assert_eq!(inserted, write(format, input, &config, true), "{input}");
+                grouped += usize::from(inserted.0.contains(" {{"));
+            }
+        }
+        assert!(grouped > 0, "no body was put in a group");
     }
 }
