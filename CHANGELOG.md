@@ -1405,6 +1405,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the comma after it; `∫〖〗′sin` and `∑_i〖^n_½⟨〗` did the same (fuzz
   inputs of `fuzz_unicode_math_roundtrip`). They are now written in their
   group (`∫ 〖(_2),〗`); bare leading scripts are written bare as before.
+- UnicodeMath keeps a group that ends with a script on nothing apart from
+  what follows it. `〖_2 ^n〗∑_i` (TeX's `{{}_2{}^n}\sum_i`) was written
+  `〖〗_2〖〗^n∑_i`, where the `^n` reads back as a leading script of the sum.
+  Such a group is now written in its group before anything a script on
+  nothing would lead (`〖〖〗_2〖〗^n〗∑_i`).
 - UnicodeMath keeps a run of operator glyphs that is one ordinary atom as
   one. `〖==〗` is TeX's `{==}`, read as one ordinary symbol (MathML
   `<mo data-mjx-texclass="ORD">==</mo>`, LaTeX `\mathord{==}`), but it was

@@ -3140,6 +3140,41 @@ fn group_script(out: &mut dyn UnicodeSink, start: usize, base: bool) -> bool {
     }
 }
 
+/// Whether the group `id` ends, as written in line, with a script on nothing:
+/// its last node that is not a switch, or a group's in turn.
+#[cold]
+#[inline(never)]
+fn ends_in_script_on_nothing_c(arena: &AstArena, mut id: NodeId) -> bool {
+    loop {
+        match *arena.node(id) {
+            CompactNode::Row(span) => {
+                let Some(&last) = arena.children(span).iter().rev().find(|&&child| {
+                    !matches!(
+                        *arena.node(child),
+                        CompactNode::StyleSwitch(_) | CompactNode::SizeScale(_)
+                    )
+                }) else {
+                    return false;
+                };
+                id = last;
+            },
+            _ => return is_script_on_nothing_c(arena, id),
+        }
+    }
+}
+
+/// Whether the first of `rest`, the nodes after one in a list, that is
+/// written as something takes a script on nothing before it as its leading
+/// script (see [`LeadKind`]).
+#[cold]
+#[inline(never)]
+fn leads_after_c(arena: &AstArena, rest: &[NodeId]) -> bool {
+    rest.iter()
+        .map(|&id| lead_kind_c(arena, id))
+        .find(|&kind| kind != LeadKind::Switch)
+        == Some(LeadKind::Led)
+}
+
 /// Whether a symbol of a list is written as its glyph: not a literal
 /// (`\/`), a name to quote, a separator glyph (see [`fixed_middle`]) or an
 /// ordinary run of operator glyphs (see [`is_ordinary_glyph_run`]).
@@ -8803,6 +8838,15 @@ fn write_nodes_c_tracking(
         {
             write_node_c(out, arena, selected, current_style);
             script_grouped = group_script(out, start, base == GroupedBase::EmptyAtoms);
+        } else if matches!(node, CompactNode::Row(span) if span.len() > 1)
+            && ends_in_script_on_nothing_c(arena, selected)
+            && leads_after_c(arena, &children[index + 1..])
+        {
+            // Written in line, its last script on nothing would lead what
+            // follows (`〖_2 ^n〗∑`), as no script before it does here.
+            write_node_c(out, arena, selected, current_style);
+            out.insert(start, '〖');
+            out.push('〗');
         } else if identifier {
             write_word_c(out, arena, selected);
         } else if grouped {
@@ -10009,5 +10053,23 @@ mod tests {
         assert_eq!(written("∫〖〗′max"), "∫ 〖(^′)max〗");
         assert_eq!(written("∫ (_2),"), "∫ (_2),");
         assert_eq!(written("∫〖_2 x〗"), "∫ (_2)x");
+    }
+
+    /// A group ending with a script on nothing keeps its group before what
+    /// that script would lead, and only there.
+    #[test]
+    fn a_group_ending_in_a_script_on_nothing_keeps_its_group() {
+        let written = |input| {
+            crate::convert(
+                input,
+                crate::Format::UnicodeMath,
+                crate::Format::UnicodeMath,
+            )
+            .unwrap()
+        };
+        assert_eq!(written("〖_2 ^n〗∑_i"), "〖〖〗_2〖〗^n〗∑_i ");
+        assert_eq!(written("〖_2 ^n〗+"), "〖〖〗_2〖〗^n〗+");
+        assert_eq!(written("x〖_2 ^n〗"), "x〖〗_2〖〗^n");
+        assert_eq!(written("〖_2 ^n〗〖〗^m"), "〖〗_2〖〗^n〖〗^m");
     }
 }

@@ -388,3 +388,29 @@ fn leading_scripts_in_a_group_stay_the_naryand() {
         );
     }
 }
+
+/// A group that ends with a script on nothing is written in its group
+/// before what that script would lead (`〖_2 ^n〗∑_i`, TeX `{{}_2{}^n}\sum_i`):
+/// written in line, `〖〗_2〖〗^n∑_i`, the `^n` became a leading script of the
+/// sum (`fuzz_unicode_math_roundtrip`, pieces `〖_2 ^n〗∑_i`).
+#[test]
+fn a_group_ending_in_a_script_on_nothing_leads_nothing() {
+    for (input, written) in [
+        ("〖_2 ^n〗∑_i", "〖〖〗_2〖〗^n〗∑_i "),
+        ("〖_2 ^n〗x", "〖〖〗_2〖〗^n〗 x"),
+        ("〖_2 ^n〗(x)", "〖〖〗_2〖〗^n〗(x)"),
+        ("〖_2 ^n〗〖_3 ^m〗x", "〖〖〗_2〖〗^n〗〖〖〗_3〖〗^m〗 x"),
+        ("〖_2 ^n〗+", "〖〖〗_2〖〗^n〗+"),
+        // Before nothing it leads, or nothing at all, it stays in line.
+        ("x〖_2 ^n〗", "x〖〗_2〖〗^n"),
+        ("〖x _2 ^n〗〖〗^m", "〖x〖〗_2〖〗^n〗〖〗^m"),
+        // A script on nothing alone in its group already leads what follows.
+        ("〖^n〗∑_i", "(^n)∑_i "),
+    ] {
+        assert_eq!(settles(input), written, "{input}");
+    }
+    assert_eq!(
+        settles_from(r"{{}_2{}^n}\sum_i", Format::LaTeX),
+        "〖〖〗_2〖〗^n〗∑_i "
+    );
+}
