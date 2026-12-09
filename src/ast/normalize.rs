@@ -4,6 +4,12 @@ use crate::ast::arena::AstArena;
 use crate::ast::compact::{CompactExpr, CompactNode, NodeId, NodeSpan, StrId};
 use crate::ast::*;
 
+/// The result of a step of the recursive compact normalization. The error is
+/// boxed: a failure (a cancelled request, a list past the arena's limits) is
+/// rare, and an unoptimized build gives every `?` in the recursion its own
+/// copy of the result, so a small one keeps each level of nesting cheap.
+type Step<T> = std::result::Result<T, Box<crate::error::Error>>;
+
 /// Normalize a math expression in place.
 ///
 /// Applies the following simplifications bottom-up:
@@ -456,7 +462,7 @@ fn merge_into_bodies(
     arena: &mut AstArena,
     list: &mut SmallVec<[NodeId; 8]>,
     rules: Rules,
-) -> crate::error::Result<()> {
+) -> Step<()> {
     let mut i = 0;
     while i + 1 < list.len() {
         let next = list[i + 1];
@@ -1195,7 +1201,7 @@ pub fn normalize_compact_expr(expr: &mut CompactExpr) -> crate::error::Result<()
 /// does not scan unreachable arena slots or clone the expression. Callers must
 /// establish that all handles, spans and strings are valid before using it.
 pub(crate) fn normalize_compact_expr_trusted(expr: &mut CompactExpr) -> crate::error::Result<()> {
-    expr.roots = normalize_compact_span(&mut expr.arena, expr.roots, 0)?;
+    expr.roots = normalize_compact_span(&mut expr.arena, expr.roots, 0).map_err(|error| *error)?;
     expr.roots = open_lone_group(&expr.arena, expr.roots);
     expr.drop_unreachable_attrs();
     expr.arena.check_limits()
@@ -1216,7 +1222,8 @@ pub(crate) fn normalize_compact_expr_keeping_identifiers(
             leading_only: false,
             keeps_spacing_groups: false,
         },
-    )?;
+    )
+    .map_err(|error| *error)?;
     expr.roots = open_lone_group(&expr.arena, expr.roots);
     expr.drop_unreachable_attrs();
     expr.arena.check_limits()
@@ -1238,7 +1245,8 @@ pub(crate) fn normalize_compact_expr_leading_scripts(
             leading_only: true,
             ..Rules::DEFAULT
         },
-    )?;
+    )
+    .map_err(|error| *error)?;
     expr.arena.check_limits()
 }
 
@@ -1342,7 +1350,8 @@ pub(crate) fn normalize_compact_expr_for_markup(
             keeps_spacing_groups: true,
             ..Rules::DEFAULT
         },
-    )?;
+    )
+    .map_err(|error| *error)?;
     expr.roots = open_lone_group(&expr.arena, expr.roots);
     expr.drop_unreachable_attrs();
     expr.arena.check_limits()
@@ -1361,18 +1370,15 @@ pub(crate) fn normalize_compact_expr_opening_arguments(
             keeps_arguments: false,
             ..Rules::DEFAULT
         },
-    )?;
+    )
+    .map_err(|error| *error)?;
     expr.roots = open_lone_group(&expr.arena, expr.roots);
     expr.drop_unreachable_attrs();
     expr.arena.check_limits()
 }
 
 /// Normalize a span of child nodes. Returns a (possibly new) span.
-fn normalize_compact_span(
-    arena: &mut AstArena,
-    span: NodeSpan,
-    depth: usize,
-) -> crate::error::Result<NodeSpan> {
+fn normalize_compact_span(arena: &mut AstArena, span: NodeSpan, depth: usize) -> Step<NodeSpan> {
     normalize_compact_span_with_identifiers(arena, span, depth, Rules::DEFAULT)
 }
 
@@ -1381,7 +1387,7 @@ fn normalize_compact_span_with_identifiers(
     span: NodeSpan,
     depth: usize,
     rules: Rules,
-) -> crate::error::Result<NodeSpan> {
+) -> Step<NodeSpan> {
     normalize_span_keeping_breaks(arena, span, depth, rules, false)
 }
 
@@ -1395,7 +1401,7 @@ fn normalize_span_keeping_breaks(
     depth: usize,
     rules: Rules,
     keep_break_groups: bool,
-) -> crate::error::Result<NodeSpan> {
+) -> Step<NodeSpan> {
     crate::error::request_checkpoint(1)?;
     if depth > super::MAX_AST_DEPTH {
         return Ok(span);
@@ -1535,17 +1541,12 @@ fn normalize_span_keeping_breaks(
         passes += 1;
         all = passes == OPENING_PASSES;
     }
-    arena.push_children(&settled)
+    Ok(arena.push_children(&settled)?)
 }
 
 /// Normalize the nodes of a list in a name: the argument of a function there
 /// is no part of the name.
-fn normalize_in_name(
-    arena: &mut AstArena,
-    ids: &[NodeId],
-    depth: usize,
-    rules: Rules,
-) -> crate::error::Result<()> {
+fn normalize_in_name(arena: &mut AstArena, ids: &[NodeId], depth: usize, rules: Rules) -> Step<()> {
     let arguments = arguments(ids.iter().map(|&id| role(arena, id)));
     for (&id, argument) in ids.iter().zip(arguments) {
         let rules = if argument { rules.beside() } else { rules };
@@ -1773,10 +1774,7 @@ fn names_a_function(arena: &AstArena, id: NodeId) -> bool {
 /// group of its own, as markup writes it (`<mstyle>`) and reads it back, and
 /// without the switches, and colors, that have no atom after them. `None`
 /// when that is the list as it is.
-fn scope_style_runs(
-    arena: &mut AstArena,
-    ids: &[NodeId],
-) -> crate::error::Result<Option<SmallVec<[NodeId; 8]>>> {
+fn scope_style_runs(arena: &mut AstArena, ids: &[NodeId]) -> Step<Option<SmallVec<[NodeId; 8]>>> {
     // (A color switch with nothing after it colors an empty group.)
     let declaration = |arena: &AstArena, id: NodeId| match *arena.node(id) {
         CompactNode::Color { content, .. } => {
@@ -1883,7 +1881,7 @@ fn settle_list(
     arena: &mut AstArena,
     flattened: SmallVec<[NodeId; 8]>,
     rules: Rules,
-) -> crate::error::Result<SmallVec<[NodeId; 8]>> {
+) -> Step<SmallVec<[NodeId; 8]>> {
     // Phase 2b: drop zero-width spacing nodes. They produce no visible output
     // (e.g. a malformed/empty `\kern` or `\hspace{}`) and their presence can
     // block merges, suppress script attachment, or create/destroy separator
@@ -1998,7 +1996,7 @@ fn leading_scripts_on(
     script: NodeId,
     next: NodeId,
     rules: Rules,
-) -> crate::error::Result<Option<NodeId>> {
+) -> Step<Option<NodeId>> {
     if !empty_base_for_rules(arena, script, rules) {
         return Ok(None);
     }
@@ -2225,7 +2223,7 @@ fn normalize_compact_node_with_identifiers(
     id: NodeId,
     depth: usize,
     rules: Rules,
-) -> crate::error::Result<()> {
+) -> Step<()> {
     crate::error::request_checkpoint(1)?;
     if depth > super::MAX_AST_DEPTH {
         return Ok(());
@@ -2556,11 +2554,7 @@ fn normalize_compact_node_with_identifiers(
 /// the child sequences. The ordinary normalizer also flattens rows, merges
 /// runs and settles table-cell wrappers, which are deliberately outside this
 /// parse-once semantic pass.
-fn normalize_compact_node_leading_only(
-    arena: &mut AstArena,
-    id: NodeId,
-    depth: usize,
-) -> crate::error::Result<()> {
+fn normalize_compact_node_leading_only(arena: &mut AstArena, id: NodeId, depth: usize) -> Step<()> {
     if depth > super::MAX_AST_DEPTH {
         return Ok(());
     }
@@ -2827,7 +2821,7 @@ fn normalize_row_node(
     rules: Rules,
     keep_break_groups: bool,
     unwrap: bool,
-) -> crate::error::Result<()> {
+) -> Step<()> {
     let new_span = normalize_span_keeping_breaks(arena, span, depth, rules, keep_break_groups)?;
     let new_span = if rules.leading_only {
         new_span
@@ -2995,7 +2989,7 @@ fn has_direct_newline(arena: &AstArena, span: NodeSpan) -> bool {
 /// including edge kerns. A line break stored as direct cell content would be
 /// a row separator when written, so it becomes a braced break (`{\\}`, which
 /// the parser reads back as such a direct break) within the cell.
-fn normalize_array_cell(arena: &mut AstArena, cell_id: NodeId) -> crate::error::Result<NodeId> {
+fn normalize_array_cell(arena: &mut AstArena, cell_id: NodeId) -> Step<NodeId> {
     if matches!(arena.node(cell_id), CompactNode::Newline) {
         // A cell that is only a break, unwrapped from its one-child list.
         let group = arena.push_children(&[cell_id])?;

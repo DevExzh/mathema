@@ -291,6 +291,14 @@ impl UnicodeMathReader {
             Ok(ids) => {
                 parser.arena.check_limits()?;
                 let roots = parser.arena.push_children(&ids)?;
+                // A chain the parser builds in a loop (`a/b/c`, an operand
+                // with stacked accents) nests without entering an element,
+                // so the depth of the tree is checked here once more.
+                crate::ast::validate_read_depth(
+                    &parser.arena,
+                    roots,
+                    config.effective_max_depth(),
+                )?;
                 let (diagnostics, metadata) = parser.skip_diagnostics();
                 Ok(CompactParseResult::with_diagnostic_metadata(
                     CompactExpr::new(parser.arena, roots, DisplayStyle::Inline),
@@ -386,6 +394,11 @@ struct CompactParser {
     strictness: Strictness,
     /// Current element nesting depth.
     depth: u32,
+    /// Parenthesized operands (`1/(…)`) being read, one inside another.
+    /// They are not elements (the operand's own node is a level of the
+    /// tree; the parentheses are not), so they are counted apart, only to
+    /// bound the recursion: a tree as deep as they nest is too deep anyway.
+    group_depth: u32,
     /// Deepest element nesting entered by the attempt in progress, plus one
     /// (0 when none).
     deepest: u32,
@@ -484,6 +497,7 @@ impl CompactParser {
             lead,
             strictness: config.strictness,
             depth: 0,
+            group_depth: 0,
             deepest: 0,
             // `effective_max_depth` is at most `DEFAULT_MAX_DEPTH` (128), so
             // a recorded depth span stays below 255.
@@ -1505,15 +1519,35 @@ impl CompactParser {
         }
     }
 
+    /// Attach the accents, forced bounds and scripts after `base`. A chain
+    /// of them (`x̂̂̂…`) is read in a loop, not by recursion: the tree it
+    /// builds is checked for depth once read.
     fn parse_attached_scripts<'a>(
+        &mut self,
+        mut input: &'a str,
+        mut base: NodeId,
+    ) -> IResult<&'a str, NodeId> {
+        loop {
+            let (rest, (id, more)) = self.attach_scripts(input, base)?;
+            if !more {
+                return Ok((rest, id));
+            }
+            (input, base) = (rest, id);
+        }
+    }
+
+    /// One step of [`Self::parse_attached_scripts`]: the base with what
+    /// follows attached, and whether an accent or forced bound was attached,
+    /// after which more may follow.
+    fn attach_scripts<'a>(
         &mut self,
         input: &'a str,
         base: NodeId,
-    ) -> IResult<&'a str, NodeId> {
+    ) -> IResult<&'a str, (NodeId, bool)> {
         // Most atoms have none.
         let mut input = input;
         match input.as_bytes().first() {
-            None => return Ok((input, base)),
+            None => return Ok((input, (base, false))),
             Some(b'_' | b'^' | b'\'') => {},
             Some(b' ' | 0xE2) => {
                 // UTN #28 section 3.5: a script after function apply is the
@@ -1525,17 +1559,17 @@ impl CompactParser {
                 {
                     input = after;
                 } else if input.starts_with(' ') {
-                    return Ok((input, base));
+                    return Ok((input, (base, false)));
                 }
             },
-            Some(byte) if byte.is_ascii() => return Ok((input, base)),
+            Some(byte) if byte.is_ascii() => return Ok((input, (base, false))),
             Some(_) => {},
         }
         if input.as_bytes().first().is_some_and(|byte| *byte >= 0x80)
             && let Some((rest, accent, position, wide)) = unicode_accent_suffix(input)
         {
             let id = self.push_combining_accent(base, accent, position, wide);
-            return self.parse_attached_scripts(rest, id);
+            return Ok((rest, (id, true)));
         }
 
         // UTN #28 uses ┬ (U+252C) and ┴ (U+2534) for explicitly forced
@@ -1566,14 +1600,14 @@ impl CompactParser {
                         },
                         wide: false,
                     });
-                    return self.parse_attached_scripts(&rest[arrow.len_utf8()..], id);
+                    return Ok((&rest[arrow.len_utf8()..], (id, true)));
                 }
                 let (tail, argument) = self.parse_script_operand(rest)?;
                 forced.push((marker, argument));
                 rest = tail;
             }
             let id = self.apply_forced_bounds(base, &forced);
-            return self.parse_attached_scripts(rest, id);
+            return Ok((rest, (id, true)));
         }
 
         // UTN #28 section 3.10: primes after a base are its superscript
@@ -1613,12 +1647,12 @@ impl CompactParser {
         }
         let sup = (!sup_parts.is_empty()).then(|| self.flatten_single(&sup_parts));
         let id = match (sub, sup) {
-            (None, None) => return Ok((rest, base)),
+            (None, None) => return Ok((rest, (base, false))),
             (Some(sub), None) => CompactNode::Subscript { base, sub },
             (None, Some(sup)) => CompactNode::Superscript { base, sup },
             (Some(sub), Some(sup)) => CompactNode::SubSup { base, sub, sup },
         };
-        Ok((rest, self.push_node(id)))
+        Ok((rest, (self.push_node(id), false)))
     }
 
     /// Build forced above/below chains from right to left. A complementary
@@ -1867,7 +1901,16 @@ impl CompactParser {
                 !starts_script(&input[end..]) && unicode_accent_suffix(&input[end..]).is_none()
             });
         if grouping {
-            return self.parse_script_arg(input);
+            // The fraction above the group is a level of the tree, so
+            // `1/(1/(…))` can nest no deeper than `((…))`.
+            if self.group_depth > self.max_depth {
+                self.depth_limit();
+                return Err(abort_failure(input));
+            }
+            self.group_depth += 1;
+            let group = self.parse_script_arg(input);
+            self.group_depth -= 1;
+            return group;
         }
         self.enter(input)?;
         let operand = self.parse_operand(input, false);
