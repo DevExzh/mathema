@@ -5737,10 +5737,11 @@ fn break_function_names_in(out: &mut dyn UnicodeSink, from: usize, to: usize) {
 
 /// Where to break the letters `out[start..end]` (before which index, in
 /// increasing order) so that the reader takes no function name from them: it
-/// takes the name a run of letters ends with (`Hlimin` is `Hli min`). The
-/// name is broken after its first letter (`Hm in`), and the letters on both
-/// sides of the break, each a run of its own, are broken in turn (`Hlimin`
-/// is broken `Hl im in`, not `Hlim in`, whose `lim` is a name).
+/// takes the name a run of letters ends with (`Hlimin` is `Hli min`), so no
+/// letters between breaks may end with a name. The fewest breaks are found
+/// left to right over the break positions (`Hlimin` is broken `Hlimi n`,
+/// `cosecosecos` `cosecoseco s`); of as few, the earliest segment start is
+/// taken, so one name is broken after its first letter (`xs in`).
 #[cold]
 #[inline(never)]
 fn function_name_breaks(
@@ -5749,29 +5750,60 @@ fn function_name_breaks(
     end: usize,
     to: usize,
 ) -> SmallVec<[usize; 2]> {
+    // The start of the last name the letters `out[from..at]` end with, the
+    // latest when names end there nested (`arcsin`, `sin`). A name ends where
+    // its letters do and has at most 8. Where the letters end at a break,
+    // the space put there ends them. Letters from `to` on are written after
+    // these (the function name in `exp lim`): a name that starts there is
+    // that one.
+    let last_name = |from: usize, at: usize| {
+        (from.max(at.saturating_sub(8))..at.saturating_sub(1).min(to))
+            .rev()
+            .find(|&index| {
+                let name = if at == end {
+                    &out[index..]
+                } else {
+                    &out[index..at]
+                };
+                crate::unicode::symbols::unicode_math_operator_prefix(name).is_some()
+            })
+    };
     let mut breaks = SmallVec::<[usize; 2]>::new();
-    let mut runs = SmallVec::<[(usize, usize); 4]>::new();
-    runs.push((start, end));
-    while let Some((first, last)) = runs.pop() {
-        // A name ends where its letters do and has at most 8. Where the
-        // letters end at a break, the space put there ends them.
-        let mut index = first.max(last.saturating_sub(8));
-        while index < last.min(to) {
-            index += 1;
-            let name = if last == end {
-                &out[index - 1..]
-            } else {
-                &out[index - 1..last]
-            };
-            if crate::unicode::symbols::unicode_math_operator_prefix(name).is_some() {
-                breaks.push(index);
-                runs.push((first, index));
-                runs.push((index, last));
-                break;
-            }
+    if last_name(start, end).is_none() {
+        return breaks;
+    }
+    // `fewest[at - start]`: the fewest breaks before `at` with one at `at`,
+    // and where the letters before it start; a break goes no later than `to`.
+    let limit = to.min(end - 1);
+    let mut fewest = vec![(u32::MAX, start); end - start + 1];
+    fewest[0].0 = 0;
+    for at in start + 1..=end {
+        if at > limit && at != end {
+            continue;
+        }
+        // Letters from `from` on end with no name if they start after the
+        // last name (at most 7 starts), and from the start, with no break
+        // before, if none ends here.
+        let best = match last_name(start, at) {
+            Some(name) => (name + 1..at)
+                .filter(|&from| fewest[from - start].0 != u32::MAX)
+                .min_by_key(|&from| fewest[from - start].0),
+            None => Some(start),
+        };
+        if let Some(from) = best {
+            let count = fewest[from - start].0 + u32::from(at != end);
+            fewest[at - start] = (count, from);
         }
     }
-    breaks.sort_unstable();
+    if fewest[end - start].0 == u32::MAX {
+        return breaks;
+    }
+    let mut at = fewest[end - start].1;
+    while at > start {
+        breaks.push(at);
+        at = fewest[at - start].1;
+    }
+    breaks.reverse();
     breaks
 }
 
@@ -10204,7 +10236,7 @@ mod tests {
     /// that neither side ends with one (`Hlimin` is not `Hlim in`), once
     /// for each break, however many names a run holds.
     #[test]
-    fn function_names_are_broken_on_both_sides() {
+    fn function_names_are_broken_fewest_times() {
         let broken = |word: &str| {
             let mut out = word.to_owned();
             let end = out.len();
@@ -10212,21 +10244,28 @@ mod tests {
             out
         };
         for (word, written) in [
-            ("Hlimin", "Hl im in"),
+            ("Hlimin", "Hlimi n"),
             ("xsin", "xs in"),
             ("Hmin", "Hm in"),
-            ("cosecosecos", "c os ec os ec os"),
-            ("xlgcd", "xl g cd"),
+            ("cosecosecos", "cosecoseco s"),
+            ("xlgcd", "xlgc d"),
+            ("xarcsin", "xarcs in"),
+            ("Hmax", "Hm ax"),
             ("Hlimx", "Hlimx"),
             ("sin2", "sin2"),
         ] {
             assert_eq!(broken(word), written, "{word}");
         }
-        // A long run is broken in time linear in its length.
-        let run = "cose".repeat(20_000) + "cos";
-        let out = broken(&run);
-        assert_eq!(out.len(), run.len() + 2 * 20_000 + 1);
-        assert!(out.ends_with("c os ec os"));
+        // Letters from `to` on are a name written after the word, kept
+        // whole: `exp` before `lim` is broken, and `p` kept from `lim`.
+        let mut out = "explim^2".to_owned();
+        super::break_function_names(&mut out, 0, 3);
+        assert_eq!(out, "e xp lim^2");
+        // A long run is broken as few times, in time linear in its length.
+        for run in ["cose".repeat(20_000) + "cos", "cs".repeat(30_000) + "cth"] {
+            let out = broken(&run);
+            assert_eq!(out.len(), run.len() + 1, "{}", &out[out.len() - 12..]);
+        }
     }
 
     /// An ordinary glyph run as an n-aryand, whose group the reader takes

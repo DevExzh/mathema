@@ -1418,8 +1418,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the writer breaks such a name in letters after its first letter (the
   letters `Hmin` as `Hm in`); the letters before the break were not checked
   again, and `HliminPr` was written `Hlim in Pr`, whose `lim` reads back as a
-  function. Both sides of each break are now checked, in time linear in the
-  run (`Hl im in Pr`).
+  function. The letters are now broken as few times as leave no run ending
+  in a name, in time linear in the run (`Hlimi n Pr`, `cosecoseco s`).
 - UnicodeMath keeps a run of operator glyphs made one ordinary atom whose
   plain group reads back otherwise. `\mathord{\mathord{=}\partial}` (and
   `〖〖=〗∂〗`) is the one ordinary symbol `=∂`, but `〖=∂〗` reads as a
