@@ -4190,6 +4190,17 @@ fn classify_unicode_symbol(ch: char) -> SymbolKind {
 
 #[cfg(test)]
 mod tests {
+    /// A backslash escapes the character after it only when it is not itself
+    /// escaped: after `\\` the point and digits are a number's again.
+    #[test]
+    fn only_an_odd_run_of_backslashes_escapes_a_number() {
+        assert_eq!(super::number_across("\\.", "5"), None);
+        assert_eq!(super::number_across("\\\\\\.", "5"), None);
+        assert!(super::number_across("\\\\.", "5").is_some());
+        assert!(super::number_across("\\\\𝟿", "𝟏").is_some());
+        assert_eq!(super::number_across("\\𝟿", "𝟏"), None);
+    }
+
     /// The ASCII answers of `reads_as_text` are the reader's own.
     #[test]
     fn ascii_text_mask_is_what_the_reader_reads() {
