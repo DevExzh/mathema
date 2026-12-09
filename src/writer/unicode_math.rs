@@ -3183,6 +3183,30 @@ fn group_script(out: &mut dyn UnicodeSink, start: usize, base: bool) -> bool {
 /// its last node that is not a switch, or a group's in turn.
 #[cold]
 #[inline(never)]
+/// [`ends_in_script_on_nothing_c`] of a heap node.
+fn ends_in_script_on_nothing(mut node: &MathNode) -> bool {
+    loop {
+        match node {
+            MathNode::Row(children) => {
+                let Some(last) = children
+                    .iter()
+                    .rev()
+                    .find(|child| !matches!(child, MathNode::StyleSwitch(_)))
+                else {
+                    return false;
+                };
+                node = last;
+            },
+            MathNode::Subscript { base, .. }
+            | MathNode::Superscript { base, .. }
+            | MathNode::SubSup { base, .. } => {
+                return matches!(&**base, MathNode::Row(c) if c.is_empty());
+            },
+            _ => return false,
+        }
+    }
+}
+
 fn ends_in_script_on_nothing_c(arena: &AstArena, mut id: NodeId) -> bool {
     loop {
         match *arena.node(id) {
@@ -3207,6 +3231,30 @@ fn ends_in_script_on_nothing_c(arena: &AstArena, mut id: NodeId) -> bool {
 /// script (see [`LeadKind`]).
 #[cold]
 #[inline(never)]
+/// Whether the first node in `rest` that is not a switch is written
+/// starting with a letter, digit or function name (`y`, `2`, `sin`, `y^2`),
+/// which the writer sets apart from an n-aryand with a space.
+fn starts_alphanumeric_after_c(arena: &AstArena, rest: &[NodeId]) -> bool {
+    let Some(&first) = rest
+        .iter()
+        .find(|&&id| lead_kind_c(arena, id) != LeadKind::Switch)
+    else {
+        return false;
+    };
+    let mut id = first;
+    loop {
+        match *arena.node(id) {
+            CompactNode::Identifier(_) | CompactNode::Number(_) | CompactNode::Operator { .. } => {
+                return true;
+            },
+            CompactNode::Subscript { base, .. }
+            | CompactNode::Superscript { base, .. }
+            | CompactNode::SubSup { base, .. } => id = base,
+            _ => return false,
+        }
+    }
+}
+
 fn leads_after_c(arena: &AstArena, rest: &[NodeId]) -> bool {
     rest.iter()
         .map(|&id| lead_kind_c(arena, id))
@@ -6794,12 +6842,9 @@ fn write_naryand(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle, g
                     operand_edge(select_mathchoice(child, style)),
                     OperandEdge::Operand | OperandEdge::Fraction
                 )
-                // A script on nothing ends an n-aryand (`∑ 〖〗^n⌉`).
-                && !matches!(child,
-                    MathNode::Subscript { base, .. }
-                    | MathNode::Superscript { base, .. }
-                    | MathNode::SubSup { base, .. }
-                        if matches!(&**base, MathNode::Row(c) if c.is_empty()))
+                // A script on nothing ends an n-aryand (`∑ 〖〗^n⌉`), as a
+                // group of the n-aryand ending in one does.
+                && !ends_in_script_on_nothing(child)
         }),
         // The reader takes no text as an n-aryand, even with scripts.
         MathNode::Text(..) => false,
@@ -6929,8 +6974,10 @@ fn write_naryand_c(
                     operand_edge_c(arena, select_mathchoice_c(arena, child, style)),
                     OperandEdge::Operand | OperandEdge::Fraction
                 )
-                // A script on nothing ends an n-aryand (`∑ 〖〗^n⌉`).
-                && !is_script_on_nothing_c(arena, child)
+                // A script on nothing ends an n-aryand (`∑ 〖〗^n⌉`), as a
+                // group of the n-aryand ending in one does (`∫ sin
+                // x〖〖〗^n〗` reads back as `∫ 〖sin x〖〗^n〗`).
+                && !ends_in_script_on_nothing_c(arena, child)
             }),
             // The reader takes no text as an n-aryand, even with scripts.
             CompactNode::Text(..) => false,
@@ -8857,6 +8904,10 @@ fn write_nodes_c_tracking(
     // As in `write_nodes_tracking`: after an n-ary operator with an operator
     // n-aryand, and at null sides around primes.
     let mut after_operator_nary = false;
+    // Within the operand after an n-ary operator whose n-aryand ends in a
+    // function name (`∫ sin x`): the reader takes it into the n-aryand,
+    // which ends at the space written before what follows.
+    let mut function_naryand = false;
     for (index, &id) in children.iter().enumerate() {
         if let CompactNode::StyleSwitch(value) = *arena.node(id) {
             current_style = MathStyle::branch_from_switch(value);
@@ -8994,9 +9045,13 @@ fn write_nodes_c_tracking(
         } else if matches!(node, CompactNode::Row(span) if span.len() > 1)
             && ends_in_script_on_nothing_c(arena, selected)
             && leads_after_c(arena, &children[index + 1..])
+            && !(function_naryand && starts_alphanumeric_after_c(arena, &children[index + 1..]))
         {
             // Written in line, its last script on nothing would lead what
-            // follows (`〖_2 ^n〗∑`), as no script before it does here.
+            // follows (`〖_2 ^n〗∑`), as no script before it does here. In
+            // the operand of an n-ary function the n-aryand ends at the
+            // space set before a letter, digit or name (`∫ sin x〖〗^n y`),
+            // which it does not lead.
             write_node_c(out, arena, selected, current_style);
             out.insert(start, '〖');
             out.push('〗');
@@ -9110,6 +9165,8 @@ fn write_nodes_c_tracking(
         };
         last = Some((selected, id, written, current_style));
         function = applied.is_some() && !atom && is_function_head_c(arena, selected);
+        function_naryand =
+            (open && !grouped) || (function_naryand && !matches!(current, OperandEdge::Break));
         edge = current;
         wrote_node = true;
     }
@@ -10228,6 +10285,19 @@ mod tests {
         assert_eq!(written("〖_2 ^n〗+"), "〖〖〗_2〖〗^n〗+");
         assert_eq!(written("x〖_2 ^n〗"), "x〖〗_2〖〗^n");
         assert_eq!(written("〖_2 ^n〗〖〗^m"), "〖〗_2〖〗^n〖〗^m");
+        // In the operand of an n-ary function, a letter after the space that
+        // ends the n-aryand is not led, so the group is not kept there; a
+        // bracket is led.
+        let (compact, _) = choice_latex(r"\int\sin x{{}_2{}^n}y", DisplayStyle::Inline);
+        assert_eq!(compact, "∫ sin x〖〗_2〖〗^n y");
+        let (compact, _) = choice_latex(r"\int\sin x{{}_2{}^n}(y)", DisplayStyle::Inline);
+        assert_eq!(compact, "∫ sin x〖〖〗_2〖〗^n〗├0(y┤0)");
+        // An n-aryand with a group ending in a script on nothing is grouped,
+        // as one with the script itself is.
+        assert_eq!(
+            written("∫ sin x〖〖〗_2〖〗^n〗 y"),
+            "∫ 〖sin x〖〗_2〖〗^n〗 y"
+        );
     }
 
     /// An apostrophe is written escaped, `\'`, which reads back as itself:

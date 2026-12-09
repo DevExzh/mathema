@@ -1409,7 +1409,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   what follows it. `〖_2 ^n〗∑_i` (TeX's `{{}_2{}^n}\sum_i`) was written
   `〖〗_2〖〗^n∑_i`, where the `^n` reads back as a leading script of the sum.
   Such a group is now written in its group before anything a script on
-  nothing would lead (`〖〖〗_2〖〗^n〗∑_i`).
+  nothing would lead (`〖〖〗_2〖〗^n〗∑_i`), but for a letter, digit or name
+  after it in the operand of an n-ary function, which the space ending the
+  n-aryand sets apart (`∫ sin x〖〗_2〖〗^n y`). An n-aryand with a group
+  ending in a script on nothing is grouped, as one ending in the script is
+  (`∫ 〖sin x〖〗_2〖〗^n〗 y`).
 - UnicodeMath writes an apostrophe superscript as a superscript. `h^\'` was
   written `h\'`, as a prime would be (`h′`), but the escaped apostrophe reads
   back as an apostrophe beside `h`.

@@ -413,6 +413,39 @@ fn a_group_ending_in_a_script_on_nothing_leads_nothing() {
         settles_from(r"{{}_2{}^n}\sum_i", Format::LaTeX),
         "〖〖〗_2〖〗^n〗∑_i "
     );
+    // In the operand of an n-ary function the n-aryand ends at the space
+    // before a letter, which it does not lead: the group, kept there, read
+    // back as part of the n-aryand and was written otherwise twice over
+    // (`∫ sin x〖〖〗_2〖〗^n〗 y`, then `∫ sin x〖〗_2〖〗^n y`, then
+    // `∫ 〖sin x〖〗_2〖〗^n〗 y`).
+    for (input, written) in [
+        (r"\int\sin x{{}_2{}^n}y", "∫ sin x〖〗_2〖〗^n y"),
+        (r"\int\lim x{{}_2{}^n}y", "∫ lim x〖〗_2〖〗^n y"),
+        (r"\int\lim x^{i}{{}_2{}^n}y", "∫ lim x^i〖〗_2〖〗^n y"),
+        (r"\sum\lim x{{}_2{}^n}y", "∑ lim x〖〗_2〖〗^n y"),
+        (
+            r"\int\sin x{{}_2{}^n}\sum_i y",
+            "∫ sin x〖〖〗_2〖〗^n〗∑_i y",
+        ),
+    ] {
+        assert_eq!(support::check(input, Format::LaTeX), None, "{input}");
+        assert_eq!(
+            mathema::from_latex(input)
+                .unwrap()
+                .to_unicode_math()
+                .unwrap(),
+            written,
+            "{input}"
+        );
+    }
+    assert_eq!(
+        support::check(r"\int\sin x{{}_2{}^n}(y)", Format::LaTeX),
+        None
+    );
+    assert_eq!(
+        settles("∫ sin x〖〖〗_2〖〗^n〗 y"),
+        "∫ 〖sin x〖〗_2〖〗^n〗 y"
+    );
 }
 
 /// An escaped apostrophe as a superscript (`h^\'`) is the apostrophe, which
