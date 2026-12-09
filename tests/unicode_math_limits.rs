@@ -152,8 +152,29 @@ fn deep_nesting_is_refused_without_exhausting_the_stack() {
         "\u{221A}(".repeat(500_000),
         "x^(".repeat(500_000),
         "[".repeat(1_000_000),
+        // A parenthesized denominator is a group like any other.
+        "1/(".repeat(500_000),
+        // Chains the parser reads in a loop still build a tree as deep as
+        // they are long.
+        format!("{}x", "1/".repeat(200_000)),
+        format!("x{}", "1/(x)".repeat(200_000)),
+        format!("{}b", "a\u{00A6}".repeat(200_000)),
+        format!("x{}", "\u{0302}".repeat(200_000)),
+        format!("x{}", "\u{252C}\u{2192}".repeat(200_000)),
     ] {
         let start = Instant::now();
+        let built = mathema::from_unicode_math_with(&input, &config);
+        assert!(
+            matches!(
+                built,
+                Err(Error::LimitExceeded {
+                    kind: LimitKind::Depth,
+                    ..
+                })
+            ),
+            "{:?}",
+            built.map(|r| r.to_mathml())
+        );
         let result = UnicodeMathReader::parse(&input, &config);
         assert!(
             matches!(
@@ -166,6 +187,51 @@ fn deep_nesting_is_refused_without_exhausting_the_stack() {
             "{:?}",
             result.map(|r| r.expr.nodes.len())
         );
-        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(start.elapsed() < LARGE_INPUT_BUDGET);
+    }
+}
+
+#[test]
+fn chains_nest_to_the_same_depth_limit() {
+    // Each step of a chain is a level of the tree, the same level a
+    // parenthesis is: the reader accepts one as long as it accepts as many
+    // parentheses, and refuses one step more.
+    let deepest = (1..=200)
+        .take_while(|&depth| {
+            convert(&nested_parens(depth), Format::UnicodeMath, Format::MathML).is_ok()
+        })
+        .last()
+        .unwrap();
+    for (name, chain) in [
+        (
+            "1/(",
+            (|n| format!("{}x{}", "1/(".repeat(n), ")".repeat(n))) as fn(usize) -> String,
+        ),
+        ("x̂̂…", |n| format!("x{}", "\u{0302}".repeat(n))),
+        ("1/1/…", |n| format!("{}x", "1/".repeat(n))),
+    ] {
+        let accepted = (1..=200)
+            .take_while(|&depth| {
+                UnicodeMathReader::parse(&chain(depth), &Config::default()).is_ok()
+            })
+            .last()
+            .unwrap();
+        assert!(accepted < 200, "{name}: no limit");
+        assert!(
+            accepted <= deepest,
+            "{name}: {accepted} levels against {deepest}"
+        );
+        for input in [chain(accepted + 1), chain(1_000)] {
+            assert!(
+                matches!(
+                    mathema::from_unicode_math(&input),
+                    Err(Error::LimitExceeded {
+                        kind: LimitKind::Depth,
+                        ..
+                    })
+                ),
+                "{name}"
+            );
+        }
     }
 }

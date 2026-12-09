@@ -1890,91 +1890,7 @@ fn write_node_in(
 
         MathNode::Row(children) => write_nodes(w, children, display_style, true),
 
-        MathNode::Fenced {
-            open,
-            close,
-            content,
-        } => {
-            let elem = BytesStart::new("mrow");
-            w.write_event(Event::Start(elem)).map_err(to_err)?;
-
-            // Keep the endpoint role explicit when the glyph pair is
-            // ambiguous or one side is null. Ordinary matching delimiters
-            // retain their compact historical MathML spelling.
-            let endpoint_roles = needs_explicit_endpoint_roles(open, close);
-            let stretch_endpoints = endpoint_roles
-                || needs_stretchy_endpoints(open, close)
-                || fenced_content_needs_stretch(content);
-            write_mo_fence(
-                w,
-                open,
-                endpoint_roles.then_some("prefix"),
-                stretch_endpoints,
-            )?;
-
-            // Content. A size declaration lasts across a `\middle`.
-            let mut carried = None;
-            for segment in content.split_inclusive(|item| matches!(item, FencedItem::Middle(_))) {
-                let (elements, middle) = match segment.split_last() {
-                    Some((FencedItem::Middle(delim), prefix)) => (prefix, Some(delim)),
-                    _ => (segment, None),
-                };
-                let classify = |item: &FencedItem| match item {
-                    FencedItem::Element(node) => row_item(node),
-                    FencedItem::Middle(_) => RowItem::Other,
-                };
-                let item_beside = |item: &FencedItem| match item {
-                    FencedItem::Element(node) => beside(node),
-                    FencedItem::Middle(_) => Beside::Other,
-                };
-                let emit = |w: &mut XmlWriter, item: &FencedItem, style| match item {
-                    FencedItem::Element(MathNode::Symbol(SymbolKind::Fence, text))
-                        if is_literal_fence_glyph(text) =>
-                    {
-                        write_literal_fence(w, text)
-                    },
-                    FencedItem::Element(MathNode::Symbol(
-                        kind @ (SymbolKind::Open | SymbolKind::Close),
-                        text,
-                    )) => write_literal_delimiter(w, *kind, text),
-                    FencedItem::Element(MathNode::Symbol(SymbolKind::Punctuation, text)) => {
-                        write_mo_separator(w, text)
-                    },
-                    FencedItem::Element(node) => write_node(w, node, style),
-                    FencedItem::Middle(_) => Ok(()),
-                };
-                write_sequence(
-                    w,
-                    elements,
-                    display_style,
-                    false,
-                    &mut carried,
-                    classify,
-                    |item: &FencedItem| matches!(item, FencedItem::Element(node) if may_be_spaced(node)),
-                    item_beside,
-                    |item: &FencedItem| match item {
-                        FencedItem::Element(node) => applied_heap(node),
-                        FencedItem::Middle(_) => Applied::Other,
-                    },
-                    emit,
-                )?;
-                if let Some(delim) = middle {
-                    write_mo_middle(w, delim)?;
-                }
-            }
-
-            // Closing delimiter
-            write_mo_fence(
-                w,
-                close,
-                endpoint_roles.then_some("postfix"),
-                stretch_endpoints,
-            )?;
-
-            w.write_event(Event::End(BytesEnd::new("mrow")))
-                .map_err(to_err)?;
-            Ok(())
-        },
+        MathNode::Fenced { .. } => write_fenced_node(w, node, display_style),
 
         MathNode::Subscript { base, sub } => {
             write_scripts(w, base, Some(sub), None, None, display_style)
@@ -1986,61 +1902,8 @@ fn write_node_in(
             write_scripts(w, base, Some(sub), Some(sup), None, display_style)
         },
 
-        MathNode::PreScripts {
-            base,
-            pre_sub,
-            pre_sup,
-        } => {
-            // The scripts are the n-ary operator's, not its n-aryand's.
-            let nary = match &**base {
-                MathNode::Nary {
-                    op,
-                    sub,
-                    sup,
-                    body,
-                    limits,
-                } if !is_empty_math_node(body) => Some((*op, sub, sup, body, *limits)),
-                _ => None,
-            };
-            let group = single_argument && nary.is_some();
-            if group {
-                w.write_event(Event::Start(BytesStart::new("mrow")))
-                    .map_err(to_err)?;
-            }
-            w.write_event(Event::Start(BytesStart::new("mmultiscripts")))
-                .map_err(to_err)?;
-            match nary {
-                Some((op, sub, sup, _, limits)) => {
-                    write_nary_head(w, op, sub.as_deref(), sup.as_deref(), limits, display_style)?;
-                },
-                None => write_argument(w, base, display_style)?,
-            }
-            w.write_event(Event::Empty(BytesStart::new("mprescripts")))
-                .map_err(to_err)?;
-            match pre_sub {
-                Some(s) => write_argument(w, s, display_style.sup())?,
-                None => {
-                    w.write_event(Event::Empty(BytesStart::new("none")))
-                        .map_err(to_err)?;
-                },
-            }
-            match pre_sup {
-                Some(s) => write_argument(w, s, display_style.sup())?,
-                None => {
-                    w.write_event(Event::Empty(BytesStart::new("none")))
-                        .map_err(to_err)?;
-                },
-            }
-            w.write_event(Event::End(BytesEnd::new("mmultiscripts")))
-                .map_err(to_err)?;
-            if let Some((_, _, _, body, _)) = nary {
-                write_node(w, body, display_style)?;
-            }
-            if group {
-                w.write_event(Event::End(BytesEnd::new("mrow")))
-                    .map_err(to_err)?;
-            }
-            Ok(())
+        MathNode::PreScripts { .. } => {
+            write_prescripts_node(w, node, single_argument, display_style)
         },
 
         MathNode::Overscript {
@@ -2081,445 +1944,31 @@ fn write_node_in(
             display_style,
         ),
 
-        MathNode::Fraction {
-            kind,
-            num,
-            den,
-            thickness,
-        } => {
-            let forced = kind.forced_style();
-            if let Some(style) = forced {
-                start_math_style(w, style)?;
-            }
-            let style = forced.unwrap_or(display_style);
-            let mut elem = BytesStart::new("mfrac");
-            if *kind == FractionKind::NoBar {
-                elem.push_attribute(("linethickness", "0"));
-            } else if *kind == FractionKind::Skewed {
-                elem.push_attribute(("bevelled", "true"));
-            } else if let Some(thickness) = thickness {
-                let thickness = linethickness(*thickness, style, w.size_per_mille);
-                elem.push_attribute(("linethickness", thickness.value()));
-                if let Some(tex) = thickness.tex() {
-                    elem.push_attribute((LINETHICKNESS_ATTRIBUTE, tex));
-                }
-            }
-            if *kind == FractionKind::Delimited {
-                elem.push_attribute((FRACTION_ATTRIBUTE, "delimited"));
-            }
-            w.write_event(Event::Start(elem)).map_err(to_err)?;
-            write_argument(w, num, style.fracnum())?;
-            write_argument(w, den, style.fracden())?;
-            w.write_event(Event::End(BytesEnd::new("mfrac")))
-                .map_err(to_err)?;
-            if forced.is_some() {
-                w.write_event(Event::End(BytesEnd::new("mstyle")))
-                    .map_err(to_err)?;
-            }
-            Ok(())
-        },
+        MathNode::Fraction { .. } => write_fraction_node(w, node, display_style),
 
-        MathNode::Sqrt(inner) => {
-            w.write_event(Event::Start(BytesStart::new("msqrt")))
-                .map_err(to_err)?;
-            write_node(w, inner, display_style)?;
-            w.write_event(Event::End(BytesEnd::new("msqrt")))
-                .map_err(to_err)?;
-            Ok(())
-        },
+        MathNode::Sqrt(..) => write_sqrt_node(w, node, display_style),
 
-        MathNode::Root { index, radicand } => {
-            w.write_event(Event::Start(BytesStart::new("mroot")))
-                .map_err(to_err)?;
-            write_argument(w, radicand, display_style)?;
-            write_argument(w, index, MathStyle::ScriptScript)?;
-            w.write_event(Event::End(BytesEnd::new("mroot")))
-                .map_err(to_err)?;
-            Ok(())
-        },
+        MathNode::Root { .. } => write_root_node(w, node, display_style),
 
-        MathNode::Nary {
-            op,
-            sub,
-            sup,
-            body,
-            limits,
-        } => {
-            let has_body = !is_empty_math_node(body);
-            let group = single_argument && has_body;
-            if group {
-                w.write_event(Event::Start(BytesStart::new("mrow")))
-                    .map_err(to_err)?;
-            }
-            write_nary_head(
-                w,
-                *op,
-                sub.as_deref(),
-                sup.as_deref(),
-                *limits,
-                display_style,
-            )?;
-            if has_body {
-                write_node(w, body, display_style)?;
-            }
-            if group {
-                w.write_event(Event::End(BytesEnd::new("mrow")))
-                    .map_err(to_err)?;
-            }
-            Ok(())
-        },
+        MathNode::Nary { .. } => write_nary_node(w, node, single_argument, display_style),
 
-        MathNode::Accent {
-            base,
-            accent,
-            position,
-            wide,
-        } => {
-            let tag = match position {
-                AccentPosition::Above => "mover",
-                AccentPosition::Below => "munder",
-            };
-            let mut elem = BytesStart::new(tag);
-            match position {
-                AccentPosition::Above => elem.push_attribute(("accent", "true")),
-                AccentPosition::Below => elem.push_attribute(("accentunder", "true")),
-            }
-            if *accent == '\u{0304}' {
-                elem.push_attribute(("data-mathema-accent-decoration", "combining-macron"));
-            }
-            w.write_event(Event::Start(elem)).map_err(to_err)?;
-            write_argument(w, base, display_style)?;
-            write_accent_char(w, mathml_accent_glyph(*accent), *wide)?;
-            w.write_event(Event::End(BytesEnd::new(tag)))
-                .map_err(to_err)?;
-            Ok(())
-        },
+        MathNode::Accent { .. } => write_accent_node(w, node, display_style),
 
         MathNode::Array { .. } | MathNode::Matrix { .. } | MathNode::NativeArray { .. } => {
-            let (columns, rows, arraystretch, add_jot, array_style, col_seps, row_seps, kind) =
-                match node {
-                    MathNode::Array {
-                        columns,
-                        rows,
-                        arraystretch,
-                        add_jot,
-                    } => (
-                        Cow::Borrowed(columns.as_slice()),
-                        rows,
-                        *arraystretch,
-                        *add_jot,
-                        false,
-                        0,
-                        0,
-                        None,
-                    ),
-                    MathNode::Matrix {
-                        kind,
-                        alignment,
-                        rows,
-                    } => (
-                        Cow::Owned(vec![*alignment; table_width(rows, 1)?]),
-                        rows,
-                        None,
-                        false,
-                        false,
-                        0,
-                        0,
-                        Some(*kind),
-                    ),
-                    MathNode::NativeArray {
-                        columns,
-                        rows,
-                        arraystretch,
-                        add_jot,
-                        array_style,
-                        col_seps,
-                        row_seps,
-                        ..
-                    } => (
-                        Cow::Borrowed(columns.as_slice()),
-                        rows,
-                        *arraystretch,
-                        *add_jot,
-                        *array_style,
-                        *col_seps,
-                        *row_seps,
-                        None,
-                    ),
-                    _ => unreachable!(),
-                };
-            let promoted = inherited_table_marker(display_style, add_jot, |marker| {
-                rows.iter().flatten().all(|cell| {
-                    table_cell_parts(cell).1.first().is_none_or(
-                        |node| matches!(node, MathNode::StyleSwitch(value) if *value == marker),
-                    )
-                })
-            });
-            let reset_to_text = display_style.size_class() > 0 && promoted.is_none();
-            let cell_style = promoted.map_or(MathStyle::Text, MathStyle::branch_from_switch);
-            if reset_to_text {
-                start_math_style(w, MathStyle::Text)?;
-            }
-            let mut table = BytesStart::new("mtable");
-            for &(name, value) in matrix_attributes(kind) {
-                table.push_attribute((name, value));
-            }
-            let pct = arraystretch
-                .map(|value| (value * 100.0).round() as u8)
-                .unwrap_or(if kind == Some(MatrixKind::SmallMatrix) {
-                    50
-                } else {
-                    100
-                });
-            if pct != 100 {
-                table.push_attribute(("data-mathema-arraystretch", format!("{pct}%").as_str()));
-            }
-            if promoted.is_some_and(|marker| MathStyle::branch_from_switch(marker).is_display()) {
-                table.push_attribute(("displaystyle", "true"));
-            }
-            let num_cols = if kind.is_some() {
-                columns.len()
-            } else {
-                table_width(rows, columns.len())?
-            };
-            let dashes = match node {
-                MathNode::NativeArray {
-                    dashed_col_seps,
-                    dashed_row_seps,
-                    ..
-                } => RuleDashes {
-                    cols: dashed_col_seps & col_seps,
-                    rows: dashed_row_seps & row_seps,
-                },
-                _ => RuleDashes::default(),
-            };
-            table_rule_attributes(
-                col_seps,
-                row_seps,
-                dashes,
-                num_cols,
-                rows.len(),
-                (array_style
-                    || (matches!(node, MathNode::NativeArray { .. })
-                        && col_seps == 0
-                        && row_seps == 0))
-                    .then_some(array_style),
-                |key, value| {
-                    table.push_attribute((key, value));
-                },
-            );
-            w.write_event(Event::Start(table)).map_err(to_err)?;
-            for row in rows {
-                w.write_event(Event::Start(BytesStart::new("mtr")))
-                    .map_err(to_err)?;
-                let mut authored = row.iter();
-                let mut i = 0;
-                while i < num_cols {
-                    let cell = authored.next().map(Vec::as_slice).unwrap_or_default();
-                    let cell_span = table_cell_span(cell);
-                    let (left_boundaries, right_boundaries) = match cell {
-                        [
-                            MathNode::SpannedCell {
-                                left_boundaries,
-                                right_boundaries,
-                                ..
-                            },
-                        ] => (left_boundaries.as_slice(), right_boundaries.as_slice()),
-                        _ => (&[][..], &[][..]),
-                    };
-                    let (cell_override, cell) = table_cell_parts(cell);
-                    let mut td = BytesStart::new("mtd");
-                    if let Some(align) = cell_override.or_else(|| columns.get(i).copied()) {
-                        let val = match align {
-                            ColumnAlign::Left => "left",
-                            ColumnAlign::Center => "center",
-                            ColumnAlign::Right => "right",
-                        };
-                        td.push_attribute(("columnalign", val));
-                    }
-                    if cell_span > 1 {
-                        td.push_attribute(("columnspan", cell_span.to_string().as_str()));
-                    }
-                    if let Some(value) = boundary_attr(left_boundaries) {
-                        td.push_attribute(("data-mathema-left-boundaries", value.as_str()));
-                    }
-                    if let Some(value) = boundary_attr(right_boundaries) {
-                        td.push_attribute(("data-mathema-right-boundaries", value.as_str()));
-                    }
-                    if left_boundaries.contains(&SpanBoundary::Rule) {
-                        td.push_attribute(("data-mathema-left-rule", "true"));
-                    }
-                    if right_boundaries.contains(&SpanBoundary::Rule) {
-                        td.push_attribute(("data-mathema-right-rule", "true"));
-                    }
-                    if left_boundaries.contains(&SpanBoundary::SuppressGlue) {
-                        td.push_attribute(("data-mathema-left-padding", "true"));
-                    }
-                    if right_boundaries.contains(&SpanBoundary::SuppressGlue) {
-                        td.push_attribute(("data-mathema-right-padding", "true"));
-                    }
-                    w.write_event(Event::Start(td)).map_err(to_err)?;
-                    let cell = if promoted.is_some() && !cell.is_empty() {
-                        &cell[1..]
-                    } else {
-                        cell
-                    };
-                    let small = promoted.is_none()
-                        && kind == Some(MatrixKind::SmallMatrix)
-                        && cell
-                            .first()
-                            .is_some_and(|n| !matches!(n, MathNode::StyleSwitch(_)));
-                    if small {
-                        start_math_style(w, MathStyle::Script)?;
-                        write_nodes(w, cell, MathStyle::Script, false)?;
-                        w.write_event(Event::End(BytesEnd::new("mstyle")))
-                            .map_err(to_err)?;
-                    } else {
-                        write_nodes(w, cell, cell_style, false)?;
-                    }
-                    w.write_event(Event::End(BytesEnd::new("mtd")))
-                        .map_err(to_err)?;
-                    i = i.saturating_add(cell_span);
-                }
-                w.write_event(Event::End(BytesEnd::new("mtr")))
-                    .map_err(to_err)?;
-            }
-            w.write_event(Event::End(BytesEnd::new("mtable")))
-                .map_err(to_err)?;
-            if reset_to_text {
-                w.write_event(Event::End(BytesEnd::new("mstyle")))
-                    .map_err(to_err)?;
-            }
-            Ok(())
+            write_array_node(w, node, display_style)
         },
 
         MathNode::AlignedCell { content, .. } | MathNode::SpannedCell { content, .. } => {
             write_node_in(w, content, single_argument, display_style)
         },
-        MathNode::Phantom(inner, kind) => {
-            let (padding, hidden) = phantom_elements(*kind);
-            w.write_event(Event::Text(BytesText::from_escaped(padding)))
-                .map_err(to_err)?;
-            if hidden {
-                w.write_event(Event::Start(BytesStart::new("mphantom")))
-                    .map_err(to_err)?;
-            }
-            write_node(w, inner, display_style)?;
-            if hidden {
-                w.write_event(Event::End(BytesEnd::new("mphantom")))
-                    .map_err(to_err)?;
-            }
-            if !padding.is_empty() {
-                w.write_event(Event::End(BytesEnd::new("mpadded")))
-                    .map_err(to_err)?;
-            }
-            Ok(())
-        },
+        MathNode::Phantom(..) => write_phantom_node(w, node, display_style),
 
-        MathNode::Boxed {
-            content: inner,
-            bg_color,
-            border_color,
-            shape,
-        } => {
-            let written_bg = bg_color
-                .as_deref()
-                .filter(|v| crate::css_colors::paint::is_css_color(v));
-            let written_border = border_color
-                .as_deref()
-                .filter(|v| crate::css_colors::paint::is_css_color(v));
-            let shape = &written_box_shape(
-                *shape,
-                [
-                    bg_color.as_deref().unwrap_or(""),
-                    border_color.as_deref().unwrap_or(""),
-                ],
-                [written_bg.unwrap_or(""), written_border.unwrap_or("")],
-            );
-            let (bg_color, border_color) = (written_bg, written_border);
-            // A box without a frame is padding with its background, if any;
-            // it draws no border color.
-            if !shape.is_framed(bg_color.is_some(), border_color.is_some()) {
-                let mut padded = BytesStart::new("mpadded");
-                if let Some(shape) = padded_shape_attr(*shape, bg_color.is_some()) {
-                    padded.push_attribute(("data-mathema-box", shape));
-                }
-                padded.push_attribute(("style", COLORBOX_PADDING));
-                if let Some(bg) = bg_color {
-                    padded.push_attribute(("mathbackground", bg));
-                }
-                w.write_event(Event::Start(padded)).map_err(to_err)?;
-                write_node(w, inner, display_style)?;
-                return w.close("mpadded");
-            }
-            let mut elem = BytesStart::new("menclose");
-            elem.push_attribute(("notation", "box"));
-            if let Some(shape) = box_shape_attr(*shape) {
-                elem.push_attribute(("data-mathema-box", shape));
-            }
-            if let Some(bg) = bg_color {
-                let mut style = String::new();
-                if let Some(bc) = border_color {
-                    style.push_str("border-color: ");
-                    style.push_str(bc);
-                    style.push_str("; ");
-                }
-                style.push_str("background-color: ");
-                style.push_str(bg);
-                elem.push_attribute(("style", style.as_str()));
-            } else if let Some(bc) = border_color {
-                let style = format!("border-color: {bc}");
-                elem.push_attribute(("style", style.as_str()));
-            }
-            w.write_event(Event::Start(elem)).map_err(to_err)?;
-            write_node(w, inner, display_style)?;
-            w.write_event(Event::End(BytesEnd::new("menclose")))
-                .map_err(to_err)?;
-            Ok(())
-        },
-        MathNode::Actuarial {
-            content: inner,
-            text_mode,
-        } => {
-            let mut elem = BytesStart::new("menclose");
-            elem.push_attribute(("notation", "actuarial"));
-            w.write_event(Event::Start(elem)).map_err(to_err)?;
-            write_box_child(w, inner, *text_mode, display_style)?;
-            w.write_event(Event::End(BytesEnd::new("menclose")))
-                .map_err(to_err)?;
-            Ok(())
-        },
+        MathNode::Boxed { .. } => write_boxed_node(w, node, display_style),
+        MathNode::Actuarial { .. } => write_actuarial_node(w, node, display_style),
 
-        MathNode::Reflect { content, text_mode } => {
-            let mut elem = BytesStart::new("mrow");
-            elem.push_attribute((
-                "data-mathema-reflect",
-                if *text_mode { "text" } else { "math" },
-            ));
-            elem.push_attribute(("style", "display:inline-block; transform:scaleX(-1)"));
-            w.write_event(Event::Start(elem)).map_err(to_err)?;
-            write_box_child(w, content, *text_mode, display_style)?;
-            w.write_event(Event::End(BytesEnd::new("mrow")))
-                .map_err(to_err)?;
-            Ok(())
-        },
+        MathNode::Reflect { .. } => write_reflect_node(w, node, display_style),
 
-        MathNode::Cancel { stroke, content } => {
-            let mut elem = BytesStart::new("menclose");
-            let notation = match stroke {
-                StrokeKind::Forward => "updiagonalstrike",
-                StrokeKind::Backward => "downdiagonalstrike",
-                StrokeKind::Cross => "updiagonalstrike downdiagonalstrike",
-                StrokeKind::Horizontal => "horizontalstrike",
-                StrokeKind::Vertical => "verticalstrike",
-            };
-            elem.push_attribute(("notation", notation));
-            w.write_event(Event::Start(elem)).map_err(to_err)?;
-            write_node(w, content, display_style)?;
-            w.write_event(Event::End(BytesEnd::new("menclose")))
-                .map_err(to_err)?;
-            Ok(())
-        },
+        MathNode::Cancel { .. } => write_cancel_node(w, node, display_style),
 
         MathNode::Scaled { factor, content } => {
             if let Some(delim) = big_delim(*factor, content) {
@@ -2544,44 +1993,10 @@ fn write_node_in(
                 .map_err(to_err)?;
             w.close("mi")
         },
-        MathNode::Styled(style, children) => {
-            let variant = style_to_mathvariant(*style);
-            let mut elem = BytesStart::new("mstyle");
-            elem.push_attribute(("mathvariant", variant));
-            if w.operator_font.is_some()
-                && let Some(css) = scoped_font_css(*style)
-            {
-                elem.push_attribute(("style", css));
-            }
-            w.write_event(Event::Start(elem)).map_err(to_err)?;
-            let font = w.operator_font.map(|_| *style);
-            w.with_operator_font(font, |w| {
-                w.with_letter_style(*style, |w| write_nodes(w, children, display_style, false))
-            })?;
-            w.write_event(Event::End(BytesEnd::new("mstyle")))
-                .map_err(to_err)?;
-            Ok(())
-        },
-        MathNode::Color { color, content } => {
-            if !crate::css_colors::paint::is_css_color(color) {
-                return write_node_in(w, content, single_argument, display_style);
-            }
-            let mut elem = BytesStart::new("mstyle");
-            elem.push_attribute(("mathcolor", color.as_str()));
-            w.write_event(Event::Start(elem)).map_err(to_err)?;
-            write_node_in(w, content, single_argument, display_style)?;
-            w.write_event(Event::End(BytesEnd::new("mstyle")))
-                .map_err(to_err)?;
-            Ok(())
-        },
-        MathNode::MathChoice {
-            display,
-            text,
-            script,
-            script_script,
-        } => {
-            let branch = display_style.choose(display, text, script, script_script);
-            write_node_in(w, branch, single_argument, display_style)
+        MathNode::Styled(..) => write_styled_node(w, node, display_style),
+        MathNode::Color { .. } => write_color_node(w, node, single_argument, display_style),
+        MathNode::MathChoice { .. } => {
+            write_math_choice_node(w, node, single_argument, display_style)
         },
         MathNode::StyleSwitch(_) | MathNode::SizeSwitch(_) => {
             if single_argument {
@@ -2599,63 +2014,798 @@ fn write_node_in(
             tag.push_attribute(("linebreak", "newline"));
             w.write_event(Event::Empty(tag)).map_err(to_err)
         },
-        MathNode::MathAtom { atom_type, content } => {
-            if let Some(class) = big_delim_class(*atom_type)
-                && let MathNode::Scaled {
-                    factor,
-                    content: inner,
-                } = content.as_ref()
-                && let Some(delim) = big_delim(*factor, inner)
-            {
-                write_big_delim(w, class, delim)
-            } else if let Some(class) = annotated_atom_class(*atom_type) {
-                write_atom_group(w, content, class, false, display_style)
-            } else if let MathNode::Operator(attr) = &**content
-                && is_bmod(*atom_type, &attr.name, attr.limit_style)
-            {
-                write_raw(w, BMOD)
-            } else if *atom_type == MathAtomType::Ord && ord_group(content) {
-                write_atom_group(w, content, "ORD", false, display_style)
-            } else if let Some(kind) = atom_symbol_kind(*atom_type)
-                && let MathNode::Symbol(_, s) = content.as_ref()
-                && let Some(marker) = atom_marker(kind, s)
-            {
-                write_symbol_marked(w, kind, s, marker, false)
-            } else if *atom_type == MathAtomType::Ord
-                && matches!(content.as_ref(), MathNode::Symbol(kind, _) if ord_symbol_in_row(*kind))
-            {
-                write_atom_group(w, content, "ORD", false, display_style)
-            } else {
-                write_node_in(w, content, single_argument, display_style)
-            }
-        },
+        MathNode::MathAtom { .. } => write_math_atom_node(w, node, single_argument, display_style),
         MathNode::StructuredOperator { content, form } => {
             write_structured_operator_group(w, content, *form, false, display_style)
         },
-        MathNode::UndefinedCommand { name, arguments } => {
-            // MathJax's error element, holding the command and, as one
-            // `<mrow>` each, the groups that may be its arguments. A name
-            // that may not be a live command is plain text.
-            let error = crate::ast::undefined::writes_as_command(name);
-            if error {
-                w.write_event(Event::Start(BytesStart::new("merror")))
-                    .map_err(to_err)?;
-            }
-            write_simple_element(w, "mtext", name)?;
-            for argument in arguments {
-                w.write_event(Event::Start(BytesStart::new("mrow")))
-                    .map_err(to_err)?;
-                write_nodes(w, argument, display_style, false)?;
-                w.write_event(Event::End(BytesEnd::new("mrow")))
-                    .map_err(to_err)?;
-            }
-            if error {
-                w.write_event(Event::End(BytesEnd::new("merror")))
-                    .map_err(to_err)?;
-            }
-            Ok(())
+        MathNode::UndefinedCommand { .. } => write_undefined_command_node(w, node, display_style),
+    }
+}
+
+/// A fenced row: `<mrow>` with its delimiters as `<mo>`.
+fn write_fenced_node(w: &mut XmlWriter, node: &MathNode, display_style: MathStyle) -> Result<()> {
+    let MathNode::Fenced {
+        open,
+        close,
+        content,
+    } = node
+    else {
+        unreachable!("write_fenced_node takes MathNode::Fenced");
+    };
+    let elem = BytesStart::new("mrow");
+    w.write_event(Event::Start(elem)).map_err(to_err)?;
+
+    // Keep the endpoint role explicit when the glyph pair is
+    // ambiguous or one side is null. Ordinary matching delimiters
+    // retain their compact historical MathML spelling.
+    let endpoint_roles = needs_explicit_endpoint_roles(open, close);
+    let stretch_endpoints = endpoint_roles
+        || needs_stretchy_endpoints(open, close)
+        || fenced_content_needs_stretch(content);
+    write_mo_fence(
+        w,
+        open,
+        endpoint_roles.then_some("prefix"),
+        stretch_endpoints,
+    )?;
+
+    // Content. A size declaration lasts across a `\middle`.
+    let mut carried = None;
+    for segment in content.split_inclusive(|item| matches!(item, FencedItem::Middle(_))) {
+        let (elements, middle) = match segment.split_last() {
+            Some((FencedItem::Middle(delim), prefix)) => (prefix, Some(delim)),
+            _ => (segment, None),
+        };
+        let classify = |item: &FencedItem| match item {
+            FencedItem::Element(node) => row_item(node),
+            FencedItem::Middle(_) => RowItem::Other,
+        };
+        let item_beside = |item: &FencedItem| match item {
+            FencedItem::Element(node) => beside(node),
+            FencedItem::Middle(_) => Beside::Other,
+        };
+        let emit = |w: &mut XmlWriter, item: &FencedItem, style| match item {
+            FencedItem::Element(MathNode::Symbol(SymbolKind::Fence, text))
+                if is_literal_fence_glyph(text) =>
+            {
+                write_literal_fence(w, text)
+            },
+            FencedItem::Element(MathNode::Symbol(
+                kind @ (SymbolKind::Open | SymbolKind::Close),
+                text,
+            )) => write_literal_delimiter(w, *kind, text),
+            FencedItem::Element(MathNode::Symbol(SymbolKind::Punctuation, text)) => {
+                write_mo_separator(w, text)
+            },
+            FencedItem::Element(node) => write_node(w, node, style),
+            FencedItem::Middle(_) => Ok(()),
+        };
+        write_sequence(
+            w,
+            elements,
+            display_style,
+            false,
+            &mut carried,
+            classify,
+            |item: &FencedItem| matches!(item, FencedItem::Element(node) if may_be_spaced(node)),
+            item_beside,
+            |item: &FencedItem| match item {
+                FencedItem::Element(node) => applied_heap(node),
+                FencedItem::Middle(_) => Applied::Other,
+            },
+            emit,
+        )?;
+        if let Some(delim) = middle {
+            write_mo_middle(w, delim)?;
+        }
+    }
+
+    // Closing delimiter
+    write_mo_fence(
+        w,
+        close,
+        endpoint_roles.then_some("postfix"),
+        stretch_endpoints,
+    )?;
+
+    w.write_event(Event::End(BytesEnd::new("mrow")))
+        .map_err(to_err)?;
+    Ok(())
+}
+
+/// Leading scripts: `<mmultiscripts>`.
+fn write_prescripts_node(
+    w: &mut XmlWriter,
+    node: &MathNode,
+    single_argument: bool,
+    display_style: MathStyle,
+) -> Result<()> {
+    let MathNode::PreScripts {
+        base,
+        pre_sub,
+        pre_sup,
+    } = node
+    else {
+        unreachable!("write_prescripts_node takes MathNode::PreScripts");
+    };
+    // The scripts are the n-ary operator's, not its n-aryand's.
+    let nary = match &**base {
+        MathNode::Nary {
+            op,
+            sub,
+            sup,
+            body,
+            limits,
+        } if !is_empty_math_node(body) => Some((*op, sub, sup, body, *limits)),
+        _ => None,
+    };
+    let group = single_argument && nary.is_some();
+    if group {
+        w.write_event(Event::Start(BytesStart::new("mrow")))
+            .map_err(to_err)?;
+    }
+    w.write_event(Event::Start(BytesStart::new("mmultiscripts")))
+        .map_err(to_err)?;
+    match nary {
+        Some((op, sub, sup, _, limits)) => {
+            write_nary_head(w, op, sub.as_deref(), sup.as_deref(), limits, display_style)?;
+        },
+        None => write_argument(w, base, display_style)?,
+    }
+    w.write_event(Event::Empty(BytesStart::new("mprescripts")))
+        .map_err(to_err)?;
+    match pre_sub {
+        Some(s) => write_argument(w, s, display_style.sup())?,
+        None => {
+            w.write_event(Event::Empty(BytesStart::new("none")))
+                .map_err(to_err)?;
         },
     }
+    match pre_sup {
+        Some(s) => write_argument(w, s, display_style.sup())?,
+        None => {
+            w.write_event(Event::Empty(BytesStart::new("none")))
+                .map_err(to_err)?;
+        },
+    }
+    w.write_event(Event::End(BytesEnd::new("mmultiscripts")))
+        .map_err(to_err)?;
+    if let Some((_, _, _, body, _)) = nary {
+        write_node(w, body, display_style)?;
+    }
+    if group {
+        w.write_event(Event::End(BytesEnd::new("mrow")))
+            .map_err(to_err)?;
+    }
+    Ok(())
+}
+
+/// A fraction: `<mfrac>`.
+fn write_fraction_node(w: &mut XmlWriter, node: &MathNode, display_style: MathStyle) -> Result<()> {
+    let MathNode::Fraction {
+        kind,
+        num,
+        den,
+        thickness,
+    } = node
+    else {
+        unreachable!("write_fraction_node takes MathNode::Fraction");
+    };
+    let forced = kind.forced_style();
+    if let Some(style) = forced {
+        start_math_style(w, style)?;
+    }
+    let style = forced.unwrap_or(display_style);
+    let mut elem = BytesStart::new("mfrac");
+    if *kind == FractionKind::NoBar {
+        elem.push_attribute(("linethickness", "0"));
+    } else if *kind == FractionKind::Skewed {
+        elem.push_attribute(("bevelled", "true"));
+    } else if let Some(thickness) = thickness {
+        let thickness = linethickness(*thickness, style, w.size_per_mille);
+        elem.push_attribute(("linethickness", thickness.value()));
+        if let Some(tex) = thickness.tex() {
+            elem.push_attribute((LINETHICKNESS_ATTRIBUTE, tex));
+        }
+    }
+    if *kind == FractionKind::Delimited {
+        elem.push_attribute((FRACTION_ATTRIBUTE, "delimited"));
+    }
+    w.write_event(Event::Start(elem)).map_err(to_err)?;
+    write_argument(w, num, style.fracnum())?;
+    write_argument(w, den, style.fracden())?;
+    w.write_event(Event::End(BytesEnd::new("mfrac")))
+        .map_err(to_err)?;
+    if forced.is_some() {
+        w.write_event(Event::End(BytesEnd::new("mstyle")))
+            .map_err(to_err)?;
+    }
+    Ok(())
+}
+
+/// A square root: `<msqrt>`.
+fn write_sqrt_node(w: &mut XmlWriter, node: &MathNode, display_style: MathStyle) -> Result<()> {
+    let MathNode::Sqrt(inner) = node else {
+        unreachable!("write_sqrt_node takes MathNode::Sqrt");
+    };
+    w.write_event(Event::Start(BytesStart::new("msqrt")))
+        .map_err(to_err)?;
+    write_node(w, inner, display_style)?;
+    w.write_event(Event::End(BytesEnd::new("msqrt")))
+        .map_err(to_err)?;
+    Ok(())
+}
+
+/// A root with an index: `<mroot>`.
+fn write_root_node(w: &mut XmlWriter, node: &MathNode, display_style: MathStyle) -> Result<()> {
+    let MathNode::Root { index, radicand } = node else {
+        unreachable!("write_root_node takes MathNode::Root");
+    };
+    w.write_event(Event::Start(BytesStart::new("mroot")))
+        .map_err(to_err)?;
+    write_argument(w, radicand, display_style)?;
+    write_argument(w, index, MathStyle::ScriptScript)?;
+    w.write_event(Event::End(BytesEnd::new("mroot")))
+        .map_err(to_err)?;
+    Ok(())
+}
+
+/// A large operator with its limits and body.
+fn write_nary_node(
+    w: &mut XmlWriter,
+    node: &MathNode,
+    single_argument: bool,
+    display_style: MathStyle,
+) -> Result<()> {
+    let MathNode::Nary {
+        op,
+        sub,
+        sup,
+        body,
+        limits,
+    } = node
+    else {
+        unreachable!("write_nary_node takes MathNode::Nary");
+    };
+    let has_body = !is_empty_math_node(body);
+    let group = single_argument && has_body;
+    if group {
+        w.write_event(Event::Start(BytesStart::new("mrow")))
+            .map_err(to_err)?;
+    }
+    write_nary_head(
+        w,
+        *op,
+        sub.as_deref(),
+        sup.as_deref(),
+        *limits,
+        display_style,
+    )?;
+    if has_body {
+        write_node(w, body, display_style)?;
+    }
+    if group {
+        w.write_event(Event::End(BytesEnd::new("mrow")))
+            .map_err(to_err)?;
+    }
+    Ok(())
+}
+
+/// An accent: `<mover>` or `<munder>`.
+fn write_accent_node(w: &mut XmlWriter, node: &MathNode, display_style: MathStyle) -> Result<()> {
+    let MathNode::Accent {
+        base,
+        accent,
+        position,
+        wide,
+    } = node
+    else {
+        unreachable!("write_accent_node takes MathNode::Accent");
+    };
+    let tag = match position {
+        AccentPosition::Above => "mover",
+        AccentPosition::Below => "munder",
+    };
+    let mut elem = BytesStart::new(tag);
+    match position {
+        AccentPosition::Above => elem.push_attribute(("accent", "true")),
+        AccentPosition::Below => elem.push_attribute(("accentunder", "true")),
+    }
+    if *accent == '\u{0304}' {
+        elem.push_attribute(("data-mathema-accent-decoration", "combining-macron"));
+    }
+    w.write_event(Event::Start(elem)).map_err(to_err)?;
+    write_argument(w, base, display_style)?;
+    write_accent_char(w, mathml_accent_glyph(*accent), *wide)?;
+    w.write_event(Event::End(BytesEnd::new(tag)))
+        .map_err(to_err)?;
+    Ok(())
+}
+
+/// A table: `<mtable>`, with its fences for a matrix.
+fn write_array_node(w: &mut XmlWriter, node: &MathNode, display_style: MathStyle) -> Result<()> {
+    let (columns, rows, arraystretch, add_jot, array_style, col_seps, row_seps, kind) = match node {
+        MathNode::Array {
+            columns,
+            rows,
+            arraystretch,
+            add_jot,
+        } => (
+            Cow::Borrowed(columns.as_slice()),
+            rows,
+            *arraystretch,
+            *add_jot,
+            false,
+            0,
+            0,
+            None,
+        ),
+        MathNode::Matrix {
+            kind,
+            alignment,
+            rows,
+        } => (
+            Cow::Owned(vec![*alignment; table_width(rows, 1)?]),
+            rows,
+            None,
+            false,
+            false,
+            0,
+            0,
+            Some(*kind),
+        ),
+        MathNode::NativeArray {
+            columns,
+            rows,
+            arraystretch,
+            add_jot,
+            array_style,
+            col_seps,
+            row_seps,
+            ..
+        } => (
+            Cow::Borrowed(columns.as_slice()),
+            rows,
+            *arraystretch,
+            *add_jot,
+            *array_style,
+            *col_seps,
+            *row_seps,
+            None,
+        ),
+        _ => unreachable!(),
+    };
+    let promoted = inherited_table_marker(display_style, add_jot, |marker| {
+        rows.iter().flatten().all(|cell| {
+            table_cell_parts(cell)
+                .1
+                .first()
+                .is_none_or(|node| matches!(node, MathNode::StyleSwitch(value) if *value == marker))
+        })
+    });
+    let reset_to_text = display_style.size_class() > 0 && promoted.is_none();
+    let cell_style = promoted.map_or(MathStyle::Text, MathStyle::branch_from_switch);
+    if reset_to_text {
+        start_math_style(w, MathStyle::Text)?;
+    }
+    let mut table = BytesStart::new("mtable");
+    for &(name, value) in matrix_attributes(kind) {
+        table.push_attribute((name, value));
+    }
+    let pct = arraystretch
+        .map(|value| (value * 100.0).round() as u8)
+        .unwrap_or(if kind == Some(MatrixKind::SmallMatrix) {
+            50
+        } else {
+            100
+        });
+    if pct != 100 {
+        table.push_attribute(("data-mathema-arraystretch", format!("{pct}%").as_str()));
+    }
+    if promoted.is_some_and(|marker| MathStyle::branch_from_switch(marker).is_display()) {
+        table.push_attribute(("displaystyle", "true"));
+    }
+    let num_cols = if kind.is_some() {
+        columns.len()
+    } else {
+        table_width(rows, columns.len())?
+    };
+    let dashes = match node {
+        MathNode::NativeArray {
+            dashed_col_seps,
+            dashed_row_seps,
+            ..
+        } => RuleDashes {
+            cols: dashed_col_seps & col_seps,
+            rows: dashed_row_seps & row_seps,
+        },
+        _ => RuleDashes::default(),
+    };
+    table_rule_attributes(
+        col_seps,
+        row_seps,
+        dashes,
+        num_cols,
+        rows.len(),
+        (array_style
+            || (matches!(node, MathNode::NativeArray { .. }) && col_seps == 0 && row_seps == 0))
+            .then_some(array_style),
+        |key, value| {
+            table.push_attribute((key, value));
+        },
+    );
+    w.write_event(Event::Start(table)).map_err(to_err)?;
+    for row in rows {
+        w.write_event(Event::Start(BytesStart::new("mtr")))
+            .map_err(to_err)?;
+        let mut authored = row.iter();
+        let mut i = 0;
+        while i < num_cols {
+            let cell = authored.next().map(Vec::as_slice).unwrap_or_default();
+            let cell_span = table_cell_span(cell);
+            let (left_boundaries, right_boundaries) = match cell {
+                [
+                    MathNode::SpannedCell {
+                        left_boundaries,
+                        right_boundaries,
+                        ..
+                    },
+                ] => (left_boundaries.as_slice(), right_boundaries.as_slice()),
+                _ => (&[][..], &[][..]),
+            };
+            let (cell_override, cell) = table_cell_parts(cell);
+            let mut td = BytesStart::new("mtd");
+            if let Some(align) = cell_override.or_else(|| columns.get(i).copied()) {
+                let val = match align {
+                    ColumnAlign::Left => "left",
+                    ColumnAlign::Center => "center",
+                    ColumnAlign::Right => "right",
+                };
+                td.push_attribute(("columnalign", val));
+            }
+            if cell_span > 1 {
+                td.push_attribute(("columnspan", cell_span.to_string().as_str()));
+            }
+            if let Some(value) = boundary_attr(left_boundaries) {
+                td.push_attribute(("data-mathema-left-boundaries", value.as_str()));
+            }
+            if let Some(value) = boundary_attr(right_boundaries) {
+                td.push_attribute(("data-mathema-right-boundaries", value.as_str()));
+            }
+            if left_boundaries.contains(&SpanBoundary::Rule) {
+                td.push_attribute(("data-mathema-left-rule", "true"));
+            }
+            if right_boundaries.contains(&SpanBoundary::Rule) {
+                td.push_attribute(("data-mathema-right-rule", "true"));
+            }
+            if left_boundaries.contains(&SpanBoundary::SuppressGlue) {
+                td.push_attribute(("data-mathema-left-padding", "true"));
+            }
+            if right_boundaries.contains(&SpanBoundary::SuppressGlue) {
+                td.push_attribute(("data-mathema-right-padding", "true"));
+            }
+            w.write_event(Event::Start(td)).map_err(to_err)?;
+            let cell = if promoted.is_some() && !cell.is_empty() {
+                &cell[1..]
+            } else {
+                cell
+            };
+            let small = promoted.is_none()
+                && kind == Some(MatrixKind::SmallMatrix)
+                && cell
+                    .first()
+                    .is_some_and(|n| !matches!(n, MathNode::StyleSwitch(_)));
+            if small {
+                start_math_style(w, MathStyle::Script)?;
+                write_nodes(w, cell, MathStyle::Script, false)?;
+                w.write_event(Event::End(BytesEnd::new("mstyle")))
+                    .map_err(to_err)?;
+            } else {
+                write_nodes(w, cell, cell_style, false)?;
+            }
+            w.write_event(Event::End(BytesEnd::new("mtd")))
+                .map_err(to_err)?;
+            i = i.saturating_add(cell_span);
+        }
+        w.write_event(Event::End(BytesEnd::new("mtr")))
+            .map_err(to_err)?;
+    }
+    w.write_event(Event::End(BytesEnd::new("mtable")))
+        .map_err(to_err)?;
+    if reset_to_text {
+        w.write_event(Event::End(BytesEnd::new("mstyle")))
+            .map_err(to_err)?;
+    }
+    Ok(())
+}
+
+/// A phantom: `<mphantom>`, or `<mpadded>` for a partial one.
+fn write_phantom_node(w: &mut XmlWriter, node: &MathNode, display_style: MathStyle) -> Result<()> {
+    let MathNode::Phantom(inner, kind) = node else {
+        unreachable!("write_phantom_node takes MathNode::Phantom");
+    };
+    let (padding, hidden) = phantom_elements(*kind);
+    w.write_event(Event::Text(BytesText::from_escaped(padding)))
+        .map_err(to_err)?;
+    if hidden {
+        w.write_event(Event::Start(BytesStart::new("mphantom")))
+            .map_err(to_err)?;
+    }
+    write_node(w, inner, display_style)?;
+    if hidden {
+        w.write_event(Event::End(BytesEnd::new("mphantom")))
+            .map_err(to_err)?;
+    }
+    if !padding.is_empty() {
+        w.write_event(Event::End(BytesEnd::new("mpadded")))
+            .map_err(to_err)?;
+    }
+    Ok(())
+}
+
+/// A box: `<menclose>`, with its colors.
+fn write_boxed_node(w: &mut XmlWriter, node: &MathNode, display_style: MathStyle) -> Result<()> {
+    let MathNode::Boxed {
+        content: inner,
+        bg_color,
+        border_color,
+        shape,
+    } = node
+    else {
+        unreachable!("write_boxed_node takes MathNode::Boxed");
+    };
+    let written_bg = bg_color
+        .as_deref()
+        .filter(|v| crate::css_colors::paint::is_css_color(v));
+    let written_border = border_color
+        .as_deref()
+        .filter(|v| crate::css_colors::paint::is_css_color(v));
+    let shape = &written_box_shape(
+        *shape,
+        [
+            bg_color.as_deref().unwrap_or(""),
+            border_color.as_deref().unwrap_or(""),
+        ],
+        [written_bg.unwrap_or(""), written_border.unwrap_or("")],
+    );
+    let (bg_color, border_color) = (written_bg, written_border);
+    // A box without a frame is padding with its background, if any;
+    // it draws no border color.
+    if !shape.is_framed(bg_color.is_some(), border_color.is_some()) {
+        let mut padded = BytesStart::new("mpadded");
+        if let Some(shape) = padded_shape_attr(*shape, bg_color.is_some()) {
+            padded.push_attribute(("data-mathema-box", shape));
+        }
+        padded.push_attribute(("style", COLORBOX_PADDING));
+        if let Some(bg) = bg_color {
+            padded.push_attribute(("mathbackground", bg));
+        }
+        w.write_event(Event::Start(padded)).map_err(to_err)?;
+        write_node(w, inner, display_style)?;
+        return w.close("mpadded");
+    }
+    let mut elem = BytesStart::new("menclose");
+    elem.push_attribute(("notation", "box"));
+    if let Some(shape) = box_shape_attr(*shape) {
+        elem.push_attribute(("data-mathema-box", shape));
+    }
+    if let Some(bg) = bg_color {
+        let mut style = String::new();
+        if let Some(bc) = border_color {
+            style.push_str("border-color: ");
+            style.push_str(bc);
+            style.push_str("; ");
+        }
+        style.push_str("background-color: ");
+        style.push_str(bg);
+        elem.push_attribute(("style", style.as_str()));
+    } else if let Some(bc) = border_color {
+        let style = format!("border-color: {bc}");
+        elem.push_attribute(("style", style.as_str()));
+    }
+    w.write_event(Event::Start(elem)).map_err(to_err)?;
+    write_node(w, inner, display_style)?;
+    w.write_event(Event::End(BytesEnd::new("menclose")))
+        .map_err(to_err)?;
+    Ok(())
+}
+
+/// The actuarial angle: `<menclose notation="actuarial">`.
+fn write_actuarial_node(
+    w: &mut XmlWriter,
+    node: &MathNode,
+    display_style: MathStyle,
+) -> Result<()> {
+    let MathNode::Actuarial {
+        content: inner,
+        text_mode,
+    } = node
+    else {
+        unreachable!("write_actuarial_node takes MathNode::Actuarial");
+    };
+    let mut elem = BytesStart::new("menclose");
+    elem.push_attribute(("notation", "actuarial"));
+    w.write_event(Event::Start(elem)).map_err(to_err)?;
+    write_box_child(w, inner, *text_mode, display_style)?;
+    w.write_event(Event::End(BytesEnd::new("menclose")))
+        .map_err(to_err)?;
+    Ok(())
+}
+
+/// Reflected content.
+fn write_reflect_node(w: &mut XmlWriter, node: &MathNode, display_style: MathStyle) -> Result<()> {
+    let MathNode::Reflect { content, text_mode } = node else {
+        unreachable!("write_reflect_node takes MathNode::Reflect");
+    };
+    let mut elem = BytesStart::new("mrow");
+    elem.push_attribute((
+        "data-mathema-reflect",
+        if *text_mode { "text" } else { "math" },
+    ));
+    elem.push_attribute(("style", "display:inline-block; transform:scaleX(-1)"));
+    w.write_event(Event::Start(elem)).map_err(to_err)?;
+    write_box_child(w, content, *text_mode, display_style)?;
+    w.write_event(Event::End(BytesEnd::new("mrow")))
+        .map_err(to_err)?;
+    Ok(())
+}
+
+/// A cancellation stroke: `<menclose>`.
+fn write_cancel_node(w: &mut XmlWriter, node: &MathNode, display_style: MathStyle) -> Result<()> {
+    let MathNode::Cancel { stroke, content } = node else {
+        unreachable!("write_cancel_node takes MathNode::Cancel");
+    };
+    let mut elem = BytesStart::new("menclose");
+    let notation = match stroke {
+        StrokeKind::Forward => "updiagonalstrike",
+        StrokeKind::Backward => "downdiagonalstrike",
+        StrokeKind::Cross => "updiagonalstrike downdiagonalstrike",
+        StrokeKind::Horizontal => "horizontalstrike",
+        StrokeKind::Vertical => "verticalstrike",
+    };
+    elem.push_attribute(("notation", notation));
+    w.write_event(Event::Start(elem)).map_err(to_err)?;
+    write_node(w, content, display_style)?;
+    w.write_event(Event::End(BytesEnd::new("menclose")))
+        .map_err(to_err)?;
+    Ok(())
+}
+
+/// A font style: `<mstyle mathvariant>`.
+fn write_styled_node(w: &mut XmlWriter, node: &MathNode, display_style: MathStyle) -> Result<()> {
+    let MathNode::Styled(style, children) = node else {
+        unreachable!("write_styled_node takes MathNode::Styled");
+    };
+    let variant = style_to_mathvariant(*style);
+    let mut elem = BytesStart::new("mstyle");
+    elem.push_attribute(("mathvariant", variant));
+    if w.operator_font.is_some()
+        && let Some(css) = scoped_font_css(*style)
+    {
+        elem.push_attribute(("style", css));
+    }
+    w.write_event(Event::Start(elem)).map_err(to_err)?;
+    let font = w.operator_font.map(|_| *style);
+    w.with_operator_font(font, |w| {
+        w.with_letter_style(*style, |w| write_nodes(w, children, display_style, false))
+    })?;
+    w.write_event(Event::End(BytesEnd::new("mstyle")))
+        .map_err(to_err)?;
+    Ok(())
+}
+
+/// Colored content: `<mstyle mathcolor>`.
+fn write_color_node(
+    w: &mut XmlWriter,
+    node: &MathNode,
+    single_argument: bool,
+    display_style: MathStyle,
+) -> Result<()> {
+    let MathNode::Color { color, content } = node else {
+        unreachable!("write_color_node takes MathNode::Color");
+    };
+    if !crate::css_colors::paint::is_css_color(color) {
+        return write_node_in(w, content, single_argument, display_style);
+    }
+    let mut elem = BytesStart::new("mstyle");
+    elem.push_attribute(("mathcolor", color.as_str()));
+    w.write_event(Event::Start(elem)).map_err(to_err)?;
+    write_node_in(w, content, single_argument, display_style)?;
+    w.write_event(Event::End(BytesEnd::new("mstyle")))
+        .map_err(to_err)?;
+    Ok(())
+}
+
+/// `\mathchoice`: the branch of the style.
+fn write_math_choice_node(
+    w: &mut XmlWriter,
+    node: &MathNode,
+    single_argument: bool,
+    display_style: MathStyle,
+) -> Result<()> {
+    let MathNode::MathChoice {
+        display,
+        text,
+        script,
+        script_script,
+    } = node
+    else {
+        unreachable!("write_math_choice_node takes MathNode::MathChoice");
+    };
+    let branch = display_style.choose(display, text, script, script_script);
+    write_node_in(w, branch, single_argument, display_style)
+}
+
+/// A math class atom.
+fn write_math_atom_node(
+    w: &mut XmlWriter,
+    node: &MathNode,
+    single_argument: bool,
+    display_style: MathStyle,
+) -> Result<()> {
+    let MathNode::MathAtom { atom_type, content } = node else {
+        unreachable!("write_math_atom_node takes MathNode::MathAtom");
+    };
+    if let Some(class) = big_delim_class(*atom_type)
+        && let MathNode::Scaled {
+            factor,
+            content: inner,
+        } = content.as_ref()
+        && let Some(delim) = big_delim(*factor, inner)
+    {
+        write_big_delim(w, class, delim)
+    } else if let Some(class) = annotated_atom_class(*atom_type) {
+        write_atom_group(w, content, class, false, display_style)
+    } else if let MathNode::Operator(attr) = &**content
+        && is_bmod(*atom_type, &attr.name, attr.limit_style)
+    {
+        write_raw(w, BMOD)
+    } else if *atom_type == MathAtomType::Ord && ord_group(content) {
+        write_atom_group(w, content, "ORD", false, display_style)
+    } else if let Some(kind) = atom_symbol_kind(*atom_type)
+        && let MathNode::Symbol(_, s) = content.as_ref()
+        && let Some(marker) = atom_marker(kind, s)
+    {
+        write_symbol_marked(w, kind, s, marker, false)
+    } else if *atom_type == MathAtomType::Ord
+        && matches!(content.as_ref(), MathNode::Symbol(kind, _) if ord_symbol_in_row(*kind))
+    {
+        write_atom_group(w, content, "ORD", false, display_style)
+    } else {
+        write_node_in(w, content, single_argument, display_style)
+    }
+}
+
+/// An undefined command: `<merror>` with its name and argument groups.
+fn write_undefined_command_node(
+    w: &mut XmlWriter,
+    node: &MathNode,
+    display_style: MathStyle,
+) -> Result<()> {
+    let MathNode::UndefinedCommand { name, arguments } = node else {
+        unreachable!("write_undefined_command_node takes MathNode::UndefinedCommand");
+    };
+    // MathJax's error element, holding the command and, as one
+    // `<mrow>` each, the groups that may be its arguments. A name
+    // that may not be a live command is plain text.
+    let error = crate::ast::undefined::writes_as_command(name);
+    if error {
+        w.write_event(Event::Start(BytesStart::new("merror")))
+            .map_err(to_err)?;
+    }
+    write_simple_element(w, "mtext", name)?;
+    for argument in arguments {
+        w.write_event(Event::Start(BytesStart::new("mrow")))
+            .map_err(to_err)?;
+        write_nodes(w, argument, display_style, false)?;
+        w.write_event(Event::End(BytesEnd::new("mrow")))
+            .map_err(to_err)?;
+    }
+    if error {
+        w.write_event(Event::End(BytesEnd::new("merror")))
+            .map_err(to_err)?;
+    }
+    Ok(())
 }
 
 fn is_directional_bar(kind: SymbolKind, text: &str) -> bool {

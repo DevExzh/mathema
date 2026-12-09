@@ -1282,6 +1282,26 @@ pub fn validate_compact_depth_with(
     Ok(())
 }
 
+/// [`validate_compact_depth_with`] for a tree a reader has just built,
+/// without charging a controlled request for the walk (the conversion that
+/// reads it charges its own depth check). A reader that nests nodes without
+/// recursing (`a/b/c`, stacked accents) checks its tree with this, so the
+/// tree it returns is no deeper than `limit` and can be walked recursively.
+pub(crate) fn validate_read_depth(
+    arena: &arena::AstArena,
+    roots: compact::NodeSpan,
+    limit: usize,
+) -> crate::error::Result<()> {
+    let limit = limit.min(MAX_AST_DEPTH);
+    let roots = arena
+        .try_children(roots)
+        .ok_or_else(|| invalid_compact("root span is outside its arena"))?;
+    for &id in roots {
+        uncharged_depth::node(arena, id, 0, limit).map_err(|fault| fault.into_error(limit))?;
+    }
+    Ok(())
+}
+
 /// The depth walk of [`validate_compact_depth_with`] where no request control
 /// charges its nodes: the same checks in the same order, which fail with a
 /// one-byte [`Fault`](uncharged_depth::Fault) that becomes the error only at

@@ -872,6 +872,103 @@ fn layout_node(node: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
     }
     let ctx = &ctx.deeper();
     match node {
+        MathNode::Number(_)
+        | MathNode::Identifier(_)
+        | MathNode::Operator(_)
+        | MathNode::Symbol(..)
+        | MathNode::Text(..)
+        | MathNode::Space(_)
+        | MathNode::ExplicitSpace { .. }
+        | MathNode::Rule { .. }
+        | MathNode::UndefinedCommand { .. } => layout_leaf(node, ctx),
+        MathNode::Row(children) => layout_row(children, ctx),
+        MathNode::Fenced {
+            open,
+            close,
+            content,
+        } => layout_fenced(open, close, content, ctx),
+        MathNode::Subscript { base, sub } => layout_subscript(base, sub, ctx),
+        MathNode::Superscript { base, sup } => layout_superscript(base, sup, ctx),
+        MathNode::SubSup { base, sub, sup } => layout_subsup(base, sub, sup, ctx),
+        MathNode::PreScripts {
+            base,
+            pre_sub,
+            pre_sup,
+        } => layout_prescripts(base, pre_sub, pre_sup, 0.0, ctx),
+        MathNode::Overscript { .. } | MathNode::Underscript { .. } | MathNode::UnderOver { .. } => {
+            layout_limits_node(node, ctx)
+        },
+        MathNode::Fraction {
+            kind,
+            num,
+            den,
+            thickness,
+        } => layout_fraction(*kind, num, den, *thickness, ctx),
+        MathNode::Sqrt(radicand) => layout_sqrt(radicand, None, ctx),
+        MathNode::Root { index, radicand } => layout_sqrt(radicand, Some(index), ctx),
+        MathNode::Nary {
+            op,
+            sub,
+            sup,
+            body,
+            limits,
+        } => layout_nary(
+            *op,
+            None,
+            sub.as_deref(),
+            sup.as_deref(),
+            body,
+            *limits,
+            ctx,
+        ),
+        MathNode::Accent {
+            base,
+            accent,
+            position,
+            wide,
+        } => layout_accent(base, *accent, *position, *wide, ctx),
+        MathNode::Array { .. } | MathNode::NativeArray { .. } | MathNode::Matrix { .. } => {
+            layout_array_node(node, ctx)
+        },
+        MathNode::AlignedCell { content, .. } | MathNode::SpannedCell { content, .. } => {
+            layout_node(content, ctx)
+        },
+        MathNode::Phantom(content, kind) => layout_phantom(content, *kind, ctx),
+        MathNode::Reflect { content, text_mode } => layout_reflect(content, *text_mode, ctx),
+        MathNode::Boxed {
+            content,
+            bg_color,
+            border_color,
+            shape,
+        } => layout_boxed(
+            content,
+            bg_color.as_deref(),
+            border_color.as_deref(),
+            *shape,
+            ctx,
+        ),
+        MathNode::Actuarial { content, text_mode } => layout_actuarial(content, *text_mode, ctx),
+        MathNode::Cancel { stroke, content } => layout_cancel(*stroke, content, ctx),
+        MathNode::Scaled { factor, content } => layout_scaled(*factor, content, ctx),
+        MathNode::RaiseBox { .. } | MathNode::MathChoice { .. } => layout_other_node(node, ctx),
+        MathNode::Styled(style, children) => layout_styled(*style, children, ctx),
+        MathNode::Color { color, content } => layout_node(content, ctx).with_color(color),
+        MathNode::MathAtom { content, .. } => layout_node(content, ctx),
+        MathNode::StructuredOperator { content, .. } => {
+            layout_node(content, &ctx.with_styled_face(TextStyle::Normal))
+        },
+        // A declaration controls its enclosing math list and has no box of its own.
+        MathNode::StyleSwitch(_) | MathNode::SizeSwitch(_) | MathNode::LineBreak => {
+            LayoutBox::kern(0.0)
+        },
+        MathNode::Attributed { attrs, content } => layout_node(content, &ctx.with_attrs(attrs)),
+    }
+}
+
+/// A leaf of the tree, or an undefined command with its arguments. (Out of [`layout_node`], whose frame every level of nesting
+/// keeps on the stack.)
+fn layout_leaf(node: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
+    match node {
         MathNode::Number(s) => ctx.styled_face.map_or_else(
             || layout_text_run(s, ctx, false, None),
             |style| layout_styled_node(style, node, ctx),
@@ -975,7 +1072,6 @@ fn layout_node(node: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
             height,
             lift,
         } => layout_rule(*width, *height, *lift, ctx),
-        MathNode::Row(children) => layout_row(children, ctx),
         // KaTeX's undefined-command rendering: the name upright in its error
         // colour, followed by its possible arguments.
         MathNode::UndefinedCommand { name, arguments } => {
@@ -1000,19 +1096,14 @@ fn layout_node(node: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
                 kind: BoxKind::HBox { children },
             }
         },
-        MathNode::Fenced {
-            open,
-            close,
-            content,
-        } => layout_fenced(open, close, content, ctx),
-        MathNode::Subscript { base, sub } => layout_subscript(base, sub, ctx),
-        MathNode::Superscript { base, sup } => layout_superscript(base, sup, ctx),
-        MathNode::SubSup { base, sub, sup } => layout_subsup(base, sub, sup, ctx),
-        MathNode::PreScripts {
-            base,
-            pre_sub,
-            pre_sup,
-        } => layout_prescripts(base, pre_sub, pre_sup, 0.0, ctx),
+        _ => unreachable!("layout_leaf takes no {node:?}"),
+    }
+}
+
+/// A node with limits above or below its base. (Out of [`layout_node`], whose frame every level of nesting
+/// keeps on the stack.)
+fn layout_limits_node(node: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
+    match node {
         MathNode::Overscript {
             base,
             over,
@@ -1080,35 +1171,14 @@ fn layout_node(node: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
                 layout_underover(base, under, over, ctx)
             }
         },
-        MathNode::Fraction {
-            kind,
-            num,
-            den,
-            thickness,
-        } => layout_fraction(*kind, num, den, *thickness, ctx),
-        MathNode::Sqrt(radicand) => layout_sqrt(radicand, None, ctx),
-        MathNode::Root { index, radicand } => layout_sqrt(radicand, Some(index), ctx),
-        MathNode::Nary {
-            op,
-            sub,
-            sup,
-            body,
-            limits,
-        } => layout_nary(
-            *op,
-            None,
-            sub.as_deref(),
-            sup.as_deref(),
-            body,
-            *limits,
-            ctx,
-        ),
-        MathNode::Accent {
-            base,
-            accent,
-            position,
-            wide,
-        } => layout_accent(base, *accent, *position, *wide, ctx),
+        _ => unreachable!("layout_limits_node takes no {node:?}"),
+    }
+}
+
+/// An array or a matrix. (Out of [`layout_node`], whose frame every level of nesting
+/// keeps on the stack.)
+fn layout_array_node(node: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
+    match node {
         MathNode::Array {
             columns,
             rows,
@@ -1176,26 +1246,14 @@ fn layout_node(node: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
                 ctx,
             )
         },
-        MathNode::AlignedCell { content, .. } | MathNode::SpannedCell { content, .. } => {
-            layout_node(content, ctx)
-        },
-        MathNode::Phantom(content, kind) => layout_phantom(content, *kind, ctx),
-        MathNode::Reflect { content, text_mode } => layout_reflect(content, *text_mode, ctx),
-        MathNode::Boxed {
-            content,
-            bg_color,
-            border_color,
-            shape,
-        } => layout_boxed(
-            content,
-            bg_color.as_deref(),
-            border_color.as_deref(),
-            *shape,
-            ctx,
-        ),
-        MathNode::Actuarial { content, text_mode } => layout_actuarial(content, *text_mode, ctx),
-        MathNode::Cancel { stroke, content } => layout_cancel(*stroke, content, ctx),
-        MathNode::Scaled { factor, content } => layout_scaled(*factor, content, ctx),
+        _ => unreachable!("layout_array_node takes no {node:?}"),
+    }
+}
+
+/// A raised box or a choice between styles. (Out of [`layout_node`], whose frame every level of nesting
+/// keeps on the stack.)
+fn layout_other_node(node: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
+    match node {
         MathNode::RaiseBox {
             shift,
             height,
@@ -1219,8 +1277,6 @@ fn layout_node(node: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
                 },
             }
         },
-        MathNode::Styled(style, children) => layout_styled(*style, children, ctx),
-        MathNode::Color { color, content } => layout_node(content, ctx).with_color(color),
         MathNode::MathChoice {
             display,
             text,
@@ -1232,15 +1288,7 @@ fn layout_node(node: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
                 .choose(display, text, script, script_script);
             layout_node(chosen, ctx)
         },
-        MathNode::MathAtom { content, .. } => layout_node(content, ctx),
-        MathNode::StructuredOperator { content, .. } => {
-            layout_node(content, &ctx.with_styled_face(TextStyle::Normal))
-        },
-        // A declaration controls its enclosing math list and has no box of its own.
-        MathNode::StyleSwitch(_) | MathNode::SizeSwitch(_) | MathNode::LineBreak => {
-            LayoutBox::kern(0.0)
-        },
-        MathNode::Attributed { attrs, content } => layout_node(content, &ctx.with_attrs(attrs)),
+        _ => unreachable!("layout_other_node takes no {node:?}"),
     }
 }
 

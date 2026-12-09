@@ -291,6 +291,15 @@ impl UnicodeMathReader {
             Ok(ids) => {
                 parser.arena.check_limits()?;
                 let roots = parser.arena.push_children(&ids)?;
+                // A chain the parser builds in a loop (`a/b/c`, an operand
+                // with stacked accents) nests without entering an element,
+                // so the depth of the tree is checked here once more.
+                // A tree of no more nodes than the limit is no deeper, so
+                // the walk is skipped for the common small formula.
+                let limit = config.effective_max_depth();
+                if parser.arena.node_count() > limit.min(crate::ast::MAX_AST_DEPTH) {
+                    crate::ast::validate_read_depth(&parser.arena, roots, limit)?;
+                }
                 let (diagnostics, metadata) = parser.skip_diagnostics();
                 Ok(CompactParseResult::with_diagnostic_metadata(
                     CompactExpr::new(parser.arena, roots, DisplayStyle::Inline),
@@ -386,6 +395,14 @@ struct CompactParser {
     strictness: Strictness,
     /// Current element nesting depth.
     depth: u32,
+    /// Nodes certain to be levels of the tree around what is being read:
+    /// the fraction above a parenthesized denominator (`1/(…)`) and the
+    /// n-ary operator above its n-aryand (`∑▒(…)`). Element nesting
+    /// ([`Self::depth`]) is not such a count (`▭(` is two elements and one
+    /// level, `〖` an element and no level), so these are counted apart.
+    /// Past [`Self::max_depth`] the tree is too deep, so the parse stops
+    /// there, before recursing further.
+    levels: u32,
     /// Deepest element nesting entered by the attempt in progress, plus one
     /// (0 when none).
     deepest: u32,
@@ -450,16 +467,54 @@ struct CompactParser {
 }
 
 /// Try a parse method; propagate `Failure`, ignore `Error`, try next.
+/// Try the parsers in order: the first success or failure is the result, an
+/// error passes on to the next. An unoptimized build loops over function
+/// pointers, so it keeps one result on the stack rather than one per
+/// alternative (the atom parser is on the stack once per level of nesting);
+/// an optimized one calls each directly.
 macro_rules! try_alt {
     ($self:expr, $input:expr, $( $method:ident ),+ $(,)?) => {
-        $(
-            match $self.$method($input) {
-                Ok(r) => return Ok(r),
-                Err(nom::Err::Failure(e)) => return Err(nom::Err::Failure(e)),
-                Err(_) => {},
+        #[cfg(debug_assertions)]
+        {
+            let alternatives: &[for<'b> fn(&mut CompactParser, &'b str) -> IResult<&'b str, NodeId>] =
+                &[$( CompactParser::$method ),+];
+            for alternative in alternatives {
+                match alternative($self, $input) {
+                    Ok(r) => return Ok(r),
+                    Err(nom::Err::Failure(e)) => return Err(nom::Err::Failure(e)),
+                    Err(_) => {},
+                }
             }
-        )+
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            $(
+                match $self.$method($input) {
+                    Ok(r) => return Ok(r),
+                    Err(nom::Err::Failure(e)) => return Err(nom::Err::Failure(e)),
+                    Err(_) => {},
+                }
+            )+
+        }
     }
+}
+
+/// The operator of an n-ary element, read before its n-aryand.
+struct NaryHead {
+    op: char,
+    sub: NodeId,
+    sup: NodeId,
+    limits: LimitStyle,
+}
+
+/// The input after `close` at its start, or the error of a group that is
+/// not closed there.
+fn closing(
+    remaining: &str,
+    close: char,
+) -> std::result::Result<&str, nom::Err<nom::error::Error<&str>>> {
+    let (remaining, _) = satisfy(|c| c == close)(remaining)?;
+    Ok(remaining)
 }
 
 fn parse_error(input: &str, kind: nom::error::ErrorKind) -> nom::Err<nom::error::Error<&str>> {
@@ -484,6 +539,7 @@ impl CompactParser {
             lead,
             strictness: config.strictness,
             depth: 0,
+            levels: 0,
             deepest: 0,
             // `effective_max_depth` is at most `DEFAULT_MAX_DEPTH` (128), so
             // a recorded depth span stays below 255.
@@ -606,6 +662,20 @@ impl CompactParser {
             return Err(abort_failure(input));
         }
         self.depth += 1;
+        Ok(())
+    }
+
+    /// Enter a node certain to be a level of the tree ([`Self::levels`]), or
+    /// abort past the depth limit.
+    fn enter_level<'a>(
+        &mut self,
+        input: &'a str,
+    ) -> std::result::Result<(), nom::Err<nom::error::Error<&'a str>>> {
+        if self.levels > self.max_depth {
+            self.depth_limit();
+            return Err(abort_failure(input));
+        }
+        self.levels += 1;
         Ok(())
     }
 
@@ -782,6 +852,24 @@ impl CompactParser {
     /// One operand with its scripts: an atom, a prescripted operand, or (when
     /// `baseless_ok`) a script with no base.
     fn parse_operand<'a>(&mut self, input: &'a str, baseless_ok: bool) -> IResult<&'a str, NodeId> {
+        if input.starts_with("(_")
+            || input.starts_with("(^")
+            || baseless_ok && input.starts_with(['_', '^'])
+        {
+            return self.parse_scripted_operand(input, baseless_ok);
+        }
+        let (input, base) = self.parse_atom(input)?;
+        self.parse_attached_scripts(input, base)
+    }
+
+    /// [`Self::parse_operand`] where `input` opens prescripts or a script.
+    /// (A function of its own, so that the frame every level of nesting
+    /// keeps on the stack holds the results of the common path only.)
+    fn parse_scripted_operand<'a>(
+        &mut self,
+        input: &'a str,
+        baseless_ok: bool,
+    ) -> IResult<&'a str, NodeId> {
         if (input.starts_with("(_") || input.starts_with("(^"))
             && let Ok(found) = self.parse_prescripts(input)
         {
@@ -895,7 +983,20 @@ impl CompactParser {
     /// (`a/〖〗_1`).
     fn parse_denominator<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
         let pair = self.pair_end(input).is_some();
-        let (mut rest, den) = self.parse_grouped_operand(input)?;
+        let (rest, den) = self.parse_grouped_operand(input)?;
+        self.denominator_factors(input, rest, den, pair)
+    }
+
+    /// The denominator `den` read from `input`, with the factors after it
+    /// up to `rest`. (Out of [`Self::parse_denominator`], whose frame every
+    /// level of nesting keeps on the stack.)
+    fn denominator_factors<'a>(
+        &mut self,
+        input: &'a str,
+        mut rest: &'a str,
+        den: NodeId,
+        pair: bool,
+    ) -> IResult<&'a str, NodeId> {
         // UTN #28 section 2.1: the denominator is the whole operand, the
         // factors up to a space or an operator (`(−b±√(b^2−4ac))/2a`).
         let mut factors = match *self.arena.node(den) {
@@ -1505,15 +1606,35 @@ impl CompactParser {
         }
     }
 
+    /// Attach the accents, forced bounds and scripts after `base`. A chain
+    /// of them (`x̂̂̂…`) is read in a loop, not by recursion: the tree it
+    /// builds is checked for depth once read.
     fn parse_attached_scripts<'a>(
+        &mut self,
+        mut input: &'a str,
+        mut base: NodeId,
+    ) -> IResult<&'a str, NodeId> {
+        loop {
+            let (rest, (id, more)) = self.attach_scripts(input, base)?;
+            if !more {
+                return Ok((rest, id));
+            }
+            (input, base) = (rest, id);
+        }
+    }
+
+    /// One step of [`Self::parse_attached_scripts`]: the base with what
+    /// follows attached, and whether an accent or forced bound was attached,
+    /// after which more may follow.
+    fn attach_scripts<'a>(
         &mut self,
         input: &'a str,
         base: NodeId,
-    ) -> IResult<&'a str, NodeId> {
+    ) -> IResult<&'a str, (NodeId, bool)> {
         // Most atoms have none.
         let mut input = input;
         match input.as_bytes().first() {
-            None => return Ok((input, base)),
+            None => return Ok((input, (base, false))),
             Some(b'_' | b'^' | b'\'') => {},
             Some(b' ' | 0xE2) => {
                 // UTN #28 section 3.5: a script after function apply is the
@@ -1525,55 +1646,24 @@ impl CompactParser {
                 {
                     input = after;
                 } else if input.starts_with(' ') {
-                    return Ok((input, base));
+                    return Ok((input, (base, false)));
                 }
             },
-            Some(byte) if byte.is_ascii() => return Ok((input, base)),
+            Some(byte) if byte.is_ascii() => return Ok((input, (base, false))),
             Some(_) => {},
         }
         if input.as_bytes().first().is_some_and(|byte| *byte >= 0x80)
             && let Some((rest, accent, position, wide)) = unicode_accent_suffix(input)
         {
             let id = self.push_combining_accent(base, accent, position, wide);
-            return self.parse_attached_scripts(rest, id);
+            return Ok((rest, (id, true)));
         }
 
         // UTN #28 uses ┬ (U+252C) and ┴ (U+2534) for explicitly forced
         // below/above placement. These markers differ from _/^ because they
         // remain stacked in inline math.
         if input.starts_with(['┬', '┴']) {
-            let mut rest = input;
-            let mut forced = SmallVec::<[(char, NodeId); 4]>::new();
-            while let Some(marker @ ('┬' | '┴')) = rest.chars().next() {
-                if forced.len() >= self.max_depth as usize {
-                    self.depth_limit();
-                    return Err(abort_failure(rest));
-                }
-                rest = &rest[marker.len_utf8()..];
-                // Section 3.8: a bare stretchy arrow above or below stretches
-                // over its base, an accent (`(a+b)┴→`); in parentheses it is
-                // a script.
-                if forced.is_empty()
-                    && let Some(arrow) = rest.chars().next().filter(|&c| is_stretchy_arrow(c))
-                {
-                    let id = self.push_node(CompactNode::Accent {
-                        base,
-                        accent: arrow,
-                        position: if marker == '┬' {
-                            AccentPosition::Below
-                        } else {
-                            AccentPosition::Above
-                        },
-                        wide: false,
-                    });
-                    return self.parse_attached_scripts(&rest[arrow.len_utf8()..], id);
-                }
-                let (tail, argument) = self.parse_script_operand(rest)?;
-                forced.push((marker, argument));
-                rest = tail;
-            }
-            let id = self.apply_forced_bounds(base, &forced);
-            return self.parse_attached_scripts(rest, id);
+            return self.attach_forced_bounds(input, base);
         }
 
         // UTN #28 section 3.10: primes after a base are its superscript
@@ -1613,12 +1703,54 @@ impl CompactParser {
         }
         let sup = (!sup_parts.is_empty()).then(|| self.flatten_single(&sup_parts));
         let id = match (sub, sup) {
-            (None, None) => return Ok((rest, base)),
+            (None, None) => return Ok((rest, (base, false))),
             (Some(sub), None) => CompactNode::Subscript { base, sub },
             (None, Some(sup)) => CompactNode::Superscript { base, sup },
             (Some(sub), Some(sup)) => CompactNode::SubSup { base, sub, sup },
         };
-        Ok((rest, self.push_node(id)))
+        Ok((rest, (self.push_node(id), false)))
+    }
+
+    /// The forced bounds (`┬`, `┴`) at the start of `input` attached to
+    /// `base`, as [`Self::attach_scripts`] returns them. (Out of it, whose
+    /// frame every level of nesting keeps on the stack.)
+    fn attach_forced_bounds<'a>(
+        &mut self,
+        input: &'a str,
+        base: NodeId,
+    ) -> IResult<&'a str, (NodeId, bool)> {
+        let mut rest = input;
+        let mut forced = SmallVec::<[(char, NodeId); 4]>::new();
+        while let Some(marker @ ('┬' | '┴')) = rest.chars().next() {
+            if forced.len() >= self.max_depth as usize {
+                self.depth_limit();
+                return Err(abort_failure(rest));
+            }
+            rest = &rest[marker.len_utf8()..];
+            // Section 3.8: a bare stretchy arrow above or below stretches
+            // over its base, an accent (`(a+b)┴→`); in parentheses it is
+            // a script.
+            if forced.is_empty()
+                && let Some(arrow) = rest.chars().next().filter(|&c| is_stretchy_arrow(c))
+            {
+                let id = self.push_node(CompactNode::Accent {
+                    base,
+                    accent: arrow,
+                    position: if marker == '┬' {
+                        AccentPosition::Below
+                    } else {
+                        AccentPosition::Above
+                    },
+                    wide: false,
+                });
+                return Ok((&rest[arrow.len_utf8()..], (id, true)));
+            }
+            let (tail, argument) = self.parse_script_operand(rest)?;
+            forced.push((marker, argument));
+            rest = tail;
+        }
+        let id = self.apply_forced_bounds(base, &forced);
+        Ok((rest, (id, true)))
     }
 
     /// Build forced above/below chains from right to left. A complementary
@@ -1717,6 +1849,28 @@ impl CompactParser {
     }
 
     fn parse_script_arg<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
+        // In argument position (after √/∛ or ^/_), a parenthesized group is a
+        // grouping delimiter, not literal parentheses (UTN#28): absorb the parens
+        // and return the inner content. This keeps the writer's `√(x)` / `x^(a+b)`
+        // wrapping invertible (otherwise re-reading would nest a literal Fenced
+        // and the next write would double the parentheses).
+        if input.starts_with('(') && self.matching_paren_end(input).is_some() {
+            match self.parse_absorbing_paren_group(input) {
+                Ok(r) => return Ok(r),
+                Err(nom::Err::Failure(e)) => return Err(nom::Err::Failure(e)),
+                // The group's content does not parse: fall back to a literal
+                // token, which `(` is not, so the argument is missing.
+                Err(_) => return self.parse_single_char_node(input),
+            }
+        }
+        self.parse_other_script_arg(input)
+    }
+
+    /// [`Self::parse_script_arg`] not in parentheses (which open no bar
+    /// pair, quoted text or table, so they are tried first). A function of
+    /// its own, so the frame that every level of `x^(x^(…))` keeps on the
+    /// stack holds the results of few alternatives.
+    fn parse_other_script_arg<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
         if let Some(found) = self.parse_pair(input, false)? {
             return Ok(found);
         }
@@ -1731,20 +1885,6 @@ impl CompactParser {
         // box or radical emitted by this writer.
         if input.starts_with('\u{25A0}') {
             return self.parse_matrix(input);
-        }
-        // In argument position (after √/∛ or ^/_), a parenthesized group is a
-        // grouping delimiter, not literal parentheses (UTN#28): absorb the parens
-        // and return the inner content. This keeps the writer's `√(x)` / `x^(a+b)`
-        // wrapping invertible (otherwise re-reading would nest a literal Fenced
-        // and the next write would double the parentheses).
-        if input.starts_with('(') && self.matching_paren_end(input).is_some() {
-            match self.parse_absorbing_paren_group(input) {
-                Ok(r) => return Ok(r),
-                Err(nom::Err::Failure(e)) => return Err(nom::Err::Failure(e)),
-                // The group's content does not parse: fall back to a literal
-                // token, which `(` is not, so the argument is missing.
-                Err(_) => return self.parse_single_char_node(input),
-            }
         }
         if input.starts_with(takes_box_operand) {
             return self.parse_box_phantom(input);
@@ -1867,7 +2007,12 @@ impl CompactParser {
                 !starts_script(&input[end..]) && unicode_accent_suffix(&input[end..]).is_none()
             });
         if grouping {
-            return self.parse_script_arg(input);
+            // The fraction above the group is a level of the tree, so
+            // `1/(1/(…))` can nest no deeper than `((…))`.
+            self.enter_level(input)?;
+            let group = self.parse_script_arg(input);
+            self.levels -= 1;
+            return group;
         }
         self.enter(input)?;
         let operand = self.parse_operand(input, false);
@@ -1979,28 +2124,8 @@ impl CompactParser {
             if remaining.starts_with(close) {
                 break;
             }
-            if let Some((rest, separator)) = separator(remaining) {
-                let sid = self.arena.push_str(separator.encode_utf8(&mut [0; 4]));
-                children.push(self.push_node(if middles {
-                    CompactNode::Middle(sid)
-                } else {
-                    CompactNode::Symbol(SymbolKind::Ordinary, sid)
-                }));
-                run = OperandRun::default();
-                remaining = rest;
-                spaced = true;
-                continue;
-            }
-            // The typographic spaces emitted by the writer (thin/en/em) are
-            // meaningful content inside an invisible group. Their UTF-8
-            // encodings are non-ASCII, so ASCII atoms skip this lookup.
-            if remaining
-                .as_bytes()
-                .first()
-                .is_some_and(|byte| *byte >= 0x80)
-                && let Some((rest, width)) = unicode_math_space(remaining)
+            if let Some(rest) = self.separator_or_space(remaining, &mut children, &mut run, middles)
             {
-                children.push(self.push_node(CompactNode::Space(width)));
                 remaining = rest;
                 spaced = true;
                 continue;
@@ -2018,8 +2143,44 @@ impl CompactParser {
         }
         // Require the closing delimiter; otherwise this is not a balanced
         // group and the caller falls back to literal handling.
-        let (remaining, _) = satisfy(|c| c == close)(remaining)?;
+        let remaining = closing(remaining, close)?;
         Ok((remaining, children))
+    }
+
+    /// A separator or a typographic space at the start of `remaining` as a
+    /// child of the group being read, and the input after it. (Out of
+    /// [`Self::parse_until_close_as`], whose frame every level of nesting
+    /// keeps on the stack.)
+    fn separator_or_space<'a>(
+        &mut self,
+        remaining: &'a str,
+        children: &mut SmallVec<[NodeId; 8]>,
+        run: &mut OperandRun,
+        middles: bool,
+    ) -> Option<&'a str> {
+        if let Some((rest, separator)) = separator(remaining) {
+            let sid = self.arena.push_str(separator.encode_utf8(&mut [0; 4]));
+            children.push(self.push_node(if middles {
+                CompactNode::Middle(sid)
+            } else {
+                CompactNode::Symbol(SymbolKind::Ordinary, sid)
+            }));
+            *run = OperandRun::default();
+            return Some(rest);
+        }
+        // The typographic spaces emitted by the writer (thin/en/em) are
+        // meaningful content inside an invisible group. Their UTF-8
+        // encodings are non-ASCII, so ASCII atoms skip this lookup.
+        if remaining
+            .as_bytes()
+            .first()
+            .is_some_and(|byte| *byte >= 0x80)
+            && let Some((rest, width)) = unicode_math_space(remaining)
+        {
+            children.push(self.push_node(CompactNode::Space(width)));
+            return Some(rest);
+        }
+        None
     }
 
     /// Parse one atom. Whether an atom fails at an offset depends only on
@@ -2317,110 +2478,7 @@ impl CompactParser {
     fn parse_group_as<'a>(&mut self, input: &'a str, is_base: bool) -> IResult<&'a str, NodeId> {
         if input.starts_with('〖') {
             let (rest, children) = self.parse_delimited(input, '〖', '〗')?;
-            let bound = rest.starts_with(['┬', '┴']) || unicode_accent_suffix(rest).is_some();
-            // An empty invisible group before a script is the script's empty
-            // base (`x〖〗_1`, LaTeX `x{}_1`): x and an empty atom carrying
-            // the subscript, not a subscript on x. So is one before function
-            // apply and a script, which is the base's (`〖〗⁡_1`, section
-            // 3.5), one before a script character, which a script argument
-            // takes too (`x_〖〗₁`), and one before a bound or an accent
-            // (`〖〗┬b`, LaTeX `\underset{b}{}`).
-            if children.is_empty()
-                && (bound
-                    || rest.starts_with(|c| script_character(c).is_some())
-                    || is_base && starts_script(rest.strip_prefix('\u{2061}').unwrap_or(rest)))
-            {
-                return Ok((rest, self.push_node(CompactNode::Row(NodeSpan::EMPTY))));
-            }
-            let is_base = is_base && starts_script(rest);
-            let base = self.flatten_single(&children);
-            // A grouped space is how the writer gives a space a script
-            // (`〖\u{2009}〗^2`, LaTeX `{\,}^2`), and alone TeX's ordinary
-            // atom around it (`{\quad}`).
-            if matches!(*self.arena.node(base), CompactNode::Space(_))
-                && !bound
-                && unicode_accent_suffix(rest).is_none()
-            {
-                if is_base {
-                    return Ok((rest, base));
-                }
-                let atom = self.push_node(CompactNode::MathAtom {
-                    atom_type: MathAtomType::Ord,
-                    content: base,
-                });
-                return Ok((rest, atom));
-            }
-            // One atom that only needed the group to take an accent or a
-            // bound whole (`〖x_1〗̂`, `〖a+b〗┴→`) is its base itself.
-            if (unicode_accent_suffix(rest).is_some() || rest.starts_with(['┬', '┴']))
-                && (self.is_plain_compound(base)
-                    // Any row: a bound or accent after it is the whole
-                    // row's (`〖a b̅〗┴x`).
-                    || matches!(*self.arena.node(base), CompactNode::Row(span) if !span.is_empty())
-                    // And any fence (`〖├(b+2┤}〗̅`).
-                    || matches!(*self.arena.node(base), CompactNode::Fenced { .. })
-                    || is_paren_pair(&self.arena, base)
-                    || matches!(
-                        *self.arena.node(base),
-                        CompactNode::Subscript { .. }
-                            | CompactNode::Superscript { .. }
-                            | CompactNode::SubSup { .. }
-                            | CompactNode::Underscript { .. }
-                            | CompactNode::Overscript { .. }
-                            | CompactNode::UnderOver { .. }
-                            | CompactNode::Fraction { .. }
-                            | CompactNode::Nary { .. }
-                            | CompactNode::Sqrt(_)
-                            | CompactNode::Root { .. }
-                            | CompactNode::Boxed { .. }
-                            | CompactNode::Phantom(..)
-                            | CompactNode::Accent { .. }
-                    ))
-            {
-                return Ok((rest, base));
-            }
-            // A subscript on an explicitly grouped named function belongs at
-            // the side, even when its ungrouped name would take display
-            // limits. Preserve this long-standing ordinary UnicodeMath rule;
-            // decorated structured bodies are retained below as groups.
-            if is_base && let CompactNode::Operator { name, .. } = *self.arena.node(base) {
-                return Ok((
-                    rest,
-                    self.push_node(CompactNode::Operator {
-                        name,
-                        limits: LimitStyle::SubSup,
-                    }),
-                ));
-            }
-            // A fraction or a plain row is the base of the script itself
-            // (`〖a+b〗^2` is LaTeX `{a+b}^2`): the writer groups such a base
-            // because it has no other spelling.
-            // So is a scripted operand (`〖V_b〗^2` is LaTeX `{V_b}^2`),
-            // which the brackets keep from taking the script as its own. A
-            // scripted operator stays grouped: it would end an operand
-            // (`〖⟺_2〗_x/x`).
-            if is_base
-                && (self.is_plain_compound(base)
-                    || matches!(
-                        *self.arena.node(base),
-                        CompactNode::Subscript { .. }
-                            | CompactNode::Superscript { .. }
-                            | CompactNode::SubSup { .. }
-                            // So is a stacked operand
-                            // (`〖x┴=〗^2` is LaTeX `{\overset{=}{x}}^2`).
-                            | CompactNode::Underscript { .. }
-                            | CompactNode::Overscript { .. }
-                            | CompactNode::UnderOver { .. }
-                    ) && !self.breaks_operand(base))
-            {
-                return Ok((rest, base));
-            }
-            // Otherwise the brackets are TeX's braces (UTN #28 section 3.18:
-            // an arbitrary grouping, not displayed): a group, which TeX sets
-            // as an ordinary atom (`〖a+〗`, `〖+〗`, `〖∑ a〗`, and `〖〗`,
-            // TeX's empty atom `{}`). An ordinary atom is itself (`〖x〗`,
-            // `〖a/b〗`).
-            return Ok((rest, self.ordinary_group(base)));
+            return Ok(self.invisible_group(rest, &children, is_base));
         }
         let (rest, group) = self.parse_bracket_groups(input)?;
         // Section 3.10: parentheses before an accent or a bound group what
@@ -2429,6 +2487,121 @@ impl CompactParser {
             return Ok((rest, self.ungrouped_parens(group)));
         }
         Ok((rest, group))
+    }
+
+    /// The node for `〖children〗` before `rest`. (Out of
+    /// [`Self::parse_group_as`], whose frame every level of nesting keeps on
+    /// the stack.)
+    fn invisible_group<'a>(
+        &mut self,
+        rest: &'a str,
+        children: &[NodeId],
+        is_base: bool,
+    ) -> (&'a str, NodeId) {
+        let bound = rest.starts_with(['┬', '┴']) || unicode_accent_suffix(rest).is_some();
+        // An empty invisible group before a script is the script's empty
+        // base (`x〖〗_1`, LaTeX `x{}_1`): x and an empty atom carrying
+        // the subscript, not a subscript on x. So is one before function
+        // apply and a script, which is the base's (`〖〗⁡_1`, section
+        // 3.5), one before a script character, which a script argument
+        // takes too (`x_〖〗₁`), and one before a bound or an accent
+        // (`〖〗┬b`, LaTeX `\underset{b}{}`).
+        if children.is_empty()
+            && (bound
+                || rest.starts_with(|c| script_character(c).is_some())
+                || is_base && starts_script(rest.strip_prefix('\u{2061}').unwrap_or(rest)))
+        {
+            return (rest, self.push_node(CompactNode::Row(NodeSpan::EMPTY)));
+        }
+        let is_base = is_base && starts_script(rest);
+        let base = self.flatten_single(children);
+        // A grouped space is how the writer gives a space a script
+        // (`〖\u{2009}〗^2`, LaTeX `{\,}^2`), and alone TeX's ordinary
+        // atom around it (`{\quad}`).
+        if matches!(*self.arena.node(base), CompactNode::Space(_))
+            && !bound
+            && unicode_accent_suffix(rest).is_none()
+        {
+            if is_base {
+                return (rest, base);
+            }
+            let atom = self.push_node(CompactNode::MathAtom {
+                atom_type: MathAtomType::Ord,
+                content: base,
+            });
+            return (rest, atom);
+        }
+        // One atom that only needed the group to take an accent or a
+        // bound whole (`〖x_1〗̂`, `〖a+b〗┴→`) is its base itself.
+        if (unicode_accent_suffix(rest).is_some() || rest.starts_with(['┬', '┴']))
+            && (self.is_plain_compound(base)
+                // Any row: a bound or accent after it is the whole
+                // row's (`〖a b̅〗┴x`).
+                || matches!(*self.arena.node(base), CompactNode::Row(span) if !span.is_empty())
+                // And any fence (`〖├(b+2┤}〗̅`).
+                || matches!(*self.arena.node(base), CompactNode::Fenced { .. })
+                || is_paren_pair(&self.arena, base)
+                || matches!(
+                    *self.arena.node(base),
+                    CompactNode::Subscript { .. }
+                        | CompactNode::Superscript { .. }
+                        | CompactNode::SubSup { .. }
+                        | CompactNode::Underscript { .. }
+                        | CompactNode::Overscript { .. }
+                        | CompactNode::UnderOver { .. }
+                        | CompactNode::Fraction { .. }
+                        | CompactNode::Nary { .. }
+                        | CompactNode::Sqrt(_)
+                        | CompactNode::Root { .. }
+                        | CompactNode::Boxed { .. }
+                        | CompactNode::Phantom(..)
+                        | CompactNode::Accent { .. }
+                ))
+        {
+            return (rest, base);
+        }
+        // A subscript on an explicitly grouped named function belongs at
+        // the side, even when its ungrouped name would take display
+        // limits. Preserve this long-standing ordinary UnicodeMath rule;
+        // decorated structured bodies are retained below as groups.
+        if is_base && let CompactNode::Operator { name, .. } = *self.arena.node(base) {
+            return (
+                rest,
+                self.push_node(CompactNode::Operator {
+                    name,
+                    limits: LimitStyle::SubSup,
+                }),
+            );
+        }
+        // A fraction or a plain row is the base of the script itself
+        // (`〖a+b〗^2` is LaTeX `{a+b}^2`): the writer groups such a base
+        // because it has no other spelling.
+        // So is a scripted operand (`〖V_b〗^2` is LaTeX `{V_b}^2`),
+        // which the brackets keep from taking the script as its own. A
+        // scripted operator stays grouped: it would end an operand
+        // (`〖⟺_2〗_x/x`).
+        if is_base
+            && (self.is_plain_compound(base)
+                || matches!(
+                    *self.arena.node(base),
+                    CompactNode::Subscript { .. }
+                        | CompactNode::Superscript { .. }
+                        | CompactNode::SubSup { .. }
+                        // So is a stacked operand
+                        // (`〖x┴=〗^2` is LaTeX `{\overset{=}{x}}^2`).
+                        | CompactNode::Underscript { .. }
+                        | CompactNode::Overscript { .. }
+                        | CompactNode::UnderOver { .. }
+                ) && !self.breaks_operand(base))
+        {
+            return (rest, base);
+        }
+        // Otherwise the brackets are TeX's braces (UTN #28 section 3.18:
+        // an arbitrary grouping, not displayed): a group, which TeX sets
+        // as an ordinary atom (`〖a+〗`, `〖+〗`, `〖∑ a〗`, and `〖〗`,
+        // TeX's empty atom `{}`). An ordinary atom is itself (`〖x〗`,
+        // `〖a/b〗`).
+        (rest, self.ordinary_group(base))
     }
 
     fn parse_bracket_groups<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
@@ -3236,7 +3409,14 @@ impl CompactParser {
                 break;
             }
         }
-        let body = match ids.as_slice() {
+        Ok((rest, self.naryand_body(&ids)))
+    }
+
+    /// The node of an n-aryand read as `ids`. (Out of
+    /// [`Self::parse_naryand`], whose frame every level of nesting keeps on
+    /// the stack.)
+    fn naryand_body(&mut self, ids: &[NodeId]) -> NodeId {
+        match ids {
             [] => self.push_node(CompactNode::Row(NodeSpan::EMPTY)),
             // An invisible group around a compound n-aryand only groups it.
             [only] => match *self.arena.node(*only) {
@@ -3252,9 +3432,8 @@ impl CompactParser {
                 },
                 _ => *only,
             },
-            _ => self.flatten_single(&ids),
-        };
-        Ok((rest, body))
+            _ => self.flatten_single(ids),
+        }
     }
 
     /// Whether `id` is a function name, possibly with scripts or limits
@@ -3296,6 +3475,34 @@ impl CompactParser {
     }
 
     fn parse_nary_op<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
+        let (
+            input,
+            NaryHead {
+                op,
+                sub,
+                sup,
+                limits,
+            },
+        ) = self.parse_nary_head(input)?;
+        // The operator is a level of the tree above its n-aryand.
+        self.enter_level(input)?;
+        let body = self.parse_naryand(input);
+        self.levels -= 1;
+        let (input, body) = body?;
+        let id = self.push_node(CompactNode::Nary {
+            op,
+            sub,
+            sup,
+            body,
+            limits,
+        });
+        Ok((input, id))
+    }
+
+    /// The operator of an n-ary element with its placement and scripts.
+    /// (Out of [`Self::parse_nary_op`], whose frame every level of nesting
+    /// keeps on the stack.)
+    fn parse_nary_head<'a>(&mut self, input: &'a str) -> IResult<&'a str, NaryHead> {
         let (input, op) = satisfy(is_nary_char)(input)?;
 
         let default_limits = if is_integral(op) {
@@ -3334,25 +3541,21 @@ impl CompactParser {
                 rest = after;
             }
         }
-        let input = rest;
         let sup = if primes.is_empty() {
             NodeId::NONE
         } else {
             self.flatten_single(&primes)
         };
-
-        let (input, body) = self.parse_naryand(input)?;
-
         let limits = control_limits.unwrap_or(default_limits);
-
-        let id = self.push_node(CompactNode::Nary {
-            op,
-            sub,
-            sup,
-            body,
-            limits,
-        });
-        Ok((input, id))
+        Ok((
+            rest,
+            NaryHead {
+                op,
+                sub,
+                sup,
+                limits,
+            },
+        ))
     }
 
     /// Read the optional UTN 28 n-ary placement control. A digit is treated
