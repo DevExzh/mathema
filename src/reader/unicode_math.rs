@@ -1895,8 +1895,9 @@ impl CompactParser {
             return Ok(colored);
         }
         // A run of primes is one argument (`x^′′`), as after a base. An
-        // accent suffix is the last prime's, as anywhere else (`′̂`), not
-        // text after the script (`x_′̂`).
+        // accent suffix is the last prime's, as after primes on their own
+        // (`′̂`) and in parentheses (`x_(′̂)`), not text after the script
+        // (`x_′̂`).
         if input.starts_with(is_prime) {
             let (mut rest, mut primes) = self.parse_primes(input);
             if let Some(last) = primes.last_mut() {
