@@ -269,6 +269,10 @@ jobs:
       - name: Install cargo-fuzz
         run: cargo install cargo-fuzz --version 0.13.2 --locked
       - name: Run each fuzz target briefly
+        # -timeout: an input taking over 25 s fails the run (libFuzzer's
+        # default, 1200 s, would let a slow input pass unnoticed). Local
+        # campaigns use 10 s; hosted runners are slower. libFuzzer checks
+        # every 13 s, so a hang is reported 25-38 s in.
         run: |
           for target in $(cargo +nightly fuzz list); do
             echo "::group::fuzz $target"
@@ -276,16 +280,16 @@ jobs:
             case "$target" in
               fuzz_latex* | fuzz_cross_roundtrip | fuzz_layout | fuzz_svg_embed | fuzz_render_paths | fuzz_controlled_convert)
                 cargo +nightly fuzz run "$target" "fuzz/corpus/$target" fuzz/seeds/latex -- \
-                  -dict=fuzz/dict/latex.dict -max_total_time=30 -runs=100000 ;;
+                  -dict=fuzz/dict/latex.dict -max_total_time=30 -runs=100000 -timeout=25 ;;
               fuzz_mathml | fuzz_omml | fuzz_omml_roundtrip)
                 format="${target#fuzz_}"
                 cargo +nightly fuzz run "$target" "fuzz/corpus/$target" "fuzz/seeds/${format%_roundtrip}" -- \
-                  -max_total_time=30 -runs=100000 ;;
+                  -max_total_time=30 -runs=100000 -timeout=25 ;;
               fuzz_mtef_ole)
                 cargo +nightly fuzz run "$target" "fuzz/corpus/$target" fuzz/seeds/mtef-ole -- \
-                  -max_total_time=30 -runs=100000 ;;
+                  -max_total_time=30 -runs=100000 -timeout=25 ;;
               *)
-                cargo +nightly fuzz run "$target" -- -max_total_time=30 -runs=100000 ;;
+                cargo +nightly fuzz run "$target" -- -max_total_time=30 -runs=100000 -timeout=25 ;;
             esac
             echo "::endgroup::"
           done
