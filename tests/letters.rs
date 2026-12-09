@@ -898,7 +898,8 @@ fn applications_are_paired() {
             format!("<mfenced><mrow><msup><mrow/><mn>2</mn></msup>{a}{ab}</mrow></mfenced>"),
             true,
         ),
-        // A number that another joins is still one argument.
+        // A number beside an argument joins none: `2` is the argument of
+        // `f`, and `3` the name of the next application.
         (format!("<mi>f</mi>{a}<mn>2</mn><mn>3</mn>{a}{ab}"), true),
     ] {
         let source = format!("<math>{source}<mi>z</mi></math>");
@@ -927,8 +928,8 @@ fn applications_are_paired() {
         ("x\\displaystyle\u{2061}{ab}z", true),
         ("\\left(\\middle|\u{2061}{ab}z\\right)", false),
         ("\\left(f\u{2061}\\middle|\u{2061}{ab}z\\right)", false),
-        // Opening a group joins two numbers, and what followed the second is
-        // no argument any more; it is opened too, and the argument of `h` stays.
+        // Opening a group puts the argument `2` beside the name `3`: they
+        // stay apart, so both applications keep their arguments.
         ("\u{2061}{g\u{2061}2}3\u{2061}{ab}h\u{2061}{ab}z", true),
         (
             "\u{2061}{g\u{2061}2}3\u{2061}{ab}h\u{2061}{f\u{2061}{ab}z}z",

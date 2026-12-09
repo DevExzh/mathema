@@ -2774,6 +2774,9 @@ pub(crate) struct LatexCompactParser {
     /// base of its own (`^`, `_` or `'` after white space), which TeX attaches to the
     /// preceding atom.
     implicit_base_script: Option<NodeId>,
+    /// Whether the element last read in a list is U+2061, so a number read
+    /// next is its argument (see `parse_number`).
+    applied: bool,
     /// A row standing for a macro's expansion (`\mod{a+b}`), whose items
     /// join the list it is read in.
     spliced_row: Option<NodeId>,
@@ -2870,6 +2873,7 @@ impl LatexCompactParser {
             infix_markers: Vec::new(),
             infix_reported: HashSet::new(),
             implicit_base_script: None,
+            applied: false,
             spliced_row: None,
             in_left_right: false,
             fence_list: false,
@@ -3685,6 +3689,9 @@ impl LatexCompactParser {
 
     #[inline]
     fn record_element_range(&mut self, input: &str, rest: &str, id: NodeId) {
+        // Kept here, not in the list loops, whose frames deep nesting repeats.
+        self.applied = matches!(*self.arena.node(id),
+            CompactNode::Symbol(_, sid) if self.arena.str_val(sid) == "\u{2061}");
         if self.source_ranges
             && let Some(start) = self.source_span_of(input).map(|span| span.start)
             && let Some(end) = self.source_span_of(rest).map(|span| span.start)
@@ -4614,29 +4621,83 @@ impl LatexCompactParser {
     ///
     /// Hand-rolled byte scan replaces nom `recognize(tuple(...))` to avoid
     /// combinator overhead on the hot path.
-    #[inline]
+    ///
+    /// Beside U+2061 FUNCTION APPLICATION, digits parted only by white space
+    /// (line endings too) are one number, as TeX ignores spaces in math:
+    /// `f⁡2 3` has the argument `23` and `12 3⁡x` the name `123`, as
+    /// normalization keeps the name and the argument of a function apart
+    /// from their neighbours. Elsewhere normalization joins such numbers
+    /// itself, after the renderer has read them as they are. A part joins
+    /// while the number keeps one decimal point at most, as normalization
+    /// joins numbers (`1.5 2` is `1.52`, `1.5 2.5` two numbers), and not a
+    /// part with a script (`2 3^n`); a real space (`\,`, `~`, `\ `) or a
+    /// brace parts them. Out of line, as it is reached from the element
+    /// parser that deep nesting repeats.
+    #[inline(never)]
     fn parse_number<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
         let bytes = input.as_bytes();
-        let mut i = 0;
-        // Leading digits (we know bytes[0] is a digit from byte dispatch)
-        while i < bytes.len() && bytes[i].is_ascii_digit() {
-            i += 1;
-        }
-        // Optional decimal point + trailing digits
-        if i < bytes.len() && bytes[i] == b'.' {
-            let dot = i;
-            i += 1;
-            if i < bytes.len() && bytes[i].is_ascii_digit() {
+        // Digits with an optional decimal point and digits after it, from
+        // `start` (a digit): their end and whether there is a point.
+        let part = |start: usize| {
+            let mut i = start;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            if i + 1 < bytes.len() && bytes[i] == b'.' && bytes[i + 1].is_ascii_digit() {
+                i += 1;
                 while i < bytes.len() && bytes[i].is_ascii_digit() {
                     i += 1;
                 }
-            } else {
-                i = dot; // no digits after dot, rewind
+                return (i, true);
             }
+            (i, false)
+        };
+        let past_space = |mut i: usize| {
+            while bytes
+                .get(i)
+                .is_some_and(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
+            {
+                i += 1;
+            }
+            i
+        };
+        // We know bytes[0] is a digit from byte dispatch.
+        let (first, mut point) = part(0);
+        // The parts after the first that join it: their starts and ends.
+        let mut parts: SmallVec<[(usize, usize); 4]> = SmallVec::new();
+        let mut end = first;
+        loop {
+            let next = past_space(end);
+            if next == end || !bytes.get(next).is_some_and(u8::is_ascii_digit) {
+                break;
+            }
+            let (after, has_point) = part(next);
+            // A script or a prime after the part is the part's alone, as
+            // normalization does not join a scripted number.
+            if point && has_point
+                || matches!(bytes.get(past_space(after)), Some(b'^' | b'_' | b'\''))
+            {
+                break;
+            }
+            parts.push((next, after));
+            (end, point) = (after, point || has_point);
         }
-        let num = &input[..i];
-        let sid = self.arena.push_str(num);
-        Ok((&input[i..], self.arena.push_node(CompactNode::Number(sid))))
+        // U+2061 may open a group that the row it is in takes in (`1 2{⁡x}`).
+        let ahead = input[end..].trim_start_matches([' ', '\t', '\r', '\n', '{']);
+        let applied = self.applied || ahead.starts_with('\u{2061}');
+        let (end, sid) = if parts.is_empty() || !applied {
+            (first, self.arena.push_str(&input[..first]))
+        } else {
+            let mut number = String::from(&input[..first]);
+            for &(start, end) in &parts {
+                number.push_str(&input[start..end]);
+            }
+            (end, self.arena.push_str(&number))
+        };
+        Ok((
+            &input[end..],
+            self.arena.push_node(CompactNode::Number(sid)),
+        ))
     }
 
     /// Parse a single letter as an identifier.

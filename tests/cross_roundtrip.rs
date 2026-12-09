@@ -113,6 +113,37 @@ const SHAPES: &[&str] = &[
     "x\\begin{matrix}\u{2061}a\\end{matrix}y",
     "x\\left(a\u{2061}\\right)y",
     "x\\left(\u{2061}a\\middle|b\u{2061}\\right)y",
+    // Text or a number beside an application: neither the name nor the
+    // argument takes it in. `\SS` joined the name `\I` (the first is the
+    // fuzz repro), and the last two did not settle by trip 2 through OMML:
+    // a name took in the text before it, and an argument the text after it,
+    // one trip after the other.
+    "I\u{2061}\\to\u{2061}\\SS\\I\u{2061}d",
+    "\\SS\\I\u{2061}d",
+    "\\text{ab}\\text{cd}\u{2061}x",
+    "\\text{a}\\text{b}\\text{c}\u{2061}x",
+    "12 3\u{2061}x",
+    "1.5 2\u{2061}x",
+    "f\u{2061}\\text{a}\\text{b}",
+    "f\u{2061}2 3",
+    "f\u{2061}23",
+    "S\\mathrm{I}\u{2061}x",
+    "\\mathrm{ab}\\mathrm{cd}\u{2061}x",
+    "\\operatorname{ab}\\operatorname{cd}\u{2061}x",
+    "f\u{2061}\\text{a}\\text{b}\u{2061}x",
+    "1 2\u{2061}3 4\u{2061}5 6",
+    "\\textrm{z}\\text{}\u{2061}=",
+    "{}^2\\text{a}\\text{b}\u{2061}x",
+    "\\text{ab}\\textbf{q}\u{2061}\\bf\\sin 3\\sum",
+    // A large operator with nothing for a body as the name: OMML wrote its
+    // body empty in `m:fName`, the reader took U+2061 for it, and the parts
+    // of the argument joined one trip later.
+    "\\int\\text{}\u{2061}\\text{a}\\text{b}",
+    "\\sum\\text{}\u{2061}2 3",
+    "\\int\\mbox{}\u{2061}\\text{a}\\text{b}",
+    "\\sum\\text{}\u{2061}2\\text{}3",
+    "\\int\u{2061}\\text{a}\\text{b}",
+    "\u{2061}\u{2061}{\\textbf{q}\\text{ }}\\textbf{q}|1",
     "\\int",
     "x\\int_0^1",
     "\\int\\\\x",

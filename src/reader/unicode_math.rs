@@ -2520,11 +2520,7 @@ impl CompactParser {
         let mut atoms = SmallVec::<[NodeId; 2]>::new();
         let mut index = 0;
         while index < children.len() {
-            while crate::ast::normalize::joins_next(
-                &self.arena,
-                children[index],
-                children.get(index + 1).copied(),
-            ) {
+            while crate::ast::normalize::joins_next(&self.arena, children, index) {
                 index += 1;
             }
             if atoms.len() == 2 {

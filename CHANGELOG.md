@@ -1398,6 +1398,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The name and the argument of a function application (U+2061) no longer
+  take in the text or number beside them. Normalization joins neighbouring
+  texts, numbers and the letters of a name, and an application is held flat
+  as `[name, U+2061, argument]`, so `\text{ab}\text{cd}⁡x` applied `abcd`,
+  `12 3⁡x` applied `123`, `f⁡\text{a}\text{b}` had the argument `ab`, and
+  `\SS\I⁡d` the name `\SS\I` (a fuzz input whose OMML did not settle). The
+  same happened to MathML (`<mtext>ab</mtext><mtext>cd</mtext><mo>⁡</mo>`,
+  `<mn>12</mn><mn>3</mn><mo>⁡</mo>`) and to OMML read from elsewhere, where a
+  run before an `m:func` joined its `m:fName` and one after it its `m:e`. A
+  node just before U+2061 or just after it now joins no other; runs away from
+  an application still join, and a number read as one (`f⁡23`) stays one.
+  In LaTeX input, digits parted only by white space (line endings too)
+  beside U+2061 are one number, as TeX ignores spaces in math: `f⁡2 3`
+  applies `f` to `23` and `12 3⁡x` applies `123`. A real space (`\,`, `~`,
+  `\ `), a brace (`2{}3`), a second decimal point (`1.5 2.5`) or a script
+  on the next digits (`2 3^n`) still parts them, and spaced digits away from
+  U+2061 read and render as before. LaTeX itself has no application
+  (U+2061 is written `{}`), so LaTeX and MTEF output join the parts as
+  before (`\text{abcd}{}x`), and what is written converts to itself. An
+  n-ary operator with no body in a function's name
+  (`\int\text{}⁡\text{a}\text{b}`) is written to OMML with an empty box
+  for its body, as the reader would otherwise take U+2061 for the body and
+  join the argument to the name's text.
 - `\intop` keeps its limits above and below in display style. TeX's `\int`
   is `\intop\nolimits`, but the reader took `\intop` for `\int`, so
   `\displaystyle\intop_a^b x` was written `\int_a^b x`, about 4pt wider in

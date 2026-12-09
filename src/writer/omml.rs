@@ -1130,6 +1130,10 @@ impl<'a> Emitter<'a> {
             (self.preceded, self.followed) = (preceded || written, true);
             for _ in 0..funcs {
                 self.open("m:func");
+                // What a name holds is followed by its U+2061 once read: an
+                // n-ary operator in it with nothing for a body keeps an empty
+                // box, which the reader does not take U+2061 for.
+                self.through = true;
                 self.open("m:fName");
             }
             let in_name = self.in_name;
