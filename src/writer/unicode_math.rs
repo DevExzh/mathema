@@ -3194,10 +3194,6 @@ fn group_script(out: &mut dyn UnicodeSink, start: usize, base: bool) -> bool {
     }
 }
 
-/// Whether the group `id` ends, as written in line, with a script on nothing:
-/// its last node that is not a switch, or a group's in turn.
-#[cold]
-#[inline(never)]
 /// [`ends_in_script_on_nothing_c`] of a heap node.
 fn ends_in_script_on_nothing(mut node: &MathNode) -> bool {
     loop {
@@ -3222,6 +3218,10 @@ fn ends_in_script_on_nothing(mut node: &MathNode) -> bool {
     }
 }
 
+/// Whether the group `id` ends, as written in line, with a script on nothing:
+/// its last node that is not a switch, or a group's in turn.
+#[cold]
+#[inline(never)]
 fn ends_in_script_on_nothing_c(arena: &AstArena, mut id: NodeId) -> bool {
     loop {
         match *arena.node(id) {
@@ -3241,11 +3241,6 @@ fn ends_in_script_on_nothing_c(arena: &AstArena, mut id: NodeId) -> bool {
     }
 }
 
-/// Whether the first of `rest`, the nodes after one in a list, that is
-/// written as something takes a script on nothing before it as its leading
-/// script (see [`LeadKind`]).
-#[cold]
-#[inline(never)]
 /// Whether the first node in `rest` that is not a switch is written
 /// starting with a letter, digit or function name (`y`, `2`, `sin`, `y^2`),
 /// which the writer sets apart from an n-aryand with a space.
@@ -3270,6 +3265,11 @@ fn starts_alphanumeric_after_c(arena: &AstArena, rest: &[NodeId]) -> bool {
     }
 }
 
+/// Whether the first of `rest`, the nodes after one in a list, that is
+/// written as something takes a script on nothing before it as its leading
+/// script (see [`LeadKind`]).
+#[cold]
+#[inline(never)]
 fn leads_after_c(arena: &AstArena, rest: &[NodeId]) -> bool {
     rest.iter()
         .map(|&id| lead_kind_c(arena, id))
