@@ -3820,56 +3820,82 @@ fn math_number_len(input: &str) -> usize {
     end
 }
 
-/// The length of the number the reader reads at the start of `input`, or
-/// 0: a run of ASCII digits and points that is not only points, or a run of
-/// math digits.
-fn number_len(input: &str) -> usize {
-    let ascii = input.len() - input.trim_start_matches(is_number_char).len();
-    if ascii > 0 {
-        return if input[..ascii].bytes().all(|b| b == b'.') {
-            0
-        } else {
-            ascii
-        };
-    }
-    math_number_len(input)
-}
-
 /// The number the reader reads across the end of `before` and the start of
 /// `after` written right after it (`2.` and `5`, `b.` and `.5`, `.5` and
 /// `.(`, `𝟏` and `𝟐`): how much of `after` it takes, or `None` when it reads
 /// no number across.
 pub(crate) fn number_across(before: &str, after: &str) -> Option<usize> {
+    number_across_with(before, after, |end, byte| {
+        let run = before.as_bytes()[..end].iter().rev();
+        end - run.take_while(|&&b| b == byte).count()
+    })
+}
+
+/// [`number_across`], told by `run_start(end, byte)` where the run of
+/// `byte` (a point or a backslash) that ends at `before[..end]` starts.
+///
+/// It looks back from the end of `before` only as far as the number that
+/// could go on into `after`, and past a run of points or backslashes only
+/// through `run_start`: the writer asks after every node it writes, and
+/// remembers the runs it has found, so that a run of points written one by
+/// one (`.......`) is not scanned again for every point.
+pub(crate) fn number_across_with(
+    before: &str,
+    after: &str,
+    mut run_start: impl FnMut(usize, u8) -> usize,
+) -> Option<usize> {
     let joins = |c: char| is_number_char(c) || is_math_digit(c);
-    let mut kept = before.trim_end_matches(joins).len();
-    // A literal point (`\.`) is no number's. Only an odd run of backslashes
-    // escapes it: `\\` is an escaped backslash, and the number after it
-    // (`\\9`, `\\𝟿`) is a number.
-    let backslashes = before[..kept]
-        .bytes()
-        .rev()
-        .take_while(|&b| b == b'\\')
-        .count();
-    if kept < before.len() && backslashes % 2 == 1 {
-        kept += before[kept..].chars().next().map_or(0, char::len_utf8);
-    }
-    let tail = &before[kept..];
     let head = &after[..after.len() - after.trim_start_matches(joins).len()];
-    if tail.is_empty() || head.is_empty() {
+    let last = before.chars().next_back().filter(|&c| joins(c));
+    let (Some(last), false) = (last, head.is_empty()) else {
+        return None;
+    };
+    // Whether the number character at `at` is read as one: a literal (`\.`)
+    // is no number's. Only the first of a run of them can be, after an odd
+    // run of backslashes: `\\` is an escaped backslash, and the number
+    // after it (`\\9`, `\\𝟿`) is a number.
+    let read = |at: usize, run_start: &mut dyn FnMut(usize, u8) -> usize| {
+        before[..at].ends_with(joins) || (at - run_start(at, b'\\')).is_multiple_of(2)
+    };
+    // The math digits after a math digit that go on with its number: more
+    // of them, and a point between two (`𝟏𝟕.𝟐`).
+    let math_digits = |input: &str| match input.strip_prefix('.') {
+        Some(rest) if rest.starts_with(is_math_digit) => 1 + math_number_len(rest),
+        Some(_) => 0,
+        None => math_number_len(input),
+    };
+    let at = before.len() - last.len_utf8();
+    if !read(at, &mut run_start) {
         return None;
     }
-    // The numbers the reader reads from the tail on: one that starts in the
-    // tail and ends past it reads across.
-    let joined = format!("{tail}{head}");
-    let mut at = 0;
-    while at < tail.len() {
-        match number_len(&joined[at..]) {
-            0 => at += joined[at..].chars().next().map_or(1, char::len_utf8),
-            len if at + len > tail.len() => return Some(at + len - tail.len()),
-            len => at += len,
-        }
+    if is_math_digit(last) {
+        return Some(math_digits(head)).filter(|&len| len > 0);
     }
-    None
+    // A lone point between math digits is theirs (`𝟏` `.` and `𝟐`).
+    if last == '.'
+        && head.starts_with(is_math_digit)
+        && let Some(digit) = before[..at]
+            .chars()
+            .next_back()
+            .filter(|&c| is_math_digit(c))
+        && read(at - digit.len_utf8(), &mut run_start)
+    {
+        return Some(math_number_len(head));
+    }
+    // Else the run of ASCII digits and points across is a number unless it
+    // is only points (`..` and `.` are not one).
+    let ascii = head.len() - head.trim_start_matches(is_number_char).len();
+    if ascii == 0 {
+        return None;
+    }
+    if head[..ascii].bytes().any(|b| b.is_ascii_digit()) {
+        return Some(ascii);
+    }
+    let points = run_start(before.len(), b'.');
+    let digit = points
+        .checked_sub(1)
+        .filter(|&at| before.as_bytes()[at].is_ascii_digit());
+    digit.filter(|&at| read(at, &mut run_start)).map(|_| ascii)
 }
 
 /// The primes UTN #28 superscripts automatically after a base (′ ″ ‴ ⁗), and
@@ -4393,6 +4419,81 @@ fn classify_unicode_symbol(ch: char) -> SymbolKind {
 
 #[cfg(test)]
 mod tests {
+    use super::{is_math_digit, is_number_char, math_number_len};
+
+    /// [`super::number_across`] as it was, reading every number from the
+    /// start of the run of number characters before.
+    fn number_across_from_the_start(before: &str, after: &str) -> Option<usize> {
+        let number_len = |input: &str| {
+            let ascii = input.len() - input.trim_start_matches(is_number_char).len();
+            if ascii > 0 {
+                return if input[..ascii].bytes().all(|b| b == b'.') {
+                    0
+                } else {
+                    ascii
+                };
+            }
+            math_number_len(input)
+        };
+        let joins = |c: char| is_number_char(c) || is_math_digit(c);
+        let mut kept = before.trim_end_matches(joins).len();
+        let backslashes = before[..kept]
+            .bytes()
+            .rev()
+            .take_while(|&b| b == b'\\')
+            .count();
+        if kept < before.len() && backslashes % 2 == 1 {
+            kept += before[kept..].chars().next().map_or(0, char::len_utf8);
+        }
+        let tail = &before[kept..];
+        let head = &after[..after.len() - after.trim_start_matches(joins).len()];
+        if tail.is_empty() || head.is_empty() {
+            return None;
+        }
+        let joined = format!("{tail}{head}");
+        let mut at = 0;
+        while at < tail.len() {
+            match number_len(&joined[at..]) {
+                0 => at += joined[at..].chars().next().map_or(1, char::len_utf8),
+                len if at + len > tail.len() => return Some(at + len - tail.len()),
+                len => at += len,
+            }
+        }
+        None
+    }
+
+    /// Every string of `alphabet` up to `len` characters long.
+    fn strings(alphabet: &[&str], len: usize) -> Vec<String> {
+        let mut all = vec![String::new()];
+        let mut last = vec![String::new()];
+        for _ in 0..len {
+            last = last
+                .iter()
+                .flat_map(|s| alphabet.iter().map(move |c| format!("{s}{c}")))
+                .collect();
+            all.extend(last.iter().cloned());
+        }
+        all
+    }
+
+    /// Looking back from the end of `before` finds the number the reader
+    /// reads from the start of its run of number characters, for every
+    /// short run of ASCII and math digits, points, backslashes and others.
+    #[test]
+    fn number_across_reads_back_as_from_the_start() {
+        let alphabet = ["1", ".", "\u{1D7CF}", "\\", "x"];
+        let afters = strings(&alphabet, 3);
+        for before in strings(&alphabet, 6) {
+            for after in &afters {
+                assert_eq!(
+                    super::number_across(&before, after),
+                    number_across_from_the_start(&before, after),
+                    "{before:?} {after:?}"
+                );
+            }
+        }
+    }
+
     /// A backslash escapes the character after it only when it is not itself
     /// escaped: after `\\` the point and digits are a number's again.
     #[test]
