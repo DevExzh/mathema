@@ -1427,6 +1427,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reported (a fuzz input of `fuzz_unicode_math_roundtrip`). Each glyph of
   such a run that is not an ordinary symbol of its own is now written in a
   group of its own inside the run's group (`〖〖=〗∂〗`).
+- UnicodeMath keeps primes in a superscript whose rest is an n-ary operator
+  on a space. `x'^{\int\,}` was written `x′^(∫ \u{2009})`, which reads back
+  with the operator and the space in a group of their own and is written
+  `x′^〖∫ \u{2009}〗` the next time; it is now written `x^(′∫ \u{2009})`,
+  which reads back as it was.
 - UnicodeMath keeps a run of operator glyphs that is one ordinary atom as
   one. `〖==〗` is TeX's `{==}`, read as one ordinary symbol (MathML
   `<mo data-mjx-texclass="ORD">==</mo>`, LaTeX `\mathord{==}`), but it was

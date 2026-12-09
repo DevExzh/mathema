@@ -486,3 +486,30 @@ fn a_run_with_glyphs_of_other_classes_stays_one_atom() {
         "〖〖=〗∂〗"
     );
 }
+
+/// An n-ary operator whose n-aryand is a space, after primes in a
+/// superscript (`<msup><mi>x</mi><mrow><mo>′</mo><mo>∫</mo><mspace/></mrow>`),
+/// was written with the primes split off, `x′^(∫ \u{2009})`. The reader
+/// takes `∫ \u{2009}` for two nodes, which in that group are an ordinary
+/// atom of their own (TeX's `x'^{\int\,}`), written again `x′^〖∫ \u{2009}〗`:
+/// the spelling took two passes to settle (`fuzz_unicode_math_roundtrip`,
+/// LaTeX `x'^{\int \,}xxx` through MathML). The primes now stay in the
+/// superscript.
+#[test]
+fn primes_stay_in_a_superscript_before_an_operator_on_a_space() {
+    let mathml = convert(r"x'^{\int \,}xxx", Format::LaTeX, Format::MathML).unwrap();
+    assert_eq!(settles_from(&mathml, Format::MathML), "x^(′∫\u{2009}) xxx");
+    assert_eq!(
+        settles_from(r"x'^{\int \,}", Format::LaTeX),
+        "x^(′∫ \u{2009})"
+    );
+    for (input, written) in [
+        ("x^(′∫\u{2009})", "x^(′∫ \u{2009})"),
+        // Read so, the two nodes are a group of their own, as TeX's.
+        ("x′^(∫ \u{2009})", "x′^〖∫ \u{2009}〗"),
+        // An n-aryand that is no space leaves the primes beside the base.
+        ("x^(′∑ y)", "x′^(∑ y)"),
+    ] {
+        assert_eq!(settles(input), written, "{input}");
+    }
+}

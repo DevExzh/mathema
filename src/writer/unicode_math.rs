@@ -4872,6 +4872,17 @@ fn prime_superscript<'a>(
     match &children[primes..] {
         _ if primes == 0 => None,
         [] => Some((children, None)),
+        // An n-ary operator whose n-aryand is a space is written with the
+        // space after it (`∫ \u{2009}`), which the reader takes for two
+        // nodes. In the group of a superscript after primes
+        // (`x′^(∫ \u{2009})`) they are an ordinary atom of their own (as
+        // TeX's `x'^{\int\,}`), not the operator beside the primes it was:
+        // the primes stay in the superscript (`x^(′∫ \u{2009})`).
+        [MathNode::Nary { body, .. }]
+            if matches!(**body, MathNode::Space(_) | MathNode::ExplicitSpace { .. }) =>
+        {
+            None
+        },
         [rest] => Some((&children[..primes], Some(rest))),
         _ => None,
     }
@@ -8385,6 +8396,13 @@ fn prime_superscript_c(
     match &children[primes..] {
         _ if primes == 0 => None,
         [] => Some((SmallVec::from_slice(children), None)),
+        // See `prime_superscript`.
+        [rest]
+            if matches!(*arena.node(*rest), CompactNode::Nary { body, .. }
+            if matches!(*arena.node(body), CompactNode::Space(_))) =>
+        {
+            None
+        },
         [rest] => Some((SmallVec::from_slice(&children[..primes]), Some(*rest))),
         _ => None,
     }
@@ -10186,5 +10204,16 @@ mod tests {
         let (compact, heap) = choice_latex(r"\mathord{\mathord{=}\partial}", DisplayStyle::Inline);
         assert_eq!(compact, "〖〖=〗∂〗");
         assert_eq!(heap, "〖〖=〗∂〗");
+    }
+
+    /// Primes stay in a superscript whose rest is an n-ary operator on a
+    /// space, which the reader would group apart from them.
+    #[test]
+    fn primes_stay_beside_an_operator_on_a_space() {
+        let (compact, heap) = choice_latex(r"x'^{\int\,}", DisplayStyle::Inline);
+        assert_eq!(compact, "x^(′∫ \u{2009})");
+        assert_eq!(heap, "x^(′∫ \u{2009})");
+        let (compact, _) = choice_latex(r"x'^{\sum y}", DisplayStyle::Inline);
+        assert_eq!(compact, "x′^(∑ y)");
     }
 }
