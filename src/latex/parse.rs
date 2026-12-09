@@ -2927,6 +2927,9 @@ pub(crate) struct LatexCompactParser {
     /// occurrences left unreported once the report limit was reached.
     /// Boxed: most parses meet none.
     split_numbers: Option<Box<(HashSet<Place>, usize)>>,
+    /// The siunitx unit errors reported, and those left unreported once
+    /// the report limit was reached.
+    siunitx_reports: (usize, usize),
     /// The texts being parsed, for the places of what is in them.
     buffers: Buffers,
 }
@@ -2980,6 +2983,7 @@ impl LatexCompactParser {
             source: (0, 0),
             lenient: false,
             split_numbers: None,
+            siunitx_reports: (0, 0),
             buffers: Buffers::default(),
         }
     }
@@ -5554,6 +5558,15 @@ impl LatexCompactParser {
         if self.split_numbers.is_some() {
             self.summarize_split_numbers();
         }
+        if self.siunitx_reports.1 > 0 {
+            self.warn_with_code(
+                format!(
+                    "{} more siunitx unit errors not listed",
+                    self.siunitx_reports.1
+                ),
+                DiagnosticCode::ReaderInterpretation,
+            );
+        }
     }
 
     #[cold]
@@ -6023,7 +6036,14 @@ impl LatexCompactParser {
             .source_span_of_command(name)
             .zip(self.source_span_of(source))
             .map(|(command, argument)| Span::new(command.start, argument.end));
+        /// Errors reported before one summary takes their place.
+        const REPORTED: usize = 100;
         for message in warnings {
+            if self.siunitx_reports.0 >= REPORTED {
+                self.siunitx_reports.1 += 1;
+                continue;
+            }
+            self.siunitx_reports.0 += 1;
             self.push_diagnostic_with_code(
                 Diagnostic {
                     kind: DiagnosticKind::Warning,

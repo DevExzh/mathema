@@ -1417,7 +1417,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   command in a unit is an undefined command with its warning, as in other
   math, not its name as text. The errors siunitx reports and recovers from
   (a prefix, power or `\per` with no unit, a part given twice, a power
-  before the first unit) are warnings, in either mode; as in siunitx, a
+  before the first unit) are warnings, in either mode (100, then a
+  summary); as in siunitx, a
   prefix with no unit at all is printed (`\si{\kilo}` is k) and one after
   the last unit is dropped (`\si{\metre\kilo}` is m).
   gensymb's `\degree`, `\micro`, `\ohm`, `\celsius` and KaTeX's `\N` act
@@ -1431,7 +1432,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an explicit trailing decimal marker, read `d`/`D` exponents, read
   `\num{e3}` as 10³ (it was `×10³`), ignore spaces and braces between
   digits (`2E{3}` is 2×10³), drop leading zeros (`0822.5` is 822.5) and the
-  sign of a negative zero.
+  sign of a negative zero. A `\pm` inside braces no longer splits a number.
 - UnicodeMath keeps a run of operator glyphs that is one ordinary atom as
   one. `〖==〗` is TeX's `{==}`, read as one ordinary symbol (MathML
   `<mo data-mjx-texclass="ORD">==</mo>`, LaTeX `\mathord{==}`), but it was

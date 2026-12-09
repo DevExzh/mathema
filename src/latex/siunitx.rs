@@ -64,9 +64,10 @@
 //! siunitx reports an error for a second prefix, power, qualifier or `\per`
 //! of the same unit, a postfix power or qualifier before any unit and a
 //! prefix, power or `\per` after the last unit, and goes on without them;
-//! here each is a warning (in either mode, as for an undefined command) and
-//! is dropped the same way. As in siunitx's recovery, a prefix and power that
-//! no unit follows at all are printed (`\si{\kilo}` → `\mathrm{k}`,
+//! here each is a warning (in either mode, and capped at 100 plus a summary,
+//! as for an undefined command) and is dropped the same way. As in
+//! siunitx's recovery, a prefix and power that no unit follows at all are
+//! printed (`\si{\kilo}` → `\mathrm{k}`,
 //! `\si{\square}` → `{}^{2}`), while `\si{\metre\kilo}` is just `m`.
 //!
 //! The unit macros are siunitx v3's: the SI base and coherent derived units,
@@ -337,13 +338,26 @@ fn clean_number(body: &str) -> String {
 }
 
 /// Split a number body on a `\pm` / `+-` uncertainty separator, when a value
-/// comes before it.
+/// comes before it. Only a separator outside braces counts, so both sides
+/// stay balanced.
 fn split_pm(body: &str) -> Option<(&str, &str)> {
     for marker in ["\\pm", "+-"] {
-        if let Some(i) = body.find(marker)
-            && i > 0
-        {
-            return Some((&body[..i], &body[i + marker.len()..]));
+        let bytes = body.as_bytes();
+        let mut depth = 0usize;
+        let mut i = 0;
+        while i < bytes.len() {
+            // The markers are ASCII, so a match starts on a char boundary.
+            if depth == 0 && i > 0 && bytes[i..].starts_with(marker.as_bytes()) {
+                return Some((&body[..i], &body[i + marker.len()..]));
+            }
+            match bytes[i] {
+                // `\{` and `\}` are not group braces.
+                b'\\' => i += 1,
+                b'{' => depth += 1,
+                b'}' => depth = depth.saturating_sub(1),
+                _ => {},
+            }
+            i += 1;
         }
     }
     None
@@ -2069,6 +2083,54 @@ mod tests {
             let span = result.diagnostics()[0].span.expect("span");
             assert_eq!((span.start, span.end), (0, input.len()), "{input}");
         }
+    }
+
+    /// A `\pm` inside braces does not split the number, so the rewrite
+    /// stays balanced.
+    #[test]
+    fn pm_inside_braces_does_not_split() {
+        for input in [
+            r"\num{24{x10\pm73}}",
+            r"\num{87{\pm}}",
+            r"\num{{-+-D6}}",
+            r"\num{{\}\pm1}}",
+            r"\num{\{µ\pm1}",
+        ] {
+            let latex = translated(input);
+            let mut depth = 0i32;
+            let mut escaped = false;
+            for c in latex.chars() {
+                match c {
+                    _ if escaped => escaped = false,
+                    '\\' => escaped = true,
+                    '{' => depth += 1,
+                    '}' => depth -= 1,
+                    _ => {},
+                }
+                assert!(depth >= 0, "{input}: {latex}");
+            }
+            assert_eq!(depth, 0, "{input}: {latex}");
+            from_latex_with(input, &Config::default())
+                .unwrap_or_else(|error| panic!("{input}: {latex}: {error}"));
+        }
+        assert_eq!(translated(r"\num{1.2\pm0.1}"), "1.2(1)");
+    }
+
+    /// siunitx unit errors are capped like undefined commands: 100, then one
+    /// summary.
+    #[test]
+    fn siunitx_warnings_are_capped() {
+        let input = format!(r"\si{{{}\metre}}", r"\kilo".repeat(5000));
+        let result = from_latex_with(&input, &Config::default()).unwrap();
+        let diagnostics = result.diagnostics();
+        assert_eq!(diagnostics.len(), 101, "{:?}", diagnostics.last());
+        assert_eq!(
+            diagnostics[100].message,
+            "4899 more siunitx unit errors not listed"
+        );
+        let input = r"\si{\kilo}".repeat(500);
+        let result = from_latex_with(&input, &Config::default()).unwrap();
+        assert_eq!(result.diagnostics().len(), 101);
     }
 
     #[test]
