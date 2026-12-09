@@ -135,6 +135,14 @@ const SHAPES: &[&str] = &[
     "\\textrm{z}\\text{}\u{2061}=",
     "{}^2\\text{a}\\text{b}\u{2061}x",
     "\\text{ab}\\textbf{q}\u{2061}\\bf\\sin 3\\sum",
+    // A large operator with nothing for a body as the name: OMML wrote its
+    // body empty in `m:fName`, the reader took U+2061 for it, and the parts
+    // of the argument joined one trip later.
+    "\\int\\text{}\u{2061}\\text{a}\\text{b}",
+    "\\sum\\text{}\u{2061}2 3",
+    "\\int\\mbox{}\u{2061}\\text{a}\\text{b}",
+    "\\sum\\text{}\u{2061}2\\text{}3",
+    "\\int\u{2061}\\text{a}\\text{b}",
     "\u{2061}\u{2061}{\\textbf{q}\\text{ }}\\textbf{q}|1",
     "\\int",
     "x\\int_0^1",
