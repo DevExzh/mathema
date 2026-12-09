@@ -52,7 +52,9 @@ impl LatexCompactParser {
     }
 
     /// Forget the runs noted in the text being parsed, whose addresses
-    /// another text may come to have.
+    /// another text may come to have. A noted run is keyed by address, which
+    /// is sound only because every text is opened and closed through these
+    /// methods: code that parses a new text must open it here too.
     fn forget_runs(&mut self) {
         self.digit_run = None;
         self.transparent_run.set((0, 0, 0));
