@@ -438,15 +438,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `x^1^2`, which gave "unexpected token"); lenient reading warns and reads
   the second script on an empty base, `x^1{}^2`, as before (`x^1^2` lost
   its base there). An atom still ends the base: `x^1{}^2`, `x^1\,^2`,
-  `{x^1}^2` and `x^1\displaystyle^2` are read as before. White space after
+  `{x^1}^2` are read as before, and so is a math style change
+  (`x^1\displaystyle^2`); a font switch (`\rm`, `\bf`) adds no atom in TeX
+  but is still read as ending the base. White space after
   primes is still looked past (`x' ^1` is `x^{\prime1}`), since this reader
   keeps a comment's line end as a space and `x'%…` then `^1` is valid TeX.
   `\ce` now writes a prime after a superscript into it, as mhchem does
   (`A^{3+}'` is `A^{3+\prime}`), and a script after `{}` that the base
   before has on an empty base (`x^2{}^3`, `_2{}_2`), so it writes no double
-  script. `\textsuperscript{2}` is a group holding `{}^{2}`, as LaTeX's is,
-  so it no longer takes the atom before it as its base (`x^1\textsuperscript{2}`
-  is valid TeX).
+  script. `\textsuperscript{2}` is an ordinary atom holding `{}^{2}`, as
+  LaTeX's group is (`\mathord{^{2}}`), so it no longer takes the atom
+  before it as its base (`x^1\textsuperscript{2}` is valid TeX). A package
+  rewrite refused for a double script (`\si{\square\cubic.}`) names it.
 - LaTeX: a line ending in math is a space, as in TeX, and math ignores it.
   The reader no longer reads a top-level source line as a unit: a line
   ending after `=`, `<`, `>`, `:` or `;` no longer breaks the line (write

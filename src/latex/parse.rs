@@ -2932,6 +2932,9 @@ pub(crate) struct LatexCompactParser {
     /// backtracking is not reported twice, and the number left unreported
     /// once the report limit was reached. Boxed: most parses meet none.
     double_scripts: Option<Box<(HashSet<Place>, usize)>>,
+    /// The kind of the first double script a package rewrite met (`true`
+    /// for a subscript), named when the rewrite then fails to parse.
+    rewrite_double_script: Option<bool>,
     /// The siunitx unit errors reported, and those left unreported once
     /// the report limit was reached.
     siunitx_reports: (usize, usize),
@@ -2989,6 +2992,7 @@ impl LatexCompactParser {
             lenient: false,
             split_numbers: None,
             double_scripts: None,
+            rewrite_double_script: None,
             siunitx_reports: (0, 0),
             buffers: Buffers::default(),
         }
@@ -4215,6 +4219,8 @@ impl LatexCompactParser {
             .source_span_of(marker)
             .map(|span| Span::new(span.start, span.start + 1));
         if self.recovery_context == RecoveryContext::GeneratedRewrite {
+            // The rewrite fails back to its command, whose error names this.
+            self.rewrite_double_script.get_or_insert(is_sub);
             return false;
         }
         if !self.lenient {
@@ -6083,18 +6089,30 @@ impl LatexCompactParser {
             nom::Err::Failure(nom::error::Error::new(input, nom::error::ErrorKind::Verify))
         })?;
         self.open_buffer(input, &processed);
+        let outer_double = self.rewrite_double_script.take();
         let parsed = self.with_generated_context(|parser| parser.parse_math_list(&processed));
         self.close_buffer();
+        let double = std::mem::replace(&mut self.rewrite_double_script, outer_double);
         let failure = match parsed {
             Ok(("", ids)) => return Ok((rest, self.flatten_single(&ids))),
+            // A double script the rewrite met is why it does not parse.
+            _ if double.is_some() => {
+                let role = if double == Some(true) {
+                    "subscript"
+                } else {
+                    "superscript"
+                };
+                format!("double {role}")
+            },
             Ok((unread, _)) => nom_err_to_latex_error(
                 &nom::Err::Error(nom::error::Error::new(
                     unread,
                     nom::error::ErrorKind::Verify,
                 )),
                 &processed,
-            ),
-            Err(error) => nom_err_to_latex_error(&error, &processed),
+            )
+            .to_string(),
+            Err(error) => nom_err_to_latex_error(&error, &processed).to_string(),
         };
         // A pending error wins over this failure: a resource limit, or the
         // strict error of a rewrite nested in this one (`\dv{\pu{m_2}}{x}`),
@@ -6152,7 +6170,7 @@ impl LatexCompactParser {
         name: &str,
         source: &str,
         translation: &str,
-        failure: &LatexParseError,
+        failure: &str,
     ) -> std::result::Result<NodeId, nom::Err<nom::error::Error<&'a str>>> {
         let span = self
             .source_span_of_command(name)

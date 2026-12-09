@@ -13,12 +13,14 @@ use super::SymbolClass;
 /// Builtin macros contributed by this package: `(name, param_count, body)`.
 ///
 /// `\textsuperscript{<arg>}` raises its argument. In math, LaTeX's
-/// `\@textsuperscript` is `{\ensuremath{^{\mbox{…}}}}`: a group holding a
-/// superscript on an empty base, so it never takes the preceding atom as its
-/// base and never makes a double superscript (`x^1\textsuperscript{2}` is
-/// valid TeX). It expands to `{^{#1}}` for that reason. Real textcomp also
-/// sets its argument in text; it is kept as math here.
-pub const MACROS: &[(&str, u8, &str)] = &[("textsuperscript", 1, "{^{#1}}")];
+/// `\@textsuperscript` is `{\ensuremath{^{\mbox{…}}}}`: a group, which is an
+/// ordinary atom, holding a superscript on an empty base. So it never takes
+/// the preceding atom as its base and never makes a double superscript
+/// (`x^1\textsuperscript{2}` is valid TeX). It expands to `\mathord{^{#1}}`,
+/// an atom this reader keeps as one, so the superscript is never read as a
+/// prescript of what follows. Real textcomp also sets its argument in text;
+/// it is kept as math here.
+pub const MACROS: &[(&str, u8, &str)] = &[("textsuperscript", 1, "\\mathord{^{#1}}")];
 
 /// Symbol entries for the parser fallback: `(command_name, unicode_str, class)`.
 pub const SYMBOLS: &[(&str, &str, SymbolClass)] = &[
@@ -141,8 +143,10 @@ mod tests {
 
     #[test]
     fn superscript_macro() {
-        // As in LaTeX, a group holding a superscript on an empty base: it is
-        // no script of `x`, so it is never a second superscript of `x`.
+        use crate::{Format, convert};
+        // As in LaTeX, an ordinary atom holding a superscript on an empty
+        // base: no script of `x`, so never a second superscript of `x`, and
+        // no prescript of what follows.
         let mathml = to_mathml("x\\textsuperscript{2}");
         assert!(
             mathml.contains("<msup><mrow></mrow><mn>2</mn></msup>"),
@@ -150,6 +154,33 @@ mod tests {
         );
         assert!(crate::from_latex("x^1\\textsuperscript{2}").is_ok());
         assert!(crate::from_latex("x^1 \\textsuperscript{2}'").is_ok());
+        for input in [
+            "x\\textsuperscript{2}",
+            "x\\textsuperscript{2}y",
+            "x\\textsuperscript{2}+y",
+            "1\\textsuperscript{st}p",
+            "1\\textsuperscript{st} p",
+        ] {
+            let mathml = convert(input, Format::LaTeX, Format::MathML).unwrap();
+            assert!(!mathml.contains("mmultiscripts"), "{input}: {mathml}");
+            let omml = convert(input, Format::LaTeX, Format::Omml).unwrap();
+            assert!(!omml.contains("sPre"), "{input}: {omml}");
+            let unicode = convert(input, Format::LaTeX, Format::UnicodeMath).unwrap();
+            assert!(!unicode.contains("(^"), "{input}: {unicode}");
+            // What is written for it reads back to itself.
+            let latex = convert(input, Format::LaTeX, Format::LaTeX).unwrap();
+            assert!(latex.contains("\\mathord{"), "{input}: {latex}");
+            assert_eq!(
+                convert(&latex, Format::LaTeX, Format::LaTeX).unwrap(),
+                latex,
+                "{input}"
+            );
+            assert_eq!(
+                convert(&latex, Format::LaTeX, Format::MathML).unwrap(),
+                mathml,
+                "{input}"
+            );
+        }
     }
 
     #[test]

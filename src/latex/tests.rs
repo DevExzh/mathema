@@ -5626,3 +5626,29 @@ fn double_script_warnings_are_bounded() {
             .unwrap();
     assert_eq!(diagnostics[0].span, Some(crate::error::Span::new(4, 5)));
 }
+
+/// A package rewrite that holds a double script (siunitx's own input
+/// error, or mhchem's `\pu` writing one) is refused, naming the double
+/// script rather than the token where reading stopped.
+#[test]
+fn package_rewrite_with_a_double_script_names_it() {
+    for (input, role) in [
+        (r"\si{\square\cubic.}", "double superscript"),
+        (r"\unit{\cubed\cubed~}", "double superscript"),
+        (r"\pu{m^2^3}", "double superscript"),
+    ] {
+        let error = crate::from_latex(input).unwrap_err().to_string();
+        assert!(error.contains("which does not parse"), "{input}: {error}");
+        assert!(error.ends_with(role), "{input}: {error}");
+    }
+    // Lenient reading keeps the command's source as text, with a warning.
+    let lenient = Config::default().with_strictness(Strictness::Lenient);
+    let parsed = crate::from_latex_with(r"\pu{m^2^3}", &lenient).unwrap();
+    assert!(
+        parsed.diagnostics().iter().any(|d| d
+            .message
+            .contains("double superscript; kept the source as text")),
+        "{:?}",
+        parsed.diagnostics()
+    );
+}
