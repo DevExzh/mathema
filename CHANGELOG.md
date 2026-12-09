@@ -1458,6 +1458,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with the operator and the space in a group of their own and is written
   `x′^〖∫ \u{2009}〗` the next time; it is now written `x^(′∫ \u{2009})`,
   which reads back as it was.
+- siunitx units, numbers and quantities read as siunitx v3 prints them
+  with its standard settings. Every unit macro siunitx defines is known:
+  `\square\metre` is m², `\hour` h, `\tonne` t, `\electronvolt` eV,
+  `\kilogram` kg, `\decibel` dB, with the prefixes `\quecto` to `\quetta`,
+  the binary prefixes, `\bit`, `\byte` and the abbreviations (`\km`,
+  `\MHz`, `\kWh`; `\pm` is a picometre inside a unit). They printed their
+  names as words before. `\per` gives a negative power, as siunitx's
+  default `per-mode = power` does: `\metre\per\second` is m s⁻¹, not m/s.
+  `\cubic`, `\tothe`, `\raiseto`, `\of` (a subscript), `\cancel` and
+  `\highlight` work. A unit with anything but unit macros is literal, as in
+  siunitx: spaces are ignored (`\si{k g}` and `\si{k \gram}` are kg, not
+  k g), `.` and `~` are thin spaces, `/` stays, `^` and `_` take one token
+  (`s^-1` is s⁻ then 1, as TeX reads it; write `s^{-1}`), digits are text
+  (`m2` is m2), and other commands keep their meaning, so `m\cdot s` is a
+  centred dot, not "cdot"; unit macros inside a group or a script are
+  units too (`\si{\kilogram\per{\metre\cubed}}` is kg/m³). An unknown
+  command in a unit is an undefined command with its warning, as in other
+  math, not its name as text. The errors siunitx reports and recovers from
+  (a prefix, power or `\per` with no unit, a part given twice, a power
+  before the first unit) are warnings, in either mode (100, then a
+  summary); as in siunitx, a
+  prefix with no unit at all is printed (`\si{\kilo}` is k) and one after
+  the last unit is dropped (`\si{\metre\kilo}` is m).
+  gensymb's `\degree`, `\micro`, `\ohm`, `\celsius` and KaTeX's `\N` act
+  as siunitx's unit macros inside a unit (`\si{\N}` is newtons, not ℕ).
+  `\degreeCelsius` is siunitx's °C rather than ℃. A quantity of `\degree`,
+  `\arcminute` or `\arcsecond` takes no space (`\qty{30}{\degree}` is 30°).
+  A range is `1 to 10` with the unit on both ends (`\qtyrange{1}{10}{\metre}`
+  is 1 m to 10 m); it was `1–10 m`. Numbers group a decimal part of five or
+  more digits (`0.123\,456`), print a `\pm` uncertainty compactly
+  (`\num{1.2\pm0.1}` is `1.2(1)`), drop a zero exponent (`1.2e0` is 1.2) and
+  an explicit trailing decimal marker, read `d`/`D` exponents, read
+  `\num{e3}` as 10³ (it was `×10³`), ignore spaces and braces between
+  digits (`2E{3}` is 2×10³), drop leading zeros (`0822.5` is 822.5) and the
+  sign of a negative zero. A `\pm` inside braces no longer splits a number.
 - UnicodeMath keeps a run of operator glyphs that is one ordinary atom as
   one. `〖==〗` is TeX's `{==}`, read as one ordinary symbol (MathML
   `<mo data-mjx-texclass="ORD">==</mo>`, LaTeX `\mathord{==}`), but it was

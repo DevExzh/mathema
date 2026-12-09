@@ -2927,6 +2927,9 @@ pub(crate) struct LatexCompactParser {
     /// occurrences left unreported once the report limit was reached.
     /// Boxed: most parses meet none.
     split_numbers: Option<Box<(HashSet<Place>, usize)>>,
+    /// The siunitx unit errors reported, and those left unreported once
+    /// the report limit was reached.
+    siunitx_reports: (usize, usize),
     /// The texts being parsed, for the places of what is in them.
     buffers: Buffers,
 }
@@ -2980,6 +2983,7 @@ impl LatexCompactParser {
             source: (0, 0),
             lenient: false,
             split_numbers: None,
+            siunitx_reports: (0, 0),
             buffers: Buffers::default(),
         }
     }
@@ -5554,6 +5558,15 @@ impl LatexCompactParser {
         if self.split_numbers.is_some() {
             self.summarize_split_numbers();
         }
+        if self.siunitx_reports.1 > 0 {
+            self.warn_with_code(
+                format!(
+                    "{} more siunitx unit errors not listed",
+                    self.siunitx_reports.1
+                ),
+                DiagnosticCode::ReaderInterpretation,
+            );
+        }
     }
 
     #[cold]
@@ -5972,7 +5985,13 @@ impl LatexCompactParser {
                 (rest, latex)
             },
             "dv" | "pdv" | "fdv" => super::physics::translate_derivative(name, input),
-            _ => super::siunitx::translate(name, input),
+            _ => {
+                let (rest, latex, warnings) = super::siunitx::translate_reporting(name, input);
+                if !warnings.is_empty() {
+                    self.siunitx_warnings(input, rest, name, warnings);
+                }
+                (rest, latex)
+            },
         };
         let processed = preprocess_cow(&latex).map_err(|failure| {
             self.abort = Some(expansion_error(failure));
@@ -6005,6 +6024,35 @@ impl LatexCompactParser {
         let source = &input[..input.len() - rest.len()];
         self.translation_failed(input, name, source, &processed, &failure)
             .map(|id| (rest, id))
+    }
+
+    /// The errors siunitx reports for a unit and recovers from (a prefix
+    /// with no unit, a power given twice): a warning each, in either mode.
+    #[cold]
+    #[inline(never)]
+    fn siunitx_warnings(&mut self, input: &str, rest: &str, name: &str, warnings: Vec<String>) {
+        let source = &input[..input.len() - rest.len()];
+        let span = self
+            .source_span_of_command(name)
+            .zip(self.source_span_of(source))
+            .map(|(command, argument)| Span::new(command.start, argument.end));
+        /// Errors reported before one summary takes their place.
+        const REPORTED: usize = 100;
+        for message in warnings {
+            if self.siunitx_reports.0 >= REPORTED {
+                self.siunitx_reports.1 += 1;
+                continue;
+            }
+            self.siunitx_reports.0 += 1;
+            self.push_diagnostic_with_code(
+                Diagnostic {
+                    kind: DiagnosticKind::Warning,
+                    message: format!("\\{name}{}: {message}", shorten(source)),
+                    span,
+                },
+                DiagnosticCode::ReaderInterpretation,
+            );
+        }
     }
 
     /// A package command whose rewrite does not read back (mhchem itself
