@@ -2234,6 +2234,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   default depth limit. Such a row is now asked once for both edges, so the
   work grows with the square of the nesting at most (depth 64: under a
   millisecond). Output is unchanged.
+- The LaTeX writer took time doubling with each level of an n-ary operator
+  whose body it writes as a group of its own (`\sum {{}_{c}…}`): it wrote the
+  body, found that it began with a group, and wrote it again inside one. In
+  `write_expr`, MathML `<mrow>` with `<mo>∑</mo>` in `<apply><power/>` in
+  `<mmultiscripts>` with `<mprescripts/>` took 71 s at 28 levels (3.5 KB),
+  and `to_latex` of `<munder>` in `<mmultiscripts>` in `<apply><int/>` took
+  15 ms at 16 levels, doubling up to the 31 the reader accepts. The body is
+  now written once and the group put around it, so the work grows linearly
+  with the nesting (under 0.1 ms at 32 levels). Output is unchanged. Past
+  the 100 reported messages, the LaTeX writer's diagnostics now count each
+  further message once ("1 more colors or characters were dropped"), as
+  below them, where writing a body again had counted it again at every
+  level.
 
 - **Fixed a stack-overflow denial-of-service in the MTEF reader.** Deeply
   nested MTEF input (PILE/template/line recursion) had no parse-depth limit and
