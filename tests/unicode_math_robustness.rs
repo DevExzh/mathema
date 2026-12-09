@@ -414,3 +414,22 @@ fn a_group_ending_in_a_script_on_nothing_leads_nothing() {
         "〖〖〗_2〖〗^n〗∑_i "
     );
 }
+
+/// An escaped apostrophe as a superscript (`h^\'`) is the apostrophe, which
+/// the reader does not take for a prime after a base: it was written
+/// `h\'`, an apostrophe beside `h` (`fuzz_unicode_math_roundtrip`, raw
+/// `h^\'`).
+#[test]
+fn an_escaped_apostrophe_superscript_stays_a_superscript() {
+    for (input, written) in [
+        ("h^\\'", "h^\\'"),
+        ("h^(\\'\\')", "h^(\\'\\')"),
+        ("h^\\'_2", "h_2^\\'"),
+        ("h^(′\\')", "h′^\\'"),
+        // A prime, in any spelling, is still written after its base.
+        ("h^′", "h′"),
+        ("h'", "h′"),
+    ] {
+        assert_eq!(settles(input), written, "{input}");
+    }
+}

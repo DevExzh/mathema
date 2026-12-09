@@ -1410,6 +1410,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `〖〗_2〖〗^n∑_i`, where the `^n` reads back as a leading script of the sum.
   Such a group is now written in its group before anything a script on
   nothing would lead (`〖〖〗_2〖〗^n〗∑_i`).
+- UnicodeMath writes an apostrophe superscript as a superscript. `h^\'` was
+  written `h\'`, as a prime would be (`h′`), but the escaped apostrophe reads
+  back as an apostrophe beside `h`.
 - UnicodeMath keeps a run of operator glyphs that is one ordinary atom as
   one. `〖==〗` is TeX's `{==}`, read as one ordinary symbol (MathML
   `<mo data-mjx-texclass="ORD">==</mo>`, LaTeX `\mathord{==}`), but it was

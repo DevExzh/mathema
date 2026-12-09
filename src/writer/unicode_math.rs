@@ -4826,9 +4826,13 @@ fn is_operator_nary_c(arena: &AstArena, id: NodeId) -> bool {
     ))
 }
 
+/// Whether a superscript symbol `glyph` is a prime written as one, after
+/// its base (`x′`). A literal apostrophe is written escaped (`\'`), which
+/// the reader takes for the apostrophe itself, not a prime: it stays a
+/// superscript (`h^\'`).
 fn is_prime_glyph(glyph: &str) -> bool {
     let mut chars = glyph.chars();
-    chars.next().is_some_and(is_prime_char) && chars.next().is_none()
+    chars.next().is_some_and(is_prime_char) && chars.next().is_none() && !is_literal_symbol(glyph)
 }
 
 /// Heap counterpart of [`prime_superscript_c`].
@@ -10071,5 +10075,24 @@ mod tests {
         assert_eq!(written("〖_2 ^n〗+"), "〖〖〗_2〖〗^n〗+");
         assert_eq!(written("x〖_2 ^n〗"), "x〖〗_2〖〗^n");
         assert_eq!(written("〖_2 ^n〗〖〗^m"), "〖〗_2〖〗^n〖〗^m");
+    }
+
+    /// An apostrophe is written escaped, `\'`, which reads back as itself:
+    /// only a prime written as one follows its base as a prime.
+    #[test]
+    fn a_literal_apostrophe_is_no_prime() {
+        assert!(super::is_prime_glyph("\u{2032}"));
+        assert!(super::is_prime_glyph("\u{2033}"));
+        assert!(!super::is_prime_glyph("'"));
+        let written = |input| {
+            crate::convert(
+                input,
+                crate::Format::UnicodeMath,
+                crate::Format::UnicodeMath,
+            )
+            .unwrap()
+        };
+        assert_eq!(written("h^\\'"), "h^\\'");
+        assert_eq!(written("h^′"), "h′");
     }
 }
