@@ -8784,9 +8784,31 @@ fn write_nodes_c_tracking(
     }
 }
 
-/// The edges a row of nodes written one after another starts and ends with.
+#[cfg(test)]
+thread_local! {
+    /// Calls of [`row_edges`] and [`row_edges_c`] on this thread.
+    static ROW_EDGES_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Counts a call of [`row_edges`] or [`row_edges_c`] (in tests).
+#[inline]
+fn count_row_edges_call() {
+    #[cfg(test)]
+    ROW_EDGES_CALLS.with(|calls| calls.set(calls.get() + 1));
+}
+
+/// The edges a row of nodes written one after another starts and ends with,
+/// or `None` when it writes nothing, or when a row it starts or ends with has
+/// no edges.
+///
+/// A row whose first and last written node is the same row takes both edges
+/// of that row from one question: asking twice made the work double with
+/// each level of rows holding only a row (`\textstyle{\textstyle{…}}`).
+/// Every other row is asked about once, so a call takes time linear in the
+/// rows it reaches.
 fn row_edges(children: &[MathNode]) -> Option<(OperandEdge, OperandEdge)> {
-    let written = |node: &&MathNode| match node {
+    count_row_edges_call();
+    let written = |node: &MathNode| match node {
         MathNode::StyleSwitch(_) => false,
         MathNode::Row(children) => !children.is_empty(),
         _ => true,
@@ -8798,14 +8820,20 @@ fn row_edges(children: &[MathNode]) -> Option<(OperandEdge, OperandEdge)> {
         },
         _ => Some(operand_edge(node)),
     };
-    let first = children.iter().find(written)?;
-    let last = children.iter().rev().find(written)?;
-    Some((edge(first, false)?, edge(last, true)?))
+    let first = children.iter().position(written)?;
+    let last = children.iter().rposition(written)?;
+    if first == last
+        && let MathNode::Row(inner) = &children[first]
+    {
+        return row_edges(inner);
+    }
+    Some((edge(&children[first], false)?, edge(&children[last], true)?))
 }
 
 /// [`row_edges`] for compact trees.
 fn row_edges_c(arena: &AstArena, children: &[NodeId]) -> Option<(OperandEdge, OperandEdge)> {
-    let written = |id: &&NodeId| match *arena.node(**id) {
+    count_row_edges_call();
+    let written = |id: &NodeId| match *arena.node(*id) {
         CompactNode::StyleSwitch(_) => false,
         CompactNode::Row(span) => !span.is_empty(),
         _ => true,
@@ -8816,9 +8844,14 @@ fn row_edges_c(arena: &AstArena, children: &[NodeId]) -> Option<(OperandEdge, Op
             .map(|(first, end)| if last { end } else { first }),
         _ => Some(operand_edge_c(arena, id)),
     };
-    let first = *children.iter().find(written)?;
-    let last = *children.iter().rev().find(written)?;
-    Some((edge(first, false)?, edge(last, true)?))
+    let first = children.iter().position(written)?;
+    let last = children.iter().rposition(written)?;
+    if first == last
+        && let CompactNode::Row(span) = *arena.node(children[first])
+    {
+        return row_edges_c(arena, arena.children(span));
+    }
+    Some((edge(children[first], false)?, edge(children[last], true)?))
 }
 
 fn needs_operator_terminator_c(arena: &AstArena, id: NodeId, style: MathStyle) -> bool {
@@ -9606,5 +9639,88 @@ mod tests {
                 "operator body was lost: {source}"
             );
         }
+    }
+
+    /// The work the writer spends finding the edges of rows written without
+    /// a group grows with the nesting, never doubles with each level: a row
+    /// holding only a row (`\textstyle{\textstyle{…}}`, a MathML `<mrow>`
+    /// around an `<apply>`) once asked for that row's edges twice.
+    #[test]
+    fn row_edges_calls_grow_with_the_square_of_the_nesting() {
+        type Nest = (&'static str, &'static str, &'static str, usize);
+        // (format, open, close, deepest nesting the reader accepts)
+        const NESTS: &[Nest] = &[
+            ("latex", "\\textstyle{", "}", 64),
+            ("latex", "{\\textstyle ", "}", 64),
+            ("latex", "\\displaystyle{", "}", 64),
+            ("latex", "\\scriptstyle{", "}", 64),
+            ("latex", "\\scriptscriptstyle{", "}", 64),
+            ("mathml", "<mstyle displaystyle=\"true\">", "</mstyle>", 64),
+            ("mathml", "<mstyle scriptlevel=\"1\">", "</mstyle>", 64),
+            (
+                "mathml",
+                "<mrow><apply><plus/><cn>1</cn>",
+                "</apply></mrow>",
+                63,
+            ),
+            (
+                "mathml",
+                "<mrow><lambda><bvar><ci>x</ci></bvar>",
+                "</lambda></mrow>",
+                63,
+            ),
+            (
+                "mathml",
+                "<mrow><mlongdiv><mn>1</mn><mn>2</mn>",
+                "</mlongdiv></mrow>",
+                63,
+            ),
+        ];
+        fn steps(write: impl FnOnce()) -> usize {
+            ROW_EDGES_CALLS.with(|calls| calls.set(0));
+            write();
+            ROW_EDGES_CALLS.with(std::cell::Cell::get)
+        }
+        use crate::reader::Reader;
+        let run = || {
+            let config = Config::default();
+            for &(format, open, close, depth) in NESTS {
+                let (result, heap) = if format == "latex" {
+                    let input = format!("{}x{}", open.repeat(depth), close.repeat(depth));
+                    (
+                        crate::from_latex(&input),
+                        crate::reader::latex::LatexReader::parse(&input, &config),
+                    )
+                } else {
+                    let (open, close) = (open.repeat(depth), close.repeat(depth));
+                    let input = format!("<math>{open}<mi>x</mi>{close}</math>");
+                    (
+                        crate::from_mathml(&input),
+                        crate::reader::mathml::MathmlReader::parse(&input, &config),
+                    )
+                };
+                let result = result.unwrap_or_else(|e| panic!("{open}: {e}"));
+                let expr = heap.unwrap_or_else(|e| panic!("{open}: {e}")).expr;
+                let compact = steps(|| drop(result.to_unicode_math().unwrap()));
+                let tree = steps(|| drop(UnicodeMathWriter::write(&expr, &config).unwrap()));
+                // Each level asks once about each row below it: about
+                // `depth²` calls in all (`2^depth` before).
+                let bound = 4 * depth * depth;
+                assert!(
+                    compact <= bound,
+                    "{open} (compact): {compact} calls at depth {depth}"
+                );
+                assert!(
+                    tree <= bound,
+                    "{open} (tree): {tree} calls at depth {depth}"
+                );
+            }
+        };
+        std::thread::Builder::new()
+            .stack_size(64 << 20)
+            .spawn(run)
+            .unwrap()
+            .join()
+            .unwrap();
     }
 }
