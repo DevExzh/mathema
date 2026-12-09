@@ -1409,10 +1409,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   run before an `m:func` joined its `m:fName` and one after it its `m:e`. A
   node just before U+2061 or just after it now joins no other; runs away from
   an application still join, and a number read as one (`f⁡23`) stays one.
-  In LaTeX input, digits parted by a space beside U+2061 (`f⁡2 3`) are now
-  two numbers, as the reader reads them. LaTeX itself has no application
+  In LaTeX input, digits parted only by white space (line endings too)
+  beside U+2061 are one number, as TeX ignores spaces in math: `f⁡2 3`
+  applies `f` to `23` and `12 3⁡x` applies `123`. A real space (`\,`, `~`,
+  `\ `), a brace (`2{}3`), a second decimal point (`1.5 2.5`) or a script
+  on the next digits (`2 3^n`) still parts them, and spaced digits away from
+  U+2061 read and render as before. LaTeX itself has no application
   (U+2061 is written `{}`), so LaTeX and MTEF output join the parts as
-  before (`\text{abcd}{}x`), and what is written converts to itself.
+  before (`\text{abcd}{}x`), and what is written converts to itself. An
+  n-ary operator with no body in a function's name
+  (`\int\text{}⁡\text{a}\text{b}`) is written to OMML with an empty box
+  for its body, as the reader would otherwise take U+2061 for the body and
+  join the argument to the name's text.
 - A function application (U+2061) whose name or argument writes nothing in
   OMML (`\\`, `\text{}`, `\!`, `\mbox{}`) no longer changes what is applied
   on the way through OMML. The writer wrote an empty `m:fName`, which the

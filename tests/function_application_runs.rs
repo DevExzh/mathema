@@ -53,14 +53,35 @@ fn latex_names_and_arguments_take_no_neighbour() {
             "\\text{a}\\text{b}\\text{c}\u{2061}x",
             format!("<mtext>ab</mtext><mtext>c</mtext>{A}{x}"),
         ),
-        ("12 3\u{2061}x", format!("<mn>12</mn><mn>3</mn>{A}{x}")),
-        ("1.5 2\u{2061}x", format!("<mn>1.5</mn><mn>2</mn>{A}{x}")),
-        // Text or a number after an argument; a number read as one stays one.
+        // TeX reads digits parted by spaces as one number, and so does
+        // the reader beside U+2061: `12 3` is the name `123`, also before a
+        // group U+2061 opens. A real space parts them, and so do two decimal
+        // points and a script on the next digits.
+        ("12 3\u{2061}x", format!("<mn>123</mn>{A}{x}")),
+        ("1 2{\u{2061}x}", format!("<mn>12</mn>{A}{x}")),
+        (
+            "f\u{2061}2 3^n",
+            format!("<mi>f</mi>{A}<mn>2</mn><msup><mn>3</mn><mi>n</mi></msup>"),
+        ),
+        ("1.5\n2\u{2061}x", format!("<mn>1.52</mn>{A}{x}")),
+        (
+            "12\\,3\u{2061}x",
+            format!("<mn>12</mn><mspace width=\"0.16666666666666666em\"/><mn>3</mn>{A}{x}"),
+        ),
+        (
+            "1.5 2.5\u{2061}x",
+            format!("<mn>1.5</mn><mn>2.5</mn>{A}{x}"),
+        ),
+        // Text or a number after an argument.
         (
             "f\u{2061}\\text{a}\\text{b}",
             format!("<mi>f</mi>{A}<mtext>a</mtext><mtext>b</mtext>"),
         ),
-        ("f\u{2061}2 3", format!("<mi>f</mi>{A}<mn>2</mn><mn>3</mn>")),
+        ("f\u{2061}2 3", format!("<mi>f</mi>{A}<mn>23</mn>")),
+        (
+            "f\u{2061}2{}3",
+            format!("<mi>f</mi>{A}<mn>2</mn><mrow data-mjx-texclass=\"ORD\"></mrow><mn>3</mn>"),
+        ),
         ("f\u{2061}23", format!("<mi>f</mi>{A}<mn>23</mn>")),
         // A chain: the middle node is an argument and a name.
         (
@@ -69,7 +90,7 @@ fn latex_names_and_arguments_take_no_neighbour() {
         ),
         (
             "1 2\u{2061}3 4\u{2061}5 6",
-            format!("<mn>1</mn><mn>2</mn>{A}<mn>3</mn><mn>4</mn>{A}<mn>5</mn><mn>6</mn>"),
+            format!("<mn>12</mn>{A}<mn>34</mn>{A}<mn>56</mn>"),
         ),
         // An empty text is a name of its own.
         (
