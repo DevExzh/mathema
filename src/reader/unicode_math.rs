@@ -3842,9 +3842,16 @@ fn number_len(input: &str) -> usize {
 pub(crate) fn number_across(before: &str, after: &str) -> Option<usize> {
     let joins = |c: char| is_number_char(c) || is_math_digit(c);
     let mut kept = before.trim_end_matches(joins).len();
-    // A literal point (`\.`) is no number's.
-    if kept < before.len() && before[..kept].ends_with('\\') {
-        kept += 1;
+    // A literal point (`\.`) is no number's. Only an odd run of backslashes
+    // escapes it: `\\` is an escaped backslash, and the number after it
+    // (`\\9`, `\\𝟿`) is a number.
+    let backslashes = before[..kept]
+        .bytes()
+        .rev()
+        .take_while(|&b| b == b'\\')
+        .count();
+    if kept < before.len() && backslashes % 2 == 1 {
+        kept += before[kept..].chars().next().map_or(0, char::len_utf8);
     }
     let tail = &before[kept..];
     let head = &after[..after.len() - after.trim_start_matches(joins).len()];
@@ -4386,6 +4393,17 @@ fn classify_unicode_symbol(ch: char) -> SymbolKind {
 
 #[cfg(test)]
 mod tests {
+    /// A backslash escapes the character after it only when it is not itself
+    /// escaped: after `\\` the point and digits are a number's again.
+    #[test]
+    fn only_an_odd_run_of_backslashes_escapes_a_number() {
+        assert_eq!(super::number_across("\\.", "5"), None);
+        assert_eq!(super::number_across("\\\\\\.", "5"), None);
+        assert!(super::number_across("\\\\.", "5").is_some());
+        assert!(super::number_across("\\\\𝟿", "𝟏").is_some());
+        assert_eq!(super::number_across("\\𝟿", "𝟏"), None);
+    }
+
     /// The ASCII answers of `reads_as_text` are the reader's own.
     #[test]
     fn ascii_text_mask_is_what_the_reader_reads() {

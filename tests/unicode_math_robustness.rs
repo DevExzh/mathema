@@ -262,3 +262,23 @@ fn an_empty_atom_with_a_script_is_not_a_leading_script() {
     assert_eq!(settles_from("{{}}^f x", Format::LaTeX), "〖〖〗〗^f x");
     assert_eq!(settles_from("{{}}_a x", Format::LaTeX), "〖〖〗〗_a x");
 }
+
+/// An escaped backslash (`\\`) escapes nothing after it: the number that
+/// follows is a number. Writing one before a math digit (`x\\𝟿\\`, four
+/// bytes) took the second backslash as an escape, stepped one byte into the
+/// digit and panicked; before an ASCII digit it joined the next number in
+/// (`\\9 1′` read back as 91).
+#[test]
+fn a_number_after_an_escaped_backslash_is_a_number() {
+    for input in [
+        "x\\\\𝟿\\\\",
+        "\\\\𝟿 𝟏′",
+        "x\\\\𝟿\u{2061}𝟿",
+        "\\\\𝟿〖𝟏〗′",
+        "\\\\9 1′",
+        "\\\\1 2′",
+        "\\\\. 5′",
+    ] {
+        settles(input);
+    }
+}
