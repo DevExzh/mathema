@@ -6720,6 +6720,15 @@ fn is_script_on_nothing_c(arena: &AstArena, id: NodeId) -> bool {
             if matches!(*arena.node(base), CompactNode::Row(span) if span.is_empty()))
 }
 
+/// Whether `id` is a group of leading scripts on an atom of another class
+/// alone (see [`crate::ast::normalize::is_classed_prescripts`]), which the
+/// group makes an ordinary atom.
+fn is_classed_prescripts_group_c(arena: &AstArena, id: NodeId) -> bool {
+    matches!(*arena.node(id), CompactNode::Row(span)
+        if matches!(*arena.children(span), [only]
+            if crate::ast::normalize::is_classed_prescripts(arena, only)))
+}
+
 /// Compact counterpart of [`write_naryand`].
 fn write_naryand_c(
     out: &mut dyn UnicodeSink,
@@ -6728,34 +6737,40 @@ fn write_naryand_c(
     style: MathStyle,
     grouped: bool,
 ) {
+    // Leading scripts on an atom of another class in their group are an
+    // ordinary atom (`∫〖_2,〗`); written bare, the reader takes the scripts
+    // on nothing for the n-aryand and the atom for what follows it
+    // (`∫ (_2),`), so the group is kept (`∫ 〖(_2),〗`).
+    let classed = is_classed_prescripts_group_c(arena, id);
     let id = select_mathchoice_c(arena, id, style);
-    let plain = match *arena.node(id) {
-        // A fraction is a factor too (`∑ log 1/k`, `∫ f/x ⅆx`); the spaces
-        // that would set it apart are checked below.
-        CompactNode::Row(span) => arena.children(span).iter().all(|&child| {
-            !matches!(*arena.node(child), CompactNode::StyleSwitch(_))
+    let plain = !classed
+        && match *arena.node(id) {
+            // A fraction is a factor too (`∑ log 1/k`, `∫ f/x ⅆx`); the spaces
+            // that would set it apart are checked below.
+            CompactNode::Row(span) => arena.children(span).iter().all(|&child| {
+                !matches!(*arena.node(child), CompactNode::StyleSwitch(_))
                 && matches!(
                     operand_edge_c(arena, select_mathchoice_c(arena, child, style)),
                     OperandEdge::Operand | OperandEdge::Fraction
                 )
                 // A script on nothing ends an n-aryand (`∑ 〖〗^n⌉`).
                 && !is_script_on_nothing_c(arena, child)
-        }),
-        // The reader takes no text as an n-aryand, even with scripts.
-        CompactNode::Text(..) => false,
-        CompactNode::Subscript { base, .. }
-        | CompactNode::Superscript { base, .. }
-        | CompactNode::SubSup { base, .. }
-            if matches!(*arena.node(base), CompactNode::Text(..)) =>
-        {
-            false
-        },
-        // A word broken by a space (`i nf`) is not one operand.
-        CompactNode::Identifier(sid) => !breaks_word(arena.str_val(sid)),
-        // A nested n-ary operator is a whole n-aryand (`∫∫ f`); a lone
-        // symbol (LaTeX `\sum (`) has no better spelling.
-        _ => true,
-    };
+            }),
+            // The reader takes no text as an n-aryand, even with scripts.
+            CompactNode::Text(..) => false,
+            CompactNode::Subscript { base, .. }
+            | CompactNode::Superscript { base, .. }
+            | CompactNode::SubSup { base, .. }
+                if matches!(*arena.node(base), CompactNode::Text(..)) =>
+            {
+                false
+            },
+            // A word broken by a space (`i nf`) is not one operand.
+            CompactNode::Identifier(sid) => !breaks_word(arena.str_val(sid)),
+            // A nested n-ary operator is a whole n-aryand (`∫∫ f`); a lone
+            // symbol (LaTeX `\sum (`) has no better spelling.
+            _ => true,
+        };
     let start = out.len();
     let mut applied = SmallVec::new();
     let row = if let CompactNode::Row(span) = *arena.node(id) {
@@ -6781,7 +6796,7 @@ fn write_naryand_c(
         CompactNode::Row(span) => arena.children(span).iter().any(|&child| is_bars(child)),
         _ => is_bars(id),
     } && out[start..].contains(|c| c == ' ' || breaks_naryand(c));
-    if reads_whole_with_bars(out, start, grouped) {
+    if !classed && reads_whole_with_bars(out, start, grouped) {
         return;
     }
     if bars
@@ -9975,5 +9990,24 @@ mod tests {
             .unwrap()
             .join()
             .unwrap();
+    }
+
+    /// A group of leading scripts on an atom of another class as an
+    /// n-aryand keeps its group, which makes it an ordinary atom; bare, they
+    /// stay bare.
+    #[test]
+    fn a_group_of_classed_leading_scripts_stays_the_naryand() {
+        let written = |input| {
+            crate::convert(
+                input,
+                crate::Format::UnicodeMath,
+                crate::Format::UnicodeMath,
+            )
+            .unwrap()
+        };
+        assert_eq!(written("∫〖_2,〗"), "∫ 〖(_2),〗");
+        assert_eq!(written("∫〖〗′max"), "∫ 〖(^′)max〗");
+        assert_eq!(written("∫ (_2),"), "∫ (_2),");
+        assert_eq!(written("∫〖_2 x〗"), "∫ (_2)x");
     }
 }

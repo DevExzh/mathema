@@ -346,3 +346,45 @@ fn a_grouped_run_of_operators_stays_one_ordinary_atom() {
         assert!(losses.is_empty(), "{input}: {losses:?}");
     }
 }
+
+/// The fuzz target's input for the pieces `pieces` (indices into its table).
+fn pieces(bytes: &[u8]) -> String {
+    support::unicode_math(&mut support::Choices(bytes))
+}
+
+/// Leading scripts on an atom of another class in their group are one
+/// ordinary atom (`〖_2,〗`, TeX `{{}_2,}`), kept in its group as an n-ary
+/// operator's n-aryand: written bare, `∫ (_2),`, the reader takes the
+/// scripts on nothing for the n-aryand and the comma for what follows it
+/// (`fuzz_unicode_math_roundtrip`, pieces `∫∑_i∫〖_2,〗`, `|x∫〖〗′sin⌉`).
+#[test]
+fn leading_scripts_in_a_group_stay_the_naryand() {
+    assert_eq!(
+        pieces(&[0x2d, 0x2e, 0x2d, 0x79, 0xf1, 0x0a, 0x7a]),
+        "∫∑_i∫〖_2,〗"
+    );
+    for (input, written) in [
+        ("∫∑_i∫〖_2,〗", "∫ ∑_i ∫ 〖(_2),〗"),
+        ("|x∫〖〗′sin⌉", "|x∫ 〖(^′)sin〗⌉"),
+        ("∑_i〖^n_2⟨〗", "∑_i 〖(_2^n)⟨〗"),
+        ("^||∑_i〖〗′max", "(^(|))|∑_i 〖(^′)max〗"),
+        ("∫〖〗⁽ⁿ⁾max∫", "∫ 〖(^((n)))max〗∫ "),
+        ("∫〖_2+〗", "∫ 〖(_2)+〗"),
+        // On an ordinary atom no group is needed.
+        ("∫〖_2 x〗", "∫ (_2)x"),
+    ] {
+        assert_eq!(settles(input), written, "{input}");
+    }
+    assert_eq!(settles_from(r"\int{{}_2,}", Format::LaTeX), "∫ 〖(_2),〗");
+    // As the fuzz target checks it (LaTeX reads `½` as an operator).
+    assert_eq!(support::check("∑_i〖^n_½⟨〗", Format::UnicodeMath), None);
+    // Bare, they stay bare: the scripts on nothing are the n-aryand. (The
+    // LaTeX writer braces such an n-aryand, so only this route is checked.)
+    for input in ["∫ (_2),", "∫ (^′)max"] {
+        assert_eq!(support::check(input, Format::UnicodeMath), None, "{input}");
+        assert_eq!(
+            convert(input, Format::UnicodeMath, Format::UnicodeMath).unwrap(),
+            input
+        );
+    }
+}

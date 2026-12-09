@@ -1398,6 +1398,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- UnicodeMath keeps leading scripts on an operator, a delimiter or a
+  function name in their group as an n-ary operator's n-aryand. `∫〖_2,〗`
+  (TeX's `\int{{}_2,}`) is one ordinary atom, but it was written bare,
+  `∫ (_2),`, which reads back as the scripts on nothing for the n-aryand and
+  the comma after it; `∫〖〗′sin` and `∑_i〖^n_½⟨〗` did the same (fuzz
+  inputs of `fuzz_unicode_math_roundtrip`). They are now written in their
+  group (`∫ 〖(_2),〗`); bare leading scripts are written bare as before.
 - UnicodeMath keeps a run of operator glyphs that is one ordinary atom as
   one. `〖==〗` is TeX's `{==}`, read as one ordinary symbol (MathML
   `<mo data-mjx-texclass="ORD">==</mo>`, LaTeX `\mathord{==}`), but it was
