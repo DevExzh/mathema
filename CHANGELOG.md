@@ -1423,6 +1423,66 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- UnicodeMath keeps leading scripts on an operator, a delimiter or a
+  function name in their group as an n-ary operator's n-aryand. `∫〖_2,〗`
+  (TeX's `\int{{}_2,}`) is one ordinary atom, but it was written bare,
+  `∫ (_2),`, which reads back as the scripts on nothing for the n-aryand and
+  the comma after it; `∫〖〗′sin` and `∑_i〖^n_½⟨〗` did the same (fuzz
+  inputs of `fuzz_unicode_math_roundtrip`). They are now written in their
+  group (`∫ 〖(_2),〗`); bare leading scripts are written bare as before.
+- UnicodeMath keeps a group that ends with a script on nothing apart from
+  what follows it. `〖_2 ^n〗∑_i` (TeX's `{{}_2{}^n}\sum_i`) was written
+  `〖〗_2〖〗^n∑_i`, where the `^n` reads back as a leading script of the sum.
+  Such a group is now written in its group before anything a script on
+  nothing would lead (`〖〖〗_2〖〗^n〗∑_i`), but for a letter, digit or name
+  after it in the operand of an n-ary function, which the space ending the
+  n-aryand sets apart (`∫ sin x〖〗_2〖〗^n y`). An n-aryand with a group
+  ending in a script on nothing is grouped, as one ending in the script is
+  (`∫ 〖sin x〖〗_2〖〗^n〗 y`).
+- UnicodeMath writes an apostrophe superscript as a superscript. `h^\'` was
+  written `h\'`, as a prime would be (`h′`), but the escaped apostrophe reads
+  back as an apostrophe beside `h`.
+- UnicodeMath breaks letters before a function name so that no new name is
+  made. The reader takes the function name a run of letters ends with, so
+  the writer breaks such a name in letters after its first letter (the
+  letters `Hmin` as `Hm in`); the letters before the break were not checked
+  again, and `HliminPr` was written `Hlim in Pr`, whose `lim` reads back as a
+  function. The letters are now broken as few times as leave no run ending
+  in a name, in time linear in the run (`Hlimi n Pr`, `cosecoseco s`).
+- UnicodeMath keeps a run of operator glyphs made one ordinary atom whose
+  plain group reads back otherwise. `\mathord{\mathord{=}\partial}` (and
+  `〖〖=〗∂〗`) is the one ordinary symbol `=∂`, but `〖=∂〗` reads as a
+  relation spaced from `∂`, and it was written bare, `=∂`, with no loss
+  reported (a fuzz input of `fuzz_unicode_math_roundtrip`). Each glyph of
+  such a run that is not an ordinary symbol of its own is now written in a
+  group of its own inside the run's group (`〖〖=〗∂〗`).
+- UnicodeMath reads an accent after primes as a script as the last
+  prime's accent, as it does after primes on their own and in parentheses.
+  `x_′̂` was read as `x_′` followed by the combining hat as text, though `′̂`
+  and `x_(′̂)` put the accent on the prime, so `-┬(′̂)`, written `-┬′̂`, read
+  back as an accent over `-┬′` (a fuzz input of
+  `fuzz_unicode_math_roundtrip`). Primes after a base (`x′̂`) still take no
+  accent: the hat there is text.
+- UnicodeMath breaks a letter from a letter with a script after it where
+  the two make a function name. `l{n}_{n}` was written `ln_n`, which reads
+  back as the function `ln` with a subscript, with no loss reported; it is
+  now written `l n_n`, as a longer run of letters was already broken.
+- UnicodeMath reports the loss of an n-aryand that is one ordinary run of
+  operator glyphs. The reader takes a group around an n-aryand for grouping
+  only, so `\prod\mathord{==}`, written `∏ 〖==〗`, read back as two
+  relations with no loss reported, and no spelling reads back as the run
+  there. A run whose glyphs need groups of their own is written bare, as
+  before (`∫ =∂`).
+- UnicodeMath keeps a prime in a run of operator glyphs made one ordinary
+  atom. `〖! ′ †〗` is the one ordinary symbol `!′†`, but in `〖!′†〗` the prime
+  is a superscript on `!`, and it was written bare, `!′†`, with no loss
+  reported (a fuzz input of `fuzz_unicode_math_roundtrip`). A prime in such
+  a run is now written in a group of its own (`〖!〖′〗〖†〗〗`).
+- UnicodeMath keeps primes in a superscript whose rest is an n-ary operator
+  on a space. `x'^{\int\,}` was written `x′^(∫ \u{2009})`, which reads back
+  with the operator and the space in a group of their own and is written
+  `x′^〖∫ \u{2009}〗` the next time; it is now written `x^(′∫ \u{2009})`,
+  which reads back as it was.
 - siunitx units, numbers and quantities read as siunitx v3 prints them
   with its standard settings. Every unit macro siunitx defines is known:
   `\square\metre` is m², `\hour` h, `\tonne` t, `\electronvolt` eV,

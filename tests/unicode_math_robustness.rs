@@ -346,3 +346,274 @@ fn a_grouped_run_of_operators_stays_one_ordinary_atom() {
         assert!(losses.is_empty(), "{input}: {losses:?}");
     }
 }
+
+/// The fuzz target's input for the pieces `pieces` (indices into its table).
+fn pieces(bytes: &[u8]) -> String {
+    support::unicode_math(&mut support::Choices(bytes))
+}
+
+/// Leading scripts on an atom of another class in their group are one
+/// ordinary atom (`〖_2,〗`, TeX `{{}_2,}`), kept in its group as an n-ary
+/// operator's n-aryand: written bare, `∫ (_2),`, the reader takes the
+/// scripts on nothing for the n-aryand and the comma for what follows it
+/// (`fuzz_unicode_math_roundtrip`, pieces `∫∑_i∫〖_2,〗`, `|x∫〖〗′sin⌉`).
+#[test]
+fn leading_scripts_in_a_group_stay_the_naryand() {
+    assert_eq!(
+        pieces(&[0x2d, 0x2e, 0x2d, 0x79, 0xf1, 0x0a, 0x7a]),
+        "∫∑_i∫〖_2,〗"
+    );
+    for (input, written) in [
+        ("∫∑_i∫〖_2,〗", "∫ ∑_i ∫ 〖(_2),〗"),
+        ("|x∫〖〗′sin⌉", "|x∫ 〖(^′)sin〗⌉"),
+        ("∑_i〖^n_2⟨〗", "∑_i 〖(_2^n)⟨〗"),
+        ("^||∑_i〖〗′max", "(^(|))|∑_i 〖(^′)max〗"),
+        ("∫〖〗⁽ⁿ⁾max∫", "∫ 〖(^((n)))max〗∫ "),
+        ("∫〖_2+〗", "∫ 〖(_2)+〗"),
+        // On an ordinary atom no group is needed.
+        ("∫〖_2 x〗", "∫ (_2)x"),
+    ] {
+        assert_eq!(settles(input), written, "{input}");
+    }
+    assert_eq!(settles_from(r"\int{{}_2,}", Format::LaTeX), "∫ 〖(_2),〗");
+    // As the fuzz target checks it (LaTeX reads `½` as an operator).
+    assert_eq!(support::check("∑_i〖^n_½⟨〗", Format::UnicodeMath), None);
+    // Bare, they stay bare: the scripts on nothing are the n-aryand. (The
+    // LaTeX writer braces such an n-aryand, so only this route is checked.)
+    for input in ["∫ (_2),", "∫ (^′)max"] {
+        assert_eq!(support::check(input, Format::UnicodeMath), None, "{input}");
+        assert_eq!(
+            convert(input, Format::UnicodeMath, Format::UnicodeMath).unwrap(),
+            input
+        );
+    }
+}
+
+/// A group that ends with a script on nothing is written in its group
+/// before what that script would lead (`〖_2 ^n〗∑_i`, TeX `{{}_2{}^n}\sum_i`):
+/// written in line, `〖〗_2〖〗^n∑_i`, the `^n` became a leading script of the
+/// sum (`fuzz_unicode_math_roundtrip`, pieces `〖_2 ^n〗∑_i`).
+#[test]
+fn a_group_ending_in_a_script_on_nothing_leads_nothing() {
+    for (input, written) in [
+        ("〖_2 ^n〗∑_i", "〖〖〗_2〖〗^n〗∑_i "),
+        ("〖_2 ^n〗x", "〖〖〗_2〖〗^n〗 x"),
+        ("〖_2 ^n〗(x)", "〖〖〗_2〖〗^n〗(x)"),
+        ("〖_2 ^n〗〖_3 ^m〗x", "〖〖〗_2〖〗^n〗〖〖〗_3〖〗^m〗 x"),
+        ("〖_2 ^n〗+", "〖〖〗_2〖〗^n〗+"),
+        // Before nothing it leads, or nothing at all, it stays in line.
+        ("x〖_2 ^n〗", "x〖〗_2〖〗^n"),
+        ("〖x _2 ^n〗〖〗^m", "〖x〖〗_2〖〗^n〗〖〗^m"),
+        // A script on nothing alone in its group already leads what follows.
+        ("〖^n〗∑_i", "(^n)∑_i "),
+    ] {
+        assert_eq!(settles(input), written, "{input}");
+    }
+    assert_eq!(
+        settles_from(r"{{}_2{}^n}\sum_i", Format::LaTeX),
+        "〖〖〗_2〖〗^n〗∑_i "
+    );
+    // In the operand of an n-ary function the n-aryand ends at the space
+    // before a letter, which it does not lead: the group, kept there, read
+    // back as part of the n-aryand and was written otherwise twice over
+    // (`∫ sin x〖〖〗_2〖〗^n〗 y`, then `∫ sin x〖〗_2〖〗^n y`, then
+    // `∫ 〖sin x〖〗_2〖〗^n〗 y`).
+    for (input, written) in [
+        (r"\int\sin x{{}_2{}^n}y", "∫ sin x〖〗_2〖〗^n y"),
+        (r"\int\lim x{{}_2{}^n}y", "∫ lim x〖〗_2〖〗^n y"),
+        (r"\int\lim x^{i}{{}_2{}^n}y", "∫ lim x^i〖〗_2〖〗^n y"),
+        (r"\sum\lim x{{}_2{}^n}y", "∑ lim x〖〗_2〖〗^n y"),
+        (
+            r"\int\sin x{{}_2{}^n}\sum_i y",
+            "∫ sin x〖〖〗_2〖〗^n〗∑_i y",
+        ),
+    ] {
+        assert_eq!(support::check(input, Format::LaTeX), None, "{input}");
+        assert_eq!(
+            mathema::from_latex(input)
+                .unwrap()
+                .to_unicode_math()
+                .unwrap(),
+            written,
+            "{input}"
+        );
+    }
+    assert_eq!(
+        support::check(r"\int\sin x{{}_2{}^n}(y)", Format::LaTeX),
+        None
+    );
+    assert_eq!(
+        settles("∫ sin x〖〖〗_2〖〗^n〗 y"),
+        "∫ 〖sin x〖〗_2〖〗^n〗 y"
+    );
+}
+
+/// An escaped apostrophe as a superscript (`h^\'`) is the apostrophe, which
+/// the reader does not take for a prime after a base: it was written
+/// `h\'`, an apostrophe beside `h` (`fuzz_unicode_math_roundtrip`, raw
+/// `h^\'`).
+#[test]
+fn an_escaped_apostrophe_superscript_stays_a_superscript() {
+    for (input, written) in [
+        ("h^\\'", "h^\\'"),
+        ("h^(\\'\\')", "h^(\\'\\')"),
+        ("h^\\'_2", "h_2^\\'"),
+        ("h^(′\\')", "h′^\\'"),
+        // A prime, in any spelling, is still written after its base.
+        ("h^′", "h′"),
+        ("h'", "h′"),
+    ] {
+        assert_eq!(settles(input), written, "{input}");
+    }
+}
+
+/// The reader takes the function name a run of letters ends with (`Hlimin`
+/// is `Hli min`). Breaking such a name after its first letter starts a run
+/// of its own that may end with a name in turn: `HliminPr` was written
+/// `Hlim in Pr`, whose `lim` read back as a function. The letters are now
+/// broken as few times as no run ends with a name.
+#[test]
+fn letters_broken_before_a_name_end_in_no_name() {
+    for (input, written) in [
+        ("HliminPr", "Hlimi n Pr"),
+        ("Hlimin", "Hli min"),
+        ("xsinPr", "xs in Pr"),
+        ("HminPr", "Hm in Pr"),
+        ("Hlimx", "Hlimx"),
+    ] {
+        assert_eq!(settles(input), written, "{input}");
+    }
+    for (input, written) in [
+        ("cosecosecos", "cosecoseco s"),
+        ("xlgcd", "xlgc d"),
+        ("xlimsup", "xlims up"),
+        (r"Hlimin\Pr", "Hlimi n Pr"),
+    ] {
+        assert_eq!(settles_from(input, Format::LaTeX), written, "{input}");
+    }
+}
+
+/// A letter before a letter with a script makes a function name with it
+/// (`ln_n` reads as the function `ln` with a subscript): `l{n}_{n}` was
+/// written so, with no loss reported. A one-letter word is now broken from
+/// the letters after it as a longer word is.
+#[test]
+fn a_letter_before_a_scripted_letter_makes_no_name() {
+    for (input, written) in [
+        ("ln_{n}", "l n_n"),
+        ("l{n}^{2}", "l n^2"),
+        ("xn_2", "xn_2"),
+        (
+            r"ln_{'}\mathord{\mathord{=}\partial}_{n}",
+            "l n_(〖〗′)〖〖〖=〗∂〗〗_n",
+        ),
+    ] {
+        assert_eq!(settles_from(input, Format::LaTeX), written, "{input}");
+    }
+    assert_eq!(settles("l n_n"), "l n_n");
+}
+
+/// A combining accent after a prime is an accent on the prime (`′̂`), but
+/// as a script the reader took the primes alone and the accent as text after
+/// them, so `-┬(′̂)`, written `-┬′̂`, read back as an accent over `-┬′`
+/// (`fuzz_unicode_math_roundtrip`, pieces `9c 7e af 90 7d fc`).
+#[test]
+fn an_accent_on_a_prime_script_stays_on_the_prime() {
+    assert_eq!(
+        pieces(&[0x9c, 0x7e, 0xaf, 0x90, 0x7d, 0xfc]),
+        "-┬('\u{302})"
+    );
+    assert_eq!(support::check("-┬('\u{302})", Format::UnicodeMath), None);
+    for (input, written) in [
+        ("x┬('\u{302})", "x┬′\u{302}"),
+        ("x_(′\u{302})", "x_′\u{302}"),
+        ("x^(′′\u{302})", "x′^′\u{302}"),
+    ] {
+        assert_eq!(settles(input), written, "{input}");
+    }
+}
+
+/// A run of operator glyphs that is one ordinary atom but holds glyphs of
+/// other classes (`\mathord{\mathord{=}\partial}`, the symbol `=∂`) is not
+/// read back from its plain group, `〖=∂〗`, whose `=` is a relation spaced
+/// from `∂`; it was written bare, `=∂`, with no loss reported
+/// (`fuzz_unicode_math_roundtrip`, pieces `〖⁡〖=〗∂⁡〗`). Such a glyph is now
+/// an ordinary atom of its own in the group (`〖〖=〗∂〗`).
+#[test]
+fn a_run_with_glyphs_of_other_classes_stays_one_atom() {
+    assert_eq!(
+        pieces(&[0x79, 0xdb, 0x79, 0x9d, 0x7a, 0x88, 0xdb, 0x7a]),
+        "〖\u{2061}〖=〗∂\u{2061}〗"
+    );
+    for (input, written) in [
+        ("〖\u{2061}〖=〗∂\u{2061}〗", "〖〖=〗∂〗"),
+        ("〖〖=〗∂〗", "〖〖=〗∂〗"),
+        ("a〖〖=〗∂〗b", "a〖〖=〗∂〗b"),
+        ("〖〖+〗〖=〗∂〗", "〖〖+〗〖=〗∂〗"),
+        ("〖〖〖=〗∂〗〗^2", "〖〖〖=〗∂〗〗^2"),
+        // A prime would be a script on the glyph before it
+        // (`fuzz_unicode_math_roundtrip`, pieces `〖! ′ †〗`).
+        ("〖! ′ †〗", "〖!〖′〗〖†〗〗"),
+        ("a〖〖!〗〖′〗〖†〗〗b", "a〖!〖′〗〖†〗〗b"),
+        // A run its plain group reads back keeps that group.
+        ("〖==〗", "〖==〗"),
+        ("〖〖′〗〖′〗〗", "〖′′〗"),
+    ] {
+        assert_eq!(settles(input), written, "{input}");
+    }
+    assert_eq!(
+        settles_from(r"\mathord{\mathord{=}\partial}", Format::LaTeX),
+        "〖〖=〗∂〗"
+    );
+}
+
+/// The reader takes a group around an n-aryand for grouping only (`∑ 〖a+b〗`),
+/// so no spelling of an ordinary run of operator glyphs reads back as the
+/// run there: `\prod\mathord{==}` was written `∏ 〖==〗` and read back as two
+/// relations, with no loss reported. The loss is reported now.
+#[test]
+fn a_glyph_run_as_an_naryand_is_reported_lost() {
+    for (input, written) in [
+        (r"\prod\mathord{==}", "∏ 〖==〗"),
+        (r"\sum\mathord{==}", "∑ 〖==〗"),
+        (r"\int\mathord{\mathord{=}\partial}", "∫ =∂"),
+        (r"\int\mathord{\mathord{=}\partial} x", "∫ =∂ x"),
+    ] {
+        let (um, diagnostics) = mathema::from_latex(input)
+            .unwrap()
+            .to_unicode_math_with_diagnostics()
+            .unwrap();
+        assert_eq!(um, written, "{input}");
+        assert!(
+            diagnostics.iter().any(|d| d.message.contains("n-aryand")),
+            "{input}: {diagnostics:?}"
+        );
+    }
+}
+
+/// An n-ary operator whose n-aryand is a space, after primes in a
+/// superscript (`<msup><mi>x</mi><mrow><mo>′</mo><mo>∫</mo><mspace/></mrow>`),
+/// was written with the primes split off, `x′^(∫ \u{2009})`. The reader
+/// takes `∫ \u{2009}` for two nodes, which in that group are an ordinary
+/// atom of their own (TeX's `x'^{\int\,}`), written again `x′^〖∫ \u{2009}〗`:
+/// the spelling took two passes to settle (`fuzz_unicode_math_roundtrip`,
+/// LaTeX `x'^{\int \,}xxx` through MathML). The primes now stay in the
+/// superscript.
+#[test]
+fn primes_stay_in_a_superscript_before_an_operator_on_a_space() {
+    let mathml = convert(r"x'^{\int \,}xxx", Format::LaTeX, Format::MathML).unwrap();
+    assert_eq!(settles_from(&mathml, Format::MathML), "x^(′∫\u{2009}) xxx");
+    assert_eq!(
+        settles_from(r"x'^{\int \,}", Format::LaTeX),
+        "x^(′∫ \u{2009})"
+    );
+    for (input, written) in [
+        ("x^(′∫\u{2009})", "x^(′∫ \u{2009})"),
+        // Read so, the two nodes are a group of their own, as TeX's.
+        ("x′^(∫ \u{2009})", "x′^〖∫ \u{2009}〗"),
+        // An n-aryand that is no space leaves the primes beside the base.
+        ("x^(′∑ y)", "x′^(∑ y)"),
+    ] {
+        assert_eq!(settles(input), written, "{input}");
+    }
+}

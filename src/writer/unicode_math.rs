@@ -805,6 +805,27 @@ fn unicode_math_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
                 |delimiter| lone_delimiter_loss(*atom_type, delimiter),
             ),
         ),
+        // The reader takes a group around an n-aryand for grouping only
+        // (`∑ 〖a+b〗`): an ordinary run of operator glyphs, written in its
+        // group, is read back there as its glyphs (`∏ 〖==〗` as two
+        // relations).
+        // The style the n-aryand is written in is not known here: any
+        // branch of a `\mathchoice` counts.
+        CompactNode::Nary { body, .. }
+            if [
+                MathStyle::Display,
+                MathStyle::Text,
+                MathStyle::Script,
+                MathStyle::ScriptScript,
+            ]
+            .into_iter()
+            .any(|style| naryand_glyph_run(arena, *body, style).is_some()) =>
+        {
+            Some(
+                "UnicodeMath has no n-aryand of one ordinary run of operator glyphs; its glyphs are read back apart"
+                    .into(),
+            )
+        },
         CompactNode::Symbol(kind, sid) => symbol_loss(*kind, arena.str_val(*sid)),
         CompactNode::Overscript { over, movable_limits: true, .. } if !is_overunder_line(arena, *over) => Some(
             "UnicodeMath uses a superscript for a movable upper bound; placement depends on its base".into(),
@@ -2244,14 +2265,47 @@ fn is_ordinary_glyph_run(kind: SymbolKind, glyph: &str) -> bool {
         && crate::reader::unicode_math::reads_ordinary_glyph_run(glyph)
 }
 
+/// The glyphs of an n-aryand `body` that is an [ordinary glyph
+/// run](is_ordinary_glyph_run) in `style`, which no spelling reads back as
+/// one there.
+fn naryand_glyph_run(arena: &AstArena, body: NodeId, style: MathStyle) -> Option<&str> {
+    match *arena.node(select_mathchoice_c(arena, body, style)) {
+        CompactNode::Symbol(kind, sid) if is_ordinary_glyph_run(kind, arena.str_val(sid)) => {
+            Some(arena.str_val(sid))
+        },
+        _ => None,
+    }
+}
+
+/// Whether an ordinary glyph run as an n-aryand, which no spelling reads
+/// back there (see [`naryand_glyph_run`]) and which is reported lost, is
+/// written bare: a run with glyphs in groups of their own
+/// (`〖〖=〗∂〗`) reads back there as those groups, no better than bare.
+/// A run its plain group reads back elsewhere keeps that group.
+fn naryand_run_written_bare(glyph: &str) -> bool {
+    use crate::reader::unicode_math::{GlyphRunSpelling, glyph_run_spelling};
+    glyph_run_spelling(glyph) == GlyphRunSpelling::GroupedGlyphs
+}
+
 /// Write an [ordinary glyph run](is_ordinary_glyph_run) as TeX's group
 /// around its glyphs, an ordinary atom (UTN #28 section 3.18).
 #[cold]
 #[inline(never)]
 fn write_glyph_run_group(out: &mut dyn UnicodeSink, glyph: &str) {
-    out.push('〖');
-    out.push_str(glyph);
-    out.push('〗');
+    use crate::reader::unicode_math::{GlyphRunSpelling, glyph_run_spelling, write_glyph_run};
+    match glyph_run_spelling(glyph) {
+        // A glyph of another class has a group of its own (`〖〖=〗∂〗`).
+        GlyphRunSpelling::GroupedGlyphs => {
+            let mut written = String::with_capacity(glyph.len() + 12);
+            write_glyph_run(&mut written, glyph, GlyphRunSpelling::GroupedGlyphs);
+            out.push_str(&written);
+        },
+        _ => {
+            out.push('〖');
+            out.push_str(glyph);
+            out.push('〗');
+        },
+    }
 }
 
 /// The glyph of a separator a pair of delimiters of fixed size holds
@@ -3138,6 +3192,89 @@ fn group_script(out: &mut dyn UnicodeSink, start: usize, base: bool) -> bool {
         out.push('〗');
         false
     }
+}
+
+/// [`ends_in_script_on_nothing_c`] of a heap node.
+fn ends_in_script_on_nothing(mut node: &MathNode) -> bool {
+    loop {
+        match node {
+            MathNode::Row(children) => {
+                let Some(last) = children
+                    .iter()
+                    .rev()
+                    .find(|child| !matches!(child, MathNode::StyleSwitch(_)))
+                else {
+                    return false;
+                };
+                node = last;
+            },
+            MathNode::Subscript { base, .. }
+            | MathNode::Superscript { base, .. }
+            | MathNode::SubSup { base, .. } => {
+                return matches!(&**base, MathNode::Row(c) if c.is_empty());
+            },
+            _ => return false,
+        }
+    }
+}
+
+/// Whether the group `id` ends, as written in line, with a script on nothing:
+/// its last node that is not a switch, or a group's in turn.
+#[cold]
+#[inline(never)]
+fn ends_in_script_on_nothing_c(arena: &AstArena, mut id: NodeId) -> bool {
+    loop {
+        match *arena.node(id) {
+            CompactNode::Row(span) => {
+                let Some(&last) = arena.children(span).iter().rev().find(|&&child| {
+                    !matches!(
+                        *arena.node(child),
+                        CompactNode::StyleSwitch(_) | CompactNode::SizeScale(_)
+                    )
+                }) else {
+                    return false;
+                };
+                id = last;
+            },
+            _ => return is_script_on_nothing_c(arena, id),
+        }
+    }
+}
+
+/// Whether the first node in `rest` that is not a switch is written
+/// starting with a letter, digit or function name (`y`, `2`, `sin`, `y^2`),
+/// which the writer sets apart from an n-aryand with a space.
+fn starts_alphanumeric_after_c(arena: &AstArena, rest: &[NodeId]) -> bool {
+    let Some(&first) = rest
+        .iter()
+        .find(|&&id| lead_kind_c(arena, id) != LeadKind::Switch)
+    else {
+        return false;
+    };
+    let mut id = first;
+    loop {
+        match *arena.node(id) {
+            CompactNode::Identifier(_) | CompactNode::Number(_) | CompactNode::Operator { .. } => {
+                return true;
+            },
+            CompactNode::Subscript { base, .. }
+            | CompactNode::Superscript { base, .. }
+            | CompactNode::SubSup { base, .. } => id = base,
+            _ => return false,
+        }
+    }
+}
+
+/// Whether the first of `rest`, the nodes after one in a list, that is
+/// written as something takes a script on nothing before it as its leading
+/// script (see [`LeadKind`]).
+#[cold]
+#[inline(never)]
+fn leads_after_c(arena: &AstArena, rest: &[NodeId]) -> bool {
+    rest.iter()
+        .map(|&id| lead_kind_c(arena, id))
+        .find(|&kind| kind != LeadKind::Switch)
+        == Some(LeadKind::Led)
 }
 
 /// Whether a symbol of a list is written as its glyph: not a literal
@@ -4791,9 +4928,13 @@ fn is_operator_nary_c(arena: &AstArena, id: NodeId) -> bool {
     ))
 }
 
+/// Whether a superscript symbol `glyph` is a prime written as one, after
+/// its base (`x′`). A literal apostrophe is written escaped (`\'`), which
+/// the reader takes for the apostrophe itself, not a prime: it stays a
+/// superscript (`h^\'`).
 fn is_prime_glyph(glyph: &str) -> bool {
     let mut chars = glyph.chars();
-    chars.next().is_some_and(is_prime_char) && chars.next().is_none()
+    chars.next().is_some_and(is_prime_char) && chars.next().is_none() && !is_literal_symbol(glyph)
 }
 
 /// Heap counterpart of [`prime_superscript_c`].
@@ -4822,6 +4963,17 @@ fn prime_superscript<'a>(
     match &children[primes..] {
         _ if primes == 0 => None,
         [] => Some((children, None)),
+        // An n-ary operator whose n-aryand is a space is written with the
+        // space after it (`∫ \u{2009}`), which the reader takes for two
+        // nodes. In the group of a superscript after primes
+        // (`x′^(∫ \u{2009})`) they are an ordinary atom of their own (as
+        // TeX's `x'^{\int\,}`), not the operator beside the primes it was:
+        // the primes stay in the superscript (`x^(′∫ \u{2009})`).
+        [MathNode::Nary { body, .. }]
+            if matches!(**body, MathNode::Space(_) | MathNode::ExplicitSpace { .. }) =>
+        {
+            None
+        },
         [rest] => Some((&children[..primes], Some(rest))),
         _ => None,
     }
@@ -5591,8 +5743,11 @@ fn write_word_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId) {
 /// they would read as a function name with what follows (`i nf(x)`).
 #[inline]
 fn break_function_names(out: &mut dyn UnicodeSink, from: usize, to: usize) {
-    // A name has two letters at least.
-    if to.saturating_sub(from) >= 2 {
+    // A name has two letters at least; a one-letter word may make one with
+    // the letters written after it (`l` before `n_2`).
+    if to.saturating_sub(from) >= 2
+        || (to > from && out.as_bytes().get(to).is_some_and(u8::is_ascii_alphabetic))
+    {
         break_function_names_in(out, from, to);
     }
 }
@@ -5616,24 +5771,21 @@ fn break_function_names_in(out: &mut dyn UnicodeSink, from: usize, to: usize) {
             continue;
         }
         let letters = |bytes: &[u8]| bytes.iter().take_while(|b| b.is_ascii_alphabetic()).count();
-        let end = start + letters(&out.as_bytes()[start..]);
+        let mut end = start + letters(&out.as_bytes()[start..]);
         if end - start > 1 {
-            // A name ends where its letters do and has at most 8.
-            let mut index = start.max(end.saturating_sub(8));
-            while index < end.min(to) {
-                index += 1;
-                if crate::unicode::symbols::unicode_math_operator_prefix(&out[index - 1..])
-                    .is_some()
-                {
-                    out.insert(index, ' ');
-                    to += 1;
-                    break;
+            let breaks = function_name_breaks(out, start, end, to);
+            if !breaks.is_empty() {
+                let mut broken = String::with_capacity(end - start + breaks.len());
+                let mut at = start;
+                for &index in &breaks {
+                    broken.push_str(&out[at..index]);
+                    broken.push(' ');
+                    at = index;
                 }
-            }
-            if index < end {
-                // Go on after the break.
-                start = index.max(start + 1);
-                continue;
+                broken.push_str(&out[at..end]);
+                out.replace_range(start..end, &broken);
+                to += breaks.len();
+                end += breaks.len();
             }
         }
         // What ends the letters is passed over, unless it opens a quoted
@@ -5647,6 +5799,78 @@ fn break_function_names_in(out: &mut dyn UnicodeSink, from: usize, to: usize) {
             start += 1;
         }
     }
+}
+
+/// Where to break the letters `out[start..end]` (before which index, in
+/// increasing order) so that the reader takes no function name from them: it
+/// takes the name a run of letters ends with (`Hlimin` is `Hli min`), so no
+/// letters between breaks may end with a name. The fewest breaks are found
+/// left to right over the break positions (`Hlimin` is broken `Hlimi n`,
+/// `cosecosecos` `cosecoseco s`); of as few, the earliest segment start is
+/// taken, so one name is broken after its first letter (`xs in`).
+#[cold]
+#[inline(never)]
+fn function_name_breaks(
+    out: &dyn UnicodeSink,
+    start: usize,
+    end: usize,
+    to: usize,
+) -> SmallVec<[usize; 2]> {
+    // The start of the last name the letters `out[from..at]` end with, the
+    // latest when names end there nested (`arcsin`, `sin`). A name ends where
+    // its letters do and has at most 8. Where the letters end at a break,
+    // the space put there ends them. Letters from `to` on are written after
+    // these (the function name in `exp lim`): a name that starts there is
+    // that one.
+    let last_name = |from: usize, at: usize| {
+        (from.max(at.saturating_sub(8))..at.saturating_sub(1).min(to))
+            .rev()
+            .find(|&index| {
+                let name = if at == end {
+                    &out[index..]
+                } else {
+                    &out[index..at]
+                };
+                crate::unicode::symbols::unicode_math_operator_prefix(name).is_some()
+            })
+    };
+    let mut breaks = SmallVec::<[usize; 2]>::new();
+    if last_name(start, end).is_none() {
+        return breaks;
+    }
+    // `fewest[at - start]`: the fewest breaks before `at` with one at `at`,
+    // and where the letters before it start; a break goes no later than `to`.
+    let limit = to.min(end - 1);
+    let mut fewest = vec![(u32::MAX, start); end - start + 1];
+    fewest[0].0 = 0;
+    for at in start + 1..=end {
+        if at > limit && at != end {
+            continue;
+        }
+        // Letters from `from` on end with no name if they start after the
+        // last name (at most 7 starts), and from the start, with no break
+        // before, if none ends here.
+        let best = match last_name(start, at) {
+            Some(name) => (name + 1..at)
+                .filter(|&from| fewest[from - start].0 != u32::MAX)
+                .min_by_key(|&from| fewest[from - start].0),
+            None => Some(start),
+        };
+        if let Some(from) = best {
+            let count = fewest[from - start].0 + u32::from(at != end);
+            fewest[at - start] = (count, from);
+        }
+    }
+    if fewest[end - start].0 == u32::MAX {
+        return breaks;
+    }
+    let mut at = fewest[end - start].1;
+    while at > start {
+        breaks.push(at);
+        at = fewest[at - start].1;
+    }
+    breaks.reverse();
+    breaks
 }
 
 /// Whether `written` ends with a script that is only a sign (`x^-`), which
@@ -6633,12 +6857,9 @@ fn write_naryand(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle, g
                     operand_edge(select_mathchoice(child, style)),
                     OperandEdge::Operand | OperandEdge::Fraction
                 )
-                // A script on nothing ends an n-aryand (`∑ 〖〗^n⌉`).
-                && !matches!(child,
-                    MathNode::Subscript { base, .. }
-                    | MathNode::Superscript { base, .. }
-                    | MathNode::SubSup { base, .. }
-                        if matches!(&**base, MathNode::Row(c) if c.is_empty()))
+                // A script on nothing ends an n-aryand (`∑ 〖〗^n⌉`), as a
+                // group of the n-aryand ending in one does.
+                && !ends_in_script_on_nothing(child)
         }),
         // The reader takes no text as an n-aryand, even with scripts.
         MathNode::Text(..) => false,
@@ -6661,6 +6882,11 @@ fn write_naryand(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle, g
         write_nodes_tracking(out, children, style, Some(&mut applied));
     } else if matches!(node, MathNode::Nary { .. }) {
         write_nary(out, node, style, grouped);
+    } else if let MathNode::Symbol(kind, glyph) = node
+        && is_ordinary_glyph_run(*kind, glyph)
+        && naryand_run_written_bare(glyph)
+    {
+        out.push_str(glyph);
     } else {
         write_node(out, node, style);
     }
@@ -6720,6 +6946,15 @@ fn is_script_on_nothing_c(arena: &AstArena, id: NodeId) -> bool {
             if matches!(*arena.node(base), CompactNode::Row(span) if span.is_empty()))
 }
 
+/// Whether `id` is a group of leading scripts on an atom of another class
+/// alone (see [`crate::ast::normalize::is_classed_prescripts`]), which the
+/// group makes an ordinary atom.
+fn is_classed_prescripts_group_c(arena: &AstArena, id: NodeId) -> bool {
+    matches!(*arena.node(id), CompactNode::Row(span)
+        if matches!(*arena.children(span), [only]
+            if crate::ast::normalize::is_classed_prescripts(arena, only)))
+}
+
 /// Compact counterpart of [`write_naryand`].
 fn write_naryand_c(
     out: &mut dyn UnicodeSink,
@@ -6728,34 +6963,52 @@ fn write_naryand_c(
     style: MathStyle,
     grouped: bool,
 ) {
+    // Leading scripts on an atom of another class in their group are an
+    // ordinary atom (`∫〖_2,〗`); written bare, the reader takes the scripts
+    // on nothing for the n-aryand and the atom for what follows it
+    // (`∫ (_2),`), so the group is kept (`∫ 〖(_2),〗`).
+    let mut chosen = id;
+    while let CompactNode::MathChoice {
+        display,
+        text,
+        script,
+        script_script,
+    } = *arena.node(chosen)
+    {
+        chosen = style.choose(display, text, script, script_script);
+    }
+    let classed = is_classed_prescripts_group_c(arena, chosen);
     let id = select_mathchoice_c(arena, id, style);
-    let plain = match *arena.node(id) {
-        // A fraction is a factor too (`∑ log 1/k`, `∫ f/x ⅆx`); the spaces
-        // that would set it apart are checked below.
-        CompactNode::Row(span) => arena.children(span).iter().all(|&child| {
-            !matches!(*arena.node(child), CompactNode::StyleSwitch(_))
+    let plain = !classed
+        && match *arena.node(id) {
+            // A fraction is a factor too (`∑ log 1/k`, `∫ f/x ⅆx`); the spaces
+            // that would set it apart are checked below.
+            CompactNode::Row(span) => arena.children(span).iter().all(|&child| {
+                !matches!(*arena.node(child), CompactNode::StyleSwitch(_))
                 && matches!(
                     operand_edge_c(arena, select_mathchoice_c(arena, child, style)),
                     OperandEdge::Operand | OperandEdge::Fraction
                 )
-                // A script on nothing ends an n-aryand (`∑ 〖〗^n⌉`).
-                && !is_script_on_nothing_c(arena, child)
-        }),
-        // The reader takes no text as an n-aryand, even with scripts.
-        CompactNode::Text(..) => false,
-        CompactNode::Subscript { base, .. }
-        | CompactNode::Superscript { base, .. }
-        | CompactNode::SubSup { base, .. }
-            if matches!(*arena.node(base), CompactNode::Text(..)) =>
-        {
-            false
-        },
-        // A word broken by a space (`i nf`) is not one operand.
-        CompactNode::Identifier(sid) => !breaks_word(arena.str_val(sid)),
-        // A nested n-ary operator is a whole n-aryand (`∫∫ f`); a lone
-        // symbol (LaTeX `\sum (`) has no better spelling.
-        _ => true,
-    };
+                // A script on nothing ends an n-aryand (`∑ 〖〗^n⌉`), as a
+                // group of the n-aryand ending in one does (`∫ sin
+                // x〖〖〗^n〗` reads back as `∫ 〖sin x〖〗^n〗`).
+                && !ends_in_script_on_nothing_c(arena, child)
+            }),
+            // The reader takes no text as an n-aryand, even with scripts.
+            CompactNode::Text(..) => false,
+            CompactNode::Subscript { base, .. }
+            | CompactNode::Superscript { base, .. }
+            | CompactNode::SubSup { base, .. }
+                if matches!(*arena.node(base), CompactNode::Text(..)) =>
+            {
+                false
+            },
+            // A word broken by a space (`i nf`) is not one operand.
+            CompactNode::Identifier(sid) => !breaks_word(arena.str_val(sid)),
+            // A nested n-ary operator is a whole n-aryand (`∫∫ f`); a lone
+            // symbol (LaTeX `\sum (`) has no better spelling.
+            _ => true,
+        };
     let start = out.len();
     let mut applied = SmallVec::new();
     let row = if let CompactNode::Row(span) = *arena.node(id) {
@@ -6763,6 +7016,11 @@ fn write_naryand_c(
         true
     } else if matches!(*arena.node(id), CompactNode::Nary { .. }) {
         write_nary_c(out, arena, id, style, grouped);
+        false
+    } else if let Some(glyph) = naryand_glyph_run(arena, id, style)
+        && naryand_run_written_bare(glyph)
+    {
+        out.push_str(glyph);
         false
     } else {
         write_node_c(out, arena, id, style);
@@ -6781,7 +7039,7 @@ fn write_naryand_c(
         CompactNode::Row(span) => arena.children(span).iter().any(|&child| is_bars(child)),
         _ => is_bars(id),
     } && out[start..].contains(|c| c == ' ' || breaks_naryand(c));
-    if reads_whole_with_bars(out, start, grouped) {
+    if !classed && reads_whole_with_bars(out, start, grouped) {
         return;
     }
     if bars
@@ -8283,6 +8541,13 @@ fn prime_superscript_c(
     match &children[primes..] {
         _ if primes == 0 => None,
         [] => Some((SmallVec::from_slice(children), None)),
+        // See `prime_superscript`.
+        [rest]
+            if matches!(*arena.node(*rest), CompactNode::Nary { body, .. }
+            if matches!(*arena.node(body), CompactNode::Space(_))) =>
+        {
+            None
+        },
         [rest] => Some((SmallVec::from_slice(&children[..primes]), Some(*rest))),
         _ => None,
     }
@@ -8654,6 +8919,10 @@ fn write_nodes_c_tracking(
     // As in `write_nodes_tracking`: after an n-ary operator with an operator
     // n-aryand, and at null sides around primes.
     let mut after_operator_nary = false;
+    // Within the operand after an n-ary operator whose n-aryand ends in a
+    // function name (`∫ sin x`): the reader takes it into the n-aryand,
+    // which ends at the space written before what follows.
+    let mut function_naryand = false;
     for (index, &id) in children.iter().enumerate() {
         if let CompactNode::StyleSwitch(value) = *arena.node(id) {
             current_style = MathStyle::branch_from_switch(value);
@@ -8788,6 +9057,19 @@ fn write_nodes_c_tracking(
         {
             write_node_c(out, arena, selected, current_style);
             script_grouped = group_script(out, start, base == GroupedBase::EmptyAtoms);
+        } else if matches!(node, CompactNode::Row(span) if span.len() > 1)
+            && ends_in_script_on_nothing_c(arena, selected)
+            && leads_after_c(arena, &children[index + 1..])
+            && !(function_naryand && starts_alphanumeric_after_c(arena, &children[index + 1..]))
+        {
+            // Written in line, its last script on nothing would lead what
+            // follows (`〖_2 ^n〗∑`), as no script before it does here. In
+            // the operand of an n-ary function the n-aryand ends at the
+            // space set before a letter, digit or name (`∫ sin x〖〗^n y`),
+            // which it does not lead.
+            write_node_c(out, arena, selected, current_style);
+            out.insert(start, '〖');
+            out.push('〗');
         } else if identifier {
             write_word_c(out, arena, selected);
         } else if grouped {
@@ -8898,6 +9180,8 @@ fn write_nodes_c_tracking(
         };
         last = Some((selected, id, written, current_style));
         function = applied.is_some() && !atom && is_function_head_c(arena, selected);
+        function_naryand =
+            (open && !grouped) || (function_naryand && !matches!(current, OperandEdge::Break));
         edge = current;
         wrote_node = true;
     }
@@ -9975,5 +10259,189 @@ mod tests {
             .unwrap()
             .join()
             .unwrap();
+    }
+
+    /// A group of leading scripts on an atom of another class as an
+    /// n-aryand keeps its group, which makes it an ordinary atom; bare, they
+    /// stay bare.
+    #[test]
+    fn a_group_of_classed_leading_scripts_stays_the_naryand() {
+        let written = |input| {
+            crate::convert(
+                input,
+                crate::Format::UnicodeMath,
+                crate::Format::UnicodeMath,
+            )
+            .unwrap()
+        };
+        assert_eq!(written("∫〖_2,〗"), "∫ 〖(_2),〗");
+        assert_eq!(written("∫〖〗′max"), "∫ 〖(^′)max〗");
+        assert_eq!(written("∫ (_2),"), "∫ (_2),");
+        assert_eq!(written("∫〖_2 x〗"), "∫ (_2)x");
+        // Also as the branch of a `\mathchoice` taken here.
+        let source = r"\int\mathchoice{{{}_2,}}{{{}_2,}}{x}{x}";
+        let (compact, _) = choice_latex(source, DisplayStyle::Inline);
+        assert_eq!(compact, "∫ 〖(_2),〗");
+    }
+
+    /// A group ending with a script on nothing keeps its group before what
+    /// that script would lead, and only there.
+    #[test]
+    fn a_group_ending_in_a_script_on_nothing_keeps_its_group() {
+        let written = |input| {
+            crate::convert(
+                input,
+                crate::Format::UnicodeMath,
+                crate::Format::UnicodeMath,
+            )
+            .unwrap()
+        };
+        assert_eq!(written("〖_2 ^n〗∑_i"), "〖〖〗_2〖〗^n〗∑_i ");
+        assert_eq!(written("〖_2 ^n〗+"), "〖〖〗_2〖〗^n〗+");
+        assert_eq!(written("x〖_2 ^n〗"), "x〖〗_2〖〗^n");
+        assert_eq!(written("〖_2 ^n〗〖〗^m"), "〖〗_2〖〗^n〖〗^m");
+        // In the operand of an n-ary function, a letter after the space that
+        // ends the n-aryand is not led, so the group is not kept there; a
+        // bracket is led.
+        let (compact, _) = choice_latex(r"\int\sin x{{}_2{}^n}y", DisplayStyle::Inline);
+        assert_eq!(compact, "∫ sin x〖〗_2〖〗^n y");
+        let (compact, _) = choice_latex(r"\int\sin x{{}_2{}^n}(y)", DisplayStyle::Inline);
+        assert_eq!(compact, "∫ sin x〖〖〗_2〖〗^n〗├0(y┤0)");
+        // An n-aryand with a group ending in a script on nothing is grouped,
+        // as one with the script itself is.
+        assert_eq!(
+            written("∫ sin x〖〖〗_2〖〗^n〗 y"),
+            "∫ 〖sin x〖〗_2〖〗^n〗 y"
+        );
+    }
+
+    /// An apostrophe is written escaped, `\'`, which reads back as itself:
+    /// only a prime written as one follows its base as a prime.
+    #[test]
+    fn a_literal_apostrophe_is_no_prime() {
+        assert!(super::is_prime_glyph("\u{2032}"));
+        assert!(super::is_prime_glyph("\u{2033}"));
+        assert!(!super::is_prime_glyph("'"));
+        let written = |input| {
+            crate::convert(
+                input,
+                crate::Format::UnicodeMath,
+                crate::Format::UnicodeMath,
+            )
+            .unwrap()
+        };
+        assert_eq!(written("h^\\'"), "h^\\'");
+        assert_eq!(written("h^′"), "h′");
+    }
+
+    /// Letters broken before a function name they end with are broken so
+    /// that neither side ends with one (`Hlimin` is not `Hlim in`), once
+    /// for each break, however many names a run holds.
+    #[test]
+    fn function_names_are_broken_fewest_times() {
+        let broken = |word: &str| {
+            let mut out = word.to_owned();
+            let end = out.len();
+            super::break_function_names(&mut out, 0, end);
+            out
+        };
+        for (word, written) in [
+            ("Hlimin", "Hlimi n"),
+            ("xsin", "xs in"),
+            ("Hmin", "Hm in"),
+            ("cosecosecos", "cosecoseco s"),
+            ("xlgcd", "xlgc d"),
+            ("xarcsin", "xarcs in"),
+            ("Hmax", "Hm ax"),
+            ("Hlimx", "Hlimx"),
+            ("sin2", "sin2"),
+        ] {
+            assert_eq!(broken(word), written, "{word}");
+        }
+        // A one-letter word is broken from the letters written after it
+        // where they make a name (`l` before `n_2`).
+        let mut out = "ln_2".to_owned();
+        super::break_function_names(&mut out, 0, 1);
+        assert_eq!(out, "l n_2");
+        let mut out = "xn_2".to_owned();
+        super::break_function_names(&mut out, 0, 1);
+        assert_eq!(out, "xn_2");
+        // Letters from `to` on are a name written after the word, kept
+        // whole: `exp` before `lim` is broken, and `p` kept from `lim`.
+        let mut out = "explim^2".to_owned();
+        super::break_function_names(&mut out, 0, 3);
+        assert_eq!(out, "e xp lim^2");
+        // A long run is broken as few times, in time linear in its length.
+        for run in ["cose".repeat(20_000) + "cos", "cs".repeat(30_000) + "cth"] {
+            let out = broken(&run);
+            assert_eq!(out.len(), run.len() + 1, "{}", &out[out.len() - 12..]);
+        }
+    }
+
+    /// An ordinary glyph run as an n-aryand, whose group the reader takes
+    /// for grouping only, is reported lost; one whose glyphs need groups of
+    /// their own is written bare there.
+    #[test]
+    fn a_glyph_run_naryand_is_reported_lost() {
+        for (source, written) in [
+            (r"\prod\mathord{==}", "∏ 〖==〗"),
+            (r"\int\mathord{\mathord{=}\partial}", "∫ =∂"),
+            (
+                r"\int\mathchoice{\mathord{==}}{\mathord{==}}{x}{x}",
+                "∫ 〖==〗",
+            ),
+        ] {
+            let (um, diagnostics) = crate::from_latex(source)
+                .unwrap()
+                .to_unicode_math_with_diagnostics()
+                .unwrap();
+            assert_eq!(um, written, "{source}");
+            assert!(
+                diagnostics.iter().any(|d| d.message.contains("n-aryand")),
+                "{source}: {diagnostics:?}"
+            );
+            let (compact, heap) = choice_latex(source, DisplayStyle::Inline);
+            assert_eq!(
+                (compact.as_str(), heap.as_str()),
+                (written, written),
+                "{source}"
+            );
+        }
+        // Whichever branch of a `\mathchoice` the run is in.
+        let (_, diagnostics) = crate::from_latex(r"\int\mathchoice{x}{x}{\mathord{==}}{x}")
+            .unwrap()
+            .to_unicode_math_with_diagnostics()
+            .unwrap();
+        assert!(
+            diagnostics.iter().any(|d| d.message.contains("n-aryand")),
+            "{diagnostics:?}"
+        );
+    }
+
+    /// A run of glyphs of other classes than ordinary, made one ordinary
+    /// atom, is spelled with those glyphs in groups of their own where its
+    /// plain group does not read back as the run.
+    #[test]
+    fn glyph_runs_take_the_spelling_that_reads_back() {
+        use crate::reader::unicode_math::{GlyphRunSpelling, glyph_run_spelling};
+        assert_eq!(glyph_run_spelling("=="), GlyphRunSpelling::Group);
+        assert_eq!(glyph_run_spelling("=∂"), GlyphRunSpelling::GroupedGlyphs);
+        assert_eq!(glyph_run_spelling("+=∂"), GlyphRunSpelling::GroupedGlyphs);
+        assert_eq!(glyph_run_spelling("!′†"), GlyphRunSpelling::GroupedGlyphs);
+        assert_eq!(glyph_run_spelling("..."), GlyphRunSpelling::None);
+        let (compact, heap) = choice_latex(r"\mathord{\mathord{=}\partial}", DisplayStyle::Inline);
+        assert_eq!(compact, "〖〖=〗∂〗");
+        assert_eq!(heap, "〖〖=〗∂〗");
+    }
+
+    /// Primes stay in a superscript whose rest is an n-ary operator on a
+    /// space, which the reader would group apart from them.
+    #[test]
+    fn primes_stay_beside_an_operator_on_a_space() {
+        let (compact, heap) = choice_latex(r"x'^{\int\,}", DisplayStyle::Inline);
+        assert_eq!(compact, "x^(′∫ \u{2009})");
+        assert_eq!(heap, "x^(′∫ \u{2009})");
+        let (compact, _) = choice_latex(r"x'^{\sum y}", DisplayStyle::Inline);
+        assert_eq!(compact, "x′^(∑ y)");
     }
 }
