@@ -596,7 +596,10 @@ fn write_sequence(
             // (a minus read back as a binary operator gets one anyway).
             let space = needs_space(arena, prev, id)
                 || prev.is_some_and(|prev| adjacent_number_nodes_need_separator(arena, prev, id))
-                || (is_leading_script_group(arena, prev, id) && !buf.ends_with(' '))
+                || (is_leading_script_group(arena, prev, id) && {
+                    buf.note_tail_read();
+                    !buf.ends_with(' ')
+                })
                 || (ends_with_command && node_starts_with_ascii_letter(arena, id));
             if space {
                 buf.push(' ');
@@ -2017,7 +2020,32 @@ fn cell_background<'a>(arena: &'a AstArena, nodes: &[NodeId]) -> Option<(NodeId,
     Some((*only, background, content))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Calls of [`write_node`] on this thread.
+    static WRITE_NODE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The calls a test allows before [`count_write_node_call`] panics, so a
+    /// return of exponential work fails at once instead of running for ages.
+    static WRITE_NODE_BUDGET: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
+}
+
+/// Counts a call of [`write_node`] (in tests), panicking past the test's
+/// budget.
+#[inline]
+fn count_write_node_call() {
+    #[cfg(test)]
+    {
+        let calls = WRITE_NODE_CALLS.with(|calls| {
+            calls.set(calls.get() + 1);
+            calls.get()
+        });
+        let budget = WRITE_NODE_BUDGET.with(std::cell::Cell::get);
+        assert!(calls <= budget, "write_node called over {budget} times");
+    }
+}
+
 fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
+    count_write_node_call();
     buf.enter();
     write_node_entered(buf, arena, id);
     buf.leave();
@@ -4996,17 +5024,30 @@ fn write_nary_body(buf: &mut LatexBuffer, arena: &AstArena, body: NodeId) -> boo
 /// ordinary atom where a group makes one (`grouped_body`, with
 /// `atoms::braced_body_is_ordinary`), as TeX sets it: it is written as that
 /// atom, `{{\lneq^{\prime}}_{1}}`.
+///
+/// The body is written once. Its spelling is the same after the separator
+/// before it as in the group, unless the writer asked what the output ended
+/// with before the body wrote anything (a space before leading scripts, which
+/// it puts after a `{`, not after a space): only then is it written again in
+/// the group. Writing every such body twice made the work double with each
+/// level of operators nested in bodies spelled so.
 fn write_bare_body(buf: &mut LatexBuffer, arena: &AstArena, body: NodeId) -> bool {
     let start = buf.len();
+    let enclosing = buf.watch_tail();
     write_node(buf, arena, body);
+    let read_before_body = buf.unwatch_tail(enclosing) == start;
     if !buf.stopped()
         && !matches!(*arena.node(body), CompactNode::MathAtom { .. })
         && crate::ast::atoms::braced_body_is_ordinary(arena, body)
         && buf[start..].trim_start().starts_with('{')
     {
-        buf.truncate_text(start);
-        buf.push('{');
-        write_node(buf, arena, body);
+        if read_before_body {
+            buf.truncate_text(start);
+            buf.push('{');
+            write_node(buf, arena, body);
+        } else {
+            buf.insert_text(start, "{");
+        }
         buf.push('}');
         return false;
     }
@@ -5065,7 +5106,11 @@ fn write_unnamed_nary(
     if is_empty_body(arena, body) {
         return;
     }
-    if (has_visible_prescripts(arena, body) && !buf.ends_with(' '))
+    let unspaced_prescripts = has_visible_prescripts(arena, body) && {
+        buf.note_tail_read();
+        !buf.ends_with(' ')
+    };
+    if unspaced_prescripts
         || (appended_ends_with_letter_command(buf, start, false)
             && node_starts_with_ascii_letter(arena, body))
     {
@@ -5543,8 +5588,10 @@ fn write_text_content(buf: &mut LatexBuffer, text: &str, monospace: bool, bold: 
         // A combining mark would join the brace, math shift or control symbol
         // (`\_`) before it. In literal source text (what `\verb` reads) it is
         // a character like any other.
-        let joins =
-            |buf: &LatexBuffer| buf.ends_with(['{', '}', '$']) || ends_with_control_symbol(buf);
+        let joins = |buf: &mut LatexBuffer| {
+            buf.note_tail_read();
+            buf.ends_with(['{', '}', '$']) || ends_with_control_symbol(buf)
+        };
         if is_joining_mark(ch) && (literal_marks || joins(buf)) {
             write_char_code(buf, ch, "{}");
         } else if ch == '\\' && bold && !monospace {
@@ -8545,5 +8592,77 @@ mod tests {
             assert_eq!(first, expected, "{input}");
             assert_eq!(roundtrip(&first), first, "{input}");
         }
+    }
+
+    /// The writer writes each node of an operator's body that it spells as a
+    /// group of its own once, never doubling the work with each level: an
+    /// operator whose body begins with a group (`\sum {{}_{c}…}`) once wrote
+    /// the body, then wrote it again in the group.
+    #[test]
+    fn write_node_calls_grow_linearly_with_nested_operator_bodies() {
+        // (open, close, deepest nesting the reader accepts)
+        const NESTS: &[(&str, &str, usize)] = &[
+            (
+                "<mmultiscripts><apply><power/><mrow><mo>&#x2211;</mo>",
+                "</mrow><cn>2</cn></apply><mprescripts/><mi>c</mi><none/></mmultiscripts>",
+                32,
+            ),
+            (
+                "<apply><int/><mmultiscripts><munder><mrow>",
+                "</mrow><mo>_</mo></munder><mprescripts/><mi>c</mi><none/></mmultiscripts></apply>",
+                31,
+            ),
+        ];
+        /// The calls `write` makes, panicking as soon as they pass `budget`.
+        fn calls(what: &str, budget: usize, write: impl FnOnce()) -> usize {
+            WRITE_NODE_CALLS.with(|calls| calls.set(0));
+            WRITE_NODE_BUDGET.with(|limit| limit.set(budget));
+            let written = std::panic::catch_unwind(std::panic::AssertUnwindSafe(write));
+            WRITE_NODE_BUDGET.with(|limit| limit.set(usize::MAX));
+            let calls = WRITE_NODE_CALLS.with(std::cell::Cell::get);
+            if let Err(panic) = written {
+                let message = panic
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+                    .or_else(|| panic.downcast_ref::<&str>().copied())
+                    .unwrap_or("");
+                panic!("{what}: {message} ({calls} calls)");
+            }
+            calls
+        }
+        let run = || {
+            let config = Config::default();
+            for &(open, close, depth) in NESTS {
+                let input = format!(
+                    "<math>{}<mi>x</mi>{}</math>",
+                    open.repeat(depth),
+                    close.repeat(depth)
+                );
+                let result = crate::from_mathml(&input).unwrap_or_else(|e| panic!("{open}: {e}"));
+                let expr = crate::reader::mathml::MathmlReader::parse(&input, &config)
+                    .unwrap_or_else(|e| panic!("{open}: {e}"))
+                    .expr;
+                // About six calls a level (`2^depth` times as many before).
+                // The output may nest deeper than its reader reads back: the
+                // writer has done its work when it says so.
+                let budget = 16 * depth;
+                let written = |result: Result<String>| match result {
+                    Ok(_) | Err(crate::Error::LimitExceeded { .. }) => {},
+                    Err(e) => panic!("{e}"),
+                };
+                calls(&format!("{open} (compact)"), budget, || {
+                    written(result.to_latex());
+                });
+                calls(&format!("{open} (tree)"), budget, || {
+                    written(LatexWriter::write(&expr, &config));
+                });
+            }
+        };
+        std::thread::Builder::new()
+            .stack_size(64 << 20)
+            .spawn(run)
+            .unwrap()
+            .join()
+            .unwrap();
     }
 }

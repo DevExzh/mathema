@@ -34,6 +34,9 @@ pub(super) struct LatexBuffer {
     /// the byte limit: kept if a combining mark follows, else the limit is
     /// hit; `usize::MAX` otherwise.
     short_atom_at: usize,
+    /// The least output length at which the writer asked what the output
+    /// ends with, since [`Self::watch_tail`]; `usize::MAX` if it did not.
+    tail_read: usize,
     /// What the output does not keep.
     pub(super) report: LossReport,
     /// The intended LaTeX consumer.
@@ -145,6 +148,7 @@ impl LatexBuffer {
             command_ends: Vec::new(),
             empty_atom_end: usize::MAX,
             short_atom_at: usize::MAX,
+            tail_read: usize::MAX,
             report,
             latex_profile,
             fraction_styles: std::collections::HashMap::new(),
@@ -166,6 +170,34 @@ impl LatexBuffer {
     #[inline]
     pub(super) fn leave(&mut self) {
         self.nesting -= 1;
+    }
+
+    /// Note that the writer is asking what the output ends with, as it is
+    /// now: output written next depends on the text before it. Every question
+    /// whose answer differs after a space and after a `{` must be noted, as
+    /// an operator's body written after its space is put in a group without
+    /// being written again only when no such question was asked at its start
+    /// (`write_bare_body`).
+    #[inline]
+    pub(super) fn note_tail_read(&mut self) {
+        self.tail_read = self.tail_read.min(self.text.len());
+    }
+
+    /// Start noting where the writer asks what the output ends with; returns
+    /// what an enclosing watch noted, for [`Self::unwatch_tail`].
+    #[inline]
+    pub(super) fn watch_tail(&mut self) -> usize {
+        std::mem::replace(&mut self.tail_read, usize::MAX)
+    }
+
+    /// End the watch [`Self::watch_tail`] started, handing what it noted to
+    /// the enclosing one: the least output length at which the writer asked
+    /// what the output ends with, or `usize::MAX`.
+    #[inline]
+    pub(super) fn unwatch_tail(&mut self, enclosing: usize) -> usize {
+        let read = self.tail_read;
+        self.tail_read = enclosing.min(read);
+        read
     }
 
     #[inline]

@@ -1,14 +1,16 @@
 //! Every writer takes time bounded by a polynomial in the nesting of the
-//! shapes below: rows holding only a row and their neighbours. This is no
-//! claim for every shape: the LaTeX writer's `write_expr` still takes time
-//! doubling every three levels of some mixed MathML nestings (`<mrow>` with
-//! `<mo>∑</mo>`, `<apply><power/>`, `<mmultiscripts>` with `<mprescripts/>`),
-//! a known open bug. The UnicodeMath writer once took time
-//! doubling with each level of a row holding only a row
-//! (`\textstyle{\textstyle{…}}`, a MathML `<mrow>` around an `<apply>`,
-//! `<lambda>` or `<mlongdiv>`): a minute at 32 levels, far longer than the age
-//! of the universe at 64. (The exact work bound is a unit test of the writer,
-//! which counts its calls.)
+//! shapes below: rows holding only a row and their neighbours, and operators
+//! whose bodies hold leading scripts. This is no claim for every shape. The
+//! UnicodeMath writer once took time doubling with each level of a row
+//! holding only a row (`\textstyle{\textstyle{…}}`, a MathML `<mrow>` around
+//! an `<apply>`, `<lambda>` or `<mlongdiv>`): a minute at 32 levels, far
+//! longer than the age of the universe at 64. The LaTeX writer once took time
+//! doubling with each level of an operator whose body it writes as a group of
+//! its own (`\sum {{}_{c}…}`, from `<mrow>` with `<mo>∑</mo>` in
+//! `<apply><power/>` in `<mmultiscripts>` with `<mprescripts/>`), as it wrote
+//! the body, then wrote it again in the group: over a minute at 28 levels.
+//! (The exact work bounds are unit tests of the writers, which count their
+//! calls.)
 
 use std::sync::mpsc;
 use std::time::Duration;
@@ -56,6 +58,18 @@ const NESTS: &[(&str, &str, &str, usize)] = &[
         "<mrow><mlongdiv><mn>1</mn><mn>2</mn>",
         "</mlongdiv></mrow>",
         63,
+    ),
+    (
+        "mathml",
+        "<mmultiscripts><apply><power/><mrow><mo>&#x2211;</mo>",
+        "</mrow><cn>2</cn></apply><mprescripts/><mi>c</mi><none/></mmultiscripts>",
+        32,
+    ),
+    (
+        "mathml",
+        "<apply><int/><mmultiscripts><munder><mrow>",
+        "</mrow><mo>_</mo></munder><mprescripts/><mi>c</mi><none/></mmultiscripts></apply>",
+        31,
     ),
 ];
 
