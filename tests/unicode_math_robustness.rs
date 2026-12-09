@@ -492,6 +492,30 @@ fn a_run_with_glyphs_of_other_classes_stays_one_atom() {
     );
 }
 
+/// The reader takes a group around an n-aryand for grouping only (`∑ 〖a+b〗`),
+/// so no spelling of an ordinary run of operator glyphs reads back as the
+/// run there: `\prod\mathord{==}` was written `∏ 〖==〗` and read back as two
+/// relations, with no loss reported. The loss is reported now.
+#[test]
+fn a_glyph_run_as_an_naryand_is_reported_lost() {
+    for (input, written) in [
+        (r"\prod\mathord{==}", "∏ 〖==〗"),
+        (r"\sum\mathord{==}", "∑ 〖==〗"),
+        (r"\int\mathord{\mathord{=}\partial}", "∫ =∂"),
+        (r"\int\mathord{\mathord{=}\partial} x", "∫ =∂ x"),
+    ] {
+        let (um, diagnostics) = mathema::from_latex(input)
+            .unwrap()
+            .to_unicode_math_with_diagnostics()
+            .unwrap();
+        assert_eq!(um, written, "{input}");
+        assert!(
+            diagnostics.iter().any(|d| d.message.contains("n-aryand")),
+            "{input}: {diagnostics:?}"
+        );
+    }
+}
+
 /// An n-ary operator whose n-aryand is a space, after primes in a
 /// superscript (`<msup><mi>x</mi><mrow><mo>′</mo><mo>∫</mo><mspace/></mrow>`),
 /// was written with the primes split off, `x′^(∫ \u{2009})`. The reader

@@ -805,6 +805,13 @@ fn unicode_math_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
                 |delimiter| lone_delimiter_loss(*atom_type, delimiter),
             ),
         ),
+        // The reader takes a group around an n-aryand for grouping only
+        // (`∑ 〖a+b〗`): an ordinary run of operator glyphs, written in its
+        // group, is read back there as its glyphs (`∏ 〖==〗` as two
+        // relations).
+        CompactNode::Nary { body, .. } if naryand_glyph_run(arena, *body).is_some() => Some(
+            "UnicodeMath has no n-aryand of one ordinary run of operator glyphs; its glyphs are read back apart".into(),
+        ),
         CompactNode::Symbol(kind, sid) => symbol_loss(*kind, arena.str_val(*sid)),
         CompactNode::Overscript { over, movable_limits: true, .. } if !is_overunder_line(arena, *over) => Some(
             "UnicodeMath uses a superscript for a movable upper bound; placement depends on its base".into(),
@@ -2242,6 +2249,27 @@ fn is_ordinary_glyph_run(kind: SymbolKind, glyph: &str) -> bool {
         && glyph.len() > 1
         && crate::unicode::operators::is_glyph_run(glyph)
         && crate::reader::unicode_math::reads_ordinary_glyph_run(glyph)
+}
+
+/// The glyphs of an n-aryand `body` that is an [ordinary glyph
+/// run](is_ordinary_glyph_run), which no spelling reads back as one there.
+fn naryand_glyph_run(arena: &AstArena, body: NodeId) -> Option<&str> {
+    match *arena.node(select_mathchoice_c(arena, body, MathStyle::Text)) {
+        CompactNode::Symbol(kind, sid) if is_ordinary_glyph_run(kind, arena.str_val(sid)) => {
+            Some(arena.str_val(sid))
+        },
+        _ => None,
+    }
+}
+
+/// Whether an ordinary glyph run as an n-aryand, which no spelling reads
+/// back there (see [`naryand_glyph_run`]) and which is reported lost, is
+/// written bare: a run with glyphs in groups of their own
+/// (`〖〖=〗∂〗`) reads back there as those groups, no better than bare.
+/// A run its plain group reads back elsewhere keeps that group.
+fn naryand_run_written_bare(glyph: &str) -> bool {
+    use crate::reader::unicode_math::{GlyphRunSpelling, glyph_run_spelling};
+    glyph_run_spelling(glyph) == GlyphRunSpelling::GroupedGlyphs
 }
 
 /// Write an [ordinary glyph run](is_ordinary_glyph_run) as TeX's group
@@ -6759,6 +6787,11 @@ fn write_naryand(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle, g
         write_nodes_tracking(out, children, style, Some(&mut applied));
     } else if matches!(node, MathNode::Nary { .. }) {
         write_nary(out, node, style, grouped);
+    } else if let MathNode::Symbol(kind, glyph) = node
+        && is_ordinary_glyph_run(*kind, glyph)
+        && naryand_run_written_bare(glyph)
+    {
+        out.push_str(glyph);
     } else {
         write_node(out, node, style);
     }
@@ -6876,6 +6909,11 @@ fn write_naryand_c(
         true
     } else if matches!(*arena.node(id), CompactNode::Nary { .. }) {
         write_nary_c(out, arena, id, style, grouped);
+        false
+    } else if let Some(glyph) = naryand_glyph_run(arena, id)
+        && naryand_run_written_bare(glyph)
+    {
+        out.push_str(glyph);
         false
     } else {
         write_node_c(out, arena, id, style);
@@ -10189,6 +10227,37 @@ mod tests {
         let out = broken(&run);
         assert_eq!(out.len(), run.len() + 2 * 20_000 + 1);
         assert!(out.ends_with("c os ec os"));
+    }
+
+    /// An ordinary glyph run as an n-aryand, whose group the reader takes
+    /// for grouping only, is reported lost; one whose glyphs need groups of
+    /// their own is written bare there.
+    #[test]
+    fn a_glyph_run_naryand_is_reported_lost() {
+        for (source, written) in [
+            (r"\prod\mathord{==}", "∏ 〖==〗"),
+            (r"\int\mathord{\mathord{=}\partial}", "∫ =∂"),
+            (
+                r"\int\mathchoice{\mathord{==}}{\mathord{==}}{x}{x}",
+                "∫ 〖==〗",
+            ),
+        ] {
+            let (um, diagnostics) = crate::from_latex(source)
+                .unwrap()
+                .to_unicode_math_with_diagnostics()
+                .unwrap();
+            assert_eq!(um, written, "{source}");
+            assert!(
+                diagnostics.iter().any(|d| d.message.contains("n-aryand")),
+                "{source}: {diagnostics:?}"
+            );
+            let (compact, heap) = choice_latex(source, DisplayStyle::Inline);
+            assert_eq!(
+                (compact.as_str(), heap.as_str()),
+                (written, written),
+                "{source}"
+            );
+        }
     }
 
     /// A run of glyphs of other classes than ordinary, made one ordinary

@@ -1427,6 +1427,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reported (a fuzz input of `fuzz_unicode_math_roundtrip`). Each glyph of
   such a run that is not an ordinary symbol of its own is now written in a
   group of its own inside the run's group (`〖〖=〗∂〗`).
+- UnicodeMath reports the loss of an n-aryand that is one ordinary run of
+  operator glyphs. The reader takes a group around an n-aryand for grouping
+  only, so `\prod\mathord{==}`, written `∏ 〖==〗`, read back as two
+  relations with no loss reported, and no spelling reads back as the run
+  there. A run whose glyphs need groups of their own is written bare, as
+  before (`∫ =∂`).
 - UnicodeMath keeps a prime in a run of operator glyphs made one ordinary
   atom. `〖! ′ †〗` is the one ordinary symbol `!′†`, but in `〖!′†〗` the prime
   is a superscript on `!`, and it was written bare, `!′†`, with no loss
