@@ -2208,6 +2208,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`\hat{\hat{…}}`) for `write_expr`; the most is now 1.33 MiB.
   `tests/stack_budget.rs` fails with the name of the input and stage when a
   change takes the margin away; CI runs it unoptimized and optimized.
+- The UnicodeMath writer took time doubling with each level of a row holding
+  only a row: it asked such a row for the edges it starts and ends with, and
+  each question asked the inner row both again. Nested style switches
+  (`\textstyle{` 31 deep took 21 s, from LaTeX or MathML `<mstyle>`) and, in
+  `write_expr`, MathML `<apply>`, `<lambda>` or `<mlongdiv>` nested in `<mrow>`
+  (110 s at 32 deep) could keep a conversion running for hours within the
+  default depth limit. Such a row is now asked once for both edges, so the
+  work grows with the square of the nesting at most (depth 64: under a
+  millisecond). Output is unchanged.
 
 - **Fixed a stack-overflow denial-of-service in the MTEF reader.** Deeply
   nested MTEF input (PILE/template/line recursion) had no parse-depth limit and
