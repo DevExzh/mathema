@@ -2181,6 +2181,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- The LaTeX reader took time quadratic in a run of numbers parted only by
+  white space (`1 2 3 …`, with tabs or line endings too): each number looked
+  ahead to the end of the run for a U+2061 FUNCTION APPLICATION after it, then
+  kept only itself, so the next looked again. 16,000 numbers took 0.4 s and
+  the most `Config::max_nodes` allows over an hour. A run of the commands TeX
+  adds nothing to the list for (`\relax`, `\nonumber`, `\notag`), which each
+  looked ahead for a script after the run, did the same. Both are now read in
+  linear time (64,000 numbers in 4 ms), with the same output.
 - A MATRIX record could make the MTEF reader allocate every declared cell
   without reading input (a 128 KiB input used about 1.9 GB). Cells are now
   only created for records that are present, and node count and nesting depth

@@ -27,6 +27,7 @@ pub(super) struct Buffers {
 impl LatexCompactParser {
     /// Start reading the whole text.
     pub(super) fn open_text(&mut self, text: &str) {
+        self.forget_runs();
         self.buffers.open.clear();
         self.buffers
             .open
@@ -35,6 +36,7 @@ impl LatexCompactParser {
 
     /// Start reading `text`, which the command at `origin` is rewritten to.
     pub(super) fn open_buffer(&mut self, origin: &str, text: &str) {
+        self.forget_runs();
         let place = self.place(origin);
         let next = u32::try_from(self.buffers.numbers.len() + 1).unwrap_or(u32::MAX);
         let number = *self.buffers.numbers.entry(place).or_insert(next);
@@ -45,7 +47,27 @@ impl LatexCompactParser {
 
     /// Stop reading the innermost text.
     pub(super) fn close_buffer(&mut self) {
+        self.forget_runs();
         self.buffers.open.pop();
+    }
+
+    /// Forget the runs noted in the text being parsed, whose addresses
+    /// another text may come to have. A noted run is keyed by address, which
+    /// is sound only because every text is opened and closed through these
+    /// methods: code that parses a new text must open it here too.
+    fn forget_runs(&mut self) {
+        self.digit_run = None;
+        self.transparent_run.set((0, 0, 0));
+    }
+
+    /// Whether `text` is in the innermost text being parsed, which no other
+    /// text is at the address of while it is.
+    pub(super) fn in_open_buffer(&self, text: &str) -> bool {
+        let address = text.as_ptr() as usize;
+        self.buffers
+            .open
+            .last()
+            .is_some_and(|&(start, len, _)| address >= start && address + text.len() <= start + len)
     }
 
     /// The place `text`, of a text that is being parsed, starts at. The end of
