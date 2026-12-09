@@ -860,6 +860,11 @@ fn symbol_loss(kind: SymbolKind, text: &str) -> Option<String> {
     let mut chars = text.chars();
     let ch = chars.next()?;
     if chars.next().is_some() {
+        // An ordinary run of operator glyphs written in its group, which
+        // reads back as the one symbol (`〖==〗`).
+        if is_ordinary_glyph_run(kind, text) {
+            return None;
+        }
         // Even an operator followed by a combining accent becomes two AST nodes.
         return Some(
             "UnicodeMath cannot preserve a multi-character symbol as one operator token".into(),
@@ -2224,6 +2229,31 @@ fn write_middle(out: &mut dyn UnicodeSink, delim: &str) {
     }
 }
 
+/// Whether a symbol is a run of operator glyphs made one ordinary atom
+/// (`〖==〗`, TeX's `{==}` and `\mathord{==}`, MathML's
+/// `<mo data-mjx-texclass="ORD">==</mo>`) that is read back from its group.
+/// Bare, the reader would read each glyph as an operator of its own (`==` is
+/// two relations), so it is written in that group (see
+/// [`write_glyph_run_group`]). A run the reader reads otherwise even in a
+/// group (`〖..〗` is two spaced punctuation marks) is written bare, as
+/// before, and reported.
+fn is_ordinary_glyph_run(kind: SymbolKind, glyph: &str) -> bool {
+    kind == SymbolKind::Ordinary
+        && glyph.len() > 1
+        && crate::unicode::operators::is_glyph_run(glyph)
+        && crate::reader::unicode_math::reads_ordinary_glyph_run(glyph)
+}
+
+/// Write an [ordinary glyph run](is_ordinary_glyph_run) as TeX's group
+/// around its glyphs, an ordinary atom (UTN #28 section 3.18).
+#[cold]
+#[inline(never)]
+fn write_glyph_run_group(out: &mut dyn UnicodeSink, glyph: &str) {
+    out.push('〖');
+    out.push_str(glyph);
+    out.push('〗');
+}
+
 /// The glyph of a separator a pair of delimiters of fixed size holds
 /// (`├0(║0┤0)`): the reader takes it as an ordinary symbol, which written
 /// bare would read back as a letter or number.
@@ -3111,11 +3141,13 @@ fn group_script(out: &mut dyn UnicodeSink, start: usize, base: bool) -> bool {
 }
 
 /// Whether a symbol of a list is written as its glyph: not a literal
-/// (`\/`), a name to quote or a separator glyph (see [`fixed_middle`]).
+/// (`\/`), a name to quote, a separator glyph (see [`fixed_middle`]) or an
+/// ordinary run of operator glyphs (see [`is_ordinary_glyph_run`]).
 #[inline]
 fn writes_bare_symbol(kind: SymbolKind, glyph: &str) -> bool {
     !is_literal_symbol(glyph)
-        && (kind != SymbolKind::Ordinary || fixed_middle(kind, glyph).is_none())
+        && (kind != SymbolKind::Ordinary
+            || fixed_middle(kind, glyph).is_none() && !is_ordinary_glyph_run(kind, glyph))
         && !quotes_name(glyph)
 }
 
@@ -3273,6 +3305,9 @@ fn write_node(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
         // As a name (`′\┤0`).
         MathNode::Symbol(_, s) if quotes_name(s) => write_quoted_text(out, s),
         MathNode::Symbol(kind, s) if fixed_middle(*kind, s).is_some() => write_lone_middle(out, s),
+        MathNode::Symbol(kind, s) if is_ordinary_glyph_run(*kind, s) => {
+            write_glyph_run_group(out, s)
+        },
         MathNode::Symbol(_, s) => out.push_str(s),
         MathNode::Text(_, s) => write_quoted_text(out, s),
         MathNode::StyleSwitch(_) | MathNode::SizeSwitch(_) | MathNode::LineBreak => {},
@@ -4222,6 +4257,8 @@ fn write_accent_base(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyl
         MathNode::Row(children) => !children.is_empty(),
         MathNode::Styled(_, children) => children.len() > 1,
         MathNode::Space(_) | MathNode::ExplicitSpace { .. } => true,
+        // A group the accent would take the glyphs of (`〖〖==〗〗̂`).
+        MathNode::Symbol(kind, glyph) => is_ordinary_glyph_run(*kind, glyph),
         MathNode::Subscript { .. }
         | MathNode::Superscript { .. }
         | MathNode::SubSup { .. }
@@ -4265,6 +4302,8 @@ fn write_accent_base_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, 
         CompactNode::Row(span) => !span.is_empty(),
         CompactNode::Styled(_, span) => arena.children(span).len() > 1,
         CompactNode::Space(_) => true,
+        // A group the accent would take the glyphs of (`〖〖==〗〗̂`).
+        CompactNode::Symbol(kind, sid) => is_ordinary_glyph_run(kind, arena.str_val(sid)),
         CompactNode::Subscript { .. }
         | CompactNode::Superscript { .. }
         | CompactNode::SubSup { .. }
@@ -7311,6 +7350,9 @@ fn write_node_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
         CompactNode::Symbol(kind, sid) if fixed_middle(kind, arena.str_val(sid)).is_some() => {
             write_lone_middle(out, arena.str_val(sid));
         },
+        CompactNode::Symbol(kind, sid) if is_ordinary_glyph_run(kind, arena.str_val(sid)) => {
+            write_glyph_run_group(out, arena.str_val(sid));
+        },
         CompactNode::Symbol(_, sid) => out.push_str(arena.str_val(sid)),
         CompactNode::Text(_, sid) => write_quoted_text(out, arena.str_val(sid)),
         CompactNode::Space(r) => {
@@ -9411,6 +9453,50 @@ mod tests {
         let compact = parsed.to_unicode_math().unwrap();
         let heap = UnicodeMathWriter::write(&parsed.expr(), &config).unwrap();
         (compact, heap)
+    }
+
+    /// An ordinary run of operator glyphs (`\mathord{==}`, and what the
+    /// normalizer makes of `〖==〗`) is written in its group: bare, `==` is
+    /// two relations (`fuzz_unicode_math_roundtrip`, `〖==〗`).
+    #[test]
+    fn ordinary_glyph_runs_are_written_in_a_group() {
+        for (source, written) in [
+            (r"\mathord{==}", "〖==〗"),
+            (r"a\mathord{<=}b", "a〖<=〗b"),
+            (r"\mathord{:=}", "〖:=〗"),
+            (r"\mathord{+-}", "〖+−〗"),
+            (r"\mathord{!!}", "〖!!〗"),
+            (r"\mathord{\approx\approx}", "〖≈≈〗"),
+            // A base, an accent's too, is a group around the group.
+            (r"\mathord{==}^2", "〖〖==〗〗^2"),
+            (r"\hat{\mathord{==}}", "〖〖==〗〗\u{302}"),
+            (r"\underset{x}{\mathord{==}}", "〖〖==〗〗┬x"),
+            (r"x^{\mathord{==}}", "x^(〖==〗)"),
+            // Another class has no spelling, and is reported.
+            (r"\mathrel{==}", "=="),
+        ] {
+            let (compact, heap) = choice_latex(source, DisplayStyle::Inline);
+            assert_eq!(compact, written, "{source}");
+            assert_eq!(heap, written, "{source}");
+        }
+        for run in ["==", "<=", ":=", "+-", "!!", "=:", "≈≈", "→→"] {
+            let source = format!("〖{run}〗");
+            let read = crate::from_unicode_math(&source).unwrap();
+            let (written, losses) = read.to_unicode_math_with_diagnostics().unwrap();
+            assert_eq!(written, source);
+            assert!(losses.is_empty(), "{source}: {losses:?}");
+            assert!(crate::reader::unicode_math::reads_ordinary_glyph_run(run));
+        }
+        // What is lost is reported: a run of another class, and one the
+        // reader reads otherwise (`〖...〗` is three spaced punctuation marks).
+        for source in [r"\mathrel{==}", r"\mathord{...}"] {
+            let read = crate::from_latex(source).unwrap();
+            let (_, losses) = read.to_unicode_math_with_diagnostics().unwrap();
+            assert!(!losses.is_empty(), "{source}");
+        }
+        assert!(!crate::reader::unicode_math::reads_ordinary_glyph_run(
+            "..."
+        ));
     }
 
     #[test]

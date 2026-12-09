@@ -1424,6 +1424,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`\num{1.2\pm0.1}` is `1.2(1)`), drop a zero exponent (`1.2e0` is 1.2) and
   an explicit trailing decimal marker, read `d`/`D` exponents, read
   `\num{e3}` as 10³ (it was `×10³`) and ignore spaces between digits.
+- UnicodeMath keeps a run of operator glyphs that is one ordinary atom as
+  one. `〖==〗` is TeX's `{==}`, read as one ordinary symbol (MathML
+  `<mo data-mjx-texclass="ORD">==</mo>`, LaTeX `\mathord{==}`), but it was
+  written bare, `==`, which reads back as two relations; `〖<=〗`, `〖:=〗`,
+  `〖+-〗`, `〖!!〗` and `〖≈≈〗` did the same, with no loss reported (a fuzz
+  input of `fuzz_unicode_math_roundtrip`). Such a run is now written in its
+  group (`〖〖==〗〗^2` as a base, `〖〖==〗〗̂` under an accent), from
+  UnicodeMath, LaTeX and MathML alike, and no longer reported as lost. A run
+  that even its group does not read back as one symbol (`<mo>..</mo>`, two
+  spaced punctuation marks in UnicodeMath) is written as before and reported.
 - Writing UnicodeMath after an escaped backslash (`\\`) no longer takes its
   second backslash as an escape of what follows. Before a math digit
   (`x\\𝟿\\`) that stepped one byte into the digit and panicked; before
