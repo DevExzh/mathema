@@ -248,7 +248,7 @@ const LATEX_CORPUS: &[&str] = &[
     r"1.1 1.1{}_{a} {{}_{b}c}",
     r"1.1 1.1{}_{a}{}_{b}",
     r"\{^{22}{}^{\prime}",
-    r"\intop$_\n$0 01111.1 01.1 01 _$_\nolimits$_'_'ab1",
+    r"\intop$_\n$0 01111.1 01.1 01 _$_\nolimits$_'{}_'ab1",
     r"\sum_{\substack{i=10 \\ j=20}} a_{ij}",
     r"\idotsint_{22}",
     r"\int\cdots\int_{22}",

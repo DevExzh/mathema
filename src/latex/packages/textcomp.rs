@@ -12,22 +12,13 @@ use super::SymbolClass;
 
 /// Builtin macros contributed by this package: `(name, param_count, body)`.
 ///
-/// `\textsuperscript{<arg>}` raises its argument. Because macros are expanded by
-/// the preprocessor *before* parsing, the body cannot inspect the preceding
-/// atom directly — but it does not need to. Expanding to `^{#1}` simply emits a
-/// raw `^` superscript token into the stream, which the parser then attaches to
-/// whatever atom precedes the command, exactly as a hand-written `x^{2}` would.
-/// This fixes the previous empty-base bug (`x\textsuperscript{2}` used to yield
-/// `<mi>x</mi><msup><mrow></mrow><mn>2</mn></msup>`; it now yields the correct
-/// `<msup><mi>x</mi><mn>2</mn></msup>`).
-///
-/// Limitation: when `\textsuperscript` has no preceding atom (e.g. at the start
-/// of input), the `^` still falls back to an empty base — the same graceful
-/// degradation a bare `^{2}` would produce. Real textcomp also renders its
-/// argument in text mode; we keep `^{#1}` (rather than `^{\text{#1}}`) because
-/// it produces the cleanest, least-wrong MathML for the common `x\textsuperscript{n}`
-/// case while still attaching to the preceding atom.
-pub const MACROS: &[(&str, u8, &str)] = &[("textsuperscript", 1, "^{#1}")];
+/// `\textsuperscript{<arg>}` raises its argument. In math, LaTeX's
+/// `\@textsuperscript` is `{\ensuremath{^{\mbox{…}}}}`: a group holding a
+/// superscript on an empty base, so it never takes the preceding atom as its
+/// base and never makes a double superscript (`x^1\textsuperscript{2}` is
+/// valid TeX). It expands to `{^{#1}}` for that reason. Real textcomp also
+/// sets its argument in text; it is kept as math here.
+pub const MACROS: &[(&str, u8, &str)] = &[("textsuperscript", 1, "{^{#1}}")];
 
 /// Symbol entries for the parser fallback: `(command_name, unicode_str, class)`.
 pub const SYMBOLS: &[(&str, &str, SymbolClass)] = &[
@@ -150,14 +141,15 @@ mod tests {
 
     #[test]
     fn superscript_macro() {
-        // `\textsuperscript` now anchors to the PRECEDING atom rather than an
-        // empty base: `x\textsuperscript{2}` -> `<msup><mi>x</mi><mn>2</mn></msup>`.
+        // As in LaTeX, a group holding a superscript on an empty base: it is
+        // no script of `x`, so it is never a second superscript of `x`.
         let mathml = to_mathml("x\\textsuperscript{2}");
-        assert!(mathml.contains("msup"), "expected msup, got: {mathml}");
         assert!(
-            !mathml.contains("<mrow></mrow>"),
-            "superscript should anchor to `x`, not an empty base: {mathml}"
+            mathml.contains("<msup><mrow></mrow><mn>2</mn></msup>"),
+            "{mathml}"
         );
+        assert!(crate::from_latex("x^1\\textsuperscript{2}").is_ok());
+        assert!(crate::from_latex("x^1 \\textsuperscript{2}'").is_ok());
     }
 
     #[test]

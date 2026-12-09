@@ -8119,7 +8119,15 @@ mod tests {
             r"\int$$_p_'?",
             "'\n=\r\\intop\r\n\r\r\r\n\n$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$'_\n=\r\\intop\r\n\r\r\r\r\n\r\r\r\n\n\r\n\n\n\r_'?",
         ] {
-            let mut parsed = LatexReader::parse_compact(input, &config).unwrap();
+            // `_p_'` is TeX's double subscript: rejected when strict, and
+            // read on an empty base when lenient.
+            assert_eq!(
+                LatexReader::parse_compact(input, &config).is_err(),
+                input.contains("_p_"),
+                "{input:?}"
+            );
+            let lenient = Config::default().with_strictness(crate::Strictness::Lenient);
+            let mut parsed = LatexReader::parse_compact(input, &lenient).unwrap();
             crate::ast::normalize::normalize_compact_expr(&mut parsed.expr).unwrap();
             let first = LatexWriter::write_compact(&parsed.expr, &config).unwrap();
             let mut reparsed = LatexReader::parse_compact(&first, &config).unwrap();
