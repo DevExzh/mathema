@@ -5680,8 +5680,11 @@ fn write_word_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId) {
 /// they would read as a function name with what follows (`i nf(x)`).
 #[inline]
 fn break_function_names(out: &mut dyn UnicodeSink, from: usize, to: usize) {
-    // A name has two letters at least.
-    if to.saturating_sub(from) >= 2 {
+    // A name has two letters at least; a one-letter word may make one with
+    // the letters written after it (`l` before `n_2`).
+    if to.saturating_sub(from) >= 2
+        || (to > from && out.as_bytes().get(to).is_some_and(u8::is_ascii_alphabetic))
+    {
         break_function_names_in(out, from, to);
     }
 }
@@ -10270,6 +10273,14 @@ mod tests {
         ] {
             assert_eq!(broken(word), written, "{word}");
         }
+        // A one-letter word is broken from the letters written after it
+        // where they make a name (`l` before `n_2`).
+        let mut out = "ln_2".to_owned();
+        super::break_function_names(&mut out, 0, 1);
+        assert_eq!(out, "l n_2");
+        let mut out = "xn_2".to_owned();
+        super::break_function_names(&mut out, 0, 1);
+        assert_eq!(out, "xn_2");
         // Letters from `to` on are a name written after the word, kept
         // whole: `exp` before `lim` is broken, and `p` kept from `lim`.
         let mut out = "explim^2".to_owned();

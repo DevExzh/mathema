@@ -460,6 +460,26 @@ fn letters_broken_before_a_name_end_in_no_name() {
     }
 }
 
+/// A letter before a letter with a script makes a function name with it
+/// (`ln_n` reads as the function `ln` with a subscript): `l{n}_{n}` was
+/// written so, with no loss reported. A one-letter word is now broken from
+/// the letters after it as a longer word is.
+#[test]
+fn a_letter_before_a_scripted_letter_makes_no_name() {
+    for (input, written) in [
+        ("ln_{n}", "l n_n"),
+        ("l{n}^{2}", "l n^2"),
+        ("xn_2", "xn_2"),
+        (
+            r"ln_{'}\mathord{\mathord{=}\partial}_{n}",
+            "l n_(〖〗′)〖〖〖=〗∂〗〗_n",
+        ),
+    ] {
+        assert_eq!(settles_from(input, Format::LaTeX), written, "{input}");
+    }
+    assert_eq!(settles("l n_n"), "l n_n");
+}
+
 /// A run of operator glyphs that is one ordinary atom but holds glyphs of
 /// other classes (`\mathord{\mathord{=}\partial}`, the symbol `=∂`) is not
 /// read back from its plain group, `〖=∂〗`, whose `=` is a relation spaced

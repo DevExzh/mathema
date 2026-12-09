@@ -1427,6 +1427,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reported (a fuzz input of `fuzz_unicode_math_roundtrip`). Each glyph of
   such a run that is not an ordinary symbol of its own is now written in a
   group of its own inside the run's group (`〖〖=〗∂〗`).
+- UnicodeMath breaks a letter from a letter with a script after it where
+  the two make a function name. `l{n}_{n}` was written `ln_n`, which reads
+  back as the function `ln` with a subscript, with no loss reported; it is
+  now written `l n_n`, as a longer run of letters was already broken.
 - UnicodeMath reports the loss of an n-aryand that is one ordinary run of
   operator glyphs. The reader takes a group around an n-aryand for grouping
   only, so `\prod\mathord{==}`, written `∏ 〖==〗`, read back as two
