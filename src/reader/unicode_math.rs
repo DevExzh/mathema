@@ -4100,18 +4100,38 @@ pub(crate) fn reads_as_text_uncached(c: char) -> Option<bool> {
     }
 }
 
-/// Whether `〖run〗` is read back as `run`, one ordinary symbol: TeX's
-/// group around a run of operator glyphs (`〖==〗`, `〖≈≈〗`), which the
-/// normalizer settles into one symbol where TeX sets the glyphs unspaced.
-/// Not where the reader takes them otherwise: `〖...〗` is three
-/// punctuation marks, spaced, and `〖//〗` text.
-/// The last answer is kept: the writer asks about a symbol more than once.
+/// Whether a group around `run` is read back as `run`, one ordinary symbol:
+/// TeX's group around a run of operator glyphs (`〖==〗`, `〖≈≈〗`), which
+/// the normalizer settles into one symbol where TeX sets the glyphs
+/// unspaced. Not where the reader takes them otherwise: `〖...〗` is three
+/// punctuation marks, spaced, and `〖//〗` text. See
+/// [`glyph_run_spelling`] for the group.
+pub(crate) fn reads_ordinary_glyph_run(run: &str) -> bool {
+    glyph_run_spelling(run) != GlyphRunSpelling::None
+}
+
+/// How a run of operator glyphs is written so that it reads back as one
+/// ordinary symbol (see [`reads_ordinary_glyph_run`]).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum GlyphRunSpelling {
+    /// No group reads back as the run.
+    None,
+    /// In a group (`〖==〗`).
+    Group,
+    /// In a group, with each glyph that is no ordinary symbol of its own in
+    /// a group of its own too, an ordinary atom (`〖〖=〗∂〗`): glyphs of
+    /// other classes beside each other are spaced, and do not make a run.
+    GroupedGlyphs,
+}
+
+/// [`GlyphRunSpelling`] of `run`. The last answer is kept: the writer asks
+/// about a symbol more than once.
 #[cold]
 #[inline(never)]
-pub(crate) fn reads_ordinary_glyph_run(run: &str) -> bool {
+pub(crate) fn glyph_run_spelling(run: &str) -> GlyphRunSpelling {
     thread_local! {
-        static LAST: std::cell::RefCell<(String, bool)> =
-            const { std::cell::RefCell::new((String::new(), false)) };
+        static LAST: std::cell::RefCell<(String, GlyphRunSpelling)> =
+            const { std::cell::RefCell::new((String::new(), GlyphRunSpelling::None)) };
     }
     let cached = LAST
         .try_with(|last| {
@@ -4123,7 +4143,20 @@ pub(crate) fn reads_ordinary_glyph_run(run: &str) -> bool {
     if let Some(answer) = cached {
         return answer;
     }
-    let answer = read_ordinary_glyph_run(run);
+    // Whether `spelling` reads back as the run; a grouped glyph spelling
+    // with no glyph grouped is the plain group, already asked about.
+    let reads = |spelling| {
+        let mut source = String::with_capacity(run.len() + 12);
+        let grouped = write_glyph_run(&mut source, run, spelling);
+        (spelling == GlyphRunSpelling::Group || grouped) && reads_glyph_run(&source, run)
+    };
+    let answer = if reads(GlyphRunSpelling::Group) {
+        GlyphRunSpelling::Group
+    } else if reads(GlyphRunSpelling::GroupedGlyphs) {
+        GlyphRunSpelling::GroupedGlyphs
+    } else {
+        GlyphRunSpelling::None
+    };
     let _ = LAST.try_with(|last| {
         if let Ok(mut last) = last.try_borrow_mut() {
             last.0.clear();
@@ -4134,13 +4167,30 @@ pub(crate) fn reads_ordinary_glyph_run(run: &str) -> bool {
     answer
 }
 
-/// [`reads_ordinary_glyph_run`], asking the reader.
-fn read_ordinary_glyph_run(run: &str) -> bool {
-    let mut source = String::with_capacity(run.len() + 6);
-    source.push('〖');
-    source.push_str(run);
-    source.push('〗');
-    let Ok(mut result) = UnicodeMathReader::parse_compact_located(&source, &Config::default())
+/// Write `run` with its `spelling` to `out`. Returns whether a glyph has a
+/// group of its own.
+pub(crate) fn write_glyph_run(out: &mut String, run: &str, spelling: GlyphRunSpelling) -> bool {
+    out.push('〖');
+    let mut grouped = false;
+    for glyph in run.chars() {
+        if spelling == GlyphRunSpelling::GroupedGlyphs
+            && classify_unicode_symbol(glyph) != SymbolKind::Ordinary
+        {
+            grouped = true;
+            out.push('〖');
+            out.push(glyph);
+            out.push('〗');
+        } else {
+            out.push(glyph);
+        }
+    }
+    out.push('〗');
+    grouped
+}
+
+/// Whether the reader reads `source` as `run`, one ordinary symbol.
+fn reads_glyph_run(source: &str, run: &str) -> bool {
+    let Ok(mut result) = UnicodeMathReader::parse_compact_located(source, &Config::default())
     else {
         return false;
     };

@@ -1420,6 +1420,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   again, and `HliminPr` was written `Hlim in Pr`, whose `lim` reads back as a
   function. Both sides of each break are now checked, in time linear in the
   run (`Hl im in Pr`).
+- UnicodeMath keeps a run of operator glyphs made one ordinary atom whose
+  plain group reads back otherwise. `\mathord{\mathord{=}\partial}` (and
+  `〖〖=〗∂〗`) is the one ordinary symbol `=∂`, but `〖=∂〗` reads as a
+  relation spaced from `∂`, and it was written bare, `=∂`, with no loss
+  reported (a fuzz input of `fuzz_unicode_math_roundtrip`). Each glyph of
+  such a run that is not an ordinary symbol of its own is now written in a
+  group of its own inside the run's group (`〖〖=〗∂〗`).
 - UnicodeMath keeps a run of operator glyphs that is one ordinary atom as
   one. `〖==〗` is TeX's `{==}`, read as one ordinary symbol (MathML
   `<mo data-mjx-texclass="ORD">==</mo>`, LaTeX `\mathord{==}`), but it was

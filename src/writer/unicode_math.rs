@@ -2249,9 +2249,20 @@ fn is_ordinary_glyph_run(kind: SymbolKind, glyph: &str) -> bool {
 #[cold]
 #[inline(never)]
 fn write_glyph_run_group(out: &mut dyn UnicodeSink, glyph: &str) {
-    out.push('〖');
-    out.push_str(glyph);
-    out.push('〗');
+    use crate::reader::unicode_math::{GlyphRunSpelling, glyph_run_spelling, write_glyph_run};
+    match glyph_run_spelling(glyph) {
+        // A glyph of another class has a group of its own (`〖〖=〗∂〗`).
+        GlyphRunSpelling::GroupedGlyphs => {
+            let mut written = String::with_capacity(glyph.len() + 12);
+            write_glyph_run(&mut written, glyph, GlyphRunSpelling::GroupedGlyphs);
+            out.push_str(&written);
+        },
+        _ => {
+            out.push('〖');
+            out.push_str(glyph);
+            out.push('〗');
+        },
+    }
 }
 
 /// The glyph of a separator a pair of delimiters of fixed size holds
@@ -10160,5 +10171,20 @@ mod tests {
         let out = broken(&run);
         assert_eq!(out.len(), run.len() + 2 * 20_000 + 1);
         assert!(out.ends_with("c os ec os"));
+    }
+
+    /// A run of glyphs of other classes than ordinary, made one ordinary
+    /// atom, is spelled with those glyphs in groups of their own where its
+    /// plain group does not read back as the run.
+    #[test]
+    fn glyph_runs_take_the_spelling_that_reads_back() {
+        use crate::reader::unicode_math::{GlyphRunSpelling, glyph_run_spelling};
+        assert_eq!(glyph_run_spelling("=="), GlyphRunSpelling::Group);
+        assert_eq!(glyph_run_spelling("=∂"), GlyphRunSpelling::GroupedGlyphs);
+        assert_eq!(glyph_run_spelling("+=∂"), GlyphRunSpelling::GroupedGlyphs);
+        assert_eq!(glyph_run_spelling("..."), GlyphRunSpelling::None);
+        let (compact, heap) = choice_latex(r"\mathord{\mathord{=}\partial}", DisplayStyle::Inline);
+        assert_eq!(compact, "〖〖=〗∂〗");
+        assert_eq!(heap, "〖〖=〗∂〗");
     }
 }

@@ -457,3 +457,32 @@ fn letters_broken_before_a_name_end_in_no_name() {
         assert_eq!(settles_from(input, Format::LaTeX), written, "{input}");
     }
 }
+
+/// A run of operator glyphs that is one ordinary atom but holds glyphs of
+/// other classes (`\mathord{\mathord{=}\partial}`, the symbol `=∂`) is not
+/// read back from its plain group, `〖=∂〗`, whose `=` is a relation spaced
+/// from `∂`; it was written bare, `=∂`, with no loss reported
+/// (`fuzz_unicode_math_roundtrip`, pieces `〖⁡〖=〗∂⁡〗`). Such a glyph is now
+/// an ordinary atom of its own in the group (`〖〖=〗∂〗`).
+#[test]
+fn a_run_with_glyphs_of_other_classes_stays_one_atom() {
+    assert_eq!(
+        pieces(&[0x79, 0xdb, 0x79, 0x9d, 0x7a, 0x88, 0xdb, 0x7a]),
+        "〖\u{2061}〖=〗∂\u{2061}〗"
+    );
+    for (input, written) in [
+        ("〖\u{2061}〖=〗∂\u{2061}〗", "〖〖=〗∂〗"),
+        ("〖〖=〗∂〗", "〖〖=〗∂〗"),
+        ("a〖〖=〗∂〗b", "a〖〖=〗∂〗b"),
+        ("〖〖+〗〖=〗∂〗", "〖〖+〗〖=〗∂〗"),
+        ("〖〖〖=〗∂〗〗^2", "〖〖〖=〗∂〗〗^2"),
+        // A run its plain group reads back keeps that group.
+        ("〖==〗", "〖==〗"),
+    ] {
+        assert_eq!(settles(input), written, "{input}");
+    }
+    assert_eq!(
+        settles_from(r"\mathord{\mathord{=}\partial}", Format::LaTeX),
+        "〖〖=〗∂〗"
+    );
+}
