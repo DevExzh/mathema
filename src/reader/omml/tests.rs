@@ -911,6 +911,155 @@ fn empty_function_name_takes_no_sibling() {
     }
 }
 
+/// An `m:nary` without a body that ends a function's name (third-party
+/// OMML: Word shows an empty placeholder for its `m:e`) keeps an empty body,
+/// `{}`, the form our writer gives it: the U+2061 after the name is no body
+/// of it, and the argument stays the function's.
+#[test]
+fn bodiless_nary_name_keeps_an_empty_body() {
+    let apply = || MathNode::Symbol(SymbolKind::Ordinary, "\u{2061}".into());
+    let empty = || MathNode::MathAtom {
+        atom_type: MathAtomType::Ord,
+        content: Box::new(MathNode::Row(Vec::new())),
+    };
+    let sum = |sub: Option<MathNode>, sup: Option<MathNode>| MathNode::Nary {
+        op: '∑',
+        sub: sub.map(Box::new),
+        sup: sup.map(Box::new),
+        body: Box::new(empty()),
+        limits: LimitStyle::Default,
+    };
+    let chr = r#"<m:naryPr><m:chr m:val="∑"/></m:naryPr>"#;
+    let limits = format!("<m:sub>{}</m:sub><m:sup>{}</m:sup>", run("i"), run("n"));
+    for (nary, expected) in [
+        (format!("{chr}<m:e/>"), sum(None, None)),
+        (
+            format!("{chr}{limits}<m:e></m:e>"),
+            sum(Some(id("i")), Some(id("n"))),
+        ),
+        // No `m:e` at all, or one holding white space only.
+        (format!("{chr}{limits}"), sum(Some(id("i")), Some(id("n")))),
+        (format!("{chr}<m:e> \n </m:e>"), sum(None, None)),
+    ] {
+        let fname = format!("<m:fName><m:nary>{nary}</m:nary></m:fName>");
+        let input = omath(&format!(
+            "<m:func>{fname}<m:e>{}{}</m:e></m:func>",
+            run("x"),
+            run("+1")
+        ));
+        let argument = MathNode::Row(vec![
+            id("x"),
+            MathNode::Symbol(SymbolKind::BinaryOp, "+".into()),
+            MathNode::Number("1".into()),
+        ]);
+        let expected = vec![expected, apply(), argument];
+        let mut read = OmmlReader::parse_compact(&input, &Config::default()).unwrap();
+        assert_eq!(
+            read.expr.to_math_expr().nodes,
+            vec![MathNode::Row(expected.clone())]
+        );
+        normalize_compact_expr(&mut read.expr).unwrap();
+        assert_eq!(read.expr.to_math_expr().nodes, expected, "{nary}");
+        // Written back, the function keeps its name and argument, the
+        // operator its empty body.
+        let omml = crate::convert(&input, crate::Format::Omml, crate::Format::Omml).unwrap();
+        assert!(
+            omml.contains("<m:e><m:box><m:e></m:e></m:box></m:e></m:nary></m:fName><m:e><m:r><m:t>x</m:t></m:r>"),
+            "{nary}: {omml}"
+        );
+        assert!(!omml.contains("<m:t>\u{2061}</m:t>"), "{nary}: {omml}");
+    }
+}
+
+/// Only an operator that ends the name is closed: one followed by more of the
+/// name takes that as its body, as in any list, and an operator in the
+/// argument is left as it is.
+#[test]
+fn bodiless_nary_inside_a_name_or_argument_is_left_alone() {
+    let nary = r#"<m:nary><m:naryPr><m:chr m:val="∑"/></m:naryPr><m:e/></m:nary>"#;
+    let config = Config::default();
+    let read = |input: &str| {
+        let mut read = OmmlReader::parse_compact(&omath(input), &config).unwrap();
+        normalize_compact_expr(&mut read.expr).unwrap();
+        read.expr.to_math_expr().nodes
+    };
+    // Text after the operator in the name is its body: the name is the
+    // ordinary atom of the two.
+    let nodes = read(&format!(
+        "<m:func><m:fName>{nary}{}</m:fName><m:e>{}</m:e></m:func>",
+        run("a"),
+        run("x")
+    ));
+    assert!(
+        matches!(&nodes[0], MathNode::MathAtom { content, .. }
+            if matches!(&**content, MathNode::Nary { body, .. } if **body == id("a"))),
+        "{nodes:?}"
+    );
+    assert_eq!(nodes[2], id("x"), "{nodes:?}");
+    // Text before it: the name is a group, the operator ends it bodiless.
+    let nodes = read(&format!(
+        "<m:func><m:fName>{}{nary}</m:fName><m:e>{}</m:e></m:func>",
+        run("a"),
+        run("x")
+    ));
+    let MathNode::Row(name) = &nodes[0] else {
+        panic!("{nodes:?}")
+    };
+    assert!(
+        matches!(&name[1], MathNode::Nary { body, .. } if **body == MathNode::Row(Vec::new())),
+        "{nodes:?}"
+    );
+    // In the argument, the operator takes the node after it.
+    let nodes = read(&format!(
+        "<m:func><m:fName>{}</m:fName><m:e>{nary}{}</m:e></m:func>",
+        run("f"),
+        run("x")
+    ));
+    assert!(
+        matches!(&nodes[2], MathNode::MathAtom { content, .. }
+            if matches!(&**content, MathNode::Nary { body, .. } if **body == id("x"))),
+        "{nodes:?}"
+    );
+}
+
+/// Nested functions whose names are bodiless n-ary operators each keep their
+/// own name, U+2061 and argument, through OMML, LaTeX and MathML.
+#[test]
+fn nested_bodiless_nary_names_round_trip() {
+    let nary = |chr: &str| {
+        format!(r#"<m:nary><m:naryPr><m:chr m:val="{chr}"/></m:naryPr><m:e/></m:nary>"#)
+    };
+    let input = omath(&format!(
+        "<m:func><m:fName>{}</m:fName><m:e><m:func><m:fName>{}</m:fName><m:e>{}</m:e></m:func></m:e></m:func>",
+        nary("∑"),
+        nary("∏"),
+        run("y")
+    ));
+    let omml = crate::convert(&input, crate::Format::Omml, crate::Format::Omml).unwrap();
+    assert_eq!(omml.matches("<m:func>").count(), 2, "{omml}");
+    assert_eq!(
+        omml.matches("<m:box><m:e></m:e></m:box>").count(),
+        2,
+        "{omml}"
+    );
+    assert!(!omml.contains("<m:t>\u{2061}</m:t>"), "{omml}");
+    for via in [
+        crate::Format::Omml,
+        crate::Format::LaTeX,
+        crate::Format::MathML,
+    ] {
+        let once = crate::convert(&input, crate::Format::Omml, via).unwrap();
+        let back = crate::convert(&once, via, crate::Format::Omml).unwrap();
+        let again = crate::convert(
+            &crate::convert(&back, crate::Format::Omml, via).unwrap(),
+            via,
+            crate::Format::Omml,
+        )
+        .unwrap();
+        assert_eq!(back, again, "{via:?}: {once}");
+    }
+}
+
 #[test]
 fn explicit_upright_style_is_kept() {
     let node = parse_one(&omath(

@@ -2644,9 +2644,41 @@ impl<'i> Parser<'i> {
                 form: OperatorNameForm::Starred(LimitStyle::Default),
             }));
         }
+        self.close_trailing_operator(name);
         let apply = self.symbol(SymbolKind::Ordinary, FUNCTION_APPLICATION);
         let span = checked_span(&mut self.arena, &[name, apply, arg])?;
         Ok(self.arena.push_node(CompactNode::Row(span)))
+    }
+
+    /// Give an n-ary operator without a body that a function's name ends with
+    /// (`<m:fName><m:nary>…<m:e/></m:nary></m:fName>`, which Word and other
+    /// tools write; ours never does) an empty atom `{}` as its body.
+    ///
+    /// `m:func` (§22.1.2.39) applies the whole of `m:fName` to `m:e`; an
+    /// `m:nary` (§22.1.2.70) owns its `m:e`, which Word shows as an empty
+    /// placeholder when it holds nothing. So such a name is the operator with
+    /// an empty body, then the function-application boundary, then the
+    /// argument: the tree our writer writes as
+    /// `<m:fName><m:nary>…<m:e><m:box><m:e/></m:box></m:e></m:nary></m:fName>`
+    /// and LaTeX's `\sum{}⁡x` reads. Left without a body, normalization would
+    /// give the operator the next node of the list the function is read into
+    /// as its body, as it does after an operator anywhere else (`\sum_{1}a`),
+    /// and that node is the U+2061 between name and argument. An operator
+    /// followed by more of the name (`<m:nary>…</m:nary><m:r>ab</m:r>`) takes
+    /// that as its body as in any other list; the name stays one group, so it
+    /// does not reach the U+2061.
+    fn close_trailing_operator(&mut self, name: NodeId) {
+        let Some(operator) = crate::ast::normalize::trailing_operator(&self.arena, name) else {
+            return;
+        };
+        let content = self.empty_row();
+        let empty = self.arena.push_node(CompactNode::MathAtom {
+            atom_type: MathAtomType::Ord,
+            content,
+        });
+        if let CompactNode::Nary { body, .. } = self.arena.node_mut_in_place(operator) {
+            *body = empty;
+        }
     }
 
     /// `m:groupChr` (§22.1.2.41): `groupChrPr{chr, pos, vertJc}`, `e`.

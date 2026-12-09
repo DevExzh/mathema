@@ -278,7 +278,7 @@ pub(crate) fn operator_body_nesting(arena: &AstArena, mut id: NodeId) -> usize {
 /// list as its body. One with typesetting attributes keeps them to itself.
 /// A bare large operator symbol (`<mo>∑</mo>`) is left as it is: the writer
 /// writes it with its body (`write_large_op_chain`).
-fn trailing_operator(arena: &AstArena, id: NodeId) -> Option<NodeId> {
+pub(crate) fn trailing_operator(arena: &AstArena, id: NodeId) -> Option<NodeId> {
     if !matches!(
         *arena.node(id),
         CompactNode::PreScripts { .. } | CompactNode::Nary { .. }
