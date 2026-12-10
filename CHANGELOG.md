@@ -1439,6 +1439,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An ordinary atom of an opening or closing bar (`\mathord{\lvert}`,
+  `\mathord{\rvert}`) is written `\mathord{\lvert}`. It was written as a
+  group, `{\lvert}`, which the reader reads back as the bar itself where the
+  group is the whole formula or argument, so `\frac{\mathord{\lvert}}{2}`
+  was written `\frac{{\lvert}}{2}` and then `\frac{\lvert}{2}` (a
+  `fuzz_latex_roundtrip` input). In a longer list it is now
+  `a\mathord{\lvert}b` rather than `a{\lvert}b`, the same atom.
+- A limit of `\intop` (or `\int\displaylimits`) that is only zero-width
+  glue, such as `\intop_{\mkern0mu}` or a `\mkern` whose dimension is
+  missing and is read as zero, no longer makes the integral one whose limits
+  move with the style. The LaTeX writer writes such a limit as nothing, so
+  `\intop_{\mkern0mu}` was written `\intop_{}` and then `\int` (a
+  `fuzz_latex_roundtrip` input, `d\intop_\mkern-\de\i`). It now reads as
+  `\intop_{}` does, and beside a set limit as the empty group it is written
+  as (`\intop_{\kern0pt}^b` is `\intop_{}^b`). The MathML reader applies the
+  same rule to a movable integral.
+- A `\middle` delimiter outside `\left…\right` (TeX's "Extra \middle",
+  which the reader keeps as a symbol) whose command is of another class is
+  now read as the ordinary atom it is written as: `\middle>` is
+  `\mathord{\rangle}` and `\middle\bigcap` is `\mathord{\bigcap}`. It was an
+  ordinary symbol that no LaTeX reads back, so after an n-ary operator
+  `\int\middle>` was written `\int {\mathord{\rangle}}` and then
+  `\int {\rangle}` (a `fuzz_latex_roundtrip` input), and `\int\middle\bigcap_1`
+  changed the same way. MathML, OMML, UnicodeMath, MTEF and SVG now write it
+  as they write `\mathord{\rangle}` (`<mrow data-mjx-texclass="ORD">`,
+  `〖⟩〗`); a delimiter whose command is ordinary (`\middle|`, `\middle\|`,
+  `\middle/`) is written as before.
 - The OMML reader keeps a function whose name is an n-ary operator without a
   body. Word and other tools write such a name as
   `<m:fName><m:nary>…<m:e/></m:nary></m:fName>` (an empty, missing or

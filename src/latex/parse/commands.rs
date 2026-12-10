@@ -202,13 +202,35 @@ impl LatexCompactParser {
         } else {
             // Away from fences `\Arrowvert` is the double bar, as it
             // is as a math character (see `ARROWVERT_DOUBLE`).
-            let sid = if ch == ARROWVERT_DOUBLE {
-                self.push_char_str('\u{2016}')
+            let (ch, sid) = if ch == ARROWVERT_DOUBLE {
+                ('\u{2016}', self.push_char_str('\u{2016}'))
             } else {
-                sid
+                (ch, sid)
             };
-            self.arena
-                .push_node(CompactNode::Symbol(SymbolKind::Ordinary, sid))
+            // A delimiter whose command is of another class is the ordinary
+            // atom of what the command reads, as `\mathord{\rangle}` reads
+            // a closing symbol and `\mathord{\bigcap}` an operator: the
+            // spelling the writer gives it (`ordinary_class_atom`).
+            match crate::unicode::symbols::ordinary_class_atom(ch) {
+                Some((_, SymbolKind::LargeOp)) => {
+                    let body = self.arena.push_node(CompactNode::Row(NodeSpan::EMPTY));
+                    let nary = self.arena.push_node(CompactNode::Nary {
+                        op: ch,
+                        sub: NodeId::NONE,
+                        sup: NodeId::NONE,
+                        body,
+                        limits: LimitStyle::Default,
+                    });
+                    self.class_atom(MathAtomType::Ord, nary)
+                },
+                Some((_, kind)) => {
+                    let symbol = self.arena.push_node(CompactNode::Symbol(kind, sid));
+                    self.class_atom(MathAtomType::Ord, symbol)
+                },
+                None => self
+                    .arena
+                    .push_node(CompactNode::Symbol(SymbolKind::Ordinary, sid)),
+            }
         };
         Ok((input, symbol))
     }

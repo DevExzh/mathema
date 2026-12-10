@@ -4407,6 +4407,15 @@ impl LatexCompactParser {
             && (super::is_set_limit(&self.arena, sub_id)
                 || super::is_set_limit(&self.arena, sup_id))
         {
+            // A limit beside the set one that is not set itself is kept as
+            // the empty group it is written as (`\intop_{\mkern0mu}^b`).
+            let [sub_id, sup_id] = [sub_id, sup_id].map(|limit| {
+                if limit == NodeId::NONE || super::is_set_limit(&self.arena, limit) {
+                    limit
+                } else {
+                    self.arena.push_node(CompactNode::Row(NodeSpan::EMPTY))
+                }
+            });
             let node = match (sub_id != NodeId::NONE, sup_id != NodeId::NONE) {
                 (true, true) => CompactNode::UnderOver {
                     base: op_id,

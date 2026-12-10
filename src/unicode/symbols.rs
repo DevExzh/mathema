@@ -1226,6 +1226,28 @@ impl std::hash::Hasher for GlyphClassHasher {
     }
 }
 
+/// How the LaTeX writer spells `ch` as one ordinary symbol when its
+/// command is of another class: `\mathord{\cmd}`, which reads back as the
+/// ordinary atom of what `\cmd` reads. The command and its class, or `None`
+/// when `ch` is written so that it reads back as the ordinary symbol: an
+/// ordinary or alphabetic glyph, one with an ordinary command of its own
+/// (`\dag`, which the writer spells `\mathord{\dagger}`, read back as the
+/// ordinary symbol), or no table glyph.
+///
+/// The LaTeX reader builds that atom for a `\middle` delimiter outside its
+/// fence, so both must take this one rule.
+pub(crate) fn ordinary_class_atom(ch: char) -> Option<(&'static str, SymbolKind)> {
+    let (command, kind) = unicode_to_latex_entry(ch)?;
+    match kind {
+        SymbolKind::Ordinary | SymbolKind::Alphabetic => None,
+        // A large operator's command would read the next element as its
+        // body, whatever other spelling it has.
+        SymbolKind::LargeOp => Some((command, kind)),
+        _ if command_for_class(ch, SymbolKind::Ordinary).is_some() => None,
+        _ => Some((command, kind)),
+    }
+}
+
 /// Whether `ch` is a delimiter TeX accepts after `\left` or `\big`: an
 /// opening, closing or fence glyph, a slash or backslash, a vertical arrow, or
 /// one of the extensible pieces (`\arrowvert`, `\Arrowvert`, `\bracevert`)

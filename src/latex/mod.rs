@@ -40,16 +40,28 @@ pub(crate) fn capture_braced(input: &str) -> Option<(&str, &str)> {
 }
 
 /// Whether `limit` of an integral whose limits move with the style
-/// (`\intop_a^b`) is set: present and no empty group. The reader makes such
-/// an integral only when one limit is set, and the writer spells it with its
-/// limits only then.
+/// (`\intop_a^b`) is set: present, and more than an empty group or
+/// zero-width spaces (`\intop_{\mkern0mu}`), which the writer writes as
+/// nothing. The reader makes such an integral only when one limit is set,
+/// and the writer spells it with its limits only then.
 pub(crate) fn is_set_limit(
     arena: &crate::ast::arena::AstArena,
     limit: crate::ast::compact::NodeId,
 ) -> bool {
     use crate::ast::compact::{CompactNode, NodeId};
-    limit != NodeId::NONE
-        && !matches!(*arena.node(limit), CompactNode::Row(span) if arena.children(span).is_empty())
+    if limit == NodeId::NONE {
+        return false;
+    }
+    // Rows nest as deep as the source's groups: walk them without recursion.
+    let mut pending = vec![limit];
+    while let Some(id) = pending.pop() {
+        match *arena.node(id) {
+            CompactNode::Row(span) => pending.extend_from_slice(arena.children(span)),
+            CompactNode::Space(width) if width.num == 0 => {},
+            _ => return true,
+        }
+    }
+    false
 }
 
 /// Find the first closing square bracket outside TeX groups. The caller

@@ -1029,3 +1029,86 @@ fn heap_and_compact_normalize_declarations_alike() {
         );
     }
 }
+
+/// A `\middle` delimiter outside `\left…\right` reads as the ordinary atom it
+/// is written as (`\mathord{\rangle}`), so the written LaTeX reads back to the
+/// same tree and is written the same again, after an n-ary operator too.
+/// The first two inputs are `fuzz_latex_roundtrip` findings, whose undefined
+/// commands read back as the text they are written as: only their text is
+/// compared.
+#[test]
+fn stray_middle_delimiter_round_trips() {
+    use mathema::ast::normalize::normalize_compact_expr;
+    let config = Config::default();
+    let write = |input: &str| {
+        let mut parsed = LatexReader::parse_compact(input, &config).unwrap();
+        normalize_compact_expr(&mut parsed.expr).unwrap();
+        let written = LatexWriter::write_compact(&parsed.expr, &config).unwrap();
+        (parsed.expr.to_math_expr(), written)
+    };
+    for (case, input) in [
+        r"rctg8\sf\triangledow\sp\olive\rm\intop\tria\smallsm\triangledow\sp\olive\rm\intop\middle>\g8\sf:\mimbox~b:\mimbox8",
+        r"~dsf\:\:\atop;+\\millidmox~b:\intop\middle>\mbox8ddle>\mboxrrrrrrox",
+        r"\intop\middle>",
+        r"\sum\middle\langle",
+        r"\int\middle\rvert",
+        r"\int\middle\lceil x",
+        r"\int\middle\uparrow",
+        r"\int\middle\bigcap_1",
+        r"\int\mbox{$\middle>$}",
+        r"\mathop{x}\middle>",
+        r"a\middle\langle b",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (tree, once) = write(input);
+        let (again, twice) = write(&once);
+        if case >= 2 {
+            assert_eq!(again, tree, "{input}: {once}");
+        }
+        assert_eq!(twice, once, "{input}");
+        let converted = convert(input, Format::LaTeX, Format::LaTeX).unwrap();
+        assert_eq!(
+            convert(&converted, Format::LaTeX, Format::LaTeX).unwrap(),
+            converted,
+            "{input}"
+        );
+    }
+}
+
+/// Inputs `fuzz_latex_roundtrip` found whose first output read back as
+/// another tree: a zero-width limit of `\intop`, written as nothing, and an
+/// ordinary atom of `\lvert`, written as a group the reader drops when it is
+/// the whole list.
+#[test]
+fn latex_idempotence_regressions() {
+    use mathema::ast::normalize::normalize_compact_expr;
+    let config = Config::default();
+    let write = |input: &str| {
+        let mut parsed = LatexReader::parse_compact(input, &config).unwrap();
+        normalize_compact_expr(&mut parsed.expr).unwrap();
+        let written = LatexWriter::write_compact(&parsed.expr, &config).unwrap();
+        (parsed.expr.to_math_expr(), written)
+    };
+    for input in [
+        r"d\intop_\mkern-\de\i",
+        r"\intop_{\mkern0mu}x",
+        r"\intop_{\kern0pt}^{b}",
+        r"\mathord{\lvert}",
+        r"\mathord{\rvert}",
+        r"\frac{\mathord{\lvert}}{2}",
+        r"x^{\mathord{\rvert}}",
+    ] {
+        let (_, once) = write(input);
+        let (tree, twice) = write(&once);
+        assert_eq!(twice, once, "{input}");
+        assert_eq!(write(&twice).0, tree, "{input}: {once}");
+        let converted = convert(input, Format::LaTeX, Format::LaTeX).unwrap();
+        assert_eq!(
+            convert(&converted, Format::LaTeX, Format::LaTeX).unwrap(),
+            converted,
+            "{input}"
+        );
+    }
+}
