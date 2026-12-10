@@ -4,9 +4,6 @@
 
 use mathema::{Format, convert, from_latex, from_mathml, from_unicode_math};
 
-#[path = "limits.rs"]
-mod limits;
-
 /// A source of choices; zeros once the input is used up, so it ends.
 pub struct Choices<'a>(pub &'a [u8]);
 
@@ -456,12 +453,8 @@ pub fn check(input: &str, from: Format) -> Option<(&'static str, String)> {
         ("builder", builder, source),
         ("convert", converted, normalized),
     ] {
-        // What was written can be over a size limit that what was read is
-        // not (the input bytes, the nodes): that refuses it.
-        let found = match convert(&unicode, Format::UnicodeMath, Format::MathML) {
-            Ok(found) => found,
-            Err(error) if limits::over_size_limit(&error) => return None,
-            Err(error) => return Some(("unreadable", format!("{path}: {unicode}\n  {error}"))),
+        let Ok(found) = convert(&unicode, Format::UnicodeMath, Format::MathML) else {
+            return Some(("unreadable", format!("{path}: {unicode}")));
         };
         // Normalize both sides the same way.
         let wanted = convert(&wanted, Format::MathML, Format::MathML).ok()?;

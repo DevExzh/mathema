@@ -12,8 +12,9 @@
 //!
 //! What is written draws the characters of what was read.
 //!
-//! What was written can be over a size limit that what was read is not (the
-//! input bytes, the nodes): that refuses it, any other error is a failure.
+//! What was written from a large tree can be over a size limit that what was
+//! read is not (the input bytes, the nodes): that refuses it, any other error
+//! is a failure.
 use libfuzzer_sys::fuzz_target;
 use mathema::ast::MathNode;
 use mathema::ast::compact::CompactExpr;
@@ -47,23 +48,31 @@ fn has_unwritten(expr: &CompactExpr) -> bool {
     finder.0
 }
 
-/// Parse → normalize → write. `None` when the input is refused.
-fn pass(input: &str) -> Option<(String, bool)> {
+/// Parse → normalize → write, and how many nodes were read. `None` when the
+/// input is refused.
+fn pass(input: &str) -> Option<(String, bool, usize)> {
     let config = limits::config();
     let mut read = OmmlReader::parse_compact(input, &config).ok()?;
+    let nodes = read.expr.arena.node_count();
     let unwritten = has_unwritten(&read.expr);
     normalize_compact_expr(&mut read.expr).ok()?;
     let written = OmmlWriter::write_compact(&read.expr, &config).ok()?;
-    Some((written, unwritten))
+    Some((written, unwritten, nodes))
+}
+
+/// How many nodes reading `input` gives, or none when it is refused.
+fn first_nodes(input: &str) -> usize {
+    OmmlReader::parse_compact(input, &limits::config())
+        .map_or(0, |read| read.expr.arena.node_count())
 }
 
 /// [`pass`] over an output, which must be possible; `None` when the output
-/// is over a size limit.
-fn again(input: &str, written: &str) -> Option<String> {
+/// of a first read of `first_nodes` nodes is over a size limit.
+fn again(input: &str, written: &str, first_nodes: usize) -> Option<String> {
     let config = limits::config();
     let mut read = match OmmlReader::parse_compact(written, &config) {
         Ok(read) => read,
-        Err(e) if limits::over_size_limit(&e) => return None,
+        Err(e) if limits::over_size_limit(&e, first_nodes) => return None,
         Err(e) => panic!(
             "round-trip failed: the output could not be re-parsed: {e}\n\
              input:  {input:?}\n\
@@ -71,7 +80,7 @@ fn again(input: &str, written: &str) -> Option<String> {
         ),
     };
     if let Err(e) = normalize_compact_expr(&mut read.expr) {
-        if limits::over_size_limit(&e) {
+        if limits::over_size_limit(&e, first_nodes) {
             return None;
         }
         panic!(
@@ -172,7 +181,7 @@ fn keeps_text(input: &str) {
     for written in [written, converted] {
         let again = match OmmlReader::parse_compact(&written, &config) {
             Ok(again) => again,
-            Err(e) if limits::over_size_limit(&e) => return,
+            Err(e) if limits::over_size_limit(&e, read.expr.arena.node_count()) => return,
             Err(e) => panic!(
                 "the output could not be re-parsed: {e}\ninput: {input:?}\nwrite: {written:?}"
             ),
@@ -193,11 +202,11 @@ fuzz_target!(|data: &[u8]| {
     keeps_text(input);
 
     // The route that writes the normalized tree.
-    if let Some((first, unwritten)) = pass(input)
-        && let Some(second) = again(input, &first)
+    if let Some((first, unwritten, nodes)) = pass(input)
+        && let Some(second) = again(input, &first, nodes)
     {
         if unwritten {
-            if let Some(third) = again(input, &second) {
+            if let Some(third) = again(input, &second, nodes) {
                 assert_eq!(
                     second, third,
                     "OMML round-trip does not settle.\n\
@@ -223,7 +232,7 @@ fuzz_target!(|data: &[u8]| {
     if let Ok(first) = convert_with(input, Format::Omml, Format::Omml, &config) {
         let second = match convert_with(&first, Format::Omml, Format::Omml, &config) {
             Ok(second) => second,
-            Err(e) if limits::over_size_limit(&e) => return,
+            Err(e) if limits::over_size_limit(&e, first_nodes(input)) => return,
             Err(e) => panic!(
                 "conversion failed: the output could not be converted again: {e}\n\
                  input:  {input:?}\n\

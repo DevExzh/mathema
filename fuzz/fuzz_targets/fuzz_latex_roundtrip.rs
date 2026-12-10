@@ -20,6 +20,7 @@ fuzz_target!(|data: &[u8]| {
         let Ok(mut r1) = LatexReader::parse_compact(input, &config) else {
             return;
         };
+        let first_nodes = r1.expr.arena.node_count();
         // `from_latex` and `convert` refuse a tree that nests too deep, before
         // they normalize: normalization goes no deeper, so what it leaves
         // below would be normalized in the second pass only.
@@ -36,12 +37,13 @@ fuzz_target!(|data: &[u8]| {
             return;
         };
 
-        // Second pass: parse → normalize → write. What was written can be
-        // over a size limit that what was read is not (the input bytes, the
-        // nodes): that refuses it, any other error is a failure.
+        // Second pass: parse → normalize → write. What was written from a
+        // large tree can be over a size limit that what was read is not (the
+        // input bytes, the nodes): that refuses it, any other error is a
+        // failure.
         let mut r2 = match LatexReader::parse_compact(&out1, &config) {
             Ok(r2) => r2,
-            Err(error) if limits::over_size_limit(&error) => return,
+            Err(error) if limits::over_size_limit(&error, first_nodes) => return,
             Err(error) => panic!(
                 "round-trip failed: first write output could not be re-parsed: {error}\n\
                  input:  {input:?}\n\
@@ -65,7 +67,7 @@ fuzz_target!(|data: &[u8]| {
         if once.contains("u{2061}") {
             let mut r3 = match LatexReader::parse_compact(&out2, &config) {
                 Ok(r3) => r3,
-                Err(error) if limits::over_size_limit(&error) => return,
+                Err(error) if limits::over_size_limit(&error, first_nodes) => return,
                 Err(error) => panic!(
                     "round-trip failed: second write output could not be re-parsed: {error}\n\
                      input:  {input:?}\n\
@@ -97,7 +99,10 @@ fuzz_target!(|data: &[u8]| {
         let latex = mathema::Format::LaTeX;
         if let Ok(out1) = mathema::convert_with(input, latex, latex, &config) {
             let out2 = mathema::convert_with(&out1, latex, latex, &config);
-            if out2.as_ref().is_err_and(limits::over_size_limit) {
+            if out2
+                .as_ref()
+                .is_err_and(|error| limits::over_size_limit(error, first_nodes))
+            {
                 return;
             }
             assert_eq!(

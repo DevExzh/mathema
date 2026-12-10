@@ -5,7 +5,7 @@
 #[path = "support/cross_roundtrip.rs"]
 mod support;
 
-use mathema::{Config, Format};
+use mathema::{Config, Error, Format, LimitKind, Strictness, convert_with};
 use support::{ROUTES, Route, Trace, check_all, config_for, fault, settled_at, trips};
 
 /// Shapes that once grew or failed to settle on some route, and one of each
@@ -242,4 +242,33 @@ fn faults_are_found() {
     let mut failed = trace(&["x", "y"]);
     failed.failure = Some((2, "refused".to_owned()));
     assert!(fault(via, &failed).is_some());
+}
+
+/// Found by fuzzing: nested `\SIrange` and `\qtylist` read leniently as a
+/// tree of 81,910 nodes whose rows all hold under 65,535 items. Its
+/// UnicodeMath does not read back: the UnicodeMath reader flattens plain
+/// groups into their row, which then holds more than 65,535 items, the fixed
+/// list limit of the tree. A known write/read mismatch of UnicodeMath, which
+/// `fuzz_cross_roundtrip` skips as a size limit of a large tree. When the
+/// reader keeps such a group nested instead, this test fails: then make it
+/// assert the round trip.
+#[test]
+fn unicode_math_row_over_the_list_limit_does_not_read_back() {
+    let input = r"tef\dv\d0eL?dvdd?2\SIrange{1}{2}{\SIrange{1}{2}{\SIrange{1}{2}{\SIrange{1}{2}{\SIrange{1}{2}{\rm\rm\rm\rm\rm\Rm\rm\rm\rm\rm\rm\rm\rm\rm\rm\r7;;8{\qtylist{1;2;3;4;5;6;7;8}{\qtylist{1;2;3;4;5;6;7;8}{\metre\\cellcolore\metre\metre\metre\metre\metre\metre\metre\metre\}etre\metre\me;8}{\metre\\cellcolore\metre\metre\metre\metre\mevzatlor{\kolor {}kolo{ss{}kolo{sor 666}}}}}}}}}}}}}}}}}|}}}}\in}}}}}}}}}}}}}}}}}}}}}v,\dv(\AXC{d}}}}}}}}}}6666666666666rm66666666666666666666\rm\rm\r{\sqrt{\sqrt{\s6}ze(\A\\P\XC\";
+    let lenient = Config::default().with_strictness(Strictness::Lenient);
+    assert!(mathema::from_latex_with(input, &Config::default()).is_err());
+    let unicode = convert_with(input, Format::LaTeX, Format::UnicodeMath, &lenient)
+        .expect("written as UnicodeMath");
+    let error = convert_with(&unicode, Format::UnicodeMath, Format::LaTeX, &lenient)
+        .expect_err("the known mismatch is fixed: assert the round trip instead");
+    assert!(
+        matches!(
+            error,
+            Error::LimitExceeded {
+                kind: LimitKind::ListLength,
+                ..
+            }
+        ),
+        "{error}"
+    );
 }

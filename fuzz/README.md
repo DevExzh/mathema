@@ -43,17 +43,17 @@ fuzz/seeds/latex`).
 
 ## Limits
 
-The targets read with `fuzz/support/limits.rs`'s `config()`: the default
+Every target except `fuzz_unicode_math_roundtrip` reads with
+`fuzz/support/limits.rs`'s `config()`: the default
 `Config` with the node limit lowered from 1,000,000 to 100,000. A kilobyte of
 nested `\pu`, `\SIlist` or `\qtylist` legitimately builds a tree as large as
 the node limit allows. That takes under a second in a release build, but 6 to
-30 seconds in a fuzzing build (ASan), so it shows up as a timeout and slows
+35 seconds in a fuzzing build (ASan), so it shows up as a timeout and slows
 the campaign. A smaller limit still reaches the same shapes, and reaches them
-quickly. Two places keep the defaults:
-
-- `fuzz_controlled_convert` checks the limits and budgets themselves;
-- `fuzz_unicode_math_roundtrip` builds its input from a small grammar, so its
-  trees stay small anyway.
+quickly. `fuzz_controlled_convert` checks output caps, diagnostics,
+cancellation and work budgets, none of which depend on the node limit.
+`fuzz_unicode_math_roundtrip` builds its input from a small grammar, so its
+trees stay small at the default limits.
 
 Large trees at the default limits are timed in ordinary builds by
 `tests/mhchem_nesting_time.rs` (nested `\pu`/`\ce`/siunitx up to the node
@@ -61,11 +61,23 @@ limit and the rewrite cap), `tests/number_runs_time.rs`,
 `tests/latex_spaced_runs_time.rs` and `tests/writer_nesting_time.rs`.
 
 The round trips (`fuzz_latex_roundtrip`, `fuzz_omml_roundtrip`,
-`fuzz_cross_roundtrip`, `fuzz_unicode_math_roundtrip`, `fuzz_mtef`) read back
-what they wrote. That output can be over a size limit the input was under,
-for example LaTeX longer than the 4 MiB input limit, or a UnicodeMath row
-that reads back as more than 65,535 items. In that case the target skips the
-input. Every other read-back error still fails. `tests/support/limits.rs`
-says which errors count as size limits: `InputTooLarge`, `OutputLimit`, and
-`LimitExceeded` for nodes, arena size, list length, output bytes or work, but
-not for depth.
+`fuzz_cross_roundtrip`, `fuzz_mtef`) read back what they wrote. A large tree
+can write output that is over a size limit the input was under. Such an
+input is skipped only when both of these hold (`tests/support/limits.rs`):
+
+- the error is `InputTooLarge`, `OutputLimit`, or `LimitExceeded` for nodes,
+  list length or output bytes;
+- the first read held at least a quarter of the node limit (25,000 nodes
+  under the fuzz configuration).
+
+A small tree whose output reaches a size limit has grown, and that still
+fails. So does every other error, depth included.
+
+`fuzz_cross_roundtrip` adds one more rule: if the outputs grew on every trip
+up to the size limit, it reports the growth instead of skipping.
+
+The one known input that needs the skip is pinned by
+`unicode_math_row_over_the_list_limit_does_not_read_back` in
+`tests/cross_roundtrip.rs`. The UnicodeMath reader flattens groups into a
+row of more than 65,535 items, so it refuses what the UnicodeMath writer
+wrote.

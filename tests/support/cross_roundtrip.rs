@@ -8,8 +8,9 @@
 //! must not cycle, and must not grow on every trip. The input's first
 //! conversion may only fail where it is refused: unread, beyond a limit, or
 //! not representable in the format. A later one may only fail where what was
-//! written is over a size limit that what was read is not (the input bytes,
-//! the nodes): that refuses the input too.
+//! written from a large first read is over a size limit that what was read is
+//! not (the input bytes, the nodes): that refuses the input too, unless the
+//! outputs grew on every trip until then, which is a fault.
 
 use mathema::{Config, Error, Format, Strictness, convert_with, from_latex_with};
 
@@ -100,8 +101,11 @@ pub fn refused(error: &Error) -> bool {
 }
 
 /// Make the trips of `route` from LaTeX `input`; `None` when the input is
-/// [`refused`], or a later conversion is over a size limit. Any other error
-/// of the first conversion is a failure of trip 0.
+/// [`refused`], or a later conversion of a large input is over a size limit
+/// (`limits::over_size_limit`) without the outputs growing on every trip
+/// until then. Any other error of the first conversion is a failure of trip
+/// 0. A size limit after growth on every trip ends the trips, without a
+/// failure: [`fault`] reports the growth.
 pub fn trips(input: &str, route: Route, config: &Config) -> Option<Trace> {
     let (format, first) = match route {
         Route::Via(format) => (format, input.to_owned()),
@@ -137,7 +141,10 @@ pub fn trips(input: &str, route: Route, config: &Config) -> Option<Trace> {
                     break;
                 }
             },
-            Err(error) if limits::over_size_limit(&error) => return None,
+            Err(error) if limits::is_size_error(&error) && grows(&outputs) => break,
+            Err(error) if limits::over_size_limit(&error, first_nodes(input, config), config) => {
+                return None;
+            },
             Err(error) => {
                 failure = Some((trip, error.to_string()));
                 break;
@@ -145,6 +152,20 @@ pub fn trips(input: &str, route: Route, config: &Config) -> Option<Trace> {
         }
     }
     Some(Trace { outputs, failure })
+}
+
+/// How many nodes reading LaTeX `input` gives, or none when it is refused.
+fn first_nodes(input: &str, config: &Config) -> usize {
+    from_latex_with(input, config).map_or(0, |read| read.compact_expr().arena.node_count())
+}
+
+/// Whether the outputs of the trips grow: from the first trip on, each is
+/// longer than the one before, over two trips at least.
+pub fn grows(outputs: &[String]) -> bool {
+    outputs.len() > 2
+        && outputs[1..]
+            .windows(2)
+            .all(|pair| pair[1].len() > pair[0].len())
 }
 
 /// The first trip whose output is that of the trip before, or `None` when no
@@ -164,12 +185,7 @@ pub fn fault(route: Route, trace: &Trace) -> Option<String> {
     }
     let settled = settled_at(outputs);
     // Growth: longer on every trip from the first to the last.
-    if settled.is_none()
-        && outputs.len() > 2
-        && outputs[1..]
-            .windows(2)
-            .all(|pair| pair[1].len() > pair[0].len())
-    {
+    if settled.is_none() && grows(outputs) {
         return Some("the output grows on every trip".to_owned());
     }
     // A cycle: an output that comes back after another.
