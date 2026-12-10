@@ -1405,6 +1405,62 @@ mod tests {
         assert!(matches!(nodes[0], MathNode::Symbol(SymbolKind::Fence, _)));
     }
 
+    /// Parse, normalize and write LaTeX, returning the tree and the text.
+    fn normalized_write(input: &str) -> (Vec<MathNode>, String) {
+        let config = Config::default();
+        let mut parsed = LatexReader::parse_compact(input, &config).unwrap();
+        crate::ast::normalize::normalize_compact_expr(&mut parsed.expr).unwrap();
+        let written = LatexWriter::write_compact(&parsed.expr, &config).unwrap();
+        (parsed.expr.to_math_expr().nodes, written)
+    }
+
+    #[test]
+    fn middle_outside_leftright_reads_as_its_written_spelling() {
+        // A `\middle` delimiter outside `\left…\right` whose command is of
+        // another class is the ordinary atom `\mathord{…}` it is written as,
+        // so that the written text reads back to the same tree, also as the
+        // body of an n-ary operator.
+        let ord = |kind, ch: &str| MathNode::MathAtom {
+            atom_type: MathAtomType::Ord,
+            content: Box::new(MathNode::Symbol(kind, ch.into())),
+        };
+        assert_eq!(parse_one(r"\middle>"), ord(SymbolKind::Close, "⟩"));
+        assert_eq!(parse_one(r"\middle\langle"), ord(SymbolKind::Open, "⟨"));
+        assert_eq!(
+            parse_one(r"\middle\uparrow"),
+            ord(SymbolKind::Relation, "↑")
+        );
+        assert_eq!(
+            parse_one(r"\middle\rangle"),
+            parse_one(r"\mathord{\rangle}")
+        );
+        assert_eq!(
+            parse_one(r"\middle\bigcap"),
+            parse_one(r"\mathord{\bigcap}")
+        );
+        // Ordinary delimiters keep their symbol.
+        assert_eq!(
+            parse_one(r"\middle\|"),
+            MathNode::Symbol(SymbolKind::Ordinary, "‖".into())
+        );
+        for (input, expected) in [
+            (r"\intop\middle>", r"\int {\rangle}"),
+            (r"\int\middle>", r"\int {\rangle}"),
+            (r"\sum\middle\langle", r"\sum {\langle}"),
+            (r"\int\middle\lceil", r"\int {\lceil}"),
+            (r"\int\middle\uparrow", r"\int {\uparrow}"),
+            (r"\int\mbox{$\middle>$}", r"\int {\rangle}"),
+            (r"\int\middle\bigcap_1", r"\int {{\bigcap}_{1}}"),
+            (r"a\middle>b", r"a\mathord{\rangle}b"),
+        ] {
+            let (tree, once) = normalized_write(input);
+            assert_eq!(once, expected, "{input}");
+            let (again_tree, twice) = normalized_write(&once);
+            assert_eq!(again_tree, tree, "{input}");
+            assert_eq!(twice, once, "{input}");
+        }
+    }
+
     #[test]
     fn color_shorthand_blue() {
         let nodes = parse("\\blue{x}");

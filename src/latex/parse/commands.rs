@@ -202,13 +202,39 @@ impl LatexCompactParser {
         } else {
             // Away from fences `\Arrowvert` is the double bar, as it
             // is as a math character (see `ARROWVERT_DOUBLE`).
-            let sid = if ch == ARROWVERT_DOUBLE {
-                self.push_char_str('\u{2016}')
+            let (ch, sid) = if ch == ARROWVERT_DOUBLE {
+                ('\u{2016}', self.push_char_str('\u{2016}'))
             } else {
-                sid
+                (ch, sid)
             };
-            self.arena
-                .push_node(CompactNode::Symbol(SymbolKind::Ordinary, sid))
+            // A delimiter whose command is of another class is the ordinary
+            // atom of what the command reads, as `\mathord{\rangle}` reads
+            // a closing symbol and `\mathord{\bigcap}` an operator: the
+            // spelling it is written in.
+            match crate::unicode::symbols::mapped_symbol_kind(ch) {
+                Some(SymbolKind::LargeOp) => {
+                    let body = self.arena.push_node(CompactNode::Row(NodeSpan::EMPTY));
+                    let nary = self.arena.push_node(CompactNode::Nary {
+                        op: ch,
+                        sub: NodeId::NONE,
+                        sup: NodeId::NONE,
+                        body,
+                        limits: LimitStyle::Default,
+                    });
+                    self.class_atom(MathAtomType::Ord, nary)
+                },
+                Some(kind)
+                    if !matches!(kind, SymbolKind::Ordinary | SymbolKind::Alphabetic)
+                        && crate::unicode::symbols::command_for_class(ch, SymbolKind::Ordinary)
+                            .is_none() =>
+                {
+                    let symbol = self.arena.push_node(CompactNode::Symbol(kind, sid));
+                    self.class_atom(MathAtomType::Ord, symbol)
+                },
+                _ => self
+                    .arena
+                    .push_node(CompactNode::Symbol(SymbolKind::Ordinary, sid)),
+            }
         };
         Ok((input, symbol))
     }

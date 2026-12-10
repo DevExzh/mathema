@@ -1439,6 +1439,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A `\middle` delimiter outside `\left…\right` (TeX's "Extra \middle",
+  which the reader keeps as a symbol) whose command is of another class is
+  now read as the ordinary atom it is written as: `\middle>` is
+  `\mathord{\rangle}` and `\middle\bigcap` is `\mathord{\bigcap}`. It was an
+  ordinary symbol that no LaTeX reads back, so after an n-ary operator
+  `\int\middle>` was written `\int {\mathord{\rangle}}` and then
+  `\int {\rangle}` (a `fuzz_latex_roundtrip` input), and `\int\middle\bigcap_1`
+  changed the same way. MathML, OMML, UnicodeMath, MTEF and SVG now write it
+  as they write `\mathord{\rangle}` (`<mrow data-mjx-texclass="ORD">`,
+  `〖⟩〗`); a delimiter whose command is ordinary (`\middle|`, `\middle\|`,
+  `\middle/`) is written as before.
 - UnicodeMath keeps leading scripts on an operator, a delimiter or a
   function name in their group as an n-ary operator's n-aryand. `∫〖_2,〗`
   (TeX's `\int{{}_2,}`) is one ordinary atom, but it was written bare,
