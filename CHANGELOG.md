@@ -1439,6 +1439,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An ordinary atom of an opening or closing bar (`\mathord{\lvert}`,
+  `\mathord{\rvert}`) is written `\mathord{\lvert}`. It was written as a
+  group, `{\lvert}`, which the reader reads back as the bar itself where the
+  group is the whole formula or argument, so `\frac{\mathord{\lvert}}{2}`
+  was written `\frac{{\lvert}}{2}` and then `\frac{\lvert}{2}` (a
+  `fuzz_latex_roundtrip` input). In a longer list it is now
+  `a\mathord{\lvert}b` rather than `a{\lvert}b`, the same atom.
 - A limit of `\intop` (or `\int\displaylimits`) that is only zero-width
   glue, such as `\intop_{\mkern0mu}` or a `\mkern` whose dimension is
   missing and is read as zero, no longer makes the integral one whose limits

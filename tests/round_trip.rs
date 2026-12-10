@@ -1078,7 +1078,9 @@ fn stray_middle_delimiter_round_trips() {
 }
 
 /// Inputs `fuzz_latex_roundtrip` found whose first output read back as
-/// another tree: a zero-width limit of `\intop`, written as nothing.
+/// another tree: a zero-width limit of `\intop`, written as nothing, and an
+/// ordinary atom of `\lvert`, written as a group the reader drops when it is
+/// the whole list.
 #[test]
 fn latex_idempotence_regressions() {
     use mathema::ast::normalize::normalize_compact_expr;
@@ -1093,6 +1095,10 @@ fn latex_idempotence_regressions() {
         r"d\intop_\mkern-\de\i",
         r"\intop_{\mkern0mu}x",
         r"\intop_{\kern0pt}^{b}",
+        r"\mathord{\lvert}",
+        r"\mathord{\rvert}",
+        r"\frac{\mathord{\lvert}}{2}",
+        r"x^{\mathord{\rvert}}",
     ] {
         let (_, once) = write(input);
         let (tree, twice) = write(&once);

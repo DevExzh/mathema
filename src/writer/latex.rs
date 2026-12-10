@@ -4072,14 +4072,7 @@ fn write_symbol_spelling(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) {
     }
     // A bar's opening, closing, neutral-fence and ordinary forms have
     // different math spacing even though they use the same glyph.
-    if let Some(command) = match (s, kind) {
-        ("|", SymbolKind::Open) => Some(r"\lvert"),
-        ("|", SymbolKind::Close) => Some(r"\rvert"),
-        ("‖", SymbolKind::Ordinary) => Some(r"\Vert"),
-        ("‖", SymbolKind::Close) => Some(r"\rVert"),
-        ("‖", SymbolKind::Fence) => Some(r"\|"),
-        _ => None,
-    } {
+    if let Some(command) = bar_command(ch, kind) {
         buf.push_str(command);
         return;
     }
@@ -4229,6 +4222,20 @@ fn ascii_in_class_atom(kind: SymbolKind, ch: char) -> bool {
                 && !matches!(ch, '{' | '}')
                 && crate::unicode::symbols::ascii_class(ch) != Some(kind)
         },
+    }
+}
+
+/// The command of a bar of `kind`: a bar's opening, closing, neutral-fence
+/// and ordinary forms have different math spacing even though they use the
+/// same glyph, and each has a command of its own class.
+fn bar_command(ch: char, kind: SymbolKind) -> Option<&'static str> {
+    match (ch, kind) {
+        ('|', SymbolKind::Open) => Some(r"\lvert"),
+        ('|', SymbolKind::Close) => Some(r"\rvert"),
+        ('‖', SymbolKind::Ordinary) => Some(r"\Vert"),
+        ('‖', SymbolKind::Close) => Some(r"\rVert"),
+        ('‖', SymbolKind::Fence) => Some(r"\|"),
+        _ => None,
     }
 }
 
@@ -5949,6 +5956,10 @@ fn symbol_is_class_atom(kind: SymbolKind, ch: char) -> bool {
                 },
             }
         },
+        // A bar is written as its command (`\lvert`), no class atom: braces
+        // around it alone are dropped where they hold the whole list, as
+        // around any symbol, so its ordinary atom is `\mathord{\lvert}`.
+        _ if bar_command(ch, kind).is_some() => false,
         // A character token, or an ASCII glyph in its class command.
         _ => {
             matches!(
@@ -6979,6 +6990,30 @@ mod tests {
         let text_first = roundtrip(r"\text{−--}");
         assert_eq!(text_first, r"\text{−–}");
         assert_eq!(text_first, roundtrip(&text_first));
+    }
+
+    /// An ordinary atom of a bar of another class is `\mathord{\lvert}`:
+    /// braces around the bar's command alone are dropped where they hold
+    /// the whole list, as around any symbol, so `{\lvert}` would read back
+    /// as the opening bar itself.
+    #[test]
+    fn ordinary_bar_of_another_class_keeps_its_class_command() {
+        for (input, written) in [
+            (r"\mathord{\lvert}", r"\mathord{\lvert}"),
+            (r"\mathord{\rvert}", r"\mathord{\rvert}"),
+            (r"\frac{\mathord{\lvert}}{2}", r"\frac{\mathord{\lvert}}{2}"),
+            (r"x^{\mathord{\rvert}}", r"x^{\mathord{\rvert}}"),
+            (r"a{\lvert}b", r"a\mathord{\lvert}b"),
+        ] {
+            let parsed = crate::from_latex(input).unwrap();
+            let once = parsed.to_latex().unwrap();
+            assert_eq!(once, written, "{input}");
+            let again = crate::from_latex(&once).unwrap();
+            assert_eq!(again.expr(), parsed.expr(), "{input}");
+            assert_eq!(again.to_latex().unwrap(), once, "{input}");
+        }
+        // The bars themselves keep their commands.
+        assert_eq!(roundtrip(r"\lvert x\rvert"), r"\lvert x\rvert");
     }
 
     fn normalized_latex(input: &str) -> String {
