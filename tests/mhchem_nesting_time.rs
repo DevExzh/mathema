@@ -1,11 +1,13 @@
-//! `\pu` and `\ce` bodies nested in a `//` fraction take time linear in the
-//! input. mhchem writes such a fraction four times, once per style, and a
-//! `\pu` inside it was rewritten again in each copy, so every level of
+//! Package rewrites nested in each other take time linear in the input.
+//! mhchem writes a `//` fraction four times, once per style, and a `\pu`
+//! inside it was rewritten again in each copy, so every level of
 //! `\pu{a//\pu{a//…}}` read four times the text of the one below: under a
 //! kilobyte of input took 30 seconds in a fuzzer and minutes in an
 //! unoptimized build, where text TeX adds nothing for (`\rm`) kept the node
-//! limit from stopping it. The rewrites of one parse now read at most the
-//! macro expansion cap. (The exact bound is a unit test of the reader.)
+//! limit from stopping it. Such a fraction is now written once. siunitx
+//! lists copy their unit once per item, so the rewrites of one formula also
+//! read at most the macro expansion cap of the source. (The exact bounds
+//! are unit tests of the reader.)
 
 use std::sync::mpsc;
 use std::time::Duration;
@@ -38,6 +40,8 @@ fn inputs() -> Vec<String> {
         nest(r"\ce{A->[\pu{a//@}]B}", 10, &quiet),
         nest(r"\pu{a//@}", 10, &r"\relax".repeat(300)),
         nest(r"\pu{a//@}", 16, "m"),
+        nest(r"\SIlist{1;2;3;4;5;6;7;8}{@}", 8, &quiet),
+        nest(r"\qtylist{1;2;3;4;5;6;7;8}{@}", 8, &r"\metre".repeat(30)),
         FOUND.to_owned(),
     ]
 }
@@ -74,15 +78,32 @@ fn nested_unit_fractions_take_linear_time() {
 }
 
 #[test]
-fn nested_unit_fractions_stop_at_the_expansion_cap() {
-    let input = nest(r"\pu{a//@}", 10, &r"\rm".repeat(300));
+fn nested_unit_lists_stop_at_the_rewrite_cap() {
+    let input = nest(r"\SIlist{1;2;3;4;5;6;7;8}{@}", 8, &r"\rm".repeat(300));
     let error = mathema::from_latex(&input).expect_err("over the cap");
-    assert!(
-        error.to_string().contains("expansion exceeded size limit"),
-        "{error}"
-    );
-    // Short of the cap, the fraction reads as before.
+    assert!(error.to_string().contains("package rewrites"), "{error}");
+}
+
+#[test]
+fn nested_unit_fractions_read() {
+    // A fraction holding a `\pu` is written once, the innermost four times.
     let input = nest(r"\pu{a//@}", 2, "m");
     let latex = mathema::from_latex(&input).unwrap().to_latex().unwrap();
-    assert_eq!(latex.matches(r"\frac").count(), 4 + 4 * 4);
+    assert_eq!(latex.matches(r"\frac").count(), 1 + 4);
+    let nested = [
+        (r"\pu{1 kJ//\pu{2 mol//\pu{3 m//s}}}\quad ", 1000),
+        (r"\pu{1 kJ//\pu{2 mol//\pu{3 m//\pu{4 K//s}}}}\quad ", 100),
+        (
+            r"\pu{1 kJ//\pu{2 mol//\pu{3 m//\pu{4 K//\pu{5 g//s}}}}}\quad ",
+            30,
+        ),
+    ];
+    for (one, copies) in nested {
+        let input = one.repeat(copies);
+        let lenient = Config::default().with_strictness(Strictness::Lenient);
+        for config in [Config::default(), lenient] {
+            let result = mathema::from_latex_with(&input, &config);
+            assert!(result.is_ok(), "{one} ×{copies}: {:?}", result.err());
+        }
+    }
 }

@@ -2334,11 +2334,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `\pu{a//\pu{a//…}}` read four times the text of the one below. Text that
   adds no node (`\rm`) kept the node limit from stopping it: under a kilobyte
   of input took 30 s in a fuzzing build and 12 s optimized, with each level
-  four times longer. The package rewrites (`\pu`, `\ce`, siunitx, physics) of
-  one formula now read at most as much text as macro expansion may produce
-  (64 times the input, at least 1 MiB), past which reading fails with the
-  macro expansion size error (0.75 s in a fuzzing build, 11 ms optimized).
-  Output short of that bound is unchanged.
+  four times longer. A `//` fraction holding a command the reader rewrites
+  again (`\pu`, `\ce`, siunitx, physics) is now written once, as one already
+  holding `\mathchoice` was, so nesting is linear. This departs from mhchem,
+  which writes the four copies (and KaTeX, which then stops at its 1000
+  expansions): `\pu{1 kJ//\pu{2 mol//s}}` gives one `\frac` outside, in every
+  style. Every other `\pu` is written as before. siunitx lists copy their
+  unit once per item, eightfold a level when nested, so the package rewrites
+  of one formula now also read at most as much text as macro expansion may
+  produce from the source (64 times its length, at least 1 MiB), past which
+  reading fails with "package rewrites … exceeded size limit".
 - The LaTeX reader took time quadratic in a run of numbers parted only by
   white space (`1 2 3 …`, with tabs or line endings too): each number looked
   ahead to the end of the run for a U+2061 FUNCTION APPLICATION after it, then

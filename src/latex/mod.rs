@@ -39,6 +39,36 @@ pub(crate) fn capture_braced(input: &str) -> Option<(&str, &str)> {
     None
 }
 
+/// The commands the reader rewrites into standard LaTeX and reads again
+/// (`parse_package_translation`; keep the two in step).
+pub(crate) const REWRITE_COMMANDS: &[&str] = &[
+    "ce", "pu", "dv", "pdv", "fdv", "num", "si", "SI", "qty", "unit", "ang", "numrange", "SIrange",
+    "qtyrange", "numlist", "SIlist", "qtylist", "sisetup",
+];
+
+/// Whether `text` holds a control word of [`REWRITE_COMMANDS`], which the
+/// reader will rewrite and read again.
+pub(crate) fn holds_rewrite(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'\\' {
+            i += 1;
+            continue;
+        }
+        let word = bytes[i + 1..]
+            .iter()
+            .take_while(|b| b.is_ascii_alphabetic())
+            .count();
+        if word > 0 && REWRITE_COMMANDS.contains(&&text[i + 1..i + 1 + word]) {
+            return true;
+        }
+        // Past the word, or past the character of a control symbol (`\\`).
+        i += 1 + word.max(1);
+    }
+    false
+}
+
 /// Whether `limit` of an integral whose limits move with the style
 /// (`\intop_a^b`) is set: present and no empty group. The reader makes such
 /// an integral only when one limit is set, and the writer spells it with its
