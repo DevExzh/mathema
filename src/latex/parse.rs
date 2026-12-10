@@ -2984,6 +2984,9 @@ pub(crate) struct LatexCompactParser {
     /// The siunitx unit errors reported, and those left unreported once
     /// the report limit was reached.
     siunitx_reports: (usize, usize),
+    /// Bytes of package rewrites (`\pu`, `\ce`, siunitx, physics) read so
+    /// far, and the most allowed (see `charge_rewrite`).
+    rewrite_bytes: (usize, usize),
     /// The texts being parsed, for the places of what is in them.
     buffers: Buffers,
 }
@@ -3041,6 +3044,7 @@ impl LatexCompactParser {
             double_scripts: None,
             rewrite_double_script: None,
             siunitx_reports: (0, 0),
+            rewrite_bytes: (0, super::preprocess::expansion_cap(input_len)),
             buffers: Buffers::default(),
         }
     }
@@ -6130,6 +6134,25 @@ impl LatexCompactParser {
         Ok((rest, node))
     }
 
+    /// Count `len` bytes of rewritten text about to be read: false, with the
+    /// parse aborted, once the rewrites of one parse exceed the macro
+    /// expansion cap. A rewrite may copy its argument (mhchem writes a `//`
+    /// fraction four times, once per style), and a `\pu` or `\ce` in that
+    /// argument is rewritten again in every copy: `\pu{a//\pu{a//…}}` grows
+    /// fourfold a level, so a few hundred bytes of input once took minutes
+    /// to read. The bound keeps the text read linear in the input.
+    fn charge_rewrite(&mut self, len: usize) -> bool {
+        let (spent, limit) = self.rewrite_bytes;
+        let spent = spent.saturating_add(len);
+        self.rewrite_bytes.0 = spent;
+        if spent > limit {
+            self.abort
+                .get_or_insert(Error::from(LatexParseError::ExpansionLimit { limit }));
+            return false;
+        }
+        true
+    }
+
     /// Keep translation buffers and preprocessing errors off the recursive
     /// command dispatch frame for ordinary commands such as fractions.
     fn parse_package_translation<'a>(
@@ -6165,6 +6188,12 @@ impl LatexCompactParser {
             self.abort = Some(expansion_error(failure));
             nom::Err::Failure(nom::error::Error::new(input, nom::error::ErrorKind::Verify))
         })?;
+        if !self.charge_rewrite(processed.len()) {
+            return Err(nom::Err::Failure(nom::error::Error::new(
+                input,
+                nom::error::ErrorKind::TooLarge,
+            )));
+        }
         self.open_buffer(input, &processed);
         let outer_double = self.rewrite_double_script.take();
         let parsed = self.with_generated_context(|parser| parser.parse_math_list(&processed));
@@ -11280,6 +11309,61 @@ mod tests {
         let (rest, style) = consume_limit_modifiers("\\limits\nx");
         assert_eq!(style, Some(LimitStyle::AboveBelow));
         assert_eq!(rest, "\nx");
+    }
+
+    /// `\pu{a//\pu{a//…}}` with text TeX adds nothing for: every level is
+    /// written four times and the `\pu` in it rewritten again in each copy.
+    fn nested_unit_fractions(levels: usize) -> String {
+        let mut text = "\\rm".repeat(300);
+        for _ in 0..levels {
+            text = format!("\\pu{{a//{text}}}");
+        }
+        text
+    }
+
+    #[test]
+    fn package_rewrites_read_at_most_the_expansion_cap() {
+        for levels in 1..=12 {
+            let input = nested_unit_fractions(levels);
+            let mut parser = LatexCompactParser::with_capacity(input.len(), None, false);
+            parser.open_text(&input);
+            let result = parser.parse_node_list(&input);
+            let (read, limit) = parser.rewrite_bytes;
+            assert_eq!(limit, super::super::preprocess::expansion_cap(input.len()));
+            // The rewrite that crossed the cap is counted but not read; one
+            // is at most four times the text it copies.
+            assert!(
+                read <= limit + 8 * input.len(),
+                "{levels} levels: read {read}"
+            );
+            if read > limit {
+                assert!(matches!(result, Err(nom::Err::Failure(_))));
+                assert!(
+                    matches!(&parser.abort, Some(Error::LatexParse { message, .. })
+                        if message.contains("expansion exceeded size limit")),
+                    "{levels} levels: {:?}",
+                    parser.abort
+                );
+            } else {
+                assert!(parser.abort.is_none(), "{levels} levels");
+            }
+        }
+        // Five levels reach the cap; four do not.
+        let mut parser = LatexCompactParser::with_capacity(0, None, false);
+        let four = nested_unit_fractions(4);
+        parser.open_text(&four);
+        assert!(parser.parse_node_list(&four).is_ok());
+        assert!(
+            super::parse_compact(&nested_unit_fractions(5), &crate::Config::default()).is_err()
+        );
+    }
+
+    #[test]
+    fn many_unit_fractions_stay_within_the_expansion_cap() {
+        // Each is rewritten once, at about 16 times its length.
+        let input = "\\pu{a//b}\\ce{A->B}\\SI{1}{\\metre}".repeat(20_000);
+        let parsed = super::parse_compact(&input, &crate::Config::default());
+        assert!(parsed.is_ok(), "{:?}", parsed.err());
     }
 
     #[test]

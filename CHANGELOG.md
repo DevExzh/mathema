@@ -2328,6 +2328,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- The LaTeX reader took time exponential in `\pu` (or `\ce`) bodies nested in
+  a `//` fraction: mhchem writes the fraction four times, once per style, and
+  a `\pu` copied into it was rewritten again in each copy, so every level of
+  `\pu{a//\pu{a//…}}` read four times the text of the one below. Text that
+  adds no node (`\rm`) kept the node limit from stopping it: under a kilobyte
+  of input took 30 s in a fuzzing build and 12 s optimized, with each level
+  four times longer. The package rewrites (`\pu`, `\ce`, siunitx, physics) of
+  one formula now read at most as much text as macro expansion may produce
+  (64 times the input, at least 1 MiB), past which reading fails with the
+  macro expansion size error (0.75 s in a fuzzing build, 11 ms optimized).
+  Output short of that bound is unchanged.
 - The LaTeX reader took time quadratic in a run of numbers parted only by
   white space (`1 2 3 …`, with tabs or line endings too): each number looked
   ahead to the end of the run for a U+2061 FUNCTION APPLICATION after it, then
