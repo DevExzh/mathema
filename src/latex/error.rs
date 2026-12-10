@@ -26,6 +26,9 @@ pub enum LatexParseError {
     )]
     ExpansionLimit { limit: usize },
 
+    #[error("package rewrites (\\pu, \\ce, siunitx, physics) exceeded size limit ({limit} bytes)")]
+    RewriteLimit { limit: usize },
+
     #[error("macro expansion exceeded work limit ({limit} work units)")]
     ExpansionWorkLimit { limit: usize },
 
@@ -48,6 +51,7 @@ impl LatexParseError {
             | Self::InvalidCommand { span, .. }
             | Self::DepthExceeded { span, .. } => *span,
             Self::ExpansionLimit { .. }
+            | Self::RewriteLimit { .. }
             | Self::ExpansionWorkLimit { .. }
             | Self::ExpansionDepthLimit { .. }
             | Self::MalformedDefinition { .. }
