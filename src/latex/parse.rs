@@ -3727,7 +3727,8 @@ impl LatexCompactParser {
 
         if let CompactNode::StructuredOperator { content, form } = *self.arena.node(base) {
             let (rest, ((sub, sup), modifier)) =
-                self.parse_script_fields_with_limits(input, false)?;
+                self.parse_script_fields_with_limits(input, true)?;
+            let (sub, sup) = self.set_limits(sub, sup);
             let starred = form.is_starred();
             let limits = form.limit_style();
             let operator = if starred {
@@ -3750,7 +3751,8 @@ impl LatexCompactParser {
         if let CompactNode::Operator { name, limits } = *self.arena.node(base) {
             let unstarred_operator = self.last_unstarred_operator == Some(base);
             let (rest, ((sub, sup), modifier)) =
-                self.parse_script_fields_with_limits(input, false)?;
+                self.parse_script_fields_with_limits(input, true)?;
+            let (sub, sup) = self.set_limits(sub, sup);
             // An unstarred custom name ignores placement controls. Only
             // allocate another operator when its actual placement changes.
             let operator = if let Some(new_limits) =
@@ -3770,7 +3772,8 @@ impl LatexCompactParser {
         // existing MathAtom node has no limit-style field.
         if let Some(default_style) = self.operator_limit_style(base) {
             let (rest, ((sub, sup), modifier)) =
-                self.parse_script_fields_with_limits(input, false)?;
+                self.parse_script_fields_with_limits(input, true)?;
+            let (sub, sup) = self.set_limits(sub, sup);
             // Named content already has a field for a placement override.
             // Keep a plain outer mathop grouped when no override was given.
             if let Some(limits) = modifier
@@ -3986,6 +3989,21 @@ impl LatexCompactParser {
     #[inline(always)]
     fn is_empty_row(&self, id: NodeId) -> bool {
         matches!(*self.arena.node(id), CompactNode::Row(span) if self.arena.children(span).is_empty())
+    }
+
+    /// The limits `sub` and `sup` of a large operator as they are set. A
+    /// present limit is set, as TeX sets it, even an empty one; one that is
+    /// only empty groups and zero-width glue is the empty group, which TeX
+    /// sets alike (`\sum_{\kern0pt}` is `\sum_{}`).
+    fn set_limits(&mut self, sub: NodeId, sup: NodeId) -> (NodeId, NodeId) {
+        let [sub, sup] = [sub, sup].map(|limit| {
+            if super::is_blank_limit(&self.arena, limit) && !self.is_empty_row(limit) {
+                self.arena.push_node(CompactNode::Row(NodeSpan::EMPTY))
+            } else {
+                limit
+            }
+        });
+        (sub, sup)
     }
 
     /// Attach the current math atom's scripts. Braces or a new atom start
@@ -4382,20 +4400,10 @@ impl LatexCompactParser {
             None => bare_integral,
             Some(_) => false,
         };
-        // Empty limits alone are dropped as an n-ary's are.
-        if display_limits
-            && (super::is_set_limit(&self.arena, sub_id)
-                || super::is_set_limit(&self.arena, sup_id))
-        {
-            // A limit beside the set one that is not set itself is kept as
-            // the empty group it is written as (`\intop_{\mkern0mu}^b`).
-            let [sub_id, sup_id] = [sub_id, sup_id].map(|limit| {
-                if limit == NodeId::NONE || super::is_set_limit(&self.arena, limit) {
-                    limit
-                } else {
-                    self.arena.push_node(CompactNode::Row(NodeSpan::EMPTY))
-                }
-            });
+        let (sub_id, sup_id) = self.set_limits(sub_id, sup_id);
+        // A present limit is set, even an empty one, as in TeX (`\intop_{}x`
+        // has an empty limit below it in display style).
+        if display_limits && (sub_id.is_some() || sup_id.is_some()) {
             let node = match (sub_id != NodeId::NONE, sup_id != NodeId::NONE) {
                 (true, true) => CompactNode::UnderOver {
                     base: op_id,

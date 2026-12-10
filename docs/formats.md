@@ -34,6 +34,29 @@ bold or italic normal text with a writer diagnostic. Use the `word` or
 formula goes into a Word or PowerPoint document. See the
 [library guide](library.md#converting) for an example.
 
+## Empty limits
+
+TeX sets a limit of a large operator that is present, even an empty one:
+`\sum_{}x` has an empty box under the sum, 7pt deeper than `\sum x` in
+display style, and every limit that draws nothing (`_{\kern0pt}`,
+`_{\phantom{}}`, `_{\textcolor{red}{}}`) makes the same box as `_{}`. KaTeX
+agrees. Mathema reads such a limit as the empty group, lays it out as TeX
+does and writes it in each format where the format can hold it:
+
+| Format | An empty limit | An empty script beside an operator (`\max\nolimits_{}`) |
+|---|---|---|
+| LaTeX | `\sum_{}`, `\intop_{}`, `\lim_{}`, `\mathop{X}_{}` | `\max\nolimits_{}` |
+| MathML | `<munder>` or `<munderover>` with an empty `<mrow>` | `<msub>` with an empty `<mrow>` |
+| OMML | an `m:sub` or `m:sup` of `m:nary` that `m:subHide`/`m:supHide` does not hide; an empty `m:lim` of `m:limLow`/`m:limUpp` | dropped: Word shows an empty `m:sub` as a placeholder, and the reader drops it |
+| UnicodeMath | `∑_〖〗`, `lim_〖〗` | `〖max〗_〖〗` |
+| MTEF 5 | the limit bits of the big-operator or limit template | dropped: MathType draws nothing for an empty script line |
+
+MTEF 3 has no limit bits, so an empty limit is dropped there. In text style
+a named operator's limits sit beside it, so OMML writes `\textstyle\lim_{}`
+as a script and drops the empty one. A coloured operator in a group
+(`{\color{red}\sum}_{}`) is an ordinary atom in TeX, whose scripts are no
+limits.
+
 ## MTEF (MathType)
 
 `from_mtef_bytes` reads MTEF 2–5, including streams with a 28-byte OLE

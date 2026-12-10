@@ -39,29 +39,50 @@ pub(crate) fn capture_braced(input: &str) -> Option<(&str, &str)> {
     None
 }
 
-/// Whether `limit` of an integral whose limits move with the style
-/// (`\intop_a^b`) is set: present, and more than an empty group or
-/// zero-width spaces (`\intop_{\mkern0mu}`), which the writer writes as
-/// nothing. The reader makes such an integral only when one limit is set,
-/// and the writer spells it with its limits only then.
-pub(crate) fn is_set_limit(
+/// Whether `limit`, a present limit of a large operator, draws nothing: it
+/// holds only empty groups, zero-width glue, style switches and empty text,
+/// fonts, colours, phantoms and atoms (`_{}`, `_{\kern0pt}`,
+/// `_{{\mkern0mu}}`, `_{\textcolor{red}{}}`, `_{\phantom{}}`, `_{\text{}}`).
+/// TeX sets such a limit as it sets `_{}`: an empty box, with the limit's
+/// spacing (`\intop_{\kern0pt}x`, `\intop_{\textcolor{red}{}}x` and
+/// `\intop_{}x` make the same box), so the reader reads it as the empty
+/// group, which the writer writes `{}`.
+pub(crate) fn is_blank_limit(
     arena: &crate::ast::arena::AstArena,
     limit: crate::ast::compact::NodeId,
 ) -> bool {
-    use crate::ast::compact::{CompactNode, NodeId};
-    if limit == NodeId::NONE {
+    is_blank(arena, limit, false)
+}
+
+/// [`is_blank_limit`], where a line break draws nothing either when
+/// `breaks_are_blank` (a format with no line break inside a script).
+pub(crate) fn is_blank(
+    arena: &crate::ast::arena::AstArena,
+    limit: crate::ast::compact::NodeId,
+    breaks_are_blank: bool,
+) -> bool {
+    use crate::ast::compact::CompactNode;
+    if limit.is_none() {
         return false;
     }
     // Rows nest as deep as the source's groups: walk them without recursion.
     let mut pending = vec![limit];
     while let Some(id) = pending.pop() {
         match *arena.node(id) {
-            CompactNode::Row(span) => pending.extend_from_slice(arena.children(span)),
+            CompactNode::Row(span) | CompactNode::Styled(_, span) => {
+                pending.extend_from_slice(arena.children(span));
+            },
+            CompactNode::Color { content, .. }
+            | CompactNode::Phantom(content, _)
+            | CompactNode::MathAtom { content, .. } => pending.push(content),
             CompactNode::Space(width) if width.num == 0 => {},
-            _ => return true,
+            CompactNode::Text(_, text) if arena.str_val(text).is_empty() => {},
+            CompactNode::StyleSwitch(_) => {},
+            CompactNode::Newline if breaks_are_blank => {},
+            _ => return false,
         }
     }
-    false
+    true
 }
 
 /// Find the first closing square bracket outside TeX groups. The caller

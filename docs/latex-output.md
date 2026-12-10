@@ -81,6 +81,11 @@ these engines and listed. The writer's choices for portability:
   sign's italic correction), and under amsmath's `\iint` a wide lower limit
   is placed differently in display style. The pdfLaTeX profile writes the
   exact `\ointop_a^b` and `\iint\displaylimits_a^b`.
+- A present limit of a large operator is written even when it is empty,
+  `\sum_{}`, as TeX sets it (an empty box with the limit's spacing). A
+  limit that draws nothing (`_{\kern0pt}`, `_{\phantom{}}`,
+  `_{\textcolor{red}{}}`) is written `{}`, which TeX sets alike. See
+  [empty limits](formats.md#empty-limits) for the other formats.
 - Negated relations without a command in all engines are `\not\subset`,
   `\not\supset`, `\not\equiv` and `\not\ni`. An ordinary dagger is
   `\mathord{\dagger}` (LaTeX's `\dag` in math, which MathJax lacks).

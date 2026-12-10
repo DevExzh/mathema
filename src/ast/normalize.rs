@@ -823,6 +823,13 @@ fn is_effectively_empty_math(node: &MathNode) -> bool {
 /// AST so the two normalization paths stay equivalent.
 fn flatten_empty_script_math(node: &mut MathNode) {
     let is_candidate = match node {
+        MathNode::Subscript { base, .. }
+        | MathNode::Superscript { base, .. }
+        | MathNode::SubSup { base, .. }
+            if is_limit_base_math(base) =>
+        {
+            false
+        },
         MathNode::Subscript { sub, .. } => is_effectively_empty_math(sub),
         MathNode::Superscript { sup, .. } => is_effectively_empty_math(sup),
         MathNode::SubSup { .. } => true,
@@ -2763,6 +2770,49 @@ fn normalize_compact_node_leading_only(arena: &mut AstArena, id: NodeId, depth: 
     Ok(())
 }
 
+/// Whether `base` is a large operator (`\sum`, `\lim`, `\mathop{…}`,
+/// `\operatorname*{…}`), whose scripts are its limits. A present limit is
+/// set even when it is empty, as TeX sets it (`\lim_{}x` has an empty limit
+/// below it in display style, 7pt deeper than `\lim x`), so its script
+/// node is kept. A coloured operator (`{\color{red}\sum}_{}`) is a group,
+/// an ordinary atom in TeX, whose scripts are no limits.
+pub(crate) fn is_limit_base(arena: &AstArena, mut base: NodeId) -> bool {
+    while let CompactNode::Row(span) = *arena.node(base)
+        && let &[only] = arena.children(span)
+    {
+        base = only;
+    }
+    matches!(
+        *arena.node(base),
+        CompactNode::Symbol(SymbolKind::LargeOp, _)
+            | CompactNode::Operator { .. }
+            | CompactNode::StructuredOperator { .. }
+            | CompactNode::MathAtom {
+                atom_type: MathAtomType::Op,
+                ..
+            }
+    )
+}
+
+/// [`is_limit_base`] for the high-level AST.
+fn is_limit_base_math(mut base: &MathNode) -> bool {
+    while let MathNode::Row(nodes) = base
+        && let [only] = nodes.as_slice()
+    {
+        base = only;
+    }
+    matches!(
+        base,
+        MathNode::Symbol(SymbolKind::LargeOp, _)
+            | MathNode::Operator(_)
+            | MathNode::StructuredOperator { .. }
+            | MathNode::MathAtom {
+                atom_type: MathAtomType::Op,
+                ..
+            }
+    )
+}
+
 /// If a script node's subscript and/or superscript argument is effectively
 /// empty, collapse it to its base (or to the remaining non-empty script kind).
 /// An empty script marker carries no visual or semantic information, but
@@ -2770,6 +2820,13 @@ fn normalize_compact_node_leading_only(arena: &mut AstArena, id: NodeId, depth: 
 /// re-parse.
 fn flatten_empty_script(arena: &mut AstArena, id: NodeId) {
     let node = *arena.node(id);
+    if let CompactNode::Subscript { base, .. }
+    | CompactNode::Superscript { base, .. }
+    | CompactNode::SubSup { base, .. } = node
+        && is_limit_base(arena, base)
+    {
+        return;
+    }
     let base = match node {
         CompactNode::Subscript { base, sub } if is_effectively_empty_node(arena, sub) => base,
         CompactNode::Superscript { base, sup } if is_effectively_empty_node(arena, sup) => base,

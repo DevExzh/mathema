@@ -4963,14 +4963,11 @@ impl<'a> MathmlCompactParser<'a> {
                     LimitStyle::SubSup
                 } else if !movable {
                     LimitStyle::AboveBelow
-                } else if integral
-                    && (crate::latex::is_set_limit(&self.arena, sub)
-                        || crate::latex::is_set_limit(&self.arena, sup))
-                {
+                } else if integral && (sub.is_some() || sup.is_some()) {
                     // The generic MathML under/over node can express an
                     // explicitly movable integral, unlike a default TeX n-ary.
-                    // Without a set limit there is nothing to move, and the
-                    // LaTeX reader reads `\intop` so too.
+                    // A present limit is set, even an empty one, and the
+                    // LaTeX reader reads `\intop_{}` so too.
                     return None;
                 } else {
                     LimitStyle::Default

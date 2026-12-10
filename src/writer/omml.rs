@@ -1347,6 +1347,71 @@ impl<'a> Emitter<'a> {
         self.in_name = in_name;
     }
 
+    /// A script node: limits of a named operator that stacks them
+    /// (`m:limLow`, `m:limUpp`), else `m:sSub`, `m:sSup` or `m:sSubSup`.
+    /// An empty script (`\max\nolimits_{}`, `{x}_{\text{}}`) is set by TeX,
+    /// but the reader drops an empty `m:sub` or `m:sup` (Word shows it as a
+    /// placeholder): it is dropped here, so that the equation reads back as
+    /// it was written. A line break draws nothing in a script here.
+    fn scripts(&mut self, base: NodeId, mut sub: NodeId, mut sup: NodeId, fmt: Fmt) {
+        let style = self.style;
+        if self.named_operator_stacks(base) {
+            match (sub.is_some(), sup.is_some()) {
+                (true, false) => {
+                    self.open("m:limLow");
+                    self.with_style(style, |e| e.arg("m:e", base, fmt));
+                    self.with_style(style.sub(), |e| e.arg("m:lim", sub, fmt));
+                    self.close("m:limLow");
+                },
+                (false, true) => {
+                    self.open("m:limUpp");
+                    self.with_style(style, |e| e.arg("m:e", base, fmt));
+                    self.with_style(style.sup(), |e| e.arg("m:lim", sup, fmt));
+                    self.close("m:limUpp");
+                },
+                _ => {
+                    self.open("m:limUpp");
+                    self.open("m:e");
+                    self.open("m:limLow");
+                    self.with_style(style, |e| e.arg("m:e", base, fmt));
+                    self.with_style(style.sub(), |e| e.arg("m:lim", sub, fmt));
+                    self.close("m:limLow");
+                    self.close("m:e");
+                    self.with_style(style.sup(), |e| e.arg("m:lim", sup, fmt));
+                    self.close("m:limUpp");
+                },
+            }
+            return;
+        }
+        for script in [&mut sub, &mut sup] {
+            if crate::latex::is_blank(self.arena, *script, true) {
+                *script = NodeId::NONE;
+            }
+        }
+        match (sub.is_some(), sup.is_some()) {
+            (false, false) => self.node(base, fmt),
+            (true, false) => {
+                self.open("m:sSub");
+                self.with_style(style, |e| e.arg("m:e", base, fmt));
+                self.with_style(style.sub(), |e| e.arg("m:sub", sub, fmt));
+                self.close("m:sSub");
+            },
+            (false, true) => {
+                self.open("m:sSup");
+                self.with_style(style, |e| e.arg("m:e", base, fmt));
+                self.with_style(style.sup(), |e| e.arg("m:sup", sup, fmt));
+                self.close("m:sSup");
+            },
+            (true, true) => {
+                self.open("m:sSubSup");
+                self.with_style(style, |e| e.arg("m:e", base, fmt));
+                self.with_style(style.sub(), |e| e.arg("m:sub", sub, fmt));
+                self.with_style(style.sup(), |e| e.arg("m:sup", sup, fmt));
+                self.close("m:sSubSup");
+            },
+        }
+    }
+
     /// Resolve the effective placement of a named operator in the current
     /// OMML math style. `Default` limits stack in display style and sit at the
     /// side in text or script styles. Explicit `\limits` always stack, while
@@ -1488,54 +1553,9 @@ impl<'a> Emitter<'a> {
                 close,
                 content,
             } => self.fenced(open, close, content, fmt),
-            CompactNode::Subscript { base, sub } => {
-                let style = self.style;
-                if self.named_operator_stacks(base) {
-                    self.open("m:limLow");
-                    self.with_style(style, |e| e.arg("m:e", base, fmt));
-                    self.with_style(style.sub(), |e| e.arg("m:lim", sub, fmt));
-                    self.close("m:limLow");
-                } else {
-                    self.open("m:sSub");
-                    self.with_style(style, |e| e.arg("m:e", base, fmt));
-                    self.with_style(style.sub(), |e| e.arg("m:sub", sub, fmt));
-                    self.close("m:sSub");
-                }
-            },
-            CompactNode::Superscript { base, sup } => {
-                let style = self.style;
-                if self.named_operator_stacks(base) {
-                    self.open("m:limUpp");
-                    self.with_style(style, |e| e.arg("m:e", base, fmt));
-                    self.with_style(style.sup(), |e| e.arg("m:lim", sup, fmt));
-                    self.close("m:limUpp");
-                } else {
-                    self.open("m:sSup");
-                    self.with_style(style, |e| e.arg("m:e", base, fmt));
-                    self.with_style(style.sup(), |e| e.arg("m:sup", sup, fmt));
-                    self.close("m:sSup");
-                }
-            },
-            CompactNode::SubSup { base, sub, sup } => {
-                let style = self.style;
-                if self.named_operator_stacks(base) {
-                    self.open("m:limUpp");
-                    self.open("m:e");
-                    self.open("m:limLow");
-                    self.with_style(style, |e| e.arg("m:e", base, fmt));
-                    self.with_style(style.sub(), |e| e.arg("m:lim", sub, fmt));
-                    self.close("m:limLow");
-                    self.close("m:e");
-                    self.with_style(style.sup(), |e| e.arg("m:lim", sup, fmt));
-                    self.close("m:limUpp");
-                } else {
-                    self.open("m:sSubSup");
-                    self.with_style(style, |e| e.arg("m:e", base, fmt));
-                    self.with_style(style.sub(), |e| e.arg("m:sub", sub, fmt));
-                    self.with_style(style.sup(), |e| e.arg("m:sup", sup, fmt));
-                    self.close("m:sSubSup");
-                }
-            },
+            CompactNode::Subscript { base, sub } => self.scripts(base, sub, NodeId::NONE, fmt),
+            CompactNode::Superscript { base, sup } => self.scripts(base, NodeId::NONE, sup, fmt),
+            CompactNode::SubSup { base, sub, sup } => self.scripts(base, sub, sup, fmt),
             CompactNode::PreScripts {
                 base,
                 pre_sub,

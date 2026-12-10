@@ -762,7 +762,7 @@ fn every_format_escapes_characters() {
     ));
     assert_eq!(
         mathema::from_omml(&braces).unwrap().to_latex().unwrap(),
-        r"\mathop{\}}\nolimits_ia"
+        r"\mathop{\}}\nolimits_i^{}a"
     );
 }
 
@@ -1558,7 +1558,11 @@ fn braced_script_bases_are_stable() {
         (r"{}^2\overset{a}{=}^3K", r"{}^{2}\overset{a}{=}^{3}K"),
         // Scripts on an operator alone are written on it in braces, an
         // ordinary atom, which an operator before it is ended by `{}` for.
-        ("\\intop_$\n_$\n\\intop_$\n_$\n_@", r"\int{}\int {{}_{@}}"),
+        // The empty limits are set, as in TeX.
+        (
+            "\\intop_$\n_$\n\\intop_$\n_$\n_@",
+            r"\intop_{}{}{\intop_{}}_@",
+        ),
         (
             r"{\mathbf{\sideset{_1}{^2}\sum x~}_-}",
             r"\mathbf{{}\mathop{{{}_{1}\sum}^{2}}x\ }_-",
@@ -1897,22 +1901,19 @@ fn settled_class_atoms_are_stable_through_every_format() {
     }
 }
 
-/// A group around an operator whose scripts are empty is an ordinary atom
-/// (`a{\prod^{}}b`, 19.52pt in pdfLaTeX; `a\mathord{\prod}b`, 19.02pt, lacks
-/// only the empty script's \scriptspace). The empty scripts are not written,
-/// so the group is `\mathord`: `{\prod}` alone would read as the operator.
+/// A group around an operator whose scripts are empty is an ordinary atom,
+/// and the empty scripts are limits it sets, as TeX does (`a{\prod^{}}b` is
+/// 19.52pt in pdfLaTeX; `a{\prod}b`, 19.02pt, lacks the empty script's
+/// \scriptspace). The group is written as it is with a set limit.
 #[test]
 fn operators_with_empty_scripts_in_groups_are_ordinary_atoms() {
     for (source, expected) in [
-        (r"{\prod^{}}", r"\mathord{\prod}"),
-        (r"a{\prod^{}}b", r"a\mathord{\prod}b"),
-        (r"{\int_{}}", r"\mathord{\int}"),
-        (r"{\iint_{}}", r"\mathord{\iint}"),
-        (r"a{\sum^{}_{}}b", r"a\mathord{\sum}b"),
-        (
-            r"\left({\prod_{}}\right)",
-            r"\left( \mathord{\prod} \right)",
-        ),
+        (r"{\prod^{}}", r"{\prod^{}}"),
+        (r"a{\prod^{}}b", r"a{\prod^{}}b"),
+        (r"{\int_{}}", r"{\int_{}}"),
+        (r"{\iint_{}}", r"{\iint_{}}"),
+        (r"a{\sum^{}_{}}b", r"a{\sum_{}^{}}b"),
+        (r"\left({\prod_{}}\right)", r"\left( {\prod_{}} \right)"),
     ] {
         assert_written_stably(source, expected);
     }
@@ -2121,18 +2122,19 @@ fn a_color_switch_holds_a_lone_operator_as_its_symbol() {
             r"\underset)\color{a}\prod",
             r"\mathop{\textcolor{a}{\prod}}\limits_)",
         ),
-        // An empty script is none: the writer drops it.
+        // An empty limit is set, as in TeX: the operator with it is no
+        // lone symbol.
         (
             r"\underset*\color{a}\iint_{}",
-            r"\mathop{\textcolor{a}{\iint}}\limits_*",
+            r"\underset{*}{\textcolor{a}{\iint_{}}}",
         ),
         (
             r"\underset+\textcolor{a}{\prod_{}}",
-            r"\mathop{\textcolor{a}{\prod}}\limits_+",
+            r"\underset{+}{\textcolor{a}{\prod_{}}}",
         ),
         (
             r"\underset{a}{\textcolor{a}{\int^{}}}",
-            r"\mathop{\textcolor{a}{\int}}\limits_a",
+            r"\underset{a}{\textcolor{a}{\int^{}}}",
         ),
     ] {
         assert_written_stably(source, expected);
@@ -2378,7 +2380,8 @@ fn scripts_and_limits_with_nothing_beside_them_are_stable() {
         // The group is an atom of its own, which the script is on.
         (r"\mathop\max{^2}", r"\mathop{\max}{}^{2}"),
         (r"\mathop\bmod{}^t", r"\mathop{\bmod}{}^{t}"),
-        (r"\overset{}\mathop|'", r"{\overset{}{\mathop{|}}}^{\prime}"),
+        // An empty limit is set, as in TeX, and written as a set one is.
+        (r"\overset{}\mathop|'", r"{\mathop{|}\limits^{}}^{\prime}"),
         (r"\overset{a}{\mathop{x}}", r"\mathop{x}\limits^a"),
         (
             "\\xrightarrow{\u{30a}}",

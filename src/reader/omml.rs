@@ -3069,8 +3069,8 @@ impl<'i> Parser<'i> {
             }
         }
         let body = self.or_empty(body);
-        let sub = self.limit_slot(sub, sub_hide, "lower");
-        let sup = self.limit_slot(sup, sup_hide, "upper");
+        let sub = self.nary_limit_slot(sub, sub_hide, "lower");
+        let sup = self.nary_limit_slot(sup, sup_hide, "upper");
         let Some(op) = op else {
             // The AST's n-ary node needs an operator character. Lenient mode
             // keeps the limits as scripts on an empty base before the body.
@@ -3078,6 +3078,14 @@ impl<'i> Parser<'i> {
                 "an n-ary object without an operator character cannot be represented".into(),
             )?;
             let base = self.empty_row();
+            // Without the operator an empty limit is an empty script.
+            let [sub, sup] = [sub, sup].map(|id| {
+                if id.is_some() && self.is_empty_row(id) {
+                    NodeId::NONE
+                } else {
+                    id
+                }
+            });
             let scripts = match (sub.is_some(), sup.is_some()) {
                 (true, true) => Some(CompactNode::SubSup { base, sub, sup }),
                 (true, false) => Some(CompactNode::Subscript { base, sub }),
@@ -3120,6 +3128,16 @@ impl<'i> Parser<'i> {
                 }
             },
             _ => NodeId::NONE,
+        }
+    }
+
+    /// A limit slot of `m:nary`: a hidden one (`m:subHide`, `m:supHide`) or
+    /// a missing one is `NONE`. One that is shown is a limit Word sets, an
+    /// empty one too, as TeX sets an empty limit (`\sum_{}`), so it is kept.
+    fn nary_limit_slot(&mut self, id: Option<NodeId>, hidden: bool, what: &str) -> NodeId {
+        match id {
+            Some(id) if !hidden => id,
+            _ => self.limit_slot(id, hidden, what),
         }
     }
 
