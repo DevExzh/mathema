@@ -1493,11 +1493,31 @@ fn dropped_text_between_inline_math() {
     }
 }
 
-/// The normalized heap and compact expressions of `source`, as LaTeX.
+/// How `source` is read: strictly, or leniently when strict reading refuses
+/// it as TeX's double script (`x^1'`, `x_1 _2`), which lenient reading
+/// reads on an empty base (`x^1{}'`), so that what is written for it is
+/// checked.
+fn reading(source: &str) -> Config {
+    match mathema::from_latex(source) {
+        Err(error) if error.to_string().contains("double s") => {
+            Config::default().with_strictness(Strictness::Lenient)
+        },
+        _ => Config::default(),
+    }
+}
+
+/// `source` written as LaTeX, read as [`reading`] reads it.
+fn convert_latex(source: &str) -> mathema::Result<String> {
+    use mathema::Format::LaTeX;
+    mathema::convert_with(source, LaTeX, LaTeX, &reading(source))
+}
+
+/// The normalized heap and compact expressions of `source`, as LaTeX, read
+/// as [`reading`] reads it.
 fn normalized_latex(source: &str) -> Option<[String; 2]> {
     use mathema::reader::Reader;
     use mathema::reader::latex::LatexReader;
-    let config = Config::default();
+    let config = reading(source);
     let mut compact = LatexReader::parse_compact(source, &config).ok()?.expr;
     let mut heap = LatexReader::parse(source, &config).ok()?.expr;
     mathema::ast::normalize::normalize_compact_expr(&mut compact).ok()?;
@@ -1515,6 +1535,8 @@ fn normalized_latex(source: &str) -> Option<[String; 2]> {
 /// scripts before it and a group around it settle on the first write.
 #[test]
 fn braced_script_bases_are_stable() {
+    // The first three hold TeX's double superscript (`'_-'`, `^a_1'`) and
+    // are read leniently, each second script on an empty base.
     for (source, expected) in [
         (
             r"x' ''\underbrace{x}'_-'K",
@@ -1548,8 +1570,7 @@ fn braced_script_bases_are_stable() {
         let [heap_again, compact_again] = normalized_latex(&compact).expect("reads back");
         assert_eq!(compact_again, compact, "{source}");
         assert_eq!(heap_again, heap, "{source}");
-        let once =
-            mathema::convert(source, mathema::Format::LaTeX, mathema::Format::LaTeX).unwrap();
+        let once = convert_latex(source).unwrap();
         let twice =
             mathema::convert(&once, mathema::Format::LaTeX, mathema::Format::LaTeX).unwrap();
         assert_eq!(twice, once, "{source}");
@@ -1584,8 +1605,7 @@ fn class_symbols_take_scripts_bare() {
         let [heap_again, compact_again] = normalized_latex(&compact).expect("reads back");
         assert_eq!(compact_again, compact, "{source}");
         assert_eq!(heap_again, heap, "{source}");
-        let once =
-            mathema::convert(source, mathema::Format::LaTeX, mathema::Format::LaTeX).unwrap();
+        let once = convert_latex(source).unwrap();
         assert_eq!(once, expected, "{source}");
         let twice =
             mathema::convert(&once, mathema::Format::LaTeX, mathema::Format::LaTeX).unwrap();
@@ -1691,7 +1711,7 @@ fn assert_written_stably(source: &str, expected: &str) {
     let [heap_again, compact_again] = normalized_latex(&compact).expect("reads back");
     assert_eq!(compact_again, compact, "{source}");
     assert_eq!(heap_again, heap, "{source}");
-    let once = mathema::convert(source, mathema::Format::LaTeX, mathema::Format::LaTeX).unwrap();
+    let once = convert_latex(source).unwrap();
     assert_eq!(once, expected, "{source}");
     let twice = mathema::convert(&once, mathema::Format::LaTeX, mathema::Format::LaTeX).unwrap();
     assert_eq!(twice, once, "{source}");
@@ -2734,7 +2754,7 @@ fn unwritable_colors_around_nothing_are_stable() {
         r"\mathop e_\kern_\}",
         r"\left(\sideset{}{}\int\middle.\right)",
     ] {
-        let first = mathema::convert(source, LaTeX, LaTeX).unwrap();
+        let first = convert_latex(source).unwrap();
         assert_eq!(
             mathema::convert(&first, LaTeX, LaTeX).unwrap(),
             first,
@@ -3776,7 +3796,7 @@ fn kept_groups_are_written_as_a_fixed_point() {
         r"\left({a+{\color{}x}}\right)",
     ] {
         use mathema::{Format, convert};
-        let first = convert(source, Format::LaTeX, Format::LaTeX).unwrap();
+        let first = convert_latex(source).unwrap();
         let second = convert(&first, Format::LaTeX, Format::LaTeX).unwrap();
         assert_eq!(second, first, "{source}");
     }

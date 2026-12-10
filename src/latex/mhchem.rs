@@ -121,6 +121,9 @@ struct Scripts {
     /// merges, as mhchem's charge does: `A^2^+` is `A^{2+}`, `Y^{99}+` is
     /// `Y^{99+}` (a braced one starts a new group: `A^2^{+}`).
     open_sup: bool,
+    /// The output ends with primes copied as they are, which a superscript
+    /// right after joins (`x'^2` is `x^{\prime2}`).
+    primes: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -144,7 +147,10 @@ impl Translator {
             self.scripted = false;
             let start = self.out.len();
             self.step(c);
-            if !self.scripted {
+            // A step that wrote nothing (`{}`) leaves the last base and its
+            // scripts the last ones written: a script after it goes on an
+            // empty base when that one has it (`_2{}_2`).
+            if !self.scripted && self.out.len() != start {
                 self.scripts = Scripts::default();
                 self.base_start = start;
             }
@@ -169,8 +175,9 @@ impl Translator {
         let taken = if kind == Script::Sub {
             self.scripts.sub
         } else {
-            self.scripts.sup
+            self.scripts.sup && !self.scripts.primes
         };
+        self.scripts.primes = false;
         if taken {
             self.out.push_str("{\\vphantom{X}}");
             self.scripts = Scripts::default();
@@ -216,6 +223,9 @@ impl Translator {
             // amount, not a count (`x1{}0`).
             '{' if self.peek(1) == Some('}') => {
                 self.i += 2;
+                // A script after it is no part of the one before
+                // (`x^2{}^3` is `x^{2}{\vphantom{X}}^{3}`).
+                self.scripts.open_sup = false;
                 if self.last != Kind::Op {
                     self.last = Kind::Start;
                 }
@@ -233,6 +243,7 @@ impl Translator {
             '~' => self.bond("-"), // mhchem single bond variant
             '^' => self.caret(),
             '_' => self.underscore(),
+            '\'' => self.primes(),
             'v' if self.standalone_marker() => self.gas_marker("\\downarrow "),
             '*' | '.' => {
                 // adduct dot (e.g. hydrate `*`); render as a centered dot
@@ -626,6 +637,42 @@ impl Translator {
             }
         }
         self.end_script(kind);
+        self.last = Kind::Atom;
+        self.had_space = false;
+    }
+
+    /// A run of primes, a superscript on the current base. TeX reads `'`
+    /// as one, and a `^` right after it as part of it (`x'^2` is
+    /// `x^{\prime2}`), so the primes are copied when the base has no
+    /// superscript yet. Otherwise they are a second one, which goes into the
+    /// superscript just written, as mhchem's does (`A^{3+}'` is
+    /// `A^{3+\prime}`), or on a new empty base: never a double superscript.
+    fn primes(&mut self) {
+        // After a gap, on the space between (`A^{2}\;'`).
+        let start = self.out.len();
+        self.value_space();
+        if self.out.len() != start {
+            self.scripts = Scripts::default();
+            self.base_start = start;
+        }
+        let count = self.chars[self.i..]
+            .iter()
+            .take_while(|&&c| c == '\'')
+            .count();
+        self.i += count;
+        if self.scripts.sup {
+            self.begin_script(Script::Sup);
+            for _ in 0..count {
+                self.out.push_str("\\prime ");
+            }
+            self.end_script(Script::Sup);
+        } else {
+            self.scripted = true;
+            self.out.extend(std::iter::repeat_n('\'', count));
+            self.scripts.sup = true;
+            self.scripts.open_sup = false;
+            self.scripts.primes = true;
+        }
         self.last = Kind::Atom;
         self.had_space = false;
     }
@@ -1325,6 +1372,30 @@ mod tests {
             let body = format!("{}x{}", open.repeat(20_000), "}{1}".repeat(20_000));
             let out = super::ce_to_latex(&body);
             assert!(out.len() < body.len() * 4, "{open}");
+        }
+    }
+
+    /// A prime after a superscript joins it, as mhchem's does, and a script
+    /// after `{}` that the base before has goes on an empty base: the
+    /// rewrite is never TeX's double script, which strict reading refuses.
+    #[test]
+    fn primes_and_empty_groups_never_make_a_double_script() {
+        for (body, latex) in [
+            ("x'", r"\mathrm{x}'"),
+            ("x'^2", r"\mathrm{x}'^{2}"),
+            ("x^{2}'", r"\mathrm{x}^{2\prime }"),
+            ("A^+'", r"\mathrm{A}^{+\prime }"),
+            ("e-'", r"\mathrm{e}^{-\prime }"),
+            ("x_2^3'", r"\mathrm{x}_{2}^{3\prime }"),
+            ("x'_2'", r"\mathrm{x}'_{2}{\vphantom{X}}^{\prime }"),
+            ("x^2{}'", r"\mathrm{x}^{2}{\vphantom{X}}^{\prime }"),
+            ("x^2{}^3", r"\mathrm{x}^{2}{\vphantom{X}}^{3}"),
+            ("_2{}_2", r"_{2}{\vphantom{X}}_{2}"),
+            ("{}{}^{2-} {}^-", r"^{2-}{\vphantom{X}}^{-}"),
+        ] {
+            assert_eq!(super::ce_to_latex(body), latex, "{body}");
+            let source = format!(r"\ce{{{body}}}");
+            assert!(from_latex(&source).is_ok(), "{source}");
         }
     }
 }

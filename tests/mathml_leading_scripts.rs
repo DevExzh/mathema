@@ -242,7 +242,7 @@ fn scripts_on_nothing_before_zero_width_spaces_agree_on_every_route() {
 
     for input in [
         r"x^a{}^b\hspace{0pt}^c",
-        r"x^a'\mkern'",
+        r"x^a{}'\mkern'",
         r"x{}^b\mkern0mu^c",
         r"x^a{}^b\kern0pt^c",
         r"x^a{}^b\mskip0mu^c",

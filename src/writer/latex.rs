@@ -975,7 +975,7 @@ fn write_script_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                 write_node(buf, arena, base);
                 return;
             }
-            write_postscript_base(buf, arena, base);
+            write_script_node_base(buf, arena, base);
             buf.push('_');
             write_script_arg(buf, arena, sub, ScriptArgGroup::Minimal);
         },
@@ -984,7 +984,7 @@ fn write_script_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                 write_node(buf, arena, base);
                 return;
             }
-            write_postscript_base(buf, arena, base);
+            write_script_node_base(buf, arena, base);
             buf.push('^');
             write_script_arg(buf, arena, sup, ScriptArgGroup::Minimal);
         },
@@ -995,7 +995,7 @@ fn write_script_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                 write_node(buf, arena, base);
                 return;
             }
-            write_postscript_base(buf, arena, base);
+            write_script_node_base(buf, arena, base);
             if !sub_empty {
                 buf.push('_');
                 write_script_arg(buf, arena, sub, ScriptArgGroup::Minimal);
@@ -1006,6 +1006,23 @@ fn write_script_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
             }
         },
         _ => write_node(buf, arena, id),
+    }
+}
+
+/// The base of a script node. A base written as nothing or only as white
+/// space would leave its script on what was written before it, which may
+/// have a script of that kind already (`\int_a _b` is TeX's double
+/// subscript): it is written `{}`, the empty base it is.
+fn write_script_node_base(buf: &mut LatexBuffer, arena: &AstArena, base: NodeId) {
+    let start = buf.len();
+    write_postscript_base(buf, arena, base);
+    if !buf.stopped()
+        && buf[start..]
+            .bytes()
+            .all(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
+    {
+        buf.truncate_text(start);
+        buf.push_str("{}");
     }
 }
 
@@ -8119,7 +8136,15 @@ mod tests {
             r"\int$$_p_'?",
             "'\n=\r\\intop\r\n\r\r\r\n\n$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$'_\n=\r\\intop\r\n\r\r\r\r\n\r\r\r\n\n\r\n\n\n\r_'?",
         ] {
-            let mut parsed = LatexReader::parse_compact(input, &config).unwrap();
+            // `_p_'` is TeX's double subscript: rejected when strict, and
+            // read on an empty base when lenient.
+            assert_eq!(
+                LatexReader::parse_compact(input, &config).is_err(),
+                input.contains("_p_"),
+                "{input:?}"
+            );
+            let lenient = Config::default().with_strictness(crate::Strictness::Lenient);
+            let mut parsed = LatexReader::parse_compact(input, &lenient).unwrap();
             crate::ast::normalize::normalize_compact_expr(&mut parsed.expr).unwrap();
             let first = LatexWriter::write_compact(&parsed.expr, &config).unwrap();
             let mut reparsed = LatexReader::parse_compact(&first, &config).unwrap();

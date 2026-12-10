@@ -244,9 +244,9 @@ fn leading_script_after_an_integral_keeps_its_base_in_latex() {
 fn mtef_output_of_empty_base_scripts_is_stable() {
     for input in [
         r"\lim {}_x f",
-        "x^2 ^3",
+        "x^2 {}^3",
         "{}^2{}^3x",
-        "x^{2}_{3} '",
+        "x^{2}_{3} {}'",
         r"\sin {}^2 x",
         "x{}^2",
         r"\operatorname*{foo}{}_x f",

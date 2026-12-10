@@ -2927,6 +2927,14 @@ pub(crate) struct LatexCompactParser {
     /// occurrences left unreported once the report limit was reached.
     /// Boxed: most parses meet none.
     split_numbers: Option<Box<(HashSet<Place>, usize)>>,
+    /// Second scripts of one kind on one nucleus already reported when
+    /// lenient (`x^1 ^2`), keyed by their place so a re-read after
+    /// backtracking is not reported twice, and the number left unreported
+    /// once the report limit was reached. Boxed: most parses meet none.
+    double_scripts: Option<Box<(HashSet<Place>, usize)>>,
+    /// The kind of the first double script a package rewrite met (`true`
+    /// for a subscript), named when the rewrite then fails to parse.
+    rewrite_double_script: Option<bool>,
     /// The siunitx unit errors reported, and those left unreported once
     /// the report limit was reached.
     siunitx_reports: (usize, usize),
@@ -2983,6 +2991,8 @@ impl LatexCompactParser {
             source: (0, 0),
             lenient: false,
             split_numbers: None,
+            double_scripts: None,
+            rewrite_double_script: None,
             siunitx_reports: (0, 0),
             buffers: Buffers::default(),
         }
@@ -3943,43 +3953,41 @@ impl LatexCompactParser {
         self.report_skipped_metadata(skipped);
         // `parse_element` returns an infix fraction command before its scripts.
         debug_assert!(!self.is_infix_marker_id(base));
-        let (rest, (sub, sup)) = self
-            .script_fields(start, false, self.is_empty_row(base), None)
-            .or_else(|error| {
-                // A trailing script marker is a common editor input while a
-                // user is still typing its argument. Keep the valid base and
-                // consume only the marker so following tokens remain at their
-                // normal list boundary. Other script errors retain their
-                // existing strict/lenient behavior.
-                if self.editor_recovery_enabled()
-                    && let Some(marker) = self.script_marker_at(start)
-                    && script_marker_has_no_argument(start, marker)
-                {
-                    self.warn_missing_script_argument(start, marker);
-                    let marker_len = start.chars().next().map_or(0, char::len_utf8);
-                    return Ok((&start[marker_len..], (NodeId::NONE, NodeId::NONE)));
-                }
-                if !self.lenient
-                    && self.recovery_context == RecoveryContext::UserSource
-                    && self.abort.is_none()
-                    && let Some(marker) = self.script_marker_at(start)
-                    && script_marker_has_no_argument(start, marker)
-                {
-                    self.abort = Some(Error::LatexParse {
-                        message: format!(
-                            "missing {} argument after `{}`",
-                            if marker.is_subscript() {
-                                "subscript"
-                            } else {
-                                "superscript"
-                            },
-                            if marker.is_subscript() { "_" } else { "^" }
-                        ),
-                        span: self.source_span_of(start),
-                    });
-                }
-                Err(error)
-            })?;
+        let (rest, (sub, sup)) = self.script_fields(start, false, None).or_else(|error| {
+            // A trailing script marker is a common editor input while a
+            // user is still typing its argument. Keep the valid base and
+            // consume only the marker so following tokens remain at their
+            // normal list boundary. Other script errors retain their
+            // existing strict/lenient behavior.
+            if self.editor_recovery_enabled()
+                && let Some(marker) = self.script_marker_at(start)
+                && script_marker_has_no_argument(start, marker)
+            {
+                self.warn_missing_script_argument(start, marker);
+                let marker_len = start.chars().next().map_or(0, char::len_utf8);
+                return Ok((&start[marker_len..], (NodeId::NONE, NodeId::NONE)));
+            }
+            if !self.lenient
+                && self.recovery_context == RecoveryContext::UserSource
+                && self.abort.is_none()
+                && let Some(marker) = self.script_marker_at(start)
+                && script_marker_has_no_argument(start, marker)
+            {
+                self.abort = Some(Error::LatexParse {
+                    message: format!(
+                        "missing {} argument after `{}`",
+                        if marker.is_subscript() {
+                            "subscript"
+                        } else {
+                            "superscript"
+                        },
+                        if marker.is_subscript() { "_" } else { "^" }
+                    ),
+                    span: self.source_span_of(start),
+                });
+            }
+            Err(error)
+        })?;
         let node = match (sub.is_some(), sup.is_some()) {
             (true, true) => CompactNode::SubSup { base, sub, sup },
             (true, false) => CompactNode::Subscript { base, sub },
@@ -4097,8 +4105,7 @@ impl LatexCompactParser {
         keep_empty_limits: bool,
     ) -> IResult<&'a str, ((NodeId, NodeId), Option<LimitStyle>)> {
         let mut placement = None;
-        let (rest, fields) =
-            self.script_fields(input, keep_empty_limits, false, Some(&mut placement))?;
+        let (rest, fields) = self.script_fields(input, keep_empty_limits, Some(&mut placement))?;
         Ok((rest, (fields, placement)))
     }
 
@@ -4108,11 +4115,12 @@ impl LatexCompactParser {
         &mut self,
         mut input: &'a str,
         keep_empty_limits: bool,
-        implicit_base: bool,
         mut placement: Option<&mut Option<LimitStyle>>,
     ) -> IResult<&'a str, (NodeId, NodeId)> {
         let (mut sub, mut sup) = (NodeId::NONE, NodeId::NONE);
         let mut saw_unicode = false;
+        // The last field read was primes alone (`x''`, not `x'^2`).
+        let mut primes_end = false;
         loop {
             let spaced = &input[skip_ws_bytes(input.as_bytes())..];
             let (skipped, next) = self.split_transparent_before_field(spaced, placement.is_some());
@@ -4134,18 +4142,33 @@ impl LatexCompactParser {
             let slot = if is_sub { &mut sub } else { &mut sup };
             if slot.is_some() && !marker.is_unicode() {
                 // Older Mathema expressions use a detached empty-base script
-                // after whitespace, a bare limit operator, or an invisible
-                // formatting atom. Preserve those distinct atoms on reimport.
+                // after a bare limit operator or an invisible formatting
+                // atom. Preserve those distinct atoms on reimport.
                 if !saw_unicode
-                    && (implicit_base
-                        || input.len() != next.len()
-                        || marker == ScriptMarker::Primes
-                        || crate::ast::normalize::is_effectively_empty_node(&self.arena, *slot)
+                    && (crate::ast::normalize::is_effectively_empty_node(&self.arena, *slot)
                         || crate::ast::normalize::takes_limits(
                             &self.arena,
                             *self.arena.node(*slot),
                         ))
                 {
+                    break;
+                }
+                // Primes after primes and white space: TeX ends a run of
+                // primes at a space (`x' '` is a double superscript) but not
+                // at a comment (`x'%\n'` is `x''`), whose line end this
+                // reader keeps as a space, so the second run keeps an empty
+                // base of its own, as before.
+                if marker == ScriptMarker::Primes
+                    && primes_end
+                    && skipped.is_empty()
+                    && spaced.len() != input.len()
+                {
+                    break;
+                }
+                // TeX's "Double superscript": white space, a comment, `\relax`
+                // and a prime add no atom, so they do not end the nucleus
+                // (`x^1 ^2`, `x^1\relax^2`, `x^1'`, `{}^1 ^2`).
+                if self.double_script(next, is_sub) {
                     break;
                 }
                 return Err(nom::Err::Error(nom::error::Error::new(
@@ -4171,6 +4194,8 @@ impl LatexCompactParser {
                 },
                 ScriptMarker::Primes => self.parse_prime_argument(next)?,
             };
+            primes_end =
+                marker == ScriptMarker::Primes && next[..next.len() - rest.len()].ends_with('\'');
             // KaTeX assigns the newest contiguous Unicode run to its slot.
             // Operator templates retain explicitly empty script arguments.
             if keep_empty_limits || !self.is_empty_row(arg) {
@@ -4179,6 +4204,59 @@ impl LatexCompactParser {
             input = rest;
         }
         Ok((input, (sub, sup)))
+    }
+
+    /// A second script of one kind at `marker` on a nucleus that has one
+    /// already: TeX's "Double superscript" or "Double subscript". When
+    /// strict, an error for the caller's own source (a package rewrite fails
+    /// back to its command). When lenient, a warning, and `true`: the script
+    /// is read on an empty base of its own, as `x^1{}^2`.
+    #[cold]
+    #[inline(never)]
+    fn double_script(&mut self, marker: &str, is_sub: bool) -> bool {
+        let role = if is_sub { "subscript" } else { "superscript" };
+        let span = self
+            .source_span_of(marker)
+            .map(|span| Span::new(span.start, span.start + 1));
+        if self.recovery_context == RecoveryContext::GeneratedRewrite {
+            // The rewrite fails back to its command, whose error names this.
+            self.rewrite_double_script.get_or_insert(is_sub);
+            return false;
+        }
+        if !self.lenient {
+            if self.abort.is_none() {
+                self.abort = Some(Error::LatexParse {
+                    message: format!(
+                        "double {role}: the base already has a {role}; write `{{}}` before the second for an empty base of its own"
+                    ),
+                    span,
+                });
+            }
+            return false;
+        }
+        /// Occurrences reported before one summary takes their place.
+        const REPORTED: usize = 100;
+        let place = self.place(marker);
+        let (seen, unreported) = &mut **self.double_scripts.get_or_insert_with(Box::default);
+        if !seen.insert(place) {
+            // The same text re-read after backtracking.
+            return true;
+        }
+        if seen.len() > REPORTED {
+            *unreported += 1;
+            return true;
+        }
+        self.push_diagnostic_with_code(
+            Diagnostic {
+                kind: DiagnosticKind::Warning,
+                message: format!(
+                    "double {role}; read the second {role} on an empty base, as after `{{}}`"
+                ),
+                span,
+            },
+            DiagnosticCode::ReaderRecovery,
+        );
+        true
     }
 
     fn parse_prime_argument<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
@@ -4193,6 +4271,10 @@ impl LatexCompactParser {
                     .push_node(CompactNode::Symbol(SymbolKind::Ordinary, sid)),
             );
         }
+        // TeX's primes take only a `^` right after them: a space ends them
+        // (`x' ^1` is a double superscript). This reader keeps the line end
+        // of a comment as a space, and `x'%\n^1` is valid TeX, so white
+        // space after primes is looked past.
         let next = &rest[skip_ws_bytes(rest.as_bytes())..];
         let rest = if let Some(arg) = next.strip_prefix('^') {
             let (rest, extra) = self.parse_script_arg(arg, false)?;
@@ -4324,7 +4406,7 @@ impl LatexCompactParser {
     /// Parse optional _{...} and ^{...} in any order, returning (sub, sup).
     /// Uses `NodeId::NONE` for absent limits.
     fn parse_optional_limits<'a>(&mut self, input: &'a str) -> IResult<&'a str, (NodeId, NodeId)> {
-        self.script_fields(input, true, true, None)
+        self.script_fields(input, true, None)
     }
 
     /// Parse a single script argument: exactly one TeX token or one braced
@@ -5558,6 +5640,15 @@ impl LatexCompactParser {
         if self.split_numbers.is_some() {
             self.summarize_split_numbers();
         }
+        if let Some(reports) = &self.double_scripts
+            && reports.1 > 0
+        {
+            let more = reports.1;
+            self.warn_with_code(
+                format!("{more} more double scripts not listed"),
+                DiagnosticCode::ReaderRecovery,
+            );
+        }
         if self.siunitx_reports.1 > 0 {
             self.warn_with_code(
                 format!(
@@ -5998,18 +6089,30 @@ impl LatexCompactParser {
             nom::Err::Failure(nom::error::Error::new(input, nom::error::ErrorKind::Verify))
         })?;
         self.open_buffer(input, &processed);
+        let outer_double = self.rewrite_double_script.take();
         let parsed = self.with_generated_context(|parser| parser.parse_math_list(&processed));
         self.close_buffer();
+        let double = std::mem::replace(&mut self.rewrite_double_script, outer_double);
         let failure = match parsed {
             Ok(("", ids)) => return Ok((rest, self.flatten_single(&ids))),
+            // A double script the rewrite met is why it does not parse.
+            _ if double.is_some() => {
+                let role = if double == Some(true) {
+                    "subscript"
+                } else {
+                    "superscript"
+                };
+                format!("double {role}")
+            },
             Ok((unread, _)) => nom_err_to_latex_error(
                 &nom::Err::Error(nom::error::Error::new(
                     unread,
                     nom::error::ErrorKind::Verify,
                 )),
                 &processed,
-            ),
-            Err(error) => nom_err_to_latex_error(&error, &processed),
+            )
+            .to_string(),
+            Err(error) => nom_err_to_latex_error(&error, &processed).to_string(),
         };
         // A pending error wins over this failure: a resource limit, or the
         // strict error of a rewrite nested in this one (`\dv{\pu{m_2}}{x}`),
@@ -6067,7 +6170,7 @@ impl LatexCompactParser {
         name: &str,
         source: &str,
         translation: &str,
-        failure: &LatexParseError,
+        failure: &str,
     ) -> std::result::Result<NodeId, nom::Err<nom::error::Error<&'a str>>> {
         let span = self
             .source_span_of_command(name)

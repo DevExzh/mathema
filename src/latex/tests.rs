@@ -584,8 +584,10 @@ fn empty_style_groups_do_not_leak_into_siblings_or_choice() {
 
 #[test]
 fn empty_style_group_after_a_leading_script_is_idempotent() {
+    // `^r'` is TeX's double superscript: rejected when strict.
     let input = "^\rr'^\r\rr{\\scriptstyle}\\mathchoice{D}{T}{S}'^\rr'\r\n{Q};";
-    let config = Config::default();
+    assert!(LatexReader::parse_compact(input, &Config::default()).is_err());
+    let config = Config::default().with_strictness(Strictness::Lenient);
     let mut parsed = LatexReader::parse_compact(input, &config).unwrap();
     normalize_compact_expr(&mut parsed.expr).unwrap();
     let first = LatexWriter::write_compact(&parsed.expr, &config).unwrap();
@@ -2339,19 +2341,35 @@ fn scripted_base_before_a_script_without_a_base_is_idempotent() {
     // Found by fuzzing: a token followed by two scripts without a base.
     // Each script keeps its own empty base, as TeX reads `\{{}^2{}'`, and
     // is spelled with the same script-argument bracing on the next write.
+    // A second script on the first's empty base (`{}^2 '`, `$_-_-`) is
+    // TeX's double script: rejected when strict, read so when lenient.
     let default = Config::default();
-    let keep = Config::default().with_undefined_commands(crate::UndefinedCommands::Keep);
+    let lenient = Config::default().with_strictness(Strictness::Lenient);
+    let keep = Config::default()
+        .with_strictness(Strictness::Lenient)
+        .with_undefined_commands(crate::UndefinedCommands::Keep);
+    for input in [
+        r"\{ {}^2 '",
+        r"\mathbf{\} {}^2 '}",
+        "2eg\\gg\\chooeHcu~\\{$_-_-",
+        r"\foo \{ {}^2 '",
+    ] {
+        assert!(
+            LatexReader::parse_compact(input, &default).is_err(),
+            "{input}"
+        );
+    }
     for (config, input, expected) in [
-        (&default, r"\{ {}^2 '", r"\{{}^{2}{}^{\prime}"),
+        (&lenient, r"\{ {}^2 '", r"\{{}^{2}{}^{\prime}"),
         (&default, r"\{ {}_- {}_-", r"\{{}_{-}{}_{-}"),
         (
-            &default,
+            &lenient,
             r"\mathbf{\} {}^2 '}",
             r"\mathbf{\}{}^{2}{}^{\prime}}",
         ),
         // The original fuzz artifact.
         (
-            &default,
+            &lenient,
             "2eg\\gg\\chooeHcu~\\{$_-_-",
             r"2eg\gg \mathord{\text{$\backslash$chooeHcu}}\ \{{}_{-}{}_{-}",
         ),
@@ -5454,4 +5472,183 @@ fn bare_integrals_read_as_movable_limits() {
     // `\ointop` is a command now, not an undefined one.
     let parsed = LatexReader::parse(r"\ointop", &config).unwrap();
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+}
+
+/// TeX's "Double superscript" and "Double subscript": white space, a line
+/// end, a comment, `\relax`, `\nonumber` and a prime add no atom, so a second
+/// script of one kind after them is on the same nucleus (pdfLaTeX rejects
+/// each of these). Strict reading rejects it with that message; lenient
+/// reading warns and reads it on an empty base, as `x^1{}^2`.
+#[test]
+fn second_script_of_a_kind_is_a_double_script() {
+    use crate::{Format, convert_with, convert_with_config_and_diagnostics};
+    let strict = Config::default();
+    let lenient = Config::default().with_strictness(Strictness::Lenient);
+    for (input, role, lenient_latex) in [
+        ("x^1^2", "superscript", "x^{1}{}^{2}"),
+        ("x_1_2", "subscript", "x_{1}{}_{2}"),
+        ("x^1 ^2", "superscript", "x^{1}{}^{2}"),
+        ("x^1\n^2", "superscript", "x^{1}{}^{2}"),
+        ("x^1\r\n^2", "superscript", "x^{1}{}^{2}"),
+        ("x_1 _2", "subscript", "x_{1}{}_{2}"),
+        ("x_1\n_2", "subscript", "x_{1}{}_{2}"),
+        ("x^1%c\n^2", "superscript", "x^{1}{}^{2}"),
+        (r"x^1\relax^2", "superscript", "x^{1}{}^{2}"),
+        (r"x^1 \relax ^2", "superscript", "x^{1}{}^{2}"),
+        (r"x^1\nonumber^2", "superscript", "x^{1}{}^{2}"),
+        ("x^1'", "superscript", r"x^{1}{}^{\prime}"),
+        ("x^1 '", "superscript", r"x^{1}{}^{\prime}"),
+        ("x'^1'", "superscript", r"x^{\prime1}{}^{\prime}"),
+        ("x' ^1 '", "superscript", r"x^{\prime1}{}^{\prime}"),
+        ("x'_1'", "superscript", r"x_{1}^{\prime}{}^{\prime}"),
+        (r"x'\relax^1", "superscript", r"x^{\prime}{}^{1}"),
+        ("x^1 _2 ^3", "superscript", "x_{2}^{1}{}^{3}"),
+        ("x_1^2 _3", "subscript", "x_{1}^{2}{}_{3}"),
+        ("{}^1 ^2", "superscript", "{}^{1}{}^{2}"),
+        ("^1 ^2", "superscript", "{}^{1}{}^{2}"),
+        ("_1\n_2", "subscript", "{}_{1}{}_{2}"),
+        (
+            r"\sum\limits ^1 ^2",
+            "superscript",
+            r"\sum\limits^{1} {{}^{2}}",
+        ),
+        (
+            r"\sum\limits^1\nolimits^2",
+            "superscript",
+            r"\sum\nolimits^{1} {{}^{2}}",
+        ),
+        (r"\sum_1 _2", "subscript", r"\sum_{1} {{}_{2}}"),
+        (r"\int^1 ^2", "superscript", r"\int^{1} {{}^{2}}"),
+        (r"\lim_1 _2", "subscript", r"\lim_{1}{}_{2}"),
+        (
+            r"\operatorname{f}^1 ^2",
+            "superscript",
+            r"\operatorname{f}^{1}{}^{2}",
+        ),
+        (
+            r"\left(x\right)^1 ^2",
+            "superscript",
+            r"\left( x \right)^{1}{}^{2}",
+        ),
+        (
+            r"\left(x\right)^2'",
+            "superscript",
+            r"\left( x \right)^{2}{}^{\prime}",
+        ),
+        (r"\sideset{_1 _2}{}\sum", "subscript", r"{}_{1} {}_{2}\sum"),
+    ] {
+        let error = convert_with(input, Format::LaTeX, Format::LaTeX, &strict).unwrap_err();
+        assert!(
+            error.to_string().contains(&format!("double {role}")),
+            "{input:?}: {error}"
+        );
+        let (latex, diagnostics) =
+            convert_with_config_and_diagnostics(input, Format::LaTeX, Format::LaTeX, &lenient)
+                .unwrap();
+        assert_eq!(latex, lenient_latex, "{input:?}");
+        let doubles = diagnostics
+            .iter()
+            .filter(|d| d.message.starts_with(&format!("double {role}")))
+            .count();
+        assert_eq!(doubles, 1, "{input:?}: {diagnostics:?}");
+        // What is written for it reads back strictly, to itself.
+        let again = convert_with(&latex, Format::LaTeX, Format::LaTeX, &strict).unwrap();
+        assert_eq!(again, latex, "{input:?}");
+    }
+}
+
+/// What ends the nucleus in TeX (an atom: `{}`, a group, glue, a kern, a
+/// style change, a phantom) or is a script of the other kind leaves a later
+/// script its own base; pdfLaTeX accepts each of these.
+#[test]
+fn scripts_after_an_atom_or_of_the_other_kind_are_no_double_script() {
+    use crate::{Format, convert_with_config_and_diagnostics};
+    let lenient = Config::default().with_strictness(Strictness::Lenient);
+    for input in [
+        "x^1{}^2",
+        r"x^1\,^2",
+        r"x^1\quad^2",
+        r"x^1\kern1pt^2",
+        r"x^1\mskip1mu^2",
+        r"x^1\displaystyle^2",
+        r"x^1\phantom{a}^2",
+        r"x^1\ ^2",
+        "x^1~^2",
+        "{x^1}^2",
+        "{x^1} ^2",
+        "x^1 _2",
+        "x^1\n_2",
+        "x''",
+        "x'^1",
+        "x''^1",
+        "x'_1",
+        "x_1 '",
+        "x' _1",
+        // A comment's line end is no space in TeX: `x'%\n^1` is `x'^1`.
+        "x'%c\n^1",
+        r"\left(x\right)'^2",
+    ] {
+        assert!(crate::from_latex(input).is_ok(), "{input:?}");
+        let (_, diagnostics) =
+            convert_with_config_and_diagnostics(input, Format::LaTeX, Format::LaTeX, &lenient)
+                .unwrap();
+        assert!(
+            !diagnostics.iter().any(|d| d.message.starts_with("double ")),
+            "{input:?}: {diagnostics:?}"
+        );
+    }
+}
+
+/// A double script is reported once however often its text is re-read, and
+/// the reports stop at 100, with a count of the rest.
+#[test]
+fn double_script_warnings_are_bounded() {
+    use crate::{Format, convert_with_config_and_diagnostics};
+    let lenient = Config::default().with_strictness(Strictness::Lenient);
+    let input = "x^1 ^2 ".repeat(150);
+    let (_, diagnostics) =
+        convert_with_config_and_diagnostics(&input, Format::LaTeX, Format::LaTeX, &lenient)
+            .unwrap();
+    let listed = diagnostics
+        .iter()
+        .filter(|d| d.message.starts_with("double superscript"))
+        .count();
+    assert_eq!(listed, 100);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.message == "50 more double scripts not listed"),
+        "{diagnostics:?}"
+    );
+    // A span points at the second marker.
+    let (_, diagnostics) =
+        convert_with_config_and_diagnostics("x^1 ^2", Format::LaTeX, Format::LaTeX, &lenient)
+            .unwrap();
+    assert_eq!(diagnostics[0].span, Some(crate::error::Span::new(4, 5)));
+}
+
+/// A package rewrite that holds a double script (siunitx's own input
+/// error, or mhchem's `\pu` writing one) is refused, naming the double
+/// script rather than the token where reading stopped.
+#[test]
+fn package_rewrite_with_a_double_script_names_it() {
+    for (input, role) in [
+        (r"\si{\square\cubic.}", "double superscript"),
+        (r"\unit{\cubed\cubed~}", "double superscript"),
+        (r"\pu{m^2^3}", "double superscript"),
+    ] {
+        let error = crate::from_latex(input).unwrap_err().to_string();
+        assert!(error.contains("which does not parse"), "{input}: {error}");
+        assert!(error.ends_with(role), "{input}: {error}");
+    }
+    // Lenient reading keeps the command's source as text, with a warning.
+    let lenient = Config::default().with_strictness(Strictness::Lenient);
+    let parsed = crate::from_latex_with(r"\pu{m^2^3}", &lenient).unwrap();
+    assert!(
+        parsed.diagnostics().iter().any(|d| d
+            .message
+            .contains("double superscript; kept the source as text")),
+        "{:?}",
+        parsed.diagnostics()
+    );
 }
