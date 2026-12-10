@@ -1349,10 +1349,12 @@ impl<'a> Emitter<'a> {
 
     /// A script node: limits of a named operator that stacks them
     /// (`m:limLow`, `m:limUpp`), else `m:sSub`, `m:sSup` or `m:sSubSup`.
-    /// An empty script (`\max\nolimits_{}`, `{x}_{\text{}}`) is set by TeX,
-    /// but the reader drops an empty `m:sub` or `m:sup` (Word shows it as a
-    /// placeholder): it is dropped here, so that the equation reads back as
-    /// it was written. A line break draws nothing in a script here.
+    /// A present limit of a large operator is written even when it is empty
+    /// (`\max\nolimits_{}`: an empty `m:sub`), as TeX sets it, and read back
+    /// so. Beside another base an empty script is no script (the reader and
+    /// every writer drop `x_{}`), so one that writes nothing here
+    /// (`x_{\text{}}`, `x_{\\}`) is dropped with a diagnostic: written, it
+    /// would be read back as no script.
     fn scripts(&mut self, base: NodeId, mut sub: NodeId, mut sup: NodeId, fmt: Fmt) {
         let style = self.style;
         if self.named_operator_stacks(base) {
@@ -1383,9 +1385,12 @@ impl<'a> Emitter<'a> {
             }
             return;
         }
-        for script in [&mut sub, &mut sup] {
-            if crate::latex::is_blank(self.arena, *script, true) {
-                *script = NodeId::NONE;
+        if !crate::ast::normalize::is_limit_base(self.arena, base) {
+            for script in [&mut sub, &mut sup] {
+                if script.is_some() && writes_nothing(self.arena, *script) {
+                    *script = NodeId::NONE;
+                    self.loss("an empty script beside an ordinary base was dropped");
+                }
             }
         }
         match (sub.is_some(), sup.is_some()) {
@@ -2311,6 +2316,27 @@ fn ordinary_operator_glyph(text: &str) -> bool {
             && ch != '\u{2016}'
             && crate::unicode::symbols::operator_glyph_kind(ch).is_some()
     })
+}
+
+/// Whether `id` writes nothing in OMML: rows of empty text, zero-width glue,
+/// style switches and line breaks (which a script cannot hold), in colors.
+/// A phantom or a group writes an element (`m:phant`, `m:box`).
+fn writes_nothing(arena: &AstArena, id: NodeId) -> bool {
+    // Rows nest as deep as the source's groups: walk them without recursion.
+    let mut pending = vec![id];
+    while let Some(id) = pending.pop() {
+        match *arena.node(id) {
+            CompactNode::Row(span) | CompactNode::Styled(_, span) => {
+                pending.extend_from_slice(arena.children(span));
+            },
+            CompactNode::Color { content, .. } => pending.push(content),
+            CompactNode::Space(width) if width.num == 0 => {},
+            CompactNode::Text(_, text) if arena.str_val(text).is_empty() => {},
+            CompactNode::StyleSwitch(_) | CompactNode::Newline => {},
+            _ => return false,
+        }
+    }
+    true
 }
 
 #[cfg(test)]

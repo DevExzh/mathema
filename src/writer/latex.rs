@@ -1248,7 +1248,6 @@ fn write_compound_limits(
     upper: NodeId,
     movable: bool,
 ) -> bool {
-    let placed = |limit| !is_effectively_empty_arg(arena, limit);
     let base = written_script_content(arena, base);
     // An integral whose limits move with the style (`\intop_a^b`). A
     // present limit is set, even an empty one (`\intop_{}x`), as in TeX.
@@ -1312,10 +1311,18 @@ fn write_compound_limits(
             AccentPosition::Above => (upper, lower, '^', AccentPosition::Below),
             AccentPosition::Below => (lower, upper, '_', AccentPosition::Above),
         };
-        if !placed(own) {
+        // A present label is set even when it is empty, as a limit is
+        // (`\underbrace{ab}_{}` is 7pt deeper than `\underbrace{ab}`).
+        if own.is_none() {
             return false;
         }
-        if placed(other) {
+        let other_blank = other.is_some() && crate::latex::is_blank_limit(arena, other);
+        if other_blank {
+            buf.push_str(match other_side {
+                AccentPosition::Above => "\\overset{}{",
+                AccentPosition::Below => "\\underset{}{",
+            });
+        } else if other.is_some() {
             begin_stack(buf, arena, other, other_side);
         }
         // As in `Overscript`: such a label is a decoration.
@@ -1330,10 +1337,13 @@ fn write_compound_limits(
             buf.push('}');
         } else {
             write_node(buf, arena, base);
-            buf.push(marker);
-            write_script_arg(buf, arena, own, ScriptArgGroup::Minimal);
+            let (lower, upper) = match marker {
+                '_' => (own, NodeId::NONE),
+                _ => (NodeId::NONE, own),
+            };
+            write_limits(buf, arena, lower, upper);
         }
-        if placed(other) {
+        if other.is_some() {
             buf.push('}');
         }
         return true;

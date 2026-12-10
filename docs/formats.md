@@ -45,17 +45,27 @@ does and writes it in each format where the format can hold it:
 
 | Format | An empty limit | An empty script beside an operator (`\max\nolimits_{}`) |
 |---|---|---|
-| LaTeX | `\sum_{}`, `\intop_{}`, `\lim_{}`, `\mathop{X}_{}` | `\max\nolimits_{}` |
+| LaTeX | `\sum_{}`, `\intop_{}`, `\lim_{}`, `\mathop{X}_{}`, `\underbrace{x}_{}` | `\max\nolimits_{}`, `\mathop{\underbrace{x}}\nolimits_{}` |
 | MathML | `<munder>` or `<munderover>` with an empty `<mrow>` | `<msub>` with an empty `<mrow>` |
-| OMML | an `m:sub` or `m:sup` of `m:nary` that `m:subHide`/`m:supHide` does not hide; an empty `m:lim` of `m:limLow`/`m:limUpp` | dropped: Word shows an empty `m:sub` as a placeholder, and the reader drops it |
+| OMML | an `m:sub` or `m:sup` of `m:nary` that `m:subHide`/`m:supHide` does not hide; an empty `m:lim` of `m:limLow`/`m:limUpp` | an empty `m:sub` or `m:sup` of `m:sSub`, `m:sSup` or `m:sSubSup` |
 | UnicodeMath | `∑_〖〗`, `lim_〖〗` | `〖max〗_〖〗` |
 | MTEF 5 | the limit bits of the big-operator or limit template | dropped: MathType draws nothing for an empty script line |
 
-MTEF 3 has no limit bits, so an empty limit is dropped there. In text style
-a named operator's limits sit beside it, so OMML writes `\textstyle\lim_{}`
-as a script and drops the empty one. A coloured operator in a group
-(`{\color{red}\sum}_{}`) is an ordinary atom in TeX, whose scripts are no
-limits.
+OMML has one rule for an empty slot: it is kept where its base is a large
+operator, whose limit or script TeX sets even when it is empty, and it is no
+script elsewhere. Word shows any empty slot as a placeholder while the
+equation is edited, so a placeholder is what an empty limit looks like
+there. Beside another base an empty script is no script in every format (the
+readers and writers drop `x_{}`); the OMML writer drops one that writes
+nothing in OMML (`x_{\text{}}`, `x_{\\}`), with a diagnostic, since it would
+be read back as no script. MTEF 3 has no limit bits, so an empty limit is
+dropped there, and MTEF drops an empty script and an empty label of a
+horizontal brace, with a diagnostic. In text
+style a named operator's limits sit beside it, so OMML writes
+`\textstyle\lim_{}` as a script, read back as `\lim\nolimits_{}`. A
+horizontal brace is a large operator (`\underbrace` is a `\mathop`), whose
+labels are its limits. A coloured operator in a group (`{\color{red}\sum}_{}`)
+is an ordinary atom in TeX, whose scripts are no limits.
 
 ## MTEF (MathType)
 

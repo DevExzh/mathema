@@ -2774,7 +2774,8 @@ fn normalize_compact_node_leading_only(arena: &mut AstArena, id: NodeId, depth: 
 /// `\operatorname*{…}`), whose scripts are its limits. A present limit is
 /// set even when it is empty, as TeX sets it (`\lim_{}x` has an empty limit
 /// below it in display style, 7pt deeper than `\lim x`), so its script
-/// node is kept. A coloured operator (`{\color{red}\sum}_{}`) is a group,
+/// node is kept. A horizontal brace is one too (`\underbrace` is a
+/// `\mathop`). A coloured operator (`{\color{red}\sum}_{}`) is a group,
 /// an ordinary atom in TeX, whose scripts are no limits.
 pub(crate) fn is_limit_base(arena: &AstArena, mut base: NodeId) -> bool {
     while let CompactNode::Row(span) = *arena.node(base)
@@ -2791,7 +2792,7 @@ pub(crate) fn is_limit_base(arena: &AstArena, mut base: NodeId) -> bool {
                 atom_type: MathAtomType::Op,
                 ..
             }
-    )
+    ) || crate::ast::brace_side(arena, base).is_some()
 }
 
 /// [`is_limit_base`] for the high-level AST.
@@ -2810,7 +2811,29 @@ fn is_limit_base_math(mut base: &MathNode) -> bool {
                 atom_type: MathAtomType::Op,
                 ..
             }
-    )
+    ) || is_brace_math(base)
+}
+
+/// [`crate::ast::brace_side`] for the high-level AST.
+fn is_brace_math(base: &MathNode) -> bool {
+    let is = |node: &MathNode, brace: &str| matches!(node, MathNode::Symbol(_, s) if s == brace);
+    match base {
+        MathNode::Overscript { over, .. } => is(over, "\u{23DE}"),
+        MathNode::Underscript { under, .. } => is(under, "\u{23DF}"),
+        MathNode::Accent {
+            accent,
+            position,
+            wide,
+            ..
+        } => matches!(
+            (*accent, *position, *wide),
+            ('\u{23DE}', AccentPosition::Above, _)
+                | ('\u{23DF}', AccentPosition::Below, _)
+                | ('\u{23B4}', AccentPosition::Above, true)
+                | ('\u{23B5}', AccentPosition::Below, true)
+        ),
+        _ => false,
+    }
 }
 
 /// If a script node's subscript and/or superscript argument is effectively

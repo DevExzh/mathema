@@ -40,26 +40,16 @@ pub(crate) fn capture_braced(input: &str) -> Option<(&str, &str)> {
 }
 
 /// Whether `limit`, a present limit of a large operator, draws nothing: it
-/// holds only empty groups, zero-width glue, style switches and empty text,
-/// fonts, colours, phantoms and atoms (`_{}`, `_{\kern0pt}`,
-/// `_{{\mkern0mu}}`, `_{\textcolor{red}{}}`, `_{\phantom{}}`, `_{\text{}}`).
-/// TeX sets such a limit as it sets `_{}`: an empty box, with the limit's
-/// spacing (`\intop_{\kern0pt}x`, `\intop_{\textcolor{red}{}}x` and
-/// `\intop_{}x` make the same box), so the reader reads it as the empty
-/// group, which the writer writes `{}`.
+/// holds only empty groups, zero-width glue, style switches, line breaks and
+/// empty text, fonts, colours, phantoms and atoms (`_{}`, `_{\kern0pt}`,
+/// `_{{\mkern0mu}}`, `_{\textcolor{red}{}}`, `_{\phantom{}}`, `_{\text{}}`,
+/// `_{\\}`). TeX sets such a limit as it sets `_{}`: an empty box, with the
+/// limit's spacing (`\intop_{\kern0pt}x`, `\intop_{\textcolor{red}{}}x`,
+/// `\sum_{\\}x` and `\intop_{}x` make the box of the same limit), so the
+/// reader reads it as the empty group, which the writer writes `{}`.
 pub(crate) fn is_blank_limit(
     arena: &crate::ast::arena::AstArena,
     limit: crate::ast::compact::NodeId,
-) -> bool {
-    is_blank(arena, limit, false)
-}
-
-/// [`is_blank_limit`], where a line break draws nothing either when
-/// `breaks_are_blank` (a format with no line break inside a script).
-pub(crate) fn is_blank(
-    arena: &crate::ast::arena::AstArena,
-    limit: crate::ast::compact::NodeId,
-    breaks_are_blank: bool,
 ) -> bool {
     use crate::ast::compact::CompactNode;
     if limit.is_none() {
@@ -77,8 +67,7 @@ pub(crate) fn is_blank(
             | CompactNode::MathAtom { content, .. } => pending.push(content),
             CompactNode::Space(width) if width.num == 0 => {},
             CompactNode::Text(_, text) if arena.str_val(text).is_empty() => {},
-            CompactNode::StyleSwitch(_) => {},
-            CompactNode::Newline if breaks_are_blank => {},
+            CompactNode::StyleSwitch(_) | CompactNode::Newline => {},
             _ => return false,
         }
     }

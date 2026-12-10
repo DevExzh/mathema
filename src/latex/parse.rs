@@ -3811,9 +3811,11 @@ impl LatexCompactParser {
         }
 
         // `\underbrace` is a `\mathop` with `\limits`: its scripts are labels.
+        // A present label is set even when it is empty, as a limit is.
         if !grouped && crate::ast::brace_side(&self.arena, base).is_some() {
             let (rest, ((sub, sup), modifier)) =
-                self.parse_script_fields_with_limits(input, false)?;
+                self.parse_script_fields_with_limits(input, true)?;
+            let (sub, sup) = self.set_limits(sub, sup);
             let style = match modifier {
                 Some(LimitStyle::SubSup) => LimitStyle::SubSup,
                 _ => LimitStyle::AboveBelow,

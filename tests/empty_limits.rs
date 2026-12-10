@@ -483,6 +483,19 @@ fn a_limit_that_draws_nothing_is_read_and_written_as_the_empty_group() {
         (r"\mathop{X}\nolimits_{}x", r"\mathop{X}\nolimits_{}x"),
         (r"\operatorname*{f}_{}x", r"\operatorname*{f}_{}x"),
         (r"\max\nolimits_{}x", r"\max\nolimits_{}x"),
+        (r"\sum_{\\}x", r"\sum_{} x"),
+        // A horizontal brace is a `\mathop` whose labels are its limits.
+        (r"\underbrace{ab}_{}x", r"\underbrace{ab}_{}x"),
+        (r"\underbrace{ab}_{\kern0pt}x", r"\underbrace{ab}_{}x"),
+        (r"\overbrace{ab}^{}_{}x", r"\underset{}{\overbrace{ab}^{}}x"),
+        (
+            r"\underbrace{ab}\nolimits_{\phantom{}}x",
+            r"\mathop{\underbrace{ab}}\nolimits_{}x",
+        ),
+        (
+            r"\mathop{\underbrace{ab}}\nolimits_{}x",
+            r"\mathop{\underbrace{ab}}\nolimits_{}x",
+        ),
         // A limit that draws something is kept as it is.
         (r"\sum_{\,}x", r"\sum_{\,} x"),
         (r"\intop_{\kern0pt}^{b}x", r"\intop_{}^bx"),
@@ -500,9 +513,11 @@ fn a_limit_that_draws_nothing_is_read_and_written_as_the_empty_group() {
 /// MathML, OMML, UnicodeMath and MTEF carry a present empty limit:
 /// `<munder>` with an empty `<mrow>`, an `m:sub` that `m:subHide` does not
 /// hide (or `m:limLow` with an empty `m:lim`), `_〖〗`, and the limit bits of
-/// an MTEF 5 template. OMML and MTEF have no empty script beside an
-/// operator (Word shows an empty `m:sub` as a placeholder, MathType an
-/// empty line as nothing), so that one is dropped.
+/// an MTEF 5 template. An empty script beside an operator is an empty
+/// `m:sub` in OMML; MTEF has none (MathType draws an empty line as nothing),
+/// so that one is dropped there. Beside another base an empty script is no
+/// script: OMML keeps one that writes something (`x_{\phantom{}}`) and drops
+/// one that writes nothing (`x_{\text{}}`), which it reads back as none.
 #[test]
 fn each_format_carries_an_empty_limit() {
     use Format::{MathML, Mtef, Omml, UnicodeMath};
@@ -546,7 +561,24 @@ fn each_format_carries_an_empty_limit() {
             r"\max\nolimits_{}x",
             true,
         ),
-        (r"\max\nolimits_{}x", Omml, r"\max x", true),
+        (r"\max\nolimits_{}x", Omml, r"\max\nolimits_{}x", true),
+        (
+            r"\mathop{XY}\nolimits_{}^{}x",
+            Omml,
+            r"\mathop{XY}\nolimits_{}^{}x",
+            true,
+        ),
+        (r"\underbrace{ab}_{}x", Omml, r"\underbrace{ab}_{}x", true),
+        (
+            r"\mathop{\underbrace{ab}}\nolimits_{}x",
+            Omml,
+            r"\mathop{\underbrace{ab}}\nolimits_{}x",
+            true,
+        ),
+        (r"x_{\phantom{}}", Omml, r"x_{\phantom{}}", true),
+        (r"{\sum}_{\phantom{}}", Omml, r"{\sum}_{\phantom{}}", true),
+        (r"{\sum}_{{}}", Omml, r"{\sum}_{{}}", true),
+        (r"x_{\text{}}y", Omml, r"xy", true),
         (r"\max\nolimits_{}x", Mtef, r"\max x", true),
     ] {
         let written = convert(source, Format::LaTeX, format).unwrap();
