@@ -186,12 +186,34 @@ pub fn preprocess_cow(input: &str) -> Result<Cow<'_, str>, ExpansionFailure> {
 
 /// Prepare parser input, allowing direct consumption of a leading `\plim`
 /// and a bounded literal rewrite of mathtools fences.
-pub(super) fn prepare_math_input(input: &str) -> Result<Cow<'_, str>, ExpansionFailure> {
-    expand_source(input, true)
+///
+/// When comments were all that changed, also the map from the prepared text
+/// back to `input`, which gives diagnostics their spans in the source.
+pub(super) fn prepare_math_input(
+    input: &str,
+) -> Result<(Cow<'_, str>, Option<SourceMap>), ExpansionFailure> {
+    let (source, needs_expansion, fenced_matrix, map) = prepare_source(input, true);
+    if !needs_expansion && !fenced_matrix {
+        let map = matches!(source, Cow::Owned(_)).then_some(map);
+        return Ok((source, map));
+    }
+    Ok((
+        expand_prepared(source, needs_expansion, fenced_matrix, true)?,
+        None,
+    ))
 }
 
 fn expand_source(input: &str, for_parser: bool) -> Result<Cow<'_, str>, ExpansionFailure> {
-    let (source, needs_expansion, fenced_matrix) = prepare_source(input, for_parser);
+    let (source, needs_expansion, fenced_matrix, _) = prepare_source(input, for_parser);
+    expand_prepared(source, needs_expansion, fenced_matrix, for_parser)
+}
+
+fn expand_prepared(
+    source: Cow<'_, str>,
+    needs_expansion: bool,
+    fenced_matrix: bool,
+    for_parser: bool,
+) -> Result<Cow<'_, str>, ExpansionFailure> {
     if !needs_expansion {
         if !fenced_matrix {
             return Ok(source);
@@ -251,25 +273,47 @@ pub(crate) fn source_without_comments(input: &str) -> Cow<'_, str> {
     }
 }
 
+/// Where the text with comments removed came from: the start of each piece
+/// of it copied from the source, in each. A space put after a control word
+/// (`\foo%`) maps to the comment's `%`.
+#[derive(Debug, Default)]
+pub(super) struct SourceMap(Vec<(usize, usize)>);
+
+impl SourceMap {
+    /// The source offset of `offset` in the text with comments removed.
+    pub(super) fn source_offset(&self, offset: usize) -> usize {
+        let piece = self.0.partition_point(|&(text, _)| text <= offset);
+        piece.checked_sub(1).map_or(offset, |piece| {
+            let (text, source) = self.0[piece];
+            source + (offset - text)
+        })
+    }
+}
+
 /// Locate expandable words and strip comments in one traversal. Only allocate
 /// a replacement string if a real comment, outside a verbatim block, is found.
-fn prepare_source(input: &str, direct_leading_plim: bool) -> (Cow<'_, str>, bool, bool) {
+fn prepare_source(input: &str, direct_leading_plim: bool) -> (Cow<'_, str>, bool, bool, SourceMap) {
+    let mut map = SourceMap::default();
     let mut offset = 0;
     let mut copy_from = 0;
     let mut stripped: Option<String> = None;
     let mut needs_expansion = false;
     let mut fenced_matrix = false;
+    // The end of the last control word's letters.
+    let mut word_end = usize::MAX;
     while let Some(pos) = input[offset..].find(['\\', '%']) {
         let start = offset + pos;
         let tail = &input[start..];
         if tail.starts_with('%') {
-            stripped
-                .get_or_insert_with(|| String::with_capacity(input.len()))
-                .push_str(&input[copy_from..start]);
-            // Keep the line ending, which still ends the line: a blank line
-            // after the comment is still blank.
-            let end = tail.find(['\r', '\n']).unwrap_or(tail.len());
-            copy_from = start + end;
+            let out = stripped.get_or_insert_with(|| String::with_capacity(input.len()));
+            map.0.push((out.len(), copy_from));
+            out.push_str(&input[copy_from..start]);
+            copy_from = start + comment_end(tail);
+            // The comment ends a control word before it, which must not
+            // join the next line's letters (`\foo%` then `bar`).
+            if start == word_end && copy_from != input.len() {
+                out.push(' ');
+            }
             offset = copy_from;
         } else if let Some(end) = find_verb_end(input, start) {
             offset = end;
@@ -282,18 +326,46 @@ fn prepare_source(input: &str, direct_leading_plim: bool) -> (Cow<'_, str>, bool
                         && packages::is_builtin_macro_name(name));
             }
             offset = input.len() - rest.len();
+            if super::control_word_len(name) != 0 {
+                word_end = offset;
+            }
         } else {
             break; // A final backslash is left for the parser to diagnose.
         }
     }
     let source = match stripped {
         Some(mut out) => {
+            map.0.push((out.len(), copy_from));
             out.push_str(&input[copy_from..]);
             Cow::Owned(out)
         },
         None => Cow::Borrowed(input),
     };
-    (source, needs_expansion, fenced_matrix)
+    (source, needs_expansion, fenced_matrix, map)
+}
+
+/// The length of the comment at the start of `tail` together with what TeX's
+/// input processor drops after it: the comment eats its line ending, and the
+/// next line's leading blanks are skipped (`x'%` then `^1` on the next line
+/// is `x'^1`). A blank line after the comment is kept, line ending and all,
+/// so that it is still read as one.
+fn comment_end(tail: &str) -> usize {
+    let bytes = tail.as_bytes();
+    let Some(end) = tail.find(['\r', '\n']) else {
+        return tail.len();
+    };
+    let line_end = |i: usize| match bytes.get(i) {
+        Some(b'\r') if bytes.get(i + 1) == Some(&b'\n') => i + 2,
+        Some(b'\r' | b'\n') => i + 1,
+        _ => i,
+    };
+    let next = line_end(end);
+    let text = next
+        + bytes[next..]
+            .iter()
+            .position(|&b| !matches!(b, b' ' | b'\t'))
+            .unwrap_or(bytes.len() - next);
+    if line_end(text) != text { end } else { text }
 }
 
 /// Inspect only the environment name. Comments may separate the command
@@ -416,6 +488,11 @@ pub(super) fn find_verb_end(input: &str, start: usize) -> Option<usize> {
 mod tests {
     use super::*;
 
+    /// The text [`prepare_math_input`] prepares.
+    fn prepared(input: &str) -> Result<Cow<'_, str>, ExpansionFailure> {
+        prepare_math_input(input).map(|(text, _)| text)
+    }
+
     fn expanded(input: &str) -> String {
         preprocess_cow(input).unwrap().into_owned()
     }
@@ -430,19 +507,19 @@ mod tests {
                 "{untouched}"
             );
         }
-        assert_eq!(expanded("a% skipped\rb"), "a\rb");
-        assert_eq!(expanded("a% skipped\r\nb"), "a\r\nb");
-        assert_eq!(expanded("a% \\gdef\\x{discarded}\nb"), "a\nb");
+        assert_eq!(expanded("a% skipped\rb"), "ab");
+        assert_eq!(expanded("a% skipped\r\nb"), "ab");
+        assert_eq!(expanded("a% \\gdef\\x{discarded}\nb"), "ab");
     }
 
     #[test]
     fn strip_simple_comment() {
-        assert_eq!(expanded("a % comment\nb"), "a \nb");
+        assert_eq!(expanded("a % comment\nb"), "a b");
     }
 
     #[test]
     fn strip_comment_at_start() {
-        assert_eq!(expanded("% full line\nb"), "\nb");
+        assert_eq!(expanded("% full line\nb"), "b");
     }
 
     #[test]
@@ -457,7 +534,27 @@ mod tests {
 
     #[test]
     fn strip_multiple_comments() {
-        assert_eq!(expanded("a % one\nb % two\nc"), "a \nb \nc");
+        assert_eq!(expanded("a % one\nb % two\nc"), "a b c");
+    }
+
+    /// As TeX's input processor: a comment eats its line ending, and the
+    /// next line's leading blanks are skipped, unless the line is blank.
+    #[test]
+    fn comment_takes_its_line_ending_and_the_next_lines_indent() {
+        assert_eq!(expanded("x'%c\n  \t^1"), "x'^1");
+        assert_eq!(expanded("x'%a\n %b\r\n  '"), "x''");
+        assert_eq!(expanded("x%c\n  y \n z"), "xy \n z");
+        assert_eq!(expanded("x%c\n  \n y"), "x\n  \n y");
+        assert_eq!(expanded("x%c\n\ny"), "x\n\ny");
+        assert_eq!(expanded("x%c\n  "), "x");
+        // The comment ends a control word, which does not join the next
+        // line's letters; a control symbol needs no space.
+        assert_eq!(expanded("\\alpha%c\n  x"), "\\alpha x");
+        assert_eq!(expanded("\\alpha%a\n%b\nx"), "\\alpha x");
+        assert_eq!(expanded("\\alpha %c\nx"), "\\alpha x");
+        assert_eq!(expanded("\\,%c\n x"), "\\,x");
+        assert_eq!(expanded("\\\\%c\n[2pt]"), "\\\\[2pt]");
+        assert_eq!(expanded("\\verb|%|%c\n x"), "\\verb|%|x");
     }
 
     #[test]
@@ -476,19 +573,19 @@ mod tests {
             public.contains(r"\mathopen{}\mathclose{\left("),
             "public expansion changed: {public}"
         );
-        assert_eq!(prepare_math_input(source).unwrap(), public.as_ref());
+        assert_eq!(prepared(source).unwrap(), public.as_ref());
     }
 
     #[test]
     fn dynamic_environment_names_and_shadowing_keep_ordered_expansion() {
         let alias = r"\def\E{psmallmatrix}\begin{\E}a\end{\E}";
         assert!(
-            prepare_math_input(alias)
+            prepared(alias)
                 .unwrap()
                 .contains(r"\mathopen{}\mathclose{\left(")
         );
         let shadow = r"\newenvironment{psmallmatrix}{P}{Q}\begin{psmallmatrix}x\end{psmallmatrix}";
-        assert_eq!(prepare_math_input(shadow).unwrap(), "PxQ");
+        assert_eq!(prepared(shadow).unwrap(), "PxQ");
         assert!(crate::from_latex(r"\def\E{\E}\begin{\E}x\end{\E}").is_err());
     }
 
@@ -519,7 +616,7 @@ mod tests {
         );
         let public = preprocess_cow(&source);
         assert!(matches!(public, Err(ExpansionFailure::Depth { .. })));
-        assert_eq!(prepare_math_input(&source), public);
+        assert_eq!(prepared(&source), public);
     }
 
     #[test]
@@ -538,7 +635,7 @@ mod tests {
         ] {
             let source = format!(r"\begin{{{name}}}a\end{{{name}}}");
             let public = preprocess_cow(&source).unwrap();
-            assert_eq!(prepare_math_input(&source).unwrap(), public, "{name}");
+            assert_eq!(prepared(&source).unwrap(), public, "{name}");
         }
     }
 

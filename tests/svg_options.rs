@@ -360,7 +360,9 @@ fn empty_expressions_have_an_accessible_title() {
 fn source_metadata_respects_comments_opt_out_and_input_format() {
     let input = "x\\%+y%private\r\n+z\\\\%also private\n q";
     let parsed = from_latex(input).unwrap();
-    let expected = "x\\%+y\r\n+z\\\\\n q".replace("\r\n", "\n");
+    // A comment goes with its line ending and the next line's indent, as
+    // TeX reads it.
+    let expected = r"x\%+y+z\\q".to_owned();
     let source_text = |svg: &str| {
         let doc = roxmltree::Document::parse(svg).unwrap();
         let text = |tag| {
