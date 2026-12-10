@@ -187,7 +187,7 @@ fn generated_siunitx_inputs_are_stable() {
     let mut read = 0;
     for _ in 0..cases {
         let input = input(&mut rng);
-        let config = config_for(&input);
+        let config = config_for(&input, Config::default());
         if convert_with(&input, Format::LaTeX, Format::LaTeX, &config).is_ok() {
             read += 1;
         }

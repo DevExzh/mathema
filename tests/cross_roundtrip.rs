@@ -5,7 +5,7 @@
 #[path = "support/cross_roundtrip.rs"]
 mod support;
 
-use mathema::Format;
+use mathema::{Config, Format};
 use support::{ROUTES, Route, Trace, check_all, config_for, fault, settled_at, trips};
 
 /// Shapes that once grew or failed to settle on some route, and one of each
@@ -171,7 +171,7 @@ const SHAPES: &[&str] = &[
 #[test]
 fn shapes_settle() {
     for shape in SHAPES {
-        if let Err(what) = check_all(shape) {
+        if let Err(what) = check_all(shape, Config::default()) {
             panic!("{what}");
         }
     }
@@ -180,7 +180,7 @@ fn shapes_settle() {
 #[test]
 fn growth_repro_is_converted_on_every_route() {
     let input = "a{{}_1+}b";
-    let config = config_for(input);
+    let config = config_for(input, Config::default());
     for route in ROUTES {
         let trace = trips(input, route, &config).expect("converted");
         assert!(trace.failure.is_none(), "{route:?}: {trace:?}");
@@ -199,7 +199,7 @@ fn seeds_settle() {
     for entry in entries {
         let path = entry.unwrap().path();
         let source = std::fs::read_to_string(&path).unwrap();
-        if let Err(what) = check_all(&source) {
+        if let Err(what) = check_all(&source, Config::default()) {
             panic!("{}: {what}", path.display());
         }
     }

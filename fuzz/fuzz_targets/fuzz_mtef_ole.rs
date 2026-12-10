@@ -14,7 +14,10 @@
 //!   mode as the container does when it is the one the container reads.
 use libfuzzer_sys::fuzz_target;
 use mathema::reader::mtef::MtefReader;
-use mathema::{Config, Strictness, from_mtef_bytes_with};
+use mathema::{Strictness, from_mtef_bytes_with};
+
+#[path = "../support/limits.rs"]
+mod limits;
 
 fuzz_target!(|data: &[u8]| {
     // The signature, so that every input reaches the container reader.
@@ -26,8 +29,8 @@ fuzz_target!(|data: &[u8]| {
         &input[..]
     };
 
-    let strict = Config::default().with_strictness(Strictness::Strict);
-    let lenient = Config::default().with_strictness(Strictness::Lenient);
+    let strict = limits::config().with_strictness(Strictness::Strict);
+    let lenient = limits::config().with_strictness(Strictness::Lenient);
     let listed = MtefReader::ole_equations(input);
     if let Ok(equations) = &listed {
         let total: usize = equations.iter().map(|e| e.data.len()).sum();

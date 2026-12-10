@@ -9,7 +9,6 @@
 //! panic-only smoke test.
 
 use libfuzzer_sys::fuzz_target;
-use mathema::error::Config;
 use mathema::reader::Reader;
 use mathema::reader::latex::LatexReader;
 use mathema::render::raster::{
@@ -20,6 +19,9 @@ use mathema::render::{
     RenderOptions, SvgLimits, SvgMode, SvgOptions, prepare_render_compact,
     render_to_svg_standalone_compact_with_limits, render_to_svg_text_compact_with_limits,
 };
+
+#[path = "../support/limits.rs"]
+mod limits;
 
 fn assert_diagnostics_equal(
     prepared: &[mathema::error::Diagnostic],
@@ -46,7 +48,7 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
 
-    let config = Config::default();
+    let config = limits::config();
     let Ok(parsed) = LatexReader::parse_compact(input, &config) else {
         return;
     };

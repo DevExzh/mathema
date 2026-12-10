@@ -2,7 +2,6 @@
 use libfuzzer_sys::fuzz_target;
 use mathema::ast::normalize::normalize_compact_expr;
 use mathema::ast::validate_compact_depth_with;
-use mathema::error::Config;
 use mathema::reader::Reader;
 use mathema::reader::latex::LatexReader;
 use mathema::writer::Writer;
@@ -10,10 +9,12 @@ use mathema::writer::latex::LatexWriter;
 
 #[path = "../support/function_intent.rs"]
 mod function_intent;
+#[path = "../support/limits.rs"]
+mod limits;
 
 fuzz_target!(|data: &[u8]| {
     if let Ok(input) = std::str::from_utf8(data) {
-        let config = Config::default();
+        let config = limits::config();
 
         // First pass: parse → normalize → write
         let Ok(mut r1) = LatexReader::parse_compact(input, &config) else {
@@ -35,13 +36,17 @@ fuzz_target!(|data: &[u8]| {
             return;
         };
 
-        // Second pass: parse → normalize → write
-        let Ok(mut r2) = LatexReader::parse_compact(&out1, &config) else {
-            panic!(
-                "round-trip failed: first write output could not be re-parsed.\n\
+        // Second pass: parse → normalize → write. What was written can be
+        // over a size limit that what was read is not (the input bytes, the
+        // nodes): that refuses it, any other error is a failure.
+        let mut r2 = match LatexReader::parse_compact(&out1, &config) {
+            Ok(r2) => r2,
+            Err(error) if limits::over_size_limit(&error) => return,
+            Err(error) => panic!(
+                "round-trip failed: first write output could not be re-parsed: {error}\n\
                  input:  {input:?}\n\
                  write1: {out1:?}"
-            );
+            ),
         };
         if normalize_compact_expr(&mut r2.expr).is_err() {
             return;
@@ -58,12 +63,14 @@ fuzz_target!(|data: &[u8]| {
         // argument is a group only in the first output: what is read back
         // settles with the second.
         if once.contains("u{2061}") {
-            let Ok(mut r3) = LatexReader::parse_compact(&out2, &config) else {
-                panic!(
-                    "round-trip failed: second write output could not be re-parsed.\n\
+            let mut r3 = match LatexReader::parse_compact(&out2, &config) {
+                Ok(r3) => r3,
+                Err(error) if limits::over_size_limit(&error) => return,
+                Err(error) => panic!(
+                    "round-trip failed: second write output could not be re-parsed: {error}\n\
                      input:  {input:?}\n\
                      write2: {out2:?}"
-                );
+                ),
             };
             if normalize_compact_expr(&mut r3.expr).is_err() {
                 return;
@@ -87,8 +94,12 @@ fuzz_target!(|data: &[u8]| {
 
         // The public conversion drops the colors LaTeX cannot hold before it
         // normalizes.
-        if let Ok(out1) = mathema::convert(input, mathema::Format::LaTeX, mathema::Format::LaTeX) {
-            let out2 = mathema::convert(&out1, mathema::Format::LaTeX, mathema::Format::LaTeX);
+        let latex = mathema::Format::LaTeX;
+        if let Ok(out1) = mathema::convert_with(input, latex, latex, &config) {
+            let out2 = mathema::convert_with(&out1, latex, latex, &config);
+            if out2.as_ref().is_err_and(limits::over_size_limit) {
+                return;
+            }
             assert_eq!(
                 out2.as_ref().ok(),
                 Some(&out1),
