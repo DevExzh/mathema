@@ -210,9 +210,9 @@ impl LatexCompactParser {
             // A delimiter whose command is of another class is the ordinary
             // atom of what the command reads, as `\mathord{\rangle}` reads
             // a closing symbol and `\mathord{\bigcap}` an operator: the
-            // spelling it is written in.
-            match crate::unicode::symbols::mapped_symbol_kind(ch) {
-                Some(SymbolKind::LargeOp) => {
+            // spelling the writer gives it (`ordinary_class_atom`).
+            match crate::unicode::symbols::ordinary_class_atom(ch) {
+                Some((_, SymbolKind::LargeOp)) => {
                     let body = self.arena.push_node(CompactNode::Row(NodeSpan::EMPTY));
                     let nary = self.arena.push_node(CompactNode::Nary {
                         op: ch,
@@ -223,15 +223,11 @@ impl LatexCompactParser {
                     });
                     self.class_atom(MathAtomType::Ord, nary)
                 },
-                Some(kind)
-                    if !matches!(kind, SymbolKind::Ordinary | SymbolKind::Alphabetic)
-                        && crate::unicode::symbols::command_for_class(ch, SymbolKind::Ordinary)
-                            .is_none() =>
-                {
+                Some((_, kind)) => {
                     let symbol = self.arena.push_node(CompactNode::Symbol(kind, sid));
                     self.class_atom(MathAtomType::Ord, symbol)
                 },
-                _ => self
+                None => self
                     .arena
                     .push_node(CompactNode::Symbol(SymbolKind::Ordinary, sid)),
             }

@@ -3987,7 +3987,8 @@ fn write_symbol_spelling(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) {
     // `canonical` is the table entry `nary_op_to_latex` reads; no ASCII
     // glyph, compound or minus sign is a large operator there.
     if kind == SymbolKind::Ordinary
-        && let Some((cmd, SymbolKind::LargeOp)) = canonical
+        && canonical.is_some()
+        && let Some((cmd, SymbolKind::LargeOp)) = crate::unicode::symbols::ordinary_class_atom(ch)
     {
         buf.push_str("\\mathord{");
         buf.command(cmd);
@@ -4113,6 +4114,7 @@ fn write_symbol_spelling(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) {
         return;
     }
     // LaTeX's `\dag` and `\ddag` are these in math, and MathJax has neither.
+    // The reader reads this spelling back as the ordinary symbol.
     if kind == SymbolKind::Ordinary && matches!(ch, '†' | '‡') {
         buf.push_str("\\mathord{");
         buf.command(if ch == '†' { "dagger" } else { "ddagger" });
@@ -4125,20 +4127,25 @@ fn write_symbol_spelling(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) {
         canonical_command.or_else(|| crate::unicode::symbols::command_for_class(ch, kind));
     if let Some(cmd) = command {
         // For example, U+2223 has the relation command `\mid`. Preserve
-        // the ordinary atom class when the source gave it ordinary spacing.
+        // the ordinary atom class when the source gave it ordinary spacing:
+        // `\mathord{\mid}`, or an ordinary command of the glyph
+        // (`ordinary_class_atom`, the rule the reader shares).
         if kind == SymbolKind::Ordinary
             && canonical_command == Some(cmd)
             && canonical_kind.is_some_and(|mapped| {
                 !matches!(mapped, SymbolKind::Ordinary | SymbolKind::Alphabetic)
             })
         {
-            if let Some(alias) = crate::unicode::symbols::command_for_class(ch, kind) {
-                buf.command(alias);
-                return;
+            match crate::unicode::symbols::ordinary_class_atom(ch) {
+                Some((cmd, _)) => {
+                    buf.push_str("\\mathord{");
+                    buf.command(cmd);
+                    buf.push('}');
+                },
+                None => {
+                    buf.command(crate::unicode::symbols::command_for_class(ch, kind).unwrap_or(cmd))
+                },
             }
-            buf.push_str("\\mathord{");
-            buf.command(cmd);
-            buf.push('}');
             return;
         }
         // Likewise for the other atom classes: `\vartriangle` is a relation
