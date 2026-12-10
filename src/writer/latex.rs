@@ -1159,16 +1159,17 @@ fn write_postscript_base(buf: &mut LatexBuffer, arena: &AstArena, base: NodeId) 
         },
         // A stack on leading scripts is written in a group under scripts,
         // which the reader reads as an ordinary atom of it where braces
-        // change its class: write that atom (`{\mathord{…}}_2`).
+        // change its class: write that atom (`\mathord{…}_2`), which takes
+        // the scripts as one atom (`write_script_base`).
         CompactNode::Overscript { .. }
         | CompactNode::Underscript { .. }
         | CompactNode::UnderOver { .. }
             if stacks_on_prescripts(arena, base)
                 && crate::ast::atoms::braces_make_ordinary(arena, base) =>
         {
-            buf.push_str("{\\mathord{");
+            buf.push_str("\\mathord{");
             write_atom_content(buf, arena, base);
-            buf.push_str("}}");
+            buf.push('}');
         },
         CompactNode::MathAtom { content, .. } if is_braced_ordinary(arena, base, true) => {
             // One group around what takes the scripts itself would be read
@@ -1426,7 +1427,7 @@ fn write_script_arg(
                 // emits the preferred control word `\Re` without braces, while
                 // non-alphabetic symbols keep the braces needed to isolate
                 // their control words.
-                write_script_base(buf, arena, arg);
+                write_script_base_as(buf, arena, arg, false);
             }
         },
     }
@@ -5656,6 +5657,13 @@ fn write_text_content(buf: &mut LatexBuffer, text: &str, monospace: bool, bold: 
 /// merge with the preceding output remain explicitly grouped.
 #[inline]
 fn write_script_base(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
+    write_script_base_as(buf, arena, id, true);
+}
+
+/// [`write_script_base`], where `atom` allows one `\mathord{…}` atom without
+/// a group: a base may be a command and its argument, a script argument
+/// may not.
+fn write_script_base_as(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId, atom: bool) {
     let id = written_script_content(arena, id);
     if is_idotsint_row(arena, id) {
         write_idotsint(buf);
@@ -5666,7 +5674,22 @@ fn write_script_base(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
         return;
     }
     if !is_script_base_token(arena, id) {
+        let start = buf.len();
         write_braced(buf, arena, id);
+        // An ordinary atom written `\mathord{…}` is one atom already, which
+        // takes the scripts as it is (`\mathord{\lvert}_1`, not
+        // `{\mathord{\lvert}}_1`).
+        if atom
+            && !buf.stopped()
+            && let Some(written) = buf[start..]
+                .strip_prefix('{')
+                .and_then(|text| text.strip_suffix('}'))
+                .filter(|written| mathord_content(written).is_some())
+        {
+            let written = written.to_owned();
+            buf.truncate_text(start);
+            buf.push_str(&written);
+        }
         return;
     }
     let token = id;
@@ -5675,10 +5698,63 @@ fn write_script_base(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
     if braced {
         buf.push('{');
     }
+    let start = buf.len();
     write_script_base_token(buf, arena, token);
+    // An ordinary atom of a large operator's glyph (`∑` set by `\char`), spelled
+    // `\mathord{\sum}`, is read back as the ordinary atom of the operator,
+    // which is written as a group of it (`{\sum}^2`, see
+    // `is_braced_ordinary`): it is written so already.
+    // Any other `\mathord{…}` is one atom already, as above.
+    if braced
+        && atom
+        && !buf.stopped()
+        && let Some(content) = mathord_content(&buf[start..])
+    {
+        let large_op = matches!(
+            *arena.node(token),
+            CompactNode::Symbol(SymbolKind::Ordinary, sid)
+                if single_char(arena.str_val(sid))
+                    .is_some_and(|ch| mapped_symbol_kind(ch) == Some(SymbolKind::LargeOp))
+        );
+        if large_op {
+            let content = content.to_owned();
+            buf.truncate_text(start);
+            buf.push_str(&content);
+            buf.push('}');
+        } else {
+            let atom = buf[start..].to_owned();
+            buf.truncate_text(start - 1);
+            buf.push_str(&atom);
+        }
+        return;
+    }
     if braced {
         buf.push('}');
     }
+}
+
+/// The content of `written` when it is one `\mathord{…}` atom.
+fn mathord_content(written: &str) -> Option<&str> {
+    let rest = written.strip_prefix("\\mathord{")?;
+    let bytes = rest.as_bytes();
+    let mut depth = 1usize;
+    let mut i = 0;
+    while let Some(&byte) = bytes.get(i) {
+        match byte {
+            // An escaped character, or a control word, which a brace ends.
+            b'\\' => i += 1,
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return (i + 1 == bytes.len()).then(|| &rest[..i]);
+                }
+            },
+            _ => {},
+        }
+        i += 1;
+    }
+    None
 }
 
 /// Whether `written` places scripts of its own outside every group
@@ -7115,7 +7191,7 @@ mod tests {
         assert_eq!(first, normalized_latex(&first));
         assert_eq!(
             first,
-            r"{{}^{\prime}\mathord{\mid}}{\mathord{\text{$\backslash$midfle}}}^{\prime}o{e}^{\prime}"
+            r"{{}^{\prime}\mathord{\mid}}\mathord{\text{$\backslash$midfle}}^{\prime}o{e}^{\prime}"
         );
     }
 
@@ -7199,7 +7275,7 @@ mod tests {
     fn binary_minus_script_bases_use_one_canonical_spelling() {
         for (input, expected) in [
             ("-'", r"-^{\prime}"),
-            ("\u{2212}'", r"{\mathord{-}}^{\prime}"),
+            ("\u{2212}'", r"\mathord{-}^{\prime}"),
             (r"\middle-'", r"-^{\prime}"),
         ] {
             let first = roundtrip(input);
@@ -7211,7 +7287,7 @@ mod tests {
             ("<mo>−</mo>", r"-^{\prime}"),
             (
                 r#"<mo data-mjx-texclass="ORD">−</mo>"#,
-                r"{\mathord{-}}^{\prime}",
+                r"\mathord{-}^{\prime}",
             ),
         ] {
             let xml = format!("<math><msup>{minus}<mo>′</mo></msup></math>");
@@ -7233,7 +7309,7 @@ mod tests {
         }]);
         let compact = CompactExpr::from_math_expr(&expr).unwrap();
         let first = LatexWriter::write_compact(&compact, &config).unwrap();
-        assert_eq!(first, r"{\mathord{-}}^{2}");
+        assert_eq!(first, r"\mathord{-}^{2}");
         assert_eq!(first, roundtrip(&first));
     }
 

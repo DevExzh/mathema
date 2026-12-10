@@ -449,6 +449,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   neither can hold, so that the equation reads back as written; see [formats](docs/formats.md#empty-limits).
   A coloured operator in a group (`{\color{red}\sum}_{\kern0pt}`) is an
   ordinary atom, whose scripts are no limits.
+- An ordinary atom written `\mathord{…}` takes scripts without another group:
+  `{\lvert}_1` is `\mathord{\lvert}_{1}`, not `{\mathord{\lvert}}_{1}`, and
+  `\foo{a}^2` (an undefined command) is
+  `\mathord{\text{$\backslash$foo}\{a\}}^{2}`. pdfLaTeX sets both spellings
+  alike (`a{\lvert}_1b` and `a\mathord{\lvert}_1b` are 16.84pt wide).
 - LaTeX: a second script of one kind on one base is TeX's double
   superscript or subscript even when white space, a line end, a comment,
   `\relax`, `\nonumber` or a prime comes between (`x^1 ^2`, `x_1` then
@@ -1482,6 +1487,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with its limits beside the sign as TeX sets them, 10.44pt high as in
   pdfTeX, where it was 8.53pt: the under/over node was set as scripts
   without the integral's script shifts.
+- An ordinary atom of a large operator's glyph under a script
+  (`\char`\∲'`) is written `{\varointclockwise}^{\prime}`, the group the
+  reader reads it as. It was written `{\mathord{\varointclockwise}}^{\prime}`
+  and then `{\varointclockwise}^{\prime}` (a `fuzz_latex_roundtrip` input).
 - MTEF: an empty script that MathType does not draw is dropped by the writer,
   as the reader drops it, so an operator's primes after an empty subscript
   (`\operatorname{f}_{}'`) are written as the prime embellishment on the

@@ -582,7 +582,7 @@ fn by_default_undefined_commands_are_written_as_inert_text() {
             r"x\end{matrix}",
             r"x\mathord{\text{$\backslash$end}\{matrix\}}",
         ),
-        (r"\foo{a}^2", r"{\mathord{\text{$\backslash$foo}\{a\}}}^{2}"),
+        (r"\foo{a}^2", r"\mathord{\text{$\backslash$foo}\{a\}}^{2}"),
         // A script left without a base at the end of a group stays one: a
         // closing brace takes no leading scripts.
         (

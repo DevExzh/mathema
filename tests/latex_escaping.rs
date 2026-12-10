@@ -1600,7 +1600,7 @@ fn class_symbols_take_scripts_bare() {
             r"{}_{\prime}^{\prime}{}_{\prime}^{\prime} {}^{\prime\prime}\lneq_!!;!_{\prime}Z",
         ),
         // A group around one is an ordinary atom.
-        (r"{\lneq}_a", r"{\mathord{\lneq}}_a"),
+        (r"{\lneq}_a", r"\mathord{\lneq}_a"),
         (r"\mathrel{\lneq}_a", r"\mathrel{\lneq}_a"),
     ] {
         let [heap, compact] = normalized_latex(source).expect("reads");
@@ -1946,30 +1946,57 @@ fn operator_bodies_a_group_makes_ordinary_are_written_bare() {
     }
 }
 
+/// An ordinary atom written `\mathord{…}` takes scripts as one atom, with no
+/// group around it (`\mathord{\lvert}_{1}`). An ordinary atom of a large
+/// operator's glyph is written as the group the reader reads it as
+/// (`{\varointclockwise}^{\prime}`). pdfLaTeX sets `a{\lvert}_1b`,
+/// `a\mathord{\lvert}_1b` and `a{\mathord{\lvert}}_1b` all 16.84pt wide, and
+/// `a{\sum}^2b`, `a\mathord{\sum}^2b` and `a{\mathord{\sum}}^2b` 24.62pt.
+#[test]
+fn ordinary_atoms_take_scripts_without_another_group() {
+    for (source, expected) in [
+        (r"{\lvert}_1", r"\mathord{\lvert}_{1}"),
+        (r"{\mathbin{\lvert}}_1", r"{\mathbin{\lvert}}_{1}"),
+        ("\\char`\\∑^2", r"{\sum}^{2}"),
+        // A fuzzing find: the group was dropped on the second pass.
+        (
+            "@rbec^4= \\char`\\∲'\\ch",
+            r"@rbe{c}^{4}= {\varointclockwise}^{\prime}\operatorname{ch}",
+        ),
+        (
+            r"{\mathord{\varointclockwise}}^{\prime}",
+            r"{\varointclockwise}^{\prime}",
+        ),
+    ] {
+        assert_written_stably(source, expected);
+    }
+}
+
 /// A stack on leading scripts is written in a group under scripts, which the
 /// reader reads as an ordinary atom of it where braces change its class: it
-/// is written as that atom, `{\mathord{…}}`. pdfLaTeX sets
-/// `a{\underset{}{\overbrace{{{}_{1}a}}}}_{2}b` and the same with `\mathord`
-/// inside both 32.06pt wide. Where the braces change no class
-/// (`\mathord{\overset{a}{{}_1+}}_1`), the `\mathord` is what keeps the atom.
+/// is written as that atom, `\mathord{…}`, which takes the scripts as one
+/// atom. pdfLaTeX sets `a{\underset{}{\overbrace{{{}_{1}a}}}}_{2}b`,
+/// `a\mathord{…}_{2}b` and `a{\mathord{…}}_{2}b` all 32.06pt wide. Where the
+/// braces change no class (`\mathord{\overset{a}{{}_1+}}_1`), the `\mathord`
+/// is what keeps the atom.
 #[test]
 fn stacks_on_leading_scripts_take_scripts_as_ordinary_atoms() {
     for (source, expected) in [
         (
             r"\underset{}\overbrace{_1a}_2",
-            r"{\mathord{\underset{}{\overbrace{{{}_{1}a}}}}}_{2}",
+            r"\mathord{\underset{}{\overbrace{{{}_{1}a}}}}_{2}",
         ),
         (
             r"\overbrace{_a,}^''",
-            r"{\mathord{\overbrace{{}_{a},}^{\prime}}}^{\prime}",
+            r"\mathord{\overbrace{{}_{a},}^{\prime}}^{\prime}",
         ),
         (
             r"\mathord{\overset{a}{{}_1+}}_1",
-            r"{\mathord{\overset{a}{{}_{1}+}}}_{1}",
+            r"\mathord{\overset{a}{{}_{1}+}}_{1}",
         ),
         (
             r#"\mathord\stackrel{}{_1\textbullet}_""#,
-            r#"{\mathord{\overset{}{{}_{1}\mathbin{•}}}}_""#,
+            r#"\mathord{\overset{}{{}_{1}\mathbin{•}}}_""#,
         ),
     ] {
         assert_written_stably(source, expected);
@@ -3136,7 +3163,7 @@ fn braced_atoms_survive_every_format() {
         (r"a{}^2{\quad}b", UnicodeMath, r"a {{}^{2}{\quad }}b"),
         (r"{}^2{}", UnicodeMath, r"{{}^{2}{}}"),
         (r"a{~}^2b", UnicodeMath, r"a{\ }^{2}b"),
-        (r"{-}'", UnicodeMath, r"{\mathord{-}}^{\prime}"),
+        (r"{-}'", UnicodeMath, r"\mathord{-}^{\prime}"),
         // A scripted space in its group is one factor of a fraction.
         (r"\frac{{\,}_{x}}{x}", UnicodeMath, r"\frac{{\,}_x}{x}"),
         // Leading scripts on an operator in braces: OMML's box is the class

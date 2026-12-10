@@ -655,8 +655,8 @@ fn symbols_in_braces_have_no_space() {
         ("a{=}b", "a\\mathord{=}b"),
         // A relation keeps its class under a script; a group is ordinary.
         ("\\in_t", "\\in_t"),
-        ("{\\to}^t", "{\\mathord{\\rightarrow}}^t"),
-        ("{+}'", "{\\mathord{+}}^{\\prime}"),
+        ("{\\to}^t", "\\mathord{\\rightarrow}^t"),
+        ("{+}'", "\\mathord{+}^{\\prime}"),
         // Alone, or as an operand, the braces only delimit it.
         ("{=}", "="),
         ("x^{{+}}", "x^+"),

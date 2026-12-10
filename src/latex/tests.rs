@@ -2272,7 +2272,7 @@ fn round_trip_script_base_tokens() {
             r"{{}^{\prime}\Re^{\prime\prime}}|^{\prime}",
         ),
         ("-'", r"-^{\prime}"),
-        ("\u{2212}'", r"{\mathord{-}}^{\prime}"),
+        ("\u{2212}'", r"\mathord{-}^{\prime}"),
         (r"\middle-'", r"-^{\prime}"),
         ("a/+_2'", r"a/+_{2}^{\prime}"),
         ("a/d_2'", r"a/d_{2}^{\prime}"),
