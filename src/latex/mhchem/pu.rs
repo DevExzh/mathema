@@ -17,15 +17,8 @@
 //!   else (`_`, `^`, control sequences) is copied into the `\mathrm{}`.
 //! * `pu-9,9` groups the digits of a long number in threes.
 //!
-//! Two departures:
-//!
-//! * a bare `#`, `%`, `&` or `$` in unit text is escaped, where mhchem copies
-//!   it and the TeX then fails;
-//! * a `//` fraction is written four times (once per style, as mhchem writes
-//!   it) only if it holds no `\mathchoice` and no command the reader rewrites
-//!   again (`\pu`, `\ce`, siunitx, physics); otherwise once, so nested `//`
-//!   and `\pu{1 kJ//\pu{2 mol//s}}` stay linear instead of growing fourfold
-//!   a level. KaTeX gives up on the nested `\pu` beyond its 1000 expansions.
+//! The one departure: a bare `#`, `%`, `&` or `$` in unit text is escaped,
+//! where mhchem copies it and the TeX then fails.
 
 /// How deeply a fraction or braced unit is re-read as a `\pu` body. mhchem
 /// recurses without a bound; past this depth the text is written as a plain
@@ -242,11 +235,9 @@ fn pu_output(
         if double_slash {
             let frac = format!("\\frac{{{}}}{{{}}}", num.text, den.text);
             // mhchem writes the fraction four times, once per style; a
-            // fraction already holding such a choice, or a command that is
-            // rewritten again (a nested `\pu`, which would then be rewritten
-            // in every copy), is written once, so nesting stays linear
-            // instead of growing fourfold a level.
-            if frac.contains("\\mathchoice") || crate::latex::holds_rewrite(&frac) {
+            // fraction already holding such a choice is written once, so
+            // nested `//` stays linear instead of growing fourfold a level.
+            if frac.contains("\\mathchoice") {
                 out.item(&frac);
             } else {
                 out.item(&format!(
@@ -849,43 +840,6 @@ mod tests {
             )
             .unwrap();
             assert!(!lenient.to_latex().unwrap().is_empty(), "{input}");
-        }
-    }
-
-    #[test]
-    fn a_fraction_holding_a_rewrite_is_written_once() {
-        // mhchem writes it four times, and each `\pu` copy is then
-        // rewritten again: fourfold a level.
-        assert_eq!(
-            pu_to_latex(r"kJ//\pu{mol//s}"),
-            r"{\frac{\mathrm{kJ}}{\mathrm{\pu{mol//s}}}}"
-        );
-        for inner in [r"\ce{H2O}", r"\SI{1}{m}", r"\dv{x}"] {
-            let latex = pu_to_latex(&format!("kJ//{inner}"));
-            assert!(!latex.contains(r"\mathchoice"), "{latex}");
-        }
-        // A word that only starts like one, or a control symbol before
-        // letters, is no rewrite.
-        for unit in [r"\pux", r"\\pu", r"\Pu"] {
-            let latex = pu_to_latex(&format!("kJ//{unit}"));
-            assert_eq!(latex.matches(r"\frac").count(), 4, "{latex}");
-        }
-    }
-
-    #[test]
-    fn rewrite_commands_are_known_to_the_reader() {
-        for name in crate::latex::REWRITE_COMMANDS {
-            let input = format!("\\{name}{{1}}{{m}}");
-            let parsed = crate::convert::from_latex_with(
-                &input,
-                &Config::default().with_strictness(Strictness::Lenient),
-            )
-            .unwrap();
-            let undefined = parsed
-                .diagnostics()
-                .iter()
-                .any(|d| d.message.contains("undefined control sequence"));
-            assert!(!undefined, "{input}: {:?}", parsed.diagnostics());
         }
     }
 

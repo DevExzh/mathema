@@ -48,6 +48,19 @@ fn recovery_work_limit(input_len: usize) -> usize {
         .max(MIN_RECOVERY_WORK)
 }
 
+/// The package rewrites of one formula (`\pu`, `\ce`, siunitx, physics)
+/// read at most 64 times its source, as macro expansion may make, and at
+/// least 256 KiB: a formula of a kilobyte reads about 20 KB of rewrites.
+const REWRITE_MULTIPLIER: usize = 64;
+const MIN_REWRITE_BYTES: usize = 256 << 10;
+
+#[inline]
+fn rewrite_cap(source_len: usize) -> usize {
+    source_len
+        .saturating_mul(REWRITE_MULTIPLIER)
+        .max(MIN_REWRITE_BYTES)
+}
+
 // ---------------------------------------------------------------------------
 // Byte scanning helpers
 // ---------------------------------------------------------------------------
@@ -2451,7 +2464,7 @@ fn parse_compact_colored(input: &str, config: &Config) -> Result<CompactParseRes
     parser.source = (input.as_ptr() as usize, input.len());
     // The rewrite budget follows the source, so that it does not multiply
     // with the room macro expansion has.
-    parser.rewrite_bytes.1 = super::preprocess::expansion_cap(trimmed.len());
+    parser.rewrite_bytes.1 = rewrite_cap(trimmed.len());
     if let Some(map) = source_map {
         parser.comment_map = Some(Box::new(CommentMap {
             text: (processed.as_ptr() as usize, processed.len()),
@@ -3047,7 +3060,7 @@ impl LatexCompactParser {
             double_scripts: None,
             rewrite_double_script: None,
             siunitx_reports: (0, 0),
-            rewrite_bytes: (0, super::preprocess::expansion_cap(input_len)),
+            rewrite_bytes: (0, rewrite_cap(input_len)),
             buffers: Buffers::default(),
         }
     }
@@ -5327,7 +5340,6 @@ impl LatexCompactParser {
             "ensuremath" => self.parse_required_group(input),
 
             // These packages translate their arguments to ordinary LaTeX.
-            // Keep in step with `super::REWRITE_COMMANDS`.
             "ce" | "pu" | "dv" | "pdv" | "fdv" | "num" | "si" | "SI" | "qty" | "unit" | "ang"
             | "numrange" | "SIrange" | "qtyrange" | "numlist" | "SIlist" | "qtylist"
             | "sisetup" => self.parse_package_translation(input, name),
@@ -5535,7 +5547,7 @@ impl LatexCompactParser {
             "ref" | "eqref" => self.parse_reference(input, name),
 
             // --- Mathchoice: store all 4 branches for style-dependent selection ---
-            "mathchoice" => self.parse_mathchoice(input),
+            "mathchoice" => self.parse_style_choice(input),
 
             // --- Bare integral operators: limits above and below in display ---
             "intop" | "ointop" => self.parse_bare_integral(input, name),
@@ -6138,14 +6150,96 @@ impl LatexCompactParser {
         Ok((rest, node))
     }
 
+    /// `\mathchoice`, reading the fraction a package rewrite writes once per
+    /// style only once. mhchem writes a `//` fraction as
+    /// `\mathchoice{\textstyle\frac{…}{…}}{\frac{…}{…}}{…}{…}`, and a `\pu`
+    /// in it would be rewritten and read again in every copy: fourfold a
+    /// level of `\pu{a//\pu{a//…}}`. In a rewrite's text, when the last three
+    /// branches are the same `\frac` and the first is `\textstyle` and it,
+    /// the first is read and its fraction copied into the other three, which
+    /// is the tree reading each would make. (Warnings it gives are given
+    /// once, not four times.)
+    fn parse_style_choice<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
+        let Some(after) = self.repeated_style_choice(input) else {
+            return self.parse_mathchoice(input);
+        };
+        let (rest, display) = self.parse_required_group(input)?;
+        let fraction = match *self.arena.node(display) {
+            CompactNode::Row(span) => match *self.arena.children(span) {
+                [switch, fraction]
+                    if matches!(*self.arena.node(switch), CompactNode::StyleSwitch(1))
+                        && matches!(*self.arena.node(fraction), CompactNode::Fraction { .. }) =>
+                {
+                    Some(fraction)
+                },
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(fraction) = fraction.filter(|_| rest.len() == after[0].len()) else {
+            // Read the rest as `parse_mathchoice` does.
+            let (rest, text) = self.parse_required_group(rest)?;
+            let (rest, script) = self.parse_required_group(rest)?;
+            let (rest, script_script) = self.parse_required_group(rest)?;
+            return Ok((
+                rest,
+                self.arena.push_node(CompactNode::MathChoice {
+                    display,
+                    text,
+                    script,
+                    script_script,
+                }),
+            ));
+        };
+        let text = self.arena.copy_subtree(fraction);
+        let script = self.arena.copy_subtree(fraction);
+        let script_script = self.arena.copy_subtree(fraction);
+        let choice = self.arena.push_node(CompactNode::MathChoice {
+            display,
+            text,
+            script,
+            script_script,
+        });
+        if self.check_node_limit() {
+            return Err(nom::Err::Failure(nom::error::Error::new(
+                input,
+                nom::error::ErrorKind::TooLarge,
+            )));
+        }
+        Ok((after[3], choice))
+    }
+
+    /// For a `\mathchoice` in a rewrite's text whose branches are
+    /// `{\textstyle\frac…}{\frac…}{\frac…}{\frac…}`, the same fraction, the
+    /// text after each branch.
+    fn repeated_style_choice<'a>(&self, input: &'a str) -> Option<[&'a str; 4]> {
+        if !self.in_rewrite_buffer(input) {
+            return None;
+        }
+        let (rest, display) = super::capture_braced(input)?;
+        let (rest_text, text) = super::capture_braced(rest)?;
+        let fraction = display.strip_prefix("\\textstyle")?;
+        if fraction != text || !text.starts_with("\\frac{") {
+            return None;
+        }
+        let (rest_script, script) = super::capture_braced(rest_text)?;
+        let (rest_last, script_script) = super::capture_braced(rest_script)?;
+        (script == text && script_script == text).then_some([
+            rest,
+            rest_text,
+            rest_script,
+            rest_last,
+        ])
+    }
+
     /// Count `len` bytes of rewritten text about to be read: false, with the
-    /// parse aborted, once the rewrites of one parse exceed the macro
-    /// expansion cap of the source. A rewrite may copy its argument, and a
-    /// rewrite command in that argument is rewritten again in every copy:
-    /// siunitx writes a list's unit once per item, so `\SIlist` nested in
-    /// its own unit grows eightfold a level with eight items. (`\pu` writes a
-    /// `//` fraction holding one once, see `mhchem::pu`.) The bound keeps the
-    /// text read linear in the source.
+    /// parse aborted, once the rewrites of one parse exceed `rewrite_cap` of
+    /// the source. A rewrite may copy its argument, and a rewrite command in
+    /// that argument is rewritten again in every copy: siunitx writes a
+    /// list's unit once per item, so `\SIlist` nested in its own unit grows
+    /// eightfold a level with eight items. (mhchem's four copies of a `//`
+    /// fraction are read once, see `parse_style_choice`.) The bound keeps
+    /// the text read linear in the source.
     fn charge_rewrite(&mut self, len: usize) -> bool {
         let (spent, limit) = self.rewrite_bytes;
         let spent = spent.saturating_add(len);
@@ -11329,7 +11423,11 @@ mod tests {
     /// Parse `input` alone, returning whether it read and the rewritten
     /// bytes read and allowed.
     fn rewrite_bytes(input: &str) -> (bool, usize, usize, Option<Error>) {
-        let mut parser = LatexCompactParser::with_capacity(input.len(), None, false);
+        let mut parser = LatexCompactParser::with_capacity(
+            input.len(),
+            Some(crate::error::DEFAULT_MAX_NODES),
+            false,
+        );
         parser.open_text(input);
         let ok = parser.parse_node_list(input).is_ok();
         let (read, limit) = parser.rewrite_bytes;
@@ -11338,16 +11436,29 @@ mod tests {
 
     #[test]
     fn nested_unit_fractions_read_linear_text() {
-        // Each level writes the `//` fraction holding the next `\pu` once,
-        // not four times, so each level reads the source once or twice more
-        // (and the innermost fraction, holding none, four times).
+        // Each level writes the `//` fraction holding the next `\pu` four
+        // times, but only the first copy is read (the others are copies of
+        // its tree), so each level's rewrite is at most five times the
+        // source, not four times the level below. The copies are nodes,
+        // fourfold a level, until the node limit stops them.
         for outer in [r"\pu{a//@}", r"\pu{@//a}", r"\ce{A->[\pu{a//@}]B}"] {
             for levels in 1..=12 {
                 let input = nest(outer, levels);
                 let (ok, read, limit, abort) = rewrite_bytes(&input);
-                assert!(ok && abort.is_none(), "{outer} {levels}: {abort:?}");
+                let nodes = matches!(
+                    abort,
+                    Some(Error::LimitExceeded {
+                        kind: crate::error::LimitKind::Nodes,
+                        ..
+                    })
+                );
                 assert!(
-                    read <= (2 * levels + 4) * input.len(),
+                    ok && abort.is_none() || nodes,
+                    "{outer} {levels}: {abort:?}"
+                );
+                assert!(levels > 6 || !nodes, "{outer} {levels}");
+                assert!(
+                    read <= (5 * levels + 4) * input.len(),
                     "{outer} {levels}: {read}"
                 );
                 assert!(read < limit);
@@ -11362,7 +11473,7 @@ mod tests {
         for levels in 1..=8 {
             let input = nest("\\SIlist{1;2;3;4;5;6;7;8}{@}", levels);
             let (ok, read, limit, abort) = rewrite_bytes(&input);
-            assert_eq!(limit, super::super::preprocess::expansion_cap(input.len()));
+            assert_eq!(limit, super::rewrite_cap(input.len()));
             // The rewrite that crossed the cap is counted but not read; one
             // is at most eight times the text it copies.
             assert!(
@@ -11388,7 +11499,7 @@ mod tests {
     fn the_rewrite_cap_follows_the_source() {
         // Macros make 49 KB of `\rm` of a source of 600 bytes, and the lists
         // read that 32 times: under 64 times the text the macros make, over
-        // 64 times the source (1 MiB at least).
+        // 64 times the source (256 KiB at least).
         let mut source = String::from("\\def\\ya{\\rm\\rm}");
         for level in b'b'..=b'n' {
             let (name, previous) = (level as char, (level - 1) as char);
@@ -11407,14 +11518,52 @@ mod tests {
     }
 
     #[test]
+    fn a_style_choice_read_once_is_the_tree_read_four_times() {
+        // Read in the source, the rewrite's `\mathchoice` is read branch by
+        // branch; read in the rewrite, its fraction is read once and copied.
+        let lenient = crate::Config::default().with_strictness(crate::Strictness::Lenient);
+        for body in [
+            "kJ//mol",
+            r"1 kJ//\pu{2 mol//s}",
+            r"\pu{1 m//s}//\pu{2 mol//s}",
+            r"a//\ce{H2O}",
+            r"x_a2//\SI{1}{\kilo}",
+            r"{m//s}//{\pu{a//b}2}",
+            r"a//\pu{\frac12//\color{red}{b}\boxed{c}}",
+            r"a//\pu{\begin{matrix}a&b\\c&d\end{matrix}//\text{x}}",
+        ] {
+            let rewritten = crate::latex::mhchem::pu_to_latex(body);
+            for config in [crate::Config::default(), lenient] {
+                let read = |input: &str| {
+                    crate::convert::from_latex_with(input, &config).map(|parsed| {
+                        (
+                            parsed.to_latex().unwrap(),
+                            parsed.to_mathml().unwrap(),
+                            format!("{:?}", parsed.expr()),
+                        )
+                    })
+                };
+                let once = read(&format!("\\pu{{{body}}}"));
+                let branches = read(&rewritten);
+                match (once, branches) {
+                    (Ok(once), Ok(branches)) => assert_eq!(once, branches, "{body}"),
+                    (once, branches) => {
+                        assert_eq!(once.is_ok(), branches.is_ok(), "{body}");
+                    },
+                }
+            }
+        }
+    }
+
+    #[test]
     fn nested_and_many_unit_fractions_stay_within_the_rewrite_cap() {
         let config = crate::Config::default();
         let nested = [
             (r"\pu{1 kJ//\pu{2 mol//\pu{3 m//s}}}\quad ", 1000),
-            (r"\pu{1 kJ//\pu{2 mol//\pu{3 m//\pu{4 K//s}}}}\quad ", 400),
+            (r"\pu{1 kJ//\pu{2 mol//\pu{3 m//\pu{4 K//s}}}}\quad ", 100),
             (
                 r"\pu{1 kJ//\pu{2 mol//\pu{3 m//\pu{4 K//\pu{5 g//s}}}}}\quad ",
-                400,
+                30,
             ),
             // Each is rewritten once, at about 16 times its length.
             (r"\pu{a//b}\ce{A->B}\SI{1}{\metre}", 20_000),

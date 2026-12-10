@@ -4,10 +4,11 @@
 //! `\pu{a//\pu{a//…}}` read four times the text of the one below: under a
 //! kilobyte of input took 30 seconds in a fuzzer and minutes in an
 //! unoptimized build, where text TeX adds nothing for (`\rm`) kept the node
-//! limit from stopping it. Such a fraction is now written once. siunitx
-//! lists copy their unit once per item, so the rewrites of one formula also
-//! read at most the macro expansion cap of the source. (The exact bounds
-//! are unit tests of the reader.)
+//! limit from stopping it. Such a fraction is now read once and its tree
+//! copied into the other three styles. siunitx lists copy their unit once
+//! per item, so the rewrites of one formula also read at most 64 times the
+//! source (256 KiB at least). (The exact bounds are unit tests of the
+//! reader.)
 
 use std::sync::mpsc;
 use std::time::Duration;
@@ -86,10 +87,11 @@ fn nested_unit_lists_stop_at_the_rewrite_cap() {
 
 #[test]
 fn nested_unit_fractions_read() {
-    // A fraction holding a `\pu` is written once, the innermost four times.
+    // Each fraction is written four times, once per style, as mhchem
+    // writes it.
     let input = nest(r"\pu{a//@}", 2, "m");
     let latex = mathema::from_latex(&input).unwrap().to_latex().unwrap();
-    assert_eq!(latex.matches(r"\frac").count(), 1 + 4);
+    assert_eq!(latex.matches(r"\frac").count(), 4 + 4 * 4);
     let nested = [
         (r"\pu{1 kJ//\pu{2 mol//\pu{3 m//s}}}\quad ", 1000),
         (r"\pu{1 kJ//\pu{2 mol//\pu{3 m//\pu{4 K//s}}}}\quad ", 100),

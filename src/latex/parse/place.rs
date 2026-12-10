@@ -60,6 +60,13 @@ impl LatexCompactParser {
         self.transparent_run.set((0, 0, 0));
     }
 
+    /// Whether `text` is in the innermost text being parsed and that text is
+    /// a command's rewrite (`\\pu`, siunitx, …), whose nodes have no source
+    /// range.
+    pub(super) fn in_rewrite_buffer(&self, text: &str) -> bool {
+        self.in_open_buffer(text) && self.buffers.open.last().is_some_and(|&(.., n)| n != 0)
+    }
+
     /// Whether `text` is in the innermost text being parsed, which no other
     /// text is at the address of while it is.
     pub(super) fn in_open_buffer(&self, text: &str) -> bool {

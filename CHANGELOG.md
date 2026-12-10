@@ -2330,20 +2330,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The LaTeX reader took time exponential in `\pu` (or `\ce`) bodies nested in
   a `//` fraction: mhchem writes the fraction four times, once per style, and
-  a `\pu` copied into it was rewritten again in each copy, so every level of
-  `\pu{a//\pu{a//…}}` read four times the text of the one below. Text that
-  adds no node (`\rm`) kept the node limit from stopping it: under a kilobyte
-  of input took 30 s in a fuzzing build and 12 s optimized, with each level
-  four times longer. A `//` fraction holding a command the reader rewrites
-  again (`\pu`, `\ce`, siunitx, physics) is now written once, as one already
-  holding `\mathchoice` was, so nesting is linear. This departs from mhchem,
-  which writes the four copies (and KaTeX, which then stops at its 1000
-  expansions): `\pu{1 kJ//\pu{2 mol//s}}` gives one `\frac` outside, in every
-  style. Every other `\pu` is written as before. siunitx lists copy their
-  unit once per item, eightfold a level when nested, so the package rewrites
-  of one formula now also read at most as much text as macro expansion may
-  produce from the source (64 times its length, at least 1 MiB), past which
-  reading fails with "package rewrites … exceeded size limit".
+  a `\pu` copied into it was rewritten and read again in each copy, so every
+  level of `\pu{a//\pu{a//…}}` read four times the text of the one below.
+  Text that adds no node (`\rm`) kept the node limit from stopping it: under
+  a kilobyte of input took 30 s in a fuzzing build and 12 s optimized, with
+  each level four times longer. The reader now reads such a fraction once
+  and copies its tree into the other three styles, so the text read is
+  linear and the output is unchanged (still four copies, as KaTeX writes
+  them, which `Config::max_nodes` bounds as before); a warning in the
+  fraction is given once instead of four times.
+  siunitx lists copy their unit once per item, eightfold a level when
+  nested, so the package rewrites of one formula (`\pu`, `\ce`, siunitx,
+  physics) now also read at most 64 times the source (at least 256 KiB),
+  past which reading fails with "package rewrites … exceeded size limit".
 - The LaTeX reader took time quadratic in a run of numbers parted only by
   white space (`1 2 3 …`, with tabs or line endings too): each number looked
   ahead to the end of the run for a U+2061 FUNCTION APPLICATION after it, then

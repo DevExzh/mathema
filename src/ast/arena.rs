@@ -712,6 +712,148 @@ impl AstArena {
         }
     }
 
+    /// Copy the subtree at `id` into new nodes and lists, each with the
+    /// attributes, provenance, source range and table metadata of the node
+    /// it copies, and return the copy's root. Children are copied before
+    /// their parent, as a parser makes them. Strings are shared. A node or
+    /// list past a limit is refused as [`push_node`](Self::push_node) and
+    /// [`push_children_deferred`](Self::push_children_deferred) refuse it;
+    /// the caller checks the limits.
+    pub(crate) fn copy_subtree(&mut self, id: NodeId) -> NodeId {
+        if id.is_none() || id.index() >= self.nodes.len() {
+            return id;
+        }
+        let mut node = self.nodes[id.index()];
+        match &mut node {
+            CompactNode::Number(_)
+            | CompactNode::Identifier(_)
+            | CompactNode::Operator { .. }
+            | CompactNode::Symbol(..)
+            | CompactNode::Text(..)
+            | CompactNode::Space(_)
+            | CompactNode::Newline
+            | CompactNode::Middle(_)
+            | CompactNode::ColAlign(_)
+            | CompactNode::Rule { .. }
+            | CompactNode::StyleSwitch(_)
+            | CompactNode::SizeScale(_) => {},
+            CompactNode::Row(span)
+            | CompactNode::Fenced { content: span, .. }
+            | CompactNode::Styled(_, span)
+            | CompactNode::UndefinedCommand {
+                arguments: span, ..
+            } => *span = self.copy_span(*span),
+            CompactNode::Array {
+                col_aligns, cells, ..
+            } => {
+                *col_aligns = self.copy_span(*col_aligns);
+                *cells = self.copy_span(*cells);
+            },
+            CompactNode::Subscript { base, sub: other }
+            | CompactNode::Superscript { base, sup: other }
+            | CompactNode::Overscript {
+                base, over: other, ..
+            }
+            | CompactNode::Underscript {
+                base, under: other, ..
+            }
+            | CompactNode::Fraction {
+                num: base,
+                den: other,
+                ..
+            }
+            | CompactNode::Root {
+                index: base,
+                radicand: other,
+            } => {
+                *base = self.copy_subtree(*base);
+                *other = self.copy_subtree(*other);
+            },
+            CompactNode::SubSup { base, sub, sup }
+            | CompactNode::PreScripts {
+                base,
+                pre_sub: sub,
+                pre_sup: sup,
+            }
+            | CompactNode::UnderOver {
+                base,
+                under: sub,
+                over: sup,
+                ..
+            }
+            | CompactNode::Nary {
+                body: base,
+                sub,
+                sup,
+                ..
+            } => {
+                *base = self.copy_subtree(*base);
+                *sub = self.copy_subtree(*sub);
+                *sup = self.copy_subtree(*sup);
+            },
+            CompactNode::MathChoice {
+                display,
+                text,
+                script,
+                script_script,
+            } => {
+                for slot in [display, text, script, script_script] {
+                    *slot = self.copy_subtree(*slot);
+                }
+            },
+            CompactNode::Sqrt(content)
+            | CompactNode::Accent { base: content, .. }
+            | CompactNode::AlignedCell { content, .. }
+            | CompactNode::SpannedCell { content, .. }
+            | CompactNode::Phantom(content, _)
+            | CompactNode::Reflect { content, .. }
+            | CompactNode::Boxed { content, .. }
+            | CompactNode::Actuarial { content, .. }
+            | CompactNode::Cancel { content, .. }
+            | CompactNode::Scaled { content, .. }
+            | CompactNode::RaiseBox { content, .. }
+            | CompactNode::Color { content, .. }
+            | CompactNode::MathAtom { content, .. }
+            | CompactNode::StructuredOperator { content, .. } => {
+                *content = self.copy_subtree(*content);
+            },
+        }
+        let copy = self.push_node(node);
+        if self.node_overflow || self.size_overflow {
+            // Refused: the id is that of an existing node.
+            return copy;
+        }
+        if let Some(attrs) = self.attrs(id).cloned() {
+            self.attrs.get_or_insert_default().0.insert(copy, attrs);
+        }
+        self.copy_provenance(id, copy);
+        if let Some(span) = self.source_range(id) {
+            self.source_ranges
+                .get_or_insert_with(Default::default)
+                .insert(copy, span);
+        }
+        if let Some(metadata) = self
+            .table_metadata
+            .as_ref()
+            .and_then(|store| store.get(&id).cloned())
+        {
+            self.table_metadata
+                .get_or_insert_with(Default::default)
+                .insert(copy, metadata);
+        }
+        copy
+    }
+
+    /// Copy each subtree of a list into a new list (an empty list is kept).
+    fn copy_span(&mut self, span: NodeSpan) -> NodeSpan {
+        if span.is_empty() {
+            return span;
+        }
+        let ids: Vec<NodeId> = self.children(span).to_vec();
+        let copies: Vec<NodeId> = ids.into_iter().map(|id| self.copy_subtree(id)).collect();
+        self.push_children_deferred(&copies)
+    }
+
     // ── Typesetting attributes ─────────────────────────────────────────
 
     /// Whether any node has typesetting attributes.
