@@ -1455,6 +1455,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `\intop_{}` does, and beside a set limit as the empty group it is written
   as (`\intop_{\kern0pt}^b` is `\intop_{}^b`). The MathML reader applies the
   same rule to a movable integral.
+- A movable integral in text style (`\textstyle\intop_a^b`) is laid out
+  with its limits beside the sign as TeX sets them, 10.44pt high as in
+  pdfTeX, where it was 8.53pt: the under/over node was set as scripts
+  without the integral's script shifts.
 - A `\middle` delimiter outside `\left…\right` (TeX's "Extra \middle",
   which the reader keeps as a symbol) whose command is of another class is
   now read as the ordinary atom it is written as: `\middle>` is
