@@ -6159,6 +6159,11 @@ impl LatexCompactParser {
     /// the first is read and its fraction copied into the other three, which
     /// is the tree reading each would make. (Warnings it gives are given
     /// once, not four times.)
+    ///
+    /// The copy must stay equivalent to reading the branch again: parser
+    /// state that a branch changes (anything besides the arena and the
+    /// warnings) would make the copies differ from a fresh read, so such
+    /// state must either be absent here or make this path fall back.
     fn parse_style_choice<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
         let Some(after) = self.repeated_style_choice(input) else {
             return self.parse_mathchoice(input);
