@@ -1450,6 +1450,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as they write `\mathord{\rangle}` (`<mrow data-mjx-texclass="ORD">`,
   `〖⟩〗`); a delimiter whose command is ordinary (`\middle|`, `\middle\|`,
   `\middle/`) is written as before.
+- The OMML reader keeps a function whose name is an n-ary operator without a
+  body. Word and other tools write such a name as
+  `<m:fName><m:nary>…<m:e/></m:nary></m:fName>` (an empty, missing or
+  blank `m:e`, which Word shows as an empty placeholder); normalization gave
+  the operator the next node as its body, and that was the U+2061 between
+  name and argument, so the function was lost: OMML wrote the U+2061 into the
+  operator's `m:e` and the argument after the operator, and MathML read
+  `<mo>∑</mo><mo>⁡</mo><mi>x</mi>`. Such an operator now has the empty body
+  `{}`, as our writer writes it (`<m:e><m:box><m:e/></m:box></m:e>`) and
+  LaTeX's `\sum{}⁡x` reads, so the name, U+2061 and argument stay apart. An
+  operator followed by more of the name takes that as its body as before.
 - UnicodeMath keeps leading scripts on an operator, a delimiter or a
   function name in their group as an n-ary operator's n-aryand. `∫〖_2,〗`
   (TeX's `\int{{}_2,}`) is one ordinary atom, but it was written bare,

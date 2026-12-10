@@ -15,8 +15,13 @@ Equations used by `tests/omml_round_trip.rs`.
   bold italic letters stored as Mathematical Alphanumeric Symbols, an
   `a:solidFill` run color, `m:func` and normal text).
 
-Both were written by hand from ECMA-376 Part 1, §22.1 and its schema; they
-are not copied from any document.
+- `nary_function_names.omml`: functions whose `m:fName` is an `m:nary`
+  without a body (an empty `m:e`, none, or one holding white space), with
+  and without limits, one nested in another's argument; used by
+  `tests/omml_nary_name_fixtures.rs`.
+
+All three were written by hand from ECMA-376 Part 1, §22.1 and its schema;
+they are not copied from any document.
 
 ## From plurimath
 
