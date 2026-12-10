@@ -272,3 +272,29 @@ fn unicode_math_row_over_the_list_limit_does_not_read_back() {
         "{error}"
     );
 }
+
+/// A route may change its output until the trip it settles by. A size limit
+/// reached before then is no growth: `prescript-word.tex` repeated is
+/// written longer on trip 2 than on trip 1 and settles at trip 3, but at 120
+/// copies under a node limit of 1,000 the read-back of trip 2 is over the
+/// limit. That is a size limit of a large tree, so the route is skipped,
+/// not reported as growing on every trip.
+#[test]
+fn size_limit_before_settling_is_no_growth() {
+    // `fuzz/seeds/latex/prescript-word.tex`, which the package leaves out.
+    let seed = "\\text{\\verb\u{1}}$'\\va";
+    let small = Config::default().with_max_nodes(Some(1_000));
+    let route = Route::Via(Format::Omml);
+    let input = vec![seed; 120].join(" ");
+    let config = config_for(&input, small);
+    assert!(
+        trips(&input, route, &config).is_none(),
+        "{:?}",
+        trips(&input, route, &config).and_then(|trace| fault(route, &trace))
+    );
+    // The same shape within the limit settles at trip 3.
+    let input = [seed; 10].join(" ");
+    let trace = trips(&input, route, &config_for(&input, small)).expect("converted");
+    assert_eq!(settled_at(&trace.outputs), Some(3), "{trace:?}");
+    assert!(fault(route, &trace).is_none());
+}

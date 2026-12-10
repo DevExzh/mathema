@@ -104,8 +104,8 @@ pub fn refused(error: &Error) -> bool {
 /// [`refused`], or a later conversion of a large input is over a size limit
 /// (`limits::over_size_limit`) without the outputs growing on every trip
 /// until then. Any other error of the first conversion is a failure of trip
-/// 0. A size limit after growth on every trip ends the trips, without a
-/// failure: [`fault`] reports the growth.
+/// 0. A size limit after growth on every trip past [`Route::settles_by`]
+/// ends the trips, without a failure: [`fault`] reports the growth.
 pub fn trips(input: &str, route: Route, config: &Config) -> Option<Trace> {
     let (format, first) = match route {
         Route::Via(format) => (format, input.to_owned()),
@@ -141,7 +141,15 @@ pub fn trips(input: &str, route: Route, config: &Config) -> Option<Trace> {
                     break;
                 }
             },
-            Err(error) if limits::is_size_error(&error) && grows(&outputs) => break,
+            // A route may change its output until the trip it settles by:
+            // a size limit is growth only after that.
+            Err(error)
+                if limits::is_size_error(&error)
+                    && outputs.len() > route.settles_by()
+                    && grows(&outputs) =>
+            {
+                break;
+            },
             Err(error) if limits::over_size_limit(&error, first_nodes(input, config), config) => {
                 return None;
             },

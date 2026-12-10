@@ -73,8 +73,10 @@ input is skipped only when both of these hold (`tests/support/limits.rs`):
 A small tree whose output reaches a size limit has grown, and that still
 fails. So does every other error, depth included.
 
-`fuzz_cross_roundtrip` adds one more rule: if the outputs grew on every trip
-up to the size limit, it reports the growth instead of skipping.
+`fuzz_cross_roundtrip` adds one more rule. A route may still change its
+output up to the trip it must settle by (`Route::settles_by`). If the outputs
+kept growing on every trip past that point until the size limit, it reports
+the growth instead of skipping.
 
 The one known input that needs the skip is pinned by
 `unicode_math_row_over_the_list_limit_does_not_read_back` in
