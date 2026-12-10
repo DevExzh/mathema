@@ -439,10 +439,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the second script on an empty base, `x^1{}^2`, as before (`x^1^2` lost
   its base there). An atom still ends the base: `x^1{}^2`, `x^1\,^2`,
   `{x^1}^2` are read as before, and so is a math style change
-  (`x^1\displaystyle^2`); a font switch (`\rm`, `\bf`) adds no atom in TeX
-  but is still read as ending the base. White space after
-  primes is still looked past (`x' ^1` is `x^{\prime1}`), since this reader
-  keeps a comment's line end as a space and `x'%…` then `^1` is valid TeX.
+  (`x^1\displaystyle^2`). An old-style font switch (`\rm`, `\bf`, `\it`,
+  `\sf`, `\tt`, `\cal`) adds no atom either, so `x^1\rm^2` and `x'\rm'`
+  are double superscripts; one before a script of the other kind still
+  ends the base (`x^1\rm_a` is read as `x^1\mathrm{{}_a}`, where TeX sets
+  `x^1_{\rm a}`). Primes take a `^` only right after them, as in TeX: a
+  space or a line end ends them, so `x' ^1`, `x'' ^1` and `x' '` are double
+  superscripts (they were read as `x^{\prime1}`, `x^{\prime\prime1}` and
+  `x^{\prime}{}^{\prime}`), while `x'%…` then `^1` is still `x'^1`.
   `\ce` now writes a prime after a superscript into it, as mhchem does
   (`A^{3+}'` is `A^{3+\prime}`), and a script after `{}` that the base
   before has on an empty base (`x^2{}^3`, `_2{}_2`), so it writes no double
@@ -453,6 +457,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   LaTeX writer writes `{}` for a script base it would otherwise write as
   nothing or white space (a number of spaces, an operator body of no
   width), so the script never joins one of its kind before it.
+- LaTeX: a comment eats its line ending and the next line's leading spaces
+  and tabs, as TeX's input processor does, instead of leaving the line
+  ending as a space. This matters where a space does: after primes
+  (`x'%…` then `'` on the next line is `x''`, not a second base), in text
+  (`\text{a%…` then ` b}` is `\text{ab}`), in `\ce` and `\SI` arguments
+  (`\ce{H2%…` then ` O}` is `\ce{H2O}`) and before the optional argument
+  of `\\` (`\\%…` then `[2pt]` sets the row's spacing). A comment right
+  after a control word still ends it (`\alpha%…` then `x` is `\alpha x`),
+  and a blank line after a comment is still a blank line, read as a space
+  with a warning. Diagnostics for input with comments now carry spans in
+  the source (they had none), and the span of ignored trailing input is
+  in the source instead of the text with comments removed.
 - LaTeX: a line ending in math is a space, as in TeX, and math ignores it.
   The reader no longer reads a top-level source line as a unit: a line
   ending after `=`, `<`, `>`, `:` or `;` no longer breaks the line (write

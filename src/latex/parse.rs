@@ -2317,6 +2317,41 @@ fn text_regions(input: &str) -> Vec<(usize, usize)> {
     regions
 }
 
+/// The input with comments removed, which the parser reads, and where each
+/// piece of it is in the caller's input.
+struct CommentMap {
+    /// Address and length of the text read.
+    text: (usize, usize),
+    /// The offset of the text the map is of in the caller's input.
+    source_start: usize,
+    map: super::preprocess::SourceMap,
+}
+
+impl CommentMap {
+    /// The span in the caller's input of `text`, a slice of the text read.
+    /// One that runs over a removed comment covers it.
+    #[cold]
+    fn span_of(&self, text: &str) -> Option<Span> {
+        let (base, len) = self.text;
+        let start = (text.as_ptr() as usize).checked_sub(base)?;
+        let end = start.checked_add(text.len())?;
+        if end > len {
+            return None;
+        }
+        let source_start = self.map.source_offset(start);
+        // The end of the last byte, not the start of what follows it, which
+        // may be past a comment.
+        let source_end = match end.checked_sub(1) {
+            Some(last) if end > start => self.map.source_offset(last) + 1,
+            _ => source_start,
+        };
+        Some(Span::new(
+            self.source_start + source_start,
+            self.source_start + source_end,
+        ))
+    }
+}
+
 /// The byte range of the first blank line in `input` (a line ending, then
 /// spaces or tabs, then another line ending) outside comments and `\verb`,
 /// with the number of such lines. TeX reads a blank line as `\par`, which
@@ -2396,13 +2431,14 @@ fn parse_compact_colored(input: &str, config: &Config) -> Result<CompactParseRes
         )));
     }
     precheck_source_nesting(trimmed)?;
-    let (processed, warning) =
+    let (processed, source_map, warning) =
         match super::preprocess::prepare_math_input(trimmed) {
-            Ok(processed) => (processed, None),
+            Ok((processed, map)) => (processed, map, None),
             Err(
                 failure @ (ExpansionFailure::Syntax { .. } | ExpansionFailure::Arguments { .. }),
             ) if config.strictness == Strictness::Lenient => (
                 std::borrow::Cow::Borrowed(trimmed),
+                None,
                 Some(expansion_error(failure)),
             ),
             Err(failure) => return Err(expansion_error(failure)),
@@ -2413,6 +2449,13 @@ fn parse_compact_colored(input: &str, config: &Config) -> Result<CompactParseRes
         config.source_ranges && std::ptr::eq(processed.as_ptr(), trimmed.as_ptr()),
     );
     parser.source = (input.as_ptr() as usize, input.len());
+    if let Some(map) = source_map {
+        parser.comment_map = Some(Box::new(CommentMap {
+            text: (processed.as_ptr() as usize, processed.len()),
+            source_start: trimmed.as_ptr() as usize - input.as_ptr() as usize,
+            map,
+        }));
+    }
     parser.open_text(&processed);
     parser.lenient = config.strictness == Strictness::Lenient;
     parser.display = config.display;
@@ -2472,18 +2515,18 @@ fn parse_compact_colored(input: &str, config: &Config) -> Result<CompactParseRes
             if let Some(error) = parser.abort.take() {
                 return Err(error);
             }
-            let start = processed.len().saturating_sub(rest.len());
-            let end = processed.len();
+            // In the source, unless macros were expanded.
+            let span = parser.source_span_of(rest);
             if config.strictness == Strictness::Strict {
                 Err(Error::from(LatexParseError::UnexpectedToken {
                     token: rest.chars().take(20).collect(),
-                    span: Some(Span::new(start, end)),
+                    span,
                 }))
             } else {
                 let mut diagnostics = vec![Diagnostic {
                     kind: DiagnosticKind::Warning,
                     message: format!("ignored trailing input: {rest:?}"),
-                    span: Some(Span::new(start, end)),
+                    span,
                 }];
                 let mut result_ids = ids;
                 let recovered = parser.parse_lenient_remainder(rest, &mut diagnostics);
@@ -2918,6 +2961,9 @@ pub(crate) struct LatexCompactParser {
     /// Address and length of the caller's input, used only to give a
     /// diagnostic the span of a name that is a slice of it.
     source: (usize, usize),
+    /// Where the text read came from, when it is the input with comments
+    /// removed.
+    comment_map: Option<Box<CommentMap>>,
     /// `Strictness::Lenient`: also report valid TeX that is easily misread,
     /// such as a multi-digit number after a script marker (`x^22`).
     lenient: bool,
@@ -2989,6 +3035,7 @@ impl LatexCompactParser {
             undefined_commands: None,
             single_token: None,
             source: (0, 0),
+            comment_map: None,
             lenient: false,
             split_numbers: None,
             double_scripts: None,
@@ -4119,8 +4166,6 @@ impl LatexCompactParser {
     ) -> IResult<&'a str, (NodeId, NodeId)> {
         let (mut sub, mut sup) = (NodeId::NONE, NodeId::NONE);
         let mut saw_unicode = false;
-        // The last field read was primes alone (`x''`, not `x'^2`).
-        let mut primes_end = false;
         loop {
             let spaced = &input[skip_ws_bytes(input.as_bytes())..];
             let (skipped, next) = self.split_transparent_before_field(spaced, placement.is_some());
@@ -4136,33 +4181,26 @@ impl LatexCompactParser {
                 }
             }
             let Some(marker) = self.script_marker_at(next) else {
+                // An old-style font switch adds no atom either (`x^1\rm^2`).
+                // Before a script of the other kind it still ends the base
+                // here, unlike TeX's `x^1\rm_2`.
+                if next.starts_with('\\')
+                    && (sub.is_some() || sup.is_some())
+                    && let Some((after, is_sub)) = self.script_past_font_switches(next)
+                    && self.ends_on_second_script(if is_sub { sub } else { sup }, saw_unicode)
+                    && !self.double_script(after, is_sub)
+                {
+                    return Err(nom::Err::Error(nom::error::Error::new(
+                        after,
+                        nom::error::ErrorKind::Verify,
+                    )));
+                }
                 break;
             };
             let is_sub = marker.is_subscript();
             let slot = if is_sub { &mut sub } else { &mut sup };
-            if slot.is_some() && !marker.is_unicode() {
-                // Older Mathema expressions use a detached empty-base script
-                // after a bare limit operator or an invisible formatting
-                // atom. Preserve those distinct atoms on reimport.
-                if !saw_unicode
-                    && (crate::ast::normalize::is_effectively_empty_node(&self.arena, *slot)
-                        || crate::ast::normalize::takes_limits(
-                            &self.arena,
-                            *self.arena.node(*slot),
-                        ))
-                {
-                    break;
-                }
-                // Primes after primes and white space: TeX ends a run of
-                // primes at a space (`x' '` is a double superscript) but not
-                // at a comment (`x'%\n'` is `x''`), whose line end this
-                // reader keeps as a space, so the second run keeps an empty
-                // base of its own, as before.
-                if marker == ScriptMarker::Primes
-                    && primes_end
-                    && skipped.is_empty()
-                    && spaced.len() != input.len()
-                {
+            if !marker.is_unicode() && slot.is_some() {
+                if !self.ends_on_second_script(*slot, saw_unicode) {
                     break;
                 }
                 // TeX's "Double superscript": white space, a comment, `\relax`
@@ -4194,8 +4232,6 @@ impl LatexCompactParser {
                 },
                 ScriptMarker::Primes => self.parse_prime_argument(next)?,
             };
-            primes_end =
-                marker == ScriptMarker::Primes && next[..next.len() - rest.len()].ends_with('\'');
             // KaTeX assigns the newest contiguous Unicode run to its slot.
             // Operator templates retain explicitly empty script arguments.
             if keep_empty_limits || !self.is_empty_row(arg) {
@@ -4204,6 +4240,47 @@ impl LatexCompactParser {
             input = rest;
         }
         Ok((input, (sub, sup)))
+    }
+
+    /// Whether a second script of the kind whose first is `slot` is TeX's
+    /// double script. Older Mathema expressions use a detached empty-base
+    /// script after an empty or invisible first script or a bare limit
+    /// operator, so those end the base instead, unless a Unicode script
+    /// was read.
+    fn ends_on_second_script(&self, slot: NodeId, saw_unicode: bool) -> bool {
+        slot.is_some()
+            && (saw_unicode
+                || !(crate::ast::normalize::is_effectively_empty_node(&self.arena, slot)
+                    || crate::ast::normalize::takes_limits(&self.arena, *self.arena.node(slot))))
+    }
+
+    /// The script marker after the old-style font switches (`\rm`, `\bf`)
+    /// at the start of `input`, with white space and commands that add no
+    /// atom between them, and whether it is a subscript. TeX's font
+    /// switches add nothing to the list, so the marker is a script on the
+    /// nucleus before them.
+    #[cold]
+    #[inline(never)]
+    fn script_past_font_switches<'a>(&self, input: &'a str) -> Option<(&'a str, bool)> {
+        let mut rest = input;
+        let mut switched = false;
+        loop {
+            rest = &rest[skip_ws_bytes(rest.as_bytes())..];
+            if let Some((after, _)) = legacy_font_declaration(rest) {
+                count_look_ahead_step();
+                (rest, switched) = (after, true);
+                continue;
+            }
+            let past = self.past_transparent_commands(rest);
+            if past.len() == rest.len() {
+                break;
+            }
+            rest = past;
+        }
+        let marker = self
+            .script_marker_at(rest)
+            .filter(|marker| switched && !marker.is_unicode())?;
+        Some((rest, marker.is_subscript()))
     }
 
     /// A second script of one kind at `marker` on a nucleus that has one
@@ -4272,11 +4349,9 @@ impl LatexCompactParser {
             );
         }
         // TeX's primes take only a `^` right after them: a space ends them
-        // (`x' ^1` is a double superscript). This reader keeps the line end
-        // of a comment as a space, and `x'%\n^1` is valid TeX, so white
-        // space after primes is looked past.
-        let next = &rest[skip_ws_bytes(rest.as_bytes())..];
-        let rest = if let Some(arg) = next.strip_prefix('^') {
+        // (`x' ^1` is a double superscript). A comment does not, with its
+        // line ending (`x'%\n^1` is `x'^1`), which the preprocessor drops.
+        let rest = if let Some(arg) = rest.strip_prefix('^') {
             let (rest, extra) = self.parse_script_arg(arg, false)?;
             ids.push(extra);
             rest
@@ -4649,9 +4724,14 @@ impl LatexCompactParser {
     /// input rather than of text the preprocessor rewrote.
     fn source_span_of(&self, text: &str) -> Option<Span> {
         let (base, len) = self.source;
-        let start = (text.as_ptr() as usize).checked_sub(base)?;
-        let end = start.checked_add(text.len())?;
-        (end <= len).then(|| Span::new(start, end))
+        let start = (text.as_ptr() as usize).checked_sub(base);
+        if let Some(start) = start
+            && let Some(end) = start.checked_add(text.len())
+            && end <= len
+        {
+            return Some(Span::new(start, end));
+        }
+        self.comment_map.as_ref()?.span_of(text)
     }
 
     // -----------------------------------------------------------------------
@@ -5623,11 +5703,8 @@ impl LatexCompactParser {
     /// that input. A name read from preprocessed text is located by
     /// `locate_undefined_commands` instead.
     fn source_span_of_command(&self, name: &str) -> Option<Span> {
-        let (base, len) = self.source;
-        let start = (name.as_ptr() as usize).checked_sub(base)?;
-        let end = start.checked_add(name.len())?;
-        let backslash = start.checked_sub(1)?;
-        (end <= len).then(|| Span::new(backslash, end))
+        let span = self.source_span_of(name)?;
+        Some(Span::new(span.start.checked_sub(1)?, span.end))
     }
 
     /// Diagnostics owed at the end of a parse: the summaries of unreported

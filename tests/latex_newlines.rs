@@ -111,6 +111,7 @@ fn a_blank_line_is_a_space_with_a_warning() {
         ("x^2\n\n+1", "x^2 +1", (3, 5)),
         // After a comment, which keeps its line ending.
         ("a%c\n\nb", "a b", (3, 5)),
+        ("a%c\n  \n  b", "a b", (3, 7)),
         ("\\text{a\n\nb}", r"\text{a  b}", (7, 9)),
     ] {
         for strictness in [Strictness::Strict, Strictness::Lenient] {
@@ -200,8 +201,10 @@ fn arb_token() -> impl Strategy<Value = &'static str> {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(2048))]
 
-    /// Joining tokens with line endings, comments or blank lines reads as
-    /// joining them with spaces.
+    /// Joining tokens with line endings or blank lines reads as joining them
+    /// with spaces. A comment eats its line ending and the next line's
+    /// indent, as in TeX, so it joins them with nothing, or with a space
+    /// after a control word, whose letters it ends.
     #[test]
     fn line_endings_read_as_spaces(
         tokens in prop::collection::vec((arb_token(), arb_separator()), 1..10)
@@ -212,7 +215,13 @@ proptest! {
             input.push_str(token);
             input.push_str(separator);
             spaced.push_str(token);
-            spaced.push(' ');
+            let control_word = token
+                .trim_end_matches(|ch: char| ch.is_ascii_alphabetic())
+                .ends_with('\\')
+                && token.ends_with(|ch: char| ch.is_ascii_alphabetic());
+            if !separator.starts_with('%') || control_word {
+                spaced.push(' ');
+            }
         }
         // An error quotes the source, which differs.
         prop_assert_eq!(raw(&input).ok(), raw(&spaced).ok(), "{:?}", input);
