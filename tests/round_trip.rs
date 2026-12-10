@@ -1076,3 +1076,33 @@ fn stray_middle_delimiter_round_trips() {
         );
     }
 }
+
+/// Inputs `fuzz_latex_roundtrip` found whose first output read back as
+/// another tree: a zero-width limit of `\intop`, written as nothing.
+#[test]
+fn latex_idempotence_regressions() {
+    use mathema::ast::normalize::normalize_compact_expr;
+    let config = Config::default();
+    let write = |input: &str| {
+        let mut parsed = LatexReader::parse_compact(input, &config).unwrap();
+        normalize_compact_expr(&mut parsed.expr).unwrap();
+        let written = LatexWriter::write_compact(&parsed.expr, &config).unwrap();
+        (parsed.expr.to_math_expr(), written)
+    };
+    for input in [
+        r"d\intop_\mkern-\de\i",
+        r"\intop_{\mkern0mu}x",
+        r"\intop_{\kern0pt}^{b}",
+    ] {
+        let (_, once) = write(input);
+        let (tree, twice) = write(&once);
+        assert_eq!(twice, once, "{input}");
+        assert_eq!(write(&twice).0, tree, "{input}: {once}");
+        let converted = convert(input, Format::LaTeX, Format::LaTeX).unwrap();
+        assert_eq!(
+            convert(&converted, Format::LaTeX, Format::LaTeX).unwrap(),
+            converted,
+            "{input}"
+        );
+    }
+}

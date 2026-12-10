@@ -1439,6 +1439,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A limit of `\intop` (or `\int\displaylimits`) that is only zero-width
+  glue, such as `\intop_{\mkern0mu}` or a `\mkern` whose dimension is
+  missing and is read as zero, no longer makes the integral one whose limits
+  move with the style. The LaTeX writer writes such a limit as nothing, so
+  `\intop_{\mkern0mu}` was written `\intop_{}` and then `\int` (a
+  `fuzz_latex_roundtrip` input, `d\intop_\mkern-\de\i`). It now reads as
+  `\intop_{}` does, and beside a set limit as the empty group it is written
+  as (`\intop_{\kern0pt}^b` is `\intop_{}^b`). The MathML reader applies the
+  same rule to a movable integral.
 - A `\middle` delimiter outside `\left…\right` (TeX's "Extra \middle",
   which the reader keeps as a symbol) whose command is of another class is
   now read as the ordinary atom it is written as: `\middle>` is

@@ -5474,6 +5474,51 @@ fn bare_integrals_read_as_movable_limits() {
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
 }
 
+/// A limit of `\intop` that is only zero-width glue (`\mkern0mu`, or a
+/// `\mkern` without a dimension, read as zero) is no set limit: the writer
+/// writes it as nothing, so it reads as an empty one, and the integral is
+/// the n-ary node `\intop_{}` is. Beside a set limit it is the empty group
+/// it is written as.
+#[test]
+fn zero_width_limit_of_bare_integral_is_not_set() {
+    let config = Config::default();
+    let read = |input: &str| {
+        let mut parsed = LatexReader::parse_compact(input, &config).unwrap();
+        normalize_compact_expr(&mut parsed.expr).unwrap();
+        let written = LatexWriter::write_compact(&parsed.expr, &config).unwrap();
+        (parsed.expr.to_math_expr().nodes, written)
+    };
+    for (input, written) in [
+        (r"\intop_{\mkern0mu}x", r"\int x"),
+        (r"\intop_{\kern0pt\kern0pt}", r"\int"),
+        (r"\intop^{\hspace{0pt}}", r"\int"),
+        (r"\int\displaylimits_{\mkern0mu}^{\kern0pt}", r"\int"),
+        (r"d\intop_\mkern-x", r"d\int {-}x"),
+    ] {
+        let (tree, once) = read(input);
+        assert!(
+            matches!(
+                tree.as_slice(),
+                [.., MathNode::Nary { .. }, _] | [.., MathNode::Nary { .. }]
+            ),
+            "{input}: {tree:?}"
+        );
+        assert_eq!(once, written, "{input}");
+        assert_eq!(read(&once).1, once, "{input}");
+    }
+    // Beside a set limit, an empty group, as `\intop_{}^b` reads.
+    let (tree, once) = read(r"\intop_{\kern0pt}^{b}");
+    assert_eq!(once, r"\intop_{}^b");
+    assert_eq!(read(&once).0, tree);
+    assert!(
+        matches!(&tree[..], [MathNode::UnderOver { under, movable_limits: true, .. }]
+            if matches!(&**under, MathNode::Row(row) if row.is_empty())),
+        "{tree:?}"
+    );
+    // A nonzero glue limit is still set.
+    assert_eq!(read(r"\intop_{\,}").1, r"\intop_{\,}");
+}
+
 /// TeX's "Double superscript" and "Double subscript": white space, a line
 /// end, a comment, `\relax`, `\nonumber` and a prime add no atom, so a second
 /// script of one kind after them is on the same nucleus (pdfLaTeX rejects
