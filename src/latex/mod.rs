@@ -117,6 +117,50 @@ pub(crate) fn blank_limit(
     Some(blank)
 }
 
+/// Remove the line breaks and style switches, which draw nothing there,
+/// from every list of a limit that [`blank_limit`] found blank. Visit the
+/// lists and wrappers it visits, without recursion, and keep everything
+/// else (the invisible operators of a [`BlankLimit::Invisible`] limit).
+pub(crate) fn drop_blank_controls(
+    arena: &mut crate::ast::arena::AstArena,
+    limit: crate::ast::compact::NodeId,
+) {
+    use crate::ast::compact::{CompactNode, NodeId};
+    use smallvec::SmallVec;
+    let is_control =
+        |node: &CompactNode| matches!(node, CompactNode::Newline | CompactNode::StyleSwitch(_));
+    let mut pending = SmallVec::<[NodeId; 8]>::new();
+    let mut kept = SmallVec::<[NodeId; 8]>::new();
+    pending.push(limit);
+    while let Some(id) = pending.pop() {
+        match *arena.node(id) {
+            CompactNode::Row(span) | CompactNode::Styled(_, span) => {
+                let children = arena.children(span);
+                pending.extend_from_slice(children);
+                if !children.iter().any(|&child| is_control(arena.node(child))) {
+                    continue;
+                }
+                kept.clear();
+                kept.extend(
+                    children
+                        .iter()
+                        .copied()
+                        .filter(|&child| !is_control(arena.node(child))),
+                );
+                let new_span = arena.push_children_deferred(&kept);
+                match arena.node_mut_in_place(id) {
+                    CompactNode::Row(span) | CompactNode::Styled(_, span) => *span = new_span,
+                    _ => unreachable!(),
+                }
+            },
+            CompactNode::Color { content, .. }
+            | CompactNode::Phantom(content, _)
+            | CompactNode::MathAtom { content, .. } => pending.push(content),
+            _ => {},
+        }
+    }
+}
+
 /// Find the first closing square bracket outside TeX groups. The caller
 /// supplies the contents after the optional argument's opening bracket.
 /// Literal control symbols and verbatim tokens do not change group depth.

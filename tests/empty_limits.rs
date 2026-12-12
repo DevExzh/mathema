@@ -878,6 +878,69 @@ fn mathml_keeps_authored_invisible_operators_in_limits() {
     }
 }
 
+/// MathML limits under ∑ holding only a line break, with and without an
+/// invisible operator: `<munder>`, `<msub>` and `<munderover>`.
+fn mathml_blank_limits() -> Vec<String> {
+    let mut out = Vec::new();
+    for invisible in ["", "<mo>&#x2062;</mo>"] {
+        let limit = format!(r#"<mrow>{invisible}<mspace linebreak="newline"/></mrow>"#);
+        for (tag, limits) in [
+            ("munder", limit.clone()),
+            ("msub", limit.clone()),
+            ("munderover", format!("{limit}{limit}")),
+            ("munderover", format!("{limit}<mi>n</mi>")),
+        ] {
+            out.push(format!(
+                r#"<math display="block"><{tag}><mo>∑</mo>{limits}</{tag}><mi>x</mi></math>"#
+            ));
+        }
+    }
+    out
+}
+
+/// Line breaks and style switches in a limit that draws nothing are
+/// dropped on every reader's tree, as the LaTeX reader drops them; the
+/// authored invisible operators stay. A line break in a limit that draws
+/// something, or outside a limit, is kept.
+#[test]
+fn blank_mathml_limits_lose_their_line_breaks() {
+    use mathema::reader::mathml::MathmlReader;
+    use mathema::writer::mathml::MathmlWriter;
+
+    let config = Config::default();
+    for source in mathml_blank_limits() {
+        let once = convert(&source, Format::MathML, Format::MathML).unwrap();
+        assert!(!once.contains("linebreak"), "{source}: {once}");
+        assert_eq!(
+            once.contains('\u{2062}'),
+            source.contains("&#x2062;"),
+            "{once}"
+        );
+        let twice = convert(&once, Format::MathML, Format::MathML).unwrap();
+        assert_eq!(twice, once, "{source}");
+        let mut heap = MathmlReader::parse(&source, &config).unwrap().expr;
+        normalize_expr(&mut heap);
+        let mut compact = MathmlReader::parse_compact(&source, &config).unwrap().expr;
+        normalize_compact_expr(&mut compact).unwrap();
+        let heap = MathmlWriter::write(&heap, &config).unwrap();
+        assert_eq!(
+            heap,
+            MathmlWriter::write_compact(&compact, &config).unwrap()
+        );
+        assert!(!heap.contains("linebreak"), "{source}: {heap}");
+        let latex = convert(&source, Format::MathML, Format::LaTeX).unwrap();
+        assert!(!latex.contains(r"\\"), "{source}: {latex}");
+    }
+    for source in [
+        r#"<math><munder><mo>∑</mo><mrow><mi>a</mi><mspace linebreak="newline"/><mi>b</mi></mrow></munder></math>"#,
+        r#"<math><msub><mi>x</mi><mrow><mspace linebreak="newline"/></mrow></msub></math>"#,
+        r#"<math><mi>a</mi><mspace linebreak="newline"/><mo>&#x2062;</mo><mi>b</mi></math>"#,
+    ] {
+        let once = convert(source, Format::MathML, Format::MathML).unwrap();
+        assert!(once.contains("linebreak"), "{source}: {once}");
+    }
+}
+
 /// MathML, OMML, UnicodeMath and MTEF carry a present empty limit:
 /// `<munder>` with an empty `<mrow>`, an `m:sub` that `m:subHide` does not
 /// hide (or `m:limLow` with an empty `m:lim`), `_〖〗`, and the limit bits of
@@ -1060,6 +1123,31 @@ mod layout {
                     layout(&format!("{}{written}", style(display))),
                     "{source:?} display {display}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn blank_mathml_limits_draw_alike_before_and_after_a_latex_pass() {
+        let dims = |parsed: mathema::ConvertResult, style| {
+            let options = mathema::RenderOptions::default();
+            let b = layout_expr(&parsed.expr(), style, &options);
+            [b.width, b.height, b.depth]
+        };
+        let empty = dims(
+            mathema::from_latex(r"\sum_{} x").unwrap(),
+            MathStyle::Display,
+        );
+        for source in mathml_blank_limits() {
+            let latex = convert(&source, Format::MathML, Format::LaTeX).unwrap();
+            for style in [MathStyle::Display, MathStyle::Text] {
+                let read = dims(mathema::from_mathml(&source).unwrap(), style);
+                let written = dims(mathema::from_latex(&latex).unwrap(), style);
+                assert_eq!(read, written, "{source} {latex} {style:?}");
+            }
+            if source.contains("<munder>") {
+                let read = dims(mathema::from_mathml(&source).unwrap(), MathStyle::Display);
+                assert_eq!(read, empty, "{source}");
             }
         }
     }

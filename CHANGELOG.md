@@ -455,7 +455,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (U+2061–U+2064) becomes `_{}` or `^{}` on the first LaTeX pass. MathML
   keeps the original characters. The reader drops line breaks and style
   switches from such a limit, which draw nothing there, so it sets the
-  same box as `_{}` before and after the LaTeX pass. See [empty limits](docs/formats.md#empty-limits)
+  same box as `_{}` before and after the LaTeX pass. The same
+  normalization applies to every reader: a MathML, OMML, UnicodeMath or
+  MTEF limit of a large operator or horizontal brace that draws nothing
+  loses its line breaks and style switches when it is read and
+  normalized (`<munder><mo>∑</mo><mrow><mspace linebreak="newline"/></mrow></munder>`
+  is set and written as `\sum_{}`). Line breaks in limits that draw
+  something, and outside limits, are kept. See [empty limits](docs/formats.md#empty-limits)
   for the scope of this conversion.
 - An ordinary atom written `\mathord{…}` takes scripts without another group:
   `{\lvert}_1` is `\mathord{\lvert}_{1}`, not `{\mathord{\lvert}}_{1}`, and

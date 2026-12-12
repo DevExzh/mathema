@@ -43,8 +43,16 @@ as `_{}`. Mathema reads these as an empty group, and also a limit of only
 line breaks and style switches (`_{\\}`, `_{\displaystyle}`). A limit that
 also has invisible operators (U+2061–U+2064) keeps those operators and
 loses its line breaks and style switches: `\sum_{\\}x` with U+2062
-INVISIBLE TIMES before the `\\` sets the same box as `\sum_{}x`. A limit
-can still take up space without any visible glyphs. In
+INVISIBLE TIMES before the `\\` sets the same box as `\sum_{}x`. This is
+a deliberate normalization of every reader's tree, not only LaTeX's: a
+MathML `<munder>`, `<msub>` or `<munderover>` limit of a large operator
+that holds only `<mspace linebreak="newline"/>` (and invisible operators)
+loses the line break when it is read. It is set as the empty limit, and
+LaTeX writes it `_{}`. OMML, UnicodeMath and MTEF limits are treated the
+same way. A line break in a limit that draws something, or outside a
+limit, is kept.
+
+A limit can still take up space without any visible glyphs. In
 `\int_{{}\mathop{}}`, TeX inserts space between the ordinary atom and the
 operator, so Mathema keeps both.
 

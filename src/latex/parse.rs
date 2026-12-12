@@ -4023,50 +4023,13 @@ impl LatexCompactParser {
                     self.arena.push_node(CompactNode::Row(NodeSpan::EMPTY))
                 },
                 Some(super::BlankLimit::Invisible) => {
-                    self.drop_blank_controls(limit);
+                    super::drop_blank_controls(&mut self.arena, limit);
                     limit
                 },
                 None => limit,
             }
         });
         (sub, sup)
-    }
-
-    /// Remove the line breaks and style switches from every list of a limit
-    /// that [`blank_limit`](super::blank_limit) found blank, visiting the
-    /// lists and wrappers it visits, without recursion.
-    fn drop_blank_controls(&mut self, limit: NodeId) {
-        let mut pending = smallvec::SmallVec::<[NodeId; 8]>::new();
-        let mut kept = smallvec::SmallVec::<[NodeId; 8]>::new();
-        pending.push(limit);
-        while let Some(id) = pending.pop() {
-            match *self.arena.node(id) {
-                CompactNode::Row(span) | CompactNode::Styled(_, span) => {
-                    let children = self.arena.children(span);
-                    pending.extend_from_slice(children);
-                    let is_control = |&child: &NodeId| {
-                        matches!(
-                            self.arena.node(child),
-                            CompactNode::Newline | CompactNode::StyleSwitch(_)
-                        )
-                    };
-                    if !children.iter().any(is_control) {
-                        continue;
-                    }
-                    kept.clear();
-                    kept.extend(children.iter().copied().filter(|c| !is_control(c)));
-                    let new_span = self.arena.push_children_deferred(&kept);
-                    match self.arena.node_mut_in_place(id) {
-                        CompactNode::Row(span) | CompactNode::Styled(_, span) => *span = new_span,
-                        _ => unreachable!(),
-                    }
-                },
-                CompactNode::Color { content, .. }
-                | CompactNode::Phantom(content, _)
-                | CompactNode::MathAtom { content, .. } => pending.push(content),
-                _ => {},
-            }
-        }
     }
 
     /// Attach the current math atom's scripts. Braces or a new atom start
