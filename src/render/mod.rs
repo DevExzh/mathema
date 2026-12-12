@@ -587,7 +587,29 @@ pub(crate) fn prepare_render_with_source(
     source: Option<Arc<SvgSource>>,
 ) -> Result<PreparedRender> {
     options.validate()?;
+    let mut layout_arena = arena::LayoutArena::new();
+    let (root, display_mode) = layout_for_render(expr, options, &mut layout_arena, None)?;
+    Ok(PreparedRender {
+        config: crate::Config::default(),
+        source: source.unwrap_or_else(|| SvgSource::compact(Arc::new(expr.clone()))),
+        layout_arena,
+        root,
+        display_mode,
+    })
+}
+
+/// Direct raster requests borrow a pooled arena. Prepared renders retain their
+/// own arena, with the same validation and layout charge in either case.
+fn layout_for_render(
+    expr: &CompactExpr,
+    options: &RenderOptions,
+    layout_arena: &mut arena::LayoutArena,
+    output: Option<&crate::OutputLimits>,
+) -> Result<(arena::LayoutBoxId, bool)> {
     crate::ast::validate_compact_for_write(&expr.arena, expr.roots, crate::ast::MAX_AST_DEPTH)?;
+    if let Some(output) = output {
+        output.check_cancelled()?;
+    }
     charge_compact_render_work(expr)?;
     let display_mode = options
         .display_mode
@@ -597,15 +619,9 @@ pub(crate) fn prepare_render_with_source(
     } else {
         style::MathStyle::Text
     };
-    let mut layout_arena = arena::LayoutArena::new();
-    let root = layout::LayoutBuilder::new(style, options).layout(&mut layout_arena, expr);
-    Ok(PreparedRender {
-        config: crate::Config::default(),
-        source: source.unwrap_or_else(|| SvgSource::compact(Arc::new(expr.clone()))),
-        layout_arena,
-        root,
-        display_mode,
-    })
+    layout_arena.clear();
+    let root = layout::LayoutBuilder::new(style, options).layout(layout_arena, expr);
+    Ok((root, display_mode))
 }
 
 impl PreparedRender {
@@ -772,16 +788,9 @@ impl PreparedRender {
         limits: &raster::RasterRequestLimits,
     ) -> Result<Vec<u8>> {
         options.validate()?;
-        self.charge_output_work()?;
         self.validate_options(&options.render)?;
-        raster::rasterize_layout_arena_with_output(
-            &self.layout_arena,
-            self.root,
-            options,
-            &limits.pixels(),
-            limits.output(),
-        )
-        .map(|(image, _)| image)
+        raster::render_layout(&self.layout_arena, self.root, options, limits, false)
+            .map(|(image, _)| image)
     }
 
     /// Emit a raster image and report missing glyphs and unsupported colors.
@@ -834,22 +843,8 @@ impl PreparedRender {
         limits: &raster::RasterRequestLimits,
     ) -> Result<(Vec<u8>, Vec<Diagnostic>)> {
         options.validate()?;
-        self.charge_output_work()?;
         self.validate_options(&options.render)?;
-        let mut diagnostics = raster::raster_diagnostics_arena(
-            &self.layout_arena,
-            self.root,
-            &options.render.fg_color,
-        );
-        let (image, warning) = raster::rasterize_layout_arena_with_output(
-            &self.layout_arena,
-            self.root,
-            options,
-            &limits.pixels(),
-            limits.output(),
-        )?;
-        diagnostics.extend(warning);
-        Ok((image, diagnostics))
+        raster::render_layout(&self.layout_arena, self.root, options, limits, true)
     }
 
     /// Emit PNG bytes using the supplied raster settings.

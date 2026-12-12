@@ -1481,6 +1481,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Direct PNG and JPEG rendering under `RequestControl::scope` now charges
+  the AST before layout and the resulting boxes and child references before
+  diagnostics or painting, just like preparing and emitting the same image.
+  Previously, a direct render could succeed with too little work left for
+  layout. Raster request cancellation is checked before both passes.
 - An ordinary atom of an opening or closing bar (`\mathord{\lvert}`,
   `\mathord{\rvert}`) is written `\mathord{\lvert}`. It was written as a
   group, `{\lvert}`, which the reader reads back as the bar itself where the
@@ -2359,6 +2364,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Performance
 
+- PNG now undoes alpha premultiplication in the raster canvas. JPEG packs
+  RGB into the same buffer. At the default pixel ceiling this saves a
+  96 MiB copy for PNG and a 72 MiB buffer for JPEG. Both encoders initially
+  reserve up to 64 KiB for output and grow that buffer as needed.
 - The MathML reader caches the active request control and skips namespace
   setup for ordinary unprefixed MathML. Style lookup borrows attribute values
   and repeated style warnings reuse the recorded diagnostic text.
