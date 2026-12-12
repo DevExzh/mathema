@@ -6,15 +6,21 @@
 //! a generously controlled request must reproduce.  The same output length is
 //! then used to exercise the exact and just-below byte budgets, while separate
 //! requests cover cooperative work exhaustion and cancellation.
+//!
+//! Every request reads with the fuzz configuration (`fuzz/support/limits.rs`):
+//! the caps and budgets checked here do not depend on the node limit.
 
 use std::sync::{Arc, atomic::AtomicBool};
 
 use libfuzzer_sys::fuzz_target;
 use mathema::{
-    Config, Diagnostic, Error, Format, LimitKind, OutputLimits, RequestControl, convert,
-    convert_with_config_and_control_and_limits, convert_with_control_and_limits,
-    convert_with_diagnostics,
+    Diagnostic, Error, Format, LimitKind, OutputLimits, RequestControl, convert_with,
+    convert_with_config_and_control_and_limits, convert_with_config_and_diagnostics,
+    convert_with_control_and_limits,
 };
+
+#[path = "../support/limits.rs"]
+mod limits;
 
 fn diagnostics_equal(controlled: &[Diagnostic], ordinary: &[Diagnostic]) {
     assert_eq!(controlled.len(), ordinary.len(), "diagnostic count differs");
@@ -45,10 +51,10 @@ fn is_work_limit(error: &Error, limit: usize) -> bool {
 
 /// Exercise one text route after a successful ordinary conversion.
 fn exercise_route(input: &str, from: Format, to: Format) -> Option<String> {
-    let config = Config::default();
-    let ordinary = convert_with_diagnostics(input, from, to).ok()?;
+    let config = limits::config();
+    let ordinary = convert_with_config_and_diagnostics(input, from, to, &config).ok()?;
     let ordinary_text = ordinary.0.clone();
-    let ordinary_plain = convert(input, from, to).ok()?;
+    let ordinary_plain = convert_with(input, from, to, &config).ok()?;
     assert_eq!(
         ordinary_text, ordinary_plain,
         "diagnostic route changed output"
