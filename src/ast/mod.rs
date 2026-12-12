@@ -243,9 +243,26 @@ impl serde::Serialize for MathNode {
 math_node! {
 /// A node in the shared mathematical expression tree.
 ///
-/// Destruction is iterative, even for a node deeper than [`MAX_AST_DEPTH`].
-/// Use [`validate_ast_depth`] before cloning, comparing or debug-formatting
-/// arbitrary heap trees. These derived traits recurse into child nodes.
+/// # Depth
+///
+/// `Clone`, `Debug`, `PartialEq` and `Drop` recurse once per level of
+/// nesting. Every reader and serde deserialization produce trees at most
+/// [`MAX_AST_DEPTH`] deep, which is safe for all of them on any thread with
+/// at least 64 KiB of stack. An application that builds a deeper tree must
+/// keep it within the depths measured below, or check it with
+/// [`validate_ast_depth`] first. A [`MathExpr`] drops its nodes with bounded
+/// recursion at any depth, as does [`MathNode::drop_iteratively`]; dropping
+/// a lone deep `MathNode` does not.
+///
+/// Approximate depth at which each operation overflowed a `Sqrt`/`Row`
+/// chain (x86-64, Rust 1.98):
+///
+/// | Operation | Release, 2 MiB | Release, 8 MiB | Debug, 2 MiB | Debug, 8 MiB |
+/// | --- | ---: | ---: | ---: | ---: |
+/// | `Clone` | 5,400 | 21,700 | 650 | 2,600 |
+/// | `Debug` | 7,000 | 28,300 | 1,150 | 4,750 |
+/// | `PartialEq` | 64,000 | 260,000 | 1,000 | 4,000 |
+/// | `Drop` of a lone node | 21,500 | 87,000 | 13,500 | 54,500 |
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum MathNode {
@@ -1194,6 +1211,14 @@ impl MathExpr {
             meta: ExprMeta::default(),
         }
     }
+
+    /// Take the top-level nodes. `MathExpr` implements `Drop` (it drops
+    /// deep trees without deep recursion), so a field cannot be moved out
+    /// of it by a pattern or a field access.
+    #[must_use]
+    pub fn into_nodes(mut self) -> Vec<MathNode> {
+        std::mem::take(&mut self.nodes)
+    }
 }
 
 /// Scale factors, in thousandths of the normal size, of the text-size
@@ -1250,25 +1275,181 @@ pub(crate) fn has_attributes(expr: &MathExpr) -> bool {
     finder.found
 }
 
-// Drain children before Rust drops their containers. The walker is exhaustive
-// over boxed nodes, rows, fence elements, table cells and command arguments.
-// A drained node has only LineBreak leaves, so its own Drop cannot recurse
-// into the original tree.
-impl Drop for MathNode {
+impl Drop for MathExpr {
+    /// Drops a tree of any depth with bounded recursion (see
+    /// [`MathNode::drop_iteratively`]).
     fn drop(&mut self) {
-        struct Drain(Vec<MathNode>);
-        impl visit::trusted::MutVisitor for Drain {
-            fn visit_node_mut(&mut self, node: &mut MathNode) {
-                if !matches!(node, MathNode::LineBreak) {
-                    self.0.push(std::mem::replace(node, MathNode::LineBreak));
+        if !self.nodes.is_empty() {
+            detach_deep_subtrees(&mut self.nodes);
+        }
+    }
+}
+
+impl MathNode {
+    /// Drop a tree of any depth with bounded recursion. A `MathNode` dropped
+    /// the ordinary way recurses once per level and can overflow the stack
+    /// for a tree deeper than a few thousand levels (see the type's
+    /// documentation); a [`MathExpr`] drops its nodes this way.
+    pub fn drop_iteratively(mut self) {
+        detach_deep_subtrees(std::slice::from_mut(&mut self));
+    }
+}
+
+/// Levels a node's own drop glue may recurse through: below a [`MathExpr`]
+/// or a node dropped with [`MathNode::drop_iteratively`], subtrees deeper
+/// than this are detached and dropped from an explicit stack.
+const DROP_DEPTH: u32 = 24;
+
+/// Bound the depth of `nodes` to [`DROP_DEPTH`] by moving every deeper
+/// subtree out, and drop the subtrees moved out the same way. Shallow trees
+/// (all that readers build) are only walked, then dropped as usual.
+fn detach_deep_subtrees(nodes: &mut [MathNode]) {
+    let mut deep = Vec::new();
+    for node in nodes.iter_mut() {
+        detach_below(node, 0, &mut deep);
+    }
+    while let Some(mut node) = deep.pop() {
+        detach_below(&mut node, 0, &mut deep);
+    }
+}
+
+/// Move the subtrees of `node` that start [`DROP_DEPTH`] levels below the
+/// node at `depth` onto `deep`. Recurses at most [`DROP_DEPTH`] levels.
+fn detach_below(node: &mut MathNode, depth: u32, deep: &mut Vec<MathNode>) {
+    let mut each = |child: &mut MathNode| {
+        if child.is_leaf() {
+        } else if depth + 1 >= DROP_DEPTH {
+            deep.push(std::mem::replace(child, MathNode::LineBreak));
+        } else {
+            detach_below(child, depth + 1, deep);
+        }
+    };
+    match node {
+        MathNode::Number(_)
+        | MathNode::Identifier(_)
+        | MathNode::Operator(_)
+        | MathNode::Symbol(..)
+        | MathNode::Text(..)
+        | MathNode::Space(_)
+        | MathNode::ExplicitSpace { .. }
+        | MathNode::Rule { .. }
+        | MathNode::StyleSwitch(_)
+        | MathNode::SizeSwitch(_)
+        | MathNode::LineBreak => {},
+        MathNode::Row(nodes) | MathNode::Styled(_, nodes) => nodes.iter_mut().for_each(each),
+        MathNode::UndefinedCommand { arguments, .. } => {
+            arguments.iter_mut().flatten().for_each(each)
+        },
+        MathNode::Fenced { content, .. } => {
+            for item in content {
+                if let FencedItem::Element(node) = item {
+                    each(node);
                 }
             }
+        },
+        MathNode::Array { rows, .. }
+        | MathNode::Matrix { rows, .. }
+        | MathNode::NativeArray { rows, .. } => rows.iter_mut().flatten().flatten().for_each(each),
+        MathNode::Subscript { base, sub: other }
+        | MathNode::Superscript { base, sup: other }
+        | MathNode::Overscript {
+            base, over: other, ..
         }
-        let mut pending = Drain(Vec::new());
-        visit::trusted::walk_node_mut(&mut pending, self);
-        while let Some(mut child) = pending.0.pop() {
-            visit::trusted::walk_node_mut(&mut pending, &mut child);
+        | MathNode::Underscript {
+            base, under: other, ..
         }
+        | MathNode::Fraction {
+            num: base,
+            den: other,
+            ..
+        }
+        | MathNode::Root {
+            index: base,
+            radicand: other,
+        } => {
+            each(base);
+            each(other);
+        },
+        MathNode::SubSup { base, sub, sup }
+        | MathNode::UnderOver {
+            base,
+            under: sub,
+            over: sup,
+            ..
+        } => {
+            each(base);
+            each(sub);
+            each(sup);
+        },
+        MathNode::PreScripts {
+            base,
+            pre_sub,
+            pre_sup,
+        } => {
+            each(base);
+            if let Some(node) = pre_sub.as_deref_mut() {
+                each(node);
+            }
+            if let Some(node) = pre_sup.as_deref_mut() {
+                each(node);
+            }
+        },
+        MathNode::Nary { sub, sup, body, .. } => {
+            if let Some(node) = sub.as_deref_mut() {
+                each(node);
+            }
+            if let Some(node) = sup.as_deref_mut() {
+                each(node);
+            }
+            each(body);
+        },
+        MathNode::MathChoice {
+            display,
+            text,
+            script,
+            script_script,
+        } => {
+            each(display);
+            each(text);
+            each(script);
+            each(script_script);
+        },
+        MathNode::Attributed { content, .. }
+        | MathNode::Sqrt(content)
+        | MathNode::Accent { base: content, .. }
+        | MathNode::AlignedCell { content, .. }
+        | MathNode::SpannedCell { content, .. }
+        | MathNode::Phantom(content, _)
+        | MathNode::Boxed { content, .. }
+        | MathNode::Actuarial { content, .. }
+        | MathNode::Reflect { content, .. }
+        | MathNode::Cancel { content, .. }
+        | MathNode::Scaled { content, .. }
+        | MathNode::RaiseBox { content, .. }
+        | MathNode::Color { content, .. }
+        | MathNode::StructuredOperator { content, .. }
+        | MathNode::MathAtom { content, .. } => each(content),
+    }
+}
+
+impl MathNode {
+    /// Whether the node holds no other node.
+    #[inline]
+    fn is_leaf(&self) -> bool {
+        matches!(
+            self,
+            MathNode::Number(_)
+                | MathNode::Identifier(_)
+                | MathNode::Operator(_)
+                | MathNode::Symbol(..)
+                | MathNode::Text(..)
+                | MathNode::Space(_)
+                | MathNode::ExplicitSpace { .. }
+                | MathNode::Rule { .. }
+                | MathNode::StyleSwitch(_)
+                | MathNode::SizeSwitch(_)
+                | MathNode::LineBreak
+        )
     }
 }
 
@@ -1593,11 +1774,23 @@ pub(crate) fn compact_children(
     arena: &arena::AstArena,
     node: &compact::CompactNode,
 ) -> smallvec::SmallVec<[compact::NodeId; 4]> {
-    use compact::CompactNode;
     let mut out = smallvec::SmallVec::new();
+    for_each_compact_child(arena, node, |id| out.push(id));
+    out
+}
+
+/// [`compact_children`] without collecting them. The node's lists must be
+/// within the arena.
+#[inline]
+pub(crate) fn for_each_compact_child(
+    arena: &arena::AstArena,
+    node: &compact::CompactNode,
+    mut f: impl FnMut(compact::NodeId),
+) {
+    use compact::CompactNode;
     let mut push = |id: compact::NodeId| {
         if id.is_some() {
-            out.push(id);
+            f(id);
         }
     };
     match *node {
@@ -1669,65 +1862,149 @@ pub(crate) fn compact_children(
             .into_iter()
             .for_each(push),
     }
-    out
 }
 
 // The expansion of one occurrence. Saturation is enough even for a DAG
 // representing more nodes than fit in a machine word.
 #[derive(Clone, Copy, Debug, Default)]
 struct Expansion {
-    height: usize,
-    nodes: usize,
-    bytes: usize,
+    height: u32,
+    nodes: u32,
+    bytes: u64,
 }
 
 impl Expansion {
-    fn add(&mut self, other: Self, edge: usize) {
+    #[inline]
+    fn add(&mut self, other: Self, edge: u32) {
         self.height = self.height.max(other.height.saturating_add(edge));
         self.nodes = self.nodes.saturating_add(other.nodes);
         self.bytes = self.bytes.saturating_add(other.bytes);
     }
-
-    fn check(
-        self,
-        arena: &arena::AstArena,
-        depth: usize,
-        nodes: Option<usize>,
-    ) -> crate::Result<()> {
-        if self.height > depth.min(MAX_AST_DEPTH) {
-            return Err(depth_error(depth.min(MAX_AST_DEPTH)));
-        }
-        let limit = nodes
-            .unwrap_or(usize::MAX)
-            .min(crate::error::DEFAULT_MAX_NODES);
-        if self.nodes > limit {
-            return Err(crate::Error::LimitExceeded {
-                kind: crate::LimitKind::Nodes,
-                limit,
-            });
-        }
-        let limit = crate::error::DEFAULT_MAX_INPUT_BYTES.max(arena.string_storage().len());
-        if self.bytes > limit {
-            return Err(crate::Error::InputTooLarge {
-                size: self.bytes,
-                limit,
-            });
-        }
-        crate::error::request_checkpoint(self.nodes)
-    }
 }
 
-/// Only successful checks are cached. Root spans are public and may change
-/// independently of the arena. Node edits invalidate the cache, and appends
-/// cannot change old references but can introduce new unreachable nodes.
-#[derive(Debug, Clone, Copy)]
-struct CheckedGraph {
-    roots: compact::NodeSpan,
+/// What one pass over every stored node of an arena found.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ArenaFacts {
+    /// `node_count()` when checked: an append adds nodes the pass did not see.
     stored: usize,
+    /// The stored size: one unit per node, per fence separator and alignment
+    /// descriptor in a list, and per child handle; the stored text bytes
+    /// (each node's own text once); the height of the deepest stored node.
+    capacity: Expansion,
+    /// Whether some stored node, live or dead, has two parent handles.
+    multi_parent: bool,
+}
+
+/// The expansion of one root list.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RootFacts {
+    roots: compact::NodeSpan,
     expanded: Expansion,
+    /// Whether the roots' expansion reaches a stored node twice.
     shared: bool,
 }
 
+/// Per-arena memo of the last successful graph check. Every edit that can
+/// change an existing handle clears it, and an append changes
+/// `node_count()`, so a stale entry is never used.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct GraphCache(std::sync::OnceLock<Memo>);
+
+#[derive(Clone, Debug)]
+struct Memo {
+    arena: ArenaFacts,
+    /// Set with the arena facts by a graph check, or later after a check of
+    /// one node's subtree filled them.
+    roots: std::sync::OnceLock<RootFacts>,
+}
+
+impl GraphCache {
+    #[inline]
+    pub(crate) fn clear(&mut self) {
+        if self.0.get().is_some() {
+            *self = Self::default();
+        }
+    }
+
+    /// The memo, if it describes the arena as it is.
+    fn get(&self, arena: &arena::AstArena) -> Option<&Memo> {
+        self.0
+            .get()
+            .filter(|memo| memo.arena.stored == arena.node_count())
+    }
+
+    fn set(&self, arena: ArenaFacts, roots: Option<RootFacts>) {
+        if let Err(memo) = self.0.set(Memo {
+            arena,
+            roots: roots.map(std::sync::OnceLock::from).unwrap_or_default(),
+        }) && let (Some(old), Some(roots)) = (self.0.get(), memo.roots.into_inner())
+            && old.arena.stored == arena.stored
+        {
+            let _ = old.roots.set(roots);
+        }
+    }
+}
+
+/// A shared graph may expand to `DEFAULT_MAX_NODES` (or a smaller
+/// `Config::max_nodes`) or to its stored size, whichever is larger. A tree
+/// never expands past its stored size, so this only limits sharing.
+fn check_expansion(
+    expanded: Expansion,
+    capacity: Expansion,
+    depth: usize,
+    nodes: Option<usize>,
+) -> crate::Result<()> {
+    let depth = depth.min(MAX_AST_DEPTH);
+    if expanded.height as usize > depth {
+        return Err(depth_error(depth));
+    }
+    let limit = nodes
+        .unwrap_or(usize::MAX)
+        .min(crate::error::DEFAULT_MAX_NODES)
+        .max(capacity.nodes as usize);
+    if expanded.nodes as usize > limit || expanded.nodes == u32::MAX {
+        return Err(crate::Error::LimitExceeded {
+            kind: crate::LimitKind::Nodes,
+            limit,
+        });
+    }
+    let limit = (crate::error::DEFAULT_MAX_INPUT_BYTES as u64).max(capacity.bytes);
+    if expanded.bytes > limit {
+        return Err(crate::Error::InputTooLarge {
+            size: usize::try_from(expanded.bytes).unwrap_or(usize::MAX),
+            limit: usize::try_from(limit).unwrap_or(usize::MAX),
+        });
+    }
+    Ok(())
+}
+
+/// What a pass over `stored` nodes costs a request: a quarter unit per node.
+/// The pass does little per node, so a tree costs a consumer that checks it
+/// about what the recursive depth walk before it used to.
+fn scan_charge(stored: usize) -> usize {
+    stored / 4
+}
+
+/// Charge the occurrences a consumer will visit beyond the stored size: zero
+/// for a tree, and for a node shared only as a leaf (table padding).
+fn charge_expansion(expanded: Expansion, capacity: Expansion) -> crate::Result<()> {
+    crate::error::request_checkpoint(
+        (expanded.nodes as usize).saturating_sub(capacity.nodes as usize),
+    )
+}
+
+/// The boundary for an application-built expression (see
+/// [`validate_compact_depth_with`]). Every stored node, live or dead, must
+/// have valid handles and the graph must be acyclic. The roots' expansion
+/// must lie within `depth` and the limits of [`check_expansion`]. Returns
+/// whether the roots share a stored node, which a rewrite must copy first
+/// (see [`normalize::tree_for_rewrite`]).
+///
+/// A check is one pass over the stored nodes. It charges an active
+/// [`crate::RequestControl`] a quarter unit per stored node or per
+/// occurrence the roots expand to, whichever are more, plus one unit per
+/// occurrence beyond the stored size (only sharing makes those). Checking an
+/// unchanged arena and root list again charges only the latter.
 pub(crate) fn validate_compact_graph(
     arena: &arena::AstArena,
     roots: compact::NodeSpan,
@@ -1735,90 +2012,231 @@ pub(crate) fn validate_compact_graph(
     nodes: Option<usize>,
 ) -> crate::Result<bool> {
     arena.check_limits()?;
-    let checked = match arena.checked.get() {
-        Some(previous) if previous.roots == roots && previous.stored == arena.node_count() => {
-            **previous
-        },
-        _ => {
-            let ids = arena
-                .try_children(roots)
-                .ok_or_else(|| invalid_compact("root span is outside its arena"))?;
-            let (expanded, shared) = validate_compact_acyclic_with_depth(arena, ids, depth, true)?;
-            let checked = CheckedGraph {
-                roots,
-                stored: arena.node_count(),
-                expanded,
-                shared,
-            };
-            if arena.checked.get().is_none() {
-                let _ = arena.checked.set(Box::new(checked));
-            }
-            checked
-        },
-    };
-    checked.expanded.check(arena, depth, nodes)?;
-    Ok(checked.shared)
+    let ids = arena
+        .try_children(roots)
+        .ok_or_else(|| invalid_compact("root span is outside its arena"))?;
+    if let Some(memo) = arena.checked.get(arena)
+        && let Some(root) = memo.roots.get()
+        && root.roots == roots
+    {
+        check_expansion(root.expanded, memo.arena.capacity, depth, nodes)?;
+        // The pass is free now, but what a consumer expands is not.
+        charge_expansion(root.expanded, memo.arena.capacity)?;
+        return Ok(root.shared);
+    }
+    let (facts, root) = check_compact_graph(arena, roots, ids, depth, nodes)?;
+    arena.checked.set(facts, Some(root));
+    Ok(root.shared)
 }
 
+/// [`validate_compact_graph`] without the memo.
+fn check_compact_graph(
+    arena: &arena::AstArena,
+    roots: compact::NodeSpan,
+    ids: &[compact::NodeId],
+    depth: usize,
+    nodes: Option<usize>,
+) -> crate::Result<(ArenaFacts, RootFacts)> {
+    let mut scan = scan_compact_graph(arena)?;
+    let mut expanded = Expansion::default();
+    let mut repeats = scan.facts.multi_parent;
+    for &id in ids {
+        check_compact_id(arena, id, true)?;
+        expanded.add(scan.slots[id.index()].size, 0);
+        // A root listed twice, or also some node's child.
+        repeats |= std::mem::replace(&mut scan.slots[id.index()].parent, true);
+    }
+    check_expansion(expanded, scan.facts.capacity, depth, nodes)?;
+    // The pass and a consumer's walk of a tree: the larger of the two, of
+    // which the scan has charged its part already. Then real sharing.
+    let capacity = scan.facts.capacity;
+    let tree = scan_charge(expanded.nodes.min(capacity.nodes) as usize);
+    crate::error::request_checkpoint(tree.saturating_sub(scan_charge(scan.facts.stored)))?;
+    charge_expansion(expanded, capacity)?;
+    let shared = repeats && reachable_shared(arena, ids);
+    Ok((
+        scan.facts,
+        RootFacts {
+            roots,
+            expanded,
+            shared,
+        },
+    ))
+}
+
+/// Every tree a reader returns must pass the check for application-built
+/// trees, so that writing it through a public compact API never fails where
+/// the conversion route succeeds. Debug builds (tests and fuzzing) check this
+/// for every parse; it neither charges a request nor fills the memo.
+#[cfg(debug_assertions)]
+pub(crate) fn debug_assert_public_check_accepts(
+    arena: &arena::AstArena,
+    roots: compact::NodeSpan,
+    depth: usize,
+) {
+    let result = crate::error::unmetered(|| {
+        let ids = arena
+            .try_children(roots)
+            .ok_or_else(|| invalid_compact("root span is outside its arena"))?;
+        check_compact_graph(arena, roots, ids, depth, None)
+    });
+    debug_assert!(
+        result.is_ok(),
+        "the public check rejects reader output: {:?}",
+        result.err()
+    );
+}
+
+/// Whether the expansion of checked `roots` reaches a stored node twice.
+/// Only called when the pass found a node with two parents, perhaps dead.
+fn reachable_shared(arena: &arena::AstArena, roots: &[compact::NodeId]) -> bool {
+    let mut seen = vec![false; arena.node_count()];
+    let mut pending: Vec<compact::NodeId> = roots.to_vec();
+    while let Some(id) = pending.pop() {
+        if std::mem::replace(&mut seen[id.index()], true) {
+            return true;
+        }
+        for_each_compact_child(arena, arena.node(id), |child| pending.push(child));
+    }
+    false
+}
+
+/// The boundary for an operation on one node of an application-built arena:
+/// the same arena check as [`validate_compact_graph`], with the subtree at
+/// `id` as the root. Returns whether the subtree reaches a stored node twice.
 pub(crate) fn validate_compact_node(
     arena: &arena::AstArena,
     id: compact::NodeId,
-) -> crate::Result<()> {
+) -> crate::Result<bool> {
     arena.check_limits()?;
-    let (expanded, _) = validate_compact_acyclic_with_depth(arena, &[id], MAX_AST_DEPTH, false)?;
-    expanded.check(arena, MAX_AST_DEPTH, None)
+    check_compact_id(arena, id, true)?;
+    let facts = match arena.checked.get(arena) {
+        Some(memo) => memo.arena,
+        None => {
+            let scan = scan_compact_graph(arena)?;
+            arena.checked.set(scan.facts, None);
+            scan.facts
+        },
+    };
+    // Without a node of two parents every subtree is a tree, so its size is
+    // within the stored size and its height within the deepest node's.
+    if !facts.multi_parent && facts.capacity.height as usize <= MAX_AST_DEPTH {
+        return Ok(false);
+    }
+    let (expanded, shared) = subtree_expansion(arena, id);
+    check_expansion(expanded, facts.capacity, MAX_AST_DEPTH, None)?;
+    charge_expansion(expanded, facts.capacity)?;
+    Ok(shared)
 }
 
-/// Postorder DFS over the stored graph, never over its expansion. Only roots
-/// contribute to the expression's depth and size. Writers inspect dead slots
-/// too, so validate their handles and cycles without expanding dead subtrees.
-fn validate_compact_acyclic_with_depth(
-    arena: &arena::AstArena,
-    roots: &[compact::NodeId],
-    limit: usize,
-    all_slots: bool,
-) -> crate::Result<(Expansion, bool)> {
-    crate::error::request_checkpoint(arena.node_count())?;
-    let mut state = vec![0_u8; arena.node_count()];
-    let mut sizes = vec![Expansion::default(); arena.node_count()];
-    let mut expanded = Expansion::default();
+/// The expansion of a subtree of a checked arena, and whether it reaches a
+/// stored node twice. Postorder over the stored subgraph.
+fn subtree_expansion(arena: &arena::AstArena, id: compact::NodeId) -> (Expansion, bool) {
+    let mut sizes = std::collections::HashMap::<compact::NodeId, Expansion>::new();
     let mut shared = false;
+    let mut pending = vec![(id, false)];
+    while let Some((next, done)) = pending.pop() {
+        let node = arena.node(next);
+        if done {
+            let mut budget = usize::MAX;
+            let mut size =
+                check_compact_node_data(arena, node, &mut budget, |_| {}).unwrap_or_default();
+            for_each_compact_child(arena, node, |child| size.add(sizes[&child], 1));
+            sizes.insert(next, size);
+        } else if sizes.contains_key(&next) {
+            shared = true;
+        } else {
+            // A node reached twice before it is finished is shared too.
+            pending.push((next, true));
+            for_each_compact_child(arena, node, |child| pending.push((child, false)));
+        }
+    }
+    (sizes[&id], shared)
+}
+
+/// The arena facts and each stored node's expansion.
+struct Scan {
+    facts: ArenaFacts,
+    slots: Vec<Slot>,
+}
+
+/// What the pass knows of one stored node.
+#[derive(Clone, Copy, Default)]
+struct Slot {
+    /// Its expansion.
+    size: Expansion,
+    /// Whether some node has a handle to it.
+    parent: bool,
+}
+
+/// One pass over every stored node: valid handles, no cycle, and each
+/// node's expansion. Arenas built bottom-up (every reader, and most
+/// application code) store each child before its parent, which a single
+/// forward pass checks. Others fall back to a depth-first search.
+fn scan_compact_graph(arena: &arena::AstArena) -> crate::Result<Scan> {
+    let count = arena.node_count();
+    crate::error::request_checkpoint(scan_charge(count))?;
     // Overlapping spans can describe quadratically many edges in little
     // storage. Bound even the work to validate unreachable nodes.
     let mut edges = arena
         .children_count()
         .saturating_add(crate::error::DEFAULT_MAX_NODES);
-    for &root in roots {
-        check_compact_id(arena, root, true)?;
-        shared |= visit_compact_graph(
-            arena,
-            root,
-            &mut state,
-            &mut sizes,
-            Some(limit.min(MAX_AST_DEPTH)),
-            &mut edges,
-        )?;
-        expanded.add(sizes[root.index()], 0);
-    }
-    if all_slots {
-        for raw in 0..arena.node_count() as u32 {
-            let id = compact::NodeId::new(raw);
-            if state[id.index()] == 0 {
-                visit_compact_graph(arena, id, &mut state, &mut sizes, None, &mut edges)?;
-            }
+    let mut scan = Scan {
+        facts: ArenaFacts {
+            stored: count,
+            capacity: Expansion::default(),
+            multi_parent: false,
+        },
+        slots: Vec::with_capacity(count),
+    };
+    for raw in 0..count {
+        if raw % 4096 == 4095 {
+            crate::error::request_checkpoint(0)?;
         }
+        let node = arena.node(compact::NodeId::new(raw as u32));
+        // Separate scalars, not an `Expansion`: the closure keeps them in
+        // memory, and one wide load of narrow stores would stall.
+        let (mut height, mut nodes, mut bytes) = (0_u32, 0_u32, 0_u64);
+        let mut handles = 0_u32;
+        let mut ordered = true;
+        let (slots, facts) = (&mut scan.slots, &mut scan.facts);
+        let own = check_compact_node_data(arena, node, &mut edges, |child| {
+            let index = child.index();
+            if index >= raw {
+                ordered = false;
+            } else {
+                let child = slots[index].size;
+                height = height.max(child.height.saturating_add(1));
+                nodes = nodes.saturating_add(child.nodes);
+                bytes = bytes.saturating_add(child.bytes);
+                handles = handles.saturating_add(1);
+                facts.multi_parent |= std::mem::replace(&mut slots[index].parent, true);
+            }
+        })?;
+        let size = Expansion {
+            height,
+            nodes: nodes.saturating_add(own.nodes),
+            bytes: bytes.saturating_add(own.bytes),
+        };
+        let handles = handles.saturating_add(own.nodes);
+        if !ordered {
+            return scan_unordered(arena, edges);
+        }
+        let capacity = &mut scan.facts.capacity;
+        capacity.nodes = capacity.nodes.saturating_add(handles);
+        capacity.bytes = capacity.bytes.saturating_add(own.bytes);
+        capacity.height = capacity.height.max(size.height);
+        scan.slots.push(Slot {
+            size,
+            parent: false,
+        });
     }
-    Ok((expanded, shared))
+    Ok(scan)
 }
 
-fn visit_compact_graph(
-    arena: &arena::AstArena,
-    start: compact::NodeId,
-    state: &mut [u8],
-    sizes: &mut [Expansion],
-    limit: Option<usize>,
-    edges: &mut usize,
-) -> crate::Result<bool> {
+/// [`scan_compact_graph`] for an arena that stores some parent before its
+/// child: an iterative depth-first search from every stored node.
+fn scan_unordered(arena: &arena::AstArena, mut edges: usize) -> crate::Result<Scan> {
     struct Frame {
         id: compact::NodeId,
         children: smallvec::SmallVec<[compact::NodeId; 4]>,
@@ -1826,51 +2244,75 @@ fn visit_compact_graph(
         size: Expansion,
     }
 
-    let mut enter = |id: compact::NodeId| -> crate::Result<Frame> {
-        crate::error::request_checkpoint(0)?;
+    let count = arena.node_count();
+    let mut scan = Scan {
+        facts: ArenaFacts {
+            stored: count,
+            capacity: Expansion::default(),
+            multi_parent: false,
+        },
+        slots: vec![Slot::default(); count],
+    };
+    let mut entered = 0_usize;
+    let mut enter = |id: compact::NodeId, scan: &mut Scan| -> crate::Result<Frame> {
+        entered += 1;
+        if entered.is_multiple_of(4096) {
+            crate::error::request_checkpoint(0)?;
+        }
         let node = arena.node(id);
-        let size = check_compact_node_data(arena, node, edges)?;
+        let mut children = smallvec::SmallVec::<[compact::NodeId; 4]>::new();
+        let own = check_compact_node_data(arena, node, &mut edges, |id| children.push(id))?;
+        let capacity = &mut scan.facts.capacity;
+        capacity.nodes = capacity
+            .nodes
+            .saturating_add(own.nodes)
+            .saturating_add(children.len() as u32);
+        capacity.bytes = capacity.bytes.saturating_add(own.bytes);
+        for child in &children {
+            scan.facts.multi_parent |=
+                std::mem::replace(&mut scan.slots[child.index()].parent, true);
+        }
         Ok(Frame {
             id,
-            size,
-            children: compact_children(arena, node),
+            children,
             next: 0,
+            size: own,
         })
     };
-    if state[start.index()] == 2 {
-        return Ok(true);
-    }
-    let mut shared = false;
-    state[start.index()] = 1;
-    let mut stack = smallvec::SmallVec::<[Frame; 4]>::new();
-    stack.push(enter(start)?);
-    while let Some(frame) = stack.last_mut() {
-        if let Some(&child) = frame.children.get(frame.next) {
-            frame.next += 1;
-            match state[child.index()] {
-                0 => {
-                    if let Some(limit) = limit
-                        && stack.len() > limit
-                    {
-                        return Err(depth_error(limit));
-                    }
-                    state[child.index()] = 1;
-                    stack.push(enter(child)?);
-                },
-                1 => return Err(invalid_compact("cyclic node reference")),
-                _ => shared = true,
+    // 0: not entered, 1: on the stack, 2: finished.
+    let mut state = vec![0_u8; count];
+    let mut stack: Vec<Frame> = Vec::new();
+    for raw in 0..count {
+        let start = compact::NodeId::new(raw as u32);
+        if state[raw] != 0 {
+            continue;
+        }
+        state[raw] = 1;
+        stack.push(enter(start, &mut scan)?);
+        while let Some(frame) = stack.last_mut() {
+            if let Some(&child) = frame.children.get(frame.next) {
+                frame.next += 1;
+                match state[child.index()] {
+                    0 => {
+                        state[child.index()] = 1;
+                        stack.push(enter(child, &mut scan)?);
+                    },
+                    1 => return Err(invalid_compact("cyclic node reference")),
+                    _ => {},
+                }
+            } else if let Some(frame) = stack.pop() {
+                let mut size = frame.size;
+                for child in &frame.children {
+                    size.add(scan.slots[child.index()].size, 1);
+                }
+                let capacity = &mut scan.facts.capacity;
+                capacity.height = capacity.height.max(size.height);
+                scan.slots[frame.id.index()].size = size;
+                state[frame.id.index()] = 2;
             }
-        } else {
-            let mut size = frame.size;
-            for child in &frame.children {
-                size.add(sizes[child.index()], 1);
-            }
-            sizes[frame.id.index()] = size;
-            state[frame.id.index()] = 2;
-            stack.pop();
         }
     }
-    Ok(shared)
+    Ok(scan)
 }
 
 fn invalid_compact(message: &str) -> crate::error::Error {
@@ -1899,6 +2341,7 @@ fn check_compact_node_data(
     arena: &arena::AstArena,
     node: &compact::CompactNode,
     edges: &mut usize,
+    mut child: impl FnMut(compact::NodeId),
 ) -> crate::Result<Expansion> {
     use compact::CompactNode;
     let mut size = Expansion {
@@ -1909,7 +2352,7 @@ fn check_compact_node_data(
         let text = arena
             .try_str_val(id)
             .ok_or_else(|| invalid_compact("string reference belongs to another arena"))?;
-        size.bytes = size.bytes.saturating_add(text.len());
+        size.bytes = size.bytes.saturating_add(text.len() as u64);
         Ok(())
     };
     let mut list = |span| -> crate::Result<&[compact::NodeId]> {
@@ -1922,7 +2365,6 @@ fn check_compact_node_data(
                 kind: crate::LimitKind::Nodes,
                 limit: crate::error::DEFAULT_MAX_NODES,
             })?;
-        crate::error::request_checkpoint(ids.len())?;
         for &id in ids {
             check_compact_id(arena, id, true)?;
         }
@@ -1942,25 +2384,24 @@ fn check_compact_node_data(
         } => {
             string(open)?;
             string(close)?;
-            for &child in list(content)? {
-                if let compact::CompactNode::Middle(sid) = *arena.node(child) {
+            for &id in list(content)? {
+                if let compact::CompactNode::Middle(sid) = *arena.node(id) {
                     string(sid)?;
-                    size.nodes += 1;
+                    size.nodes = size.nodes.saturating_add(1);
+                } else {
+                    child(id);
                 }
             }
         },
         CompactNode::Row(span) | CompactNode::Styled(_, span) => {
-            list(span)?;
+            list(span)?.iter().for_each(|&id| child(id));
         },
         CompactNode::UndefinedCommand { name, arguments } => {
             string(name)?;
-            list(arguments)?;
+            list(arguments)?.iter().for_each(|&id| child(id));
         },
         CompactNode::Array {
-            col_aligns,
-            cells,
-            num_cols,
-            ..
+            col_aligns, cells, ..
         } => {
             for &id in list(col_aligns)? {
                 if !matches!(arena.node(id), CompactNode::ColAlign(_)) {
@@ -1968,11 +2409,11 @@ fn check_compact_node_data(
                         "array alignment is not a column descriptor",
                     ));
                 }
-                size.nodes += 1;
+                size.nodes = size.nodes.saturating_add(1);
             }
-            let len = list(cells)?.len();
-            let stride = usize::from(num_cols).max(1);
-            size.nodes += len.max(1).next_multiple_of(stride) - len;
+            // Missing rectangular slots are no nodes: a reader stores a
+            // ragged or spanning row as it is, and every consumer pads it.
+            list(cells)?.iter().for_each(|&id| child(id));
         },
         CompactNode::SpannedCell {
             left_boundaries,
@@ -1994,8 +2435,13 @@ fn check_compact_node_data(
         _ => {},
     }
 
-    let required = |id| check_compact_id(arena, id, true);
-    let optional = |id| check_compact_id(arena, id, false);
+    let mut handle = |id: compact::NodeId, required: bool| -> crate::Result<()> {
+        check_compact_id(arena, id, required)?;
+        if id.is_some() {
+            child(id);
+        }
+        Ok(())
+    };
     match *node {
         CompactNode::Subscript { base, sub }
         | CompactNode::Superscript { base, sup: sub }
@@ -2004,8 +2450,8 @@ fn check_compact_node_data(
             den: sub,
             ..
         } => {
-            required(base)?;
-            required(sub)?;
+            handle(base, true)?;
+            handle(sub, true)?;
         },
         CompactNode::SubSup { base, sub, sup }
         | CompactNode::UnderOver {
@@ -2014,27 +2460,27 @@ fn check_compact_node_data(
             over: sup,
             ..
         } => {
-            required(base)?;
-            required(sub)?;
-            required(sup)?;
+            handle(base, true)?;
+            handle(sub, true)?;
+            handle(sup, true)?;
         },
         CompactNode::PreScripts {
             base,
             pre_sub,
             pre_sup,
         } => {
-            required(base)?;
-            optional(pre_sub)?;
-            optional(pre_sup)?;
+            handle(base, true)?;
+            handle(pre_sub, false)?;
+            handle(pre_sup, false)?;
         },
         CompactNode::Overscript { base, over, .. }
         | CompactNode::Underscript {
             base, under: over, ..
         } => {
-            required(base)?;
-            required(over)?;
+            handle(base, true)?;
+            handle(over, true)?;
         },
-        CompactNode::Accent { base, .. } => required(base)?,
+        CompactNode::Accent { base, .. } => handle(base, true)?,
         CompactNode::Sqrt(inner)
         | CompactNode::Phantom(inner, _)
         | CompactNode::Reflect { content: inner, .. }
@@ -2045,15 +2491,15 @@ fn check_compact_node_data(
         | CompactNode::Color { content: inner, .. }
         | CompactNode::MathAtom { content: inner, .. }
         | CompactNode::StructuredOperator { content: inner, .. }
-        | CompactNode::AlignedCell { content: inner, .. } => required(inner)?,
+        | CompactNode::AlignedCell { content: inner, .. } => handle(inner, true)?,
         CompactNode::Root { index, radicand } => {
-            required(index)?;
-            required(radicand)?;
+            handle(index, true)?;
+            handle(radicand, true)?;
         },
         CompactNode::Nary { sub, sup, body, .. } => {
-            optional(sub)?;
-            optional(sup)?;
-            required(body)?;
+            handle(sub, false)?;
+            handle(sup, false)?;
+            handle(body, true)?;
         },
         CompactNode::MathChoice {
             display,
@@ -2061,13 +2507,13 @@ fn check_compact_node_data(
             script,
             script_script,
         } => {
-            required(display)?;
-            required(text)?;
-            required(script)?;
-            required(script_script)?;
+            handle(display, true)?;
+            handle(text, true)?;
+            handle(script, true)?;
+            handle(script_script, true)?;
         },
-        CompactNode::Boxed { content, .. } => required(content)?,
-        CompactNode::SpannedCell { content, .. } => required(content)?,
+        CompactNode::Boxed { content, .. } => handle(content, true)?,
+        CompactNode::SpannedCell { content, .. } => handle(content, true)?,
         _ => {},
     }
     Ok(size)
@@ -2257,9 +2703,28 @@ pub(crate) fn check_node_depth(
 ) -> crate::error::Result<()> {
     // Bound call-stack use even when rejecting a deep tree on a small thread.
     let mut pending = smallvec::SmallVec::<[(&MathNode, usize); 8]>::new();
+    // A request is charged one unit per node, in batches.
+    let mut visited = 0usize;
+    // Leaves are checked where they are found rather than stacked.
+    macro_rules! push {
+        ($node:expr, $depth:expr) => {{
+            let (node, depth): (&MathNode, usize) = ($node, $depth);
+            if node.is_leaf() {
+                if depth > limit {
+                    return Err(depth_error(limit));
+                }
+                visited += 1;
+            } else {
+                pending.push((node, depth));
+            }
+        }};
+    }
     pending.push((node, depth));
     while let Some((node, depth)) = pending.pop() {
-        crate::error::request_checkpoint(1)?;
+        visited += 1;
+        if visited >= 256 {
+            crate::error::request_checkpoint(std::mem::take(&mut visited))?;
+        }
         if depth > limit {
             return Err(depth_error(limit));
         }
@@ -2280,87 +2745,87 @@ pub(crate) fn check_node_depth(
             // directly, which no reader builds, count.
             MathNode::Attributed { content, .. } => {
                 let nested = matches!(**content, MathNode::Attributed { .. });
-                pending.push((content, if nested { d } else { depth }))
+                push!(content, if nested { d } else { depth })
             },
 
             MathNode::Row(children) | MathNode::Styled(_, children) => {
                 for child in children {
-                    pending.push((child, d));
+                    push!(child, d);
                 }
             },
             MathNode::UndefinedCommand { arguments, .. } => {
                 // Each argument is a group, one level down as in the arena.
                 for child in arguments.iter().flatten() {
-                    pending.push((child, d + 1));
+                    push!(child, d + 1);
                 }
             },
             MathNode::Fenced { content, .. } => {
                 for item in content {
                     if let FencedItem::Element(n) = item {
-                        pending.push((n, d));
+                        push!(n, d);
                     }
                 }
             },
             MathNode::Subscript { base, sub } => {
-                pending.push((base, d));
-                pending.push((sub, d));
+                push!(base, d);
+                push!(sub, d);
             },
             MathNode::Superscript { base, sup } => {
-                pending.push((base, d));
-                pending.push((sup, d));
+                push!(base, d);
+                push!(sup, d);
             },
             MathNode::SubSup { base, sub, sup } => {
-                pending.push((base, d));
-                pending.push((sub, d));
-                pending.push((sup, d));
+                push!(base, d);
+                push!(sub, d);
+                push!(sup, d);
             },
             MathNode::PreScripts {
                 base,
                 pre_sub,
                 pre_sup,
             } => {
-                pending.push((base, d));
+                push!(base, d);
                 if let Some(s) = pre_sub {
-                    pending.push((s, d));
+                    push!(s, d);
                 }
                 if let Some(s) = pre_sup {
-                    pending.push((s, d));
+                    push!(s, d);
                 }
             },
             MathNode::Overscript { base, over, .. } => {
-                pending.push((base, d));
-                pending.push((over, d));
+                push!(base, d);
+                push!(over, d);
             },
             MathNode::Underscript { base, under, .. } => {
-                pending.push((base, d));
-                pending.push((under, d));
+                push!(base, d);
+                push!(under, d);
             },
             MathNode::UnderOver {
                 base, under, over, ..
             } => {
-                pending.push((base, d));
-                pending.push((under, d));
-                pending.push((over, d));
+                push!(base, d);
+                push!(under, d);
+                push!(over, d);
             },
             MathNode::Fraction { num, den, .. } => {
-                pending.push((num, d));
-                pending.push((den, d));
+                push!(num, d);
+                push!(den, d);
             },
-            MathNode::Sqrt(inner) => pending.push((inner, d)),
+            MathNode::Sqrt(inner) => push!(inner, d),
             MathNode::Root { index, radicand } => {
-                pending.push((index, d));
-                pending.push((radicand, d));
+                push!(index, d);
+                push!(radicand, d);
             },
             MathNode::Nary { sub, sup, body, .. } => {
                 if let Some(s) = sub {
-                    pending.push((s, d));
+                    push!(s, d);
                 }
                 if let Some(s) = sup {
-                    pending.push((s, d));
+                    push!(s, d);
                 }
-                pending.push((body, d));
+                push!(body, d);
             },
-            MathNode::Accent { base, .. } => pending.push((base, d)),
+            MathNode::Accent { base, .. } => push!(base, d),
             MathNode::Array { rows, .. }
             | MathNode::Matrix { rows, .. }
             | MathNode::NativeArray { rows, .. } => {
@@ -2374,38 +2839,38 @@ pub(crate) fn check_node_depth(
                 for row in rows {
                     for cell in row {
                         for n in cell {
-                            pending.push((n, d));
+                            push!(n, d);
                         }
                     }
                 }
             },
             MathNode::AlignedCell { content, .. } | MathNode::SpannedCell { content, .. } => {
-                pending.push((content, d));
+                push!(content, d);
             },
             MathNode::Phantom(inner, _)
             | MathNode::Boxed { content: inner, .. }
-            | MathNode::Actuarial { content: inner, .. } => pending.push((inner, d)),
-            MathNode::Reflect { content: inner, .. } => pending.push((inner, d)),
+            | MathNode::Actuarial { content: inner, .. } => push!(inner, d),
+            MathNode::Reflect { content: inner, .. } => push!(inner, d),
             MathNode::Cancel { content, .. }
             | MathNode::Scaled { content, .. }
             | MathNode::RaiseBox { content, .. }
             | MathNode::Color { content, .. }
-            | MathNode::StructuredOperator { content, .. } => pending.push((content, d)),
+            | MathNode::StructuredOperator { content, .. } => push!(content, d),
             MathNode::MathChoice {
                 display,
                 text,
                 script,
                 script_script,
             } => {
-                pending.push((display, d));
-                pending.push((text, d));
-                pending.push((script, d));
-                pending.push((script_script, d));
+                push!(display, d);
+                push!(text, d);
+                push!(script, d);
+                push!(script_script, d);
             },
-            MathNode::MathAtom { content, .. } => pending.push((content, d)),
+            MathNode::MathAtom { content, .. } => push!(content, d),
         }
     }
-    Ok(())
+    crate::error::request_checkpoint(visited)
 }
 
 /// Fast depth check for parser-owned compact nodes. Public boundaries use the

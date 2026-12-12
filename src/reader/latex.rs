@@ -26,7 +26,10 @@ mod tests {
 
     fn parse(input: &str) -> Vec<MathNode> {
         let config = Config::default();
-        LatexReader::parse(input, &config).unwrap().expr.nodes
+        LatexReader::parse(input, &config)
+            .unwrap()
+            .expr
+            .into_nodes()
     }
 
     fn parse_one(input: &str) -> MathNode {
@@ -213,7 +216,7 @@ mod tests {
             let normalized = |input: &str| {
                 let mut expr = LatexReader::parse(input, &Config::default()).unwrap().expr;
                 crate::ast::normalize::normalize_expr(&mut expr).unwrap();
-                expr.nodes
+                expr.into_nodes()
             };
             let first = crate::from_latex(input).unwrap().to_latex().unwrap();
             assert_eq!(normalized(&first), normalized(input), "{first}");
@@ -444,7 +447,7 @@ mod tests {
     fn array_row_separator_after_nary_operator_is_preserved() {
         let node = parse_one(r"\begin{array}{l}\int\\x\end{array}");
         match node {
-            MathNode::Array { ref rows, .. } | MathNode::NativeArray { ref rows, .. } => {
+            MathNode::Array { rows, .. } | MathNode::NativeArray { rows, .. } => {
                 assert_eq!(
                     rows.len(),
                     2,
@@ -461,7 +464,7 @@ mod tests {
         let config = Config::default();
         let result = LatexReader::parse(input, &config);
         assert!(result.is_ok());
-        let nodes = result.unwrap().expr.nodes;
+        let nodes = result.unwrap().expr.into_nodes();
         assert!(nodes.len() >= 3);
     }
 
@@ -684,7 +687,7 @@ mod tests {
     #[test]
     fn dbinom() {
         let node = parse_one(r"\dbinom{n}{k}");
-        let MathNode::Row(ref nodes) = node else {
+        let MathNode::Row(nodes) = node else {
             panic!("missing display-style scope")
         };
         assert!(
@@ -1411,7 +1414,7 @@ mod tests {
         let mut parsed = LatexReader::parse_compact(input, &config).unwrap();
         crate::ast::normalize::normalize_compact_expr(&mut parsed.expr).unwrap();
         let written = LatexWriter::write_compact(&parsed.expr, &config).unwrap();
-        (parsed.expr.to_math_expr().unwrap().nodes, written)
+        (parsed.expr.to_math_expr().unwrap().into_nodes(), written)
     }
 
     /// Every delimiter a stray `\middle` accepts reads as what its own LaTeX
@@ -1423,7 +1426,7 @@ mod tests {
             let mut parsed = LatexReader::parse_compact(input, &config).ok()?;
             crate::ast::normalize::normalize_compact_expr(&mut parsed.expr).ok()?;
             let written = LatexWriter::write_compact(&parsed.expr, &config).ok()?;
-            Some((parsed.expr.to_math_expr().unwrap().nodes, written))
+            Some((parsed.expr.to_math_expr().unwrap().into_nodes(), written))
         };
         let mut spellings: Vec<String> =
             r"( ) [ ] | / < > . ; : ! ? + - = * , @ \{ \} \| \% \$ \# \& \~"

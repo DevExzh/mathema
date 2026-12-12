@@ -22,7 +22,7 @@ fn host_math_run_bold_and_italic_overrides_survive_reading() {
         <m:r><w:rPr><w:b/></w:rPr><m:t>2</m:t></m:r>
         <m:r><m:rPr><m:sty m:val="bi"/></m:rPr><w:rPr><w:i w:val="0"/></w:rPr><m:t>3</m:t></m:r>
     </m:oMath>"#;
-    let nodes = mathema::from_omml(source).unwrap().expr().nodes;
+    let nodes = mathema::from_omml(source).unwrap().expr().into_nodes();
     assert_eq!(
         nodes,
         [
@@ -47,7 +47,7 @@ fn native_fixed_limits_stay_fixed_across_all_host_dialects() {
     let source = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:limLow><m:e><m:r><m:t>lim</m:t></m:r></m:e><m:lim><m:r><m:t>x</m:t></m:r></m:lim></m:limLow></m:oMath>"#;
     for options in dialects() {
         let parsed = from_omml(source).unwrap();
-        let parsed_nodes = parsed.expr().nodes;
+        let parsed_nodes = parsed.expr().into_nodes();
         assert!(matches!(
             parsed_nodes.as_slice(),
             [MathNode::Subscript {

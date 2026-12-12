@@ -6,7 +6,7 @@
 //! mathematical object, and recovery or target-format loss must be visible to
 //! callers.
 
-use mathema::ast::visit::Visitor;
+use mathema::ast::visit::{Visitor, Walk, walk_node};
 use mathema::ast::{FencedItem, FractionKind, MathExpr, MathNode, SymbolKind};
 use mathema::error::{Config, Diagnostic, DiagnosticKind, Strictness};
 use mathema::{
@@ -53,9 +53,9 @@ fn visit_expr(expr: &MathExpr, mut visit: impl FnMut(&MathNode)) {
     struct Walker<'a, F>(&'a mut F);
 
     impl<F: FnMut(&MathNode)> Visitor for Walker<'_, F> {
-        fn enter_node(&mut self, node: &MathNode) -> bool {
+        fn visit_node(&mut self, node: &MathNode, walk: Walk) {
             self.0(node);
-            true
+            walk_node(self, node, walk);
         }
     }
 

@@ -20,7 +20,7 @@ fn reparse(omml: &str) -> Vec<MathNode> {
     OmmlReader::parse(omml, &Config::default())
         .unwrap()
         .expr
-        .nodes
+        .into_nodes()
 }
 
 fn write_latex_choice(source: &str, display: DisplayStyle) -> String {

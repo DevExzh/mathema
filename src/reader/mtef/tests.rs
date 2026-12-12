@@ -89,7 +89,7 @@ fn nodes(bytes: &[u8]) -> Vec<MathNode> {
     MtefReader::parse_bytes(bytes, &Config::default())
         .unwrap_or_else(|e| panic!("decode failed: {e}"))
         .expr
-        .nodes
+        .into_nodes()
 }
 
 fn strict_error(bytes: &[u8]) -> String {

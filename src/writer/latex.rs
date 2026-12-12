@@ -6898,7 +6898,7 @@ mod tests {
             let src = format!(r"a\hskip{unit} b");
             let parsed = crate::from_latex(&src).unwrap();
             let space = |expr: MathExpr| {
-                expr.nodes.into_iter().find_map(|n| match n {
+                expr.into_nodes().into_iter().find_map(|n| match n {
                     MathNode::Space(r) | MathNode::ExplicitSpace { width: r, .. } => Some(r),
                     _ => None,
                 })

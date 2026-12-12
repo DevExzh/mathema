@@ -2018,7 +2018,14 @@ fn check_depth(compact: &mut CompactParseResult, config: &Config) -> Result<()> 
         &compact.expr.arena,
         compact.expr.roots,
         config.effective_max_depth(),
-    )
+    )?;
+    #[cfg(debug_assertions)]
+    crate::ast::debug_assert_public_check_accepts(
+        &compact.expr.arena,
+        compact.expr.roots,
+        config.effective_max_depth(),
+    );
+    Ok(())
 }
 
 /// Apply the checks and normalization [`convert_with`] applies.

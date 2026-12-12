@@ -1,239 +1,915 @@
-//! Checked AST walkers. Each entry point validates before invoking any hooks.
-//! Override the hooks to customize a visit. The walker handles recursion.
+//! Walkers over the heap and compact trees.
+//!
+//! Each trait has a `visit_*` hook per node, whose default walks the node's
+//! children with the matching `walk_*` function, which calls the hook again
+//! for each child. Override a hook to inspect or edit nodes, and call the
+//! `walk_*` function from the override to go on below the node:
+//!
+//! ```
+//! use mathema::ast::visit::{self, Visitor, Walk};
+//! use mathema::ast::MathNode;
+//!
+//! struct Count(usize);
+//! impl Visitor for Count {
+//!     fn visit_node(&mut self, node: &MathNode, walk: Walk) {
+//!         self.0 += 1;
+//!         visit::walk_node(self, node, walk);
+//!     }
+//! }
+//!
+//! let expr = mathema::from_latex(r"\frac{a+b}{c}").unwrap().expr();
+//! let mut count = Count(0);
+//! count.visit_expr(&expr).unwrap();
+//! assert_eq!(count.0, 6);
+//! ```
+//!
+//! A walk starts at a checked entry point: `visit_expr`, `visit_root` and
+//! their `_mut` forms (and `walk_expr`, `walk_compact_expr` and
+//! `walk_compact_expr_mut`). It validates the tree once, as
+//! [`validate_ast_depth`](super::validate_ast_depth) or
+//! [`validate_compact_depth`](super::validate_compact_depth) do, and returns
+//! their error before any hook runs. The hooks are then infallible. The
+//! [`Walk`] each hook receives can only come from an entry point; it also
+//! bounds the recursion, so a mutable walk that deepens the tree as it goes
+//! stops descending after [`Walk::MAX_DEPTH`] levels instead of overflowing
+//! the stack.
 
 use super::arena::AstArena;
-use super::compact::{CompactExpr, NodeId};
-use super::{
-    MAX_AST_DEPTH, MathExpr, MathNode, check_node_depth, validate_ast_depth,
-    validate_compact_depth, validate_compact_node,
-};
+use super::compact::{CompactExpr, CompactNode, NodeId};
+use super::{FencedItem, MAX_AST_DEPTH, MathExpr, MathNode};
 
 pub(crate) mod trusted;
 
+/// A position in a checked walk: proof that the walk began at a checked entry
+/// point, and how many more levels it may descend.
+///
+/// Pass the value a hook receives on to the matching `walk_*` function.
+#[derive(Clone, Copy, Debug)]
+pub struct Walk {
+    remaining: u16,
+}
+
+impl Walk {
+    /// The most levels a walk descends below a root. Validated trees are at
+    /// most [`MAX_AST_DEPTH`] deep, which this exceeds: a heap
+    /// [`MathNode::Attributed`] wrapper is no level of its own there.
+    pub const MAX_DEPTH: usize = 2 * MAX_AST_DEPTH + 4;
+
+    const ROOT: Self = Self {
+        remaining: Self::MAX_DEPTH as u16,
+    };
+
+    /// Internal walks of trees a reader built, whose depth is checked
+    /// elsewhere: each level starts afresh (see [`trusted`]).
+    const TRUSTED: Self = Self {
+        remaining: u16::MAX,
+    };
+
+    /// How many more levels this walk may descend.
+    #[must_use]
+    pub fn remaining(self) -> usize {
+        usize::from(self.remaining)
+    }
+
+    #[inline]
+    fn child(self) -> Option<Self> {
+        self.remaining
+            .checked_sub(1)
+            .map(|remaining| Self { remaining })
+    }
+}
+
 /// Read a heap tree in document order.
 pub trait Visitor {
-    /// Validate and visit all roots.
+    /// Validate `expr` with [`validate_ast_depth`](super::validate_ast_depth),
+    /// then visit each root. By default calls [`walk_expr`].
     fn visit_expr(&mut self, expr: &MathExpr) -> crate::Result<()> {
         walk_expr(self, expr)
     }
 
-    /// Validate and visit a subtree, including its root.
-    fn visit_node(&mut self, node: &MathNode) -> crate::Result<()> {
-        check_node_depth(node, 0, MAX_AST_DEPTH)?;
-        trusted::Visitor::visit_node(&mut Read(self), node);
+    /// Validate the subtree at `node` (as a root), then visit it.
+    fn visit_root(&mut self, node: &MathNode) -> crate::Result<()> {
+        super::check_node_depth(node, 0, MAX_AST_DEPTH)?;
+        self.visit_node(node, Walk::ROOT);
         Ok(())
     }
 
-    /// Called before the children. Return false to skip them.
-    fn enter_node(&mut self, _node: &MathNode) -> bool {
-        true
+    /// Visit one node. By default walks its children with [`walk_node`].
+    fn visit_node(&mut self, node: &MathNode, walk: Walk) {
+        walk_node(self, node, walk);
     }
 
-    /// Called after the children, including when they were skipped.
-    fn leave_node(&mut self, _node: &MathNode) {}
-
-    /// Called once per fence separator, in place of a node.
+    /// Visit a `\middle` separator in a fenced node.
+    ///
+    /// Separators are metadata of the fence rather than mathematical child
+    /// nodes, so the default walker does not send them to
+    /// [`visit_node`](Self::visit_node). Override this hook when a traversal
+    /// needs to inspect them.
     fn visit_fenced_separator(&mut self, _separator: &str) {}
 }
 
-struct Read<'a, V: ?Sized>(&'a mut V);
-impl<V: Visitor + ?Sized> trusted::Visitor for Read<'_, V> {
-    fn visit_node(&mut self, node: &MathNode) {
-        if self.0.enter_node(node) {
-            trusted::walk_node(self, node);
-        }
-        self.0.leave_node(node);
-    }
-
-    fn visit_fenced_separator(&mut self, separator: &str) {
-        self.0.visit_fenced_separator(separator);
-    }
-}
-
-/// Validate and walk the roots of a heap expression.
+/// Validate `expr`, then call [`Visitor::visit_node`] for each root.
 pub fn walk_expr<V: Visitor + ?Sized>(v: &mut V, expr: &MathExpr) -> crate::Result<()> {
-    validate_ast_depth(expr)?;
-    trusted::walk_expr(&mut Read(v), expr);
+    super::validate_ast_depth(expr)?;
+    for node in &expr.nodes {
+        v.visit_node(node, Walk::ROOT);
+    }
     Ok(())
 }
 
-/// Validate a heap subtree and walk its children.
-pub fn walk_node<V: Visitor + ?Sized>(v: &mut V, node: &MathNode) -> crate::Result<()> {
-    check_node_depth(node, 0, MAX_AST_DEPTH)?;
-    trusted::walk_node(&mut Read(v), node);
-    Ok(())
-}
-
-/// Edit a heap tree in postorder. Newly inserted children are not visited.
+/// Edit a heap tree in document order.
 pub trait MutVisitor {
-    /// Validate and edit all roots.
+    /// Validate `expr` with [`validate_ast_depth`](super::validate_ast_depth),
+    /// then visit each root. By default calls [`walk_expr_mut`].
     fn visit_expr_mut(&mut self, expr: &mut MathExpr) -> crate::Result<()> {
         walk_expr_mut(self, expr)
     }
 
-    /// Validate and edit a subtree, including its root.
-    fn visit_node_mut(&mut self, node: &mut MathNode) -> crate::Result<()> {
-        check_node_depth(node, 0, MAX_AST_DEPTH)?;
-        trusted::MutVisitor::visit_node_mut(&mut Edit(self), node);
+    /// Validate the subtree at `node` (as a root), then visit it.
+    fn visit_root_mut(&mut self, node: &mut MathNode) -> crate::Result<()> {
+        super::check_node_depth(node, 0, MAX_AST_DEPTH)?;
+        self.visit_node_mut(node, Walk::ROOT);
         Ok(())
     }
 
-    /// Called after editing the children.
-    fn edit_node(&mut self, _node: &mut MathNode) {}
+    /// Visit one node. By default walks its children with [`walk_node_mut`],
+    /// which reads them after any edit the override made first.
+    fn visit_node_mut(&mut self, node: &mut MathNode, walk: Walk) {
+        walk_node_mut(self, node, walk);
+    }
 
-    /// Called once per fence separator, in place of a node.
+    /// Visit a `\middle` separator in a fenced node mutably.
+    ///
+    /// The default walker keeps separators out of
+    /// [`visit_node_mut`](Self::visit_node_mut) and calls this hook exactly
+    /// once for each separator.
     fn visit_fenced_separator_mut(&mut self, _separator: &mut String) {}
 }
 
-struct Edit<'a, V: ?Sized>(&'a mut V);
-impl<V: MutVisitor + ?Sized> trusted::MutVisitor for Edit<'_, V> {
-    fn visit_node_mut(&mut self, node: &mut MathNode) {
-        trusted::walk_node_mut(self, node);
-        self.0.edit_node(node);
-    }
-
-    fn visit_fenced_separator_mut(&mut self, separator: &mut String) {
-        self.0.visit_fenced_separator_mut(separator);
-    }
-}
-
-/// Validate and edit the roots of a heap expression.
+/// Validate `expr`, then call [`MutVisitor::visit_node_mut`] for each root.
 pub fn walk_expr_mut<V: MutVisitor + ?Sized>(v: &mut V, expr: &mut MathExpr) -> crate::Result<()> {
-    validate_ast_depth(expr)?;
-    trusted::MutVisitor::visit_expr_mut(&mut Edit(v), expr);
+    super::validate_ast_depth(expr)?;
+    for node in &mut expr.nodes {
+        v.visit_node_mut(node, Walk::ROOT);
+    }
     Ok(())
 }
 
-/// Validate a heap subtree and edit its children.
-pub fn walk_node_mut<V: MutVisitor + ?Sized>(v: &mut V, node: &mut MathNode) -> crate::Result<()> {
-    check_node_depth(node, 0, MAX_AST_DEPTH)?;
-    trusted::walk_node_mut(&mut Edit(v), node);
-    Ok(())
-}
-
-/// Read a compact graph in document order, once per expanded occurrence.
+/// Read a compact graph in document order, once per expanded occurrence of
+/// a shared node.
 pub trait CompactVisitor {
-    /// Validate and visit all roots.
+    /// Validate `expr` with
+    /// [`validate_compact_depth`](super::validate_compact_depth), then visit
+    /// each root. By default calls [`walk_compact_expr`].
     fn visit_expr(&mut self, expr: &CompactExpr) -> crate::Result<()> {
         walk_compact_expr(self, expr)
     }
 
-    /// Validate and visit a subtree, including its root.
-    fn visit_node(&mut self, arena: &AstArena, id: NodeId) -> crate::Result<()> {
-        validate_compact_node(arena, id)?;
-        trusted::CompactVisitor::visit_node(&mut Read(self), arena, id);
+    /// Validate the arena and the subtree at `id` (as a root), then visit it.
+    fn visit_root(&mut self, arena: &AstArena, id: NodeId) -> crate::Result<()> {
+        super::validate_compact_node(arena, id)?;
+        self.visit_node(arena, id, Walk::ROOT);
         Ok(())
     }
 
-    /// Called before the children. Return false to skip them.
-    fn enter_node(&mut self, _arena: &AstArena, _id: NodeId) -> bool {
-        true
+    /// Visit one node. By default walks its children with
+    /// [`walk_compact_node`].
+    fn visit_node(&mut self, arena: &AstArena, id: NodeId, walk: Walk) {
+        walk_compact_node(self, arena, id, walk);
     }
 
-    /// Called after the children, including when they were skipped.
-    fn leave_node(&mut self, _arena: &AstArena, _id: NodeId) {}
-
-    /// Called once per fence separator, in place of a node.
+    /// Visit a compact `\middle` separator in a fenced node.
+    ///
+    /// The separator is passed as its arena node id so callers can inspect its
+    /// interned text with [`AstArena::node`](AstArena::node) and
+    /// [`AstArena::str_val`](AstArena::str_val). It is not sent to
+    /// [`visit_node`](Self::visit_node), and the default walker calls this hook
+    /// exactly once for each separator.
     fn visit_fenced_separator(&mut self, _arena: &AstArena, _id: NodeId) {}
 }
 
-impl<V: CompactVisitor + ?Sized> trusted::CompactVisitor for Read<'_, V> {
-    fn visit_node(&mut self, arena: &AstArena, id: NodeId) {
-        if self.0.enter_node(arena, id) {
-            trusted::walk_compact_node(self, arena, id);
-        }
-        self.0.leave_node(arena, id);
-    }
-
-    fn visit_fenced_separator(&mut self, arena: &AstArena, id: NodeId) {
-        self.0.visit_fenced_separator(arena, id);
-    }
-}
-
-/// Validate and walk the roots of a compact expression.
+/// Validate `expr`, then call [`CompactVisitor::visit_node`] for each root.
 pub fn walk_compact_expr<V: CompactVisitor + ?Sized>(
     v: &mut V,
     expr: &CompactExpr,
 ) -> crate::Result<()> {
-    validate_compact_depth(&expr.arena, expr.roots)?;
-    trusted::walk_compact_expr(&mut Read(v), expr);
+    super::validate_compact_depth(&expr.arena, expr.roots)?;
+    for &id in expr.arena.children(expr.roots) {
+        v.visit_node(&expr.arena, id, Walk::ROOT);
+    }
     Ok(())
 }
 
-/// Validate a compact subtree and walk its children.
+/// Edit a compact tree in document order.
+///
+/// A node an arena shares (two parent handles to one node) is edited once per
+/// occurrence, as in the heap tree it expands to: before walking, the
+/// checked entry points copy what is shared. [`visit_expr_mut`] copies the
+/// expression's shared subtrees, so each occurrence becomes a node of its own.
+/// [`visit_root_mut`] edits the node at `id` in place and copies the subtree
+/// below it if that subtree reaches a node twice; a node below `id` that a
+/// node outside the subtree also refers to is otherwise edited in place, and
+/// that reference sees the edit.
+///
+/// The children of a node are read when it is walked, after the edits its
+/// [`visit_node_mut`] override made first, as on a heap tree. Edits are not
+/// validated during the walk: the next checked call validates the result.
+///
+/// [`visit_expr_mut`]: Self::visit_expr_mut
+/// [`visit_root_mut`]: Self::visit_root_mut
+/// [`visit_node_mut`]: Self::visit_node_mut
+pub trait CompactMutVisitor {
+    /// Validate `expr`, copy its shared subtrees, then visit each root. By
+    /// default calls [`walk_compact_expr_mut`].
+    fn visit_expr_mut(&mut self, expr: &mut CompactExpr) -> crate::Result<()> {
+        walk_compact_expr_mut(self, expr)
+    }
+
+    /// Validate the arena and the subtree at `id`, copy the subtree below
+    /// `id` if it reaches a node twice, then visit `id`.
+    fn visit_root_mut(&mut self, arena: &mut AstArena, id: NodeId) -> crate::Result<()> {
+        if super::validate_compact_node(arena, id)? {
+            arena.copy_below(id)?;
+        }
+        self.visit_node_mut(arena, id, Walk::ROOT);
+        Ok(())
+    }
+
+    /// Visit one node. By default walks its children with
+    /// [`walk_compact_node_mut`].
+    fn visit_node_mut(&mut self, arena: &mut AstArena, id: NodeId, walk: Walk) {
+        walk_compact_node_mut(self, arena, id, walk);
+    }
+
+    /// Visit a compact `\middle` separator in a fenced node mutably.
+    ///
+    /// The separator is passed as its arena node id. It is not sent to
+    /// [`visit_node_mut`](Self::visit_node_mut), and the default walker calls
+    /// this hook exactly once for each separator.
+    fn visit_fenced_separator_mut(&mut self, _arena: &mut AstArena, _id: NodeId) {}
+}
+
+/// Validate `expr`, copy its shared subtrees, then call
+/// [`CompactMutVisitor::visit_node_mut`] for each root.
+pub fn walk_compact_expr_mut<V: CompactMutVisitor + ?Sized>(
+    v: &mut V,
+    expr: &mut CompactExpr,
+) -> crate::Result<()> {
+    if super::validate_compact_graph(&expr.arena, expr.roots, MAX_AST_DEPTH, None)? {
+        expr.roots = expr.arena.copy_roots(expr.roots)?;
+    }
+    let roots: Vec<NodeId> = expr.arena.children(expr.roots).to_vec();
+    for id in roots {
+        v.visit_node_mut(&mut expr.arena, id, Walk::ROOT);
+    }
+    Ok(())
+}
+
+/// Call [`Visitor::visit_node`] for each child of `node`, unless `walk`
+/// has no level left.
+pub fn walk_node<V: Visitor + ?Sized>(v: &mut V, node: &MathNode, walk: Walk) {
+    let Some(walk) = walk.child() else {
+        return;
+    };
+    match node {
+        MathNode::Number(_)
+        | MathNode::Identifier(_)
+        | MathNode::Operator(_)
+        | MathNode::Symbol(_, _)
+        | MathNode::Text(_, _)
+        | MathNode::Space(_)
+        | MathNode::ExplicitSpace { .. }
+        | MathNode::Rule { .. }
+        | MathNode::StyleSwitch(_)
+        | MathNode::SizeSwitch(_)
+        | MathNode::LineBreak => {},
+
+        MathNode::Attributed { content, .. } => v.visit_node(content, walk),
+        MathNode::Row(children) => {
+            for child in children {
+                v.visit_node(child, walk);
+            }
+        },
+        MathNode::UndefinedCommand { arguments, .. } => {
+            for child in arguments.iter().flatten() {
+                v.visit_node(child, walk);
+            }
+        },
+        MathNode::Fenced { content, .. } => {
+            for item in content {
+                match item {
+                    FencedItem::Element(node) => v.visit_node(node, walk),
+                    FencedItem::Middle(separator) => v.visit_fenced_separator(separator),
+                }
+            }
+        },
+
+        MathNode::Subscript { base, sub } => {
+            v.visit_node(base, walk);
+            v.visit_node(sub, walk);
+        },
+        MathNode::Superscript { base, sup } => {
+            v.visit_node(base, walk);
+            v.visit_node(sup, walk);
+        },
+        MathNode::SubSup { base, sub, sup } => {
+            v.visit_node(base, walk);
+            v.visit_node(sub, walk);
+            v.visit_node(sup, walk);
+        },
+        MathNode::PreScripts {
+            base,
+            pre_sub,
+            pre_sup,
+        } => {
+            v.visit_node(base, walk);
+            if let Some(s) = pre_sub {
+                v.visit_node(s, walk);
+            }
+            if let Some(s) = pre_sup {
+                v.visit_node(s, walk);
+            }
+        },
+
+        MathNode::Overscript { base, over, .. } => {
+            v.visit_node(base, walk);
+            v.visit_node(over, walk);
+        },
+        MathNode::Underscript { base, under, .. } => {
+            v.visit_node(base, walk);
+            v.visit_node(under, walk);
+        },
+        MathNode::UnderOver {
+            base, under, over, ..
+        } => {
+            v.visit_node(base, walk);
+            v.visit_node(under, walk);
+            v.visit_node(over, walk);
+        },
+
+        MathNode::Fraction { num, den, .. } => {
+            v.visit_node(num, walk);
+            v.visit_node(den, walk);
+        },
+        MathNode::Sqrt(inner) => {
+            v.visit_node(inner, walk);
+        },
+        MathNode::Root { index, radicand } => {
+            v.visit_node(index, walk);
+            v.visit_node(radicand, walk);
+        },
+
+        MathNode::Nary { sub, sup, body, .. } => {
+            if let Some(s) = sub {
+                v.visit_node(s, walk);
+            }
+            if let Some(s) = sup {
+                v.visit_node(s, walk);
+            }
+            v.visit_node(body, walk);
+        },
+
+        MathNode::Accent { base, .. } => {
+            v.visit_node(base, walk);
+        },
+
+        MathNode::Array { rows, .. }
+        | MathNode::Matrix { rows, .. }
+        | MathNode::NativeArray { rows, .. } => {
+            for row in rows {
+                for cell in row {
+                    for node in cell {
+                        v.visit_node(node, walk);
+                    }
+                }
+            }
+        },
+        MathNode::AlignedCell { content, .. } | MathNode::SpannedCell { content, .. } => {
+            v.visit_node(content, walk)
+        },
+
+        MathNode::Phantom(inner, _)
+        | MathNode::Boxed { content: inner, .. }
+        | MathNode::Actuarial { content: inner, .. } => {
+            v.visit_node(inner, walk);
+        },
+        MathNode::Reflect { content: inner, .. } => v.visit_node(inner, walk),
+        MathNode::Cancel { content, .. } => {
+            v.visit_node(content, walk);
+        },
+        MathNode::Scaled { content, .. } | MathNode::RaiseBox { content, .. } => {
+            v.visit_node(content, walk);
+        },
+        MathNode::Styled(_, children) => {
+            for child in children {
+                v.visit_node(child, walk);
+            }
+        },
+        MathNode::Color { content, .. } => v.visit_node(content, walk),
+        MathNode::MathChoice {
+            display,
+            text,
+            script,
+            script_script,
+        } => {
+            v.visit_node(display, walk);
+            v.visit_node(text, walk);
+            v.visit_node(script, walk);
+            v.visit_node(script_script, walk);
+        },
+        MathNode::MathAtom { content, .. } => {
+            v.visit_node(content, walk);
+        },
+        MathNode::StructuredOperator { content, .. } => {
+            v.visit_node(content, walk);
+        },
+    }
+}
+
+/// Call [`MutVisitor::visit_node_mut`] for each child of `node`, unless
+/// `walk` has no level left.
+pub fn walk_node_mut<V: MutVisitor + ?Sized>(v: &mut V, node: &mut MathNode, walk: Walk) {
+    let Some(walk) = walk.child() else {
+        return;
+    };
+    match node {
+        MathNode::Number(_)
+        | MathNode::Identifier(_)
+        | MathNode::Operator(_)
+        | MathNode::Symbol(_, _)
+        | MathNode::Text(_, _)
+        | MathNode::Space(_)
+        | MathNode::ExplicitSpace { .. }
+        | MathNode::Rule { .. }
+        | MathNode::StyleSwitch(_)
+        | MathNode::SizeSwitch(_)
+        | MathNode::LineBreak => {},
+
+        MathNode::Attributed { content, .. } => v.visit_node_mut(content, walk),
+        MathNode::Row(children) => {
+            for child in children {
+                v.visit_node_mut(child, walk);
+            }
+        },
+        MathNode::UndefinedCommand { arguments, .. } => {
+            for child in arguments.iter_mut().flatten() {
+                v.visit_node_mut(child, walk);
+            }
+        },
+        MathNode::Fenced { content, .. } => {
+            for item in content {
+                match item {
+                    FencedItem::Element(node) => v.visit_node_mut(node, walk),
+                    FencedItem::Middle(separator) => v.visit_fenced_separator_mut(separator),
+                }
+            }
+        },
+
+        MathNode::Subscript { base, sub } => {
+            v.visit_node_mut(base, walk);
+            v.visit_node_mut(sub, walk);
+        },
+        MathNode::Superscript { base, sup } => {
+            v.visit_node_mut(base, walk);
+            v.visit_node_mut(sup, walk);
+        },
+        MathNode::SubSup { base, sub, sup } => {
+            v.visit_node_mut(base, walk);
+            v.visit_node_mut(sub, walk);
+            v.visit_node_mut(sup, walk);
+        },
+        MathNode::PreScripts {
+            base,
+            pre_sub,
+            pre_sup,
+        } => {
+            v.visit_node_mut(base, walk);
+            if let Some(s) = pre_sub {
+                v.visit_node_mut(s, walk);
+            }
+            if let Some(s) = pre_sup {
+                v.visit_node_mut(s, walk);
+            }
+        },
+
+        MathNode::Overscript { base, over, .. } => {
+            v.visit_node_mut(base, walk);
+            v.visit_node_mut(over, walk);
+        },
+        MathNode::Underscript { base, under, .. } => {
+            v.visit_node_mut(base, walk);
+            v.visit_node_mut(under, walk);
+        },
+        MathNode::UnderOver {
+            base, under, over, ..
+        } => {
+            v.visit_node_mut(base, walk);
+            v.visit_node_mut(under, walk);
+            v.visit_node_mut(over, walk);
+        },
+
+        MathNode::Fraction { num, den, .. } => {
+            v.visit_node_mut(num, walk);
+            v.visit_node_mut(den, walk);
+        },
+        MathNode::Sqrt(inner) => {
+            v.visit_node_mut(inner, walk);
+        },
+        MathNode::Root { index, radicand } => {
+            v.visit_node_mut(index, walk);
+            v.visit_node_mut(radicand, walk);
+        },
+
+        MathNode::Nary { sub, sup, body, .. } => {
+            if let Some(s) = sub {
+                v.visit_node_mut(s, walk);
+            }
+            if let Some(s) = sup {
+                v.visit_node_mut(s, walk);
+            }
+            v.visit_node_mut(body, walk);
+        },
+
+        MathNode::Accent { base, .. } => {
+            v.visit_node_mut(base, walk);
+        },
+
+        MathNode::Array { rows, .. }
+        | MathNode::Matrix { rows, .. }
+        | MathNode::NativeArray { rows, .. } => {
+            for row in rows {
+                for cell in row {
+                    for node in cell {
+                        v.visit_node_mut(node, walk);
+                    }
+                }
+            }
+        },
+        MathNode::AlignedCell { content, .. } | MathNode::SpannedCell { content, .. } => {
+            v.visit_node_mut(content, walk)
+        },
+
+        MathNode::Phantom(inner, _)
+        | MathNode::Boxed { content: inner, .. }
+        | MathNode::Actuarial { content: inner, .. } => {
+            v.visit_node_mut(inner, walk);
+        },
+        MathNode::Reflect { content: inner, .. } => v.visit_node_mut(inner, walk),
+        MathNode::Cancel { content, .. } => {
+            v.visit_node_mut(content, walk);
+        },
+        MathNode::Scaled { content, .. } | MathNode::RaiseBox { content, .. } => {
+            v.visit_node_mut(content, walk);
+        },
+        MathNode::Styled(_, children) => {
+            for child in children {
+                v.visit_node_mut(child, walk);
+            }
+        },
+        MathNode::Color { content, .. } => v.visit_node_mut(content, walk),
+        MathNode::MathChoice {
+            display,
+            text,
+            script,
+            script_script,
+        } => {
+            v.visit_node_mut(display, walk);
+            v.visit_node_mut(text, walk);
+            v.visit_node_mut(script, walk);
+            v.visit_node_mut(script_script, walk);
+        },
+        MathNode::MathAtom { content, .. } => {
+            v.visit_node_mut(content, walk);
+        },
+        MathNode::StructuredOperator { content, .. } => {
+            v.visit_node_mut(content, walk);
+        },
+    }
+}
+
+/// Call [`CompactVisitor::visit_node`] for each child of the node at `id`,
+/// unless `walk` has no level left or `id` is not in `arena`.
 pub fn walk_compact_node<V: CompactVisitor + ?Sized>(
     v: &mut V,
     arena: &AstArena,
     id: NodeId,
-) -> crate::Result<()> {
-    validate_compact_node(arena, id)?;
-    trusted::walk_compact_node(&mut Read(v), arena, id);
-    Ok(())
-}
+    walk: Walk,
+) {
+    let (Some(walk), Some(&node)) = (walk.child(), arena.try_node(id)) else {
+        return;
+    };
+    match node {
+        CompactNode::Number(_)
+        | CompactNode::Identifier(_)
+        | CompactNode::Operator { .. }
+        | CompactNode::Symbol(_, _)
+        | CompactNode::Text(_, _)
+        | CompactNode::Space(_)
+        | CompactNode::Newline
+        | CompactNode::Middle(_)
+        | CompactNode::ColAlign(_)
+        | CompactNode::Rule { .. }
+        | CompactNode::StyleSwitch(_)
+        | CompactNode::SizeScale(_) => {},
 
-/// Edit a compact subtree in postorder, once per expanded occurrence.
-/// The checked walk snapshots the visit order before any edit. Changing an
-/// edge cannot redirect traversal. Edits remain visible if final validation fails.
-pub trait CompactMutVisitor {
-    /// Validate and edit a subtree, including its root.
-    fn visit_node_mut(&mut self, arena: &mut AstArena, id: NodeId) -> crate::Result<()> {
-        edit_compact(self, arena, id, true)
+        CompactNode::Row(span)
+        | CompactNode::Styled(_, span)
+        | CompactNode::UndefinedCommand {
+            arguments: span, ..
+        } => {
+            for &child in arena.try_children(span).unwrap_or_default() {
+                v.visit_node(arena, child, walk);
+            }
+        },
+        CompactNode::Fenced { content, .. } => {
+            for &child in arena.try_children(content).unwrap_or_default() {
+                if matches!(arena.try_node(child), Some(CompactNode::Middle(_))) {
+                    v.visit_fenced_separator(arena, child);
+                } else {
+                    v.visit_node(arena, child, walk);
+                }
+            }
+        },
+
+        CompactNode::Subscript { base, sub } => {
+            v.visit_node(arena, base, walk);
+            v.visit_node(arena, sub, walk);
+        },
+        CompactNode::Superscript { base, sup } => {
+            v.visit_node(arena, base, walk);
+            v.visit_node(arena, sup, walk);
+        },
+        CompactNode::SubSup { base, sub, sup } => {
+            v.visit_node(arena, base, walk);
+            v.visit_node(arena, sub, walk);
+            v.visit_node(arena, sup, walk);
+        },
+        CompactNode::PreScripts {
+            base,
+            pre_sub,
+            pre_sup,
+        } => {
+            v.visit_node(arena, base, walk);
+            if pre_sub.is_some() {
+                v.visit_node(arena, pre_sub, walk);
+            }
+            if pre_sup.is_some() {
+                v.visit_node(arena, pre_sup, walk);
+            }
+        },
+
+        CompactNode::Overscript { base, over, .. } => {
+            v.visit_node(arena, base, walk);
+            v.visit_node(arena, over, walk);
+        },
+        CompactNode::Underscript { base, under, .. } => {
+            v.visit_node(arena, base, walk);
+            v.visit_node(arena, under, walk);
+        },
+        CompactNode::UnderOver {
+            base, under, over, ..
+        } => {
+            v.visit_node(arena, base, walk);
+            v.visit_node(arena, under, walk);
+            v.visit_node(arena, over, walk);
+        },
+
+        CompactNode::Fraction { num, den, .. } => {
+            v.visit_node(arena, num, walk);
+            v.visit_node(arena, den, walk);
+        },
+        CompactNode::Sqrt(inner) => {
+            v.visit_node(arena, inner, walk);
+        },
+        CompactNode::Root { index, radicand } => {
+            v.visit_node(arena, index, walk);
+            v.visit_node(arena, radicand, walk);
+        },
+
+        CompactNode::Nary { sub, sup, body, .. } => {
+            if sub.is_some() {
+                v.visit_node(arena, sub, walk);
+            }
+            if sup.is_some() {
+                v.visit_node(arena, sup, walk);
+            }
+            v.visit_node(arena, body, walk);
+        },
+
+        CompactNode::Accent { base, .. } => {
+            v.visit_node(arena, base, walk);
+        },
+
+        CompactNode::Array { cells, .. } => {
+            for &cell_id in arena.try_children(cells).unwrap_or_default() {
+                v.visit_node(arena, cell_id, walk);
+            }
+        },
+        CompactNode::AlignedCell { content, .. } | CompactNode::SpannedCell { content, .. } => {
+            v.visit_node(arena, content, walk)
+        },
+
+        CompactNode::Phantom(inner, _)
+        | CompactNode::Boxed { content: inner, .. }
+        | CompactNode::Actuarial { content: inner, .. } => {
+            v.visit_node(arena, inner, walk);
+        },
+        CompactNode::Reflect { content: inner, .. } => v.visit_node(arena, inner, walk),
+        CompactNode::Cancel { content, .. }
+        | CompactNode::Scaled { content, .. }
+        | CompactNode::RaiseBox { content, .. } => {
+            v.visit_node(arena, content, walk);
+        },
+        CompactNode::Color { content, .. } => {
+            v.visit_node(arena, content, walk);
+        },
+        CompactNode::MathChoice {
+            display,
+            text,
+            script,
+            script_script,
+        } => {
+            v.visit_node(arena, display, walk);
+            v.visit_node(arena, text, walk);
+            v.visit_node(arena, script, walk);
+            v.visit_node(arena, script_script, walk);
+        },
+        CompactNode::MathAtom { content, .. } => {
+            v.visit_node(arena, content, walk);
+        },
+        CompactNode::StructuredOperator { content, .. } => {
+            v.visit_node(arena, content, walk);
+        },
     }
-
-    /// Called after editing the children.
-    fn edit_node(&mut self, _arena: &mut AstArena, _id: NodeId) {}
-
-    /// Called once per fence separator, in place of a node.
-    fn visit_fenced_separator_mut(&mut self, _arena: &mut AstArena, _id: NodeId) {}
 }
 
-/// Validate a compact subtree and edit its children.
+/// Call [`CompactMutVisitor::visit_node_mut`] for each child of the node at
+/// `id` as it is now, unless `walk` has no level left or `id` is not in
+/// `arena`.
 pub fn walk_compact_node_mut<V: CompactMutVisitor + ?Sized>(
     v: &mut V,
     arena: &mut AstArena,
     id: NodeId,
-) -> crate::Result<()> {
-    edit_compact(v, arena, id, false)
-}
+    walk: Walk,
+) {
+    // A copy: the visitor may replace the node while its children are walked.
+    let (Some(walk), Some(&node)) = (walk.child(), arena.try_node(id)) else {
+        return;
+    };
+    match node {
+        CompactNode::Number(_)
+        | CompactNode::Identifier(_)
+        | CompactNode::Operator { .. }
+        | CompactNode::Symbol(_, _)
+        | CompactNode::Text(_, _)
+        | CompactNode::Space(_)
+        | CompactNode::Newline
+        | CompactNode::Middle(_)
+        | CompactNode::ColAlign(_)
+        | CompactNode::Rule { .. }
+        | CompactNode::StyleSwitch(_)
+        | CompactNode::SizeScale(_) => {},
 
-fn edit_compact<V: CompactMutVisitor + ?Sized>(
-    v: &mut V,
-    arena: &mut AstArena,
-    id: NodeId,
-    include_root: bool,
-) -> crate::Result<()> {
-    struct Order(Vec<(NodeId, bool)>);
-    impl trusted::CompactVisitor for Order {
-        fn visit_node(&mut self, arena: &AstArena, id: NodeId) {
-            trusted::walk_compact_node(self, arena, id);
-            self.0.push((id, false));
-        }
+        CompactNode::Row(span)
+        | CompactNode::Styled(_, span)
+        | CompactNode::UndefinedCommand {
+            arguments: span, ..
+        } => {
+            let ids: smallvec::SmallVec<[NodeId; 8]> =
+                arena.try_children(span).unwrap_or_default().into();
+            for &child in &ids {
+                v.visit_node_mut(arena, child, walk);
+            }
+        },
+        CompactNode::Fenced { content, .. } => {
+            let ids: smallvec::SmallVec<[NodeId; 8]> =
+                arena.try_children(content).unwrap_or_default().into();
+            for &child in &ids {
+                if matches!(arena.try_node(child), Some(CompactNode::Middle(_))) {
+                    v.visit_fenced_separator_mut(arena, child);
+                } else {
+                    v.visit_node_mut(arena, child, walk);
+                }
+            }
+        },
 
-        fn visit_fenced_separator(&mut self, _: &AstArena, id: NodeId) {
-            self.0.push((id, true));
-        }
+        CompactNode::Subscript { base, sub } => {
+            v.visit_node_mut(arena, base, walk);
+            v.visit_node_mut(arena, sub, walk);
+        },
+        CompactNode::Superscript { base, sup } => {
+            v.visit_node_mut(arena, base, walk);
+            v.visit_node_mut(arena, sup, walk);
+        },
+        CompactNode::SubSup { base, sub, sup } => {
+            v.visit_node_mut(arena, base, walk);
+            v.visit_node_mut(arena, sub, walk);
+            v.visit_node_mut(arena, sup, walk);
+        },
+        CompactNode::PreScripts {
+            base,
+            pre_sub,
+            pre_sup,
+        } => {
+            v.visit_node_mut(arena, base, walk);
+            if pre_sub.is_some() {
+                v.visit_node_mut(arena, pre_sub, walk);
+            }
+            if pre_sup.is_some() {
+                v.visit_node_mut(arena, pre_sup, walk);
+            }
+        },
+
+        CompactNode::Overscript { base, over, .. } => {
+            v.visit_node_mut(arena, base, walk);
+            v.visit_node_mut(arena, over, walk);
+        },
+        CompactNode::Underscript { base, under, .. } => {
+            v.visit_node_mut(arena, base, walk);
+            v.visit_node_mut(arena, under, walk);
+        },
+        CompactNode::UnderOver {
+            base, under, over, ..
+        } => {
+            v.visit_node_mut(arena, base, walk);
+            v.visit_node_mut(arena, under, walk);
+            v.visit_node_mut(arena, over, walk);
+        },
+
+        CompactNode::Fraction { num, den, .. } => {
+            v.visit_node_mut(arena, num, walk);
+            v.visit_node_mut(arena, den, walk);
+        },
+        CompactNode::Sqrt(inner) => {
+            v.visit_node_mut(arena, inner, walk);
+        },
+        CompactNode::Root { index, radicand } => {
+            v.visit_node_mut(arena, index, walk);
+            v.visit_node_mut(arena, radicand, walk);
+        },
+
+        CompactNode::Nary { sub, sup, body, .. } => {
+            if sub.is_some() {
+                v.visit_node_mut(arena, sub, walk);
+            }
+            if sup.is_some() {
+                v.visit_node_mut(arena, sup, walk);
+            }
+            v.visit_node_mut(arena, body, walk);
+        },
+
+        CompactNode::Accent { base, .. } => {
+            v.visit_node_mut(arena, base, walk);
+        },
+
+        CompactNode::Array { cells, .. } => {
+            let ids: smallvec::SmallVec<[NodeId; 8]> =
+                arena.try_children(cells).unwrap_or_default().into();
+            for &cell_id in &ids {
+                v.visit_node_mut(arena, cell_id, walk);
+            }
+        },
+        CompactNode::AlignedCell { content, .. } | CompactNode::SpannedCell { content, .. } => {
+            v.visit_node_mut(arena, content, walk)
+        },
+
+        CompactNode::Phantom(inner, _)
+        | CompactNode::Boxed { content: inner, .. }
+        | CompactNode::Actuarial { content: inner, .. } => {
+            v.visit_node_mut(arena, inner, walk);
+        },
+        CompactNode::Reflect { content: inner, .. } => v.visit_node_mut(arena, inner, walk),
+        CompactNode::Cancel { content, .. }
+        | CompactNode::Scaled { content, .. }
+        | CompactNode::RaiseBox { content, .. } => {
+            v.visit_node_mut(arena, content, walk);
+        },
+        CompactNode::Color { content, .. } => {
+            v.visit_node_mut(arena, content, walk);
+        },
+        CompactNode::MathChoice {
+            display,
+            text,
+            script,
+            script_script,
+        } => {
+            v.visit_node_mut(arena, display, walk);
+            v.visit_node_mut(arena, text, walk);
+            v.visit_node_mut(arena, script, walk);
+            v.visit_node_mut(arena, script_script, walk);
+        },
+        CompactNode::MathAtom { content, .. } => {
+            v.visit_node_mut(arena, content, walk);
+        },
+        CompactNode::StructuredOperator { content, .. } => {
+            v.visit_node_mut(arena, content, walk);
+        },
     }
-    validate_compact_node(arena, id)?;
-    let mut order = Order(Vec::new());
-    trusted::walk_compact_node(&mut order, arena, id);
-    if include_root {
-        order.0.push((id, false));
-    }
-    for (node, separator) in order.0 {
-        super::check_compact_id(arena, node, true)?;
-        if separator {
-            v.visit_fenced_separator_mut(arena, node);
-        } else {
-            v.edit_node(arena, node);
-        }
-    }
-    validate_compact_node(arena, id)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::CompactNode;
     use crate::ast::*;
 
     struct NodeCounter {
@@ -241,9 +917,9 @@ mod tests {
     }
 
     impl Visitor for NodeCounter {
-        fn enter_node(&mut self, _node: &MathNode) -> bool {
+        fn visit_node(&mut self, node: &MathNode, walk: Walk) {
             self.count += 1;
-            true
+            walk_node(self, node, walk);
         }
     }
 
@@ -281,12 +957,13 @@ mod tests {
     fn mut_visitor_transforms() {
         struct DoubleNumbers;
         impl MutVisitor for DoubleNumbers {
-            fn edit_node(&mut self, node: &mut MathNode) {
+            fn visit_node_mut(&mut self, node: &mut MathNode, walk: Walk) {
                 if let MathNode::Number(s) = node
                     && let Ok(n) = s.parse::<i64>()
                 {
                     *s = (n * 2).to_string();
                 }
+                walk_node_mut(self, node, walk);
             }
         }
 
@@ -308,9 +985,9 @@ mod tests {
         }
 
         impl Visitor for FenceVisitor {
-            fn enter_node(&mut self, _node: &MathNode) -> bool {
+            fn visit_node(&mut self, node: &MathNode, walk: Walk) {
                 self.nodes += 1;
-                true
+                walk_node(self, node, walk);
             }
 
             fn visit_fenced_separator(&mut self, separator: &str) {
@@ -356,9 +1033,9 @@ mod tests {
     }
 
     impl CompactVisitor for CompactNodeCounter {
-        fn enter_node(&mut self, _arena: &AstArena, _id: NodeId) -> bool {
+        fn visit_node(&mut self, arena: &AstArena, id: NodeId, walk: Walk) {
             self.count += 1;
-            true
+            walk_compact_node(self, arena, id, walk);
         }
     }
 
@@ -398,7 +1075,7 @@ mod tests {
     fn compact_mut_visitor_transforms() {
         struct DoubleCompactNumbers;
         impl CompactMutVisitor for DoubleCompactNumbers {
-            fn edit_node(&mut self, arena: &mut AstArena, id: NodeId) {
+            fn visit_node_mut(&mut self, arena: &mut AstArena, id: NodeId, walk: Walk) {
                 if let CompactNode::Number(sid) = *arena.node(id) {
                     let s = arena.str_val(sid).to_owned();
                     if let Ok(n) = s.parse::<i64>() {
@@ -407,6 +1084,7 @@ mod tests {
                         *arena.node_mut_in_place(id) = CompactNode::Number(new_sid);
                     }
                 }
+                walk_compact_node_mut(self, arena, id, walk);
             }
         }
 
@@ -420,7 +1098,7 @@ mod tests {
             compact.arena.children(compact.roots).into();
         for &id in &root_ids {
             DoubleCompactNumbers
-                .visit_node_mut(&mut compact.arena, id)
+                .visit_root_mut(&mut compact.arena, id)
                 .unwrap();
         }
         let restored = compact.to_math_expr().unwrap();
@@ -436,9 +1114,9 @@ mod tests {
         }
 
         impl CompactVisitor for FenceVisitor {
-            fn enter_node(&mut self, _arena: &AstArena, _id: NodeId) -> bool {
+            fn visit_node(&mut self, arena: &AstArena, id: NodeId, walk: Walk) {
                 self.nodes += 1;
-                true
+                walk_compact_node(self, arena, id, walk);
             }
 
             fn visit_fenced_separator(&mut self, arena: &AstArena, id: NodeId) {
@@ -479,7 +1157,7 @@ mod tests {
         let mut edited = compact;
         let roots: smallvec::SmallVec<[NodeId; 8]> = edited.arena.children(edited.roots).into();
         for id in roots {
-            FenceEditor.visit_node_mut(&mut edited.arena, id).unwrap();
+            FenceEditor.visit_root_mut(&mut edited.arena, id).unwrap();
         }
         let restored = edited.to_math_expr().unwrap();
         let MathNode::Fenced { content, .. } = &restored.nodes[0] else {

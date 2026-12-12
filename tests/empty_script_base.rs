@@ -139,7 +139,7 @@ fn every_format_keeps_the_empty_base() {
             let written = convert(input, Format::LaTeX, format).unwrap();
             let back = convert(&written, format, Format::LaTeX).unwrap();
             assert_eq!(back, latex(input), "{input} via {format:?}");
-            let nodes = from_latex(&back).unwrap().expr().nodes;
+            let nodes = from_latex(&back).unwrap().expr().into_nodes();
             assert!(!x_is_a_script_base(&nodes), "{input} via {format:?}");
         }
     }

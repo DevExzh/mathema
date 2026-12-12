@@ -150,11 +150,15 @@ fuzz_target!(|bytes: &[u8]| {
     bounded!(mathema::write_compact_expr(&edited, Format::LaTeX, &config));
     bounded!(normalize_compact_expr(&mut expr.clone()));
     bounded!(CompactVisitor::visit_expr(&mut Walk, &expr));
-    bounded!(CompactVisitor::visit_node(&mut Walk, &expr.arena, id));
-    bounded!(CompactMutVisitor::visit_node_mut(
+    bounded!(CompactVisitor::visit_root(&mut Walk, &expr.arena, id));
+    bounded!(CompactMutVisitor::visit_root_mut(
         &mut Walk,
         &mut expr.arena.clone(),
         id
+    ));
+    bounded!(CompactMutVisitor::visit_expr_mut(
+        &mut Walk,
+        &mut expr.clone()
     ));
     bounded!(spacing::classify_node_c(&expr.arena, id));
     bounded!(layout::LayoutBuilder::new(style, &options).layout(&mut LayoutArena::new(), &expr));
@@ -196,6 +200,8 @@ fuzz_target!(|bytes: &[u8]| {
     if let Ok(mut heap) = RequestControl::with_max_work(2048).scope(|| expr.to_math_expr()) {
         if let Some(node) = heap.nodes.first() {
             bounded!(spacing::classify_node(node));
+            bounded!(Visitor::visit_root(&mut Walk, node));
+            bounded!(MutVisitor::visit_root_mut(&mut Walk, &mut node.clone()));
         }
         bounded!(Visitor::visit_expr(&mut Walk, &heap));
         bounded!(render::render_to_svg_text_with_diagnostics(&heap, &options));

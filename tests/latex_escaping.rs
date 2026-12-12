@@ -871,7 +871,7 @@ proptest! {
     fn any_characters_stay_characters(nodes in prop::collection::vec(arb_node(), 1..4)) {
         let mut normalized = expr(nodes.clone());
         normalize_expr(&mut normalized).unwrap();
-        for nodes in [nodes, normalized.nodes] {
+        for nodes in [nodes, normalized.into_nodes()] {
             let latex = write(nodes);
             prop_assert!(balanced(&latex), "unbalanced groups: {}", latex);
             let read = mathema::from_latex(&latex);
@@ -1031,7 +1031,7 @@ fn dropped_colors_keep_breaks_and_declarations_inside() {
             LatexReader::parse(r"\begin{array}{c}\textcolor{$}{a\\b}&c\end{array}", &config)
                 .unwrap()
                 .expr
-                .nodes
+                .into_nodes()
         ),
         r"\begin{array}{c} \mathord{a\\ b} & c \end{array}"
     );
@@ -1177,7 +1177,7 @@ fn dropped_colors_in_built_expressions() {
             ] {
                 let mut normal = expr(nodes.clone());
                 normalize_expr(&mut normal).unwrap();
-                let latex = write(normal.nodes);
+                let latex = write(normal.into_nodes());
                 // Read back and normalized, it is written the same.
                 let again =
                     mathema::convert(&latex, mathema::Format::LaTeX, mathema::Format::LaTeX)
@@ -2960,7 +2960,7 @@ fn text_boxes_hold_one_text() {
         r"\mbox{a\texttt{}b}",
         r"\text{a\KaTeX b}",
     ] {
-        let nodes = mathema::from_latex(source).unwrap().expr().nodes;
+        let nodes = mathema::from_latex(source).unwrap().expr().into_nodes();
         assert_eq!(format!("{nodes:?}").matches("Text(").count(), 1, "{source}");
     }
 }

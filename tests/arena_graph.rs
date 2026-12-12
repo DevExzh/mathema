@@ -66,11 +66,20 @@ fn small_stack_drop() {
     std::thread::Builder::new()
         .stack_size(64 * 1024)
         .spawn(|| {
-            let mut node = MathNode::LineBreak;
-            for _ in 0..100_000 {
-                node = MathNode::Sqrt(Box::new(node));
-            }
-            drop(node);
+            // A lone `MathNode` drops recursively; its owner does not.
+            let deep = || {
+                let mut node = MathNode::LineBreak;
+                for i in 0..100_000 {
+                    node = if i % 2 == 0 {
+                        MathNode::Sqrt(Box::new(node))
+                    } else {
+                        MathNode::Row(vec![MathNode::Number("1".into()), node])
+                    };
+                }
+                node
+            };
+            drop(MathExpr::inline(vec![deep(), deep()]));
+            deep().drop_iteratively();
         })
         .unwrap()
         .join()
@@ -135,15 +144,20 @@ fn every_traversal_rejects_before_expansion() {
         rejected(|| expr.to_math_expr());
         rejected(|| CompactParseResult::new(expr.clone()).to_parse_result());
         let mut copy = expr.clone();
-        rejected(|| copy.arena.add_attrs(id, &NodeAttrs::stretched()));
-        assert!(!copy.arena.has_attrs());
+        // `add_attrs` follows only lists and cells. On a bad one it changes
+        // nothing; elsewhere it ends after visiting each node once.
+        if copy.arena.add_attrs(id, &NodeAttrs::stretched()).is_err() {
+            assert!(!copy.arena.has_attrs());
+        }
+        let mut copy = expr.clone();
         rejected(|| normalize_compact_expr(&mut copy));
         assert_eq!(copy.roots, expr.roots);
         rejected(|| CompactVisitor::visit_expr(&mut Walk, &expr));
-        rejected(|| CompactVisitor::visit_node(&mut Walk, &expr.arena, id));
-        rejected(|| CompactMutVisitor::visit_node_mut(&mut Walk, &mut copy.arena, id));
-        rejected(|| visit::walk_compact_node(&mut Walk, &expr.arena, id));
-        rejected(|| visit::walk_compact_node_mut(&mut Walk, &mut copy.arena, id));
+        rejected(|| CompactVisitor::visit_root(&mut Walk, &expr.arena, id));
+        rejected(|| CompactMutVisitor::visit_root_mut(&mut Walk, &mut copy.arena, id));
+        rejected(|| CompactMutVisitor::visit_expr_mut(&mut Walk, &mut copy));
+        rejected(|| visit::walk_compact_expr(&mut Walk, &expr));
+        rejected(|| visit::walk_compact_expr_mut(&mut Walk, &mut copy));
     }
 }
 
@@ -255,8 +269,9 @@ fn cached_checks_respect_per_call_limits_roots_and_edits() {
             ..
         })
     ));
+    // 5 stored nodes, 8 handles: 18 occurrences beyond the stored size.
     assert!(matches!(
-        RequestControl::with_max_work(30).scope(|| expr.to_math_expr()),
+        RequestControl::with_max_work(17).scope(|| expr.to_math_expr()),
         Err(Error::LimitExceeded {
             kind: LimitKind::Work,
             ..
@@ -295,16 +310,24 @@ fn invalid_root_spans_and_direct_handles() {
 }
 
 #[test]
-fn edits_do_not_redirect_a_mutable_walk() {
-    struct MakeCycle(NodeId);
+fn a_mutable_walk_that_makes_a_cycle_ends() {
+    // Each edit points the node at the root, so the walk follows a cycle it
+    // made itself. It stops after `Walk::MAX_DEPTH` levels, and the next
+    // checked call rejects the cycle.
+    struct MakeCycle(NodeId, usize);
     impl CompactMutVisitor for MakeCycle {
-        fn edit_node(&mut self, arena: &mut AstArena, id: NodeId) {
+        fn visit_node_mut(&mut self, arena: &mut AstArena, id: NodeId, walk: visit::Walk) {
+            self.1 += 1;
             *arena.node_mut(id) = CompactNode::Sqrt(self.0);
+            visit::walk_compact_node_mut(self, arena, id, walk);
         }
     }
     let mut expr = doubled(3);
     let id = expr.arena.children(expr.roots)[0];
-    rejected(|| MakeCycle(id).visit_node_mut(&mut expr.arena, id));
+    let mut cycle = MakeCycle(id, 0);
+    cycle.visit_root_mut(&mut expr.arena, id).unwrap();
+    assert_eq!(cycle.1, visit::Walk::MAX_DEPTH + 1);
+    rejected(|| validate_compact_depth(&expr.arena, expr.roots));
 }
 
 #[test]
@@ -356,9 +379,9 @@ fn unit_fractions_and_macros_make_fresh_nodes_for_each_occurrence() {
     #[derive(Default)]
     struct Unique(std::collections::HashSet<NodeId>);
     impl CompactVisitor for Unique {
-        fn enter_node(&mut self, _: &AstArena, id: NodeId) -> bool {
+        fn visit_node(&mut self, arena: &AstArena, id: NodeId, walk: visit::Walk) {
             assert!(self.0.insert(id), "reused {id:?}");
-            true
+            visit::walk_compact_node(self, arena, id, walk);
         }
     }
     for input in [
@@ -509,4 +532,221 @@ fn latex_never_propagates_attributes_into_unused_colors() {
         .scope(|| LatexWriter::write_compact(&expr, &Config::default()))
         .unwrap();
     assert_eq!(latex, "x");
+}
+
+#[test]
+fn visitor_overrides_recurse_with_walk() {
+    // The documented pattern: override the hook, recurse with the walker.
+    struct Count(usize);
+    impl Visitor for Count {
+        fn visit_node(&mut self, node: &MathNode, walk: visit::Walk) {
+            self.0 += 1;
+            visit::walk_node(self, node, walk);
+        }
+    }
+    impl MutVisitor for Count {
+        fn visit_node_mut(&mut self, node: &mut MathNode, walk: visit::Walk) {
+            self.0 += 1;
+            visit::walk_node_mut(self, node, walk);
+        }
+    }
+    impl CompactVisitor for Count {
+        fn visit_node(&mut self, arena: &AstArena, id: NodeId, walk: visit::Walk) {
+            self.0 += 1;
+            visit::walk_compact_node(self, arena, id, walk);
+        }
+    }
+    impl CompactMutVisitor for Count {
+        fn visit_node_mut(&mut self, arena: &mut AstArena, id: NodeId, walk: visit::Walk) {
+            self.0 += 1;
+            visit::walk_compact_node_mut(self, arena, id, walk);
+        }
+    }
+    let parsed = mathema::from_latex(r"\frac{a+b}{c}").unwrap();
+    let mut expr = parsed.expr();
+    let mut c = Count(0);
+    Visitor::visit_expr(&mut c, &expr).unwrap();
+    assert_eq!(c.0, 6);
+    let mut c = Count(0);
+    MutVisitor::visit_expr_mut(&mut c, &mut expr).unwrap();
+    assert_eq!(c.0, 6);
+    let mut c = Count(0);
+    Visitor::visit_root(&mut c, &expr.nodes[0]).unwrap();
+    assert_eq!(c.0, 6);
+    let mut compact = parsed.compact_expr().clone();
+    let mut c = Count(0);
+    CompactVisitor::visit_expr(&mut c, &compact).unwrap();
+    assert_eq!(c.0, 6);
+    let mut c = Count(0);
+    CompactMutVisitor::visit_expr_mut(&mut c, &mut compact).unwrap();
+    assert_eq!(c.0, 6);
+    let root = compact.arena.children(compact.roots)[0];
+    let mut c = Count(0);
+    CompactVisitor::visit_root(&mut c, &compact.arena, root).unwrap();
+    assert_eq!(c.0, 6);
+}
+
+fn number(arena: &mut AstArena, text: &str) -> NodeId {
+    let text = arena.push_str(text);
+    arena.push_node(CompactNode::Number(text))
+}
+
+struct Double;
+impl CompactMutVisitor for Double {
+    fn visit_node_mut(&mut self, arena: &mut AstArena, id: NodeId, walk: visit::Walk) {
+        visit::walk_compact_node_mut(self, arena, id, walk);
+        if let CompactNode::Number(text) = *arena.node(id) {
+            let doubled = (arena.str_val(text).parse::<u32>().unwrap() * 2).to_string();
+            let text = arena.push_str(&doubled);
+            *arena.node_mut(id) = CompactNode::Number(text);
+        }
+    }
+}
+
+fn numbers(expr: &CompactExpr) -> Vec<String> {
+    let heap = expr.to_math_expr().unwrap();
+    let mut out = Vec::new();
+    let mut pending: Vec<&MathNode> = heap.nodes.iter().rev().collect();
+    while let Some(node) = pending.pop() {
+        match node {
+            MathNode::Number(text) => out.push(text.clone()),
+            MathNode::Row(nodes) => pending.extend(nodes.iter().rev()),
+            _ => {},
+        }
+    }
+    out
+}
+
+#[test]
+fn a_mutable_walk_edits_each_occurrence_of_a_shared_node_once() {
+    // `[a, b, a]` with a shared `a`: the heap tree it expands to has three
+    // nodes, and so does what the walk edits.
+    let mut arena = AstArena::new();
+    let a = number(&mut arena, "1");
+    let b = number(&mut arena, "1");
+    let roots = arena.push_children(&[a, b, a]).unwrap();
+    let mut expr = CompactExpr::new(arena, roots, DisplayStyle::Inline);
+    let mut heap = expr.to_math_expr().unwrap();
+    struct HeapDouble;
+    impl MutVisitor for HeapDouble {
+        fn visit_node_mut(&mut self, node: &mut MathNode, _: visit::Walk) {
+            if let MathNode::Number(text) = node {
+                *text = (text.parse::<u32>().unwrap() * 2).to_string();
+            }
+        }
+    }
+    HeapDouble.visit_expr_mut(&mut heap).unwrap();
+    Double.visit_expr_mut(&mut expr).unwrap();
+    assert_eq!(numbers(&expr), ["2", "2", "2"]);
+    assert_eq!(expr.to_math_expr().unwrap(), heap);
+
+    // Below a root, a node the subtree reaches twice is copied first.
+    let mut arena = AstArena::new();
+    let a = number(&mut arena, "1");
+    let list = arena.push_children(&[a, a]).unwrap();
+    let row = arena.push_node(CompactNode::Row(list));
+    let roots = arena.push_children(&[row]).unwrap();
+    let mut expr = CompactExpr::new(arena, roots, DisplayStyle::Inline);
+    Double.visit_root_mut(&mut expr.arena, row).unwrap();
+    assert_eq!(numbers(&expr), ["2", "2"]);
+}
+
+/// 16 tables of a spanning cell 65,000 columns wide: about 800 bytes of
+/// LaTeX, 1,040,000 padding slots shared by handle.
+fn wide_spans() -> String {
+    r"\begin{array}{c}\multicolumn{65000}{l}{x}\end{array}".repeat(16)
+}
+
+#[test]
+fn reader_padding_passes_on_every_route() {
+    let cfg = Config::default();
+    // (MathML's reader itself refuses 16 such tables, as on main.)
+    let mathml_span = format!(
+        "<math>{}</math>",
+        r#"<mtable><mtr><mtd columnspan="65000"><mi>x</mi></mtd></mtr></mtable>"#.repeat(15)
+    );
+    for parsed in [
+        mathema::from_latex(&wide_spans()).unwrap(),
+        mathema::from_mathml(&mathml_span).unwrap(),
+    ] {
+        // The conversion route.
+        parsed.to_mathml().unwrap();
+        // Every public compact route, on a fresh arena and a checked one.
+        for expr in [parsed.compact_expr().clone(), parsed.compact_expr().clone()] {
+            validate_compact_depth(&expr.arena, expr.roots).unwrap();
+            MathmlWriter::write_compact(&expr, &cfg).unwrap();
+            LatexWriter::write_compact(&expr, &cfg).unwrap();
+            expr.to_math_expr().unwrap();
+            let mut normalized = expr.clone();
+            normalize_compact_expr(&mut normalized).unwrap();
+            CompactVisitor::visit_expr(&mut Walk, &expr).unwrap();
+        }
+    }
+}
+
+#[cfg(feature = "render")]
+#[test]
+fn reader_padding_renders_on_every_route() {
+    let parsed = mathema::from_latex(&wide_spans()).unwrap();
+    parsed.to_svg().unwrap();
+    let expr = parsed.compact_expr();
+    let options = mathema::render::RenderOptions::default();
+    mathema::render::render_to_svg_standalone_compact(expr, &options).unwrap();
+    let mut arena = mathema::render::arena::LayoutArena::new();
+    mathema::render::layout::LayoutBuilder::new(
+        mathema::render::style::MathStyle::Display,
+        &options,
+    )
+    .layout(&mut arena, expr)
+    .unwrap();
+}
+
+/// Trees charge the public compact routes no more than main (2b39a7f4)
+/// needed at least: the reviewer's minimum budgets for a 300-term sum and a
+/// 60-by-30 matrix. Each call gets a fresh, unchecked arena.
+#[test]
+fn trees_fit_the_work_budgets_main_needed() {
+    let sum = r"\sum_{i=1}^{n} \frac{a_i^2 + b_i}{\sqrt{c_i}} ".repeat(300);
+    let row = (0..30)
+        .map(|j| format!("x_{j}"))
+        .collect::<Vec<_>>()
+        .join("&");
+    let table = format!(
+        r"\begin{{pmatrix}}{}\end{{pmatrix}}",
+        vec![row; 60].join(r"\\")
+    );
+    let fresh = |src: &str| mathema::from_latex(src).unwrap().compact_expr().clone();
+    let within = |budget: usize, call: &dyn Fn() -> Result<()>| {
+        RequestControl::with_max_work(budget).scope(call).unwrap();
+    };
+    let cfg = Config::default();
+    for (src, write, normalize, _render) in
+        [(&sum, 2722, 9301, 11230), (&table, 4896, 13267, 18289)]
+    {
+        let expr = fresh(src);
+        within(write, &|| {
+            MathmlWriter::write_compact(&expr, &cfg).map(drop)
+        });
+        let expr = fresh(src);
+        within(normalize, &|| normalize_compact_expr(&mut expr.clone()));
+        #[cfg(feature = "render")]
+        {
+            let expr = fresh(src);
+            within(_render, &|| {
+                mathema::render::render_to_svg_standalone_compact(&expr, &Default::default())
+                    .map(drop)
+            });
+        }
+    }
+}
+
+#[test]
+fn normalize_expr_keeps_wide_heap_rows() {
+    let row: Vec<MathNode> = (0..70_000)
+        .map(|i| MathNode::Number((i % 10).to_string()))
+        .collect();
+    let mut expr = MathExpr::inline(vec![MathNode::Row(row)]);
+    normalize_expr(&mut expr).unwrap();
+    // Adjacent digits merge into one number, as on the compact route.
+    assert!(matches!(expr.nodes.as_slice(), [MathNode::Number(n)] if n.len() == 70_000));
 }

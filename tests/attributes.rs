@@ -52,7 +52,7 @@ fn normalized(nodes: Vec<MathNode>) -> Vec<MathNode> {
     assert_eq!(heap, once);
     normalize_compact_expr(&mut expr).unwrap();
     assert_eq!(expr.to_math_expr().unwrap(), once);
-    once.nodes
+    once.into_nodes()
 }
 
 /// An MTEF 3 equation with a FULL record.
@@ -66,7 +66,7 @@ fn size3(points: i16) -> Vec<u8> {
 }
 
 fn nodes(bytes: &[u8]) -> Vec<MathNode> {
-    from_mtef_bytes(bytes).unwrap().expr().nodes
+    from_mtef_bytes(bytes).unwrap().expr().into_nodes()
 }
 
 /// A typesize record is the short way of specifying a SIZE record with nothing
@@ -147,12 +147,12 @@ fn sized_primes_are_scripts() {
         &[2, 130, b'\'', 0, 2, 130, b'\'', 0],
     ]
     .concat();
-    let MathNode::Superscript { ref sup, .. } = nodes(&mtef3(&content)).remove(0) else {
+    let MathNode::Superscript { sup, .. } = nodes(&mtef3(&content)).remove(0) else {
         panic!("{:?}", nodes(&mtef3(&content)));
     };
     let prime = || MathNode::Symbol(SymbolKind::Ordinary, "\u{2032}".into());
     assert_eq!(
-        **sup,
+        *sup,
         MathNode::Row(vec![
             sized(points(14, 1), prime()),
             sized(points(14, 1), prime())
@@ -322,15 +322,12 @@ fn sizes_keep_neighbours_apart() {
 #[test]
 fn scripts_on_nothing_take_their_size_along() {
     let script = |content| sized(points(20, 1), sub(MathNode::Row(vec![]), content));
-    let MathNode::PreScripts {
-        ref base,
-        ref pre_sub,
-        ..
-    } = normalized(vec![script(id("i")), id("x")]).remove(0)
+    let MathNode::PreScripts { base, pre_sub, .. } =
+        normalized(vec![script(id("i")), id("x")]).remove(0)
     else {
         panic!();
     };
-    assert_eq!(**base, id("x"));
+    assert_eq!(*base, id("x"));
     assert_eq!(pre_sub.as_deref(), Some(&sized(points(20, 1), id("i"))));
     // After a big operator the script keeps its empty base, as in TeX.
     let sum = MathNode::Symbol(SymbolKind::LargeOp, "\u{2211}".into());
@@ -355,7 +352,7 @@ fn what_a_size_around_a_list_is_given_to() {
     let given = compact(vec![sized(points(20, 1), list)])
         .to_math_expr()
         .unwrap()
-        .nodes;
+        .into_nodes();
     assert_eq!(
         given,
         [*row(vec![
@@ -370,7 +367,7 @@ fn what_a_size_around_a_list_is_given_to() {
         None,
         false,
     );
-    let given = compact(vec![table]).to_math_expr().unwrap().nodes;
+    let given = compact(vec![table]).to_math_expr().unwrap().into_nodes();
     let MathNode::Array { rows, .. } = &given[0] else {
         panic!("{given:?}");
     };
@@ -615,7 +612,7 @@ fn a_sized_operator_name_with_side_scripts_in_omml() {
         run("lim", r#"<w:sz w:val="40"/>"#),
         run("n", "")
     );
-    let nodes = from_omml(&omml).unwrap().expr().nodes;
+    let nodes = from_omml(&omml).unwrap().expr().into_nodes();
     let text = format!("{nodes:?}");
     let [MathNode::Subscript { base, .. }] = &nodes[..] else {
         panic!("{text}");

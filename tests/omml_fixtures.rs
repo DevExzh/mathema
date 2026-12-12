@@ -1,6 +1,6 @@
 //! Round trips and schema validation for the Word and PowerPoint fixtures.
 
-use mathema::ast::visit::MutVisitor;
+use mathema::ast::visit::{MutVisitor, Walk, walk_node_mut};
 use mathema::ast::{ColumnAlign, MathAtomType, MathNode, TextStyle};
 use mathema::reader::Reader;
 use mathema::reader::omml::OmmlReader;
@@ -22,7 +22,7 @@ fn fixture(name: &str) -> String {
 fn nodes(para: &OmmlParagraph) -> Vec<Vec<MathNode>> {
     para.equations
         .iter()
-        .map(|e| e.to_math_expr().unwrap().nodes)
+        .map(|e| e.to_math_expr().unwrap().into_nodes())
         .collect()
 }
 
@@ -30,14 +30,15 @@ fn nodes(para: &OmmlParagraph) -> Vec<Vec<MathNode>> {
 fn drop_expected_colors(nodes: &mut [MathNode]) {
     struct DropColors;
     impl MutVisitor for DropColors {
-        fn edit_node(&mut self, node: &mut MathNode) {
+        fn visit_node_mut(&mut self, node: &mut MathNode, walk: Walk) {
             while let MathNode::Color { content, .. } = node {
                 *node = std::mem::replace(content.as_mut(), MathNode::Row(Vec::new()));
             }
+            walk_node_mut(self, node, walk);
         }
     }
     for node in nodes {
-        DropColors.visit_node_mut(node).unwrap();
+        DropColors.visit_root_mut(node).unwrap();
     }
 }
 
@@ -251,7 +252,7 @@ fn single_expression_api_round_trips_fixtures() {
         let out1 = <OmmlWriter as mathema::writer::Writer>::write(&first.expr, &config).unwrap();
         check_schema(&out1);
         let second = OmmlReader::parse(&out1, &config).unwrap();
-        let mut expected = first.expr.nodes;
+        let mut expected = first.expr.into_nodes();
         drop_expected_colors(&mut expected);
         assert_eq!(expected, second.expr.nodes, "{name}\n{out1}");
     }

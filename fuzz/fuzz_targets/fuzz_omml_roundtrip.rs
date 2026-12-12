@@ -15,7 +15,7 @@ use libfuzzer_sys::fuzz_target;
 use mathema::ast::MathNode;
 use mathema::ast::compact::CompactExpr;
 use mathema::ast::normalize::normalize_compact_expr;
-use mathema::ast::visit::{MutVisitor, Visitor};
+use mathema::ast::visit::{MutVisitor, Visitor, Walk, walk_node, walk_node_mut};
 use mathema::error::Config;
 use mathema::reader::Reader;
 use mathema::reader::omml::OmmlReader;
@@ -28,9 +28,11 @@ use mathema::{Format, convert};
 fn has_unwritten(expr: &CompactExpr) -> bool {
     struct Finder(bool);
     impl Visitor for Finder {
-        fn enter_node(&mut self, node: &MathNode) -> bool {
+        fn visit_node(&mut self, node: &MathNode, walk: Walk) {
             self.0 |= matches!(node, MathNode::Color { .. });
-            !self.0
+            if !self.0 {
+                walk_node(self, node, walk);
+            }
         }
     }
     let mut finder = Finder(expr.arena.has_attrs());
@@ -100,9 +102,11 @@ fn drawn(expr: &CompactExpr) -> Option<Vec<char>> {
 fn applies_function(expr: &CompactExpr) -> bool {
     struct Finder(bool);
     impl Visitor for Finder {
-        fn enter_node(&mut self, node: &MathNode) -> bool {
+        fn visit_node(&mut self, node: &MathNode, walk: Walk) {
             self.0 |= matches!(node, MathNode::Symbol(_, text) if text.contains('\u{2061}'));
-            !self.0
+            if !self.0 {
+                walk_node(self, node, walk);
+            }
         }
     }
     let mut finder = Finder(false);
@@ -115,12 +119,12 @@ fn applies_function(expr: &CompactExpr) -> bool {
 fn colors_are_content(read: &CompactExpr, written: &str) {
     struct Uncolor;
     impl MutVisitor for Uncolor {
-        fn edit_node(&mut self, node: &mut MathNode) {
+        fn visit_node_mut(&mut self, node: &mut MathNode, walk: Walk) {
             while let MathNode::Color { content, .. } = node {
                 let content = std::mem::replace(&mut **content, MathNode::Row(Vec::new()));
                 *node = content;
             }
-
+            walk_node_mut(self, node, walk);
         }
     }
     let mut plain = read.to_math_expr().unwrap();

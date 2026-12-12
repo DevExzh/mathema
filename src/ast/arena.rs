@@ -124,7 +124,7 @@ struct AttrStore(HashMap<NodeId, NodeAttrs, super::compact::NodeIdBuildHasher>);
 /// arena is dropped at the end of the pipeline.
 #[derive(Debug, Clone)]
 pub struct AstArena {
-    pub(super) checked: std::sync::OnceLock<Box<super::CheckedGraph>>,
+    pub(super) checked: super::GraphCache,
     nodes: Vec<CompactNode>,
     /// Reader-wide cap on nodes created in this arena. `usize::MAX` disables
     /// the parser-only cap for ordinary caller-built arenas.
@@ -554,8 +554,12 @@ impl AstArena {
     // ── Safe accessors (bounds-checked) ────────────────────────────────
 
     /// Return a shared reference to the node identified by `id`.
-    /// This indexes the arena and panics for an invalid handle. Use
-    /// [`Self::try_node`] for unverified indices.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `id` is [`NodeId::NONE`] or not below
+    /// [`node_count`](Self::node_count). Use [`Self::try_node`] for a handle
+    /// that did not come from this arena.
     #[inline]
     pub fn node(&self, id: NodeId) -> &CompactNode {
         &self.nodes[id.index()]
@@ -590,12 +594,16 @@ impl AstArena {
     }
 
     /// Return a mutable reference to the node identified by `id`.
-    /// This indexes the arena and panics for an invalid handle. Use
-    /// [`Self::try_node_mut`] for unverified indices.
     ///
     /// What is written there can be another node altogether, so the node's
     /// typesetting attributes are removed; see [`attrs`](Self::attrs) and
     /// [`add_attrs`](Self::add_attrs) to keep them.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `id` is [`NodeId::NONE`] or not below
+    /// [`node_count`](Self::node_count). Use [`Self::try_node_mut`] for a
+    /// handle that did not come from this arena.
     #[inline]
     pub fn node_mut(&mut self, id: NodeId) -> &mut CompactNode {
         if let Some(store) = &mut self.attrs {
@@ -636,7 +644,7 @@ impl AstArena {
     /// cannot be identified as foreign. Handles remain local to their arena.
     #[inline]
     pub fn try_node_mut_in_place(&mut self, id: NodeId) -> Option<&mut CompactNode> {
-        self.checked.take();
+        self.checked.clear();
         id.is_some()
             .then(|| self.nodes.get_mut(id.index()))
             .flatten()
@@ -646,7 +654,7 @@ impl AstArena {
     /// what it is.
     #[inline]
     pub(crate) fn node_mut_in_place(&mut self, id: NodeId) -> &mut CompactNode {
-        self.checked.take();
+        self.checked.clear();
         &mut self.nodes[id.index()]
     }
 
@@ -659,7 +667,7 @@ impl AstArena {
     /// Every node in the arena, reachable or not, to change in place.
     #[inline]
     pub(crate) fn nodes_mut(&mut self) -> &mut [CompactNode] {
-        self.checked.take();
+        self.checked.clear();
         &mut self.nodes
     }
 
@@ -681,7 +689,7 @@ impl AstArena {
     /// preserving its source metadata when normalization unwraps a group or
     /// elides an empty script field.
     pub(crate) fn replace_from(&mut self, destination: NodeId, source: NodeId) {
-        self.checked.take();
+        self.checked.clear();
         if destination == source {
             return;
         }
@@ -742,7 +750,36 @@ impl AstArena {
             return id;
         }
         let mut node = self.nodes[id.index()];
-        match &mut node {
+        self.copy_handles(&mut node);
+        let copy = self.push_node(node);
+        if self.node_overflow || self.size_overflow {
+            // Refused: the id is that of an existing node.
+            return copy;
+        }
+        if let Some(attrs) = self.attrs(id).cloned() {
+            self.attrs.get_or_insert_default().0.insert(copy, attrs);
+        }
+        self.copy_provenance(id, copy);
+        if let Some(span) = self.source_range(id) {
+            self.source_ranges
+                .get_or_insert_with(Default::default)
+                .insert(copy, span);
+        }
+        if let Some(metadata) = self
+            .table_metadata
+            .as_ref()
+            .and_then(|store| store.get(&id).cloned())
+        {
+            self.table_metadata
+                .get_or_insert_with(Default::default)
+                .insert(copy, metadata);
+        }
+        copy
+    }
+
+    /// Replace each child handle of `node` with a copy of its subtree.
+    fn copy_handles(&mut self, node: &mut CompactNode) {
+        match node {
             CompactNode::Number(_)
             | CompactNode::Identifier(_)
             | CompactNode::Operator { .. }
@@ -836,30 +873,27 @@ impl AstArena {
                 *content = self.copy_subtree(*content);
             },
         }
-        let copy = self.push_node(node);
-        if self.node_overflow || self.size_overflow {
-            // Refused: the id is that of an existing node.
-            return copy;
-        }
-        if let Some(attrs) = self.attrs(id).cloned() {
-            self.attrs.get_or_insert_default().0.insert(copy, attrs);
-        }
-        self.copy_provenance(id, copy);
-        if let Some(span) = self.source_range(id) {
-            self.source_ranges
-                .get_or_insert_with(Default::default)
-                .insert(copy, span);
-        }
-        if let Some(metadata) = self
-            .table_metadata
-            .as_ref()
-            .and_then(|store| store.get(&id).cloned())
-        {
-            self.table_metadata
-                .get_or_insert_with(Default::default)
-                .insert(copy, metadata);
-        }
-        copy
+    }
+
+    /// Copy the subtree below `id` so that it no longer shares a node with
+    /// any other part of the arena; `id` itself is kept, with its metadata.
+    /// The arena must have been validated. Leaves `id` unchanged when the
+    /// copies would exceed the arena's limits.
+    pub(crate) fn copy_below(&mut self, id: NodeId) -> crate::Result<()> {
+        let mut node = *self.node(id);
+        self.clear_node_limit();
+        self.copy_handles(&mut node);
+        self.check_limits()?;
+        *self.node_mut_in_place(id) = node;
+        Ok(())
+    }
+
+    /// [`Self::copy_span`] for a validated root list, checking the limits.
+    pub(crate) fn copy_roots(&mut self, roots: NodeSpan) -> crate::Result<NodeSpan> {
+        self.clear_node_limit();
+        let copies = self.copy_span(roots);
+        self.check_limits()?;
+        Ok(copies)
     }
 
     /// Copy each subtree of a list into a new list (an empty list is kept).
@@ -904,12 +938,75 @@ impl AstArena {
     /// attributes of a `Row`, which is only a list, go to each of its
     /// children, so that rows can be opened and unwrapped freely.
     ///
-    /// Validates the subtree before changing any attributes. Cycles and bad
-    /// handles return [`crate::Error::Unsupported`]. See
-    /// [`super::validate_compact_depth_with`] for depth and expansion limits.
+    /// # Errors
+    ///
+    /// The attributes follow lists and table cells only. A bad node or list
+    /// handle or a cycle on that path returns [`crate::Error::Unsupported`]
+    /// before any attribute changes. A node the path reaches twice gets its
+    /// attributes once.
     pub fn add_attrs(&mut self, id: NodeId, attrs: &NodeAttrs) -> crate::Result<()> {
-        super::validate_compact_node(self, id)?;
-        self.add_attrs_trusted(id, attrs);
+        let invalid =
+            |what: &str| crate::Error::Unsupported(format!("invalid compact AST: {what}"));
+        // Depth-first over the path: `false` on entry, `true` on exit.
+        let mut open = std::collections::HashMap::new();
+        let mut pending = vec![(id, false)];
+        let mut twice = false;
+        while let Some((next, exit)) = pending.pop() {
+            if exit {
+                open.insert(next, false);
+                continue;
+            }
+            match open.get(&next) {
+                Some(true) => return Err(invalid("cyclic node reference")),
+                Some(false) => {
+                    twice = true;
+                    continue;
+                },
+                None => {},
+            }
+            open.insert(next, true);
+            pending.push((next, true));
+            let node = *self
+                .try_node(next)
+                .ok_or_else(|| invalid("node reference belongs to another arena"))?;
+            match node {
+                CompactNode::Row(span) => pending.extend(
+                    self.try_children(span)
+                        .ok_or_else(|| invalid("child span is outside its arena"))?
+                        .iter()
+                        .map(|&child| (child, false)),
+                ),
+                CompactNode::AlignedCell { content, .. }
+                | CompactNode::SpannedCell { content, .. } => pending.push((content, false)),
+                _ => {},
+            }
+        }
+        let seen: Vec<NodeId> = open.into_keys().collect();
+        if !twice {
+            self.add_attrs_trusted(id, attrs);
+            return Ok(());
+        }
+        // A node reached twice gets its attributes once.
+        let valid = NodeAttrs {
+            size: attrs.size.filter(|size| size.is_valid()),
+            glyph_size: attrs.glyph_size.filter(|size| size.is_valid()),
+            stretchy: attrs.stretchy,
+        };
+        let inner = NodeAttrs {
+            glyph_size: None,
+            ..valid.clone()
+        };
+        for next in seen {
+            let attrs = if next == id { &valid } else { &inner };
+            if !matches!(
+                self.node(next),
+                CompactNode::Row(_)
+                    | CompactNode::AlignedCell { .. }
+                    | CompactNode::SpannedCell { .. }
+            ) {
+                self.add_attrs_trusted(next, attrs);
+            }
+        }
         Ok(())
     }
 
@@ -1347,8 +1444,12 @@ impl AstArena {
     }
 
     /// Return the slice of child `NodeId`s covered by `span`.
-    /// This indexes the arena and panics for an invalid span. Use
-    /// [`Self::try_children`] for unverified spans.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `span` ends past [`children_count`](Self::children_count).
+    /// Use [`Self::try_children`] for a span that did not come from this
+    /// arena.
     #[inline]
     pub fn children(&self, span: NodeSpan) -> &[NodeId] {
         let start = span.start() as usize;
@@ -1368,8 +1469,12 @@ impl AstArena {
     }
 
     /// Return the interned string identified by `id`.
-    /// This indexes the arena and panics for an invalid handle. Use
-    /// [`Self::try_str_val`] for unverified indices.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `id` is neither [`StrId::EMPTY`] nor below
+    /// [`string_count`](Self::string_count). Use
+    /// [`Self::try_str_val`] for a handle that did not come from this arena.
     #[inline]
     pub fn str_val(&self, id: StrId) -> &str {
         if id == StrId::EMPTY {
@@ -1467,10 +1572,7 @@ impl AstArena {
     /// Total heap bytes owned by this arena (excluding the `AstArena` struct itself).
     #[must_use]
     pub fn heap_bytes(&self) -> usize {
-        self.checked
-            .get()
-            .map_or(0, |_| size_of::<super::CheckedGraph>())
-            + self.nodes.capacity() * size_of::<CompactNode>()
+        self.nodes.capacity() * size_of::<CompactNode>()
             + self.provenance.heap_bytes()
             + self.source_ranges.as_ref().map_or(0, |ranges| {
                 size_of::<HashMap<NodeId, Span>>() + ranges.capacity() * size_of::<(NodeId, Span)>()

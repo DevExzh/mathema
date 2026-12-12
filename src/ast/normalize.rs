@@ -23,12 +23,27 @@ type Step<T> = std::result::Result<T, Box<crate::error::Error>>;
 ///    APPLICATION, or its argument, after it, with a neighbour.
 /// 4. Remove empty Rows from node lists
 ///
-/// Returns a depth or capacity error without changing `expr` if the tree
-/// cannot be represented or normalized within the compact AST limits.
+/// # Errors
+///
+/// A tree deeper than [`MAX_AST_DEPTH`](super::MAX_AST_DEPTH) returns
+/// [`Error::LimitExceeded`](crate::Error::LimitExceeded) with
+/// [`LimitKind::Depth`](crate::LimitKind::Depth) and is left unchanged. A
+/// tree within that depth always normalizes, however wide its lists.
 pub fn normalize_expr(expr: &mut MathExpr) -> crate::Result<()> {
-    let mut compact = CompactExpr::from_math_expr(expr)?;
-    normalize_compact_expr_trusted(&mut compact)?;
-    *expr = compact.to_math_expr()?;
+    super::validate_ast_depth(expr)?;
+    // The compact normalizer is the one conversion uses. Attributes have
+    // their place in the compact tree: around a list they are those of what
+    // it holds, and what leaves its node takes them along. A group opens
+    // only if it holds ordinary atoms, which the compact tree decides. The
+    // heap pass is left for a tree the arena cannot hold (a list longer than
+    // a compact span). The depth check above bounds its recursion.
+    if let Ok(mut compact) = CompactExpr::from_math_expr_after_validation(expr)
+        && normalize_compact_expr_trusted(&mut compact).is_ok()
+    {
+        *expr = compact.to_math_expr_trusted();
+        return Ok(());
+    }
+    normalize_nodes_depth(&mut expr.nodes, 0);
     Ok(())
 }
 
@@ -102,6 +117,11 @@ fn applies_to_next(arena: &AstArena, id: NodeId) -> bool {
     matches!(*arena.node(id), CompactNode::Symbol(_, sid) if arena.str_val(sid) == "\u{2061}")
 }
 
+/// Heap form of [`applies_to_next`].
+fn applies_to_next_math(node: &MathNode) -> bool {
+    matches!(node, MathNode::Symbol(_, text) if text == "\u{2061}")
+}
+
 /// Whether the nodes at `at` and `at + 1` of a list of `len` nodes stay apart
 /// because one of them is a part of a function application, `applies(i)`
 /// telling whether node `i` is U+2061: U+2061 just before the first makes it
@@ -116,6 +136,111 @@ fn applies_to_next(arena: &AstArena, id: NodeId) -> bool {
 /// written reads back the same.
 pub(crate) fn parts_application(len: usize, at: usize, applies: impl Fn(usize) -> bool) -> bool {
     at.checked_sub(1).is_some_and(&applies) || at + 2 < len && applies(at + 2)
+}
+
+/// For each node of a heap list but the last, whether it and the next stay
+/// apart by [`parts_application`] under `rules`.
+fn parted_applications_math(nodes: &[MathNode], rules: Rules) -> Vec<bool> {
+    (0..nodes.len().saturating_sub(1))
+        .map(|at| {
+            rules.keeps_arguments
+                && parts_application(nodes.len(), at, |i| applies_to_next_math(&nodes[i]))
+        })
+        .collect()
+}
+
+fn normalize_nodes_depth(nodes: &mut Vec<MathNode>, depth: usize) {
+    normalize_nodes_depth_with_identifiers(nodes, depth, Rules::DEFAULT);
+}
+
+fn normalize_nodes_depth_with_identifiers(nodes: &mut Vec<MathNode>, depth: usize, rules: Rules) {
+    normalize_nodes_keeping_breaks(nodes, depth, rules, false);
+}
+
+/// Normalize a heap table cell. A line break in it stays inside a group, as a
+/// bare `\\` would end the table row when written (see
+/// [`normalize_array_cell`]).
+fn normalize_array_cell_math(cell: &mut Vec<MathNode>, depth: usize, rules: Rules) {
+    normalize_nodes_keeping_breaks(cell, depth, rules, true);
+    // The cell already scopes a lone group's size.
+    if let [MathNode::Row(inner)] = cell.as_mut_slice()
+        && inner
+            .iter()
+            .any(|node| matches!(node, MathNode::SizeSwitch(_)))
+        && !inner.contains(&MathNode::LineBreak)
+    {
+        *cell = std::mem::take(inner);
+    }
+    for node in cell {
+        if matches!(node, MathNode::LineBreak) {
+            *node = MathNode::Row(vec![MathNode::LineBreak]);
+        }
+    }
+}
+
+fn normalize_nodes_keeping_breaks(
+    nodes: &mut Vec<MathNode>,
+    depth: usize,
+    rules: Rules,
+    keep_break_groups: bool,
+) {
+    // Phase 1: recursively normalize each child
+    if rules.identifiers == Identifiers::Joined {
+        normalize_in_name_math(nodes, depth, rules);
+    } else {
+        for node in nodes.iter_mut() {
+            normalize_node_depth_with_identifiers(node, depth, rules);
+        }
+    }
+
+    // Phase 2: flatten Row children into the parent list
+    let mut flattened = Vec::with_capacity(nodes.len());
+    for node in nodes.drain(..) {
+        match node {
+            MathNode::Row(children)
+                if rules.keeps_arguments && flattened.last().is_some_and(applies_to_next_math) =>
+            {
+                flattened.push(MathNode::Row(children));
+            },
+            MathNode::Row(children) if children.is_empty() => {
+                // Phase 4: remove empty Rows
+            },
+            MathNode::Row(children)
+                if is_idotsint_math(&children)
+                    || children.iter().any(is_declaration_math)
+                    || keep_break_groups && children.contains(&MathNode::LineBreak) =>
+            {
+                // Explicit groups containing a direct style declaration must
+                // remain grouped so the declaration cannot leak to siblings.
+                flattened.push(MathNode::Row(children));
+            },
+            MathNode::Row(children) => {
+                // Flatten
+                for child in children {
+                    flattened.push(child);
+                }
+            },
+            other => flattened.push(other),
+        }
+    }
+
+    let mut settled = settle_nodes(flattened, rules);
+    // A group that is nobody's argument is opened as any other is, again where
+    // what it held moves the arguments; all are if that goes on.
+    let (mut all, mut passes) = (false, 0);
+    while rules.keeps_arguments && open_groups_math(&mut settled, keep_break_groups, all) {
+        if rules.identifiers == Identifiers::Joined {
+            // In a name what was in an argument is now in the name.
+            normalize_in_name_math(&mut settled, depth, rules);
+        }
+        settled = settle_nodes(settled, rules);
+        if all {
+            break;
+        }
+        passes += 1;
+        all = passes == OPENING_PASSES;
+    }
+    *nodes = settled;
 }
 
 /// The most n-ary operators nested as bodies of one another that a list is
@@ -494,6 +619,154 @@ fn operator_body_chain(
     Some(body)
 }
 
+/// Normalize the nodes of a list in a name: the argument of a function there
+/// is no part of the name.
+fn normalize_in_name_math(nodes: &mut [MathNode], depth: usize, rules: Rules) {
+    let arguments = arguments(nodes.iter().map(role_math));
+    for (node, argument) in nodes.iter_mut().zip(arguments) {
+        let rules = if argument { rules.beside() } else { rules };
+        normalize_node_depth_with_identifiers(node, depth, rules);
+    }
+}
+
+/// Heap form of [`opens`].
+fn opens_math(node: &MathNode, keep_break_groups: bool) -> bool {
+    matches!(node, MathNode::Row(children)
+        if !is_idotsint_math(children)
+            && !children.iter().any(is_declaration_math)
+            && !(keep_break_groups && children.contains(&MathNode::LineBreak)))
+}
+
+/// Heap form of [`open_groups`].
+fn open_groups_math(nodes: &mut Vec<MathNode>, keep_break_groups: bool, all: bool) -> bool {
+    if !nodes.iter().any(|node| matches!(node, MathNode::Row(_))) {
+        return false;
+    }
+    let arguments = arguments(nodes.iter().map(role_math));
+    let stray = |i: usize, node: &MathNode| !arguments[i] && opens_math(node, keep_break_groups);
+    if !nodes.iter().enumerate().any(|(i, node)| stray(i, node)) {
+        return false;
+    }
+    let mut opened = Vec::with_capacity(nodes.len());
+    for (i, node) in std::mem::take(nodes).into_iter().enumerate() {
+        if !all && !stray(i, &node) {
+            opened.push(node);
+            continue;
+        }
+        let mut pending = vec![(node, true)];
+        while let Some((node, outer)) = pending.pop() {
+            match node {
+                MathNode::Row(_) if (outer || all) && opens_math(&node, keep_break_groups) => {
+                    if let MathNode::Row(children) = node {
+                        pending.extend(children.into_iter().rev().map(|child| (child, false)));
+                    }
+                },
+                node => opened.push(node),
+            }
+        }
+    }
+    *nodes = opened;
+    true
+}
+
+/// The phases of normalization that join the nodes of a flat list.
+fn settle_nodes(mut flattened: Vec<MathNode>, rules: Rules) -> Vec<MathNode> {
+    // Phase 2b: drop zero-width spaces (see the compact normalizer).
+    // (A group here is an argument, or holds something.)
+    flattened.retain(|node| matches!(node, MathNode::Row(_)) || !is_zero_space_math(node));
+
+    // Phase 3: merge adjacent Text nodes with the same style, but not into
+    // the name or the argument of a function (see `parts_application`).
+    let parted = parted_applications_math(&flattened, rules);
+    let mut merged = Vec::with_capacity(flattened.len());
+    for (at, node) in flattened.into_iter().enumerate() {
+        if let MathNode::Text(style, ref text) = node
+            && at > 0
+            && !parted[at - 1]
+            && let Some(MathNode::Text(prev_style, prev_text)) = merged.last_mut()
+            && *prev_style == style
+        {
+            prev_text.push_str(text);
+            continue;
+        }
+        merged.push(node);
+    }
+
+    // Phase 3b: merge adjacent Number nodes
+    let mut final_nodes = Vec::with_capacity(merged.len());
+    let mut number_dots = None;
+    let parted = parted_applications_math(&merged, rules);
+    for (at, node) in merged.into_iter().enumerate() {
+        let node_dots = match &node {
+            MathNode::Number(num) => number_decimal_points(num),
+            _ => None,
+        };
+        if let MathNode::Number(ref num) = node
+            && at > 0
+            && !parted[at - 1]
+            && let Some(MathNode::Number(prev_num)) = final_nodes.last_mut()
+            && let (Some(previous_dots), Some(node_dots)) = (number_dots, node_dots)
+            && previous_dots + node_dots <= 1
+        {
+            prev_num.push_str(num);
+            number_dots = Some(previous_dots + node_dots);
+            continue;
+        }
+        number_dots = node_dots;
+        final_nodes.push(node);
+    }
+
+    // Phase 3c: merge adjacent ASCII Identifier nodes of an operator's name.
+    let merged_ids = if rules.identifiers == Identifiers::Joined {
+        let mut merged_ids = Vec::with_capacity(final_nodes.len());
+        let parted = parted_applications_math(&final_nodes, rules);
+        for (at, node) in final_nodes.into_iter().enumerate() {
+            if let MathNode::Identifier(ref text) = node
+                && at > 0
+                && !parted[at - 1]
+                && let Some(MathNode::Identifier(prev_text)) = merged_ids.last_mut()
+                && prev_text.is_ascii()
+                && text.is_ascii()
+            {
+                prev_text.push_str(text);
+                continue;
+            }
+            merged_ids.push(node);
+        }
+        merged_ids
+    } else {
+        final_nodes
+    };
+
+    // Phase 4: an empty-base script leads the next node, after a big
+    // operator or a function name too, as in TeX (see
+    // `normalize_compact_span`).
+    let mut coalesced: Vec<MathNode> = Vec::with_capacity(merged_ids.len());
+    for node in merged_ids.into_iter().rev() {
+        if is_empty_base_script_math(&node) {
+            while coalesced.last().is_some_and(|next| {
+                can_take_prescripts_math(next)
+                    && !matches!(next, MathNode::Row(_))
+                    && is_effectively_empty_math(next)
+            }) {
+                coalesced.pop();
+            }
+        }
+        if is_empty_base_script_math(&node)
+            && coalesced
+                .last()
+                .is_some_and(|next| can_be_led_math(next, rules))
+        {
+            let next = coalesced.pop().unwrap_or(MathNode::Row(Vec::new()));
+            coalesced.push(lead_math(node, next));
+            continue;
+        }
+        coalesced.push(node);
+    }
+    coalesced.reverse();
+    coalesced
+}
+
 /// Adjacent number tokens can be merged only when their concatenation is a
 /// token accepted by the LaTeX number parser. Keeping a second decimal point
 /// in one node makes the writer emit an ambiguous token that reparses with a
@@ -518,6 +791,92 @@ fn number_decimal_points(text: &str) -> Option<usize> {
         }
     }
     Some(dots)
+}
+
+fn is_effectively_empty_math(node: &MathNode) -> bool {
+    match node {
+        MathNode::Row(children) => children.iter().all(is_effectively_empty_math),
+        // Empty styled and color wrappers are transparent when they occur as
+        // script arguments. Explicit writable color bases are handled by the
+        // separate empty-base predicate below.
+        MathNode::Styled(_, children) => children.iter().all(is_effectively_empty_math),
+        MathNode::Color { content, .. } => is_effectively_empty_math(content),
+        MathNode::Scaled { content, .. } => is_effectively_empty_math(content),
+        MathNode::Space(width) | MathNode::ExplicitSpace { width, .. } => width.num == 0,
+        MathNode::Subscript { base, sub } => {
+            is_effectively_empty_math(base) && is_effectively_empty_math(sub)
+        },
+        MathNode::Superscript { base, sup } => {
+            is_effectively_empty_math(base) && is_effectively_empty_math(sup)
+        },
+        MathNode::SubSup { base, sub, sup } => {
+            is_effectively_empty_math(base)
+                && is_effectively_empty_math(sub)
+                && is_effectively_empty_math(sup)
+        },
+        MathNode::PreScripts {
+            base,
+            pre_sub,
+            pre_sup,
+        } => {
+            is_effectively_empty_math(base)
+                && pre_sub.as_deref().is_none_or(is_effectively_empty_math)
+                && pre_sup.as_deref().is_none_or(is_effectively_empty_math)
+        },
+        _ => false,
+    }
+}
+
+/// Collapse a script node whose subscript and/or superscript argument is
+/// effectively empty.  This mirrors `flatten_empty_script` for the high-level
+/// AST so the two normalization paths stay equivalent.
+fn flatten_empty_script_math(node: &mut MathNode) {
+    let is_candidate = match node {
+        MathNode::Subscript { sub, .. } => is_effectively_empty_math(sub),
+        MathNode::Superscript { sup, .. } => is_effectively_empty_math(sup),
+        MathNode::SubSup { .. } => true,
+        _ => false,
+    };
+    if !is_candidate {
+        return;
+    }
+
+    // Take ownership via a temporary dummy value so we can inspect and rebuild.
+    match std::mem::replace(node, MathNode::Row(vec![])) {
+        MathNode::Subscript { base, .. } | MathNode::Superscript { base, .. } => {
+            *node = *base;
+        },
+        MathNode::SubSup { base, sub, sup } => {
+            let sub_empty = is_effectively_empty_math(&sub);
+            let sup_empty = is_effectively_empty_math(&sup);
+            *node = if sub_empty && sup_empty {
+                *base
+            } else if sub_empty {
+                MathNode::Superscript {
+                    base,
+                    sup: Box::new(*sup),
+                }
+            } else if sup_empty {
+                MathNode::Subscript {
+                    base,
+                    sub: Box::new(*sub),
+                }
+            } else {
+                MathNode::SubSup { base, sub, sup }
+            };
+        },
+        other => *node = other,
+    }
+}
+
+fn is_empty_base_script_math(node: &MathNode) -> bool {
+    matches!(
+        node,
+        MathNode::Subscript { base, .. }
+            | MathNode::Superscript { base, .. }
+            | MathNode::SubSup { base, .. }
+            if is_empty_script_base_math(base)
+    )
 }
 
 /// Whether a heap node is an implicit empty script base. Expressible colors
@@ -556,6 +915,305 @@ pub(crate) fn is_function_name(name: &str) -> bool {
     is_limit_function(name) || crate::unicode::symbols::is_operator_command(name)
 }
 
+/// Heap form of `is_idotsint_row`.
+fn is_idotsint_math(nodes: &[MathNode]) -> bool {
+    let is = |node: &MathNode, kind, text: &str| matches!(peel_attributes(node), MathNode::Symbol(k, t) if *k == kind && t == text);
+    matches!(nodes, [first, dots, last]
+        if is(first, SymbolKind::LargeOp, "\u{222B}")
+            && is(dots, SymbolKind::Ordinary, "\u{22EF}")
+            && is(last, SymbolKind::LargeOp, "\u{222B}"))
+}
+
+/// Whether a node can be the base of leading scripts. Mirrors
+/// `can_take_prescripts` for compact nodes.
+fn can_take_prescripts_math(node: &MathNode) -> bool {
+    match peel_attributes(node) {
+        MathNode::PreScripts { .. }
+        | MathNode::Symbol(SymbolKind::Close, _)
+        | MathNode::Space(_)
+        | MathNode::ExplicitSpace { .. }
+        | MathNode::StyleSwitch(_)
+        | MathNode::SizeSwitch(_)
+        | MathNode::LineBreak => false,
+        MathNode::Row(children) => !children.iter().any(is_declaration_math),
+        _ => true,
+    }
+}
+
+/// Whether `node`, or what its attributes are on, is a zero-width space or a
+/// group that normalization emptied.
+fn is_zero_space_math(node: &MathNode) -> bool {
+    match peel_attributes(node) {
+        MathNode::Space(width) | MathNode::ExplicitSpace { width, .. } => width.num == 0,
+        MathNode::Row(nodes) => nodes.is_empty(),
+        _ => false,
+    }
+}
+
+/// The node under typesetting attributes.
+fn peel_attributes(mut node: &MathNode) -> &MathNode {
+    while let MathNode::Attributed { content, .. } = node {
+        node = content;
+    }
+    node
+}
+
+/// Whether an empty-base script becomes a leading script of `next`, or of the
+/// first node of a group kept for its line break (see `leading_scripts_on`).
+fn can_be_led_math(next: &MathNode, rules: Rules) -> bool {
+    match next {
+        MathNode::Row(nodes) if nodes.contains(&MathNode::LineBreak) => nodes
+            .first()
+            .is_some_and(|first| can_be_led_math(first, rules)),
+        _ => {
+            can_take_prescripts_math(next)
+                && !is_empty_base_script_math(next)
+                && !(rules.keeps_arguments && applies_to_next_math(next))
+        },
+    }
+}
+
+fn lead_math(script: MathNode, next: MathNode) -> MathNode {
+    match next {
+        MathNode::Row(mut nodes) if nodes.contains(&MathNode::LineBreak) => {
+            if let Some(first) = nodes.first_mut() {
+                *first = lead_math(script, std::mem::replace(first, MathNode::Row(Vec::new())));
+            }
+            MathNode::Row(nodes)
+        },
+        next => make_prescripts_math(script, next),
+    }
+}
+
+/// Make an empty-base script a leading script of `base`.
+fn make_prescripts_math(script: MathNode, base: MathNode) -> MathNode {
+    let (pre_sub, pre_sup) = match script {
+        MathNode::Subscript { sub, .. } => (Some(sub), None),
+        MathNode::Superscript { sup, .. } => (None, Some(sup)),
+        MathNode::SubSup { sub, sup, .. } => (Some(sub), Some(sup)),
+        other => return MathNode::Row(vec![other, base]),
+    };
+    MathNode::PreScripts {
+        base: Box::new(base),
+        pre_sub,
+        pre_sup,
+    }
+}
+
+fn normalize_node_depth_with_identifiers(node: &mut MathNode, depth: usize, rules: Rules) {
+    // Stop recursing if AST is pathologically deep
+    if depth > super::MAX_AST_DEPTH {
+        return;
+    }
+    let d = depth + 1;
+    match node {
+        // What carries attributes stays apart from its neighbours. It is no
+        // level of its own, as in `check_node_depth`.
+        MathNode::Attributed { content, .. } => {
+            let nested = matches!(**content, MathNode::Attributed { .. });
+            let depth = if nested { d } else { depth };
+            normalize_node_depth_with_identifiers(content, depth, rules);
+        },
+        MathNode::Row(children) => {
+            normalize_nodes_depth_with_identifiers(children, d, rules);
+            // Unwrap single-child Row, except for an empty declaration group:
+            // `{"\scriptstyle"}` must not leak into the following sibling.
+            if children.len() == 1
+                && !children.first().is_some_and(is_declaration_math)
+                && let Some(child) = children.pop()
+            {
+                *node = child;
+            }
+        },
+
+        MathNode::Fenced { content, .. }
+            if matches!(content.as_slice(), [FencedItem::Element(MathNode::Row(group))]
+                if matches!(group.as_slice(), [fraction] if is_fence_sized_fraction_math(fraction))) =>
+        {
+            // The group keeps the fences from being the fraction's own (see
+            // `fenced_group_fraction`).
+            if let [FencedItem::Element(MathNode::Row(group))] = content.as_mut_slice() {
+                normalize_node_depth_with_identifiers(&mut group[0], d + 1, rules);
+            }
+        },
+
+        MathNode::Fenced { content, .. } => {
+            // As in the compact normalizer, what is between middle delimiters
+            // is a row.
+            let mut items = Vec::with_capacity(content.len());
+            let mut row = Vec::new();
+            for item in content.drain(..) {
+                match item {
+                    FencedItem::Element(node) => row.push(node),
+                    middle => {
+                        normalize_nodes_depth_with_identifiers(&mut row, d, rules);
+                        items.extend(row.drain(..).map(FencedItem::Element));
+                        items.push(middle);
+                    },
+                }
+            }
+            normalize_nodes_depth_with_identifiers(&mut row, d, rules);
+            items.extend(row.into_iter().map(FencedItem::Element));
+            *content = items;
+        },
+
+        MathNode::Subscript { base, sub } => {
+            normalize_node_depth_with_identifiers(base, d, rules);
+            normalize_node_depth_with_identifiers(sub, d, rules.beside());
+            flatten_empty_script_math(node);
+        },
+        MathNode::Superscript { base, sup } => {
+            normalize_node_depth_with_identifiers(base, d, rules);
+            normalize_node_depth_with_identifiers(sup, d, rules.beside());
+            flatten_empty_script_math(node);
+        },
+        MathNode::SubSup { base, sub, sup } => {
+            normalize_node_depth_with_identifiers(base, d, rules);
+            normalize_node_depth_with_identifiers(sub, d, rules.beside());
+            normalize_node_depth_with_identifiers(sup, d, rules.beside());
+            flatten_empty_script_math(node);
+        },
+        MathNode::PreScripts {
+            base,
+            pre_sub,
+            pre_sup,
+        } => {
+            normalize_node_depth_with_identifiers(base, d, rules);
+            if let Some(s) = pre_sub {
+                normalize_node_depth_with_identifiers(s, d, rules.beside());
+            }
+            if let Some(s) = pre_sup {
+                normalize_node_depth_with_identifiers(s, d, rules.beside());
+            }
+        },
+
+        MathNode::Overscript { base, over, .. } => {
+            normalize_node_depth_with_identifiers(base, d, rules);
+            normalize_node_depth_with_identifiers(over, d, rules.beside());
+        },
+        MathNode::Underscript { base, under, .. } => {
+            normalize_node_depth_with_identifiers(base, d, rules);
+            normalize_node_depth_with_identifiers(under, d, rules.beside());
+        },
+        MathNode::UnderOver {
+            base, under, over, ..
+        } => {
+            normalize_node_depth_with_identifiers(base, d, rules);
+            normalize_node_depth_with_identifiers(under, d, rules.beside());
+            normalize_node_depth_with_identifiers(over, d, rules.beside());
+        },
+
+        MathNode::Fraction { num, den, .. } => {
+            normalize_node_depth_with_identifiers(num, d, rules.beside());
+            normalize_node_depth_with_identifiers(den, d, rules.beside());
+        },
+        MathNode::Sqrt(inner) => {
+            normalize_node_depth_with_identifiers(inner, d, rules);
+        },
+        MathNode::Root { index, radicand } => {
+            normalize_node_depth_with_identifiers(index, d, rules.beside());
+            normalize_node_depth_with_identifiers(radicand, d, rules);
+        },
+
+        MathNode::Nary { sub, sup, body, .. } => {
+            if let Some(s) = sub {
+                normalize_node_depth_with_identifiers(s, d, rules.beside());
+            }
+            if let Some(s) = sup {
+                normalize_node_depth_with_identifiers(s, d, rules.beside());
+            }
+            normalize_node_depth_with_identifiers(body, d, rules.beside());
+        },
+
+        MathNode::Accent { base, .. } => {
+            normalize_node_depth_with_identifiers(base, d, rules);
+        },
+
+        MathNode::Array { rows, .. }
+        | MathNode::Matrix { rows, .. }
+        | MathNode::NativeArray { rows, .. } => {
+            for row in rows.iter_mut() {
+                for cell in row.iter_mut() {
+                    normalize_array_cell_math(cell, d, rules.beside());
+                }
+            }
+        },
+        MathNode::AlignedCell { content, .. } | MathNode::SpannedCell { content, .. } => {
+            // Preserve identifier atom boundaries while retaining every other
+            // normalization phase for the cell's math list.
+            match content.as_mut() {
+                MathNode::Row(children) => {
+                    normalize_nodes_depth_with_identifiers(children, d, rules);
+                },
+                node => normalize_node_depth_with_identifiers(node, d, rules),
+            }
+        },
+
+        MathNode::Phantom(inner, _)
+        | MathNode::Boxed { content: inner, .. }
+        | MathNode::Actuarial { content: inner, .. } => {
+            normalize_node_depth_with_identifiers(inner, d, rules);
+        },
+        MathNode::Reflect { content: inner, .. } => {
+            normalize_node_depth_with_identifiers(inner, d, rules)
+        },
+        MathNode::Cancel { content, .. } => {
+            normalize_node_depth_with_identifiers(content, d, rules);
+        },
+        MathNode::Scaled { content, .. } | MathNode::RaiseBox { content, .. } => {
+            normalize_node_depth_with_identifiers(content, d, rules);
+        },
+        MathNode::Styled(_, children) => {
+            normalize_nodes_depth_with_identifiers(children, d, rules);
+            // The font command's braces scope a lone style group (see the
+            // compact normalizer).
+            if let [MathNode::Row(inner)] = children.as_mut_slice()
+                && inner.iter().any(is_declaration_math)
+            {
+                *children = std::mem::take(inner);
+            }
+        },
+        MathNode::Color { content, .. } => normalize_node_depth_with_identifiers(content, d, rules),
+        MathNode::MathChoice {
+            display,
+            text,
+            script,
+            script_script,
+        } => {
+            normalize_node_depth_with_identifiers(display, d, rules);
+            normalize_node_depth_with_identifiers(text, d, rules);
+            normalize_node_depth_with_identifiers(script, d, rules);
+            normalize_node_depth_with_identifiers(script_script, d, rules);
+        },
+        MathNode::MathAtom { content, .. } => {
+            normalize_node_depth_with_identifiers(content, d, rules);
+        },
+        MathNode::StructuredOperator { content, .. } => {
+            normalize_node_depth_with_identifiers(content, d, rules.in_name());
+        },
+        // The command itself is kept as written; its argument groups are
+        // normalized as groups, never merged into each other or the row.
+        MathNode::UndefinedCommand { arguments, .. } => {
+            for argument in arguments {
+                normalize_nodes_depth_with_identifiers(argument, d, rules);
+            }
+        },
+
+        // Leaf nodes: nothing to normalize
+        MathNode::Number(_)
+        | MathNode::Identifier(_)
+        | MathNode::Operator(_)
+        | MathNode::Symbol(_, _)
+        | MathNode::Text(_, _)
+        | MathNode::Space(_)
+        | MathNode::ExplicitSpace { .. }
+        | MathNode::Rule { .. }
+        | MathNode::StyleSwitch(_)
+        | MathNode::SizeSwitch(_)
+        | MathNode::LineBreak => {},
+    }
+}
+
 // ── Compact arena-based normalization ──────────────────────────────────
 
 /// Normalize a compact expression in place.
@@ -579,11 +1237,11 @@ pub fn normalize_compact_expr(expr: &mut CompactExpr) -> crate::error::Result<()
     // mutate anything. Work on a clone so a fallible normalization (for
     // example, flattening a list past an arena limit) also leaves the caller's
     // expression untouched on error.
-    let shared =
-        super::validate_compact_graph(&expr.arena, expr.roots, super::MAX_AST_DEPTH, None)?;
-    let mut normalized = tree_for_rewrite(expr, shared)?;
+    let graph = super::validate_compact_graph(&expr.arena, expr.roots, super::MAX_AST_DEPTH, None)?;
+    let mut normalized = tree_for_rewrite(expr, graph)?;
+    // The rewrite of a checked tree is a tree within the same limits, so it
+    // needs no second check.
     normalize_compact_expr_trusted(&mut normalized)?;
-    super::validate_compact_depth(&normalized.arena, normalized.roots)?;
     *expr = normalized;
     Ok(())
 }
@@ -994,6 +1652,17 @@ fn role(arena: &AstArena, id: NodeId) -> Role {
         CompactNode::Row(span) if span.is_empty() => Role::Empty,
         CompactNode::Space(width) if width == Rational::zero() => Role::Nothing,
         _ if applies_to_next(arena, id) => Role::Application,
+        _ => Role::Other,
+    }
+}
+
+/// Heap form of [`role`].
+fn role_math(node: &MathNode) -> Role {
+    match node {
+        MathNode::StyleSwitch(_) => Role::Nothing,
+        MathNode::Row(nodes) if nodes.is_empty() => Role::Empty,
+        node if is_zero_space_math(node) => Role::Nothing,
+        node if applies_to_next_math(node) => Role::Application,
         _ => Role::Other,
     }
 }
@@ -1590,6 +2259,17 @@ fn is_fence_sized_fraction(arena: &AstArena, id: NodeId) -> bool {
     matches!(
         *arena.node(id),
         CompactNode::Fraction {
+            kind: FractionKind::NoBar | FractionKind::Delimited,
+            ..
+        }
+    )
+}
+
+/// Heap form of [`is_fence_sized_fraction`].
+fn is_fence_sized_fraction_math(node: &MathNode) -> bool {
+    matches!(
+        node,
+        MathNode::Fraction {
             kind: FractionKind::NoBar | FractionKind::Delimited,
             ..
         }
@@ -2198,6 +2878,11 @@ fn is_declaration(node: CompactNode) -> bool {
         node,
         CompactNode::StyleSwitch(_) | CompactNode::SizeScale(_)
     )
+}
+
+/// Heap counterpart of [`is_declaration`].
+fn is_declaration_math(node: &MathNode) -> bool {
+    matches!(node, MathNode::StyleSwitch(_) | MathNode::SizeSwitch(_))
 }
 
 /// Normalize a `Row` node in place: normalize its list, then (with `unwrap`)

@@ -379,7 +379,7 @@ fn large_operator_before_a_declaration_and_infix_is_the_numerator() {
         );
     }
     for input in [r"\sum_i \color{red} a \over b", r"\sum_i \bf a \over b"] {
-        let nodes = from_latex(input).unwrap().expr().nodes;
+        let nodes = from_latex(input).unwrap().expr().into_nodes();
         let [MathNode::Fraction { num, .. }] = nodes.as_slice() else {
             panic!("{input}: {nodes:?}");
         };

@@ -59,7 +59,7 @@ fn paragraph_round_trips_with_its_functions() {
     let nodes = |p: &mathema::OmmlParagraph| {
         p.equations
             .iter()
-            .map(|e| e.to_math_expr().unwrap().nodes)
+            .map(|e| e.to_math_expr().unwrap().into_nodes())
             .collect::<Vec<_>>()
     };
     assert_eq!(nodes(&first), nodes(&second), "{out1}");

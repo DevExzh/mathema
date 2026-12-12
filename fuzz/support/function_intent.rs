@@ -39,8 +39,8 @@ pub fn check(expr: &CompactExpr, config: &Config) {
         },
     };
     let (plain_nodes, marked_nodes) = (
-        from_plain.expr.to_math_expr().unwrap().nodes,
-        from_marked.expr.to_math_expr().unwrap().nodes,
+        from_plain.expr.to_math_expr().unwrap().into_nodes(),
+        from_marked.expr.to_math_expr().unwrap().into_nodes(),
     );
     assert_eq!(
         plain_nodes, marked_nodes,

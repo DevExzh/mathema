@@ -4690,7 +4690,10 @@ mod tests {
 
     fn parse(input: &str) -> Vec<MathNode> {
         let config = Config::default();
-        UnicodeMathReader::parse(input, &config).unwrap().expr.nodes
+        UnicodeMathReader::parse(input, &config)
+            .unwrap()
+            .expr
+            .into_nodes()
     }
 
     #[test]

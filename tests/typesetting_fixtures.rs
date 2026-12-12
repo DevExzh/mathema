@@ -35,7 +35,7 @@ fn a_logical_size_is_used_only_while_it_matches_the_drawn_one() {
 /// What the preview pictures of these equations show is in the README.
 #[test]
 fn mtef_sizes_are_those_of_the_preview_pictures() {
-    let nodes = |name| from_mtef_bytes(&fixture(name)).unwrap().expr().nodes;
+    let nodes = |name| from_mtef_bytes(&fixture(name)).unwrap().expr().into_nodes();
     assert_eq!(
         nodes("govdocs-v5-size-points"),
         [sized(points(12, 1), id("r"))]

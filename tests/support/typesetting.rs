@@ -65,13 +65,14 @@ pub(crate) mod drawn {
 
 /// The expression without its sizes.
 pub(crate) fn strip(expr: &CompactExpr) -> CompactExpr {
-    use mathema::ast::visit::MutVisitor;
+    use mathema::ast::visit::{MutVisitor, Walk, walk_node_mut};
     struct Strip;
     impl MutVisitor for Strip {
-        fn edit_node(&mut self, node: &mut MathNode) {
+        fn visit_node_mut(&mut self, node: &mut MathNode, walk: Walk) {
             while let MathNode::Attributed { content, .. } = node {
                 *node = (**content).clone();
             }
+            walk_node_mut(self, node, walk);
         }
     }
     let mut heap = expr.to_math_expr().unwrap();

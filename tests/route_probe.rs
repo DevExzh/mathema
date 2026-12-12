@@ -1,4 +1,4 @@
-use mathema::ast::visit::Visitor;
+use mathema::ast::visit::{Visitor, Walk, walk_node};
 use mathema::ast::{MathExpr, MathNode};
 use mathema::{
     Format, convert, convert_with_diagnostics, from_latex, from_mathml, from_omml,
@@ -12,13 +12,13 @@ fn has_prescript_base(expr: &MathExpr, expected: &str) -> bool {
     }
 
     impl Visitor for Search<'_> {
-        fn enter_node(&mut self, node: &MathNode) -> bool {
+        fn visit_node(&mut self, node: &MathNode, walk: Walk) {
             if let MathNode::PreScripts { base, .. } = node
                 && matches!(base.as_ref(), MathNode::Identifier(name) if name == self.expected)
             {
                 self.found = true;
             }
-            true
+            walk_node(self, node, walk);
         }
     }
 
@@ -38,7 +38,7 @@ fn has_box_colors(expr: &MathExpr, background: &str, border: Option<&str>) -> bo
     }
 
     impl Visitor for Search<'_> {
-        fn enter_node(&mut self, node: &MathNode) -> bool {
+        fn visit_node(&mut self, node: &MathNode, walk: Walk) {
             if let MathNode::Boxed {
                 bg_color,
                 border_color,
@@ -49,7 +49,7 @@ fn has_box_colors(expr: &MathExpr, background: &str, border: Option<&str>) -> bo
             {
                 self.found = true;
             }
-            true
+            walk_node(self, node, walk);
         }
     }
 
@@ -66,14 +66,14 @@ fn space_width_em(expr: &MathExpr) -> f64 {
     struct Sum(f64);
 
     impl Visitor for Sum {
-        fn enter_node(&mut self, node: &MathNode) -> bool {
+        fn visit_node(&mut self, node: &MathNode, walk: Walk) {
             match node {
                 MathNode::Space(width) | MathNode::ExplicitSpace { width, .. } => {
                     self.0 += width.as_f64();
                 },
                 _ => {},
             }
-            true
+            walk_node(self, node, walk);
         }
     }
 

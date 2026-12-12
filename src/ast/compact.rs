@@ -1458,10 +1458,9 @@ fn reconstruct_bare_node(arena: &AstArena, id: NodeId) -> MathNode {
                     if let MathNode::SpannedCell { span, .. } = &mut value {
                         *span = width as u16;
                     }
-                    row.push(if let MathNode::Row(nodes) = &mut value {
-                        std::mem::take(nodes)
-                    } else {
-                        vec![value]
+                    row.push(match value {
+                        MathNode::Row(nodes) => nodes,
+                        node => vec![node],
                     });
                     authored_count += 1;
                     column += width;

@@ -673,7 +673,7 @@ mod review {
         )
         .unwrap();
         (
-            from_mtef_bytes(&bytes).unwrap().expr().nodes,
+            from_mtef_bytes(&bytes).unwrap().expr().into_nodes(),
             diagnostics.into_iter().map(|d| d.message).collect(),
         )
     }
@@ -1067,7 +1067,7 @@ mod review {
             plain.to_unicode_math().unwrap()
         );
         let omml = read.to_omml().unwrap();
-        let back = from_omml(&omml).unwrap().expr().nodes;
+        let back = from_omml(&omml).unwrap().expr().into_nodes();
         assert_eq!(back, [id("Q"), id("R")]);
     }
 

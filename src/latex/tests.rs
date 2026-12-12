@@ -5059,7 +5059,7 @@ fn reflectbox_accepts_text_accents_and_letters() {
         (r"\reflectbox{\v c}", "č"),
         (r"\reflectbox{\'e}", "é"),
     ] {
-        let nodes = crate::from_latex(input).unwrap().expr().nodes;
+        let nodes = crate::from_latex(input).unwrap().expr().into_nodes();
         assert!(
             matches!(&nodes[..], [MathNode::Reflect { content, .. }]
                 if matches!(&**content, MathNode::Text(_, text) if text == expected)),
@@ -5489,7 +5489,7 @@ fn zero_width_limit_of_bare_integral_is_not_set() {
         let mut parsed = LatexReader::parse_compact(input, &config).unwrap();
         normalize_compact_expr(&mut parsed.expr).unwrap();
         let written = LatexWriter::write_compact(&parsed.expr, &config).unwrap();
-        (parsed.expr.to_math_expr().unwrap().nodes, written)
+        (parsed.expr.to_math_expr().unwrap().into_nodes(), written)
     };
     for (input, written) in [
         (r"\intop_{\mkern0mu}x", r"\int x"),

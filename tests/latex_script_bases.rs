@@ -27,7 +27,7 @@ fn configs() -> [Config; 3] {
 fn check(nodes: Vec<MathNode>) -> Result<(), String> {
     let mut normalized = MathExpr::new(nodes.clone(), DisplayStyle::default());
     normalize_expr(&mut normalized).unwrap();
-    for nodes in [nodes, normalized.nodes] {
+    for nodes in [nodes, normalized.into_nodes()] {
         let expr = MathExpr::new(nodes, DisplayStyle::default());
         for config in configs() {
             let Ok(latex) = LatexWriter::write(&expr, &config) else {
