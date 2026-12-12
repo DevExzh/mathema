@@ -470,40 +470,271 @@ mod render {
     }
 
     #[cfg(feature = "raster")]
+    fn assert_different_ink(two: &[u8], three: &[u8]) {
+        let two = tiny_skia::Pixmap::decode_png(two).unwrap();
+        let three = tiny_skia::Pixmap::decode_png(three).unwrap();
+        // These digits have the same advance. Changing the operand must
+        // affect the drawn pixels on the same canvas.
+        assert_eq!(two.width(), three.width());
+        assert_eq!(two.height(), three.height());
+        assert!(
+            two.pixels() != three.pixels(),
+            "changing the operand had no effect"
+        );
+    }
+
+    #[cfg(feature = "raster")]
     #[test]
     fn deepest_operands_change_the_png() {
         use raster::{RasterOptions, render_to_image};
 
         for ((shape, source, input), (_, _, other)) in
-            boundary(0, 'x').into_iter().zip(boundary(0, 'z'))
+            boundary(0, '2').into_iter().zip(boundary(0, '3'))
         {
             on_budget(format!("{shape} → compact PNG"), || {
                 let png = |bytes| parse(source, bytes).unwrap().to_png().unwrap();
-                assert!(
-                    png(&input) != png(&other),
-                    "changing the operand had no effect"
-                );
+                assert_different_ink(&png(&input), &png(&other));
             });
             on_budget(format!("{shape} → heap PNG"), || {
                 let png = |bytes| {
                     let expr = read_heap(source, bytes).unwrap();
                     render_to_image(&expr, &RasterOptions::default()).unwrap()
                 };
-                assert!(
-                    png(&input) != png(&other),
-                    "changing the operand had no effect"
-                );
+                assert_different_ink(&png(&input), &png(&other));
             });
         }
     }
 
-    fn heap_tree(depth: usize, operand: &str) -> MathExpr {
+    fn attributed(node: MathNode) -> MathNode {
         use mathema::ast::{FontSize, NodeAttrs, Rational};
+        let size = NodeAttrs::with_size(FontSize::Points(Rational::new(12, 1)));
+        MathNode::attributed(size, node)
+    }
+
+    fn multiline_array(node: MathNode) -> MathNode {
+        let cell = vec![node, MathNode::LineBreak, MathNode::Identifier("y".into())];
+        MathNode::array(
+            vec![mathema::ast::ColumnAlign::Center],
+            vec![vec![cell]],
+            None,
+            false,
+        )
+    }
+
+    #[test]
+    fn deepest_multiline_cells_fit_box_walks() {
+        use mathema::ast::Rational;
+
+        // Each array adds a grid, a stack of lines, and a horizontal box.
+        // Exercise the full chain both during layout (scaling) and afterwards.
+        let cells = |operand: &str| {
+            (1..MAX_AST_DEPTH).fold(MathNode::Identifier(operand.into()), |node, _| {
+                multiline_array(node)
+            })
+        };
+        on_budget("scaled multiline array → SVG".into(), || {
+            let scaled = MathNode::scaled(Rational::new(1, 2), cells("x"));
+            // Use the heap path directly. Converting the cells to compact
+            // Rows would push this particular tree past the compact limit.
+            let heap = MathExpr::inline(vec![scaled]);
+            let options = RenderOptions::default();
+            let root = layout_expr(&heap, MathStyle::Text, &options).unwrap();
+            assert_text(&emit_svg(&root, &options).unwrap());
+        });
+        #[cfg(feature = "raster")]
+        on_budget("multiline array → PNG with diagnostics".into(), || {
+            let png = |operand| {
+                let expr = MathExpr::inline(vec![multiline_array(cells(operand))]);
+                raster::render_to_image_with_diagnostics(&expr, &raster::RasterOptions::default())
+                    .unwrap()
+                    .0
+            };
+            assert_different_ink(&png("2"), &png("3"));
+        });
+    }
+
+    #[test]
+    fn compact_arrays_can_contain_cells_without_rows() {
+        use mathema::ast::{ColumnAlign, FontSize, NodeAttrs, Rational};
+
+        on_budget("compact arrays with direct cells → SVG".into(), || {
+            let mut arena = AstArena::new();
+            let name = arena.push_str("x");
+            let mut node = arena.push_node(CompactNode::Identifier(name));
+            let center = arena.push_node(CompactNode::ColAlign(ColumnAlign::Center));
+            let columns = arena.push_children(&[center]).unwrap();
+            let size = NodeAttrs::with_size(FontSize::Points(Rational::new(12, 1)));
+            for _ in 0..MAX_AST_DEPTH {
+                let cells = arena.push_children(&[node]).unwrap();
+                node = arena.push_node(CompactNode::array(
+                    columns, cells, 1, 100, false, false, 0, 0,
+                ));
+                arena.add_attrs(node, &size);
+            }
+            let roots = arena.push_children(&[node]).unwrap();
+            check_compact(&CompactExpr::new(arena, roots, DisplayStyle::Inline));
+        });
+    }
+
+    #[test]
+    fn wrappers_and_containers_at_max_depth() {
+        use MathNode as M;
+        use mathema::ast::{
+            AccentPosition, BoxShape, ColumnAlign::Center, FencedItem, FractionKind, LimitStyle,
+            MathAtomType, MatrixKind, OperatorNameForm, PhantomKind, Rational, StrokeKind,
+            TextStyle, validate_ast_depth_with, validate_compact_depth_with,
+        };
+
+        fn y() -> M {
+            M::Identifier("y".into())
+        }
+
+        fn one_cell(n: M) -> Vec<Vec<Vec<M>>> {
+            // A lone alignment override replaces the compact cell's Row.
+            // Keep the ordinary Row for a consistent two-edge compact path.
+            let cell = if matches!(n, M::AlignedCell { .. } | M::SpannedCell { .. }) {
+                vec![n, y()]
+            } else {
+                vec![n]
+            };
+            vec![vec![cell]]
+        }
+
+        // Each cost is the number of AST edges down to the previous node.
+        // In particular a size on each of 128 arrays still fits at depth 128.
+        type Wrap = fn(M) -> M;
+        let wrappers: &[(&str, usize, Wrap)] = &[
+            ("bare", 0, |n| n),
+            ("attributed", 0, attributed),
+            ("row", 1, |n| M::Row(vec![n])),
+            ("style and size", 1, |n| {
+                M::Row(vec![M::StyleSwitch(1), M::SizeSwitch(3), n])
+            }),
+            ("styled", 1, |n| M::Styled(TextStyle::Normal, vec![n])),
+            ("color", 1, |n| M::color("red".into(), n)),
+            ("atom", 1, |n| M::math_atom(MathAtomType::Ord, n)),
+            ("operator", 1, |n| {
+                M::structured_operator(n, OperatorNameForm::Unstarred)
+            }),
+            ("aligned cell", 1, |n| M::aligned_cell(Center, n)),
+            ("spanned cell", 1, |n| {
+                M::spanned_cell(Center, 1, vec![], vec![], n)
+            }),
+            ("phantom", 1, |n| {
+                M::Phantom(Box::new(n), PhantomKind::SmashBoth)
+            }),
+            ("reflect", 1, |n| M::reflect(n, false)),
+            ("box", 1, |n| M::boxed(n, None, None, BoxShape::Framed)),
+            ("actuarial", 1, |n| M::actuarial(n, false)),
+            ("cancel", 1, |n| M::cancel(StrokeKind::Cross, n)),
+            ("scaled", 1, |n| M::scaled(Rational::new(1, 1), n)),
+            ("raise", 1, |n| {
+                M::raise_box(Rational::new(0, 1), None, None, n)
+            }),
+            ("accent", 1, |n| {
+                M::accent(n, '\u{302}', AccentPosition::Above, true)
+            }),
+            ("sqrt", 1, |n| M::Sqrt(Box::new(n))),
+        ];
+        // Compaction adds a Row to each ordinary table cell. An undefined
+        // command's argument counts as a group in both representations.
+        let containers: &[(&str, usize, usize, Wrap)] = &[
+            ("array", 1, 2, |n| {
+                M::array(vec![Center], one_cell(n), None, false)
+            }),
+            ("multiline array", 1, 2, multiline_array),
+            ("native array", 1, 2, |n| {
+                M::native_array(vec![Center], one_cell(n), None, false, true, 1, 1, 0, 0)
+            }),
+            ("matrix", 1, 2, |n| {
+                M::matrix(MatrixKind::Matrix, Center, one_cell(n))
+            }),
+            ("row", 1, 1, |n| M::Row(vec![n])),
+            ("multiline row", 1, 1, |n| {
+                M::Row(vec![n, M::LineBreak, y()])
+            }),
+            ("styled row", 1, 1, |n| {
+                M::Styled(TextStyle::Normal, vec![n, y()])
+            }),
+            ("arguments", 2, 2, |n| {
+                M::undefined_command(r"\foo".into(), vec![vec![n]])
+            }),
+            ("fence", 1, 1, |n| {
+                M::fenced("(".into(), ")".into(), vec![FencedItem::Element(n)])
+            }),
+            ("subscript", 1, 1, |n| M::subscript(y(), n)),
+            ("superscript", 1, 1, |n| M::superscript(y(), n)),
+            ("subsup", 1, 1, |n| M::sub_sup(n, y(), y())),
+            ("prescripts", 1, 1, |n| {
+                M::pre_scripts(n, Some(y()), Some(y()))
+            }),
+            ("overscript", 1, 1, |n| M::overscript(y(), n, false)),
+            ("underscript", 1, 1, |n| M::underscript(y(), n, false)),
+            ("under over", 1, 1, |n| M::under_over(n, y(), y(), false)),
+            ("fraction", 1, 1, |n| {
+                M::fraction(FractionKind::Normal, n, y())
+            }),
+            ("sqrt", 1, 1, |n| M::Sqrt(Box::new(n))),
+            ("root", 1, 1, |n| M::root(y(), n)),
+            ("nary", 1, 1, |n| {
+                M::nary('∑', Some(y()), Some(y()), n, LimitStyle::AboveBelow)
+            }),
+            ("accent", 1, 1, |n| {
+                M::accent(n, '\u{302}', AccentPosition::Above, true)
+            }),
+            ("choice", 1, 1, |n| M::math_choice(y(), n, y(), y())),
+        ];
+        for &(wrapper, extra, wrap) in wrappers {
+            for &(container, heap_cost, compact_cost, enclose) in containers {
+                let tree = |cost| {
+                    let mut node = M::Identifier("x".into());
+                    let step = cost + extra;
+                    for _ in 0..MAX_AST_DEPTH / step {
+                        node = wrap(enclose(node));
+                    }
+                    for _ in 0..MAX_AST_DEPTH % step {
+                        node = M::Row(vec![node]);
+                    }
+                    MathExpr::inline(vec![node])
+                };
+                on_budget(format!("{wrapper} × {container}"), || {
+                    let options = RenderOptions::default();
+                    let heap = tree(heap_cost);
+                    assert!(validate_ast_depth_with(&heap, MAX_AST_DEPTH - 1).is_err());
+                    let root = layout_expr(&heap, MathStyle::Text, &options).unwrap();
+                    let check = |svg: String| {
+                        // An explicit face or a structured operator sets x upright.
+                        assert!(
+                            svg.contains(">𝑥</text>") || svg.contains(">x</text>"),
+                            "{wrapper} × {container} lost x"
+                        );
+                    };
+                    check(emit_svg(&root, &options).unwrap());
+
+                    let compact = CompactExpr::from_math_expr(&tree(compact_cost)).unwrap();
+                    assert!(
+                        validate_compact_depth_with(
+                            &compact.arena,
+                            compact.roots,
+                            MAX_AST_DEPTH - 1
+                        )
+                        .is_err()
+                    );
+                    let mut arena = LayoutArena::new();
+                    let root = LayoutBuilder::new(MathStyle::Text, &options)
+                        .layout(&mut arena, &compact)
+                        .unwrap();
+                    check(emit_svg_arena(&arena, root, &options).unwrap());
+                });
+            }
+        }
+    }
+
+    fn heap_tree(depth: usize, operand: &str) -> MathExpr {
         let mut node = MathNode::Identifier(operand.into());
         for _ in 0..depth {
             // An attribute on a node is not another level of the AST.
-            let size = NodeAttrs::with_size(FontSize::Points(Rational::new(12, 1)));
-            node = MathNode::attributed(size, MathNode::Row(vec![node]));
+            node = attributed(MathNode::Row(vec![node]));
         }
         MathExpr::inline(vec![node])
     }
@@ -541,16 +772,13 @@ mod render {
             {
                 use raster::{RasterOptions, render_to_image, render_to_image_compact};
                 let options = RasterOptions::default();
-                let other_heap = heap_tree(MAX_AST_DEPTH, "z");
-                let other_compact = compact_tree(MAX_AST_DEPTH, "z");
-                assert!(
-                    render_to_image(&heap, &options).unwrap()
-                        != render_to_image(&other_heap, &options).unwrap()
-                );
-                assert!(
-                    render_to_image_compact(&compact, &options).unwrap()
-                        != render_to_image_compact(&other_compact, &options).unwrap()
-                );
+                let heap_png =
+                    |digit| render_to_image(&heap_tree(MAX_AST_DEPTH, digit), &options).unwrap();
+                let compact_png = |digit| {
+                    render_to_image_compact(&compact_tree(MAX_AST_DEPTH, digit), &options).unwrap()
+                };
+                assert_different_ink(&heap_png("2"), &heap_png("3"));
+                assert_different_ink(&compact_png("2"), &compact_png("3"));
             }
         });
     }

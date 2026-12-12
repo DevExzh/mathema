@@ -677,16 +677,6 @@ impl<'a> LayoutCtx<'a> {
         next
     }
 
-    /// The context of a node with attributes. A size is that of its text
-    /// whatever the style.
-    fn with_attrs(&self, attrs: &crate::ast::NodeAttrs) -> LayoutCtx<'a> {
-        let mut next = self.clone();
-        if let Some(size) = attrs.size {
-            next.size_scale = size.scale(f64::from(self.base_pt)) / self.style.size_multiplier();
-        }
-        next
-    }
-
     fn with_switch(&self, marker: u8) -> LayoutCtx<'a> {
         let mut next = self.with_style(MathStyle::from_switch(marker));
         next.display_choice = MathStyle::marker_is_display(marker);
@@ -705,8 +695,7 @@ pub fn layout_expr(
 }
 
 /// Render entry points have already checked the AST. A root is at depth
-/// zero, and an attribute on a node adds a layout call but no AST level.
-/// A separate recursion counter can truncate a valid tree.
+/// zero. Each descent to a child follows an edge counted by validation.
 pub(super) fn layout_expr_validated(
     expr: &MathExpr,
     style: MathStyle,
@@ -731,11 +720,17 @@ fn layout_row(nodes: &[MathNode], ctx: &LayoutCtx) -> LayoutBox {
 
 /// A row that the atom `before` is before, in the same list but not drawn.
 fn layout_row_after(before: Option<AtomType>, nodes: &[MathNode], ctx: &LayoutCtx) -> LayoutBox {
-    if nodes.is_empty() {
-        return LayoutBox::kern(0.0);
-    }
     if nodes.contains(&MathNode::LineBreak) {
         return layout_lines(nodes, ctx);
+    }
+    layout_row_segment(before, nodes, ctx)
+}
+
+/// A line is part of its row, so laying out a segment must not re-enter
+/// the row dispatcher with another full row frame on the stack.
+fn layout_row_segment(before: Option<AtomType>, nodes: &[MathNode], ctx: &LayoutCtx) -> LayoutBox {
+    if nodes.is_empty() {
+        return LayoutBox::kern(0.0);
     }
 
     let mut children = Vec::with_capacity(nodes.len() * 2);
@@ -832,7 +827,7 @@ fn layout_lines(nodes: &[MathNode], ctx: &LayoutCtx) -> LayoutBox {
     // A size declaration lasts past the break.
     let mut line_ctx = ctx.clone();
     for nodes in nodes.split(|node| matches!(node, MathNode::LineBreak)) {
-        let line = layout_row(nodes, &line_ctx);
+        let line = layout_row_segment(None, nodes, &line_ctx);
         for node in nodes {
             if let MathNode::SizeSwitch(idx) = node {
                 line_ctx.size_scale = size_scale_factor(*idx);
@@ -858,7 +853,22 @@ fn layout_lines(nodes: &[MathNode], ctx: &LayoutCtx) -> LayoutBox {
     }
 }
 
-fn layout_node(node: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
+fn layout_node(mut node: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
+    // Attributes are stored beside compact nodes. Consume the heap wrappers
+    // in this frame too, with the innermost explicit size taking precedence.
+    let mut size = None;
+    while let MathNode::Attributed { attrs, content } = node {
+        size = attrs.size.or(size);
+        node = content;
+    }
+    let mut local;
+    let ctx = if let Some(size) = size {
+        local = ctx.clone();
+        local.size_scale = size.scale(f64::from(ctx.base_pt)) / ctx.style.size_multiplier();
+        &local
+    } else {
+        ctx
+    };
     match node {
         MathNode::Number(_)
         | MathNode::Identifier(_)
@@ -949,7 +959,7 @@ fn layout_node(node: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
         MathNode::StyleSwitch(_) | MathNode::SizeSwitch(_) | MathNode::LineBreak => {
             LayoutBox::kern(0.0)
         },
-        MathNode::Attributed { attrs, content } => layout_node(content, &ctx.with_attrs(attrs)),
+        MathNode::Attributed { .. } => unreachable!("attributes already applied"),
     }
 }
 

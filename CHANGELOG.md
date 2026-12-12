@@ -1447,7 +1447,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (128, counting the root as zero). Both layout engines used to replace
   nodes at that depth with empty space, so UnicodeMath with 128 pairs of
   parentheses around `x` lost the `x`. Layout now uses the AST depth check,
-  which also accounts for attributes on heap nodes.
+  which also accounts for attributes on heap nodes. Nested arrays with
+  attributes or multiline cells fit the same stack budget. Attributes also
+  preserve the spacing of deeply nested relations.
+- Rendering an undefined LaTeX command with thousands of arguments no
+  longer overflows the stack. Compact layout places the arguments side
+  by side in a single horizontal box.
 - An ordinary atom of an opening or closing bar (`\mathord{\lvert}`,
   `\mathord{\rvert}`) is written `\mathord{\lvert}`. It was written as a
   group, `{\lvert}`, which the reader reads back as the bar itself where the

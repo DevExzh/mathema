@@ -420,14 +420,7 @@ pub(super) fn layout_array(
     dashes: RuleDashes,
     ctx: &LayoutCtx,
 ) -> LayoutBox {
-    let size = ctx.size();
     let aligned = is_aligned_rl_pattern(columns);
-
-    // KaTeX strut-based row spacing (no explicit inter-row gap)
-    let arraystretch = arraystretch_opt.unwrap_or(1.0);
-    let (arstrut_height, arstrut_depth) = array_strut(smallmatrix, size, arraystretch);
-    let jot = 0.3 * size;
-
     let Ok(n_cols) = crate::ast::table_width(rows, columns.len()) else {
         return LayoutBox::kern(0.0);
     };
@@ -457,11 +450,68 @@ pub(super) fn layout_array(
         cell_layouts.push(row_layouts);
     }
 
+    position_array(
+        columns,
+        rows,
+        cell_layouts,
+        ArrayGrid {
+            n_cols,
+            aligned,
+            has_span,
+            has_override,
+            smallmatrix,
+            arraystretch: arraystretch_opt.unwrap_or(1.0),
+            add_jot,
+            array_style,
+            col_seps,
+            row_seps,
+            dashes,
+        },
+        ctx,
+    )
+}
+
+struct ArrayGrid {
+    n_cols: usize,
+    aligned: bool,
+    has_span: bool,
+    has_override: bool,
+    smallmatrix: bool,
+    arraystretch: f64,
+    add_jot: bool,
+    array_style: bool,
+    col_seps: u32,
+    row_seps: u32,
+    dashes: RuleDashes,
+}
+
+/// Keep grid measurement, rule construction and positioning off the stack
+/// until all recursive cell layouts have returned.
+fn position_array(
+    columns: &[ColumnAlign],
+    rows: &[Vec<Vec<MathNode>>],
+    cell_layouts: Vec<Vec<LayoutBox>>,
+    config: ArrayGrid,
+    ctx: &LayoutCtx,
+) -> LayoutBox {
+    let size = ctx.size();
+    let (arstrut_height, arstrut_depth) =
+        array_strut(config.smallmatrix, size, config.arraystretch);
+    let jot = 0.3 * size;
     let n_rows = cell_layouts.len();
 
     // Compute column widths and row heights/depths with strut minimums
-    let small = smallmatrix.then(|| smallmatrix_horizontal_spacing(ctx.style, ctx.size_scale));
-    let mut grid = ColumnLayout::new(n_cols, small, array_style, aligned, size, has_span);
+    let small = config
+        .smallmatrix
+        .then(|| smallmatrix_horizontal_spacing(ctx.style, ctx.size_scale));
+    let mut grid = ColumnLayout::new(
+        config.n_cols,
+        small,
+        config.array_style,
+        config.aligned,
+        size,
+        config.has_span,
+    );
     let mut row_heights = vec![arstrut_height; n_rows];
     let mut row_depths = vec![arstrut_depth; n_rows];
 
@@ -476,12 +526,12 @@ pub(super) fn layout_array(
         }
     }
 
-    if smallmatrix {
+    if config.smallmatrix {
         add_smallmatrix_row_glue(&row_heights, &mut row_depths, ctx.size_scale);
     }
 
     // addJot: extra 0.3em depth on every non-last row
-    if add_jot {
+    if config.add_jot {
         for d in row_depths.iter_mut().take(n_rows.saturating_sub(1)) {
             *d += jot;
         }
@@ -497,7 +547,11 @@ pub(super) fn layout_array(
     for (i, row) in cell_layouts.into_iter().enumerate() {
         cursor_y += row_heights[i];
         let mut cursor_x = 0.0;
-        let mut visible_rules = if has_override { col_seps } else { 0 };
+        let mut visible_rules = if config.has_override {
+            config.col_seps
+        } else {
+            0
+        };
         let mut col = 0;
         for (cell, source) in row.into_iter().zip(&rows[i]) {
             let template = CellTemplate::heap(source);
@@ -511,7 +565,7 @@ pub(super) fn layout_array(
             col += template.span;
         }
         if visible_rules != 0 {
-            for (mask, dashed) in rule_styles(visible_rules, dashes.cols) {
+            for (mask, dashed) in rule_styles(visible_rules, config.dashes.cols) {
                 cell_rules.extend(grid.rules(mask).map(|x| (x, i, cursor_y, dashed)));
             }
         }
@@ -524,7 +578,7 @@ pub(super) fn layout_array(
     let axis = ctx.params.axis_height * size;
     let half = total_extent / 2.0;
     let box_height = half + axis;
-    let box_depth = if smallmatrix {
+    let box_depth = if config.smallmatrix {
         (half - axis).max(0.0)
     } else {
         half - axis
@@ -536,10 +590,10 @@ pub(super) fn layout_array(
         child.dy = box_height - child.dy;
     }
 
-    if col_seps != 0 && !has_override {
+    if config.col_seps != 0 && !config.has_override {
         let rule_w = 0.04 * size;
         let rule_total_h = box_height + box_depth;
-        for (mask, dashed) in rule_styles(col_seps, dashes.cols) {
+        for (mask, dashed) in rule_styles(config.col_seps, config.dashes.cols) {
             for bx in grid.rules(mask) {
                 let path = rule_path(rule_w, rule_total_h, dashed, true, size);
                 children.push(PositionedBox::new(
@@ -574,9 +628,9 @@ pub(super) fn layout_array(
         }
     }
 
-    if row_seps != 0 {
+    if config.row_seps != 0 {
         let rule_t = 0.04 * size;
-        for (mask, dashed) in rule_styles(row_seps, dashes.rows) {
+        for (mask, dashed) in rule_styles(config.row_seps, config.dashes.rows) {
             for boundary in row_rules(&row_heights, &row_depths, mask) {
                 let path = rule_path(total_width, rule_t, dashed, false, size);
                 children.push(PositionedBox::new(
