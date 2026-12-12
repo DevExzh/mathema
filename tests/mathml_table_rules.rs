@@ -313,7 +313,7 @@ fn editing_compact_padding_updates_public_tree_and_output() {
             panic!("expected array")
         };
         *array_style = true;
-        let heap = compact.to_math_expr();
+        let heap = compact.to_math_expr().unwrap();
         assert!(matches!(
             &heap.nodes[0],
             MathNode::NativeArray {

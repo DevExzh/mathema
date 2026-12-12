@@ -717,7 +717,20 @@ impl<'a> LayoutCtx<'a> {
 // ── Stretchy decoration SVG path helpers ──────────────────────────────
 
 /// Entry point: layout an entire math expression.
-pub fn layout_expr(expr: &MathExpr, style: MathStyle, options: &RenderOptions) -> LayoutBox {
+pub fn layout_expr(
+    expr: &MathExpr,
+    style: MathStyle,
+    options: &RenderOptions,
+) -> crate::Result<LayoutBox> {
+    crate::ast::validate_ast_depth(expr)?;
+    Ok(layout_expr_validated(expr, style, options))
+}
+
+pub(super) fn layout_expr_validated(
+    expr: &MathExpr,
+    style: MathStyle,
+    options: &RenderOptions,
+) -> LayoutBox {
     let ctx = LayoutCtx {
         style,
         params: TexParams::for_size_class(style.size_class()),
@@ -1682,7 +1695,21 @@ impl<'a> LayoutBuilder<'a> {
     }
 
     /// Layout a compact expression into the arena. Returns the root box ID.
-    pub fn layout(&self, arena: &mut LayoutArena, expr: &CompactExpr) -> LayoutBoxId {
+    /// Validates the complete expression before modifying the layout arena.
+    pub fn layout(
+        &self,
+        arena: &mut LayoutArena,
+        expr: &CompactExpr,
+    ) -> crate::Result<LayoutBoxId> {
+        crate::ast::validate_compact_depth(&expr.arena, expr.roots)?;
+        Ok(self.layout_validated(arena, expr))
+    }
+
+    pub(super) fn layout_validated(
+        &self,
+        arena: &mut LayoutArena,
+        expr: &CompactExpr,
+    ) -> LayoutBoxId {
         let ctx = ArenaLayoutCtx {
             style: self.style,
             params: TexParams::for_size_class(self.style.size_class()),

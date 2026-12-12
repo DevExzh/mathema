@@ -154,7 +154,7 @@ pub(crate) fn to_groups(expr: &mut CompactExpr) {
         return;
     }
     let arena = &mut expr.arena;
-    settle_attrs(arena);
+    settle_attrs(arena, |_| true);
     let nodes = arena.node_count() as u32;
     for index in 0..nodes {
         match *arena.node(NodeId::new(index)) {
@@ -201,13 +201,15 @@ pub(crate) fn to_groups(expr: &mut CompactExpr) {
 
 /// Give what uncolored nodes hold their typesetting attributes, which the
 /// nodes lose with their place. The inner attributes win.
-fn settle_attrs(arena: &mut AstArena) {
+fn settle_attrs(arena: &mut AstArena, live: impl Fn(NodeId) -> bool) {
     // A color in a row in a color takes as many passes as they nest.
     while arena.has_attrs() {
         let mut held: Vec<(usize, NodeId)> = (0..arena.node_count() as u32)
             .map(NodeId::new)
             .filter(|&id| {
-                arena.attrs(id).is_some() && uncolored_content(arena, arena.node(id)).is_some()
+                live(id)
+                    && arena.attrs(id).is_some()
+                    && uncolored_content(arena, arena.node(id)).is_some()
             })
             .map(|id| {
                 let mut layers = 0;
@@ -226,7 +228,7 @@ fn settle_attrs(arena: &mut AstArena) {
         for (_, id) in held {
             if let (Some(content), Some(attrs)) = (innermost(arena, id), arena.attrs(id).cloned()) {
                 arena.remove_attrs(id, &attrs);
-                arena.add_attrs(content, &attrs);
+                arena.add_attrs_trusted(content, &attrs);
             }
         }
     }
@@ -269,14 +271,36 @@ fn group(arena: &mut AstArena, id: NodeId) {
 /// written, or `None` when it has none. One that is all of its list or
 /// argument needs no atom.
 pub(super) fn with_ordinary_atoms(expr: &CompactExpr) -> Option<CompactExpr> {
-    if !has_uncolored(expr) {
+    if !expr
+        .arena
+        .nodes()
+        .iter()
+        .any(|node| matches!(node, CompactNode::Color { .. } | CompactNode::Boxed { .. }))
+    {
+        return None;
+    }
+    // The rewrite inspects entire subtrees and propagates attributes. Only
+    // the roots' descendants are within the depth and expansion budgets.
+    let mut live = vec![false; expr.arena.node_count()];
+    let mut pending = expr.arena.children(expr.roots).to_vec();
+    let mut dropped = false;
+    while let Some(id) = pending.pop() {
+        if std::mem::replace(&mut live[id.index()], true) {
+            continue;
+        }
+        let node = expr.arena.node(id);
+        dropped |= uncolored_content(&expr.arena, node).is_some();
+        pending.extend(crate::ast::compact_children(&expr.arena, node));
+    }
+    if !dropped {
         return None;
     }
     let mut expr = expr.clone();
     let roots = expr.roots;
     let arena = &mut expr.arena;
-    settle_attrs(arena);
+    settle_attrs(arena, |id| live[id.index()]);
     let nodes = arena.node_count() as u32;
+    let indices = || (0..nodes).filter(|&i| live[i as usize]);
     // Whether a node has neighbours its content could meet.
     let mut beside = vec![false; nodes as usize];
     let mut mark = |ids: &[NodeId], list: bool| {
@@ -289,7 +313,8 @@ pub(super) fn with_ordinary_atoms(expr: &CompactExpr) -> Option<CompactExpr> {
         }
     };
     mark(arena.children(roots), true);
-    for node in arena.nodes() {
+    for index in indices() {
+        let node = arena.node(NodeId::new(index));
         // A script or limit that is a box around nothing is still one.
         let scripts = match *node {
             CompactNode::Subscript { sub, .. } => [sub, NodeId::NONE],
@@ -352,7 +377,7 @@ pub(super) fn with_ordinary_atoms(expr: &CompactExpr) -> Option<CompactExpr> {
     }
     // All of a list: its content is the list.
     expr.roots = own_list(arena, roots);
-    for index in 0..nodes {
+    for index in indices() {
         let id = NodeId::new(index);
         match *arena.node(id) {
             CompactNode::Row(span) => {
@@ -375,7 +400,7 @@ pub(super) fn with_ordinary_atoms(expr: &CompactExpr) -> Option<CompactExpr> {
             _ => {},
         }
     }
-    for index in 0..nodes {
+    for index in indices() {
         let id = NodeId::new(index);
         if !beside[id.index()] {
             group(arena, id);
@@ -385,7 +410,7 @@ pub(super) fn with_ordinary_atoms(expr: &CompactExpr) -> Option<CompactExpr> {
     }
     // A class atom without its colors is read back as the reader reads its
     // spelling: settle each one so. (One the arena has no room for stays.)
-    for index in 0..arena.node_count() as u32 {
+    for index in indices().chain(nodes..arena.node_count() as u32) {
         let _ = crate::ast::normalize::settle_class_atom(arena, NodeId::new(index));
     }
     Some(expr)

@@ -2511,11 +2511,7 @@ fn parse_compact_colored(input: &str, config: &Config) -> Result<CompactParseRes
             parser.arena.check_limits()?;
             let roots = parser.arena.push_children(&ids)?;
             parser.finish_reports();
-            crate::ast::validate_compact_depth_with(
-                &parser.arena,
-                roots,
-                config.effective_max_depth(),
-            )?;
+            crate::ast::validate_trusted_depth(&parser.arena, roots, config.effective_max_depth())?;
             let mut diagnostics = std::mem::take(&mut parser.diagnostics);
             if !diagnostics.is_empty() {
                 locate_undefined_commands(input, &mut diagnostics);
@@ -2560,7 +2556,7 @@ fn parse_compact_colored(input: &str, config: &Config) -> Result<CompactParseRes
                 parser.finish_reports();
                 let prefix_count = diagnostics.len();
                 diagnostics.append(&mut parser.diagnostics);
-                crate::ast::validate_compact_depth_with(
+                crate::ast::validate_trusted_depth(
                     &parser.arena,
                     roots,
                     config.effective_max_depth(),
@@ -2605,7 +2601,7 @@ fn parse_compact_colored(input: &str, config: &Config) -> Result<CompactParseRes
                 parser.finish_reports();
                 let prefix_count = diagnostics.len();
                 diagnostics.append(&mut parser.diagnostics);
-                crate::ast::validate_compact_depth_with(
+                crate::ast::validate_trusted_depth(
                     &parser.arena,
                     roots,
                     config.effective_max_depth(),
@@ -2709,7 +2705,7 @@ fn structured_records(
 ///
 /// Delegates to [`parse_compact`] and materializes the result.
 pub fn parse(input: &str, config: &Config) -> Result<ParseResult> {
-    parse_compact(input, config).map(|r| r.to_parse_result())
+    parse_compact(input, config).map(|r| r.to_parse_result_trusted())
 }
 
 // ---------------------------------------------------------------------------

@@ -12,7 +12,7 @@ use crate::ast::MathExpr;
 use crate::ast::SymbolKind;
 use crate::ast::arena::AstArena;
 use crate::ast::compact::{CompactExpr, CompactNode, NodeId};
-use crate::ast::visit::{CompactVisitor, walk_compact_node};
+use crate::ast::visit::trusted::{CompactVisitor, walk_compact_node};
 use crate::error::{Config, Diagnostic, DiagnosticKind, Result};
 use std::borrow::Cow;
 
@@ -26,7 +26,13 @@ pub(crate) fn validate_heap_for_write(expr: &MathExpr, config: &Config) -> Resul
 /// Validate a caller-supplied compact tree before a concrete writer or loss
 /// diagnostic traversal follows arena references.
 pub(crate) fn validate_compact_for_write(expr: &CompactExpr, config: &Config) -> Result<()> {
-    crate::ast::validate_compact_for_write(&expr.arena, expr.roots, config.effective_max_depth())
+    crate::ast::validate_compact_graph(
+        &expr.arena,
+        expr.roots,
+        config.effective_max_depth(),
+        config.max_nodes,
+    )
+    .map(|_| ())
 }
 
 /// Validate a compact tree known to come from a parser or an already checked
@@ -34,7 +40,7 @@ pub(crate) fn validate_compact_for_write(expr: &CompactExpr, config: &Config) ->
 /// calls use [`validate_compact_for_write`] because their arena may have been
 /// edited or assembled from foreign handles.
 pub(crate) fn validate_compact_trusted(expr: &CompactExpr, config: &Config) -> Result<()> {
-    crate::ast::validate_compact_depth_with(&expr.arena, expr.roots, config.effective_max_depth())
+    crate::ast::validate_trusted_depth(&expr.arena, expr.roots, config.effective_max_depth())
 }
 
 /// Validate a caller-owned tree before preparing its leading scripts. The
@@ -44,8 +50,13 @@ pub(crate) fn prepare_leading_scripts<'a>(
     expr: &'a CompactExpr,
     config: &Config,
 ) -> Result<Cow<'a, CompactExpr>> {
-    validate_compact_for_write(expr, config)?;
-    prepare_leading_scripts_trusted(expr, config)
+    let shared = crate::ast::validate_compact_graph(
+        &expr.arena,
+        expr.roots,
+        config.effective_max_depth(),
+        config.max_nodes,
+    )?;
+    prepare_scripts(expr, config, shared)
 }
 
 /// Prepare a compact tree that was already validated by a parser or by the
@@ -56,10 +67,18 @@ pub(crate) fn prepare_leading_scripts_trusted<'a>(
     expr: &'a CompactExpr,
     config: &Config,
 ) -> Result<Cow<'a, CompactExpr>> {
+    prepare_scripts(expr, config, false)
+}
+
+fn prepare_scripts<'a>(
+    expr: &'a CompactExpr,
+    config: &Config,
+    shared: bool,
+) -> Result<Cow<'a, CompactExpr>> {
     if !crate::ast::normalize::compact_has_empty_base_script(expr) {
         return Ok(Cow::Borrowed(expr));
     }
-    let mut normalized = expr.clone();
+    let mut normalized = crate::ast::normalize::tree_for_rewrite(expr, shared)?;
     normalize_leading_scripts_for_write(&mut normalized, config)?;
     Ok(Cow::Owned(normalized))
 }
@@ -219,7 +238,7 @@ pub trait Writer {
     /// this to read directly from the arena.
     fn write_compact(expr: &CompactExpr, config: &Config) -> Result<String> {
         validate_compact_for_write(expr, config)?;
-        let math_expr = expr.to_math_expr();
+        let math_expr = expr.to_math_expr_trusted();
         Self::write(&math_expr, config)
     }
 

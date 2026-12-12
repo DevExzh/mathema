@@ -80,7 +80,9 @@ fn bench_depth_and_shape_sweep(c: &mut Criterion) {
             let mut arena = LayoutArena::new();
             b.iter(|| {
                 arena.clear();
-                let root = builder.layout(&mut arena, std::hint::black_box(&expr));
+                let root = builder
+                    .layout(&mut arena, std::hint::black_box(&expr))
+                    .unwrap();
                 std::hint::black_box(
                     emit_svg_arena(std::hint::black_box(&arena), root, &options).unwrap(),
                 )
@@ -103,9 +105,11 @@ fn bench_layout_heap(c: &mut Criterion) {
         ("navier_stokes", NAVIER_STOKES),
     ] {
         let expr = LatexReader::parse_compact(latex, &config).unwrap().expr;
-        let mexpr = expr.to_math_expr();
+        let mexpr = expr.to_math_expr().unwrap();
         group.bench_function(name, |b| {
-            b.iter(|| layout_expr(std::hint::black_box(&mexpr), MathStyle::Display, &options))
+            b.iter(|| {
+                layout_expr(std::hint::black_box(&mexpr), MathStyle::Display, &options).unwrap()
+            })
         });
     }
     group.finish();
@@ -129,10 +133,12 @@ fn bench_layout_arena(c: &mut Criterion) {
             let mut arena = LayoutArena::new();
             b.iter(|| {
                 arena.clear();
-                builder.layout(
-                    std::hint::black_box(&mut arena),
-                    std::hint::black_box(&expr),
-                )
+                builder
+                    .layout(
+                        std::hint::black_box(&mut arena),
+                        std::hint::black_box(&expr),
+                    )
+                    .unwrap()
             })
         });
     }
@@ -154,10 +160,12 @@ fn bench_layout_arena_cold(c: &mut Criterion) {
         group.bench_function(name, |b| {
             b.iter(|| {
                 let mut arena = LayoutArena::new();
-                builder.layout(
-                    std::hint::black_box(&mut arena),
-                    std::hint::black_box(&expr),
-                )
+                builder
+                    .layout(
+                        std::hint::black_box(&mut arena),
+                        std::hint::black_box(&expr),
+                    )
+                    .unwrap()
             })
         });
     }
@@ -176,7 +184,9 @@ fn bench_full_pipeline_arena(c: &mut Criterion) {
             let mut arena = LayoutArena::new();
             b.iter(|| {
                 arena.clear();
-                let root = builder.layout(&mut arena, std::hint::black_box(&expr));
+                let root = builder
+                    .layout(&mut arena, std::hint::black_box(&expr))
+                    .unwrap();
                 emit_svg_arena(std::hint::black_box(&arena), root, &options).unwrap()
             })
         });
@@ -191,10 +201,11 @@ fn bench_full_pipeline_heap(c: &mut Criterion) {
 
     for (name, latex) in [("quadratic", QUADRATIC), ("navier_stokes", NAVIER_STOKES)] {
         let expr = LatexReader::parse_compact(latex, &config).unwrap().expr;
-        let mexpr = expr.to_math_expr();
+        let mexpr = expr.to_math_expr().unwrap();
         group.bench_function(name, |b| {
             b.iter(|| {
-                let root = layout_expr(std::hint::black_box(&mexpr), MathStyle::Display, &options);
+                let root = layout_expr(std::hint::black_box(&mexpr), MathStyle::Display, &options)
+                    .unwrap();
                 emit_svg(std::hint::black_box(&root), &options).unwrap()
             })
         });

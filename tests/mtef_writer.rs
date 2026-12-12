@@ -137,7 +137,7 @@ fn assert_round_trip(latex: &str, version: MtefVersion) {
     let result = from_latex(latex).unwrap();
     let mut compact: CompactExpr = result.compact_expr().clone();
     normalize_compact_expr(&mut compact).unwrap();
-    let expected = canonical_expr(compact.to_math_expr());
+    let expected = canonical_expr(compact.to_math_expr().unwrap());
     let bytes = result
         .to_mtef_bytes(&MtefWriteOptions::new(version))
         .unwrap();
@@ -147,7 +147,7 @@ fn assert_round_trip(latex: &str, version: MtefVersion) {
     let mut read = back.compact_expr().clone();
     normalize_compact_expr(&mut read).unwrap();
     assert_eq!(
-        canonical_expr(read.to_math_expr()),
+        canonical_expr(read.to_math_expr().unwrap()),
         expected,
         "{latex} ({version:?})"
     );

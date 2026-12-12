@@ -948,7 +948,9 @@ fn mpadded_rules_in_points_and_ems_keep_their_advance_at_every_size() {
             .diagnostics()
             .iter()
             .any(|d| d.message.contains("mpadded"));
-        let width = layout_expr(&parsed.expr(), MathStyle::Text, &RenderOptions::default()).width;
+        let width = layout_expr(&parsed.expr(), MathStyle::Text, &RenderOptions::default())
+            .unwrap()
+            .width;
         (width, reported)
     };
     for size in ["6pt", "10pt", "20pt"] {

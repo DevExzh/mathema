@@ -966,9 +966,16 @@ impl CompactParseResult {
     }
 
     /// Bridge: reconstruct a `ParseResult` from the arena.
-    pub fn to_parse_result(&self) -> ParseResult {
+    ///
+    /// Returns the same validation errors as [`CompactExpr::to_math_expr`].
+    pub fn to_parse_result(&self) -> Result<ParseResult> {
+        crate::ast::validate_compact_depth(&self.expr.arena, self.expr.roots)?;
+        Ok(self.to_parse_result_trusted())
+    }
+
+    pub(crate) fn to_parse_result_trusted(&self) -> ParseResult {
         ParseResult {
-            expr: self.expr.to_math_expr(),
+            expr: self.expr.to_math_expr_trusted(),
             diagnostics: self.diagnostics.clone(),
             diagnostic_metadata: self.diagnostic_metadata.clone(),
         }

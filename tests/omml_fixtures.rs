@@ -1,6 +1,6 @@
 //! Round trips and schema validation for the Word and PowerPoint fixtures.
 
-use mathema::ast::visit::{MutVisitor, walk_node_mut};
+use mathema::ast::visit::MutVisitor;
 use mathema::ast::{ColumnAlign, MathAtomType, MathNode, TextStyle};
 use mathema::reader::Reader;
 use mathema::reader::omml::OmmlReader;
@@ -22,7 +22,7 @@ fn fixture(name: &str) -> String {
 fn nodes(para: &OmmlParagraph) -> Vec<Vec<MathNode>> {
     para.equations
         .iter()
-        .map(|e| e.to_math_expr().nodes)
+        .map(|e| e.to_math_expr().unwrap().nodes)
         .collect()
 }
 
@@ -30,15 +30,14 @@ fn nodes(para: &OmmlParagraph) -> Vec<Vec<MathNode>> {
 fn drop_expected_colors(nodes: &mut [MathNode]) {
     struct DropColors;
     impl MutVisitor for DropColors {
-        fn visit_node_mut(&mut self, node: &mut MathNode) {
+        fn edit_node(&mut self, node: &mut MathNode) {
             while let MathNode::Color { content, .. } = node {
                 *node = std::mem::replace(content.as_mut(), MathNode::Row(Vec::new()));
             }
-            walk_node_mut(self, node);
         }
     }
     for node in nodes {
-        DropColors.visit_node_mut(node);
+        DropColors.visit_node_mut(node).unwrap();
     }
 }
 

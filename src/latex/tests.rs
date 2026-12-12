@@ -93,7 +93,7 @@ fn math_style_switches_and_forced_fractions_keep_scope_and_kind() {
     let canonical = LatexWriter::write_compact(&scoped, &config).unwrap();
     assert_eq!(canonical, r"{\displaystyle x}y");
 
-    let heap = scoped.to_math_expr();
+    let heap = scoped.to_math_expr().unwrap();
     assert!(matches!(
         heap.nodes.first(),
         Some(crate::ast::MathNode::Row(children))
@@ -124,7 +124,7 @@ fn math_style_switches_and_forced_fractions_keep_scope_and_kind() {
     let choice = LatexReader::parse_compact(r"\mathchoice{D}{T}{S}{SS}", &config)
         .unwrap()
         .expr;
-    let choice_heap = choice.to_math_expr();
+    let choice_heap = choice.to_math_expr().unwrap();
     assert!(matches!(
         choice_heap.nodes.first(),
         Some(crate::ast::MathNode::MathChoice { .. })
@@ -460,8 +460,8 @@ fn style_switch_normalization_matches_heap_and_compact_scopes() {
         normalize_compact_expr(&mut compact).unwrap();
         let compact_latex = LatexWriter::write_compact(&compact, &config).unwrap();
 
-        let mut heap = compact.to_math_expr();
-        normalize_expr(&mut heap);
+        let mut heap = compact.to_math_expr().unwrap();
+        normalize_expr(&mut heap).unwrap();
         let heap_latex = LatexWriter::write(&heap, &config).unwrap();
         assert_eq!(
             compact_latex, heap_latex,
@@ -625,12 +625,12 @@ fn script_attachment_and_scope_wrappers_are_canonical_on_first_write() {
     ] {
         let mut compact = LatexReader::parse_compact(input, &config).unwrap().expr;
         // The heap normalizer starts from the same raw parse.
-        let mut heap = compact.to_math_expr();
+        let mut heap = compact.to_math_expr().unwrap();
         normalize_compact_expr(&mut compact).unwrap();
         let first = LatexWriter::write_compact(&compact, &config).unwrap();
         assert_eq!(first, expected, "first write for {input:?}");
 
-        normalize_expr(&mut heap);
+        normalize_expr(&mut heap).unwrap();
         assert_eq!(
             LatexWriter::write(&heap, &config).unwrap(),
             first,
@@ -737,7 +737,7 @@ fn bare_large_operator_before_a_sibling_uses_the_nary_body_spelling() {
         let mut heap = crate::reader::mathml::MathmlReader::parse(mathml, &config)
             .unwrap()
             .expr;
-        normalize_expr(&mut heap);
+        normalize_expr(&mut heap).unwrap();
         assert_eq!(
             LatexWriter::write(&heap, &config).unwrap(),
             latex,
@@ -797,11 +797,11 @@ fn empty_base_script_body_and_fence_separator_after_a_large_operator() {
         (r"\intop\middle -!", r"\int {-}!"),
     ] {
         let mut compact = LatexReader::parse_compact(input, &config).unwrap().expr;
-        let mut heap = compact.to_math_expr();
+        let mut heap = compact.to_math_expr().unwrap();
         normalize_compact_expr(&mut compact).unwrap();
         let first = LatexWriter::write_compact(&compact, &config).unwrap();
         assert_eq!(first, expected, "first write for {input:?}");
-        normalize_expr(&mut heap);
+        normalize_expr(&mut heap).unwrap();
         assert_eq!(
             LatexWriter::write(&heap, &config).unwrap(),
             first,
@@ -2423,7 +2423,7 @@ fn hskip_and_mskip_match_kern_and_mkern() {
     ] {
         let left = LatexReader::parse_compact(left, &config).unwrap().expr;
         let right = LatexReader::parse_compact(right, &config).unwrap().expr;
-        assert_eq!(left.to_math_expr(), right.to_math_expr());
+        assert_eq!(left.to_math_expr().unwrap(), right.to_math_expr().unwrap());
     }
 }
 
@@ -2808,7 +2808,7 @@ fn structured_operatorname_preserves_mixed_content_and_outer_placement() {
         .unwrap()
         .expr();
     let compact = crate::ast::compact::CompactExpr::from_math_expr(&mixed).unwrap();
-    assert_eq!(compact.to_math_expr(), mixed.clone());
+    assert_eq!(compact.to_math_expr().unwrap(), mixed.clone());
     assert!(matches!(
         mixed.nodes.first(),
         Some(MathNode::Subscript {
@@ -2834,9 +2834,11 @@ fn decorated_operator_bounds_use_the_outer_atom_and_local_display_style() {
         let config = Config::default().with_display(context);
         let width = |source: &str| {
             let parsed = crate::from_latex_with(source, &config).unwrap();
-            let heap = layout_expr(&parsed.expr(), style, &options);
+            let heap = layout_expr(&parsed.expr(), style, &options).unwrap();
             let mut arena = LayoutArena::new();
-            let id = LayoutBuilder::new(style, &options).layout(&mut arena, parsed.compact_expr());
+            let id = LayoutBuilder::new(style, &options)
+                .layout(&mut arena, parsed.compact_expr())
+                .unwrap();
             assert!((heap.width - arena.get(id).width).abs() < 1e-8, "{source}");
             heap.width
         };
@@ -2972,7 +2974,7 @@ fn thin_space_prescripts_are_canonical_and_idempotent() {
         normalize_compact_expr(&mut first.expr).unwrap();
         let out1 = LatexWriter::write_compact(&first.expr, &config).unwrap();
         assert_eq!(out1, expected, "{input}");
-        let heap = LatexWriter::write(&first.expr.to_math_expr(), &config).unwrap();
+        let heap = LatexWriter::write(&first.expr.to_math_expr().unwrap(), &config).unwrap();
         assert_eq!(heap, out1, "heap/compact mismatch for {input}");
         let mut second = LatexReader::parse_compact(&out1, &config).unwrap();
         normalize_compact_expr(&mut second.expr).unwrap();
@@ -2998,7 +3000,8 @@ fn numeric_math_space_chars_keep_their_authored_glyph_and_binding() {
         );
         assert!(compact_latex.contains("A1"), "{input}: {compact_latex}");
 
-        let heap_latex = LatexWriter::write(&compact.expr.to_math_expr(), &config).unwrap();
+        let heap_latex =
+            LatexWriter::write(&compact.expr.to_math_expr().unwrap(), &config).unwrap();
         assert_eq!(
             heap_latex, compact_latex,
             "heap/compact mismatch for {input}"
@@ -4506,7 +4509,7 @@ fn separated_decimal_numbers_after_a_leading_script_are_stable() {
         normalize_compact_expr(&mut compact).unwrap();
         let compact = LatexWriter::write_compact(&compact, &config).unwrap();
         let mut heap = LatexReader::parse(input, &config).unwrap().expr;
-        normalize_expr(&mut heap);
+        normalize_expr(&mut heap).unwrap();
         let heap = LatexWriter::write(&heap, &config).unwrap();
         assert_eq!(
             compact, heap,
@@ -4552,7 +4555,7 @@ fn color_script_empty_arguments_match_heap_and_compact_normalization() {
         let compact_latex = LatexWriter::write_compact(&compact, &config).unwrap();
 
         let mut heap = LatexReader::parse(input, &config).unwrap().expr;
-        normalize_expr(&mut heap);
+        normalize_expr(&mut heap).unwrap();
         let heap_latex = LatexWriter::write(&heap, &config).unwrap();
         assert_eq!(compact_latex, heap_latex, "{input}");
 
@@ -5297,7 +5300,7 @@ fn canonical_tree(input: &str) -> (MathExpr, String) {
     let mut parsed = LatexReader::parse_compact(input, &config).unwrap();
     normalize_compact_expr(&mut parsed.expr).unwrap();
     let written = LatexWriter::write_compact(&parsed.expr, &config).unwrap();
-    (parsed.expr.to_math_expr(), written)
+    (parsed.expr.to_math_expr().unwrap(), written)
 }
 
 #[test]
@@ -5486,7 +5489,7 @@ fn zero_width_limit_of_bare_integral_is_not_set() {
         let mut parsed = LatexReader::parse_compact(input, &config).unwrap();
         normalize_compact_expr(&mut parsed.expr).unwrap();
         let written = LatexWriter::write_compact(&parsed.expr, &config).unwrap();
-        (parsed.expr.to_math_expr().nodes, written)
+        (parsed.expr.to_math_expr().unwrap().nodes, written)
     };
     for (input, written) in [
         (r"\intop_{\mkern0mu}x", r"\int x"),

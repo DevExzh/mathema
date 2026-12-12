@@ -261,7 +261,7 @@ fn root_separator(input: &str) -> Option<usize> {
 
 impl Reader for UnicodeMathReader {
     fn parse(input: &str, config: &Config) -> Result<ParseResult> {
-        Self::parse_compact(input, config).map(|r| r.to_parse_result())
+        Self::parse_compact(input, config).map(|r| r.to_parse_result_trusted())
     }
 
     fn parse_compact(input: &str, config: &Config) -> Result<CompactParseResult> {

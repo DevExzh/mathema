@@ -603,7 +603,7 @@ fn render_to_image_with_output_limits(
     } else {
         MathStyle::Text
     };
-    let root = super::layout::layout_expr(expr, style, &options.render);
+    let root = super::layout::layout_expr_validated(expr, style, &options.render);
     rasterize_layout_with_output(&root, options, limits, output).map(|(image, _)| image)
 }
 
@@ -641,7 +641,7 @@ fn render_to_image_compact_with_output_limits(
     // strings and cell-boundary metadata. Validate the complete caller-owned
     // arena before traversal so malformed public input becomes an error rather
     // than an out-of-bounds panic in an arena accessor.
-    crate::ast::validate_compact_for_write(&expr.arena, expr.roots, crate::ast::MAX_AST_DEPTH)?;
+    crate::ast::validate_compact_depth_with(&expr.arena, expr.roots, crate::ast::MAX_AST_DEPTH)?;
     let style = if options
         .render
         .display_mode
@@ -654,7 +654,7 @@ fn render_to_image_compact_with_output_limits(
     crate::render::with_pooled_arena(|layout_arena| {
         let builder = super::layout::LayoutBuilder::new(style, &options.render);
         layout_arena.clear();
-        let root = builder.layout(layout_arena, expr);
+        let root = builder.layout_validated(layout_arena, expr);
         rasterize_layout_arena_with_output(layout_arena, root, options, limits, output)
             .map(|(image, _)| image)
     })
@@ -723,7 +723,7 @@ fn render_to_image_with_diagnostics_and_output_limits(
     } else {
         MathStyle::Text
     };
-    let root = super::layout::layout_expr(expr, style, &options.render);
+    let root = super::layout::layout_expr_validated(expr, style, &options.render);
     let mut diagnostics = raster_diagnostics(&root, &options.render.fg_color);
     let (image, warning) = rasterize_layout_with_output(&root, options, limits, output)?;
     diagnostics.extend(warning);
@@ -776,7 +776,7 @@ fn render_to_image_compact_with_diagnostics_and_output_limits(
     output: &OutputLimits,
 ) -> Result<(Vec<u8>, Vec<Diagnostic>)> {
     options.validate()?;
-    crate::ast::validate_compact_for_write(&expr.arena, expr.roots, crate::ast::MAX_AST_DEPTH)?;
+    crate::ast::validate_compact_depth_with(&expr.arena, expr.roots, crate::ast::MAX_AST_DEPTH)?;
     let style = if options
         .render
         .display_mode
@@ -789,7 +789,7 @@ fn render_to_image_compact_with_diagnostics_and_output_limits(
     crate::render::with_pooled_arena(|layout_arena| {
         let builder = super::layout::LayoutBuilder::new(style, &options.render);
         layout_arena.clear();
-        let root = builder.layout(layout_arena, expr);
+        let root = builder.layout_validated(layout_arena, expr);
         let mut diagnostics =
             raster_diagnostics_arena(layout_arena, root, &options.render.fg_color);
         let (image, warning) =
@@ -3549,8 +3549,12 @@ mod tests {
         } else {
             MathStyle::Text
         };
-        let heap_root =
-            crate::render::layout::layout_expr(&compact.expr.to_math_expr(), style, &opts.render);
+        let heap_root = crate::render::layout::layout_expr(
+            &compact.expr.to_math_expr().unwrap(),
+            style,
+            &opts.render,
+        )
+        .unwrap();
         let heap_png = rasterize_layout(&heap_root, &opts, &RasterLimits::default()).unwrap();
 
         // NEW arena PNG.

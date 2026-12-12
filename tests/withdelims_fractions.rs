@@ -655,7 +655,7 @@ fn generalized_fraction_delimiters_are_the_fractions_own() {
     // the heap tree too.
     let mut expr = from_latex(r"\left(a\atop b\right]").unwrap().expr();
     let once = expr.clone();
-    mathema::ast::normalize::normalize_expr(&mut expr);
+    mathema::ast::normalize::normalize_expr(&mut expr).unwrap();
     assert_eq!(expr, once);
     assert_ne!(once, from_latex(r"\genfrac(]{0pt}{}ab").unwrap().expr());
 }

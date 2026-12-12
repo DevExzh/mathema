@@ -189,7 +189,13 @@ fn validate_heap_output(expr: &MathExpr, config: &Config) -> Result<()> {
 
 #[cfg(feature = "render")]
 fn validate_compact_output(expr: &CompactExpr, config: &Config) -> Result<()> {
-    crate::ast::validate_compact_for_write(&expr.arena, expr.roots, config.effective_max_depth())
+    crate::ast::validate_compact_graph(
+        &expr.arena,
+        expr.roots,
+        config.effective_max_depth(),
+        config.max_nodes,
+    )
+    .map(|_| ())
 }
 /// Convert with an explicit SVG backend and document profile.
 ///
@@ -923,7 +929,7 @@ impl ConvertResult {
             let normalized = if crate::ast::normalize::compact_has_empty_base_script(raw) {
                 let mut expr = raw.clone();
                 normalize_compact_expr_leading_scripts(&mut expr)?;
-                crate::ast::validate_compact_depth_with(
+                crate::ast::validate_trusted_depth(
                     &expr.arena,
                     expr.roots,
                     self.config.effective_max_depth(),
@@ -979,7 +985,7 @@ impl ConvertResult {
         normalize_for(&mut expr, self.from, to)?;
         // Only a MathML write skips the depth walk (`mathml_within_depth`).
         let within_read_depth = to == Format::MathML
-            && crate::ast::validate_compact_depth_with(
+            && crate::ast::validate_trusted_depth(
                 &expr.arena,
                 expr.roots,
                 self.config.effective_max_depth(),
@@ -1663,7 +1669,7 @@ impl ConvertResult {
     /// with no legacy materialization.
     #[must_use]
     pub fn expr(&self) -> MathExpr {
-        self.compact.expr.to_math_expr()
+        self.compact.expr.to_math_expr_trusted()
     }
 
     /// Take ownership of the parsed AST as a legacy [`MathExpr`].
@@ -1673,7 +1679,7 @@ impl ConvertResult {
     /// paths.
     #[must_use]
     pub fn into_expr(self) -> MathExpr {
-        self.compact.expr.to_math_expr()
+        self.compact.expr.to_math_expr_trusted()
     }
 
     /// Access the compact arena-based expression directly (zero-copy).
@@ -2008,7 +2014,7 @@ fn check_read_depth(compact: &mut CompactParseResult, from: Format, config: &Con
 /// Refuse trees deeper than [`Config::max_depth`] before handing them out.
 /// (Every reader has applied [`Config::ignore_color`].)
 fn check_depth(compact: &mut CompactParseResult, config: &Config) -> Result<()> {
-    crate::ast::validate_compact_depth_with(
+    crate::ast::validate_trusted_depth(
         &compact.expr.arena,
         compact.expr.roots,
         config.effective_max_depth(),
@@ -2304,7 +2310,7 @@ mod tests {
             right_boundaries: StrId::EMPTY,
             content,
         };
-        let shrunk_heap = shrunk.to_math_expr();
+        let shrunk_heap = shrunk.to_math_expr().unwrap();
         let rows = match &shrunk_heap.nodes[0] {
             MathNode::Array { rows, .. } | MathNode::NativeArray { rows, .. } => rows,
             _ => panic!("expected heap array"),
@@ -2316,7 +2322,7 @@ mod tests {
 
         let content_span = shrunk.arena.push_children(&[content]).unwrap();
         *shrunk.arena.node_mut_in_place(cell) = CompactNode::Row(content_span);
-        let ordinary_heap = shrunk.to_math_expr();
+        let ordinary_heap = shrunk.to_math_expr().unwrap();
         assert_routes(&shrunk, &ordinary_heap, 3);
         assert!(
             LatexWriter::write_compact(&shrunk, &Config::default())
@@ -2364,7 +2370,7 @@ mod tests {
             right_boundaries: StrId::EMPTY,
             content,
         };
-        let partial_heap = partial_compact.to_math_expr();
+        let partial_heap = partial_compact.to_math_expr().unwrap();
         let rows = match &partial_heap.nodes[0] {
             MathNode::Array { rows, .. } | MathNode::NativeArray { rows, .. } => rows,
             _ => panic!("expected heap array"),
@@ -2400,7 +2406,7 @@ mod tests {
             right_boundaries: StrId::EMPTY,
             content,
         };
-        let contradictory_heap = contradictory.to_math_expr();
+        let contradictory_heap = contradictory.to_math_expr().unwrap();
         let rows = match &contradictory_heap.nodes[0] {
             MathNode::Array { rows, .. } | MathNode::NativeArray { rows, .. } => rows,
             _ => panic!("expected heap array"),
@@ -2451,7 +2457,7 @@ mod tests {
         });
         let roots = arena.push_children(&[root]).unwrap();
         let partial_compact = CompactExpr::new(arena, roots, crate::ast::DisplayStyle::Inline);
-        let partial_heap = partial_compact.to_math_expr();
+        let partial_heap = partial_compact.to_math_expr().unwrap();
         let rows = match &partial_heap.nodes[0] {
             MathNode::Array { rows, .. } | MathNode::NativeArray { rows, .. } => rows,
             _ => panic!("expected heap array"),

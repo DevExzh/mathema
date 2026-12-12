@@ -65,18 +65,17 @@ pub(crate) mod drawn {
 
 /// The expression without its sizes.
 pub(crate) fn strip(expr: &CompactExpr) -> CompactExpr {
-    use mathema::ast::visit::{MutVisitor, walk_node_mut};
+    use mathema::ast::visit::MutVisitor;
     struct Strip;
     impl MutVisitor for Strip {
-        fn visit_node_mut(&mut self, node: &mut MathNode) {
+        fn edit_node(&mut self, node: &mut MathNode) {
             while let MathNode::Attributed { content, .. } = node {
                 *node = (**content).clone();
             }
-            walk_node_mut(self, node);
         }
     }
-    let mut heap = expr.to_math_expr();
-    Strip.visit_expr_mut(&mut heap);
+    let mut heap = expr.to_math_expr().unwrap();
+    Strip.visit_expr_mut(&mut heap).unwrap();
     heap.meta = ExprMeta::default();
     let plain = CompactExpr::from_math_expr(&heap).unwrap();
     assert!(!plain.arena.has_attrs());
@@ -144,14 +143,14 @@ pub(crate) fn written_from_heap(expr: &mathema::MathExpr) -> Vec<String> {
 pub(crate) fn every_route_agrees(expr: &CompactExpr) {
     use mathema::ast::normalize::{normalize_compact_expr, normalize_expr};
     let compact = written(expr);
-    assert_eq!(written_from_heap(&expr.to_math_expr()), compact);
-    let rebuilt = CompactExpr::from_math_expr(&expr.to_math_expr()).unwrap();
+    assert_eq!(written_from_heap(&expr.to_math_expr().unwrap()), compact);
+    let rebuilt = CompactExpr::from_math_expr(&expr.to_math_expr().unwrap()).unwrap();
     assert_eq!(written(&rebuilt), compact);
     let mut normalized = expr.clone();
     normalize_compact_expr(&mut normalized).unwrap();
-    let mut heap = expr.to_math_expr();
-    normalize_expr(&mut heap);
-    assert_eq!(heap, normalized.to_math_expr());
+    let mut heap = expr.to_math_expr().unwrap();
+    normalize_expr(&mut heap).unwrap();
+    assert_eq!(heap, normalized.to_math_expr().unwrap());
     assert_eq!(written_from_heap(&heap), written(&normalized));
     // Normalizing what is normalized changes nothing.
     let once = written(&normalized);

@@ -282,7 +282,7 @@ fn bench_ast_traversal(c: &mut Criterion) {
         let base = LatexReader::parse(QUADRATIC, &config).unwrap().expr;
         b.iter(|| {
             let mut expr = base.clone();
-            normalize_expr(std::hint::black_box(&mut expr));
+            normalize_expr(std::hint::black_box(&mut expr)).unwrap();
         })
     });
     group.bench_function("normalize_compact/quadratic", |b| {
@@ -412,7 +412,7 @@ fn bench_arena_memory(c: &mut Criterion) {
     // Measure round-trip: CompactExpr → MathExpr materialization cost
     group.bench_function("to_math_expr/quadratic", |b| {
         let compact = LatexReader::parse_compact(QUADRATIC, &config).unwrap().expr;
-        b.iter(|| std::hint::black_box(&compact).to_math_expr())
+        b.iter(|| std::hint::black_box(&compact).to_math_expr().unwrap())
     });
 
     group.finish();

@@ -103,7 +103,11 @@ impl SvgOptions {
     ) -> Result<Arc<SvgMetadata>> {
         self.render.validate()?;
         reject_if_cancelled(limits)?;
-        crate::ast::validate_compact_for_write(&expr.arena, expr.roots, crate::ast::MAX_AST_DEPTH)?;
+        crate::ast::validate_compact_depth_with(
+            &expr.arena,
+            expr.roots,
+            crate::ast::MAX_AST_DEPTH,
+        )?;
         self.metadata_for_validated(expr, limits)
     }
 

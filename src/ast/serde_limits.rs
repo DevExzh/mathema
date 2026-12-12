@@ -102,7 +102,7 @@ impl Drop for NodeDepth {
     }
 }
 
-pub(super) fn node<T, E: Error>(read: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
+pub(super) fn node<E: Error>(read: impl FnOnce() -> Result<MathNode, E>) -> Result<MathNode, E> {
     let _document = enter_default_if_needed();
     let mut budget = ACTIVE.get().unwrap();
     if budget.depth > budget.max_depth {
@@ -117,7 +117,12 @@ pub(super) fn node<T, E: Error>(read: impl FnOnce() -> Result<T, E>) -> Result<T
     budget.depth += 1;
     ACTIVE.set(Some(budget));
     let _level = NodeDepth;
-    read()
+    let node = read()?;
+    if budget.depth == 1 {
+        // Include logical table dimensions and implicit command groups.
+        super::check_node_depth(&node, 0, budget.max_depth).map_err(E::custom)?;
+    }
+    Ok(node)
 }
 
 fn charge_bytes<E: Error>(bytes: usize) -> Result<(), E> {
@@ -200,4 +205,33 @@ pub(super) fn groups<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Vec<MathNode
 
 pub(super) fn rows<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Vec<Vec<MathNode>>>, D::Error> {
     List(List(List(PhantomData))).deserialize(d)
+}
+
+// Unlike a decoder, a serializer already has the whole tree. Reject a deep
+// root before entering the recursive format implementation. Keep a depth
+// guard active even if a custom serializer re-enters with an unrelated tree.
+pub(super) fn serialize_node<S: serde::Serializer>(
+    node: &MathNode,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    thread_local! {
+        static LEVEL: Cell<usize> = const { Cell::new(0) };
+    }
+    struct Level(usize);
+    impl Drop for Level {
+        fn drop(&mut self) {
+            LEVEL.set(self.0);
+        }
+    }
+    let depth = LEVEL.get();
+    if depth == 0 {
+        super::check_node_depth(node, 0, super::MAX_AST_DEPTH)
+            .map_err(serde::ser::Error::custom)?;
+    } else if depth > super::MAX_AST_DEPTH {
+        return Err(serde::ser::Error::custom(
+            "AST nesting depth limit exceeded",
+        ));
+    }
+    let _level = Level(LEVEL.replace(depth + 1));
+    super::WireNode::serialize(node, serializer)
 }

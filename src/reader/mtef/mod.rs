@@ -149,7 +149,7 @@ pub struct MtefReader;
 impl Reader for MtefReader {
     /// Parse hex-encoded MTEF data (whitespace between digits is ignored).
     fn parse(input: &str, config: &Config) -> Result<ParseResult> {
-        Self::parse_compact(input, config).map(|r| r.to_parse_result())
+        Self::parse_compact(input, config).map(|r| r.to_parse_result_trusted())
     }
 
     fn parse_compact(input: &str, config: &Config) -> Result<CompactParseResult> {
@@ -163,7 +163,7 @@ impl MtefReader {
     /// This is the reader-level entry point; it does not normalize the AST.
     /// Prefer [`crate::from_mtef_bytes`].
     pub fn parse_bytes(bytes: &[u8], config: &Config) -> Result<ParseResult> {
-        Self::parse_bytes_compact(bytes, config).map(|r| r.to_parse_result())
+        Self::parse_bytes_compact(bytes, config).map(|r| r.to_parse_result_trusted())
     }
 
     /// Parse raw MTEF bytes into the compact representation.
@@ -177,7 +177,7 @@ impl MtefReader {
         config: &Config,
     ) -> std::result::Result<ParseResult, LocatedError> {
         Self::parse_bytes_with_info_located(bytes, config)
-            .map(|(result, _)| result.to_parse_result())
+            .map(|(result, _)| result.to_parse_result_trusted())
     }
 
     /// Parse hex-encoded MTEF data, also returning its header information.
@@ -297,7 +297,7 @@ impl MtefReader {
     /// Strict mode.
     pub fn parse_ole_equation(equation: &OleEquation, config: &Config) -> Result<ParseResult> {
         Self::decode_ole_equation(equation, config)
-            .map(|(result, _)| result.to_parse_result())
+            .map(|(result, _)| result.to_parse_result_trusted())
             .map_err(LocatedError::into_error)
     }
 

@@ -751,7 +751,10 @@ fn trailing_alignment_point_survives_the_round_trip() {
         "{out}"
     );
     let second = OmmlReader::parse_compact(&out, &config).unwrap();
-    assert_eq!(first.expr.to_math_expr(), second.expr.to_math_expr());
+    assert_eq!(
+        first.expr.to_math_expr().unwrap(),
+        second.expr.to_math_expr().unwrap()
+    );
 }
 
 #[test]

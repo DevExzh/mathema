@@ -1,0 +1,512 @@
+//! Regression tests for graphs constructed entirely via the public API.
+use mathema::ast::normalize::{normalize_compact_expr, normalize_expr};
+use mathema::ast::visit::{self, CompactMutVisitor, CompactVisitor, MutVisitor, Visitor};
+use mathema::ast::{DisplayStyle, NodeAttrs, validate_compact_depth};
+use mathema::error::CompactParseResult;
+use mathema::writer::{
+    Writer, latex::LatexWriter, mathml::MathmlWriter, mtef::MtefWriter, omml::OmmlWriter,
+    unicode_math::UnicodeMathWriter,
+};
+use mathema::{
+    AstArena, CompactExpr, CompactNode, Config, Error, Format, LimitKind, MathExpr, MathNode,
+    NodeId, NodeSpan, RequestControl, Result,
+};
+
+fn single(arena: &mut AstArena, root: NodeId) -> NodeSpan {
+    arena.push_children(&[root]).unwrap()
+}
+
+fn cycle() -> CompactExpr {
+    let mut arena = AstArena::new();
+    let id = arena.push_node(CompactNode::Row(NodeSpan::EMPTY));
+    let roots = single(&mut arena, id);
+    *arena.node_mut(id) = CompactNode::Row(roots);
+    CompactExpr::new(arena, roots, DisplayStyle::Inline)
+}
+
+fn invalid() -> CompactExpr {
+    let mut arena = AstArena::new();
+    let id = arena.push_node(CompactNode::Sqrt(NodeId::NONE));
+    let roots = single(&mut arena, id);
+    CompactExpr::new(arena, roots, DisplayStyle::Inline)
+}
+
+fn doubled(depth: usize) -> CompactExpr {
+    let mut arena = AstArena::new();
+    let text = arena.push_str("x");
+    let mut id = arena.push_node(CompactNode::Identifier(text));
+    for _ in 0..depth {
+        let children = arena.push_children(&[id, id]).unwrap();
+        id = arena.push_node(CompactNode::Row(children));
+    }
+    let roots = single(&mut arena, id);
+    CompactExpr::new(arena, roots, DisplayStyle::Inline)
+}
+
+#[test]
+fn self_row() {
+    let mut expr = cycle();
+    let id = expr.arena.children(expr.roots)[0];
+    assert!(expr.arena.add_attrs(id, &NodeAttrs::stretched()).is_err());
+}
+
+#[test]
+fn missing_child() {
+    assert!(invalid().to_math_expr().is_err());
+}
+
+#[test]
+fn exponential() {
+    let expr = doubled(64);
+    assert!(validate_compact_depth(&expr.arena, expr.roots).is_err());
+}
+
+#[test]
+fn small_stack_drop() {
+    std::thread::Builder::new()
+        .stack_size(64 * 1024)
+        .spawn(|| {
+            let mut node = MathNode::LineBreak;
+            for _ in 0..100_000 {
+                node = MathNode::Sqrt(Box::new(node));
+            }
+            drop(node);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+struct Walk;
+impl Visitor for Walk {}
+impl MutVisitor for Walk {}
+impl CompactVisitor for Walk {}
+impl CompactMutVisitor for Walk {}
+
+// Bound each call independently. An incremental per-reference walk would
+// hit Work on the doubled graph instead of detecting expansion arithmetically.
+fn rejected<T>(call: impl FnOnce() -> Result<T>) {
+    let result = RequestControl::with_max_work(1024).scope(call);
+    match result {
+        Err(Error::Unsupported(message)) if message.contains("invalid compact AST") => (),
+        Err(Error::LimitExceeded {
+            kind: LimitKind::Nodes | LimitKind::Depth,
+            ..
+        }) => (),
+        Err(e) => panic!("unexpected error {e}"),
+        Ok(_) => panic!("accepted an invalid graph"),
+    }
+}
+
+const FORMATS: [Format; 5] = [
+    Format::LaTeX,
+    Format::MathML,
+    Format::Omml,
+    Format::Mtef,
+    Format::UnicodeMath,
+];
+
+fn bad_graphs() -> Vec<CompactExpr> {
+    let mut foreign = AstArena::new();
+    foreign.push_node(CompactNode::Newline);
+    let bad = foreign.push_node(CompactNode::Newline);
+    let text = foreign.push_str("x");
+    let outside = foreign.push_children(&[bad, bad]).unwrap();
+    let mut cases = vec![cycle(), invalid(), doubled(64)];
+    for node in [
+        CompactNode::Sqrt(bad),
+        CompactNode::Identifier(text),
+        CompactNode::Row(outside),
+        CompactNode::undefined_command(text, NodeSpan::EMPTY),
+    ] {
+        let mut expr = invalid();
+        let id = expr.arena.children(expr.roots)[0];
+        *expr.arena.node_mut(id) = node;
+        cases.push(expr);
+    }
+    cases
+}
+
+#[test]
+fn every_traversal_rejects_before_expansion() {
+    for expr in bad_graphs() {
+        let id = expr.arena.children(expr.roots)[0];
+        rejected(|| validate_compact_depth(&expr.arena, expr.roots));
+        rejected(|| expr.to_math_expr());
+        rejected(|| CompactParseResult::new(expr.clone()).to_parse_result());
+        let mut copy = expr.clone();
+        rejected(|| copy.arena.add_attrs(id, &NodeAttrs::stretched()));
+        assert!(!copy.arena.has_attrs());
+        rejected(|| normalize_compact_expr(&mut copy));
+        assert_eq!(copy.roots, expr.roots);
+        rejected(|| CompactVisitor::visit_expr(&mut Walk, &expr));
+        rejected(|| CompactVisitor::visit_node(&mut Walk, &expr.arena, id));
+        rejected(|| CompactMutVisitor::visit_node_mut(&mut Walk, &mut copy.arena, id));
+        rejected(|| visit::walk_compact_node(&mut Walk, &expr.arena, id));
+        rejected(|| visit::walk_compact_node_mut(&mut Walk, &mut copy.arena, id));
+    }
+}
+
+#[test]
+fn direct_writers_check_before_lowering_and_diagnostics() {
+    let cfg = &Config::default();
+    let limits = &mathema::OutputLimits::default();
+    for bad in bad_graphs() {
+        let expr = &bad;
+        for format in FORMATS {
+            rejected(|| mathema::write_compact_expr(expr, format, cfg));
+            rejected(|| mathema::write_compact_expr_with_diagnostics(expr, format, cfg));
+        }
+        macro_rules! writers {
+            ($($writer:ty),*) => {$(
+                rejected(|| <$writer>::write_compact(expr, cfg));
+                rejected(|| <$writer>::write_compact_with_diagnostics(expr, cfg));
+                rejected(|| <$writer>::write_compact_with_limits(expr, cfg, limits));
+                rejected(|| <$writer>::write_compact_with_diagnostics_and_limits(expr, cfg, limits));
+            )*};
+        }
+        writers!(LatexWriter, MathmlWriter, OmmlWriter, UnicodeMathWriter);
+        rejected(|| MathmlWriter::write_with_options(expr, cfg, &Default::default()));
+        rejected(|| OmmlWriter::write_with_options(expr, cfg, &Default::default()));
+        rejected(|| {
+            OmmlWriter::write_paragraph(
+                &mathema::OmmlParagraph::new(vec![expr.clone()]),
+                cfg,
+                &Default::default(),
+            )
+        });
+        let opts = &mathema::MtefWriteOptions::default();
+        rejected(|| MtefWriter::write_bytes(expr, cfg, opts));
+        rejected(|| MtefWriter::write_bytes_with_diagnostics(expr, cfg, opts));
+        rejected(|| MtefWriter::write_bytes_with_limits(expr, cfg, opts, limits));
+        rejected(|| MtefWriter::write_bytes_with_diagnostics_and_limits(expr, cfg, opts, limits));
+        rejected(|| MtefWriter::write_compact_with_limits(expr, cfg, opts, limits));
+        rejected(|| MtefWriter::write_compact_with_diagnostics_and_limits(expr, cfg, opts, limits));
+        let control = &RequestControl::with_max_work(1024);
+        rejected(|| MtefWriter::write_compact_with_control(expr, cfg, opts, limits, control));
+        rejected(|| MtefWriter::write_bytes_with_control(expr, cfg, opts, limits, control));
+    }
+}
+
+#[cfg(feature = "render")]
+#[test]
+#[allow(deprecated)]
+fn layout_and_render_check_before_following_handles() {
+    use mathema::render::{arena::LayoutArena, layout::LayoutBuilder, style::MathStyle, *};
+    let options = &RenderOptions::default();
+    let svg = &SvgOptions::default();
+    let limits = &SvgLimits::default();
+    let arena = &mut LayoutArena::new();
+    for bad in bad_graphs() {
+        let expr = &bad;
+        let id = expr.arena.children(expr.roots)[0];
+        rejected(|| spacing::classify_node_c(&expr.arena, id));
+        rejected(|| LayoutBuilder::new(MathStyle::Text, options).layout(arena, expr));
+        rejected(|| prepare_render_compact(expr, options));
+        rejected(|| render_to_svg_compact_with_options(expr, svg));
+        rejected(|| render_to_svg_compact_with_options_and_limits(expr, svg, limits));
+        rejected(|| render_to_svg_text_compact_with_options(expr, svg));
+        rejected(|| render_to_svg_compact(expr, options));
+        rejected(|| render_to_svg_compact_with_limits(expr, options, limits));
+        rejected(|| render_to_svg_compact_with_diagnostics(expr, options));
+        rejected(|| render_to_svg_compact_arena(expr, options, arena));
+        rejected(|| render_to_svg_text_compact(expr, options));
+        rejected(|| render_to_svg_text_compact_with_limits(expr, options, limits));
+        rejected(|| render_to_svg_text_compact_with_diagnostics(expr, options));
+        rejected(|| render_to_svg_text_compact_arena(expr, options, arena));
+        rejected(|| render_to_svg_standalone_compact(expr, options));
+        rejected(|| render_to_svg_standalone_compact_with_limits(expr, options, limits));
+        rejected(|| render_to_svg_standalone_compact_with_diagnostics(expr, options));
+        rejected(|| render_to_svg_standalone_compact_arena(expr, options, arena));
+        rejected(|| mathema::write_compact_expr(expr, Format::Svg, &Config::default()));
+        rejected(|| {
+            mathema::write_compact_expr_with_diagnostics(expr, Format::Svg, &Config::default())
+        });
+        #[cfg(feature = "raster")]
+        {
+            use raster::*;
+            let options = &RasterOptions::default();
+            let limits = &RasterLimits::default();
+            let request = &RasterRequestLimits::default();
+            rejected(|| render_to_image_compact(expr, options));
+            rejected(|| render_to_image_compact_with_limits(expr, options, limits));
+            rejected(|| render_to_image_compact_with_request_limits(expr, options, request));
+            rejected(|| render_to_image_compact_with_diagnostics(expr, options));
+            rejected(|| render_to_image_compact_with_diagnostics_and_limits(expr, options, limits));
+            rejected(|| {
+                render_to_image_compact_with_diagnostics_and_request_limits(expr, options, request)
+            });
+        }
+    }
+}
+
+#[test]
+fn cached_checks_respect_per_call_limits_roots_and_edits() {
+    let mut expr = doubled(4); // 31 occurrences in 5 stored nodes.
+    let cfg = Config::default();
+    let write =
+        |expr: &CompactExpr, n| MathmlWriter::write_compact(expr, &cfg.with_max_nodes(Some(n)));
+    assert!(write(&expr, 31).is_ok());
+    assert!(matches!(
+        write(&expr, 30),
+        Err(Error::LimitExceeded {
+            kind: LimitKind::Nodes,
+            limit: 30,
+            ..
+        })
+    ));
+    assert!(matches!(
+        RequestControl::with_max_work(30).scope(|| expr.to_math_expr()),
+        Err(Error::LimitExceeded {
+            kind: LimitKind::Work,
+            ..
+        })
+    ));
+    let id = expr.arena.children(expr.roots)[0];
+    expr.roots = expr.arena.push_children(&[id, id]).unwrap();
+    assert!(write(&expr, 62).is_ok());
+    assert!(write(&expr, 61).is_err());
+    expr.roots = single(&mut expr.arena, id);
+    assert!(expr.to_math_expr().is_ok());
+
+    let mut edited = expr.clone();
+    *edited.arena.try_node_mut_in_place(id).unwrap() = CompactNode::Sqrt(id);
+    rejected(|| edited.to_math_expr());
+    let mut appended = expr.clone();
+    appended.arena.push_node(CompactNode::Sqrt(NodeId::NONE));
+    rejected(|| appended.to_math_expr());
+    *expr.arena.node_mut(id) = CompactNode::Row(expr.roots);
+    rejected(|| expr.to_math_expr());
+}
+
+#[test]
+fn invalid_root_spans_and_direct_handles() {
+    let mut expr = doubled(1);
+    expr.roots = doubled(10).roots;
+    rejected(|| expr.to_math_expr());
+    rejected(|| normalize_compact_expr(&mut expr));
+    rejected(|| expr.arena.add_attrs(NodeId::NONE, &NodeAttrs::default()));
+    assert!(expr.arena.undefined_command(NodeId::NONE).is_none());
+    assert!(expr.arena.try_node_mut(NodeId::NONE).is_none());
+    let mut a = AstArena::new();
+    let id = a.push_node(CompactNode::Sqrt(NodeId::NONE));
+    let roots = a.push_children(&[NodeId::NONE, id]).unwrap();
+    rejected(|| validate_compact_depth(&a, roots));
+}
+
+#[test]
+fn edits_do_not_redirect_a_mutable_walk() {
+    struct MakeCycle(NodeId);
+    impl CompactMutVisitor for MakeCycle {
+        fn edit_node(&mut self, arena: &mut AstArena, id: NodeId) {
+            *arena.node_mut(id) = CompactNode::Sqrt(self.0);
+        }
+    }
+    let mut expr = doubled(3);
+    let id = expr.arena.children(expr.roots)[0];
+    rejected(|| MakeCycle(id).visit_node_mut(&mut expr.arena, id));
+}
+
+#[test]
+fn sharing_keeps_each_occurrence_independent_during_rewrites() {
+    let mut arena = AstArena::new();
+    let a = arena.push_str("1");
+    let b = arena.push_str("2");
+    let a = arena.push_node(CompactNode::Number(a));
+    let b = arena.push_node(CompactNode::Number(b));
+    let roots = arena.push_children(&[a, b, a]).unwrap();
+    let mut expr = CompactExpr::new(arena, roots, DisplayStyle::Inline);
+    let mut heap = expr.to_math_expr().unwrap();
+    normalize_expr(&mut heap).unwrap();
+    normalize_compact_expr(&mut expr).unwrap();
+    assert_eq!(expr.to_math_expr().unwrap(), heap);
+}
+
+#[test]
+fn unreachable_script_base_is_never_expanded() {
+    let mut expr = doubled(64);
+    let root = expr.arena.children(expr.roots)[0];
+    let mut leaf = root;
+    while let CompactNode::Row(span) = expr.arena.node(leaf) {
+        leaf = expr.arena.children(*span)[0];
+    }
+    *expr.arena.node_mut(leaf) = CompactNode::Row(NodeSpan::EMPTY);
+    expr.arena.push_node(CompactNode::subscript(root, leaf));
+    expr.roots = single(&mut expr.arena, leaf);
+    RequestControl::with_max_work(1024)
+        .scope(|| MathmlWriter::write_compact(&expr, &Config::default()))
+        .unwrap();
+}
+
+#[test]
+fn interned_payloads_are_bounded_too() {
+    let mut arena = AstArena::new();
+    let sid = arena.push_str(&"x".repeat(1 << 16));
+    let id = arena.push_node(CompactNode::Identifier(sid));
+    let roots = arena.push_children(&[id; 1000]).unwrap();
+    let expr = CompactExpr::new(arena, roots, DisplayStyle::Inline);
+    assert!(matches!(
+        expr.to_math_expr(),
+        Err(Error::InputTooLarge { .. })
+    ));
+}
+
+#[test]
+fn unit_fractions_and_macros_make_fresh_nodes_for_each_occurrence() {
+    #[derive(Default)]
+    struct Unique(std::collections::HashSet<NodeId>);
+    impl CompactVisitor for Unique {
+        fn enter_node(&mut self, _: &AstArena, id: NodeId) -> bool {
+            assert!(self.0.insert(id), "reused {id:?}");
+            true
+        }
+    }
+    for input in [
+        r"\pu{1 kJ//\pu{2 mol//s}}",
+        r"\newcommand{\twice}[1]{#1+#1}\twice{\sqrt{x}}",
+        r"\frac{{{1}2}}{x}",
+    ] {
+        let mut expr = mathema::from_latex(input).unwrap().compact_expr().clone();
+        Unique::default().visit_expr(&expr).unwrap();
+        normalize_compact_expr(&mut expr).unwrap();
+        Unique::default().visit_expr(&expr).unwrap();
+    }
+}
+
+#[test]
+fn deep_heap_rejected_and_dropped_on_a_small_stack() {
+    std::thread::Builder::new()
+        .stack_size(64 * 1024)
+        .spawn(|| {
+            use mathema::ast::{ColumnAlign, FencedItem};
+            let mut node = MathNode::LineBreak;
+            for i in 0..50_000 {
+                node = match i % 5 {
+                    0 => MathNode::Row(vec![node]),
+                    1 => MathNode::Sqrt(Box::new(node)),
+                    2 => MathNode::fenced("(".into(), ")".into(), vec![FencedItem::Element(node)]),
+                    3 => MathNode::array(
+                        vec![ColumnAlign::Center],
+                        vec![vec![vec![node]]],
+                        None,
+                        false,
+                    ),
+                    _ => MathNode::undefined_command("\\foo".into(), vec![vec![node]]),
+                };
+            }
+            let mut expr = MathExpr::inline(vec![node]);
+            rejected(|| mathema::ast::validate_ast_depth(&expr));
+            rejected(|| CompactExpr::from_math_expr(&expr));
+            rejected(|| Visitor::visit_expr(&mut Walk, &expr));
+            rejected(|| MutVisitor::visit_expr_mut(&mut Walk, &mut expr));
+            rejected(|| normalize_expr(&mut expr));
+            for format in FORMATS {
+                rejected(|| mathema::write_expr(&expr, format, &Config::default()));
+                rejected(|| {
+                    mathema::write_expr_with_diagnostics(&expr, format, &Config::default())
+                });
+            }
+            #[cfg(feature = "render")]
+            {
+                use mathema::render::{self, style::MathStyle};
+                let opts = &render::RenderOptions::default();
+                rejected(|| render::spacing::classify_node(&expr.nodes[0]));
+                rejected(|| render::layout::layout_expr(&expr, MathStyle::Display, opts));
+                rejected(|| render::prepare_render(&expr, opts));
+                rejected(|| render::render_to_svg_text(&expr, opts));
+                rejected(|| render::render_to_svg_standalone(&expr, opts));
+            }
+            #[cfg(feature = "raster")]
+            rejected(|| mathema::render_to_image(&expr, &Default::default()));
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[cfg(feature = "render")]
+#[test]
+fn stacked_relation_scripts_classify_in_bounded_work() {
+    use mathema::render::spacing::{AtomType, classify_node, classify_node_c};
+    let mut base = MathNode::Symbol(mathema::ast::SymbolKind::Relation, "=".into());
+    for _ in 0..48 {
+        base = MathNode::overscript(base, MathNode::Number("1".into()), false);
+        base = MathNode::subscript(base, MathNode::Number("2".into()));
+    }
+    assert_eq!(classify_node(&base).unwrap(), AtomType::Rel);
+    let expr = CompactExpr::from_math_expr(&MathExpr::inline(vec![base])).unwrap();
+    assert_eq!(
+        classify_node_c(&expr.arena, expr.arena.children(expr.roots)[0]).unwrap(),
+        AtomType::Rel
+    );
+}
+
+#[cfg(feature = "serde")]
+#[test]
+fn serde_checks_raw_nodes_and_wrapped_expressions() {
+    use mathema::ast::ColumnAlign;
+    let mut node = MathNode::LineBreak;
+    for _ in 0..50_000 {
+        node = MathNode::Sqrt(Box::new(node));
+    }
+    assert!(serde_json::to_vec(&node).is_err());
+    assert!(serde_json::to_vec(&MathExpr::inline(vec![node])).is_err());
+
+    let cell = MathNode::spanned_cell(
+        ColumnAlign::Left,
+        u16::MAX,
+        vec![],
+        vec![],
+        MathNode::LineBreak,
+    );
+    let json = serde_json::json!({"Array": {"columns": [], "rows": [[[cell]], [[]]], "arraystretch": null, "add_jot": false}});
+    assert!(serde_json::from_value::<MathNode>(json.clone()).is_err());
+    let doc = serde_json::json!({"display":"Inline", "nodes":[json]}).to_string();
+    assert!(serde_json::from_str::<MathExpr>(&doc).is_err());
+    assert!(
+        Config::default()
+            .deserialize_ast_slice(doc.as_bytes(), serde_json::from_slice::<MathExpr>)
+            .is_err()
+    );
+}
+
+#[test]
+fn reader_span_padding_is_intentionally_shared() {
+    let latex = mathema::from_latex(r"\begin{array}{ccc}\multicolumn{3}{l}{x}\end{array}").unwrap();
+    let xml = mathema::from_mathml(
+        r#"<math><mtable><mtr><mtd columnspan="3"><mi>x</mi></mtd></mtr></mtable></math>"#,
+    )
+    .unwrap();
+    for parsed in [latex, xml] {
+        let mut expr = parsed.compact_expr().clone();
+        let root = expr.arena.children(expr.roots)[0];
+        let CompactNode::Array { cells, .. } = *expr.arena.node(root) else {
+            panic!("expected a table")
+        };
+        let ids = expr.arena.children(cells);
+        assert_eq!(ids[1], ids[2]);
+        assert_eq!(expr.to_math_expr().unwrap(), parsed.expr());
+        normalize_compact_expr(&mut expr).unwrap();
+        let written = MathmlWriter::write_compact(&expr, &Config::default()).unwrap();
+        assert!(written.contains(r#"columnspan="3""#));
+    }
+}
+
+#[test]
+fn latex_never_propagates_attributes_into_unused_colors() {
+    let mut expr = doubled(64);
+    let arena = &mut expr.arena;
+    let dag = arena.children(expr.roots)[0];
+    let text = arena.push_str("x");
+    let x = arena.push_node(CompactNode::Identifier(text));
+    let bad_color = mathema::StrId::EMPTY;
+    let dead = arena.push_node(CompactNode::color(bad_color, x));
+    arena.add_attrs(dead, &NodeAttrs::stretched()).unwrap();
+    *arena.try_node_mut_in_place(dead).unwrap() = CompactNode::color(bad_color, dag);
+    let live = arena.push_node(CompactNode::color(bad_color, x));
+    expr.roots = single(arena, live);
+    let latex = RequestControl::with_max_work(1024)
+        .scope(|| LatexWriter::write_compact(&expr, &Config::default()))
+        .unwrap();
+    assert_eq!(latex, "x");
+}

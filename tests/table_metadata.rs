@@ -29,7 +29,7 @@ fn compact_round_trip_preserves_authored_ragged_rows_and_exact_stretch() {
     ] {
         let heap = ragged_table(stretch);
         let compact = CompactExpr::from_math_expr(&heap).unwrap();
-        let rebuilt = compact.to_math_expr();
+        let rebuilt = compact.to_math_expr().unwrap();
         let MathNode::Array {
             rows, arraystretch, ..
         } = &rebuilt.nodes[0]
@@ -50,7 +50,7 @@ fn zero_column_empty_rows_and_table_edits_are_safe() {
         false,
     )]);
     let compact = CompactExpr::from_math_expr(&empty).unwrap();
-    let rebuilt = compact.to_math_expr();
+    let rebuilt = compact.to_math_expr().unwrap();
     let MathNode::Array { rows, .. } = &rebuilt.nodes[0] else {
         panic!("expected empty array")
     };
@@ -65,7 +65,7 @@ fn zero_column_empty_rows_and_table_edits_are_safe() {
     } else {
         panic!("expected array")
     }
-    let rebuilt = edited.to_math_expr();
+    let rebuilt = edited.to_math_expr().unwrap();
     assert!(matches!(
         rebuilt.nodes.first(),
         Some(MathNode::Array { .. })
@@ -77,7 +77,7 @@ fn in_place_borrows_and_benign_edits_keep_exact_metadata() {
     let mut compact = CompactExpr::from_math_expr(&ragged_table(Some(1.234))).unwrap();
     let root = compact.arena.children(compact.roots)[0];
     let _borrow = compact.arena.try_node_mut_in_place(root).unwrap();
-    let rebuilt = compact.to_math_expr();
+    let rebuilt = compact.to_math_expr().unwrap();
     let MathNode::Array {
         rows, arraystretch, ..
     } = &rebuilt.nodes[0]
@@ -92,7 +92,7 @@ fn in_place_borrows_and_benign_edits_keep_exact_metadata() {
     {
         *add_jot = true;
     }
-    let rebuilt = compact.to_math_expr();
+    let rebuilt = compact.to_math_expr().unwrap();
     let MathNode::Array {
         rows, arraystretch, ..
     } = &rebuilt.nodes[0]
@@ -108,7 +108,7 @@ fn in_place_borrows_and_benign_edits_keep_exact_metadata() {
     {
         *arraystretch_pct = 255;
     }
-    let rebuilt = compact.to_math_expr();
+    let rebuilt = compact.to_math_expr().unwrap();
     let MathNode::Array {
         rows, arraystretch, ..
     } = &rebuilt.nodes[0]

@@ -446,10 +446,9 @@ pub struct PreparedRender {
 }
 
 /// Charge the work needed to traverse and lay out a compact expression. The
-/// AST node and child-reference counts provide a stable lower bound for the
-/// secondary layout tree. Layout helpers currently return a box ID rather than
-/// a fallible result, so this preflight charge is the indivisible layout step.
-/// SVG emission then checks the request at every bounded output chunk.
+/// public graph check already charges for every expanded occurrence, even
+/// when a previous validation is cached. Charge the layout pass separately
+/// for its storage footprint, including on the trusted reader path.
 fn charge_compact_render_work(expr: &CompactExpr) -> Result<()> {
     let units = expr
         .arena
@@ -468,7 +467,7 @@ fn charge_heap_render_work(expr: &MathExpr) -> Result<()> {
         error: Option<crate::error::Error>,
     }
 
-    impl crate::ast::visit::Visitor for Counter {
+    impl crate::ast::visit::trusted::Visitor for Counter {
         fn visit_node(&mut self, node: &crate::ast::MathNode) {
             if self.error.is_some() {
                 return;
@@ -477,7 +476,7 @@ fn charge_heap_render_work(expr: &MathExpr) -> Result<()> {
                 self.error = Some(error);
                 return;
             }
-            crate::ast::visit::walk_node(self, node);
+            crate::ast::visit::trusted::walk_node(self, node);
         }
 
         fn visit_fenced_separator(&mut self, _separator: &str) {
@@ -490,7 +489,7 @@ fn charge_heap_render_work(expr: &MathExpr) -> Result<()> {
     }
 
     let mut counter = Counter { error: None };
-    crate::ast::visit::Visitor::visit_expr(&mut counter, expr);
+    crate::ast::visit::trusted::Visitor::visit_expr(&mut counter, expr);
     counter.error.map_or(Ok(()), Err)
 }
 
@@ -587,7 +586,7 @@ pub(crate) fn prepare_render_with_source(
     source: Option<Arc<SvgSource>>,
 ) -> Result<PreparedRender> {
     options.validate()?;
-    crate::ast::validate_compact_for_write(&expr.arena, expr.roots, crate::ast::MAX_AST_DEPTH)?;
+    crate::ast::validate_compact_depth_with(&expr.arena, expr.roots, crate::ast::MAX_AST_DEPTH)?;
     charge_compact_render_work(expr)?;
     let display_mode = options
         .display_mode
@@ -598,7 +597,7 @@ pub(crate) fn prepare_render_with_source(
         style::MathStyle::Text
     };
     let mut layout_arena = arena::LayoutArena::new();
-    let root = layout::LayoutBuilder::new(style, options).layout(&mut layout_arena, expr);
+    let root = layout::LayoutBuilder::new(style, options).layout_validated(&mut layout_arena, expr);
     Ok(PreparedRender {
         config: crate::Config::default(),
         source: source.unwrap_or_else(|| SvgSource::compact(Arc::new(expr.clone()))),
@@ -1009,7 +1008,7 @@ fn render_heap_svg(
     } else {
         style::MathStyle::Text
     };
-    let root = layout::layout_expr(expr, style, &options.render);
+    let root = layout::layout_expr_validated(expr, style, &options.render);
     validate_svg_layout(&root, &options.render)?;
     let mut sink = crate::writer::buffer::OutputBuffer::new(4096, limits.emission_limits());
     emit_heap_svg(&root, options, &metadata, limits, &mut sink)?;
@@ -1213,7 +1212,7 @@ fn layout_compact_svg<T>(
     };
     let render = |arena: &mut arena::LayoutArena| {
         arena.clear();
-        let root = layout::LayoutBuilder::new(style, options).layout(arena, expr);
+        let root = layout::LayoutBuilder::new(style, options).layout_validated(arena, expr);
         emit(SvgLayout::new(arena, root, options).validated()?)
     };
     match layout_arena {
@@ -2174,7 +2173,7 @@ mod integration_tests {
 
         let config = crate::error::Config::default();
         let compact = crate::reader::latex::LatexReader::parse_compact("x", &config).unwrap();
-        let expr = compact.expr.to_math_expr();
+        let expr = compact.expr.to_math_expr().unwrap();
 
         for font_size_px in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             let options = RenderOptions {
@@ -2347,7 +2346,7 @@ mod font_embed_integration {
         let options = RenderOptions::default();
 
         // Heap path via MathExpr
-        let expr = result.expr.to_math_expr();
+        let expr = result.expr.to_math_expr().unwrap();
         let heap_svg = render_to_svg_standalone(&expr, &options).unwrap();
 
         // Compact path

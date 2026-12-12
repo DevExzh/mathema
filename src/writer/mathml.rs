@@ -6973,7 +6973,7 @@ mod tests {
             );
 
             let mut normalized_heap = raw_heap.clone();
-            normalize_expr(&mut normalized_heap);
+            normalize_expr(&mut normalized_heap).unwrap();
             let mut normalized_compact = raw_compact.clone();
             normalize_compact_expr(&mut normalized_compact).unwrap();
             assert_eq!(

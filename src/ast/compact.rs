@@ -549,6 +549,11 @@ const _: () = assert!(
 // ── CompactExpr ────────────────────────────────────────────────────────
 
 /// A complete math expression stored in a compact arena.
+///
+/// Applications can assemble nodes in any order. Consumers validate the
+/// graph before traversal. Shared acyclic subtrees (including the padding
+/// of spanning table cells) count once per occurrence. See
+/// [`super::validate_compact_depth_with`] for limits and errors.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct CompactExpr {
@@ -640,7 +645,7 @@ impl CompactExpr {
     #[cold]
     #[inline(never)]
     fn drop_attrs_out_of_reach(&mut self) {
-        use super::visit::{CompactVisitor, walk_compact_node};
+        use super::visit::trusted::{CompactVisitor, walk_compact_node};
         struct Reach {
             attrs: Vec<(NodeId, super::NodeAttrs)>,
             depth: usize,
@@ -672,9 +677,15 @@ impl CompactExpr {
         }
     }
 
-    /// Reconstruct a `MathExpr` from the arena. O(n) walk.
-    #[must_use]
-    pub fn to_math_expr(&self) -> MathExpr {
+    /// Materialize each occurrence of a shared subtree independently.
+    /// Validates the graph before allocating the heap tree. See
+    /// [`super::validate_compact_depth_with`] for limits and errors.
+    pub fn to_math_expr(&self) -> crate::Result<MathExpr> {
+        super::validate_compact_depth(&self.arena, self.roots)?;
+        Ok(self.to_math_expr_trusted())
+    }
+
+    pub(crate) fn to_math_expr_trusted(&self) -> MathExpr {
         let mut nodes = Vec::with_capacity(self.roots.len() as usize);
         for &id in self.arena.children(self.roots) {
             nodes.push(reconstruct_node(&self.arena, id));
@@ -1069,7 +1080,7 @@ fn push_math_node(arena: &mut AstArena, node: &MathNode) -> NodeId {
         MathNode::LineBreak => arena.push_node(CompactNode::Newline),
         MathNode::Attributed { attrs, content } => {
             let id = push_math_node(arena, content);
-            arena.add_attrs(id, attrs);
+            arena.add_attrs_trusted(id, attrs);
             id
         },
         MathNode::MathAtom { atom_type, content } => {
@@ -1447,9 +1458,10 @@ fn reconstruct_bare_node(arena: &AstArena, id: NodeId) -> MathNode {
                     if let MathNode::SpannedCell { span, .. } = &mut value {
                         *span = width as u16;
                     }
-                    row.push(match value {
-                        MathNode::Row(nodes) => nodes,
-                        node => vec![node],
+                    row.push(if let MathNode::Row(nodes) = &mut value {
+                        std::mem::take(nodes)
+                    } else {
+                        vec![value]
                     });
                     authored_count += 1;
                     column += width;
@@ -1682,7 +1694,10 @@ mod tests {
                 rows,
             }]);
             assert_eq!(
-                CompactExpr::from_math_expr(&empty).unwrap().to_math_expr(),
+                CompactExpr::from_math_expr(&empty)
+                    .unwrap()
+                    .to_math_expr()
+                    .unwrap(),
                 empty
             );
         }
@@ -1698,7 +1713,7 @@ mod tests {
             ],
         }]);
         let compact = CompactExpr::from_math_expr(&expr).unwrap();
-        assert_eq!(compact.to_math_expr(), expr);
+        assert_eq!(compact.to_math_expr().unwrap(), expr);
         assert_eq!(
             compact
                 .arena
@@ -1729,7 +1744,7 @@ mod tests {
             add_jot: false,
         }]);
         let compact = CompactExpr::from_math_expr(&expr).unwrap();
-        assert_eq!(compact.to_math_expr(), expr);
+        assert_eq!(compact.to_math_expr().unwrap(), expr);
         let mathml = crate::writer::mathml::MathmlWriter::write_compact(
             &compact,
             &crate::error::Config::default(),
@@ -1761,7 +1776,7 @@ mod tests {
             dashed_row_seps: 0,
         }]);
         let compact = CompactExpr::from_math_expr(&expr).unwrap();
-        assert_eq!(compact.to_math_expr(), expr);
+        assert_eq!(compact.to_math_expr().unwrap(), expr);
     }
 
     #[test]
@@ -1774,10 +1789,10 @@ mod tests {
                 format!(r"\begin{{array}}{{l}}a\\\multicolumn{{1}}{{r}}{{{body}}}\end{{array}}");
             let config = crate::Config::default();
             let mut compact = LatexReader::parse_compact(&source, &config).unwrap().expr;
-            let mut heap = compact.to_math_expr();
+            let mut heap = compact.to_math_expr().unwrap();
             normalize_compact_expr(&mut compact).unwrap();
-            normalize_expr(&mut heap);
-            assert_eq!(compact.to_math_expr(), heap);
+            normalize_expr(&mut heap).unwrap();
+            assert_eq!(compact.to_math_expr().unwrap(), heap);
             let rows = match &heap.nodes[0] {
                 MathNode::Array { rows, .. } | MathNode::NativeArray { rows, .. } => rows,
                 _ => {
@@ -1830,7 +1845,7 @@ mod tests {
                 .unwrap()
                 .contains(r"\multicolumn")
         );
-        assert_eq!(compact.to_math_expr(), expr);
+        assert_eq!(compact.to_math_expr().unwrap(), expr);
         assert_eq!(
             LatexWriter::write(&MathExpr::inline(vec![aligned]), &config).unwrap(),
             "a"
@@ -1854,7 +1869,7 @@ mod tests {
         };
         *arraystretch_pct = 80;
         assert!(matches!(
-            compact.to_math_expr().nodes.as_slice(),
+            compact.to_math_expr().unwrap().nodes.as_slice(),
             [MathNode::Array { .. }]
         ));
     }
@@ -2054,7 +2069,7 @@ mod tests {
     /// Helper: round-trip a MathExpr through CompactExpr and assert equality.
     fn assert_roundtrip(expr: &MathExpr) {
         let compact = CompactExpr::from_math_expr(expr).unwrap();
-        let restored = compact.to_math_expr();
+        let restored = compact.to_math_expr().unwrap();
         assert_eq!(expr, &restored, "round-trip failed");
     }
 
@@ -2284,8 +2299,14 @@ mod tests {
         let inline = MathExpr::inline(vec![MathNode::Number("1".into())]);
         let compact_block = CompactExpr::from_math_expr(&block).unwrap();
         let compact_inline = CompactExpr::from_math_expr(&inline).unwrap();
-        assert_eq!(compact_block.to_math_expr().display, DisplayStyle::Block);
-        assert_eq!(compact_inline.to_math_expr().display, DisplayStyle::Inline);
+        assert_eq!(
+            compact_block.to_math_expr().unwrap().display,
+            DisplayStyle::Block
+        );
+        assert_eq!(
+            compact_inline.to_math_expr().unwrap().display,
+            DisplayStyle::Inline
+        );
     }
 
     #[test]
@@ -2310,7 +2331,7 @@ mod tests {
                 form,
             }]);
             let compact = CompactExpr::from_math_expr(&expr).unwrap();
-            assert_eq!(compact.to_math_expr(), expr);
+            assert_eq!(compact.to_math_expr().unwrap(), expr);
             let latex = LatexWriter::write(&expr, &Config::default()).unwrap();
             let reparsed = crate::from_latex(&latex).unwrap();
             assert_eq!(reparsed.to_latex().unwrap(), latex);

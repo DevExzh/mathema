@@ -34,7 +34,7 @@ pub struct MathmlReader;
 
 impl MathReader for MathmlReader {
     fn parse(input: &str, config: &Config) -> Result<ParseResult> {
-        Self::parse_compact(input, config).map(|r| r.to_parse_result())
+        Self::parse_compact(input, config).map(|r| r.to_parse_result_trusted())
     }
 
     fn parse_compact(input: &str, config: &Config) -> Result<CompactParseResult> {
@@ -993,7 +993,7 @@ impl<'a> MathmlCompactParser<'a> {
             *self.arena.node(id),
             CompactNode::Symbol(..) | CompactNode::Identifier(_)
         ) {
-            self.arena.add_attrs(id, &NodeAttrs::stretched());
+            self.arena.add_attrs_trusted(id, &NodeAttrs::stretched());
             self.stretched.push(id);
         }
     }
@@ -1002,7 +1002,7 @@ impl<'a> MathmlCompactParser<'a> {
     #[cold]
     #[inline(never)]
     fn report_stretches(&mut self, roots: &[NodeId]) {
-        use crate::ast::visit::{CompactVisitor, walk_compact_node};
+        use crate::ast::visit::trusted::{CompactVisitor, walk_compact_node};
         struct Reach {
             stretched: NodeSet,
             left: usize,
@@ -2440,7 +2440,7 @@ impl<'a> MathmlCompactParser<'a> {
                         pending.extend_from_slice(self.arena.children(span));
                     }
                 },
-                _ => self.arena.add_attrs(id, &attrs),
+                _ => self.arena.add_attrs_trusted(id, &attrs),
             }
         }
     }
@@ -2905,7 +2905,7 @@ impl<'a> MathmlCompactParser<'a> {
             && single_accent_char(self.arena.str_val(name)).is_none_or(char::is_alphabetic)
         {
             if let Some(attrs) = self.arena.attrs(letter).cloned() {
-                self.arena.add_attrs(id, &attrs);
+                self.arena.add_attrs_trusted(id, &attrs);
             }
             return self.name_function(id, name, alone);
         }
@@ -4853,7 +4853,8 @@ impl<'a> MathmlCompactParser<'a> {
                 && !crate::unicode::symbols::is_arrow_accent(ch),
         });
         if let Some(size) = mark {
-            self.arena.add_attrs(id, &NodeAttrs::with_glyph_size(size));
+            self.arena
+                .add_attrs_trusted(id, &NodeAttrs::with_glyph_size(size));
         }
         Some(id)
     }
@@ -4982,11 +4983,12 @@ impl<'a> MathmlCompactParser<'a> {
                 let id = self.make_nary(op, sub, sup, limits);
                 if let Some((size, stretchy)) = sign {
                     if let Some(size) = size {
-                        self.arena.add_attrs(id, &NodeAttrs::with_glyph_size(size));
+                        self.arena
+                            .add_attrs_trusted(id, &NodeAttrs::with_glyph_size(size));
                     }
                     // The n-ary's sign keeps its author's stretch.
                     if stretchy {
-                        self.arena.add_attrs(id, &NodeAttrs::stretched());
+                        self.arena.add_attrs_trusted(id, &NodeAttrs::stretched());
                         self.stretched.push(id);
                     }
                 }
@@ -6772,7 +6774,7 @@ mod tests {
             let mathml = crate::convert(latex, LaTeX, MathML).unwrap();
             assert_eq!(crate::convert(&mathml, MathML, LaTeX).unwrap(), latex);
             let mut heap = crate::from_latex(latex).unwrap().expr();
-            crate::ast::normalize::normalize_expr(&mut heap);
+            crate::ast::normalize::normalize_expr(&mut heap).unwrap();
             assert_eq!(
                 crate::writer::latex::LatexWriter::write(&heap, &Config::default()).unwrap(),
                 latex
@@ -7207,18 +7209,23 @@ mod tests {
         ] {
             let xml = format!("<math><{tag}>{token}<mi>a</mi><mi>b</mi></{tag}></math>");
             let node = parse_one(&xml);
-            let MathNode::SubSup { base, sub, sup } = node else {
+            let MathNode::SubSup {
+                ref base,
+                ref sub,
+                ref sup,
+            } = node
+            else {
                 panic!("{xml}: {node:?}")
             };
             assert_eq!(
-                *base,
+                **base,
                 MathNode::Operator(OperatorAttr {
                     name: "lim".into(),
                     limit_style: expected
                 })
             );
-            assert_eq!(*sub, MathNode::Identifier("a".into()));
-            assert_eq!(*sup, MathNode::Identifier("b".into()));
+            assert_eq!(**sub, MathNode::Identifier("a".into()));
+            assert_eq!(**sup, MathNode::Identifier("b".into()));
         }
         // KaTeX, MathJax and the writer spell a function as `<mi>`.
         for (xml, node) in [
@@ -7245,13 +7252,13 @@ mod tests {
         );
         let MathNode::MathAtom {
             atom_type: MathAtomType::Op,
-            content,
+            ref content,
         } = node
         else {
             panic!("{node:?}")
         };
         assert_eq!(
-            *content,
+            **content,
             MathNode::Row(vec![
                 MathNode::Identifier("a".into()),
                 MathNode::Symbol(SymbolKind::BinaryOp, "+".into()),
@@ -7265,7 +7272,7 @@ mod tests {
         let node = parse_one(
             "<math><munderover><mo movablelimits=\"true\">∑</mo><mi>i</mi><mi>n</mi></munderover><mi>x</mi></math>",
         );
-        let MathNode::Row(nodes) = node else {
+        let MathNode::Row(ref nodes) = node else {
             panic!("expected operator and body row");
         };
         let MathNode::Nary {
@@ -7471,9 +7478,9 @@ mod tests {
         assert!(matches!(
             nested,
             MathNode::Superscript {
-                sup,
+                ref sup,
                 ..
-            } if *sup == MathNode::Row(vec![MathNode::StyleSwitch(3), MathNode::Identifier("y".into())])
+            } if **sup == MathNode::Row(vec![MathNode::StyleSwitch(3), MathNode::Identifier("y".into())])
         ));
     }
 
@@ -7497,11 +7504,14 @@ mod tests {
             r#"<math><mfrac><mstyle displaystyle="true"><mn>1</mn></mstyle><mn>2</mn></mfrac></math>"#,
         );
         assert!(matches!(fraction, MathNode::Fraction { .. }));
-        let MathNode::Fraction { num, den, .. } = fraction else {
+        let MathNode::Fraction {
+            ref num, ref den, ..
+        } = fraction
+        else {
             unreachable!();
         };
-        assert!(matches!(*num, MathNode::Row(_)));
-        assert_eq!(*den, MathNode::Number("2".into()));
+        assert!(matches!(**num, MathNode::Row(_)));
+        assert_eq!(**den, MathNode::Number("2".into()));
     }
 
     #[test]
@@ -7540,7 +7550,7 @@ mod tests {
                 crate::writer::latex::LatexWriter::write_compact(&compact, &config).unwrap();
 
             let mut heap = MathmlReader::parse(input, &config).unwrap().expr;
-            crate::ast::normalize::normalize_expr(&mut heap);
+            crate::ast::normalize::normalize_expr(&mut heap).unwrap();
             let heap_latex = crate::writer::latex::LatexWriter::write(&heap, &config).unwrap();
             assert_eq!(compact_latex, heap_latex, "{input}");
             assert_eq!(
@@ -7573,9 +7583,9 @@ mod tests {
         let cfg = Config::default();
         let mut heap = MathmlReader::parse(xml, &cfg).unwrap().expr;
         let mut compact = MathmlReader::parse_compact(xml, &cfg).unwrap().expr;
-        crate::ast::normalize::normalize_expr(&mut heap);
+        crate::ast::normalize::normalize_expr(&mut heap).unwrap();
         crate::ast::normalize::normalize_compact_expr(&mut compact).unwrap();
-        assert_eq!(heap, compact.to_math_expr());
+        assert_eq!(heap, compact.to_math_expr().unwrap());
     }
 
     #[test]
@@ -7650,13 +7660,13 @@ mod tests {
         );
         assert!(matches!(
             accent_over,
-            MathNode::Overscript { over, movable_limits: false, .. }
-                if *over == MathNode::Row(vec![MathNode::StyleSwitch(1), MathNode::Symbol(SymbolKind::Ordinary, "^".into())])
+            MathNode::Overscript { ref over, movable_limits: false, .. }
+                if **over == MathNode::Row(vec![MathNode::StyleSwitch(1), MathNode::Symbol(SymbolKind::Ordinary, "^".into())])
         ));
         assert!(matches!(
             ordinary_over,
-            MathNode::Overscript { over, movable_limits: true, .. }
-                if *over == MathNode::Row(vec![MathNode::StyleSwitch(2), MathNode::Symbol(SymbolKind::Ordinary, "^".into())])
+            MathNode::Overscript { ref over, movable_limits: true, .. }
+                if **over == MathNode::Row(vec![MathNode::StyleSwitch(2), MathNode::Symbol(SymbolKind::Ordinary, "^".into())])
         ));
 
         let accent_under_over = parse_one(
@@ -7664,9 +7674,9 @@ mod tests {
         );
         assert!(matches!(
             accent_under_over,
-            MathNode::Overscript { base, over, movable_limits: false }
-                if *over == MathNode::Row(vec![MathNode::StyleSwitch(1), MathNode::Symbol(SymbolKind::Ordinary, "^".into())])
-                    && matches!(&*base, MathNode::Underscript { under, movable_limits: false, .. }
+            MathNode::Overscript { ref base, ref over, movable_limits: false }
+                if **over == MathNode::Row(vec![MathNode::StyleSwitch(1), MathNode::Symbol(SymbolKind::Ordinary, "^".into())])
+                    && matches!(&**base, MathNode::Underscript { under, movable_limits: false, .. }
                         if **under == MathNode::Row(vec![MathNode::StyleSwitch(1), MathNode::Symbol(SymbolKind::Ordinary, "_".into())]))
         ));
 
@@ -7675,8 +7685,8 @@ mod tests {
         );
         assert!(matches!(
             display_accent,
-            MathNode::Overscript { over, movable_limits: false, .. }
-                if *over == MathNode::Row(vec![MathNode::StyleSwitch(1), MathNode::Symbol(SymbolKind::Ordinary, "^".into())])
+            MathNode::Overscript { ref over, movable_limits: false, .. }
+                if **over == MathNode::Row(vec![MathNode::StyleSwitch(1), MathNode::Symbol(SymbolKind::Ordinary, "^".into())])
         ));
     }
 
@@ -7753,7 +7763,10 @@ mod tests {
         let fraction = parse_one(
             r#"<math display="block"><mfrac><mstyle scriptlevel="0"><mi>a</mi></mstyle><mstyle scriptlevel="0"><mi>b</mi></mstyle></mfrac></math>"#,
         );
-        let MathNode::Fraction { num, den, .. } = fraction else {
+        let MathNode::Fraction {
+            ref num, ref den, ..
+        } = fraction
+        else {
             panic!("expected fraction")
         };
         let expected = |name: &str| {
@@ -7762,17 +7775,17 @@ mod tests {
                 MathNode::Identifier(name.into()),
             ])
         };
-        assert_eq!(*num, expected("a"));
-        assert_eq!(*den, expected("b"));
+        assert_eq!(**num, expected("a"));
+        assert_eq!(**den, expected("b"));
 
         let root = parse_one(
             r#"<math display="block"><mroot><mi>x</mi><mstyle scriptlevel="-1"><mi>i</mi></mstyle></mroot></math>"#,
         );
-        let MathNode::Root { index, .. } = root else {
+        let MathNode::Root { ref index, .. } = root else {
             panic!("expected root")
         };
         assert_eq!(
-            *index,
+            **index,
             MathNode::Row(vec![
                 MathNode::StyleSwitch(2),
                 MathNode::Identifier("i".into()),
@@ -7836,11 +7849,15 @@ mod tests {
     #[test]
     fn enclosure_keeps_the_text_style_of_one_child_among_siblings() {
         let xml = r#"<math><menclose notation="actuarial"><mstyle displaystyle="false" scriptlevel="0" mathvariant="bold"><mi>x</mi></mstyle><mi>y</mi></menclose></math>"#;
-        let MathNode::Actuarial { content, text_mode } = parse_one(xml) else {
+        let MathNode::Actuarial {
+            ref content,
+            text_mode,
+        } = parse_one(xml)
+        else {
             panic!("expected actuarial enclosure")
         };
         assert!(!text_mode);
-        let MathNode::Row(children) = *content else {
+        let MathNode::Row(ref children) = **content else {
             panic!("expected two children")
         };
         assert!(
@@ -7875,7 +7892,8 @@ mod tests {
 
             let compact = MathmlReader::parse_compact(&input, &Config::default())
                 .unwrap()
-                .to_parse_result();
+                .to_parse_result()
+                .unwrap();
             assert_eq!(compact.expr.nodes, vec![expected], "variant: {variant}");
         }
 
@@ -7912,7 +7930,7 @@ mod tests {
         let default = parse_one(default_input);
         assert!(matches!(
             default,
-            MathNode::Fenced { content, .. }
+            MathNode::Fenced { ref content, .. }
                 if matches!(&content[..], [
                     FencedItem::Element(_),
                     FencedItem::Element(MathNode::Symbol(SymbolKind::Punctuation, separator)),
@@ -7943,7 +7961,7 @@ mod tests {
         );
         assert!(matches!(
             repeated,
-            MathNode::Fenced { content, open, close }
+            MathNode::Fenced { ref content, ref open, ref close }
                 if open == "["
                     && close == "]"
                     && content.iter().filter_map(|item| match item {
@@ -7959,7 +7977,7 @@ mod tests {
         );
         assert!(matches!(
             listed,
-            MathNode::Fenced { content, .. }
+            MathNode::Fenced { ref content, .. }
                 if content.iter().filter_map(|item| match item {
                     FencedItem::Element(MathNode::Symbol(SymbolKind::Punctuation, separator)) => {
                         Some(separator.as_str())
@@ -7973,7 +7991,7 @@ mod tests {
         );
         assert!(matches!(
             suppressed,
-            MathNode::Fenced { content, .. }
+            MathNode::Fenced { ref content, .. }
                 if content.iter().all(|item| matches!(item, FencedItem::Element(_)))
         ));
     }
@@ -8161,18 +8179,22 @@ mod tests {
             );
         }
         let empty = r#"<math><mrow><mo fence="true">(</mo><mo fence="true"/><mi>x</mi><mo fence="true">)</mo></mrow></math>"#;
-        assert!(matches!(parse_one(empty), MathNode::Fenced { content, .. }
-            if matches!(&content[..], [FencedItem::Middle(s), FencedItem::Element(_)] if s.is_empty())));
+        assert!(
+            matches!(parse_one(empty), MathNode::Fenced { ref content, .. }
+            if matches!(&content[..], [FencedItem::Middle(s), FencedItem::Element(_)] if s.is_empty()))
+        );
     }
 
     #[test]
     fn operator_attributes_are_local_to_each_direct_child() {
         let plus = r#"<math><mrow><mo fence="true">(</mo><mi>a</mi><mo form="infix">+</mo><mi>b</mi><mo fence="true">)</mo></mrow></math>"#;
         assert!(
-            matches!(parse_one(plus), MathNode::Fenced { content, .. } if matches!(&content[1], FencedItem::Element(MathNode::Symbol(_, s)) if s == "+"))
+            matches!(parse_one(plus), MathNode::Fenced { ref content, .. } if matches!(&content[1], FencedItem::Element(MathNode::Symbol(_, s)) if s == "+"))
         );
         let bars = r#"<math><mrow><mo fence="true" form="prefix">|</mo><mi>x</mi><mo fence="true" form="postfix">|</mo></mrow></math>"#;
-        assert!(matches!(parse_one(bars), MathNode::Fenced { content, .. } if content.len() == 1));
+        assert!(
+            matches!(parse_one(bars), MathNode::Fenced { ref content, .. } if content.len() == 1)
+        );
         for constraint in [
             r#"maxsize="1em""#,
             r#"minsize="3em""#,
@@ -8198,7 +8220,7 @@ mod tests {
                 r#"<math><mrow><mo fence="true">(</mo><mi>x</mi><mo {attributes}>|</mo><mi>y</mi><mo fence="true">)</mo></mrow></math>"#
             );
             assert!(
-                matches!(parse_one(&xml), MathNode::Fenced {content,..}
+                matches!(parse_one(&xml), MathNode::Fenced {ref content,..}
                 if content.iter().all(|v|matches!(v,FencedItem::Element(_)))),
                 "{xml}"
             );
@@ -8227,13 +8249,13 @@ mod tests {
         let one_sided = r#"<math><mrow><mo fence="true">|</mo><mi>x</mi></mrow></math>"#;
         assert!(matches!(
             parse_one(one_sided),
-            MathNode::Row(children)
+            MathNode::Row(ref children)
                 if matches!(children.first(), Some(MathNode::Symbol(SymbolKind::Fence, _)))
         ));
 
         let literal = r#"<math><mrow><mo fence="true">(</mo><mi>x</mi><mo fence="true" stretchy="true" form="prefix">|</mo><mi>y</mi><mo fence="true">)</mo></mrow></math>"#;
         assert!(
-            matches!(parse_one(literal), MathNode::Fenced { content, .. }
+            matches!(parse_one(literal), MathNode::Fenced { ref content, .. }
             if content.iter().all(|item| matches!(item, FencedItem::Element(_))))
         );
 
@@ -8489,7 +8511,7 @@ mod tests {
                 .any(|cell| matches!(cell.as_slice(), [MathNode::AlignedCell { .. }]))
         );
         let compact = MathmlReader::parse_compact(source, &Config::default()).unwrap();
-        assert_eq!(compact.expr.to_math_expr(), parsed.expr());
+        assert_eq!(compact.expr.to_math_expr().unwrap(), parsed.expr());
         let converted =
             crate::convert(source, crate::Format::MathML, crate::Format::MathML).unwrap();
         assert!(
@@ -9275,7 +9297,7 @@ mod tests {
         );
         assert!(matches!(
             parsed,
-            MathNode::Array { rows, .. }
+            MathNode::Array { ref rows, .. }
                 if rows.len() == 1
                     && rows[0].len() == 1
                     && matches!(rows[0][0].as_slice(), [MathNode::Identifier(name)] if name == "x")
@@ -9647,7 +9669,7 @@ mod tests {
              <mtr><mn>3</mn><mn>4</mn></mtr></mtable></math>",
         );
         match node {
-            MathNode::Array { rows, .. } => {
+            MathNode::Array { ref rows, .. } => {
                 assert_eq!(rows.len(), 2);
                 assert_eq!(rows[0].len(), 2, "expected 2 inferred cells per row");
             },

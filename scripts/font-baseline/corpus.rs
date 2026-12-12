@@ -3,6 +3,24 @@ use super::*;
 use sha2::{Digest, Sha256};
 use std::{io::Write as _, path::PathBuf, thread};
 
+// capture.py installs this file in both v1 (infallible) and v2 (checked)
+// revisions. A parsed fixture must pass the checked conversion and layout.
+trait TraceValue<T> {
+    fn trace_value(self) -> T;
+}
+
+impl<T> TraceValue<T> for T {
+    fn trace_value(self) -> T {
+        self
+    }
+}
+
+impl<T> TraceValue<T> for crate::Result<T> {
+    fn trace_value(self) -> T {
+        self.unwrap()
+    }
+}
+
 // Hash complete length-delimited results, including errors. Keep per-input
 // columns so a mismatch can be located without distributing corpus contents.
 fn field(hash: &mut Sha256, value: &[u8]) {
@@ -39,7 +57,7 @@ fn snapshot(path: &Path) -> String {
     };
     let mut row = format!("{name}\t{input:x}\tparsed");
     let compact = &parsed.expr;
-    let heap = compact.to_math_expr();
+    let heap: crate::MathExpr = compact.to_math_expr().trace_value();
     for display in [false, true] {
         let options = RenderOptions {
             display_mode: Some(display),
@@ -51,9 +69,12 @@ fn snapshot(path: &Path) -> String {
             style::MathStyle::Text
         };
         let mut trace = String::new();
-        heap_trace(&mut trace, &layout::layout_expr(&heap, style, &options));
+        let root: LayoutBox = layout::layout_expr(&heap, style, &options).trace_value();
+        heap_trace(&mut trace, &root);
         let mut arena = LayoutArena::new();
-        let root = layout::LayoutBuilder::new(style, &options).layout(&mut arena, compact);
+        let root: LayoutBoxId = layout::LayoutBuilder::new(style, &options)
+            .layout(&mut arena, compact)
+            .trace_value();
         trace.push_str("arena\n");
         arena_trace(&mut trace, &arena, root);
         write!(row, "\t{:x}", Sha256::digest(trace)).unwrap();

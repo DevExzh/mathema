@@ -23,7 +23,7 @@ fn latex_leading_scripts_belong_to_what_follows() {
         let expr = from_latex(latex).unwrap().expr();
         let mut compact = from_latex(latex).unwrap().compact_expr().clone();
         mathema::ast::normalize::normalize_compact_expr(&mut compact).unwrap();
-        let normalized = compact.to_math_expr();
+        let normalized = compact.to_math_expr().unwrap();
         let want = vec![format!("{:?}", MathNode::Identifier(base.into()))];
         assert_eq!(
             bases(&normalized),
@@ -44,7 +44,7 @@ fn latex_leading_scripts_belong_to_what_follows() {
             let mut compact = again.compact_expr().clone();
             mathema::ast::normalize::normalize_compact_expr(&mut compact).unwrap();
             assert_eq!(
-                bases(&compact.to_math_expr()),
+                bases(&compact.to_math_expr().unwrap()),
                 want,
                 "{latex} via {format:?}: {back}"
             );
@@ -114,7 +114,7 @@ fn empty_base_script_after_a_big_operator_is_no_limit() {
     let normalized = |mathml: &str| {
         let mut compact = from_mathml(mathml).unwrap().compact_expr().clone();
         mathema::ast::normalize::normalize_compact_expr(&mut compact).unwrap();
-        compact.to_math_expr()
+        compact.to_math_expr().unwrap()
     };
     let integral = "<math><mo>∫</mo><msub><mrow/><mi>C</mi></msub><mrow><mo>(</mo><mi>z</mi><mo>)</mo></mrow></math>";
     assert_eq!(bases(&normalized(integral)).len(), 1);
@@ -135,7 +135,7 @@ fn empty_base_script_after_a_big_operator_is_no_limit() {
 fn normalized(result: &mathema::ConvertResult) -> mathema::MathExpr {
     let mut compact = result.compact_expr().clone();
     mathema::ast::normalize::normalize_compact_expr(&mut compact).unwrap();
-    compact.to_math_expr()
+    compact.to_math_expr().unwrap()
 }
 
 /// A script on nothing after a function name is no script of it, as in TeX

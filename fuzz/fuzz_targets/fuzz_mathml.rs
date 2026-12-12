@@ -18,7 +18,7 @@ fuzz_target!(|data: &[u8]| {
             if let Ok(xml) = MathmlWriter::write_compact(&parsed.expr, &config) {
                 let _ = MathmlReader::parse_compact(&xml, &config);
             }
-            let _ = MathmlWriter::write(&parsed.expr.to_math_expr(), &config);
+            let _ = MathmlWriter::write(&parsed.expr.to_math_expr().unwrap(), &config);
             function_intent::check(&parsed.expr, &config);
             latex_output::write(parsed.expr, &config);
         }

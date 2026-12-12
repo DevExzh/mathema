@@ -1,4 +1,4 @@
-use mathema::ast::visit::{Visitor, walk_node};
+use mathema::ast::visit::Visitor;
 use mathema::ast::{MathExpr, MathNode};
 use mathema::{
     Format, convert, convert_with_diagnostics, from_latex, from_mathml, from_omml,
@@ -12,13 +12,13 @@ fn has_prescript_base(expr: &MathExpr, expected: &str) -> bool {
     }
 
     impl Visitor for Search<'_> {
-        fn visit_node(&mut self, node: &MathNode) {
+        fn enter_node(&mut self, node: &MathNode) -> bool {
             if let MathNode::PreScripts { base, .. } = node
                 && matches!(base.as_ref(), MathNode::Identifier(name) if name == self.expected)
             {
                 self.found = true;
             }
-            walk_node(self, node);
+            true
         }
     }
 
@@ -26,7 +26,7 @@ fn has_prescript_base(expr: &MathExpr, expected: &str) -> bool {
         expected,
         found: false,
     };
-    search.visit_expr(expr);
+    search.visit_expr(expr).unwrap();
     search.found
 }
 
@@ -38,7 +38,7 @@ fn has_box_colors(expr: &MathExpr, background: &str, border: Option<&str>) -> bo
     }
 
     impl Visitor for Search<'_> {
-        fn visit_node(&mut self, node: &MathNode) {
+        fn enter_node(&mut self, node: &MathNode) -> bool {
             if let MathNode::Boxed {
                 bg_color,
                 border_color,
@@ -49,7 +49,7 @@ fn has_box_colors(expr: &MathExpr, background: &str, border: Option<&str>) -> bo
             {
                 self.found = true;
             }
-            walk_node(self, node);
+            true
         }
     }
 
@@ -58,7 +58,7 @@ fn has_box_colors(expr: &MathExpr, background: &str, border: Option<&str>) -> bo
         border,
         found: false,
     };
-    search.visit_expr(expr);
+    search.visit_expr(expr).unwrap();
     search.found
 }
 
@@ -66,19 +66,19 @@ fn space_width_em(expr: &MathExpr) -> f64 {
     struct Sum(f64);
 
     impl Visitor for Sum {
-        fn visit_node(&mut self, node: &MathNode) {
+        fn enter_node(&mut self, node: &MathNode) -> bool {
             match node {
                 MathNode::Space(width) | MathNode::ExplicitSpace { width, .. } => {
                     self.0 += width.as_f64();
                 },
                 _ => {},
             }
-            walk_node(self, node);
+            true
         }
     }
 
     let mut sum = Sum(0.0);
-    sum.visit_expr(expr);
+    sum.visit_expr(expr).unwrap();
     sum.0
 }
 

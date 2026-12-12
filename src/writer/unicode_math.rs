@@ -3,7 +3,7 @@ use smallvec::SmallVec;
 use crate::ast::arena::AstArena;
 use crate::ast::compact::{CompactExpr, CompactNode, NodeId};
 use crate::ast::style::MathStyle;
-use crate::ast::visit::{CompactVisitor, walk_compact_node};
+use crate::ast::visit::trusted::{CompactVisitor, walk_compact_node};
 use crate::ast::*;
 use crate::error::{Config, Diagnostic, DiagnosticKind, Result};
 use crate::writer::Writer as MathWriter;
@@ -9490,7 +9490,7 @@ mod tests {
         let config = Config::default();
         let mut heap = LatexReader::parse(latex, &config).ok()?.expr;
         let builder_heap = UnicodeMathWriter::write(&heap, &config).ok()?;
-        crate::ast::normalize::normalize_expr(&mut heap);
+        crate::ast::normalize::normalize_expr(&mut heap).unwrap();
         Some([
             crate::from_latex(latex).ok()?.to_unicode_math().ok()?,
             convert(latex, Format::LaTeX, Format::UnicodeMath).ok()?,
@@ -9570,14 +9570,14 @@ mod tests {
     fn kinds(input: &str, from: crate::Format, glyph: &str) -> Vec<SymbolKind> {
         use crate::reader::{Reader, latex::LatexReader, unicode_math::UnicodeMathReader};
         struct Kinds<'a>(&'a str, Vec<SymbolKind>);
-        impl crate::ast::visit::Visitor for Kinds<'_> {
+        impl crate::ast::visit::trusted::Visitor for Kinds<'_> {
             fn visit_node(&mut self, node: &MathNode) {
                 if let MathNode::Symbol(kind, text) = node
                     && text == self.0
                 {
                     self.1.push(*kind);
                 }
-                crate::ast::visit::walk_node(self, node);
+                crate::ast::visit::trusted::walk_node(self, node);
             }
         }
         let config = Config::default();
@@ -9590,7 +9590,7 @@ mod tests {
         .expr;
         let mut kinds = Kinds(glyph, Vec::new());
         for node in &expr.nodes {
-            crate::ast::visit::Visitor::visit_node(&mut kinds, node);
+            crate::ast::visit::trusted::Visitor::visit_node(&mut kinds, node);
         }
         kinds.1
     }

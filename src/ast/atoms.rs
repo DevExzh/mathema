@@ -204,19 +204,26 @@ pub(crate) fn nary_body_atom_c(
 /// The LaTeX writer braces such a base, and the classifiers give the scripted
 /// node the class of that group, so the renderer, MathML and LaTeX agree.
 pub(crate) fn scripts_group_their_base(arena: &AstArena, base: NodeId) -> bool {
+    matches!(
+        arena.node(base),
+        CompactNode::PreScripts { .. } | CompactNode::Nary { .. }
+    ) || stack_class(arena, base, 0)
+        .is_some_and(|class| !matches!(class, AtomType::Rel | AtomType::Bin))
+}
+
+// Script grouping tests a stack's class in text style. Reuse the answer
+// when classifying in that style too. Otherwise a linear chain alternating
+// scripts and stacks over a relation would visit its base twice per pair.
+fn stack_class(arena: &AstArena, base: NodeId, depth: usize) -> Option<AtomType> {
     match *arena.node(base) {
         CompactNode::Overscript { .. }
         | CompactNode::Underscript { .. }
-        | CompactNode::UnderOver { .. } => {
-            crate::ast::brace_side(arena, base).is_none()
-                && !matches!(
-                    classify_node_c_in(arena, base, MathStyle::Text),
-                    AtomType::Rel | AtomType::Bin
-                )
+        | CompactNode::UnderOver { .. }
+            if crate::ast::brace_side(arena, base).is_none() =>
+        {
+            Some(classify_node_c_depth(arena, base, MathStyle::Text, depth))
         },
-        // An n-ary operator under scripts other than its own limits.
-        CompactNode::PreScripts { .. } | CompactNode::Nary { .. } => true,
-        _ => false,
+        _ => None,
     }
 }
 
@@ -447,15 +454,24 @@ pub(crate) fn classify_node_c_depth(
         // `scripts_group_their_base`).
         CompactNode::Subscript { base, .. }
         | CompactNode::Superscript { base, .. }
-        | CompactNode::SubSup { base, .. }
-            if is_nary_with_body(arena, base) || scripts_group_their_base(arena, base) =>
-        {
-            AtomType::Ord
+        | CompactNode::SubSup { base, .. } => {
+            if matches!(
+                arena.node(base),
+                CompactNode::PreScripts { .. } | CompactNode::Nary { .. }
+            ) {
+                return AtomType::Ord;
+            }
+            if let Some(class) = stack_class(arena, base, depth + 1) {
+                if !matches!(class, AtomType::Rel | AtomType::Bin) {
+                    return AtomType::Ord;
+                }
+                if style == MathStyle::Text {
+                    return class;
+                }
+            }
+            classify_node_c_depth(arena, base, style, depth + 1)
         },
-        CompactNode::Subscript { base, .. }
-        | CompactNode::Superscript { base, .. }
-        | CompactNode::SubSup { base, .. }
-        | CompactNode::PreScripts { base, .. } => {
+        CompactNode::PreScripts { base, .. } => {
             classify_node_c_depth(arena, base, style, depth + 1)
         },
         CompactNode::Overscript {

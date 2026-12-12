@@ -1043,7 +1043,7 @@ mod tests {
     fn render_embedded(latex_nodes: Vec<MathNode>) -> String {
         let expr = MathExpr::inline(latex_nodes);
         let options = RenderOptions::default();
-        let root = layout_expr(&expr, MathStyle::Text, &options);
+        let root = layout_expr(&expr, MathStyle::Text, &options).unwrap();
         let chars = collect_chars(&root);
         let glyphs = build_glyph_set(&chars);
         emit_svg_with_fonts(&root, &options, &glyphs)
@@ -1185,7 +1185,7 @@ mod tests {
             fg_color: "#ff0000".into(),
             ..RenderOptions::default()
         };
-        let root = layout_expr(&expr, MathStyle::Text, &options);
+        let root = layout_expr(&expr, MathStyle::Text, &options).unwrap();
         let chars = collect_chars(&root);
         let glyphs = build_glyph_set(&chars);
         let svg = emit_svg_with_fonts(&root, &options, &glyphs);
@@ -1206,7 +1206,7 @@ mod tests {
     fn svg_fallback_to_text_for_missing_glyph() {
         let expr = MathExpr::inline(vec![MathNode::Identifier("x".into())]);
         let options = RenderOptions::default();
-        let root = layout_expr(&expr, MathStyle::Text, &options);
+        let root = layout_expr(&expr, MathStyle::Text, &options).unwrap();
         let empty_chars = HashSet::new();
         let glyphs = build_glyph_set(&empty_chars);
         let svg = emit_svg_with_fonts(&root, &options, &glyphs);
@@ -1228,7 +1228,12 @@ mod tests {
         let options = RenderOptions::default();
 
         // Heap path
-        let heap_root = layout_expr(&result.expr.to_math_expr(), MathStyle::Text, &options);
+        let heap_root = layout_expr(
+            &result.expr.to_math_expr().unwrap(),
+            MathStyle::Text,
+            &options,
+        )
+        .unwrap();
         let heap_chars = collect_chars(&heap_root);
         let heap_glyphs = build_glyph_set(&heap_chars);
         let heap_svg = emit_svg_with_fonts(&heap_root, &options, &heap_glyphs);
@@ -1236,7 +1241,7 @@ mod tests {
         // Arena path
         let mut arena = LayoutArena::new();
         let builder = LayoutBuilder::new(MathStyle::Text, &options);
-        let arena_root = builder.layout(&mut arena, &result.expr);
+        let arena_root = builder.layout(&mut arena, &result.expr).unwrap();
         let arena_chars = collect_chars_arena(&arena, arena_root);
         let arena_glyphs = build_glyph_set(&arena_chars);
         let arena_svg = emit_svg_with_fonts_arena(&arena, arena_root, &options, &arena_glyphs);

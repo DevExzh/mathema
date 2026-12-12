@@ -15,7 +15,7 @@ use libfuzzer_sys::fuzz_target;
 use mathema::ast::MathNode;
 use mathema::ast::compact::CompactExpr;
 use mathema::ast::normalize::normalize_compact_expr;
-use mathema::ast::visit::{MutVisitor, Visitor, walk_node, walk_node_mut};
+use mathema::ast::visit::{MutVisitor, Visitor};
 use mathema::error::Config;
 use mathema::reader::Reader;
 use mathema::reader::omml::OmmlReader;
@@ -28,16 +28,14 @@ use mathema::{Format, convert};
 fn has_unwritten(expr: &CompactExpr) -> bool {
     struct Finder(bool);
     impl Visitor for Finder {
-        fn visit_node(&mut self, node: &MathNode) {
+        fn enter_node(&mut self, node: &MathNode) -> bool {
             self.0 |= matches!(node, MathNode::Color { .. });
-            if !self.0 {
-                walk_node(self, node);
-            }
+            !self.0
         }
     }
     let mut finder = Finder(expr.arena.has_attrs());
     if !finder.0 {
-        finder.visit_expr(&expr.to_math_expr());
+        finder.visit_expr(&expr.to_math_expr().unwrap()).unwrap();
     }
     finder.0
 }
@@ -102,15 +100,13 @@ fn drawn(expr: &CompactExpr) -> Option<Vec<char>> {
 fn applies_function(expr: &CompactExpr) -> bool {
     struct Finder(bool);
     impl Visitor for Finder {
-        fn visit_node(&mut self, node: &MathNode) {
+        fn enter_node(&mut self, node: &MathNode) -> bool {
             self.0 |= matches!(node, MathNode::Symbol(_, text) if text.contains('\u{2061}'));
-            if !self.0 {
-                walk_node(self, node);
-            }
+            !self.0
         }
     }
     let mut finder = Finder(false);
-    finder.visit_expr(&expr.to_math_expr());
+    finder.visit_expr(&expr.to_math_expr().unwrap()).unwrap();
     finder.0
 }
 
@@ -119,16 +115,16 @@ fn applies_function(expr: &CompactExpr) -> bool {
 fn colors_are_content(read: &CompactExpr, written: &str) {
     struct Uncolor;
     impl MutVisitor for Uncolor {
-        fn visit_node_mut(&mut self, node: &mut MathNode) {
+        fn edit_node(&mut self, node: &mut MathNode) {
             while let MathNode::Color { content, .. } = node {
                 let content = std::mem::replace(&mut **content, MathNode::Row(Vec::new()));
                 *node = content;
             }
-            walk_node_mut(self, node);
+
         }
     }
-    let mut plain = read.to_math_expr();
-    Uncolor.visit_expr_mut(&mut plain);
+    let mut plain = read.to_math_expr().unwrap();
+    Uncolor.visit_expr_mut(&mut plain).unwrap();
     assert_eq!(
         OmmlWriter::write(&plain, &Config::default())
             .ok()

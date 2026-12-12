@@ -199,7 +199,7 @@ fn heap_trees_lead_as_compact_ones() {
     use mathema::ast::SymbolKind;
     let close = MathNode::Symbol(SymbolKind::Close, ")".into());
     let mut expr = MathExpr::inline(vec![id("x"), on_nothing(), close]);
-    mathema::ast::normalize::normalize_expr(&mut expr);
+    mathema::ast::normalize::normalize_expr(&mut expr).unwrap();
     assert!(
         matches!(expr.nodes[1], MathNode::Superscript { .. }),
         "{:?}",

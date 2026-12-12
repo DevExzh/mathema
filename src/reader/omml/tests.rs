@@ -134,7 +134,7 @@ fn compound_limit_operator_runs_remain_one_named_operator() {
         let input = omath(&format!(
             r#"<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>{name}</m:t></m:r>"#
         ));
-        assert!(matches!(parse_one(&input), MathNode::Operator(attr) if attr.name == name));
+        assert!(matches!(parse_one(&input), MathNode::Operator(ref attr) if attr.name == name));
 
         let result = crate::from_omml(&input).unwrap();
         let mathml = result.to_mathml().unwrap();
@@ -174,8 +174,8 @@ fn compound_limit_objects_decode_side_and_stacked_bounds() {
         r#"<m:limLow><m:e><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>lim sup</m:t></m:r></m:e><m:lim><m:r><m:t>n</m:t></m:r></m:lim></m:limLow>"#,
     );
     assert!(
-        matches!(parse_one(&stacked), MathNode::Subscript { base, .. }
-        if matches!(*base, MathNode::Operator(ref op) if op.limit_style == LimitStyle::AboveBelow))
+        matches!(parse_one(&stacked), MathNode::Subscript { ref base, .. }
+        if matches!(**base, MathNode::Operator(ref op) if op.limit_style == LimitStyle::AboveBelow))
     );
     let inline = Config::default().with_display(crate::ast::DisplayStyle::Inline);
     let output = crate::from_omml_with(&stacked, &inline)
@@ -371,9 +371,11 @@ fn matrix_props_accept_alternate_value_prefix() {
     let input = r#"<q:oMath xmlns:q="http://schemas.openxmlformats.org/officeDocument/2006/math"><q:m><q:mPr><q:mcs><q:mc><q:mcPr><q:count q:val="2"/><q:mcJc q:val="left"/></q:mcPr></q:mc></q:mcs></q:mPr><q:mr><q:e><q:r><q:t>a</q:t></q:r></q:e><q:e><q:r><q:t>b</q:t></q:r></q:e></q:mr></q:m></q:oMath>"#;
     match parse_one(input) {
         MathNode::Array {
-            columns, add_jot, ..
+            ref columns,
+            add_jot,
+            ..
         } => {
-            assert_eq!(columns, vec![ColumnAlign::Left, ColumnAlign::Left]);
+            assert_eq!(*columns, vec![ColumnAlign::Left, ColumnAlign::Left]);
             assert!(!add_jot);
         },
         other => panic!("expected matrix array, got {other:?}"),
@@ -388,8 +390,8 @@ fn matrix_mcs_column_alignment_is_preserved() {
         run("b")
     ));
     match parse_one(&input) {
-        MathNode::Array { columns, .. } => {
-            assert_eq!(columns, vec![ColumnAlign::Left, ColumnAlign::Right]);
+        MathNode::Array { ref columns, .. } => {
+            assert_eq!(*columns, vec![ColumnAlign::Left, ColumnAlign::Right]);
         },
         other => panic!("expected matrix array, got {other:?}"),
     }
@@ -438,8 +440,8 @@ fn border_box_strike_with_visible_sides_is_a_boxed_cancel() {
         run("x")
     ));
     match parse_one(&input) {
-        MathNode::Boxed { content, .. } => assert_eq!(
-            *content,
+        MathNode::Boxed { ref content, .. } => assert_eq!(
+            **content,
             MathNode::Cancel {
                 stroke: StrokeKind::Cross,
                 content: Box::new(id("x")),
@@ -736,7 +738,7 @@ fn character_references_and_predefined_entities_resolve() {
 #[test]
 fn run_operator_glyphs_take_symbol_table_class() {
     let node = parse_one(&omath("<m:r><m:t>a≨b⋒c∈d</m:t></m:r>"));
-    let MathNode::Row(nodes) = node else {
+    let MathNode::Row(ref nodes) = node else {
         panic!("expected a row, got {node:?}");
     };
     assert_eq!(nodes[1], MathNode::Symbol(SymbolKind::Relation, "≨".into()));
@@ -859,7 +861,7 @@ fn func_is_function_application() {
         r#"<m:func><m:funcPr><m:ctrlPr/></m:funcPr><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>sin</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>"#,
     ));
     match node {
-        MathNode::Row(children) => {
+        MathNode::Row(ref children) => {
             assert!(matches!(&children[0], MathNode::Operator(op) if op.name == "sin"));
             assert_eq!(
                 children[1],
@@ -955,11 +957,11 @@ fn bodiless_nary_name_keeps_an_empty_body() {
         let expected = vec![expected, apply(), argument];
         let mut read = OmmlReader::parse_compact(&input, &Config::default()).unwrap();
         assert_eq!(
-            read.expr.to_math_expr().nodes,
+            read.expr.to_math_expr().unwrap().nodes,
             vec![MathNode::Row(expected.clone())]
         );
         normalize_compact_expr(&mut read.expr).unwrap();
-        assert_eq!(read.expr.to_math_expr().nodes, expected, "{nary}");
+        assert_eq!(read.expr.to_math_expr().unwrap().nodes, expected, "{nary}");
         // Written back, the function keeps its name and argument, the
         // operator its empty body.
         let omml = crate::convert(&input, crate::Format::Omml, crate::Format::Omml).unwrap();
@@ -981,7 +983,7 @@ fn bodiless_nary_inside_a_name_or_argument_is_left_alone() {
     let read = |input: &str| {
         let mut read = OmmlReader::parse_compact(&omath(input), &config).unwrap();
         normalize_compact_expr(&mut read.expr).unwrap();
-        read.expr.to_math_expr().nodes
+        read.expr.to_math_expr().unwrap().nodes
     };
     // Text after the operator in the name is its body: the name is the
     // ordinary atom of the two.
@@ -1113,14 +1115,14 @@ fn equation_array_is_an_add_jot_column() {
     )));
     match node {
         MathNode::Array {
-            columns,
-            rows,
+            ref columns,
+            ref rows,
             add_jot,
             ..
         } => {
             assert!(add_jot);
-            assert_eq!(columns, vec![ColumnAlign::Center]);
-            assert_eq!(rows, vec![vec![vec![id("a")]], vec![vec![id("b")]]]);
+            assert_eq!(*columns, vec![ColumnAlign::Center]);
+            assert_eq!(*rows, vec![vec![vec![id("a")]], vec![vec![id("b")]]]);
         },
         other => panic!("expected an equation array, got {other:?}"),
     }
@@ -1181,7 +1183,7 @@ fn paragraph_with_two_equations_is_kept_apart() {
     let nodes: Vec<_> = para
         .equations
         .iter()
-        .map(|e| e.to_math_expr().nodes)
+        .map(|e| e.to_math_expr().unwrap().nodes)
         .collect();
     assert_eq!(nodes, vec![vec![id("a")], vec![id("b")]]);
     assert!(
@@ -1477,13 +1479,13 @@ fn equation_array_ampersands_are_alignment_points() {
     ));
     match parse_one(&input) {
         MathNode::Array {
-            columns,
-            rows,
+            ref columns,
+            ref rows,
             add_jot,
             ..
         } => {
             assert!(add_jot);
-            assert_eq!(columns, vec![ColumnAlign::Right, ColumnAlign::Left]);
+            assert_eq!(*columns, vec![ColumnAlign::Right, ColumnAlign::Left]);
             assert_eq!(rows[0][0], vec![id("x")]);
             assert_eq!(
                 rows[0][1],

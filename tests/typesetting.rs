@@ -1245,7 +1245,7 @@ mod review {
             written_as_if_unsized(&expr);
             // As the nodes are given, sizes around lists among them.
             assert_eq!(written_from_heap(&heap), written(&expr));
-            mathema::ast::normalize::normalize_expr(&mut heap);
+            mathema::ast::normalize::normalize_expr(&mut heap).unwrap();
             mathema::ast::normalize::normalize_compact_expr(&mut expr).unwrap();
             assert_eq!(written_from_heap(&heap), written(&expr), "{seed}");
         }
@@ -1265,7 +1265,7 @@ mod review {
         // Two unsized neighbours, apart because they were put there.
         let third = expr.arena.push_node(CompactNode::Identifier(name));
         expr.roots = expr.arena.push_children(&[ids[0], ids[1], third]).unwrap();
-        let heap = expr.to_math_expr();
+        let heap = expr.to_math_expr().unwrap();
         assert_eq!(written_from_heap(&heap), written(&expr));
         // Every neighbour is written by itself.
         assert_eq!(written(&expr)[2].matches("<m:r>").count(), 3);

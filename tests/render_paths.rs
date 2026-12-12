@@ -76,9 +76,9 @@ fn frames_are_inside_their_boxes() {
 fn colons_and_slashes_have_one_class_in_every_reader() {
     let symbols = |expr: MathExpr| -> Vec<(SymbolKind, String)> {
         expr.nodes
-            .into_iter()
+            .iter()
             .filter_map(|node| match node {
-                MathNode::Symbol(kind, text) => Some((kind, text)),
+                MathNode::Symbol(kind, text) => Some((*kind, text.clone())),
                 _ => None,
             })
             .collect()

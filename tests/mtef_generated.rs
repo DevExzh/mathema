@@ -200,7 +200,7 @@ fn generated_equations_are_written_alike_from_heap_and_compact() {
             continue;
         };
         let mut normalized = read.expr.clone();
-        mathema::ast::normalize::normalize_expr(&mut normalized);
+        mathema::ast::normalize::normalize_expr(&mut normalized).unwrap();
         for expr in [&read.expr, &normalized] {
             let Ok(compact) = CompactExpr::from_math_expr(expr) else {
                 continue;

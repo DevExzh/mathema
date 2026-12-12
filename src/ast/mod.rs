@@ -193,43 +193,73 @@ pub(crate) fn table_cell_parts(cell: &[MathNode]) -> (Option<ColumnAlign>, &[Mat
     }
 }
 
-// Keep the public enum and its externally tagged serde representation in one
-// declaration. Only the private wire helper can deserialize a node body, so
-// every recursive child enters the depth and node guard before its fields.
+// Keep the enum and its externally tagged wire form in one declaration.
+// Only the private wire helper derives serde traits. Every recursive child
+// therefore enters the public guard before serde processes its fields.
 macro_rules! math_node {
-    ($(#[$attr:meta])* pub enum MathNode { $($variants:tt)* }) => {
+    ($(#[$attr:meta])* pub enum MathNode {
+        $(
+            $(#[$variant_attr:meta])* $variant:ident
+            $( ( $( $(@serde($($item_attr:tt)*))? $item:ty ),* ) )?
+            $( { $( $(#[$doc:meta])* $(@serde($($field_attr:tt)*))? $field:ident: $ty:ty, )* } )?,
+        )*
+    }) => {
         $(#[$attr])*
-        pub enum MathNode { $($variants)* }
+        pub enum MathNode {
+            $(
+                $(#[$variant_attr])* $variant
+                $( ( $( $item ),* ) )?
+                $( { $( $(#[$doc])* $field: $ty, )* } )?,
+            )*
+        }
 
         #[cfg(feature = "serde")]
-        impl<'de> serde::Deserialize<'de> for MathNode {
-            fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-                #[derive(serde::Deserialize)]
-                #[serde(remote = "MathNode", rename = "MathNode")]
-                enum Wire { $($variants)* }
-                serde_limits::node(|| Wire::deserialize(d))
-            }
+        #[derive(serde::Serialize, serde::Deserialize)]
+        #[serde(remote = "MathNode", rename = "MathNode")]
+        enum WireNode {
+            $(
+                $variant
+                $( ( $( $(#[serde($($item_attr)*)])? $item ),* ) )?
+                $( { $( $(#[serde($($field_attr)*)])? $field: $ty, )* } )?,
+            )*
         }
     };
 }
 
+#[cfg(feature = "serde")]
+impl<'de> serde::Deserialize<'de> for MathNode {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        serde_limits::node(|| WireNode::deserialize(d))
+    }
+}
+
+#[cfg(feature = "serde")]
+impl serde::Serialize for MathNode {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serde_limits::serialize_node(self, serializer)
+    }
+}
+
 math_node! {
 /// A node in the shared mathematical expression tree.
+///
+/// Destruction is iterative, even for a node deeper than [`MAX_AST_DEPTH`].
+/// Use [`validate_ast_depth`] before cloning, comparing or debug-formatting
+/// arbitrary heap trees. These derived traits recurse into child nodes.
 #[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub enum MathNode {
     // === Leaf nodes ===
     /// Numeric literal: "3.14", "42"
-    Number(#[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::string"))] String),
+    Number(@serde(deserialize_with = "serde_limits::string") String),
     /// Variable or identifier: "x", "alpha"
-    Identifier(#[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::string"))] String),
+    Identifier(@serde(deserialize_with = "serde_limits::string") String),
     /// Named math operator: "sin", "lim", "det"
     Operator(OperatorAttr),
     /// Classified symbol: +, =, (, ), etc.
-    Symbol(SymbolKind, #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::string"))] String),
+    Symbol(SymbolKind, @serde(deserialize_with = "serde_limits::string") String),
     /// Normal text within math mode
-    Text(TextStyle, #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::string"))] String),
+    Text(TextStyle, @serde(deserialize_with = "serde_limits::string") String),
     /// Explicit space (width in em as rational number)
     Space(Rational),
     /// Explicit space with its TeX unit basis preserved.
@@ -247,18 +277,18 @@ pub enum MathNode {
 
     // === Grouping / delimiters ===
     /// Group acting as a unit (`{...}` in TeX, `<mrow>` in MathML)
-    Row(#[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::sequence"))] Vec<MathNode>),
+    Row(@serde(deserialize_with = "serde_limits::sequence") Vec<MathNode>),
     /// Delimited group with open/close and optional mid-separators
     #[non_exhaustive]
     Fenced {
         /// Opening delimiter (e.g. `(`, `[`, `\{`); empty string for none.
-        #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::string"))]
+        @serde(deserialize_with = "serde_limits::string")
         open: String,
         /// Closing delimiter (e.g. `)`, `]`, `\}`); empty string for none.
-        #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::string"))]
+        @serde(deserialize_with = "serde_limits::string")
         close: String,
         /// Inner content, interleaving elements with `\middle` separators.
-        #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::sequence"))]
+        @serde(deserialize_with = "serde_limits::sequence")
         content: Vec<FencedItem>,
     },
 
@@ -346,7 +376,7 @@ pub enum MathNode {
         den: Box<MathNode>,
         /// Explicit rule thickness; `None` draws the default rule. See
         /// [`RuleThickness`] for how it relates to [`FractionKind::NoBar`].
-        #[cfg_attr(feature = "serde", serde(default))]
+        @serde(default)
         thickness: Option<RuleThickness>,
     },
     /// Square root
@@ -388,7 +418,7 @@ pub enum MathNode {
         position: AccentPosition,
         /// `true` for wide/stretchy accents like `\widehat`, `\widetilde`, `\widecheck`.
         /// `false` for fixed-size accents like `\hat`, `\tilde`, `\check`.
-        #[cfg_attr(feature = "serde", serde(default))]
+        @serde(default)
         wide: bool,
     },
 
@@ -397,10 +427,10 @@ pub enum MathNode {
     #[non_exhaustive]
     Array {
         /// Per-column horizontal alignments.
-        #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::sequence"))]
+        @serde(deserialize_with = "serde_limits::sequence")
         columns: Vec<ColumnAlign>,
         /// Rows of cells, where each cell is a sequence of nodes.
-        #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::rows"))]
+        @serde(deserialize_with = "serde_limits::rows")
         rows: Vec<Vec<Vec<MathNode>>>,
         /// Optional `\arraystretch` row-height multiplier.
         arraystretch: Option<f64>,
@@ -434,14 +464,14 @@ pub enum MathNode {
         /// Boxed expression.
         content: Box<MathNode>,
         /// Optional background fill color (`\colorbox`/`\fcolorbox`).
-        #[cfg_attr(feature = "serde", serde(default, deserialize_with = "serde_limits::optional_string"))]
+        @serde(default, deserialize_with = "serde_limits::optional_string")
         bg_color: Option<String>,
         /// Optional border color (`\fcolorbox`).
-        #[cfg_attr(feature = "serde", serde(default, deserialize_with = "serde_limits::optional_string"))]
+        @serde(default, deserialize_with = "serde_limits::optional_string")
         border_color: Option<String>,
         /// Whether the box is framed, padded or a table cell's background;
         /// [`BoxShape::Auto`] (the default) infers it from the colors.
-        #[cfg_attr(feature = "serde", serde(default))]
+        @serde(default)
         shape: BoxShape,
     },
     /// Actuarial angle enclosure with a top and right rule.
@@ -481,7 +511,7 @@ pub enum MathNode {
         content: Box<MathNode>,
     },
     /// Applies a text/font style to children
-    Styled(TextStyle, #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::sequence"))] Vec<MathNode>),
+    Styled(TextStyle, @serde(deserialize_with = "serde_limits::sequence") Vec<MathNode>),
     /// Style-dependent content: \mathchoice{D}{T}{S}{SS}
     #[non_exhaustive]
     MathChoice {
@@ -514,7 +544,7 @@ pub enum MathNode {
     #[non_exhaustive]
     Color {
         /// CSS/TeX color name or value.
-        #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::string"))]
+        @serde(deserialize_with = "serde_limits::string")
         color: String,
         /// Colored content.
         content: Box<MathNode>,
@@ -531,7 +561,7 @@ pub enum MathNode {
         /// Uniform alignment applied to every matrix column.
         alignment: ColumnAlign,
         /// Rows of cells, where each cell is a sequence of nodes.
-        #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::rows"))]
+        @serde(deserialize_with = "serde_limits::rows")
         rows: Vec<Vec<Vec<MathNode>>>,
     },
     /// A structured operatorname/operatorname-star whose content remains an
@@ -564,10 +594,10 @@ pub enum MathNode {
     #[non_exhaustive]
     NativeArray {
         /// Per-column horizontal alignments.
-        #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::sequence"))]
+        @serde(deserialize_with = "serde_limits::sequence")
         columns: Vec<ColumnAlign>,
         /// Rows of cells, where each cell is a sequence of nodes.
-        #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::rows"))]
+        @serde(deserialize_with = "serde_limits::rows")
         rows: Vec<Vec<Vec<MathNode>>>,
         /// Optional `\arraystretch` row-height multiplier.
         arraystretch: Option<f64>,
@@ -581,11 +611,11 @@ pub enum MathNode {
         row_seps: u32,
         /// The rules of `col_seps` drawn dashed (`:` in the preamble, MathML
         /// `dashed`). Bits without a rule in `col_seps` are ignored.
-        #[cfg_attr(feature = "serde", serde(default))]
+        @serde(default)
         dashed_col_seps: u32,
         /// The rules of `row_seps` drawn dashed (`\hdashline`, MathML
         /// `dashed`). Bits without a rule in `row_seps` are ignored.
-        #[cfg_attr(feature = "serde", serde(default))]
+        @serde(default)
         dashed_row_seps: u32,
     },
     /// A native table cell occupying multiple logical columns.
@@ -596,10 +626,10 @@ pub enum MathNode {
         /// Number of logical columns occupied by this cell.
         span: u16,
         /// Ordered native preamble directives on the left edge.
-        #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::sequence"))]
+        @serde(deserialize_with = "serde_limits::sequence")
         left_boundaries: Vec<SpanBoundary>,
         /// Ordered native preamble directives on the right edge.
-        #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::sequence"))]
+        @serde(deserialize_with = "serde_limits::sequence")
         right_boundaries: Vec<SpanBoundary>,
         /// Cell content.
         content: Box<MathNode>,
@@ -610,11 +640,11 @@ pub enum MathNode {
     #[non_exhaustive]
     UndefinedCommand {
         /// The command as written, backslash included (`\foo`).
-        #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::string"))]
+        @serde(deserialize_with = "serde_limits::string")
         name: String,
         /// The brace groups written directly after it, which may be its
         /// arguments; its arity is unknown. Each is one group's content.
-        #[cfg_attr(feature = "serde", serde(deserialize_with = "serde_limits::groups"))]
+        @serde(deserialize_with = "serde_limits::groups")
         arguments: Vec<Vec<MathNode>>,
     },
     /// Text-size declaration (`\tiny` … `\Huge`, MathML `mathsize="120%"`)
@@ -1200,14 +1230,14 @@ pub(crate) fn has_attributes(expr: &MathExpr) -> bool {
         found: bool,
         depth: usize,
     }
-    impl visit::Visitor for Finder {
+    impl visit::trusted::Visitor for Finder {
         fn visit_node(&mut self, node: &MathNode) {
             if matches!(node, MathNode::Attributed { .. }) {
                 self.found = true;
             }
             if !self.found && self.depth <= MAX_AST_DEPTH {
                 self.depth += 1;
-                visit::walk_node(self, node);
+                visit::trusted::walk_node(self, node);
                 self.depth -= 1;
             }
         }
@@ -1216,8 +1246,30 @@ pub(crate) fn has_attributes(expr: &MathExpr) -> bool {
         found: false,
         depth: 0,
     };
-    visit::Visitor::visit_expr(&mut finder, expr);
+    visit::trusted::Visitor::visit_expr(&mut finder, expr);
     finder.found
+}
+
+// Drain children before Rust drops their containers. The walker is exhaustive
+// over boxed nodes, rows, fence elements, table cells and command arguments.
+// A drained node has only LineBreak leaves, so its own Drop cannot recurse
+// into the original tree.
+impl Drop for MathNode {
+    fn drop(&mut self) {
+        struct Drain(Vec<MathNode>);
+        impl visit::trusted::MutVisitor for Drain {
+            fn visit_node_mut(&mut self, node: &mut MathNode) {
+                if !matches!(node, MathNode::LineBreak) {
+                    self.0.push(std::mem::replace(node, MathNode::LineBreak));
+                }
+            }
+        }
+        let mut pending = Drain(Vec::new());
+        visit::trusted::walk_node_mut(&mut pending, self);
+        while let Some(mut child) = pending.0.pop() {
+            visit::trusted::walk_node_mut(&mut pending, &mut child);
+        }
+    }
 }
 
 /// Maximum allowed AST nesting depth for safe recursive traversal.
@@ -1233,7 +1285,7 @@ pub fn validate_ast_depth(expr: &MathExpr) -> crate::error::Result<()> {
 /// Validate a heap AST against a caller's depth limit.
 ///
 /// The effective limit is clamped to [`MAX_AST_DEPTH`], which keeps every
-/// recursive validation and writer traversal bounded even when a caller uses
+/// recursive writer traversal bounded even when a caller uses
 /// a larger configuration value. A root node is at depth zero.
 pub fn validate_ast_depth_with(expr: &MathExpr, limit: usize) -> crate::error::Result<()> {
     let limit = limit.min(MAX_AST_DEPTH);
@@ -1243,7 +1295,8 @@ pub fn validate_ast_depth_with(expr: &MathExpr, limit: usize) -> crate::error::R
     Ok(())
 }
 
-/// Validate compact AST nesting depth against [`MAX_AST_DEPTH`].
+/// Validate an application-built arena, including nesting and expanded work.
+/// See [`validate_compact_depth_with`] for the graph contract.
 pub fn validate_compact_depth(
     arena: &arena::AstArena,
     roots: compact::NodeSpan,
@@ -1251,19 +1304,34 @@ pub fn validate_compact_depth(
     validate_compact_depth_with(arena, roots, MAX_AST_DEPTH)
 }
 
-/// Validate compact AST nesting depth against `limit` (clamped to
-/// [`MAX_AST_DEPTH`]). A root node is at depth 0; a tree whose deepest node
-/// lies below `limit` fails with [`crate::Error::LimitExceeded`] and
-/// [`crate::LimitKind::Depth`]. An arena that refused a list or outgrew its
-/// indices fails with the corresponding [`crate::LimitKind`]. Missing or
-/// out-of-bounds node references on the traversed path return an error.
-/// Handles are local indices, so an in-bounds index taken from another arena
-/// refers to the node at that index in this arena.
+/// Validate a compact expression before following caller-supplied handles.
+///
+/// All stored nodes, including obsolete nodes left by edits, must have valid
+/// node, string and list handles and be acyclic. An in-range index denotes
+/// the local entry even if obtained from another arena. Malformed references
+/// and cycles return [`crate::Error::Unsupported`].
+///
+/// Roots have depth zero. Only reachable nodes count towards `limit` (at
+/// most [`MAX_AST_DEPTH`]). Shared subtrees are allowed. Every occurrence,
+/// including duplicate roots, counts towards [`crate::error::DEFAULT_MAX_NODES`]
+/// and any active [`crate::RequestControl`]. The expanded text budget is the
+/// larger of [`crate::error::DEFAULT_MAX_INPUT_BYTES`] and the stored text.
+/// These bounds apply before recursive traversal or materialization.
 pub fn validate_compact_depth_with(
     arena: &arena::AstArena,
     roots: compact::NodeSpan,
     limit: usize,
-) -> crate::error::Result<()> {
+) -> crate::Result<()> {
+    validate_compact_graph(arena, roots, limit, None).map(|_| ())
+}
+
+/// A reader or an internal transformation already established handle validity
+/// and bounded expansion. Retain the cheap depth-only pass for these trees.
+pub(crate) fn validate_trusted_depth(
+    arena: &arena::AstArena,
+    roots: compact::NodeSpan,
+    limit: usize,
+) -> crate::Result<()> {
     arena.check_limits()?;
     let limit = limit.min(MAX_AST_DEPTH);
     let roots = arena
@@ -1282,7 +1350,7 @@ pub fn validate_compact_depth_with(
     Ok(())
 }
 
-/// [`validate_compact_depth_with`] for a tree a reader has just built,
+/// [`validate_trusted_depth`] for a tree a reader has just built,
 /// without charging a controlled request for the walk (the conversion that
 /// reads it charges its own depth check). A reader that nests nodes without
 /// recursing (`a/b/c`, stacked accents) checks its tree with this, so the
@@ -1302,7 +1370,7 @@ pub(crate) fn validate_read_depth(
     Ok(())
 }
 
-/// The depth walk of [`validate_compact_depth_with`] where no request control
+/// The depth walk of [`validate_trusted_depth`] where no request control
 /// charges its nodes: the same checks in the same order, which fail with a
 /// one-byte [`Fault`](uncharged_depth::Fault) that becomes the error only at
 /// the top. Each conversion walks its tree twice (as read and as written), and
@@ -1483,22 +1551,6 @@ mod uncharged_depth {
     }
 }
 
-/// Validate a compact tree that may have been assembled by a public caller.
-///
-/// Unlike [`validate_compact_depth_with`], this also checks every stored arena
-/// reference and rejects cycles in unreachable slots. Some direct writer
-/// lowering paths inspect all arena nodes, so they use this stricter boundary
-/// before traversing caller-owned data.
-pub(crate) fn validate_compact_for_write(
-    arena: &arena::AstArena,
-    roots: compact::NodeSpan,
-    limit: usize,
-) -> crate::error::Result<()> {
-    arena.check_limits()?;
-    let limit = limit.min(MAX_AST_DEPTH);
-    validate_compact_acyclic_with_depth(arena, roots, limit)
-}
-
 fn depth_error(limit: usize) -> crate::error::Error {
     crate::error::Error::LimitExceeded {
         kind: crate::error::LimitKind::Depth,
@@ -1620,125 +1672,205 @@ pub(crate) fn compact_children(
     out
 }
 
-/// Validate all stored nodes iteratively, including unreachable nodes. A
-/// compact arena retains dead nodes after normalization, and a few writer
-/// lowering passes inspect those storage slots while looking for metadata. The
-/// cycle check and subtree-height computation keep malformed caller-owned
-/// arenas off the call stack and make shared children depth-sensitive for each
-/// written root.
-fn validate_compact_acyclic_with_depth(
-    arena: &arena::AstArena,
-    roots: compact::NodeSpan,
-    limit: usize,
-) -> crate::error::Result<()> {
-    let mut state = vec![0_u8; arena.node_count()];
-    let mut heights = vec![0_usize; arena.node_count()];
-    check_compact_span(arena, roots)?;
-    let roots = arena
-        .try_children(roots)
-        .ok_or_else(|| invalid_compact("root span is outside its arena"))?;
-    for &root in roots {
-        visit_compact_graph(arena, root, &mut state, &mut heights, Some(limit))?;
-        if heights[root.index()] > limit {
-            return Err(depth_error(limit));
-        }
-    }
-    // Dead nodes remain in arenas after normalization. Validate their handles,
-    // metadata and cycles, but do not charge their depth to the written roots.
-    for raw in 0..arena.node_count() as u32 {
-        let id = compact::NodeId::new(raw);
-        if state[id.index()] == 0 {
-            visit_compact_graph(arena, id, &mut state, &mut heights, None)?;
-        }
-    }
-    Ok(())
+// The expansion of one occurrence. Saturation is enough even for a DAG
+// representing more nodes than fit in a machine word.
+#[derive(Clone, Copy, Debug, Default)]
+struct Expansion {
+    height: usize,
+    nodes: usize,
+    bytes: usize,
 }
 
-/// Visit one arena graph with an explicit child list per frame. The cached
-/// subtree height makes a previously visited shared child count again when a
-/// later root reaches it at a greater depth.
+impl Expansion {
+    fn add(&mut self, other: Self, edge: usize) {
+        self.height = self.height.max(other.height.saturating_add(edge));
+        self.nodes = self.nodes.saturating_add(other.nodes);
+        self.bytes = self.bytes.saturating_add(other.bytes);
+    }
+
+    fn check(
+        self,
+        arena: &arena::AstArena,
+        depth: usize,
+        nodes: Option<usize>,
+    ) -> crate::Result<()> {
+        if self.height > depth.min(MAX_AST_DEPTH) {
+            return Err(depth_error(depth.min(MAX_AST_DEPTH)));
+        }
+        let limit = nodes
+            .unwrap_or(usize::MAX)
+            .min(crate::error::DEFAULT_MAX_NODES);
+        if self.nodes > limit {
+            return Err(crate::Error::LimitExceeded {
+                kind: crate::LimitKind::Nodes,
+                limit,
+            });
+        }
+        let limit = crate::error::DEFAULT_MAX_INPUT_BYTES.max(arena.string_storage().len());
+        if self.bytes > limit {
+            return Err(crate::Error::InputTooLarge {
+                size: self.bytes,
+                limit,
+            });
+        }
+        crate::error::request_checkpoint(self.nodes)
+    }
+}
+
+/// Only successful checks are cached. Root spans are public and may change
+/// independently of the arena. Node edits invalidate the cache, and appends
+/// cannot change old references but can introduce new unreachable nodes.
+#[derive(Debug, Clone, Copy)]
+struct CheckedGraph {
+    roots: compact::NodeSpan,
+    stored: usize,
+    expanded: Expansion,
+    shared: bool,
+}
+
+pub(crate) fn validate_compact_graph(
+    arena: &arena::AstArena,
+    roots: compact::NodeSpan,
+    depth: usize,
+    nodes: Option<usize>,
+) -> crate::Result<bool> {
+    arena.check_limits()?;
+    let checked = match arena.checked.get() {
+        Some(previous) if previous.roots == roots && previous.stored == arena.node_count() => {
+            **previous
+        },
+        _ => {
+            let ids = arena
+                .try_children(roots)
+                .ok_or_else(|| invalid_compact("root span is outside its arena"))?;
+            let (expanded, shared) = validate_compact_acyclic_with_depth(arena, ids, depth, true)?;
+            let checked = CheckedGraph {
+                roots,
+                stored: arena.node_count(),
+                expanded,
+                shared,
+            };
+            if arena.checked.get().is_none() {
+                let _ = arena.checked.set(Box::new(checked));
+            }
+            checked
+        },
+    };
+    checked.expanded.check(arena, depth, nodes)?;
+    Ok(checked.shared)
+}
+
+pub(crate) fn validate_compact_node(
+    arena: &arena::AstArena,
+    id: compact::NodeId,
+) -> crate::Result<()> {
+    arena.check_limits()?;
+    let (expanded, _) = validate_compact_acyclic_with_depth(arena, &[id], MAX_AST_DEPTH, false)?;
+    expanded.check(arena, MAX_AST_DEPTH, None)
+}
+
+/// Postorder DFS over the stored graph, never over its expansion. Only roots
+/// contribute to the expression's depth and size. Writers inspect dead slots
+/// too, so validate their handles and cycles without expanding dead subtrees.
+fn validate_compact_acyclic_with_depth(
+    arena: &arena::AstArena,
+    roots: &[compact::NodeId],
+    limit: usize,
+    all_slots: bool,
+) -> crate::Result<(Expansion, bool)> {
+    crate::error::request_checkpoint(arena.node_count())?;
+    let mut state = vec![0_u8; arena.node_count()];
+    let mut sizes = vec![Expansion::default(); arena.node_count()];
+    let mut expanded = Expansion::default();
+    let mut shared = false;
+    // Overlapping spans can describe quadratically many edges in little
+    // storage. Bound even the work to validate unreachable nodes.
+    let mut edges = arena
+        .children_count()
+        .saturating_add(crate::error::DEFAULT_MAX_NODES);
+    for &root in roots {
+        check_compact_id(arena, root, true)?;
+        shared |= visit_compact_graph(
+            arena,
+            root,
+            &mut state,
+            &mut sizes,
+            Some(limit.min(MAX_AST_DEPTH)),
+            &mut edges,
+        )?;
+        expanded.add(sizes[root.index()], 0);
+    }
+    if all_slots {
+        for raw in 0..arena.node_count() as u32 {
+            let id = compact::NodeId::new(raw);
+            if state[id.index()] == 0 {
+                visit_compact_graph(arena, id, &mut state, &mut sizes, None, &mut edges)?;
+            }
+        }
+    }
+    Ok((expanded, shared))
+}
+
 fn visit_compact_graph(
     arena: &arena::AstArena,
     start: compact::NodeId,
     state: &mut [u8],
-    heights: &mut [usize],
+    sizes: &mut [Expansion],
     limit: Option<usize>,
-) -> crate::error::Result<()> {
-    crate::error::request_checkpoint(1)?;
-    if state[start.index()] == 2 {
-        if let Some(limit) = limit
-            && heights[start.index()] > limit
-        {
-            return Err(depth_error(limit));
-        }
-        return Ok(());
-    }
-    if state[start.index()] == 1 {
-        return Err(invalid_compact("cyclic node reference"));
-    }
-    if !start.is_some() || arena.try_node(start).is_none() {
-        return Err(invalid_compact("node reference belongs to another arena"));
-    }
-
+    edges: &mut usize,
+) -> crate::Result<bool> {
     struct Frame {
         id: compact::NodeId,
         children: smallvec::SmallVec<[compact::NodeId; 4]>,
         next: usize,
-        depth: usize,
+        size: Expansion,
     }
 
-    check_compact_node_data(arena, arena.node(start))?;
+    let mut enter = |id: compact::NodeId| -> crate::Result<Frame> {
+        crate::error::request_checkpoint(0)?;
+        let node = arena.node(id);
+        let size = check_compact_node_data(arena, node, edges)?;
+        Ok(Frame {
+            id,
+            size,
+            children: compact_children(arena, node),
+            next: 0,
+        })
+    };
+    if state[start.index()] == 2 {
+        return Ok(true);
+    }
+    let mut shared = false;
     state[start.index()] = 1;
-    let mut stack = vec![Frame {
-        id: start,
-        children: compact_children(arena, arena.node(start)),
-        next: 0,
-        depth: 0,
-    }];
+    let mut stack = smallvec::SmallVec::<[Frame; 4]>::new();
+    stack.push(enter(start)?);
     while let Some(frame) = stack.last_mut() {
-        if frame.next < frame.children.len() {
-            let child = frame.children[frame.next];
+        if let Some(&child) = frame.children.get(frame.next) {
             frame.next += 1;
-            let child_depth = frame.depth.saturating_add(1);
             match state[child.index()] {
                 0 => {
                     if let Some(limit) = limit
-                        && child_depth > limit
+                        && stack.len() > limit
                     {
                         return Err(depth_error(limit));
                     }
-                    check_compact_node_data(arena, arena.node(child))?;
                     state[child.index()] = 1;
-                    stack.push(Frame {
-                        id: child,
-                        children: compact_children(arena, arena.node(child)),
-                        next: 0,
-                        depth: child_depth,
-                    });
+                    stack.push(enter(child)?);
                 },
                 1 => return Err(invalid_compact("cyclic node reference")),
-                2 => {
-                    if let Some(limit) = limit
-                        && child_depth.saturating_add(heights[child.index()]) > limit
-                    {
-                        return Err(depth_error(limit));
-                    }
-                },
-                _ => unreachable!("compact validation state is a byte"),
+                _ => shared = true,
             }
         } else {
-            let height = frame
-                .children
-                .iter()
-                .map(|&child| heights[child.index()].saturating_add(1))
-                .max()
-                .unwrap_or(0);
-            heights[frame.id.index()] = height;
+            let mut size = frame.size;
+            for child in &frame.children {
+                size.add(sizes[child.index()], 1);
+            }
+            sizes[frame.id.index()] = size;
             state[frame.id.index()] = 2;
             stack.pop();
         }
     }
-    Ok(())
+    Ok(shared)
 }
 
 fn invalid_compact(message: &str) -> crate::error::Error {
@@ -1763,79 +1895,102 @@ fn check_compact_id(
         .ok_or_else(|| invalid_compact("node reference belongs to another arena"))
 }
 
-fn check_compact_span(
-    arena: &arena::AstArena,
-    span: compact::NodeSpan,
-) -> crate::error::Result<()> {
-    let children = arena
-        .try_children(span)
-        .ok_or_else(|| invalid_compact("child span is outside its arena"))?;
-    for &id in children {
-        crate::error::request_checkpoint(1)?;
-        check_compact_id(arena, id, true)?;
-    }
-    Ok(())
-}
-
-fn check_compact_string(arena: &arena::AstArena, id: compact::StrId) -> crate::error::Result<()> {
-    arena
-        .try_str_val(id)
-        .map(|_| ())
-        .ok_or_else(|| invalid_compact("string reference belongs to another arena"))
-}
-
 fn check_compact_node_data(
     arena: &arena::AstArena,
     node: &compact::CompactNode,
-) -> crate::error::Result<()> {
+    edges: &mut usize,
+) -> crate::Result<Expansion> {
     use compact::CompactNode;
-
+    let mut size = Expansion {
+        nodes: 1,
+        ..Expansion::default()
+    };
+    let mut string = |id| -> crate::Result<()> {
+        let text = arena
+            .try_str_val(id)
+            .ok_or_else(|| invalid_compact("string reference belongs to another arena"))?;
+        size.bytes = size.bytes.saturating_add(text.len());
+        Ok(())
+    };
+    let mut list = |span| -> crate::Result<&[compact::NodeId]> {
+        let ids = arena
+            .try_children(span)
+            .ok_or_else(|| invalid_compact("child span is outside its arena"))?;
+        *edges = edges
+            .checked_sub(ids.len())
+            .ok_or(crate::Error::LimitExceeded {
+                kind: crate::LimitKind::Nodes,
+                limit: crate::error::DEFAULT_MAX_NODES,
+            })?;
+        crate::error::request_checkpoint(ids.len())?;
+        for &id in ids {
+            check_compact_id(arena, id, true)?;
+        }
+        Ok(ids)
+    };
     match *node {
         CompactNode::Number(text) | CompactNode::Identifier(text) | CompactNode::Middle(text) => {
-            check_compact_string(arena, text)?
+            string(text)?
         },
         CompactNode::Operator { name, .. }
         | CompactNode::Symbol(_, name)
-        | CompactNode::Text(_, name) => check_compact_string(arena, name)?,
+        | CompactNode::Text(_, name) => string(name)?,
         CompactNode::Fenced {
             open,
             close,
             content,
         } => {
-            check_compact_string(arena, open)?;
-            check_compact_string(arena, close)?;
-            check_compact_span(arena, content)?;
+            string(open)?;
+            string(close)?;
+            for &child in list(content)? {
+                if let compact::CompactNode::Middle(sid) = *arena.node(child) {
+                    string(sid)?;
+                    size.nodes += 1;
+                }
+            }
         },
         CompactNode::Row(span) | CompactNode::Styled(_, span) => {
-            check_compact_span(arena, span)?;
+            list(span)?;
         },
         CompactNode::UndefinedCommand { name, arguments } => {
-            check_compact_string(arena, name)?;
-            check_compact_span(arena, arguments)?;
+            string(name)?;
+            list(arguments)?;
         },
         CompactNode::Array {
-            col_aligns, cells, ..
+            col_aligns,
+            cells,
+            num_cols,
+            ..
         } => {
-            check_compact_span(arena, col_aligns)?;
-            check_compact_span(arena, cells)?;
+            for &id in list(col_aligns)? {
+                if !matches!(arena.node(id), CompactNode::ColAlign(_)) {
+                    return Err(invalid_compact(
+                        "array alignment is not a column descriptor",
+                    ));
+                }
+                size.nodes += 1;
+            }
+            let len = list(cells)?.len();
+            let stride = usize::from(num_cols).max(1);
+            size.nodes += len.max(1).next_multiple_of(stride) - len;
         },
         CompactNode::SpannedCell {
             left_boundaries,
             right_boundaries,
             ..
         } => {
-            check_compact_string(arena, left_boundaries)?;
-            check_compact_string(arena, right_boundaries)?;
+            string(left_boundaries)?;
+            string(right_boundaries)?;
         },
         CompactNode::Boxed {
             bg_color,
             border_color,
             ..
         } => {
-            check_compact_string(arena, bg_color)?;
-            check_compact_string(arena, border_color)?;
+            string(bg_color)?;
+            string(border_color)?;
         },
-        CompactNode::Color { color, .. } => check_compact_string(arena, color)?,
+        CompactNode::Color { color, .. } => string(color)?,
         _ => {},
     }
 
@@ -1915,7 +2070,7 @@ fn check_compact_node_data(
         CompactNode::SpannedCell { content, .. } => required(content)?,
         _ => {},
     }
-    Ok(())
+    Ok(size)
 }
 
 /// The depth validator checks every immediate reference before descending into
@@ -2095,157 +2250,162 @@ fn check_compact_depth_checked(
     }
 }
 
-fn check_node_depth(node: &MathNode, depth: usize, limit: usize) -> crate::error::Result<()> {
-    crate::error::request_checkpoint(1)?;
-    if depth > limit {
-        return Err(depth_error(limit));
-    }
-    let d = depth + 1;
-    match node {
-        MathNode::Number(_)
-        | MathNode::Identifier(_)
-        | MathNode::Operator(_)
-        | MathNode::Symbol(_, _)
-        | MathNode::Text(_, _)
-        | MathNode::Space(_)
-        | MathNode::ExplicitSpace { .. }
-        | MathNode::Rule { .. }
-        | MathNode::StyleSwitch(_)
-        | MathNode::SizeSwitch(_)
-        | MathNode::LineBreak => Ok(()),
-        // Not a level of its own, as in the arena; only attributes nested
-        // directly, which no reader builds, count.
-        MathNode::Attributed { content, .. } => {
-            let nested = matches!(**content, MathNode::Attributed { .. });
-            check_node_depth(content, if nested { d } else { depth }, limit)
-        },
+pub(crate) fn check_node_depth(
+    node: &MathNode,
+    depth: usize,
+    limit: usize,
+) -> crate::error::Result<()> {
+    // Bound call-stack use even when rejecting a deep tree on a small thread.
+    let mut pending = smallvec::SmallVec::<[(&MathNode, usize); 8]>::new();
+    pending.push((node, depth));
+    while let Some((node, depth)) = pending.pop() {
+        crate::error::request_checkpoint(1)?;
+        if depth > limit {
+            return Err(depth_error(limit));
+        }
+        let d = depth + 1;
+        match node {
+            MathNode::Number(_)
+            | MathNode::Identifier(_)
+            | MathNode::Operator(_)
+            | MathNode::Symbol(_, _)
+            | MathNode::Text(_, _)
+            | MathNode::Space(_)
+            | MathNode::ExplicitSpace { .. }
+            | MathNode::Rule { .. }
+            | MathNode::StyleSwitch(_)
+            | MathNode::SizeSwitch(_)
+            | MathNode::LineBreak => (),
+            // Not a level of its own, as in the arena; only attributes nested
+            // directly, which no reader builds, count.
+            MathNode::Attributed { content, .. } => {
+                let nested = matches!(**content, MathNode::Attributed { .. });
+                pending.push((content, if nested { d } else { depth }))
+            },
 
-        MathNode::Row(children) | MathNode::Styled(_, children) => {
-            for child in children {
-                check_node_depth(child, d, limit)?;
-            }
-            Ok(())
-        },
-        MathNode::UndefinedCommand { arguments, .. } => {
-            // Each argument is a group, one level down as in the arena.
-            for child in arguments.iter().flatten() {
-                check_node_depth(child, d + 1, limit)?;
-            }
-            Ok(())
-        },
-        MathNode::Fenced { content, .. } => {
-            for item in content {
-                if let FencedItem::Element(n) = item {
-                    check_node_depth(n, d, limit)?;
+            MathNode::Row(children) | MathNode::Styled(_, children) => {
+                for child in children {
+                    pending.push((child, d));
                 }
-            }
-            Ok(())
-        },
-        MathNode::Subscript { base, sub } => {
-            check_node_depth(base, d, limit)?;
-            check_node_depth(sub, d, limit)
-        },
-        MathNode::Superscript { base, sup } => {
-            check_node_depth(base, d, limit)?;
-            check_node_depth(sup, d, limit)
-        },
-        MathNode::SubSup { base, sub, sup } => {
-            check_node_depth(base, d, limit)?;
-            check_node_depth(sub, d, limit)?;
-            check_node_depth(sup, d, limit)
-        },
-        MathNode::PreScripts {
-            base,
-            pre_sub,
-            pre_sup,
-        } => {
-            check_node_depth(base, d, limit)?;
-            if let Some(s) = pre_sub {
-                check_node_depth(s, d, limit)?;
-            }
-            if let Some(s) = pre_sup {
-                check_node_depth(s, d, limit)?;
-            }
-            Ok(())
-        },
-        MathNode::Overscript { base, over, .. } => {
-            check_node_depth(base, d, limit)?;
-            check_node_depth(over, d, limit)
-        },
-        MathNode::Underscript { base, under, .. } => {
-            check_node_depth(base, d, limit)?;
-            check_node_depth(under, d, limit)
-        },
-        MathNode::UnderOver {
-            base, under, over, ..
-        } => {
-            check_node_depth(base, d, limit)?;
-            check_node_depth(under, d, limit)?;
-            check_node_depth(over, d, limit)
-        },
-        MathNode::Fraction { num, den, .. } => {
-            check_node_depth(num, d, limit)?;
-            check_node_depth(den, d, limit)
-        },
-        MathNode::Sqrt(inner) => check_node_depth(inner, d, limit),
-        MathNode::Root { index, radicand } => {
-            check_node_depth(index, d, limit)?;
-            check_node_depth(radicand, d, limit)
-        },
-        MathNode::Nary { sub, sup, body, .. } => {
-            if let Some(s) = sub {
-                check_node_depth(s, d, limit)?;
-            }
-            if let Some(s) = sup {
-                check_node_depth(s, d, limit)?;
-            }
-            check_node_depth(body, d, limit)
-        },
-        MathNode::Accent { base, .. } => check_node_depth(base, d, limit),
-        MathNode::Array { rows, .. }
-        | MathNode::Matrix { rows, .. }
-        | MathNode::NativeArray { rows, .. } => {
-            let declared = match node {
-                MathNode::Array { columns, .. } | MathNode::NativeArray { columns, .. } => {
-                    columns.len()
-                },
-                _ => 1,
-            };
-            table_width(rows, declared)?;
-            for row in rows {
-                for cell in row {
-                    for n in cell {
-                        check_node_depth(n, d, limit)?;
+            },
+            MathNode::UndefinedCommand { arguments, .. } => {
+                // Each argument is a group, one level down as in the arena.
+                for child in arguments.iter().flatten() {
+                    pending.push((child, d + 1));
+                }
+            },
+            MathNode::Fenced { content, .. } => {
+                for item in content {
+                    if let FencedItem::Element(n) = item {
+                        pending.push((n, d));
                     }
                 }
-            }
-            Ok(())
-        },
-        MathNode::AlignedCell { content, .. } | MathNode::SpannedCell { content, .. } => {
-            check_node_depth(content, d, limit)
-        },
-        MathNode::Phantom(inner, _)
-        | MathNode::Boxed { content: inner, .. }
-        | MathNode::Actuarial { content: inner, .. } => check_node_depth(inner, d, limit),
-        MathNode::Reflect { content: inner, .. } => check_node_depth(inner, d, limit),
-        MathNode::Cancel { content, .. }
-        | MathNode::Scaled { content, .. }
-        | MathNode::RaiseBox { content, .. }
-        | MathNode::Color { content, .. }
-        | MathNode::StructuredOperator { content, .. } => check_node_depth(content, d, limit),
-        MathNode::MathChoice {
-            display,
-            text,
-            script,
-            script_script,
-        } => {
-            check_node_depth(display, d, limit)?;
-            check_node_depth(text, d, limit)?;
-            check_node_depth(script, d, limit)?;
-            check_node_depth(script_script, d, limit)
-        },
-        MathNode::MathAtom { content, .. } => check_node_depth(content, d, limit),
+            },
+            MathNode::Subscript { base, sub } => {
+                pending.push((base, d));
+                pending.push((sub, d));
+            },
+            MathNode::Superscript { base, sup } => {
+                pending.push((base, d));
+                pending.push((sup, d));
+            },
+            MathNode::SubSup { base, sub, sup } => {
+                pending.push((base, d));
+                pending.push((sub, d));
+                pending.push((sup, d));
+            },
+            MathNode::PreScripts {
+                base,
+                pre_sub,
+                pre_sup,
+            } => {
+                pending.push((base, d));
+                if let Some(s) = pre_sub {
+                    pending.push((s, d));
+                }
+                if let Some(s) = pre_sup {
+                    pending.push((s, d));
+                }
+            },
+            MathNode::Overscript { base, over, .. } => {
+                pending.push((base, d));
+                pending.push((over, d));
+            },
+            MathNode::Underscript { base, under, .. } => {
+                pending.push((base, d));
+                pending.push((under, d));
+            },
+            MathNode::UnderOver {
+                base, under, over, ..
+            } => {
+                pending.push((base, d));
+                pending.push((under, d));
+                pending.push((over, d));
+            },
+            MathNode::Fraction { num, den, .. } => {
+                pending.push((num, d));
+                pending.push((den, d));
+            },
+            MathNode::Sqrt(inner) => pending.push((inner, d)),
+            MathNode::Root { index, radicand } => {
+                pending.push((index, d));
+                pending.push((radicand, d));
+            },
+            MathNode::Nary { sub, sup, body, .. } => {
+                if let Some(s) = sub {
+                    pending.push((s, d));
+                }
+                if let Some(s) = sup {
+                    pending.push((s, d));
+                }
+                pending.push((body, d));
+            },
+            MathNode::Accent { base, .. } => pending.push((base, d)),
+            MathNode::Array { rows, .. }
+            | MathNode::Matrix { rows, .. }
+            | MathNode::NativeArray { rows, .. } => {
+                let declared = match node {
+                    MathNode::Array { columns, .. } | MathNode::NativeArray { columns, .. } => {
+                        columns.len()
+                    },
+                    _ => 1,
+                };
+                table_width(rows, declared)?;
+                for row in rows {
+                    for cell in row {
+                        for n in cell {
+                            pending.push((n, d));
+                        }
+                    }
+                }
+            },
+            MathNode::AlignedCell { content, .. } | MathNode::SpannedCell { content, .. } => {
+                pending.push((content, d));
+            },
+            MathNode::Phantom(inner, _)
+            | MathNode::Boxed { content: inner, .. }
+            | MathNode::Actuarial { content: inner, .. } => pending.push((inner, d)),
+            MathNode::Reflect { content: inner, .. } => pending.push((inner, d)),
+            MathNode::Cancel { content, .. }
+            | MathNode::Scaled { content, .. }
+            | MathNode::RaiseBox { content, .. }
+            | MathNode::Color { content, .. }
+            | MathNode::StructuredOperator { content, .. } => pending.push((content, d)),
+            MathNode::MathChoice {
+                display,
+                text,
+                script,
+                script_script,
+            } => {
+                pending.push((display, d));
+                pending.push((text, d));
+                pending.push((script, d));
+                pending.push((script_script, d));
+            },
+            MathNode::MathAtom { content, .. } => pending.push((content, d)),
+        }
     }
+    Ok(())
 }
 
 /// Fast depth check for parser-owned compact nodes. Public boundaries use the
@@ -2534,11 +2694,11 @@ mod tests {
         for list in lists {
             let roots = arena.push_children(list).unwrap();
             for limit in [0, 1, 2, MAX_AST_DEPTH] {
-                let plain = format!("{:?}", validate_compact_depth_with(&arena, roots, limit));
+                let plain = format!("{:?}", validate_trusted_depth(&arena, roots, limit));
                 let control = crate::error::RequestControl::new();
                 let charged = format!(
                     "{:?}",
-                    control.scope(|| Ok(validate_compact_depth_with(&arena, roots, limit)))
+                    control.scope(|| Ok(validate_trusted_depth(&arena, roots, limit)))
                 );
                 assert_eq!(format!("Ok({plain})"), charged, "{list:?} at {limit}");
             }

@@ -29,7 +29,7 @@ fuzz_target!(|data: &[u8]| {
         if normalize_compact_expr(&mut r1.expr).is_err() {
             return;
         }
-        let once = format!("{:?}", r1.expr.to_math_expr().nodes);
+        let once = format!("{:?}", r1.expr.to_math_expr().unwrap().nodes);
         function_intent::check(&r1.expr, &config);
         let Ok(out1) = LatexWriter::write_compact(&r1.expr, &config) else {
             return;

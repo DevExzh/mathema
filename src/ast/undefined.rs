@@ -126,8 +126,8 @@ impl AstArena {
     #[must_use]
     #[inline]
     pub fn undefined_command(&self, id: NodeId) -> Option<&str> {
-        match *self.node(id) {
-            CompactNode::UndefinedCommand { name, .. } => Some(self.str_val(name)),
+        match *self.try_node(id)? {
+            CompactNode::UndefinedCommand { name, .. } => self.try_str_val(name),
             _ => None,
         }
     }

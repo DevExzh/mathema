@@ -15,7 +15,7 @@ use mathema::writer::mathml::MathmlWriter;
 /// option gives the marked MathML.
 pub fn check(expr: &CompactExpr, config: &Config) {
     let marked_config = config.with_function_intent(true);
-    let _ = MathmlWriter::write(&expr.to_math_expr(), &marked_config);
+    let _ = MathmlWriter::write(&expr.to_math_expr().unwrap(), &marked_config);
     let (Ok(plain), Ok(marked)) = (
         MathmlWriter::write_compact(expr, config),
         MathmlWriter::write_compact(expr, &marked_config),
@@ -39,8 +39,8 @@ pub fn check(expr: &CompactExpr, config: &Config) {
         },
     };
     let (plain_nodes, marked_nodes) = (
-        from_plain.expr.to_math_expr().nodes,
-        from_marked.expr.to_math_expr().nodes,
+        from_plain.expr.to_math_expr().unwrap().nodes,
+        from_marked.expr.to_math_expr().unwrap().nodes,
     );
     assert_eq!(
         plain_nodes, marked_nodes,

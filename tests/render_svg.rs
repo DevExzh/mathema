@@ -1490,6 +1490,7 @@ fn svg_smash_reduces_height() {
             mathema::render::style::MathStyle::Display,
             &RenderOptions::default(),
         )
+        .unwrap()
     };
     let (with_smash, without_smash) = (layout(r"\sqrt{\smash[b]{q}}"), layout(r"\sqrt{q}"));
     assert!(

@@ -866,7 +866,7 @@ fn unicode_math_by_path(latex: &str) -> [(&'static str, String); 4] {
     let config = mathema::Config::default();
     let mut heap = LatexReader::parse(latex, &config).unwrap().expr;
     let builder_heap = UnicodeMathWriter::write(&heap, &config).unwrap();
-    mathema::ast::normalize::normalize_expr(&mut heap);
+    mathema::ast::normalize::normalize_expr(&mut heap).unwrap();
     [
         (
             "convert",

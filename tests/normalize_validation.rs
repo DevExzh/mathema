@@ -40,7 +40,7 @@ fn valid_compact_tree_keeps_normalization_semantics() {
     normalize_compact_expr(&mut compact).unwrap();
 
     assert_eq!(
-        compact.to_math_expr().nodes,
+        compact.to_math_expr().unwrap().nodes,
         vec![
             MathNode::Symbol(SymbolKind::Ordinary, "a".into()),
             MathNode::Symbol(SymbolKind::Ordinary, "b".into()),

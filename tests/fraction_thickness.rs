@@ -995,7 +995,8 @@ fn mathml_rules_clear_by_the_font_gaps() {
         } else {
             mathema::ast::style::MathStyle::Text
         };
-        let (above, below, thickness) = gaps(&layout_expr(&expr, style, &options)).unwrap();
+        let (above, below, thickness) =
+            gaps(&layout_expr(&expr, style, &options).unwrap()).unwrap();
         // (A physical length's rule is checked elsewhere.)
         assert!(
             rule.is_nan() || (thickness - rule).abs() < 1e-9,

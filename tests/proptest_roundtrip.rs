@@ -302,7 +302,7 @@ proptest! {
     #[test]
     fn heap_compact_heap_is_identity(expr in arb_math_expr()) {
         let compact = mathema::ast::compact::CompactExpr::from_math_expr(&expr).unwrap();
-        prop_assert_eq!(compact.to_math_expr(), expr);
+        prop_assert_eq!(compact.to_math_expr().unwrap(), expr);
     }
 
     /// `from_math_expr ∘ to_math_expr` is the identity on compact trees the
@@ -312,7 +312,7 @@ proptest! {
         use mathema::ast::compact::CompactExpr;
         let parsed = mathema::from_latex(&input).unwrap();
         let compact = parsed.compact_expr();
-        let rebuilt = CompactExpr::from_math_expr(&compact.to_math_expr()).unwrap();
+        let rebuilt = CompactExpr::from_math_expr(&compact.to_math_expr().unwrap()).unwrap();
         prop_assert_eq!(rebuilt.display, compact.display);
         prop_assert_eq!(dump(&rebuilt), dump(compact), "{}", input);
     }

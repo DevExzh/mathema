@@ -13,6 +13,52 @@ with `Error::LimitExceeded { kind: LimitKind::ListLength, .. }`. Plain brace
 groups and `<mrow>` are flattened into their row and do not help; split the
 formula, or wrap parts in a construct that is kept, such as `\mathord{...}`.
 
+## Application-built ASTs
+
+An editor may reuse a compact subtree. The LaTeX and MathML readers do this
+for empty padding slots in spanning table cells. Each use, including repeated roots,
+counts toward a ceiling of 1,000,000 expanded nodes. A smaller writer
+`Config::max_nodes` also applies. The count includes fence separators,
+alignment descriptors and missing rectangular table slots. Expanded text
+may occupy up to 4 MiB or the size of the arena's string pool, whichever is
+larger. Validation also bounds the cost of overlapping lists to the number
+of stored child slots plus 1,000,000. A request control charges for expanded
+visits even when validation has already run. Use `RequestControl::scope`
+to supply a smaller work budget.
+
+All stored nodes must be acyclic and have valid references. Only reachable
+nodes count toward depth and expansion. An operation on one node validates
+the subtree starting there. Out-of-range handles and cycles return
+`Error::Unsupported`, excessive text returns `Error::InputTooLarge`, and
+depth or node limits return `Error::LimitExceeded`. Handles are local indices.
+An in-range index copied from another arena names the local entry.
+
+### Public entry points
+
+The following families include module paths and crate-root re-exports.
+Each listed suffix applies to the corresponding base name.
+
+| Surface | Operations accepting caller-owned data |
+| --- | --- |
+| `ast` | `validate_ast_depth`, `validate_ast_depth_with`, `validate_compact_depth`, `validate_compact_depth_with`, `AstArena::add_attrs`, `normalize::{normalize_expr, normalize_compact_expr}` |
+| Bridges | `CompactExpr::{from_math_expr, to_math_expr}`, `error::CompactParseResult::{from_parse_result, to_parse_result}` |
+| `ast::visit` | `Visitor::{visit_expr, visit_node}`, `MutVisitor::{visit_expr_mut, visit_node_mut}`, `CompactVisitor::{visit_expr, visit_node}`, `CompactMutVisitor::visit_node_mut`, `walk_expr`, `walk_node`, `walk_expr_mut`, `walk_node_mut`, `walk_compact_expr`, `walk_compact_node`, `walk_compact_node_mut` |
+| `convert` | `write_expr`, `write_compact_expr`, both also with `_with_diagnostics` |
+| `writer` | `Writer::{write, write_compact, write_compact_with_diagnostics}` on `LatexWriter`, `MathmlWriter`, `OmmlWriter`, `UnicodeMathWriter` and `MtefWriter`. All five also have `write_compact_with_limits` and `write_compact_with_diagnostics_and_limits` |
+| Format options | `MathmlWriter::write_with_options`, `OmmlWriter::{write_with_options, write_paragraph}`, `MtefWriter::write_compact_with_control`, `MtefWriter::write_bytes` and its `_with_diagnostics`, `_with_limits`, `_with_diagnostics_and_limits`, `_with_control` forms |
+| `render` | `layout::layout_expr`, `layout::LayoutBuilder::layout`, `spacing::{classify_node, classify_node_c}`, `prepare_render`, `prepare_render_compact` |
+| SVG | `render_to_svg_text`, `render_to_svg_standalone` and deprecated `render_to_svg`, each with heap and `_compact` forms, with or without `_with_limits` or `_with_diagnostics`, plus each `_compact_arena` form. Both `render_to_svg` and `render_to_svg_text` have heap and compact `_with_options` forms. `render_to_svg` also has both `_with_options_and_limits` forms |
+| `render::raster` | `render_to_image` and `render_to_image_compact`, each with or without `_with_diagnostics`, and each combination with ordinary or request limits (`_with_limits`, `_with_request_limits`, `_with_diagnostics_and_limits`, `_with_diagnostics_and_request_limits`) |
+| `serde` | `Serialize` and `Deserialize` for `MathExpr`, `MathNode` and `FencedItem`, plus `Config::deserialize_ast_slice`. The wire format contains owned trees. Compact handles have no serde representation |
+
+Constructors for nodes, expressions, parse results and `OmmlParagraph` store
+their arguments without traversing them. `RenderOptions::is_display` reads
+only the display mode. The arena's indexing methods `node`, `node_mut`,
+`children` and `str_val` require valid indices. For unverified handles use
+`try_node`, `try_node_mut`, `try_node_mut_in_place`, `try_children` and
+`try_str_val`. Metadata lookups return `Option`. A `ConvertResult` holds an
+immutable reader result. Its methods cannot accept an edited expression.
+
 ## Request control
 
 A service can give one conversion a work ceiling and an output-byte limit.

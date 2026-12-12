@@ -19,7 +19,7 @@ fn tree(input: &str) -> Option<MathExpr> {
     let config = Config::default();
     let mut read = LatexReader::parse_compact(input, &config).ok()?;
     normalize_compact_expr(&mut read.expr).ok()?;
-    Some(read.expr.to_math_expr())
+    Some(read.expr.to_math_expr().unwrap())
 }
 
 /// Parse, normalize and write, as `fuzz_latex_roundtrip` does.

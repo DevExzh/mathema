@@ -399,7 +399,7 @@ fn stages() -> Vec<(&'static str, Stage)> {
             "heap tree normalized",
             Box::new(|source, input| {
                 let mut expr = read_heap(source, input).unwrap();
-                mathema::ast::normalize::normalize_expr(&mut expr);
+                mathema::ast::normalize::normalize_expr(&mut expr).unwrap();
             }),
         ),
         ("heap tree → LaTeX", heap(Format::LaTeX)),

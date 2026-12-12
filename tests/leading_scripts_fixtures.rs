@@ -80,7 +80,7 @@ fn mtef_leading_scripts_survive_read_and_write() {
         let mut compact = reread.compact_expr().clone();
         mathema::ast::normalize::normalize_compact_expr(&mut compact).unwrap();
         assert_eq!(
-            bases(&compact.to_math_expr()).len(),
+            bases(&compact.to_math_expr().unwrap()).len(),
             expected.len(),
             "{name}: {unicode}"
         );

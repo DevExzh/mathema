@@ -24,7 +24,7 @@ fn latex_to_mathml(source: &str) -> String {
     let read = from_latex(source).unwrap();
     assert_eq!(read.to_mathml().unwrap(), converted, "builder: {source:?}");
     let mut heap: MathExpr = read.expr();
-    mathema::ast::normalize::normalize_expr(&mut heap);
+    mathema::ast::normalize::normalize_expr(&mut heap).unwrap();
     let raw = write_expr(&heap, Format::MathML, &Config::default()).unwrap();
     assert_eq!(raw, converted, "raw: {source:?}");
     body(&converted).to_owned()

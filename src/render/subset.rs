@@ -351,7 +351,7 @@ mod tests {
     #[test]
     fn script_designs_are_collected_alone() {
         let expr = crate::from_latex("x^{y^{z}}").unwrap().expr();
-        let root = layout_expr(&expr, MathStyle::Text, &RenderOptions::default());
+        let root = layout_expr(&expr, MathStyle::Text, &RenderOptions::default()).unwrap();
         let chars = collect_chars(&root);
         let (y, z) = ('\u{1D466}', '\u{1D467}');
         assert!(chars.contains(&(FontId::MathScript, y)), "{chars:?}");
@@ -374,7 +374,7 @@ mod tests {
             MathNode::Number("1".into()),
         ]);
         let options = RenderOptions::default();
-        let root = layout_expr(&expr, MathStyle::Text, &options);
+        let root = layout_expr(&expr, MathStyle::Text, &options).unwrap();
         let chars = collect_chars(&root);
         let m = math_chars(&chars);
         assert!(m.contains(&'x'));
@@ -511,12 +511,17 @@ mod tests {
                 .unwrap();
         let options = RenderOptions::default();
 
-        let heap_root = layout_expr(&result.expr.to_math_expr(), MathStyle::Text, &options);
+        let heap_root = layout_expr(
+            &result.expr.to_math_expr().unwrap(),
+            MathStyle::Text,
+            &options,
+        )
+        .unwrap();
         let heap_chars = collect_chars(&heap_root);
 
         let mut arena = LayoutArena::new();
         let builder = LayoutBuilder::new(MathStyle::Text, &options);
-        let arena_root = builder.layout(&mut arena, &result.expr);
+        let arena_root = builder.layout(&mut arena, &result.expr).unwrap();
         let arena_chars = collect_chars_arena(&arena, arena_root);
 
         assert_eq!(heap_chars, arena_chars);

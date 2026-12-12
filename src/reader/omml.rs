@@ -165,7 +165,7 @@ pub struct OmmlReader;
 
 impl MathReader for OmmlReader {
     fn parse(input: &str, config: &Config) -> Result<ParseResult> {
-        Self::parse_compact(input, config).map(|r| r.to_parse_result())
+        Self::parse_compact(input, config).map(|r| r.to_parse_result_trusted())
     }
 
     fn parse_compact(input: &str, config: &Config) -> Result<CompactParseResult> {
@@ -572,7 +572,7 @@ impl SizedRuns {
         };
         for (id, style, size) in self.signs {
             if Some(size) != base {
-                arena.add_attrs(id, &NodeAttrs::with_glyph_size(points(style, size)));
+                arena.add_attrs_trusted(id, &NodeAttrs::with_glyph_size(points(style, size)));
             }
         }
         // Most equations have none, and a map costs something.
@@ -590,7 +590,7 @@ impl SizedRuns {
             while let Some(&new) = replaced.as_ref().and_then(|map| map.get(&id)) {
                 id = new;
             }
-            arena.add_attrs(id, &NodeAttrs::with_size(points(style, size)));
+            arena.add_attrs_trusted(id, &NodeAttrs::with_size(points(style, size)));
         }
         base.map(|size| Rational::new(size.min(i32::MAX as u32) as i32, 100))
     }

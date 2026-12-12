@@ -1686,7 +1686,7 @@ fn partition_lines_beyond_the_ast_are_retained_for_mtef_roundtrip() {
                 .unwrap()
                 .contains("|")
         );
-        let mut heap = result.expr.to_math_expr();
+        let mut heap = result.expr.to_math_expr().unwrap();
         let MathNode::NativeArray { rows, .. } = &mut heap.nodes[0] else {
             panic!("expected a ruled array")
         };

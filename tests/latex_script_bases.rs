@@ -26,7 +26,7 @@ fn configs() -> [Config; 3] {
 /// written for that.
 fn check(nodes: Vec<MathNode>) -> Result<(), String> {
     let mut normalized = MathExpr::new(nodes.clone(), DisplayStyle::default());
-    normalize_expr(&mut normalized);
+    normalize_expr(&mut normalized).unwrap();
     for nodes in [nodes, normalized.nodes] {
         let expr = MathExpr::new(nodes, DisplayStyle::default());
         for config in configs() {

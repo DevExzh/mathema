@@ -17,7 +17,7 @@ fuzz_target!(|data: &[u8]| {
                 &options,
             );
             // Must not panic or stack overflow
-            let root = builder.layout(&mut arena, &result.expr);
+            let root = builder.layout(&mut arena, &result.expr).unwrap();
             // Also verify emit doesn't panic
             let _svg = mathema::render::emit::emit_svg_arena(&arena, root, &options);
         }

@@ -809,7 +809,8 @@ impl Decoder<'_> {
                             .and_then(|attrs| attrs.size)
                             .and_then(|size| self.slot_sign_size(size));
                         if let Some(size) = sign.or(slot_sign) {
-                            self.arena.add_attrs(id, &NodeAttrs::with_glyph_size(size));
+                            self.arena
+                                .add_attrs_trusted(id, &NodeAttrs::with_glyph_size(size));
                         }
                         Item::Node(id)
                     },
@@ -904,7 +905,8 @@ impl Decoder<'_> {
                         wide: false,
                     })?;
                     if let Some(size) = mark {
-                        self.arena.add_attrs(id, &NodeAttrs::with_glyph_size(size));
+                        self.arena
+                            .add_attrs_trusted(id, &NodeAttrs::with_glyph_size(size));
                     }
                     id
                 } else {
@@ -1022,7 +1024,8 @@ impl Decoder<'_> {
                     wide,
                 })?;
                 if let Some(size) = glyphs.first().and_then(|mark| self.sign_size(mark, false)) {
-                    self.arena.add_attrs(id, &NodeAttrs::with_glyph_size(size));
+                    self.arena
+                        .add_attrs_trusted(id, &NodeAttrs::with_glyph_size(size));
                 }
                 Item::Node(id)
             },

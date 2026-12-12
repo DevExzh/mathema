@@ -139,7 +139,7 @@ fn letters_of_operator_names() {
         assert!(written.contains(">lim<"), "{source}: {written}");
         let heap = mathema::from_latex(source).unwrap();
         let mut normalized = heap.expr();
-        mathema::ast::normalize::normalize_expr(&mut normalized);
+        mathema::ast::normalize::normalize_expr(&mut normalized).unwrap();
         assert!(format!("{normalized:?}").contains(r#"Identifier("lim")"#));
     }
 }
@@ -164,7 +164,7 @@ fn heap_and_compact_agree_on_letters() {
                 <MathmlWriter as Writer>::write_compact(&compact, &config).unwrap(),
                 "{source}"
             );
-            mathema::ast::normalize::normalize_expr(&mut heap);
+            mathema::ast::normalize::normalize_expr(&mut heap).unwrap();
             mathema::ast::normalize::normalize_compact_expr(&mut compact).unwrap();
         }
     }
@@ -470,7 +470,7 @@ fn where_letters_are_not_joined() {
         mathema::ast::compact::CompactExpr::from_math_expr(&mathema::MathExpr::block(vec![table]))
             .unwrap();
     mathema::ast::normalize::normalize_compact_expr(&mut expr).unwrap();
-    let nodes = format!("{:?}", expr.to_math_expr());
+    let nodes = format!("{:?}", expr.to_math_expr().unwrap());
     assert!(nodes.contains(r#"Identifier("lim")"#), "{nodes}");
     // But letters that are no name are apart, in a cell of one node too.
     let atom = MathNode::aligned_cell(
@@ -484,12 +484,12 @@ fn where_letters_are_not_joined() {
         mathema::ast::compact::CompactExpr::from_math_expr(&mathema::MathExpr::block(vec![atom]))
             .unwrap();
     mathema::ast::normalize::normalize_compact_expr(&mut expr).unwrap();
-    let nodes = format!("{:?}", expr.to_math_expr());
+    let nodes = format!("{:?}", expr.to_math_expr().unwrap());
     assert!(!nodes.contains(r#"Identifier("ab")"#), "{nodes}");
     // On the heap route too.
     for source in [r"\mathord{ab}", r"\foo{ab}"] {
         let mut heap = mathema::from_latex(source).unwrap().expr();
-        mathema::ast::normalize::normalize_expr(&mut heap);
+        mathema::ast::normalize::normalize_expr(&mut heap).unwrap();
         assert!(
             !format!("{heap:?}").contains(r#"Identifier("ab")"#),
             "{heap:?}"
@@ -523,7 +523,7 @@ fn arguments_of_functions() {
     let config = mathema::Config::default();
     let normalized = |read: &mathema::ConvertResult| {
         let mut tree = read.expr();
-        mathema::ast::normalize::normalize_expr(&mut tree);
+        mathema::ast::normalize::normalize_expr(&mut tree).unwrap();
         tree
     };
     let sin = "<m:r><m:rPr><m:sty m:val=\"p\"/></m:rPr><m:t>sin</m:t></m:r>";
@@ -653,7 +653,7 @@ fn arguments_of_functions_in_trees() {
         )
     };
     tree.nodes = vec![fence(nodes())];
-    normalize_expr(&mut tree);
+    normalize_expr(&mut tree).unwrap();
     assert_eq!(tree.nodes, vec![fence(nodes())]);
     // Nor is an application a node with the scripts before it, and an empty
     // argument stays one.
@@ -666,13 +666,13 @@ fn arguments_of_functions_in_trees() {
         let read = from_mathml(&source).unwrap();
         let (mut heap, mut compact) = (read.expr(), read.compact_expr().clone());
         for _ in 0..2 {
-            normalize_expr(&mut heap);
+            normalize_expr(&mut heap).unwrap();
             normalize_compact_expr(&mut compact).unwrap();
             assert!(
                 matches!(&heap.nodes[..], [_, _, MathNode::Row(_), MathNode::Identifier(z)] if z == "z"),
                 "{heap:?}"
             );
-            assert_eq!(heap.nodes, compact.to_math_expr().nodes);
+            assert_eq!(heap.nodes, compact.to_math_expr().unwrap().nodes);
         }
     }
     // What LaTeX spells the application with is an atom like another.
@@ -770,7 +770,7 @@ fn what_is_beside_a_name() {
             "{tag}"
         );
         let mut heap = from_omml(&of(&plain("nk"), &lim)).unwrap().expr();
-        mathema::ast::normalize::normalize_expr(&mut heap);
+        mathema::ast::normalize::normalize_expr(&mut heap).unwrap();
         assert!(
             !format!("{heap:?}").contains(r#"Identifier("nk")"#),
             "{heap:?}"
@@ -906,9 +906,13 @@ fn applications_are_paired() {
         let read = from_mathml(&source).unwrap();
         let (mut heap, mut compact) = (read.expr(), read.compact_expr().clone());
         for _ in 0..2 {
-            mathema::ast::normalize::normalize_expr(&mut heap);
+            mathema::ast::normalize::normalize_expr(&mut heap).unwrap();
             mathema::ast::normalize::normalize_compact_expr(&mut compact).unwrap();
-            assert_eq!(heap.nodes, compact.to_math_expr().nodes, "{source}");
+            assert_eq!(
+                heap.nodes,
+                compact.to_math_expr().unwrap().nodes,
+                "{source}"
+            );
             let nodes = format!("{:?}", heap.nodes);
             assert_eq!(
                 nodes.contains(r#"Row([Identifier("a"), Identifier("b")])"#),
@@ -943,19 +947,19 @@ fn applications_are_paired() {
     ] {
         let read = mathema::from_latex(source).unwrap();
         let (mut heap, mut compact) = (read.expr(), read.compact_expr().clone());
-        mathema::ast::normalize::normalize_expr(&mut heap);
+        mathema::ast::normalize::normalize_expr(&mut heap).unwrap();
         mathema::ast::normalize::normalize_compact_expr(&mut compact).unwrap();
         let once = heap.nodes.clone();
-        assert_eq!(once, compact.to_math_expr().nodes, "{source}");
+        assert_eq!(once, compact.to_math_expr().unwrap().nodes, "{source}");
         assert_eq!(
             format!("{once:?}").contains(r#"Row([Identifier("a"), Identifier("b")])"#),
             kept,
             "{source} {once:?}"
         );
-        mathema::ast::normalize::normalize_expr(&mut heap);
+        mathema::ast::normalize::normalize_expr(&mut heap).unwrap();
         mathema::ast::normalize::normalize_compact_expr(&mut compact).unwrap();
         assert_eq!(once, heap.nodes, "{source}");
-        assert_eq!(once, compact.to_math_expr().nodes, "{source}");
+        assert_eq!(once, compact.to_math_expr().unwrap().nodes, "{source}");
     }
     // Scripts with an empty base lead what follows a font of nothing at once.
     let latex = convert(r"{}^2\mathrm{}x", Format::LaTeX, Format::MathML).unwrap();

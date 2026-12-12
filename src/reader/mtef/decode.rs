@@ -2115,7 +2115,7 @@ impl<'a> Decoder<'a> {
             {
                 let script = NodeAttrs::with_size(self.script_of(size));
                 self.arena.remove_attrs(mark, &attrs);
-                self.arena.add_attrs(mark, &script);
+                self.arena.add_attrs_trusted(mark, &script);
             }
         }
     }
@@ -2131,7 +2131,7 @@ impl<'a> Decoder<'a> {
         }
         if let Some(own) = self.own_size(size) {
             self.arena
-                .add_attrs(marks, &NodeAttrs::with_size(self.script_of(own)));
+                .add_attrs_trusted(marks, &NodeAttrs::with_size(self.script_of(own)));
         }
     }
 
@@ -2154,7 +2154,8 @@ impl<'a> Decoder<'a> {
     }
 
     fn add_size(&mut self, id: NodeId, size: FontSize) {
-        self.arena.add_attrs(id, &NodeAttrs::with_size(size));
+        self.arena
+            .add_attrs_trusted(id, &NodeAttrs::with_size(size));
     }
 
     /// The size of an embellished character and its marks, which have the
@@ -2177,12 +2178,12 @@ impl<'a> Decoder<'a> {
             match *self.arena.node(current) {
                 CompactNode::Accent { base, .. } => {
                     self.arena
-                        .add_attrs(current, &NodeAttrs::with_glyph_size(own));
+                        .add_attrs_trusted(current, &NodeAttrs::with_glyph_size(own));
                     current = base;
                 },
                 CompactNode::Superscript { base, sup } => {
                     self.arena
-                        .add_attrs(sup, &NodeAttrs::with_size(self.script_of(own)));
+                        .add_attrs_trusted(sup, &NodeAttrs::with_size(self.script_of(own)));
                     current = base;
                 },
                 CompactNode::Underscript { base, under, .. } => {
@@ -2191,7 +2192,7 @@ impl<'a> Decoder<'a> {
                 },
                 CompactNode::PreScripts { base, pre_sup, .. } => {
                     self.arena
-                        .add_attrs(pre_sup, &NodeAttrs::with_size(self.script_of(own)));
+                        .add_attrs_trusted(pre_sup, &NodeAttrs::with_size(self.script_of(own)));
                     current = base;
                 },
                 CompactNode::Cancel { content, .. } => current = content,

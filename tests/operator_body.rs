@@ -18,7 +18,7 @@ fn read_and_write(latex: &str) -> Option<(String, String)> {
     let config = Config::default();
     let mut read = LatexReader::parse_compact(latex, &config).ok()?;
     normalize_compact_expr(&mut read.expr).ok()?;
-    let tree = format!("{:?}", read.expr.to_math_expr().nodes);
+    let tree = format!("{:?}", read.expr.to_math_expr().unwrap().nodes);
     let written = LatexWriter::write_compact(&read.expr, &config).ok()?;
     Some((tree, written))
 }

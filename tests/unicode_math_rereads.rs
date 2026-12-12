@@ -169,7 +169,7 @@ fn heap_and_compact_writers_agree_on_normalized_trees() {
     }
     for input in ["〖_2⟨〗⁻¹¦y", "x〖x/x∑_i〗_", "∫〖_2|〗"] {
         let mut expr = from_unicode_math(input).unwrap().expr();
-        mathema::ast::normalize::normalize_expr(&mut expr);
+        mathema::ast::normalize::normalize_expr(&mut expr).unwrap();
         let heap = UnicodeMathWriter::write(&expr, &config).unwrap();
         let compact =
             UnicodeMathWriter::write_compact(&CompactExpr::from_math_expr(&expr).unwrap(), &config)

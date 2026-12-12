@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### API changes
 
+- Caller-built compact ASTs are checked before traversal. Cycles, invalid
+  handles and excessive expansion return errors. Small shared graphs remain
+  supported. See [limits and entry points](docs/limits.md#application-built-asts).
+- `AstArena::add_attrs`, `CompactExpr::to_math_expr`,
+  `CompactParseResult::to_parse_result`, `normalize_expr`, `layout_expr`,
+  `LayoutBuilder::layout`, `classify_node`, `classify_node_c` and the public
+  visitor entry points and walkers now return `Result`. Propagate errors with
+  `?`. For visitor implementations, override `enter_node` (return true to
+  descend), `leave_node` or the postorder `edit_node` hook. The walker
+  manages recursion. `AstArena::try_node_mut` checks a replacement handle.
+- `MathNode` drops deep trees iteratively. Match fields by reference or use
+  `mem::take` or `mem::replace` to extract owned fields from a node with
+  `Drop`. Serde rejects excessive depth on output as well as input.
+
 - `MathNode::Fraction` and `CompactNode::Fraction` have a new field,
   `thickness: Option<RuleThickness>`, and `MathNode::Boxed` and
   `CompactNode::Boxed` a new field, `shape: BoxShape`. Serialized ASTs carry

@@ -409,7 +409,7 @@ fn by_path(input: &str, from: Format, to: Format) -> [(&'static str, String); 4]
     };
     let mut expr = read.unwrap().expr;
     let heap = write(&expr);
-    normalize_expr(&mut expr);
+    normalize_expr(&mut expr).unwrap();
     let built = match from {
         Format::LaTeX => from_latex(input),
         Format::UnicodeMath => from_unicode_math(input),

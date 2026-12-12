@@ -999,7 +999,7 @@ fn heap_and_compact_normalize_declarations_alike() {
     use mathema::ast::{MathExpr, MathNode};
     let check = |mut heap: MathExpr| {
         let mut compact = CompactExpr::from_math_expr(&heap).unwrap();
-        normalize_expr(&mut heap);
+        normalize_expr(&mut heap).unwrap();
         normalize_compact_expr(&mut compact).unwrap();
         let config = Config::default();
         let written = LatexWriter::write_compact(&compact, &config).unwrap();
@@ -1044,7 +1044,7 @@ fn stray_middle_delimiter_round_trips() {
         let mut parsed = LatexReader::parse_compact(input, &config).unwrap();
         normalize_compact_expr(&mut parsed.expr).unwrap();
         let written = LatexWriter::write_compact(&parsed.expr, &config).unwrap();
-        (parsed.expr.to_math_expr(), written)
+        (parsed.expr.to_math_expr().unwrap(), written)
     };
     for (case, input) in [
         r"rctg8\sf\triangledow\sp\olive\rm\intop\tria\smallsm\triangledow\sp\olive\rm\intop\middle>\g8\sf:\mimbox~b:\mimbox8",
@@ -1089,7 +1089,7 @@ fn latex_idempotence_regressions() {
         let mut parsed = LatexReader::parse_compact(input, &config).unwrap();
         normalize_compact_expr(&mut parsed.expr).unwrap();
         let written = LatexWriter::write_compact(&parsed.expr, &config).unwrap();
-        (parsed.expr.to_math_expr(), written)
+        (parsed.expr.to_math_expr().unwrap(), written)
     };
     for input in [
         r"d\intop_\mkern-\de\i",

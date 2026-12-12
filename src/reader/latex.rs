@@ -212,7 +212,7 @@ mod tests {
             // The written LaTeX reads back as the tree it was written from.
             let normalized = |input: &str| {
                 let mut expr = LatexReader::parse(input, &Config::default()).unwrap().expr;
-                crate::ast::normalize::normalize_expr(&mut expr);
+                crate::ast::normalize::normalize_expr(&mut expr).unwrap();
                 expr.nodes
             };
             let first = crate::from_latex(input).unwrap().to_latex().unwrap();
@@ -304,7 +304,7 @@ mod tests {
                 }] if *actual == kind
             ));
             let compact = LatexReader::parse_compact(source, &config).unwrap().expr;
-            assert_eq!(heap, compact.to_math_expr());
+            assert_eq!(heap, compact.to_math_expr().unwrap());
             assert_eq!(
                 LatexWriter::write(&heap, &config).unwrap(),
                 LatexWriter::write_compact(&compact, &config).unwrap()
@@ -356,7 +356,7 @@ mod tests {
                 }]
             ));
             let compact = LatexReader::parse_compact(source, &config).unwrap().expr;
-            let projected = compact.to_math_expr();
+            let projected = compact.to_math_expr().unwrap();
             assert_eq!(heap, projected, "heap projection changed {source}");
             let heap_svg =
                 crate::render::render_to_svg_text(&heap, &crate::render::RenderOptions::default())
@@ -444,7 +444,7 @@ mod tests {
     fn array_row_separator_after_nary_operator_is_preserved() {
         let node = parse_one(r"\begin{array}{l}\int\\x\end{array}");
         match node {
-            MathNode::Array { rows, .. } | MathNode::NativeArray { rows, .. } => {
+            MathNode::Array { ref rows, .. } | MathNode::NativeArray { ref rows, .. } => {
                 assert_eq!(
                     rows.len(),
                     2,
@@ -684,7 +684,7 @@ mod tests {
     #[test]
     fn dbinom() {
         let node = parse_one(r"\dbinom{n}{k}");
-        let MathNode::Row(nodes) = node else {
+        let MathNode::Row(ref nodes) = node else {
             panic!("missing display-style scope")
         };
         assert!(
@@ -1074,12 +1074,12 @@ mod tests {
             Some(SpaceBasis::MathMu)
         );
         assert!(matches!(
-            text.expr.to_math_expr().nodes.as_slice(),
+            text.expr.to_math_expr().unwrap().nodes.as_slice(),
             [MathNode::ExplicitSpace { width, basis: SpaceBasis::TextEm }]
                 if *width == Rational::one()
         ));
         assert!(matches!(
-            math.expr.to_math_expr().nodes.as_slice(),
+            math.expr.to_math_expr().unwrap().nodes.as_slice(),
             [MathNode::ExplicitSpace { width, basis: SpaceBasis::MathMu }]
                 if *width == Rational::one()
         ));
@@ -1110,7 +1110,7 @@ mod tests {
 
         let parsed = LatexReader::parse_compact(r"a\hskip1em + b", &Config::default()).unwrap();
         assert!(!parsed.has_warnings());
-        let expr = parsed.to_parse_result().expr;
+        let expr = parsed.to_parse_result().unwrap().expr;
         assert!(
             expr.nodes
                 .iter()
@@ -1129,7 +1129,7 @@ mod tests {
             LatexReader::parse_compact(r"a\hskip 1em plus .5em minus .2em b", &Config::default())
                 .unwrap();
         assert!(parsed.has_warnings());
-        let expr = parsed.to_parse_result().expr;
+        let expr = parsed.to_parse_result().unwrap().expr;
         assert!(
             expr.nodes
                 .iter()
@@ -1144,7 +1144,7 @@ mod tests {
             LatexReader::parse_compact(r"a\hskip 1em plus 1fill minus 2pt b", &Config::default())
                 .unwrap();
         assert!(parsed.has_warnings());
-        let expr = parsed.to_parse_result().expr;
+        let expr = parsed.to_parse_result().unwrap().expr;
         assert!(
             expr.nodes
                 .iter()
@@ -1178,7 +1178,7 @@ mod tests {
     fn incomplete_glue_is_left_for_the_outer_parser() {
         let parsed = LatexReader::parse_compact(r"a\hskip 1em plus b", &Config::default()).unwrap();
         assert!(parsed.has_warnings());
-        let expr = parsed.to_parse_result().expr;
+        let expr = parsed.to_parse_result().unwrap().expr;
         assert!(
             expr.nodes
                 .iter()
@@ -1411,7 +1411,7 @@ mod tests {
         let mut parsed = LatexReader::parse_compact(input, &config).unwrap();
         crate::ast::normalize::normalize_compact_expr(&mut parsed.expr).unwrap();
         let written = LatexWriter::write_compact(&parsed.expr, &config).unwrap();
-        (parsed.expr.to_math_expr().nodes, written)
+        (parsed.expr.to_math_expr().unwrap().nodes, written)
     }
 
     /// Every delimiter a stray `\middle` accepts reads as what its own LaTeX
@@ -1423,7 +1423,7 @@ mod tests {
             let mut parsed = LatexReader::parse_compact(input, &config).ok()?;
             crate::ast::normalize::normalize_compact_expr(&mut parsed.expr).ok()?;
             let written = LatexWriter::write_compact(&parsed.expr, &config).ok()?;
-            Some((parsed.expr.to_math_expr().nodes, written))
+            Some((parsed.expr.to_math_expr().unwrap().nodes, written))
         };
         let mut spellings: Vec<String> =
             r"( ) [ ] | / < > . ; : ! ? + - = * , @ \{ \} \| \% \$ \# \& \~"

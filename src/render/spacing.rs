@@ -129,8 +129,9 @@ pub(super) fn nary_body_atom(body: &MathNode, style: MathStyle) -> Option<AtomTy
 }
 
 /// Classify a MathNode into its atom type for spacing purposes.
-pub fn classify_node(node: &MathNode) -> AtomType {
-    classify_node_in(node, MathStyle::Display)
+pub fn classify_node(node: &MathNode) -> crate::Result<AtomType> {
+    crate::ast::check_node_depth(node, 0, crate::ast::MAX_AST_DEPTH)?;
+    Ok(classify_node_in(node, MathStyle::Display))
 }
 
 pub(super) fn classify_node_in(node: &MathNode, style: MathStyle) -> AtomType {
@@ -184,25 +185,29 @@ fn classify_node_depth(node: &MathNode, style: MathStyle, depth: usize) -> AtomT
         // leading scripts (see `atoms::scripts_group_their_base`).
         MathNode::Subscript { base, .. }
         | MathNode::Superscript { base, .. }
-        | MathNode::SubSup { base, .. }
-            if matches!(&**base, MathNode::Nary { .. } | MathNode::PreScripts { .. })
-                || (matches!(
-                    &**base,
-                    MathNode::Overscript { .. }
-                        | MathNode::Underscript { .. }
-                        | MathNode::UnderOver { .. }
-                ) && !is_brace(base)
-                    && !matches!(
-                        classify_node_depth(base, MathStyle::Text, depth + 1),
-                        AtomType::Rel | AtomType::Bin
-                    )) =>
-        {
-            AtomType::Ord
+        | MathNode::SubSup { base, .. } => {
+            if matches!(&**base, MathNode::Nary { .. } | MathNode::PreScripts { .. }) {
+                return AtomType::Ord;
+            }
+            if matches!(
+                &**base,
+                MathNode::Overscript { .. }
+                    | MathNode::Underscript { .. }
+                    | MathNode::UnderOver { .. }
+            ) && !is_brace(base)
+            {
+                // Reuse the text-style result as in ast::atoms::stack_class.
+                let class = classify_node_depth(base, MathStyle::Text, depth + 1);
+                if !matches!(class, AtomType::Rel | AtomType::Bin) {
+                    return AtomType::Ord;
+                }
+                if style == MathStyle::Text {
+                    return class;
+                }
+            }
+            classify_node_depth(base, style, depth + 1)
         },
-        MathNode::Subscript { base, .. }
-        | MathNode::Superscript { base, .. }
-        | MathNode::SubSup { base, .. }
-        | MathNode::PreScripts { base, .. } => classify_node_depth(base, style, depth + 1),
+        MathNode::PreScripts { base, .. } => classify_node_depth(base, style, depth + 1),
         MathNode::Overscript {
             base, over: mark, ..
         }
@@ -265,8 +270,9 @@ fn classify_node_depth(node: &MathNode, style: MathStyle, depth: usize) -> AtomT
 }
 
 /// Classify a CompactNode into its atom type for spacing purposes.
-pub fn classify_node_c(arena: &AstArena, id: NodeId) -> AtomType {
-    classify_node_c_in(arena, id, MathStyle::Display)
+pub fn classify_node_c(arena: &AstArena, id: NodeId) -> crate::Result<AtomType> {
+    crate::ast::validate_compact_node(arena, id)?;
+    Ok(classify_node_c_in(arena, id, MathStyle::Display))
 }
 
 /// Pre-computed mu-to-em spacing values.
@@ -303,6 +309,15 @@ pub fn inter_atom_space(left: AtomType, right: AtomType, style: MathStyle) -> f6
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn classify_node(node: &MathNode) -> AtomType {
+        super::classify_node(node).unwrap()
+    }
+
+    fn classify_node_c(arena: &AstArena, id: NodeId) -> AtomType {
+        super::classify_node_c(arena, id).unwrap()
+    }
+
     use crate::ast::SymbolKind;
 
     #[test]

@@ -870,7 +870,7 @@ proptest! {
     #[test]
     fn any_characters_stay_characters(nodes in prop::collection::vec(arb_node(), 1..4)) {
         let mut normalized = expr(nodes.clone());
-        normalize_expr(&mut normalized);
+        normalize_expr(&mut normalized).unwrap();
         for nodes in [nodes, normalized.nodes] {
             let latex = write(nodes);
             prop_assert!(balanced(&latex), "unbalanced groups: {}", latex);
@@ -988,7 +988,7 @@ fn dropped_colors_keep_breaks_and_declarations_inside() {
             let heap = |source: &str, normal: bool| {
                 let mut parsed = LatexReader::parse(source, &config).unwrap().expr;
                 if normal {
-                    normalize_expr(&mut parsed);
+                    normalize_expr(&mut parsed).unwrap();
                 }
                 LatexWriter::write(&parsed, &config).unwrap()
             };
@@ -1075,11 +1075,11 @@ fn colors_stay_in_the_other_formats() {
             ),
         ] {
             let mut normal = expr(vec![MathNode::Row(vec![id("α"), node.clone()])]);
-            normalize_expr(&mut normal);
+            normalize_expr(&mut normal).unwrap();
             assert_eq!(normal.nodes, [id("α"), node.clone()], "{color}");
             let mut compact = mathema::CompactExpr::from_math_expr(&normal).unwrap();
             mathema::ast::normalize::normalize_compact_expr(&mut compact).unwrap();
-            assert_eq!(compact.to_math_expr(), normal, "{color}");
+            assert_eq!(compact.to_math_expr().unwrap(), normal, "{color}");
             let mathml =
                 mathema::writer::mathml::MathmlWriter::write(&normal, &Config::default()).unwrap();
             assert!(mathml.contains(color), "{color}: {mathml}");
@@ -1176,7 +1176,7 @@ fn dropped_colors_in_built_expressions() {
                 vec![MathNode::subscript(wrap(node.clone()), id("s")), id("x")],
             ] {
                 let mut normal = expr(nodes.clone());
-                normalize_expr(&mut normal);
+                normalize_expr(&mut normal).unwrap();
                 let latex = write(normal.nodes);
                 // Read back and normalized, it is written the same.
                 let again =
@@ -1379,7 +1379,7 @@ fn scripts_beside_literal_delimiters_are_stable() {
                     };
                     let heap = |source: &str| {
                         let mut read = LatexReader::parse(source, &config).unwrap().expr;
-                        normalize_expr(&mut read);
+                        normalize_expr(&mut read).unwrap();
                         write(&read)
                     };
                     let convert = |source: &str| mathema::convert(source, LaTeX, LaTeX).unwrap();
@@ -1521,7 +1521,7 @@ fn normalized_latex(source: &str) -> Option<[String; 2]> {
     let mut compact = LatexReader::parse_compact(source, &config).ok()?.expr;
     let mut heap = LatexReader::parse(source, &config).ok()?.expr;
     mathema::ast::normalize::normalize_compact_expr(&mut compact).ok()?;
-    normalize_expr(&mut heap);
+    normalize_expr(&mut heap).unwrap();
     Some([
         LatexWriter::write(&heap, &config).unwrap(),
         LatexWriter::write_compact(&compact, &config).unwrap(),
@@ -2727,9 +2727,9 @@ fn sized_nodes_normalize_like_the_compact_ones() {
     }
     let mut heap = MathExpr::inline(vec![deep]);
     let mut compact = mathema::ast::compact::CompactExpr::from_math_expr(&heap).unwrap();
-    normalize_expr(&mut heap);
+    normalize_expr(&mut heap).unwrap();
     mathema::ast::normalize::normalize_compact_expr(&mut compact).unwrap();
-    assert_eq!(compact.to_math_expr(), heap);
+    assert_eq!(compact.to_math_expr().unwrap(), heap);
     assert!(format!("{heap:?}").contains("Number(\"12\")"));
 }
 
@@ -2939,9 +2939,9 @@ fn heap_trees_normalize_and_write_like_compact_ones() {
     ] {
         let mut heap = MathExpr::inline(vec![node]);
         let mut compact = CompactExpr::from_math_expr(&heap).unwrap();
-        normalize_expr(&mut heap);
+        normalize_expr(&mut heap).unwrap();
         normalize_compact_expr(&mut compact).unwrap();
-        assert_eq!(heap, compact.to_math_expr());
+        assert_eq!(heap, compact.to_math_expr().unwrap());
     }
     let bracket = |base| MathNode::accent(base, '\u{23B4}', AccentPosition::Above, true);
     let x = || MathNode::Identifier("x".into());

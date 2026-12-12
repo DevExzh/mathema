@@ -6697,7 +6697,7 @@ mod tests {
         let config = Config::default();
         let native = r"\begin{array}{ll}\multicolumn{1}{r}{LONG}&c\end{array}";
         let mut native_expr = LatexReader::parse(native, &config).unwrap().expr;
-        normalize_expr(&mut native_expr);
+        normalize_expr(&mut native_expr).unwrap();
         let native_latex = LatexWriter::write(&native_expr, &config).unwrap();
         assert!(
             !native_latex.contains(r"\text{LONG}"),
@@ -6714,7 +6714,7 @@ mod tests {
 
         let mathml = r#"<math><mtable columnalign="left left"><mtr><mtd><mi>a</mi></mtd><mtd><mi>b</mi></mtd></mtr><mtr><mtd columnalign="right"><mi>LONG</mi></mtd><mtd><mi>c</mi></mtd></mtr></mtable></math>"#;
         let mut mathml_expr = crate::from_mathml(mathml).unwrap().expr();
-        normalize_expr(&mut mathml_expr);
+        normalize_expr(&mut mathml_expr).unwrap();
         let mathml_latex = LatexWriter::write(&mathml_expr, &config).unwrap();
         assert!(
             mathml_latex.contains(r"\text{LONG}"),
@@ -6754,7 +6754,7 @@ mod tests {
             ),
         ] {
             let mut expr = LatexReader::parse(source, &config).unwrap().expr;
-            normalize_expr(&mut expr);
+            normalize_expr(&mut expr).unwrap();
             let output = LatexWriter::write(&expr, &config).unwrap();
             assert!(output.contains(expected), "{source} -> {output}");
             assert!(
@@ -6777,7 +6777,7 @@ mod tests {
 
         let mixed = r#"<math><mtable columnalign="left"><mtr><mtd><mi>a</mi></mtd></mtr><mtr><mtd columnalign="right"><mrow><mi>LONG</mi><mo>+</mo><mi>x</mi></mrow></mtd></mtr></mtable></math>"#;
         let mut mixed_expr = crate::from_mathml(mixed).unwrap().expr();
-        normalize_expr(&mut mixed_expr);
+        normalize_expr(&mut mixed_expr).unwrap();
         let mixed_latex = LatexWriter::write(&mixed_expr, &config).unwrap();
         assert!(
             mixed_latex.contains(r"\text{LONG}"),
@@ -7541,8 +7541,8 @@ mod tests {
             let first = LatexWriter::write_compact(&compact, &Config::default()).unwrap();
             let reparsed = LatexReader::parse_compact(&first, &Config::default()).unwrap();
             assert_eq!(
-                reparsed.expr.to_math_expr().nodes,
-                compact.to_math_expr().nodes,
+                reparsed.expr.to_math_expr().unwrap().nodes,
+                compact.to_math_expr().unwrap().nodes,
                 "{first}"
             );
             assert!(first.contains(r"\hspace{"), "{first}");

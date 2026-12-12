@@ -45,13 +45,13 @@ fn normalized(nodes: Vec<MathNode>) -> Vec<MathNode> {
     let mut expr = compact(nodes.clone());
     normalize_compact_expr(&mut expr).unwrap();
     let mut heap = MathExpr::block(nodes);
-    normalize_expr(&mut heap);
-    assert_eq!(heap, expr.to_math_expr());
+    normalize_expr(&mut heap).unwrap();
+    assert_eq!(heap, expr.to_math_expr().unwrap());
     let once = heap.clone();
-    normalize_expr(&mut heap);
+    normalize_expr(&mut heap).unwrap();
     assert_eq!(heap, once);
     normalize_compact_expr(&mut expr).unwrap();
-    assert_eq!(expr.to_math_expr(), once);
+    assert_eq!(expr.to_math_expr().unwrap(), once);
     once.nodes
 }
 
@@ -147,12 +147,12 @@ fn sized_primes_are_scripts() {
         &[2, 130, b'\'', 0, 2, 130, b'\'', 0],
     ]
     .concat();
-    let MathNode::Superscript { sup, .. } = nodes(&mtef3(&content)).remove(0) else {
+    let MathNode::Superscript { ref sup, .. } = nodes(&mtef3(&content)).remove(0) else {
         panic!("{:?}", nodes(&mtef3(&content)));
     };
     let prime = || MathNode::Symbol(SymbolKind::Ordinary, "\u{2032}".into());
     assert_eq!(
-        *sup,
+        **sup,
         MathNode::Row(vec![
             sized(points(14, 1), prime()),
             sized(points(14, 1), prime())
@@ -287,7 +287,7 @@ fn a_node_that_takes_the_place_of_another_takes_its_size() {
     );
     let mut expr = compact(vec![sized(points(20, 1), list), id("x")]);
     normalize_compact_expr(&mut expr).unwrap();
-    assert!(format!("{:?}", expr.to_math_expr()).contains("Attributed"));
+    assert!(format!("{:?}", expr.to_math_expr().unwrap()).contains("Attributed"));
     // A list has no size: its nodes have.
     let list = sub(
         *row(vec![id("\u{3b1}"), id("\u{3b2}")]),
@@ -322,12 +322,15 @@ fn sizes_keep_neighbours_apart() {
 #[test]
 fn scripts_on_nothing_take_their_size_along() {
     let script = |content| sized(points(20, 1), sub(MathNode::Row(vec![]), content));
-    let MathNode::PreScripts { base, pre_sub, .. } =
-        normalized(vec![script(id("i")), id("x")]).remove(0)
+    let MathNode::PreScripts {
+        ref base,
+        ref pre_sub,
+        ..
+    } = normalized(vec![script(id("i")), id("x")]).remove(0)
     else {
         panic!();
     };
-    assert_eq!(*base, id("x"));
+    assert_eq!(**base, id("x"));
     assert_eq!(pre_sub.as_deref(), Some(&sized(points(20, 1), id("i"))));
     // After a big operator the script keeps its empty base, as in TeX.
     let sum = MathNode::Symbol(SymbolKind::LargeOp, "\u{2211}".into());
@@ -345,12 +348,13 @@ fn what_a_size_around_a_list_is_given_to() {
     let list = sized(both, *row(vec![id("x"), id("y")]));
     let expected = [sized(points(20, 1), id("x")), sized(points(20, 1), id("y"))];
     assert_eq!(
-        compact(vec![list]).to_math_expr().nodes[0],
+        compact(vec![list]).to_math_expr().unwrap().nodes[0],
         MathNode::Row(expected.to_vec())
     );
     let list = *row(vec![MathNode::StyleSwitch(2), id("x")]);
     let given = compact(vec![sized(points(20, 1), list)])
         .to_math_expr()
+        .unwrap()
         .nodes;
     assert_eq!(
         given,
@@ -366,7 +370,7 @@ fn what_a_size_around_a_list_is_given_to() {
         None,
         false,
     );
-    let given = compact(vec![table]).to_math_expr().nodes;
+    let given = compact(vec![table]).to_math_expr().unwrap().nodes;
     let MathNode::Array { rows, .. } = &given[0] else {
         panic!("{given:?}");
     };
@@ -387,7 +391,7 @@ fn nested_attributes_are_a_depth() {
     // Normalization leaves what is too deep.
     for depth in [200, 1000] {
         let mut deep = MathExpr::block(vec![nest(depth)]);
-        normalize_expr(&mut deep);
+        assert!(normalize_expr(&mut deep).is_err());
     }
     // Nor is a compact tree gone through that is too deep: its sizes stay.
     // Build the deliberately over-limit compact chain directly: the public
@@ -412,9 +416,8 @@ fn very_deep_trees_are_not_searched() {
     let search = || {
         let deep = (0..DEPTH).fold(id("x"), |node, _| MathNode::Sqrt(Box::new(node)));
         let mut expr = MathExpr::block(vec![deep]);
-        normalize_expr(&mut expr);
-        // (Dropping it would go as deep.)
-        std::mem::forget(expr);
+        assert!(normalize_expr(&mut expr).is_err());
+        drop(expr);
         let mut expr = compact(vec![sized(points(20, 1), id("y"))]);
         let mut node = expr.arena.children(expr.roots)[0];
         for _ in 0..DEPTH {
@@ -494,7 +497,7 @@ fn dropped_nodes_have_no_sizes() {
     let mut expr = compact(vec![id("x"), nothing]);
     assert!(expr.arena.has_attrs());
     normalize_compact_expr(&mut expr).unwrap();
-    assert_eq!(expr.to_math_expr().nodes, [id("x")]);
+    assert_eq!(expr.to_math_expr().unwrap().nodes, [id("x")]);
     assert!(!expr.arena.has_attrs());
 }
 

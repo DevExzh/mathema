@@ -34,7 +34,7 @@ fn shortening_the_final_physical_row_keeps_its_last_operand() {
         unreachable!()
     };
     *cells = shorter;
-    let heap = compact.to_math_expr();
+    let heap = compact.to_math_expr().unwrap();
     let xml = MathmlWriter::write(&heap, &Config::default()).unwrap();
     assert!(
         xml.contains(">7</mn>") && !xml.contains("columnspan"),
