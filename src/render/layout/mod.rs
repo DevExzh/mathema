@@ -2514,13 +2514,9 @@ fn layout_node_arena(
         // colour, followed by its possible arguments.
         CompactNode::UndefinedCommand { name, arguments } => {
             let text = layout_text_run_arena(ast.str_val(name), arena, ctx, false, None);
-            let mut result =
+            let label =
                 layout_color_arena(crate::ast::undefined::UNDEFINED_COMMAND_COLOR, text, arena);
-            for &group in ast.children(arguments) {
-                let argument = layout_node_arena(ast, group, arena, ctx);
-                result = build_hbox_arena(result, argument, 0.0, arena);
-            }
-            result
+            layout_arguments_arena(label, ast, arguments, arena, ctx)
         },
         CompactNode::Fenced {
             open,
@@ -2809,6 +2805,42 @@ fn layout_node_arena(
             })
         },
     }
+}
+
+/// The emitters recurse through boxes. Keep sibling arguments at one depth
+/// regardless of their number, just as for an ordinary row. Lay them all out
+/// before opening the child span so it excludes their own children.
+fn layout_arguments_arena(
+    label: LayoutBoxId,
+    ast: &AstArena,
+    arguments: NodeSpan,
+    arena: &mut LayoutArena,
+    ctx: &ArenaLayoutCtx,
+) -> LayoutBoxId {
+    if arguments.is_empty() {
+        return label;
+    }
+    let mut boxes = SmallVec::<[LayoutBoxId; 4]>::new();
+    boxes.push(label);
+    for &group in ast.children(arguments) {
+        boxes.push(layout_node_arena(ast, group, arena, ctx));
+    }
+    let start = arena.begin_children();
+    let (mut width, mut height, mut depth) = (0.0_f64, 0.0_f64, 0.0_f64);
+    for id in boxes {
+        arena.push_child(ArenaPositionedBox::new(width, 0.0, id));
+        let child = arena.get(id);
+        width += child.width;
+        height = height.max(child.height);
+        depth = depth.max(child.depth);
+    }
+    let children = arena.finish_children(start);
+    arena.alloc(ArenaLayoutBox {
+        width,
+        height,
+        depth,
+        kind: ArenaBoxKind::HBox { children },
+    })
 }
 
 // ── Script and fraction arena layout ─────────────────────────────────

@@ -372,16 +372,69 @@ mod render {
         assert!(svg.contains(">𝑥</text>"), "missing x in text SVG");
     }
 
-    fn assert_outline(svg: &str) {
+    fn outline_x_count(svg: &str) -> usize {
         // The mathematical italic x is U+1D465. Check the drawn reference,
         // not a glyph definition or the original input in the metadata.
-        assert!(
-            svg.split("<use href=\"#").skip(1).any(|tail| {
+        svg.split("<use href=\"#")
+            .skip(1)
+            .filter(|tail| {
                 let id = tail.split('"').next().unwrap();
                 id == "g119909" || id.ends_with("_119909")
-            }),
-            "missing x in standalone SVG"
-        );
+            })
+            .count()
+    }
+
+    fn assert_outline(svg: &str) {
+        assert!(outline_x_count(svg) > 0, "missing x in standalone SVG");
+    }
+
+    #[test]
+    fn wide_undefined_command_keeps_arguments_as_siblings() {
+        use mathema::render::arena::ArenaBoxKind;
+
+        let count = if cfg!(debug_assertions) { 2048 } else { 12_288 };
+        let parsed = mathema::from_latex(&format!(r"\foo{}", "{x}".repeat(count))).unwrap();
+        let expr = parsed.compact_expr();
+        mathema::ast::validate_compact_depth_with(&expr.arena, expr.roots, 2).unwrap();
+        let mut arena = LayoutArena::new();
+        let root = LayoutBuilder::new(MathStyle::Text, &RenderOptions::default())
+            .layout(&mut arena, expr)
+            .unwrap();
+        let children = |id| {
+            let ArenaBoxKind::HBox { children, .. } = arena.get(id).kind else {
+                panic!("expected a horizontal box");
+            };
+            arena.children(children)
+        };
+        let command = children(root)[0].id;
+        assert_eq!(children(command).len(), count + 1);
+
+        // Width must not determine the call depth of any emitter.
+        on_stack("wide command → SVG".into(), 2 << 20, move || {
+            assert_eq!(outline_x_count(&parsed.to_svg().unwrap()), count);
+            assert_eq!(
+                parsed.to_svg_text().unwrap().matches(">𝑥</text>").count(),
+                count
+            );
+        });
+    }
+
+    #[cfg(feature = "raster")]
+    #[test]
+    fn wide_undefined_command_draws_the_last_png_argument() {
+        // Stay within the raster canvas limit even with the default font size.
+        let parsed = mathema::from_latex(&format!(r"\foo{}", "{x}".repeat(2048))).unwrap();
+        on_stack("wide command → PNG".into(), 2 << 20, move || {
+            let image = tiny_skia::Pixmap::decode_png(&parsed.to_png().unwrap()).unwrap();
+            // The name alone, at the left, would leave this end blank.
+            assert!(image.width() > 2048);
+            assert!(
+                image
+                    .pixels()
+                    .chunks_exact(image.width() as usize)
+                    .any(|row| row[row.len() - 16..].iter().any(|pixel| pixel.alpha() > 0))
+            );
+        });
     }
 
     fn check_heap(expr: &MathExpr) {
@@ -611,10 +664,14 @@ fn stages() -> Vec<(&'static str, Stage)> {
 /// Run `work` on a thread with [`BUDGET`] bytes of stack, named for the
 /// overflow message.
 fn on_budget(name: String, work: impl FnOnce() + Send) {
+    on_stack(name, BUDGET, work);
+}
+
+fn on_stack(name: String, size: usize, work: impl FnOnce() + Send) {
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .name(name)
-            .stack_size(BUDGET)
+            .stack_size(size)
             .spawn_scoped(scope, work)
             .unwrap()
             .join()
