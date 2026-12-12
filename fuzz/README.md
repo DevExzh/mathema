@@ -78,8 +78,7 @@ output up to the trip it must settle by (`Route::settles_by`). If the outputs
 kept growing on every trip past that point until the size limit, it reports
 the growth instead of skipping.
 
-The one known input that needs the skip is pinned by
-`unicode_math_row_over_the_list_limit_does_not_read_back` in
-`tests/cross_roundtrip.rs`. The UnicodeMath reader flattens groups into a
-row of more than 65,535 items, so it refuses what the UnicodeMath writer
-wrote.
+The original nested `\SIrange` and `\qtylist` example is pinned by
+`unicode_math_refuses_an_unrepresentable_list_on_the_first_write` in
+`tests/cross_roundtrip.rs`. The UnicodeMath writer now refuses it on the
+first trip, before it could produce a list the reader cannot store.

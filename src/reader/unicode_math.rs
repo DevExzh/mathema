@@ -23,7 +23,7 @@ pub struct UnicodeMathReader;
 /// Decode the text after an opening quote and return the byte offset of the
 /// closing quote. UTN #28 sections 3.2 and 3.15 use `\"` for a quote and
 /// `\\` for a backslash. A backslash before the last quote remains literal.
-fn scan_quoted_text(body: &str, mut push: impl FnMut(char)) -> Option<usize> {
+pub(crate) fn scan_quoted_text(body: &str, mut push: impl FnMut(char)) -> Option<usize> {
     let mut chars = body.char_indices();
     while let Some((index, ch)) = chars.next() {
         match ch {
@@ -335,6 +335,32 @@ impl UnicodeMathReader {
                 }
             },
         }
+    }
+}
+
+/// Resolve an ambiguous emitted list for the writer. Its child lists have
+/// already been checked and shortened. Neither validation of a whole tree
+/// nor the caller's input, work and node budgets apply to counting slots.
+pub(crate) fn list_overflows(list: &str, strictness: Strictness) -> bool {
+    let config = Config::default()
+        .with_strictness(strictness)
+        .with_max_nodes(None);
+    let mut parser = CompactParser::new(list, 0, &config);
+    let result = crate::error::unmetered(|| parser.parse_expr_list(list));
+    let too_long = |e| {
+        matches!(
+            e,
+            Error::LimitExceeded {
+                kind: LimitKind::ListLength,
+                ..
+            }
+        )
+    };
+    match result {
+        Ok(ids) => {
+            ids.len() > AstArena::MAX_CHILDREN || parser.arena.check_limits().is_err_and(too_long)
+        },
+        Err(e) => too_long(e),
     }
 }
 
@@ -4423,7 +4449,7 @@ fn starts_operand(input: &str) -> bool {
 
 /// The space characters of UTN #28 section 3.16 with their widths in em.
 /// Unlike the ASCII space they are not removed on build up.
-fn space_width(ch: char) -> Option<Rational> {
+pub(crate) fn space_width(ch: char) -> Option<Rational> {
     Some(match ch {
         '\u{00A0}' => Rational::new(1, 4),
         '\u{200A}' => Rational::new(1, 18),

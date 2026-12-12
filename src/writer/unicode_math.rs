@@ -1,3 +1,6 @@
+mod lists;
+
+use lists::OperandKind;
 use smallvec::SmallVec;
 
 use crate::ast::arena::AstArena;
@@ -25,6 +28,24 @@ trait UnicodeSink: std::ops::Deref<Target = str> {
     }
     /// Note that quoted text was opened (see [`open_quote`]).
     fn opened_quote(&mut self) {}
+    /// The operand just written has a list of its own. Scratch strings
+    /// are counted when they reach the final sink.
+    fn closed(&mut self, _start: usize, _kind: OperandKind) {}
+    /// Push `open` and return where its operand starts.
+    fn open_list(&mut self, open: char) -> usize {
+        let start = self.len();
+        self.push(open);
+        start
+    }
+    /// Push `close`, which ends the operand at `start` (see [`Self::closed`]).
+    /// One call, so tracking costs no more calls than the two pushes.
+    fn close_list(&mut self, close: char, start: usize, kind: OperandKind) {
+        self.push(close);
+        self.closed(start, kind);
+    }
+    /// An operator name may itself contain delimiters or matrix separators.
+    fn verbatim_syntax(&mut self) {}
+    fn table(&mut self, _start: usize, _rows: usize, _widest: usize) {}
     /// Note that a combining mark was written between null sides after a
     /// character that starts text (see [`join_text_marks`]).
     fn wrote_text_mark(&mut self) {}
@@ -77,6 +98,8 @@ struct UnicodeOutput<'a> {
     /// The runs of points and of backslashes last found, for
     /// [`UnicodeSink::number_across`].
     runs: [ByteRun; 2],
+    /// Owned by the caller, so the writer never moves it.
+    lists: &'a mut lists::Lists,
 }
 
 /// A run of one byte found in the output, which ends at `end` and starts at
@@ -157,20 +180,28 @@ enum GroupedBase {
 
 impl<'a> UnicodeOutput<'a> {
     #[inline]
-    fn new(buffer: &'a mut OutputBuffer, expression: Option<WrittenExpression>) -> Self {
+    fn new(
+        buffer: &'a mut OutputBuffer,
+        expression: Option<WrittenExpression>,
+        lists: &'a mut lists::Lists,
+    ) -> Self {
         Self {
             buffer,
             expression,
             passes: 0,
             runs: [ByteRun::default(); 2],
+            lists,
         }
     }
 
     /// Quote bare text before quoted text, once all is written.
     #[inline]
     fn settle(self) {
-        if self.passes != 0 && !self.buffer.stopped() {
-            settle_passes(self.buffer, self.passes);
+        if self.passes != 0
+            && !self.buffer.stopped()
+            && let Some(at) = settle_passes(self.buffer, self.passes)
+        {
+            self.lists.edited(at);
         }
     }
 }
@@ -214,6 +245,32 @@ impl UnicodeSink for UnicodeOutput<'_> {
     fn written_expression(&mut self) -> Option<&mut WrittenExpression> {
         self.expression.as_mut()
     }
+    fn closed(&mut self, start: usize, kind: OperandKind) {
+        if !self.buffer.stopped() {
+            self.lists.close(self.buffer, start, kind);
+        }
+    }
+    #[inline]
+    fn open_list(&mut self, open: char) -> usize {
+        let start = self.buffer.len();
+        self.buffer.push(open);
+        start
+    }
+    #[inline]
+    fn close_list(&mut self, close: char, start: usize, kind: OperandKind) {
+        self.buffer.push(close);
+        if !self.buffer.stopped() {
+            self.lists.close(self.buffer, start, kind);
+        }
+    }
+    fn verbatim_syntax(&mut self) {
+        self.lists.verbatim_syntax = true;
+    }
+    fn table(&mut self, start: usize, rows: usize, widest: usize) {
+        if !self.stopped() {
+            self.lists.table(self.buffer, start, rows, widest);
+        }
+    }
     fn opened_quote(&mut self) {
         self.passes |= QUOTED;
     }
@@ -237,6 +294,7 @@ impl UnicodeSink for UnicodeOutput<'_> {
 impl UnicodeOutput<'_> {
     /// Note that the output changed from `at` on.
     fn edited(&mut self, at: usize) {
+        self.lists.edited(at);
         for run in &mut self.runs {
             run.edited(at);
         }
@@ -245,16 +303,22 @@ impl UnicodeOutput<'_> {
 
 /// The passes `passes` over the whole output `out` (see
 /// [`UnicodeOutput::passes`]), marks first: they take text characters out
-/// of the runs to quote.
+/// of the runs to quote. Returns the first offset either pass changed:
+/// the output before it is as written.
 #[cold]
 #[inline(never)]
-fn settle_passes(out: &mut OutputBuffer, passes: u8) {
-    if passes & TEXT_MARKS != 0 {
-        join_text_marks(out);
-    }
-    if passes & QUOTED != 0 {
-        quote_bare_text(out);
-    }
+fn settle_passes(out: &mut OutputBuffer, passes: u8) -> Option<usize> {
+    let marks = if passes & TEXT_MARKS != 0 {
+        join_text_marks(out)
+    } else {
+        None
+    };
+    let quotes = if passes & QUOTED != 0 {
+        quote_bare_text(out)
+    } else {
+        None
+    };
+    marks.into_iter().chain(quotes).min()
 }
 
 /// Take the character that starts text before a combining mark written
@@ -268,12 +332,13 @@ fn settle_passes(out: &mut OutputBuffer, passes: u8) {
 /// skipped as the quote pass skips them: what they hold is text.
 #[cold]
 #[inline(never)]
-fn join_text_marks(out: &mut OutputBuffer) {
+fn join_text_marks(out: &mut OutputBuffer) -> Option<usize> {
     const SIDE: &str = "├0 ║";
     const CLOSE: &str = "┤0 ";
     let written = out.split_off(0);
     let bytes = written.as_bytes();
     let mut copied = 0;
+    let mut first = None;
     let mut quoted = false;
     let mut index = 0;
     // Quoted text and escaped characters as the quote pass finds them:
@@ -309,6 +374,7 @@ fn join_text_marks(out: &mut OutputBuffer) {
             continue;
         }
         let end = from + mark.len_utf8() + CLOSE.len();
+        first = first.or(Some(side - last.len_utf8()));
         out.push_str(&written[copied..side - last.len_utf8()]);
         out.push_str(SIDE);
         out.push(last);
@@ -319,6 +385,7 @@ fn join_text_marks(out: &mut OutputBuffer) {
         index = end;
     }
     out.push_str(&written[copied..]);
+    first
 }
 
 /// Where the character a backslash at `index` of `bytes` escapes ends:
@@ -340,10 +407,10 @@ fn escaped_end(bytes: &[u8], index: usize) -> usize {
 /// under the output's limits.
 #[cold]
 #[inline(never)]
-fn quote_bare_text(out: &mut OutputBuffer) {
+fn quote_bare_text(out: &mut OutputBuffer) -> Option<usize> {
     // Bare text starts with a character past ASCII.
     if out.is_ascii() {
-        return;
+        return None;
     }
     let mut runs: SmallVec<[(usize, usize); 4]> = SmallVec::new();
     // Characters that may start bare text, not yet followed by an opening
@@ -428,9 +495,7 @@ fn quote_bare_text(out: &mut OutputBuffer) {
         after_mark = c == '║';
         index += len;
     }
-    if runs.is_empty() {
-        return;
-    }
+    let first = runs.first()?.0;
     let written = out.split_off(0);
     let mut copied = 0;
     for (from, to) in runs {
@@ -441,6 +506,7 @@ fn quote_bare_text(out: &mut OutputBuffer) {
         copied = to;
     }
     out.push_str(&written[copied..]);
+    Some(first)
 }
 
 /// The length of the UTF-8 character that starts with `lead`.
@@ -958,7 +1024,7 @@ impl UnicodeMathWriter {
         limits: &OutputLimits,
     ) -> Result<String> {
         let prepared = super::prepare_leading_scripts(expr, config)?;
-        write_compact_limited_validated(&prepared, limits.clone(), config.effective_max_depth())
+        write_compact_limited_validated(&prepared, limits.clone(), config)
     }
 
     /// Write compact UnicodeMath with diagnostics and output controls.
@@ -968,11 +1034,7 @@ impl UnicodeMathWriter {
         limits: &OutputLimits,
     ) -> Result<(String, Vec<Diagnostic>)> {
         let prepared = super::prepare_leading_scripts(expr, config)?;
-        let output = write_compact_limited_validated(
-            &prepared,
-            limits.clone(),
-            config.effective_max_depth(),
-        )?;
+        let output = write_compact_limited_validated(&prepared, limits.clone(), config)?;
         Ok((output, Self::compact_diagnostics_checked(&prepared)?))
     }
 
@@ -982,7 +1044,7 @@ impl UnicodeMathWriter {
         limits: &OutputLimits,
     ) -> Result<String> {
         let prepared = super::prepare_leading_scripts_trusted(expr, config)?;
-        write_compact_limited_validated(&prepared, limits.clone(), config.effective_max_depth())
+        write_compact_limited_validated(&prepared, limits.clone(), config)
     }
 
     pub(crate) fn write_compact_with_diagnostics_and_limits_trusted(
@@ -991,11 +1053,7 @@ impl UnicodeMathWriter {
         limits: &OutputLimits,
     ) -> Result<(String, Vec<Diagnostic>)> {
         let prepared = super::prepare_leading_scripts_trusted(expr, config)?;
-        let output = write_compact_limited_validated(
-            &prepared,
-            limits.clone(),
-            config.effective_max_depth(),
-        )?;
+        let output = write_compact_limited_validated(&prepared, limits.clone(), config)?;
         Ok((output, Self::compact_diagnostics_checked(&prepared)?))
     }
 
@@ -1049,7 +1107,7 @@ impl UnicodeMathWriter {
     /// conversion result. Public trait calls retain strict arena validation.
     pub(crate) fn write_compact_trusted(expr: &CompactExpr, config: &Config) -> Result<String> {
         super::validate_compact_trusted(expr, config)?;
-        write_compact_limited_validated(expr, config.output_limits(), config.effective_max_depth())
+        write_compact_limited_validated(expr, config.output_limits(), config)
     }
 
     /// Trusted diagnostic compact writer used by the parse-once conversion
@@ -1060,11 +1118,7 @@ impl UnicodeMathWriter {
         config: &Config,
     ) -> Result<(String, Vec<Diagnostic>)> {
         super::validate_compact_trusted(expr, config)?;
-        let out = write_compact_limited_validated(
-            expr,
-            config.output_limits(),
-            config.effective_max_depth(),
-        )?;
+        let out = write_compact_limited_validated(expr, config.output_limits(), config)?;
         Ok((out, Self::compact_diagnostics(expr, config)))
     }
 }
@@ -1134,7 +1188,7 @@ impl UnicodeMathLossVisitor {
                 {
                     self.diagnostics.push(Diagnostic {
                         kind: DiagnosticKind::Warning,
-                        message: "UnicodeMath has no ordinary group ({…}); its content was written in line and is read back with the spacing of its operators".into(),
+                        message: "Writing an ordinary group ({…}) inline in UnicodeMath can change the spacing of its operators".into(),
                         span: arena.source_range(id),
                     });
                 },
@@ -1407,16 +1461,14 @@ impl MathWriter for UnicodeMathWriter {
         if crate::ast::normalize::math_expr_needs_compact_write(expr, true) {
             let mut compact = CompactExpr::from_math_expr_after_validation(expr)?;
             super::normalize_leading_scripts_for_write(&mut compact, config)?;
-            return write_compact_limited_validated(
-                &compact,
-                config.output_limits(),
-                config.effective_max_depth(),
-            );
+            return write_compact_limited_validated(&compact, config.output_limits(), config);
         }
         let mut buffer = OutputBuffer::new(256, config.output_limits());
-        let mut out = UnicodeOutput::new(&mut buffer, None);
+        let mut lists = lists::Lists::new(config.strictness);
+        let mut out = UnicodeOutput::new(&mut buffer, None, &mut lists);
         write_nodes_with_style(&mut out, &expr.nodes, MathStyle::from(expr.display));
         out.settle();
+        lists.finish(&mut buffer, lists::Source::Heap(expr))?;
         buffer.finish()
     }
 
@@ -1425,32 +1477,26 @@ impl MathWriter for UnicodeMathWriter {
         config: &Config,
     ) -> Result<(String, Vec<Diagnostic>)> {
         let prepared = super::prepare_leading_scripts(expr, config)?;
-        let out = write_compact_limited_validated(
-            &prepared,
-            config.output_limits(),
-            config.effective_max_depth(),
-        )?;
+        let out = write_compact_limited_validated(&prepared, config.output_limits(), config)?;
         Ok((out, Self::compact_diagnostics(&prepared, config)))
     }
 
     fn write_compact(expr: &CompactExpr, config: &Config) -> Result<String> {
         let prepared = super::prepare_leading_scripts(expr, config)?;
-        write_compact_limited_validated(
-            &prepared,
-            config.output_limits(),
-            config.effective_max_depth(),
-        )
+        write_compact_limited_validated(&prepared, config.output_limits(), config)
     }
 }
 
 fn write_compact_limited_validated(
     expr: &CompactExpr,
     limits: OutputLimits,
-    depth_limit: usize,
+    config: &Config,
 ) -> Result<String> {
+    let depth_limit = config.effective_max_depth();
     let vertical = super::arrowvert_as_double_bar(expr);
     let expr = &*vertical;
     let mut buffer = OutputBuffer::new(256, limits);
+    let mut lists = lists::Lists::new(config.strictness);
     let mut out = UnicodeOutput::new(
         &mut buffer,
         Some(WrittenExpression {
@@ -1458,6 +1504,7 @@ fn write_compact_limited_validated(
             depth_limit,
             base: None,
         }),
+        &mut lists,
     );
     write_nodes_c_with_style(
         &mut out,
@@ -1478,6 +1525,7 @@ fn write_compact_limited_validated(
             limit: depth_limit,
         });
     }
+    lists.finish(&mut buffer, lists::Source::Compact(expr))?;
     buffer.finish()
 }
 
@@ -2445,14 +2493,44 @@ fn writes_explicit_side(side: &str) -> bool {
 
 /// Write a side of a fence: plainly for a bracket pair (`(`), otherwise
 /// after `├` or `┤` (`├[`, `┤ ` for none).
+///
+/// A side that is no delimiter (`\right\&`) follows `├` or `┤` as a symbol.
+/// Its literal operators and delimiters are escaped (`┤\&`), as for any
+/// symbol, so that it cannot split a cell or row, pair with a quote or be
+/// taken as a delimiter. Other syntax it holds is flagged for the list count.
 fn write_fence_side(out: &mut dyn UnicodeSink, mark: Option<char>, side: &str) {
-    if let Some(mark) = mark {
-        out.push(mark);
+    let Some(mark) = mark else {
+        out.push_str(side);
+        return;
+    };
+    out.push(mark);
+    if writes_explicit_side(side) {
         if side.is_empty() {
             out.push(' ');
         }
+        out.push_str(side);
+        return;
     }
-    out.push_str(side);
+    write_fence_symbol(out, side);
+}
+
+/// The symbol of a side that is no delimiter, after its `├` or `┤`.
+#[cold]
+#[inline(never)]
+fn write_fence_symbol(out: &mut dyn UnicodeSink, side: &str) {
+    use crate::reader::unicode_math::{is_literal_delimiter, is_literal_operator};
+    // A size digit or a blank would be read as part of the side.
+    if side.starts_with(|c: char| matches!(c, '0'..='4' | ' ')) {
+        out.push(' ');
+    }
+    for c in side.chars() {
+        if is_literal_operator(c) || is_literal_delimiter(c) {
+            out.push('\\');
+        } else if matches!(c, '├' | '┤' | '■' | '█' | 'Ⓒ') {
+            out.verbatim_syntax();
+        }
+        out.push(c);
+    }
 }
 
 fn write_literal(out: &mut dyn UnicodeSink, text: &str) {
@@ -2604,13 +2682,21 @@ fn write_bound(
 
 /// An undefined LaTeX command's name as quoted text. UnicodeMath text has no
 /// escape for its quote, so a `"` in a name that is no control word (only
-/// possible through the API) is written as a full-width quote.
+/// possible through the API) is written as a full-width quote. A backslash
+/// is doubled only where the reader would take it as an escape: before
+/// another backslash or before the closing quote (`"q\\"`, not `"q\"`,
+/// which would pair with the next quote).
 fn write_undefined_command_name(out: &mut dyn UnicodeSink, name: &str) {
+    let start = out.len();
     open_quote(out);
-    for ch in name.chars() {
+    let mut chars = name.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' && chars.peek().is_none_or(|&next| next == '\\') {
+            out.push('\\');
+        }
         out.push(if ch == '"' { '\u{FF02}' } else { ch });
     }
-    out.push('"');
+    out.close_list('\"', start, OperandKind::Text);
 }
 
 /// Open quoted text. Characters the reader keeps as text written bare
@@ -2633,14 +2719,20 @@ fn write_quoted_text(out: &mut dyn UnicodeSink, text: &str) {
         out.push(ZERO_WIDTH_SPACE);
         return;
     }
+    let start = out.len();
     open_quote(out);
-    for c in text.chars() {
-        if matches!(c, '"' | '\\') {
+    // Only the two ASCII escape characters need individual writes.
+    // Copy the other spans directly, even for a multi-megabyte operand.
+    let mut from = 0;
+    for (at, byte) in text.bytes().enumerate() {
+        if matches!(byte, b'"' | b'\\') {
+            out.push_str(&text[from..at]);
             out.push('\\');
+            from = at;
         }
-        out.push(c);
     }
-    out.push('"');
+    out.push_str(&text[from..]);
+    out.close_list('\"', start, OperandKind::Text);
 }
 
 /// The loss of writing text of `style`: UnicodeMath has no text faces (UTN
@@ -2943,7 +3035,7 @@ fn write_styled_run<'a>(
         }
     }
     if quoted {
-        out.push('"');
+        out.close_list('\"', start, OperandKind::Text);
     }
     out.len() > start
 }
@@ -3428,14 +3520,59 @@ fn switched_empty_base_script_c(arena: &AstArena, span: crate::NodeSpan) -> bool
         })
 }
 
+fn parenthesized(out: &mut dyn UnicodeSink, write: impl FnOnce(&mut dyn UnicodeSink)) {
+    let start = out.open_list('(');
+    write(out);
+    out.close_list(')', start, OperandKind::Parentheses);
+}
+
+fn invisible_group(out: &mut dyn UnicodeSink, write: impl FnOnce(&mut dyn UnicodeSink)) {
+    let start = out.open_list('〖');
+    write(out);
+    out.close_list('〗', start, OperandKind::Invisible);
+}
+
+// A parenthesized radical is complete. A bare one may still take
+// letters that follow it (√xy), so leave those in the same count.
+fn close_radical(out: &mut dyn UnicodeSink, start: usize) {
+    let root = &out[start..];
+    if root.starts_with("√(") || root.starts_with("∛(") || root.starts_with("∜(") {
+        out.closed(start, OperandKind::Root);
+    }
+}
+
+// Operator names, and numbers supplied through the AST API, are
+// written verbatim. A separator in one can change a matrix's shape.
+#[inline]
+fn write_verbatim(out: &mut dyn UnicodeSink, name: &str) {
+    // Most names and numbers hold only letters, digits and points.
+    if name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.') {
+        out.push_str(name);
+    } else {
+        write_verbatim_syntax(out, name);
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn write_verbatim_syntax(out: &mut dyn UnicodeSink, name: &str) {
+    if name.chars().any(|c| {
+        matches!(c, '@' | '&' | '"' | '\\' | '├' | '┤')
+            || crate::reader::unicode_math::is_literal_delimiter(c)
+    }) {
+        out.verbatim_syntax();
+    }
+    out.push_str(name);
+}
+
 fn write_node(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
     if out.stopped() {
         return;
     }
     match node {
-        MathNode::Number(s) => out.push_str(s),
+        MathNode::Number(s) => write_verbatim(out, s),
         MathNode::Identifier(s) => write_identifier(out, s),
-        MathNode::Operator(attr) => out.push_str(&attr.name),
+        MathNode::Operator(attr) => write_verbatim(out, &attr.name),
         // A literal solidus is quoted: `/` alone is the fraction operator
         // (UTN #28 sections 2.1 and 3.2).
         MathNode::Symbol(_, s) if is_literal_symbol(s) => write_literal(out, s),
@@ -3465,9 +3602,7 @@ fn write_node(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
         MathNode::UndefinedCommand { name, arguments } => {
             write_undefined_command_name(out, name);
             for argument in arguments {
-                out.push('(');
-                write_nodes_with_style(out, argument, style);
-                out.push(')');
+                parenthesized(out, |out| write_nodes_with_style(out, argument, style));
             }
         },
 
@@ -3487,6 +3622,7 @@ fn write_node(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
                 return;
             }
             let explicit = !is_bracket_pair(open, close);
+            let fence = out.len();
             write_fence_side(out, explicit.then_some('├'), open);
             let start = out.len();
             let mut segment: SmallVec<[&MathNode; 8]> = SmallVec::new();
@@ -3509,6 +3645,9 @@ fn write_node(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
                 separate_bar_content(out, start);
             }
             write_fence_side(out, explicit.then_some('┤'), close);
+            if !explicit || writes_explicit_side(open) && writes_explicit_side(close) {
+                out.closed(fence, OperandKind::Parentheses);
+            }
         },
 
         MathNode::Subscript { base, sub } => {
@@ -3705,11 +3844,14 @@ fn write_node(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
         },
 
         MathNode::Sqrt(inner) => {
+            let root = out.len();
             out.push('\u{221A}');
             write_paren_if_complex(out, inner, style.cramped());
+            close_radical(out, root);
         },
 
         MathNode::Root { index, radicand } => {
+            let root = out.len();
             // Use cube root symbol for index=3, fourth root for index=4
             match index.as_ref() {
                 MathNode::Number(s) if s == "3" => {
@@ -3727,13 +3869,16 @@ fn write_node(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
                     let start = out.len();
                     write_node(out, index, style.sup().sup());
                     group_null_operand(out, start, false);
+                    out.closed(start, OperandKind::Part);
                     out.push('&');
                     let start = out.len();
                     write_node(out, radicand, style.cramped());
                     group_null_operand(out, start, false);
+                    out.closed(start, OperandKind::Part);
                     out.push(')');
                 },
             }
+            close_radical(out, root);
         },
 
         MathNode::Nary { .. } => write_nary(out, node, style, false),
@@ -3794,17 +3939,19 @@ fn write_node(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
             write_paren_if_complex(out, inner, style);
         },
         MathNode::Actuarial { content: inner, .. } => {
+            let start = out.len();
             out.push('\u{25AD}');
             out.push('(');
             out.push_str("6&");
             write_node(out, inner, style);
-            out.push(')');
+            out.close_list(')', start, OperandKind::Box);
         },
 
         MathNode::Cancel { stroke, content } => {
+            let start = out.len();
             write_masked_open(out, cancel_mask(*stroke));
             write_node(out, content, style);
-            out.push(')');
+            out.close_list(')', start, OperandKind::Box);
         },
 
         // A delimiter of a TeX size is written `├1(┤ `; any other scaled
@@ -3822,9 +3969,10 @@ fn write_node(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
             write_styled_children(out, children, *text_style, style);
         },
         MathNode::Color { color, content } if is_unicode_math_color(color) => {
+            let start = out.len();
             write_color_open(out, color);
             write_node(out, content, style);
-            out.push(')');
+            out.close_list(')', start, OperandKind::Box);
         },
         MathNode::Color { content, .. } => write_node(out, content, style),
         MathNode::MathChoice {
@@ -3840,18 +3988,14 @@ fn write_node(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
         // group, which reads back as TeX's group: without its brackets the
         // content would merge into what is around it (`〖+〗`).
         MathNode::MathAtom { atom_type, content } if bracketed_atom(*atom_type, content) => {
-            out.push('〖');
-            write_node(out, content, style);
-            out.push('〗');
+            invisible_group(out, |out| write_node(out, content, style));
         },
         // A grouped space is read back as an ordinary atom around it.
         MathNode::MathAtom {
             atom_type: MathAtomType::Ord,
             content,
         } if matches!(**content, MathNode::Space(_)) => {
-            out.push('〖');
-            write_node(out, content, style);
-            out.push('〗');
+            invisible_group(out, |out| write_node(out, content, style));
         },
         MathNode::MathAtom { atom_type, content } => {
             let start = out.len();
@@ -4061,9 +4205,7 @@ fn structured_decorated_base_needs_group(node: &MathNode) -> bool {
 
 fn write_structured_decorated_base(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
     if structured_decorated_base_needs_group(node) {
-        out.push('〖');
-        write_structured_content(out, node, style);
-        out.push('〗');
+        invisible_group(out, |out| write_structured_content(out, node, style));
     } else {
         write_structured_content(out, node, style);
     }
@@ -4133,9 +4275,7 @@ fn write_structured_content(out: &mut dyn UnicodeSink, node: &MathNode, style: M
             if let MathNode::Symbol(_, glyph) = &**mark {
                 out.push_str(glyph);
             }
-            out.push('(');
-            write_structured_content(out, base, style);
-            out.push(')');
+            parenthesized(out, |out| write_structured_content(out, base, style));
         },
         MathNode::Overscript {
             base,
@@ -4312,16 +4452,12 @@ fn write_base(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
     } = node
         && operator_body_needs_group(content, style)
     {
-        out.push('〖');
-        write_node(out, node, style);
-        out.push('〗');
+        invisible_group(out, |out| write_node(out, node, style));
         return;
     }
     match select_mathchoice(node, style) {
         MathNode::Operator(attr) if needs_side_group(&attr.name, attr.limit_style) => {
-            out.push('〖');
-            write_node(out, node, style);
-            out.push('〗');
+            invisible_group(out, |out| write_node(out, node, style));
         },
         // A combining overline or low line ends its operand, which the
         // script after it takes as its base (`x̅^2`); a group around it
@@ -4337,43 +4473,31 @@ fn write_base(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
         | MathNode::Underscript { .. }
         | MathNode::Overscript { .. }
         | MathNode::UnderOver { .. } => {
-            out.push('〖');
-            write_node(out, node, style);
-            out.push('〗');
+            invisible_group(out, |out| write_node(out, node, style));
         },
         // The reader takes no other fence than brackets as one (`〖|x|〗^2`).
         MathNode::Fenced { open, close, .. } if !is_bracket_pair(open, close) => {
-            out.push('〖');
-            write_node(out, node, style);
-            out.push('〗');
+            invisible_group(out, |out| write_node(out, node, style));
         },
         // A script after a prescripted base would be the base's own.
         MathNode::PreScripts { .. } => {
-            out.push('〖');
-            write_node(out, node, style);
-            out.push('〗');
+            invisible_group(out, |out| write_node(out, node, style));
         },
         // A compound base is an invisible group: `()` would read back as
         // visible parentheses (`〖a+b〗^2` is LaTeX `{a+b}^2`, `x〖〗_1` is
         // `x{}_1`).
         MathNode::Row(_) | MathNode::Fraction { .. } => {
-            out.push('〖');
-            write_node(out, node, style);
-            out.push('〗');
+            invisible_group(out, |out| write_node(out, node, style));
         },
         // A styled run of more than one character (`𝐀𝐁`) would give the
         // script its last character only.
         MathNode::Styled(_, children) if !is_one_character(children) => {
-            out.push('〖');
-            write_node(out, node, style);
-            out.push('〗');
+            invisible_group(out, |out| write_node(out, node, style));
         },
         // The script would join the n-aryand.
         MathNode::Nary { body, .. } if !matches!(&**body, MathNode::Row(children) if children.is_empty()) =>
         {
-            out.push('〖');
-            write_node(out, node, style);
-            out.push('〗');
+            invisible_group(out, |out| write_node(out, node, style));
         },
         _ => write_node(out, node, style),
     }
@@ -4477,9 +4601,7 @@ fn write_bound_base(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle
     if ends_in_bound(node)
         || matches!(node, MathNode::Fenced { open, close, .. } if open == "(" && close == ")")
     {
-        out.push('〖');
-        write_node(out, node, style);
-        out.push('〗');
+        invisible_group(out, |out| write_node(out, node, style));
     } else {
         write_script_base(out, node, style);
     }
@@ -4509,9 +4631,7 @@ fn write_bound_base_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, s
         || matches!(*arena.node(id), CompactNode::Fenced { open, close, .. }
             if arena.str_val(open) == "(" && arena.str_val(close) == ")")
     {
-        out.push('〖');
-        write_node_c(out, arena, id, style);
-        out.push('〗');
+        invisible_group(out, |out| write_node_c(out, arena, id, style));
     } else {
         write_script_base_c(out, arena, id, style);
     }
@@ -4540,20 +4660,14 @@ fn ends_in_bound_c(arena: &AstArena, id: NodeId) -> bool {
 fn write_script_base(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
     match select_mathchoice(node, style) {
         MathNode::Identifier(name) if name.chars().nth(1).is_some() => {
-            out.push('〖');
-            write_node(out, node, style);
-            out.push('〗');
+            invisible_group(out, |out| write_node(out, node, style));
         },
         MathNode::Symbol(_, glyph) if glyph.chars().nth(1).is_some() => {
-            out.push('〖');
-            write_node(out, node, style);
-            out.push('〗');
+            invisible_group(out, |out| write_node(out, node, style));
         },
         // A space takes no script of its own (`〖\u{2009}〗′`).
         MathNode::Space(_) | MathNode::ExplicitSpace { .. } => {
-            out.push('〖');
-            write_node(out, node, style);
-            out.push('〗');
+            invisible_group(out, |out| write_node(out, node, style));
         },
         // TeX's empty atom (`{{}}^f`): U+200B or `〖〗` before a script is
         // the script's empty base, which leads what follows.
@@ -4994,27 +5108,19 @@ fn write_script_arg_unguarded(out: &mut dyn UnicodeSink, node: &MathNode, style:
         // The reader skips a space after `^`; in parentheses it is content.
         MathNode::Identifier(name) => write_script_word(out, name),
         MathNode::Space(_) | MathNode::ExplicitSpace { .. } => {
-            out.push('(');
-            write_node(out, node, style);
-            out.push(')');
+            parenthesized(out, |out| write_node(out, node, style));
         },
         MathNode::Row(children) if write_simple_script(out, script_items(children)) => {},
         MathNode::Row(children) if children.len() > 1 => {
-            out.push('(');
-            write_node(out, node, style);
-            out.push(')');
+            parenthesized(out, |out| write_node(out, node, style));
         },
         // The reader takes no other fence than brackets as one operand, and
         // scripts after a prescripted operand as its own.
         MathNode::Fenced { open, close, .. } if !is_bracket_pair(open, close) => {
-            out.push('(');
-            write_node(out, node, style);
-            out.push(')');
+            parenthesized(out, |out| write_node(out, node, style));
         },
         MathNode::PreScripts { .. } => {
-            out.push('(');
-            write_node(out, node, style);
-            out.push(')');
+            parenthesized(out, |out| write_node(out, node, style));
         },
         // An accent on more than an atom or a group: the script would end
         // before it.
@@ -5059,9 +5165,7 @@ fn write_script_arg_unguarded(out: &mut dyn UnicodeSink, node: &MathNode, style:
         },
         // A symbol of several characters, or a quoted solidus.
         MathNode::Symbol(_, glyph) if needs_script_group(glyph) => {
-            out.push('(');
-            write_node(out, node, style);
-            out.push(')');
+            parenthesized(out, |out| write_node(out, node, style));
         },
         // The reader drops parentheses around a whole operand.
         MathNode::Fenced { open, close, .. } if open == "(" && close == ")" => {
@@ -5086,9 +5190,7 @@ fn write_script_arg_unguarded(out: &mut dyn UnicodeSink, node: &MathNode, style:
         | MathNode::Boxed { .. }
         | MathNode::Actuarial { .. }
         | MathNode::Reflect { .. } => {
-            out.push('(');
-            write_node(out, node, style);
-            out.push(')');
+            parenthesized(out, |out| write_node(out, node, style));
         },
         _ => {
             let start = out.len();
@@ -5356,6 +5458,7 @@ fn write_heap_table(out: &mut dyn UnicodeSink, node: &MathNode, marker: char) {
         | MathNode::NativeArray { rows, .. } => rows,
         _ => return,
     };
+    let start = out.len();
     out.push(marker);
     out.push('(');
     // A merged cell projects to its content followed by empty columns. Match
@@ -5377,6 +5480,7 @@ fn write_heap_table(out: &mut dyn UnicodeSink, node: &MathNode, marker: char) {
     } else {
         0
     };
+    let mut widest = 1;
     let mut row_start = 0;
     for (i, row) in rows.iter().enumerate() {
         if i > 0 {
@@ -5388,11 +5492,18 @@ fn write_heap_table(out: &mut dyn UnicodeSink, node: &MathNode, marker: char) {
             if column != 0 {
                 out.push('&');
             }
+            let cell_start = out.len();
             write_nodes_with_style(out, cell, MathStyle::Text);
+            // The table takes one slot in its parent. No need to
+            // retain a summary for each of its short cells.
+            if out.len() - cell_start > AstArena::MAX_CHILDREN {
+                out.closed(cell_start, OperandKind::Part);
+            }
             let span = table_cell_span(cell);
             out.repeat_char('&', span - 1);
             column += span;
         }
+        widest = widest.max(column).max(width);
         out.repeat_char('&', width.saturating_sub(column.max(1)));
     }
     // The reader drops an empty last row that no at-sign ends.
@@ -5400,6 +5511,7 @@ fn write_heap_table(out: &mut dyn UnicodeSink, node: &MathNode, marker: char) {
         out.push('@');
     }
     out.push(')');
+    out.table(start, rows.len(), widest);
 }
 
 /// Compact counterpart of cases_array.
@@ -5462,6 +5574,7 @@ fn write_compact_table(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, 
     else {
         return;
     };
+    let start = out.len();
     out.push(marker);
     out.push('(');
     let cell_ids = arena.children(cells);
@@ -5492,10 +5605,16 @@ fn write_compact_table(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, 
             if j > 0 {
                 out.push('&');
             }
+            let cell_start = out.len();
             if let CompactNode::Row(cell_span) = *arena.node(cell_id) {
                 write_nodes_c_with_style(out, arena, cell_span, MathStyle::Text);
             } else {
                 write_node_c(out, arena, cell_id, MathStyle::Text);
+            }
+            // The table takes one slot in its parent. No need to
+            // retain a summary for each of its short cells.
+            if out.len() - cell_start > AstArena::MAX_CHILDREN {
+                out.closed(cell_start, OperandKind::Part);
             }
             authored_count += 1;
             j += 1;
@@ -5509,6 +5628,7 @@ fn write_compact_table(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, 
         out.push('@');
     }
     out.push(')');
+    out.table(start, cell_ids.len().div_ceil(stride), stride);
 }
 
 /// A symbol that is no script operand by itself: of several characters, a
@@ -5965,9 +6085,7 @@ fn write_fraction_arg(out: &mut dyn UnicodeSink, node: &MathNode, style: MathSty
     let start = out.len();
     match select_mathchoice(node, style) {
         MathNode::Row(children) if children.len() > 1 => {
-            out.push('(');
-            write_node(out, node, style);
-            out.push(')');
+            parenthesized(out, |out| write_node(out, node, style));
         },
         // A styled run with a symbol in it (`\mathrm{1,000}`) is a row too.
         MathNode::Styled(_, children)
@@ -5976,27 +6094,19 @@ fn write_fraction_arg(out: &mut dyn UnicodeSink, node: &MathNode, style: MathSty
                     !matches!(child, MathNode::Identifier(_) | MathNode::Number(_))
                 }) =>
         {
-            out.push('(');
-            write_node(out, node, style);
-            out.push(')');
+            parenthesized(out, |out| write_node(out, node, style));
         },
         MathNode::Fraction { .. } => {
-            out.push('(');
-            write_node(out, node, style);
-            out.push(')');
+            parenthesized(out, |out| write_node(out, node, style));
         },
         MathNode::Fenced { open, close, .. } if open == "(" || !is_bracket_pair(open, close) => {
-            out.push('(');
-            write_node(out, node, style);
-            out.push(')');
+            parenthesized(out, |out| write_node(out, node, style));
         },
         // An empty n-ary operator with scripts needs an invisible group as a
         // whole fraction operand (`〖∑_i〗/x`). Without it the slash becomes
         // part of the n-aryand and the operator absorbs the denominator.
         node if is_scripted_empty_nary(node, style) => {
-            out.push('〖');
-            write_node(out, node, style);
-            out.push('〗');
+            invisible_group(out, |out| write_node(out, node, style));
         },
         // An operator alone is not an operand (`(+)/2`), and an n-ary
         // operator would take the fraction as its n-aryand (`(∑ a)/b`).
@@ -6006,9 +6116,7 @@ fn write_fraction_arg(out: &mut dyn UnicodeSink, node: &MathNode, style: MathSty
             || operand_edge(node) == OperandEdge::Break
             || ends_in_fence(node) =>
         {
-            out.push('(');
-            write_node(out, node, style);
-            out.push(')');
+            parenthesized(out, |out| write_node(out, node, style));
         },
         _ => write_node(out, node, style),
     }
@@ -6039,9 +6147,7 @@ fn write_paren_if_complex_unguarded(out: &mut dyn UnicodeSink, node: &MathNode, 
             write_node(out, node, style)
         },
         MathNode::Row(children) if children.len() > 1 => {
-            out.push('(');
-            write_node(out, node, style);
-            out.push(')');
+            parenthesized(out, |out| write_node(out, node, style));
         },
         MathNode::Identifier(s) if s.chars().count() == 1 => {
             write_node(out, node, style);
@@ -6050,9 +6156,7 @@ fn write_paren_if_complex_unguarded(out: &mut dyn UnicodeSink, node: &MathNode, 
             write_node(out, node, style);
         },
         _ => {
-            out.push('(');
-            write_node(out, node, style);
-            out.push(')');
+            parenthesized(out, |out| write_node(out, node, style));
         },
     }
 }
@@ -7594,9 +7698,9 @@ fn write_node_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
         return;
     }
     match *arena.node(id) {
-        CompactNode::Number(sid) => out.push_str(arena.str_val(sid)),
+        CompactNode::Number(sid) => write_verbatim(out, arena.str_val(sid)),
         CompactNode::Identifier(sid) => write_identifier(out, arena.str_val(sid)),
-        CompactNode::Operator { name, .. } => out.push_str(arena.str_val(name)),
+        CompactNode::Operator { name, .. } => write_verbatim(out, arena.str_val(name)),
         // A literal solidus is quoted: `/` alone is the fraction operator
         // (UTN #28 sections 2.1 and 3.2).
         CompactNode::Symbol(_, sid) if is_literal_symbol(arena.str_val(sid)) => {
@@ -7623,9 +7727,7 @@ fn write_node_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
         CompactNode::UndefinedCommand { name, arguments } => {
             write_undefined_command_name(out, arena.str_val(name));
             for &group in arena.children(arguments) {
-                out.push('(');
-                write_node_c(out, arena, group, style);
-                out.push(')');
+                parenthesized(out, |out| write_node_c(out, arena, group, style));
             }
         },
         CompactNode::AlignedCell { content, .. } | CompactNode::SpannedCell { content, .. } => {
@@ -7648,6 +7750,7 @@ fn write_node_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
             }
             let (open, close) = (arena.str_val(open), arena.str_val(close));
             let explicit = !is_bracket_pair(open, close);
+            let fence = out.len();
             write_fence_side(out, explicit.then_some('├'), open);
             let start = out.len();
             // A `\middle` delimiter starts a new segment, with the fence's
@@ -7673,6 +7776,9 @@ fn write_node_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
                 separate_bar_content(out, start);
             }
             write_fence_side(out, explicit.then_some('┤'), close);
+            if !explicit || writes_explicit_side(open) && writes_explicit_side(close) {
+                out.closed(fence, OperandKind::Parentheses);
+            }
         },
 
         CompactNode::Subscript { base, sub } => {
@@ -7869,11 +7975,14 @@ fn write_node_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
         },
 
         CompactNode::Sqrt(inner) => {
+            let root = out.len();
             out.push('\u{221A}');
             write_paren_if_complex_c(out, arena, inner, style.cramped());
+            close_radical(out, root);
         },
 
         CompactNode::Root { index, radicand } => {
+            let root = out.len();
             let idx_node = *arena.node(index);
             match idx_node {
                 CompactNode::Number(sid) if arena.str_val(sid) == "3" => {
@@ -7890,13 +7999,16 @@ fn write_node_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
                     let start = out.len();
                     write_node_c(out, arena, index, style.sup().sup());
                     group_null_operand(out, start, false);
+                    out.closed(start, OperandKind::Part);
                     out.push('&');
                     let start = out.len();
                     write_node_c(out, arena, radicand, style.cramped());
                     group_null_operand(out, start, false);
+                    out.closed(start, OperandKind::Part);
                     out.push(')');
                 },
             }
+            close_radical(out, root);
         },
 
         CompactNode::Nary { .. } => write_nary_c(out, arena, id, style, false),
@@ -7954,17 +8066,19 @@ fn write_node_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
             write_paren_if_complex_c(out, arena, inner, style);
         },
         CompactNode::Actuarial { content: inner, .. } => {
+            let start = out.len();
             out.push('\u{25AD}');
             out.push('(');
             out.push_str("6&");
             write_node_c(out, arena, inner, style);
-            out.push(')');
+            out.close_list(')', start, OperandKind::Box);
         },
 
         CompactNode::Cancel { stroke, content } => {
+            let start = out.len();
             write_masked_open(out, cancel_mask(stroke));
             write_node_c(out, arena, content, style);
-            out.push(')');
+            out.close_list(')', start, OperandKind::Box);
         },
 
         CompactNode::Scaled { content, .. } => match fixed_delimiter_c(arena, id) {
@@ -7982,9 +8096,10 @@ fn write_node_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
         // UTN #28 section 3.25: `✎(color&content)`. A color the syntax
         // cannot hold is dropped (see `unicode_math_loss`).
         CompactNode::Color { color, content } if is_unicode_math_color(arena.str_val(color)) => {
+            let start = out.len();
             write_color_open(out, arena.str_val(color));
             write_node_c(out, arena, content, style);
-            out.push(')');
+            out.close_list(')', start, OperandKind::Box);
         },
         CompactNode::Color { content, .. } => {
             write_node_c(out, arena, content, style);
@@ -8000,18 +8115,14 @@ fn write_node_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
         CompactNode::MathAtom { atom_type, content }
             if bracketed_atom_c(arena, atom_type, content) =>
         {
-            out.push('〖');
-            write_node_c(out, arena, content, style);
-            out.push('〗');
+            invisible_group(out, |out| write_node_c(out, arena, content, style));
         },
         // A grouped space is read back as an ordinary atom around it.
         CompactNode::MathAtom {
             atom_type: MathAtomType::Ord,
             content,
         } if matches!(*arena.node(content), CompactNode::Space(_)) => {
-            out.push('〖');
-            write_node_c(out, arena, content, style);
-            out.push('〗');
+            invisible_group(out, |out| write_node_c(out, arena, content, style));
         },
         CompactNode::MathAtom { atom_type, content } => {
             let start = out.len();
@@ -8217,9 +8328,7 @@ fn write_structured_decorated_base_c(
     style: MathStyle,
 ) {
     if structured_decorated_base_needs_group_c(arena, id) {
-        out.push('〖');
-        write_structured_content_c(out, arena, id, style);
-        out.push('〗');
+        invisible_group(out, |out| write_structured_content_c(out, arena, id, style));
     } else {
         write_structured_content_c(out, arena, id, style);
     }
@@ -8255,9 +8364,9 @@ fn write_structured_content_c(
             if let CompactNode::Symbol(_, sid) = *arena.node(mark) {
                 out.push_str(arena.str_val(sid));
             }
-            out.push('(');
-            write_structured_content_c(out, arena, base, style);
-            out.push(')');
+            parenthesized(out, |out| {
+                write_structured_content_c(out, arena, base, style)
+            });
         },
         CompactNode::Overscript {
             base,
@@ -8387,16 +8496,12 @@ fn write_base_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
     } = *arena.node(id)
         && operator_body_needs_group_c(arena, content, style)
     {
-        out.push('〖');
-        write_node_c(out, arena, id, style);
-        out.push('〗');
+        invisible_group(out, |out| write_node_c(out, arena, id, style));
         return;
     }
     match *arena.node(select_mathchoice_c(arena, id, style)) {
         CompactNode::Operator { name, limits } if needs_side_group(arena.str_val(name), limits) => {
-            out.push('〖');
-            write_node_c(out, arena, id, style);
-            out.push('〗');
+            invisible_group(out, |out| write_node_c(out, arena, id, style));
         },
         // Compact counterpart of the heap path above (`x̅^2`).
         CompactNode::Overscript { over: line, .. }
@@ -8411,45 +8516,33 @@ fn write_base_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
         | CompactNode::Underscript { .. }
         | CompactNode::Overscript { .. }
         | CompactNode::UnderOver { .. } => {
-            out.push('〖');
-            write_node_c(out, arena, id, style);
-            out.push('〗');
+            invisible_group(out, |out| write_node_c(out, arena, id, style));
         },
         // The reader takes no other fence than brackets as one (`〖|x|〗^2`).
         CompactNode::Fenced { open, close, .. }
             if !is_bracket_pair(arena.str_val(open), arena.str_val(close)) =>
         {
-            out.push('〖');
-            write_node_c(out, arena, id, style);
-            out.push('〗');
+            invisible_group(out, |out| write_node_c(out, arena, id, style));
         },
         // A script after a prescripted base would be the base's own.
         CompactNode::PreScripts { .. } => {
-            out.push('〖');
-            write_node_c(out, arena, id, style);
-            out.push('〗');
+            invisible_group(out, |out| write_node_c(out, arena, id, style));
         },
         // A compound base is an invisible group: `()` would read back as
         // visible parentheses (`〖a+b〗^2` is LaTeX `{a+b}^2`, `x〖〗_1` is
         // `x{}_1`).
         CompactNode::Row(_) | CompactNode::Fraction { .. } => {
-            out.push('〖');
-            write_node_c(out, arena, id, style);
-            out.push('〗');
+            invisible_group(out, |out| write_node_c(out, arena, id, style));
         },
         // A styled run of more than one character (`𝐀𝐁`) would give the
         // script its last character only.
         CompactNode::Styled(_, span) if !is_one_character_c(arena, arena.children(span)) => {
-            out.push('〖');
-            write_node_c(out, arena, id, style);
-            out.push('〗');
+            invisible_group(out, |out| write_node_c(out, arena, id, style));
         },
         // The script would join the n-aryand.
         CompactNode::Nary { body, .. } if !matches!(*arena.node(body), CompactNode::Row(span) if span.is_empty()) =>
         {
-            out.push('〖');
-            write_node_c(out, arena, id, style);
-            out.push('〗');
+            invisible_group(out, |out| write_node_c(out, arena, id, style));
         },
         _ => write_node_c(out, arena, id, style),
     }
@@ -8479,20 +8572,14 @@ fn write_script_base_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, 
     }
     match *arena.node(select_mathchoice_c(arena, id, style)) {
         CompactNode::Identifier(sid) if arena.str_val(sid).chars().nth(1).is_some() => {
-            out.push('〖');
-            write_node_c(out, arena, id, style);
-            out.push('〗');
+            invisible_group(out, |out| write_node_c(out, arena, id, style));
         },
         CompactNode::Symbol(_, sid) if arena.str_val(sid).chars().nth(1).is_some() => {
-            out.push('〖');
-            write_node_c(out, arena, id, style);
-            out.push('〗');
+            invisible_group(out, |out| write_node_c(out, arena, id, style));
         },
         // A space takes no script of its own (`〖\u{2009}〗′`).
         CompactNode::Space(_) => {
-            out.push('〖');
-            write_node_c(out, arena, id, style);
-            out.push('〗');
+            invisible_group(out, |out| write_node_c(out, arena, id, style));
         },
         // TeX's empty atom (`{{}}^f`): U+200B or `〖〗` before a script is
         // the script's empty base, which leads what follows.
@@ -8581,30 +8668,22 @@ fn write_script_arg_unguarded_c(
     match *arena.node(select_mathchoice_c(arena, id, style)) {
         // The reader skips a space after `^`; in parentheses it is content.
         CompactNode::Space(_) => {
-            out.push('(');
-            write_node_c(out, arena, id, style);
-            out.push(')');
+            parenthesized(out, |out| write_node_c(out, arena, id, style));
         },
         CompactNode::Identifier(sid) => write_script_word(out, arena.str_val(sid)),
         CompactNode::Row(span) if write_simple_script(out, script_items_c(arena, span)) => {},
         CompactNode::Row(span) if arena.children(span).len() > 1 => {
-            out.push('(');
-            write_node_c(out, arena, id, style);
-            out.push(')');
+            parenthesized(out, |out| write_node_c(out, arena, id, style));
         },
         // The reader takes no other fence than brackets as one operand, and
         // scripts after a prescripted operand as its own.
         CompactNode::Fenced { open, close, .. }
             if !is_bracket_pair(arena.str_val(open), arena.str_val(close)) =>
         {
-            out.push('(');
-            write_node_c(out, arena, id, style);
-            out.push(')');
+            parenthesized(out, |out| write_node_c(out, arena, id, style));
         },
         CompactNode::PreScripts { .. } => {
-            out.push('(');
-            write_node_c(out, arena, id, style);
-            out.push(')');
+            parenthesized(out, |out| write_node_c(out, arena, id, style));
         },
         // An accent on more than an atom or a group: the script would end
         // before it.
@@ -8649,9 +8728,7 @@ fn write_script_arg_unguarded_c(
         },
         // A symbol of several characters, or a quoted solidus.
         CompactNode::Symbol(_, sid) if needs_script_group(arena.str_val(sid)) => {
-            out.push('(');
-            write_node_c(out, arena, id, style);
-            out.push(')');
+            parenthesized(out, |out| write_node_c(out, arena, id, style));
         },
         // The reader drops parentheses around a whole operand.
         CompactNode::Fenced { open, close, .. }
@@ -8678,9 +8755,7 @@ fn write_script_arg_unguarded_c(
         | CompactNode::Boxed { .. }
         | CompactNode::Actuarial { .. }
         | CompactNode::Reflect { .. } => {
-            out.push('(');
-            write_node_c(out, arena, id, style);
-            out.push(')');
+            parenthesized(out, |out| write_node_c(out, arena, id, style));
         },
         _ => {
             let start = out.len();
@@ -8703,9 +8778,7 @@ fn write_fraction_arg_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId,
     let start = out.len();
     match *arena.node(id) {
         CompactNode::Row(span) if arena.children(span).len() > 1 => {
-            out.push('(');
-            write_node_c(out, arena, id, style);
-            out.push(')');
+            parenthesized(out, |out| write_node_c(out, arena, id, style));
         },
         // A styled run with a symbol in it (`\mathrm{1,000}`) is a row too.
         CompactNode::Styled(_, span)
@@ -8717,28 +8790,20 @@ fn write_fraction_arg_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId,
                     )
                 }) =>
         {
-            out.push('(');
-            write_node_c(out, arena, id, style);
-            out.push(')');
+            parenthesized(out, |out| write_node_c(out, arena, id, style));
         },
         CompactNode::Fraction { .. } => {
-            out.push('(');
-            write_node_c(out, arena, id, style);
-            out.push(')');
+            parenthesized(out, |out| write_node_c(out, arena, id, style));
         },
         CompactNode::Fenced { open, close, .. }
             if arena.str_val(open) == "("
                 || !is_bracket_pair(arena.str_val(open), arena.str_val(close)) =>
         {
-            out.push('(');
-            write_node_c(out, arena, id, style);
-            out.push(')');
+            parenthesized(out, |out| write_node_c(out, arena, id, style));
         },
         // Compact counterpart of the heap path above.
         _ if is_scripted_empty_nary_c(arena, id, style) => {
-            out.push('〖');
-            write_node_c(out, arena, id, style);
-            out.push('〗');
+            invisible_group(out, |out| write_node_c(out, arena, id, style));
         },
         // An operator alone is not an operand (`(+)/2`), and an n-ary
         // operator would take the fraction as its n-aryand (`(∑ a)/b`).
@@ -8748,9 +8813,7 @@ fn write_fraction_arg_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId,
             || operand_edge_c(arena, id) == OperandEdge::Break
             || ends_in_fence_c(arena, id) =>
         {
-            out.push('(');
-            write_node_c(out, arena, id, style);
-            out.push(')');
+            parenthesized(out, |out| write_node_c(out, arena, id, style));
         },
         _ => write_node_c(out, arena, id, style),
     }
@@ -8790,9 +8853,7 @@ fn write_paren_if_complex_unguarded_c(
             write_node_c(out, arena, id, style)
         },
         CompactNode::Row(span) if arena.children(span).len() > 1 => {
-            out.push('(');
-            write_node_c(out, arena, id, style);
-            out.push(')');
+            parenthesized(out, |out| write_node_c(out, arena, id, style));
         },
         CompactNode::Identifier(sid) if arena.str_val(sid).chars().count() == 1 => {
             write_node_c(out, arena, id, style);
@@ -8801,9 +8862,7 @@ fn write_paren_if_complex_unguarded_c(
             write_node_c(out, arena, id, style);
         },
         _ => {
-            out.push('(');
-            write_node_c(out, arena, id, style);
-            out.push(')');
+            parenthesized(out, |out| write_node_c(out, arena, id, style));
         },
     }
 }

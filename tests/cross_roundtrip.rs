@@ -245,22 +245,15 @@ fn faults_are_found() {
 }
 
 /// Found by fuzzing: nested `\SIrange` and `\qtylist` read leniently as a
-/// tree of 81,910 nodes whose rows all hold under 65,535 items. Its
-/// UnicodeMath does not read back: the UnicodeMath reader flattens plain
-/// groups into their row, which then holds more than 65,535 items, the fixed
-/// list limit of the tree. A known write/read mismatch of UnicodeMath, which
-/// `fuzz_cross_roundtrip` skips as a size limit of a large tree. When the
-/// reader keeps such a group nested instead, this test fails: then make it
-/// assert the round trip.
+/// tree of 81,910 nodes. Inlining its rows would overflow one list.
+/// Refuse the first write, before the round trip has started.
 #[test]
-fn unicode_math_row_over_the_list_limit_does_not_read_back() {
+fn unicode_math_refuses_an_unrepresentable_list_on_the_first_write() {
     let input = r"tef\dv\d0eL?dvdd?2\SIrange{1}{2}{\SIrange{1}{2}{\SIrange{1}{2}{\SIrange{1}{2}{\SIrange{1}{2}{\rm\rm\rm\rm\rm\Rm\rm\rm\rm\rm\rm\rm\rm\rm\rm\r7;;8{\qtylist{1;2;3;4;5;6;7;8}{\qtylist{1;2;3;4;5;6;7;8}{\metre\\cellcolore\metre\metre\metre\metre\metre\metre\metre\metre\}etre\metre\me;8}{\metre\\cellcolore\metre\metre\metre\metre\mevzatlor{\kolor {}kolo{ss{}kolo{sor 666}}}}}}}}}}}}}}}}}|}}}}\in}}}}}}}}}}}}}}}}}}}}}v,\dv(\AXC{d}}}}}}}}}}6666666666666rm66666666666666666666\rm\rm\r{\sqrt{\sqrt{\s6}ze(\A\\P\XC\";
     let lenient = Config::default().with_strictness(Strictness::Lenient);
     assert!(mathema::from_latex_with(input, &Config::default()).is_err());
-    let unicode = convert_with(input, Format::LaTeX, Format::UnicodeMath, &lenient)
-        .expect("written as UnicodeMath");
-    let error = convert_with(&unicode, Format::UnicodeMath, Format::LaTeX, &lenient)
-        .expect_err("the known mismatch is fixed: assert the round trip instead");
+    let error = convert_with(input, Format::LaTeX, Format::UnicodeMath, &lenient)
+        .expect_err("no safe group for the flattened list");
     assert!(
         matches!(
             error,

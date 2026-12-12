@@ -1495,6 +1495,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Rendering an undefined LaTeX command with thousands of arguments no
   longer overflows the stack. Compact layout places the arguments side
   by side in a single horizontal box.
+- Both UnicodeMath writers check the reader's 65,535-item limit per
+  list, including letters in inline rows and font runs, and the cells
+  added when padding a ragged matrix. A short LaTeX input with repeated
+  `\SIlist` units could previously produce an unreadable list. For a
+  plain outer list (ASCII letters, digits, text, blanks, `+`, `-`, `=`)
+  the writer can keep existing row or font boundaries with `〖…〗`,
+  provided no number or function name changes. Otherwise it returns
+  `Error::LimitExceeded` with `LimitKind::ListLength`; this includes an
+  operator name whose own UnicodeMath matrix syntax would exceed the
+  limit. Other output whose lists all fit is unchanged. The writer
+  bounds each list while writing and reads back only a list whose bound
+  passes the limit, so it never reports the reader's node, depth or
+  work limits. Extra delimiters count toward the normal output limit.
+  Large outputs cost the same as before; small formulas cost a few
+  percent more to write (about 2–5% in the Criterion UnicodeMath writer
+  benchmarks). The warning about operator spacing now describes the
+  risk of writing a group inline.
+- A fence side that is no delimiter (`\right\&`, `\right"`, `\left@`)
+  is written as an escaped symbol after `├` or `┤` (`┤\&`). Written bare
+  it split a matrix cell or row, or paired with the next quote and read
+  following text as math; a side that starts with a digit 0–4 is set
+  apart with a blank so it is not read as a size. An undefined command
+  name (API only) ending in a backslash doubles it, so it no longer
+  escapes its own closing quote.
 - Direct PNG and JPEG rendering under `RequestControl::scope` now charges
   the AST before layout and the resulting boxes and child references before
   diagnostics or painting, just like preparing and emitting the same image.
