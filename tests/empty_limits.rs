@@ -806,6 +806,41 @@ fn mtef_keeps_an_empty_horizontal_brace_label_without_a_loss_warning() {
     }
 }
 
+/// MTEF 3 has no limit bits, and its reader drops an empty limit line,
+/// so the writer reports the loss, under a big operator as under `tmLIM`.
+#[test]
+fn mtef_3_reports_an_empty_limit_it_drops() {
+    use mathema::reader::mtef::MtefReader;
+    use mathema::{MtefVersion, MtefWriteOptions};
+
+    let config = Config::default();
+    let v3 = MtefWriteOptions::new(MtefVersion::V3);
+    for (source, expected, lost) in [
+        (r"\sum_{}x", r"\sum\limits x", true),
+        (r"\sum^{}x", r"\sum\limits x", true),
+        (r"\prod_{a}^{}x", r"\prod\limits_a x", true),
+        (r"\int\nolimits^{}x", r"\int\nolimits x", true),
+        (r"\intop_{}x", r"\int\limits x", true),
+        (r"\oint_{}^{b}x", r"\oint\nolimits^b x", true),
+        (r"\textstyle\lim_{}x", r"\lim x", true),
+        (r"\sum_{a}x", r"\sum\limits_a x", false),
+        (r"\sum x", r"\sum\limits x", false),
+    ] {
+        let parsed = mathema::from_latex(source).unwrap();
+        let (bytes, diagnostics) = parsed.to_mtef_bytes_with_diagnostics(&v3).unwrap();
+        let reports = diagnostics
+            .iter()
+            .any(|d| d.message == "MTEF does not keep empty limits; they were dropped");
+        assert_eq!(reports, lost, "{source} {diagnostics:?}");
+        let read = MtefReader::parse_bytes(&bytes, &config).unwrap().expr;
+        assert_eq!(
+            LatexWriter::write(&read, &config).unwrap(),
+            expected,
+            "{source}"
+        );
+    }
+}
+
 #[test]
 fn mathml_keeps_authored_invisible_operators_in_limits() {
     // MathML gives a plain stack the movable flag too. Its base x is

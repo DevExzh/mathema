@@ -3051,6 +3051,15 @@ impl<'a> Encoder<'a> {
             self.end();
             return Ok(());
         }
+        // MTEF 3 has no limit bits: the reader drops an empty limit line, as
+        // it does under `tmLIM` (see `limit`).
+        if [sub, sup]
+            .into_iter()
+            .flatten()
+            .any(|id| self.draws_nothing(id))
+        {
+            self.lose("MTEF does not keep empty limits; they were dropped");
+        }
         let (selector, variation) =
             chars::v3_big_operator(op, above_below, sub.is_some(), sup.is_some()).unwrap_or_else(
                 || {

@@ -55,6 +55,7 @@ operator, so Mathema keeps both.
 | OMML | an `m:sub` or `m:sup` of `m:nary` that `m:subHide`/`m:supHide` does not hide; an empty `m:lim` of `m:limLow`/`m:limUpp` | an empty `m:sub` or `m:sup` of `m:sSub`, `m:sSup` or `m:sSubSup` |
 | UnicodeMath | `∑_〖〗`, `lim_〖〗` | `〖max〗_〖〗` |
 | MTEF 5 | the limit bits of the big-operator or limit template | dropped: MathType draws nothing for an empty script line |
+| MTEF 3 | dropped with a diagnostic: there are no limit bits, and MathType draws nothing for an empty line | dropped with a diagnostic |
 
 Word shows an empty slot as a placeholder while editing. OMML keeps an
 empty script on a large operator. In text style a named operator's limits
@@ -64,9 +65,10 @@ OMML writer reports when it drops a script that produces no OMML content
 (`x_{\text{}}`, `x_{\\}`). A group such as `{\color{red}\sum}` is an
 ordinary atom in TeX.
 
-MTEF 3 lacks the limit bits of MTEF 5. Both versions drop an empty script
-in a script template (`\max\nolimits_{}`) with a diagnostic. Horizontal
-braces use a separate label slot.
+MTEF 3 lacks the limit bits of MTEF 5, so it drops an empty limit with a
+diagnostic (`\sum_{}x` is read back as `\sum\limits x`). Both versions
+drop an empty script in a script template (`\max\nolimits_{}`) with a
+diagnostic. Horizontal braces use a separate label slot.
 In both versions `\underbrace{ab}_{}` has a present, empty line in that
 slot and `\underbrace{ab}` has a null slot. The label survives a round trip.
 

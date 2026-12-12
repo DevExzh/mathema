@@ -443,7 +443,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `m:sub`/`m:sup` that `m:subHide`/`m:supHide` does not hide (which the
   reader now keeps, where it read it as no limit) or an empty `m:lim`,
   UnicodeMath as `_〖〗`, and MTEF 5 in the limit bits of the template (which
-  the reader now keeps). OMML retains an empty side script on an
+  the reader now keeps). MTEF 3 has no limit bits and drops the empty limit
+  with a diagnostic. OMML retains an empty side script on an
   operator (`\max\nolimits_{}`) and reports dropping one that writes
   nothing beside an ordinary base (`x_{\text{}}`). MTEF drops the empty
   script on `\max\nolimits_{}` with a diagnostic. MTEF 3 and 5 keep empty horizontal
