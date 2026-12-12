@@ -749,9 +749,18 @@ impl Decoder<'_> {
             },
             Desc::BigOp { op, limits } => {
                 let body = self.take_or_empty(&mut slots, 0)?;
-                // An empty limit line draws nothing.
-                let sub = self.take_filled(&mut slots, 1);
-                let sup = self.take_filled(&mut slots, 2);
+                // An empty limit line draws nothing. MTEF 5 says which limits
+                // are present (0x10 lower, 0x20 upper): a present one is set
+                // even when empty, as TeX sets `\sum_{}`.
+                let mut limit = |index: usize, bit: u16| -> Result<Option<NodeId>> {
+                    let filled = self.take_filled(&mut slots, index);
+                    if filled.is_none() && self.v5 && variation & bit != 0 {
+                        return self.empty_row().map(Some);
+                    }
+                    Ok(filled)
+                };
+                let sub = limit(1, 0x10)?;
+                let sup = limit(2, 0x20)?;
                 // INTOP / SUMOP: the operator is the fourth slot (a line) or,
                 // in MTEF 3, the template's character.
                 let op_slot = if op.is_none() {
@@ -879,11 +888,19 @@ impl Decoder<'_> {
                 let upper = self.take_filled(&mut slots, 2);
                 let id = if let Some(base) = self.named_with_limits(base, LimitStyle::Default) {
                     // `lim`, `max`, ...: limits are the operator's scripts.
+                    // As for a big operator, a present one of MTEF 5 is set
+                    // even when empty (`\lim_{}`).
+                    let mut present = |limit: Option<NodeId>, bit: u16| match limit {
+                        None if self.v5 && variation & bit != 0 => self.empty_row().map(Some),
+                        limit => Ok(limit),
+                    };
+                    let sub = present(lower, 0x10)?;
+                    let sup = present(upper, 0x20)?;
                     self.scripts(
                         base,
                         ScriptSlots {
-                            sub: lower,
-                            sup: upper,
+                            sub,
+                            sup,
                             color: None,
                         },
                     )?

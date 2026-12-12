@@ -965,47 +965,31 @@ fn is_script_node(arena: &AstArena, id: NodeId) -> bool {
 /// Write a script node in a row. Its arguments are spelled by
 /// `write_script_arg`, so they cannot merge with the following sibling.
 fn write_script_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
-    match *arena.node(id) {
-        CompactNode::Subscript { base, sub } => {
-            if is_effectively_empty_arg(arena, sub) {
-                // A script with no effective argument disappears; serialize
-                // its base exactly as a normal sibling so transparent wrappers
-                // (for example an empty color declaration) do not gain a
-                // grouping pair that vanishes on the next parse.
-                write_node(buf, arena, base);
-                return;
-            }
-            write_script_node_base(buf, arena, base);
-            buf.push('_');
-            write_script_arg(buf, arena, sub, ScriptArgGroup::Minimal);
-        },
-        CompactNode::Superscript { base, sup } => {
-            if is_effectively_empty_arg(arena, sup) {
-                write_node(buf, arena, base);
-                return;
-            }
-            write_script_node_base(buf, arena, base);
-            buf.push('^');
-            write_script_arg(buf, arena, sup, ScriptArgGroup::Minimal);
-        },
-        CompactNode::SubSup { base, sub, sup } => {
-            let sub_empty = is_effectively_empty_arg(arena, sub);
-            let sup_empty = is_effectively_empty_arg(arena, sup);
-            if sub_empty && sup_empty {
-                write_node(buf, arena, base);
-                return;
-            }
-            write_script_node_base(buf, arena, base);
-            if !sub_empty {
-                buf.push('_');
-                write_script_arg(buf, arena, sub, ScriptArgGroup::Minimal);
-            }
-            if !sup_empty {
-                buf.push('^');
-                write_script_arg(buf, arena, sup, ScriptArgGroup::Minimal);
-            }
-        },
-        _ => write_node(buf, arena, id),
+    let (base, sub, sup) = match *arena.node(id) {
+        CompactNode::Subscript { base, sub } => (base, sub, NodeId::NONE),
+        CompactNode::Superscript { base, sup } => (base, NodeId::NONE, sup),
+        CompactNode::SubSup { base, sub, sup } => (base, sub, sup),
+        _ => return write_node(buf, arena, id),
+    };
+    if is_limit_base(arena, base) {
+        write_operator_base(buf, arena, written_script_content(arena, base));
+        write_limits(buf, arena, sub, sup);
+        return;
+    }
+    let sub_empty = is_effectively_empty_arg(arena, sub);
+    let sup_empty = is_effectively_empty_arg(arena, sup);
+    if sub_empty && sup_empty {
+        // An ordinary script with no argument disappears, including any
+        // grouping that its base would need only under scripts.
+        write_node(buf, arena, base);
+        return;
+    }
+    write_script_node_base(buf, arena, base);
+    for (marker, arg, empty) in [('_', sub, sub_empty), ('^', sup, sup_empty)] {
+        if !empty {
+            buf.push(marker);
+            write_script_arg(buf, arena, arg, ScriptArgGroup::Minimal);
+        }
     }
 }
 
@@ -1026,40 +1010,36 @@ fn write_script_node_base(buf: &mut LatexBuffer, arena: &AstArena, base: NodeId)
     }
 }
 
-/// Bracing an operator before its scripts turns it into an ordinary TeX
-/// group. Write the operator token directly so its requested limit policy
-/// stays in effect. A side-scripted compound operator needs explicit nolimits.
-fn write_postscript_base(buf: &mut LatexBuffer, arena: &AstArena, base: NodeId) {
-    // (Only an operator: other bases keep their own grouping.)
-    let written = limitless_base(arena, base);
-    let base = match *arena.node(written) {
-        CompactNode::MathAtom {
-            atom_type: MathAtomType::Op,
-            ..
-        } if matches!(
-            *arena.node(written_script_content(arena, base)),
-            CompactNode::Overscript { .. } | CompactNode::Underscript { .. }
-        ) =>
-        {
-            written
-        },
-        _ => base,
-    };
+/// Whether `base` is a large operator, whose scripts are its limits
+/// (`ast::normalize::is_limit_base`).
+fn is_limit_base(arena: &AstArena, base: NodeId) -> bool {
+    crate::ast::normalize::is_limit_base(arena, base)
+}
+
+/// Write the limits `lower` and `upper` of a large operator, each that is
+/// present. A present limit is set, as TeX sets it, even when it is empty:
+/// one that is only empty groups and zero-width glue is written `{}`, which
+/// TeX sets alike and the reader reads as that empty group.
+fn write_limits(buf: &mut LatexBuffer, arena: &AstArena, lower: NodeId, upper: NodeId) {
+    for (marker, limit) in [('_', lower), ('^', upper)] {
+        if limit.is_none() {
+            continue;
+        }
+        buf.push(marker);
+        if writes_blank_limit(arena, limit) {
+            buf.push_str("{}");
+        } else {
+            write_script_arg(buf, arena, limit, ScriptArgGroup::Minimal);
+        }
+    }
+}
+
+/// A limit must follow an operator, since braces alone would make the
+/// base ordinary and an empty script would disappear on the next read.
+fn write_operator_base(buf: &mut LatexBuffer, arena: &AstArena, base: NodeId) {
     match *arena.node(base) {
         CompactNode::Operator { .. } | CompactNode::StructuredOperator { .. } => {
             write_node(buf, arena, base)
-        },
-        // Without limits and body, such an operator is only its `\mathop`.
-        CompactNode::Nary {
-            op, sub, sup, body, ..
-        } if !is_latex_nary(op)
-            && is_empty_body(arena, body)
-            && is_effectively_empty_arg(arena, sub)
-            && is_effectively_empty_arg(arena, sup) =>
-        {
-            buf.push_str("{\\mathord{");
-            write_mathop_glyph(buf, op, mapped_symbol_kind(op));
-            buf.push_str("}}");
         },
         CompactNode::MathAtom {
             atom_type: MathAtomType::Op,
@@ -1073,16 +1053,26 @@ fn write_postscript_base(buf: &mut LatexBuffer, arena: &AstArena, base: NodeId) 
             write_math_atom_op(buf, arena, content);
             buf.push_str("\\nolimits");
         },
-        // A horizontal brace is an operator whose scripts are limits
-        // (`\overbrace`, `\underbracket`): scripts beside it take
-        // `\nolimits`, which the reader reads back so (`brace_side`). A group
-        // would make it an ordinary atom. KaTeX takes `\nolimits` only after
-        // `\mathop`, which in TeX makes the same box, so both profiles write
-        // `\mathop{\overbrace{x}}\nolimits_o`.
-        _ if crate::ast::brace_side(arena, base).is_some() => {
-            buf.push_str("\\mathop{");
-            write_node(buf, arena, base);
-            buf.push_str("}\\nolimits");
+        // Corner scripts on a bare glyph (\sideset, OMML m:sSub) and
+        // side scripts on a horizontal brace. The \mathop wrapper keeps a
+        // bare \sum from consuming the next sibling as its body, and lets
+        // KaTeX take \nolimits on a brace.
+        _ => {
+            write_math_atom_op(buf, arena, base);
+            buf.push_str("\\nolimits");
+        },
+    }
+}
+
+fn write_postscript_base(buf: &mut LatexBuffer, arena: &AstArena, base: NodeId) {
+    match *arena.node(base) {
+        // Without limits and body, such an operator is only its `\mathop`.
+        CompactNode::Nary {
+            op, sub, sup, body, ..
+        } if !is_latex_nary(op) && is_empty_body(arena, body) && sub.is_none() && sup.is_none() => {
+            buf.push_str("{\\mathord{");
+            write_mathop_glyph(buf, op, mapped_symbol_kind(op));
+            buf.push_str("}}");
         },
         // A font command is one atom already: `\mathbf{F}_{x}`.
         _ if matches!(
@@ -1125,16 +1115,17 @@ fn write_postscript_base(buf: &mut LatexBuffer, arena: &AstArena, base: NodeId) 
         },
         // A stack on leading scripts is written in a group under scripts,
         // which the reader reads as an ordinary atom of it where braces
-        // change its class: write that atom (`{\mathord{…}}_2`).
+        // change its class: write that atom (`\mathord{…}_2`), which takes
+        // the scripts as one atom (`write_script_base`).
         CompactNode::Overscript { .. }
         | CompactNode::Underscript { .. }
         | CompactNode::UnderOver { .. }
             if stacks_on_prescripts(arena, base)
                 && crate::ast::atoms::braces_make_ordinary(arena, base) =>
         {
-            buf.push_str("{\\mathord{");
+            buf.push_str("\\mathord{");
             write_atom_content(buf, arena, base);
-            buf.push_str("}}");
+            buf.push('}');
         },
         CompactNode::MathAtom { content, .. } if is_braced_ordinary(arena, base, true) => {
             // One group around what takes the scripts itself would be read
@@ -1192,6 +1183,26 @@ fn begin_stack(buf: &mut LatexBuffer, arena: &AstArena, content: NodeId, side: A
     buf.push_str(command);
 }
 
+/// Only a brace label is a limit here. Ordinary stacks retain their
+/// arguments, including the `\mathclose{}` used for an empty MathML symbol.
+fn begin_brace_label(buf: &mut LatexBuffer, arena: &AstArena, label: NodeId, side: AccentPosition) {
+    if writes_blank_limit(arena, label) {
+        buf.push_str(match side {
+            AccentPosition::Above => "\\overset{}{",
+            AccentPosition::Below => "\\underset{}{",
+        });
+    } else {
+        begin_stack(buf, arena, label, side);
+    }
+}
+
+fn written_decoration(arena: &AstArena, label: NodeId, side: AccentPosition) -> Option<Decoration> {
+    match *arena.node(written_script_content(arena, label)) {
+        CompactNode::Symbol(_, sid) => decoration(arena.str_val(sid), side),
+        _ => None,
+    }
+}
+
 /// The base under or over `content`, which an accent glyph makes an accent's.
 fn write_stack_base(buf: &mut LatexBuffer, arena: &AstArena, content: NodeId, base: NodeId) {
     let accent = matches!(*arena.node(written_script_content(arena, content)),
@@ -1205,28 +1216,6 @@ fn write_stack_base(buf: &mut LatexBuffer, arena: &AstArena, content: NodeId, ba
     }
 }
 
-/// The node that is written for `base`: a `\mathop{x}` without its own limit
-/// when that writes nothing.
-fn limitless_base(arena: &AstArena, base: NodeId) -> NodeId {
-    let mut base = written_script_content(arena, base);
-    // `\mathop{x}` whose own limit is not written.
-    while let CompactNode::Overscript {
-        base: inner,
-        over: limit,
-        movable_limits: true,
-    }
-    | CompactNode::Underscript {
-        base: inner,
-        under: limit,
-        movable_limits: true,
-    } = *arena.node(base)
-        && is_effectively_empty_arg(arena, limit)
-    {
-        base = written_script_content(arena, inner);
-    }
-    base
-}
-
 fn write_compound_limits(
     buf: &mut LatexBuffer,
     arena: &AstArena,
@@ -1235,26 +1224,16 @@ fn write_compound_limits(
     upper: NodeId,
     movable: bool,
 ) -> bool {
-    let placed = |limit| !is_effectively_empty_arg(arena, limit);
-    let base = limitless_base(arena, base);
-    // A placement with nothing to place is not read back.
-    if !movable && !placed(lower) && !placed(upper) {
-        return false;
-    }
-    // An integral whose limits move with the style (`\intop_a^b`).
+    let base = written_script_content(arena, base);
+    // An integral whose limits move with the style (`\intop_a^b`). A
+    // present limit is set, even an empty one (`\intop_{}x`), as in TeX.
     if movable
         && arena.attrs(base).is_none()
         && let CompactNode::Symbol(SymbolKind::LargeOp, sid) = *arena.node(base)
         && let Some(sign) = single_char(arena.str_val(sid))
         && let Some((command, displaylimits)) = display_limits_integral(sign)
-        // The reader makes this node only with a set limit; without one, it
-        // is written as the stack it is.
-        && (crate::latex::is_set_limit(arena, lower) || crate::latex::is_set_limit(arena, upper))
     {
-        // The reader keeps an empty limit beside a set one after a command,
-        // not after `\mathop{…}`.
-        let keeps_empty = sign == '∫' || buf.latex_profile == LatexProfile::PdfLaTeX;
-        if keeps_empty {
+        if sign == '∫' || buf.latex_profile == LatexProfile::PdfLaTeX {
             // `\intop`, which every engine reads so; pdfLaTeX also has
             // `\ointop` and `\displaylimits`.
             buf.command(command);
@@ -1268,29 +1247,15 @@ fn write_compound_limits(
             buf.command(nary_op_to_latex(sign).unwrap_or(command));
             buf.push('}');
         }
-        for (marker, limit) in [('_', lower), ('^', upper)] {
-            let written = if keeps_empty {
-                limit != NodeId::NONE
-            } else {
-                crate::latex::is_set_limit(arena, limit)
-            };
-            if written {
-                buf.push(marker);
-                write_script_arg(buf, arena, limit, ScriptArgGroup::Minimal);
-            }
-        }
+        write_limits(buf, arena, lower, upper);
         return true;
     }
-    let write_limits = |buf: &mut LatexBuffer| {
-        for (marker, limit) in [('_', lower), ('^', upper)] {
-            if placed(limit) {
-                buf.push(marker);
-                write_script_arg(buf, arena, limit, ScriptArgGroup::Minimal);
-            }
-        }
-    };
-    // An operator whose scripts are empty is written as the symbol it is
-    // without them (`\textcolor{a}{\prod}`), which a color reads as that.
+    // A placement with nothing to place is not read back.
+    if !movable && lower.is_none() && upper.is_none() {
+        return false;
+    }
+    // An operator in a color is written as the symbol it is without its
+    // limits (`\textcolor{a}{\prod}`), which a color reads as that.
     let core = arena.operator_core(base);
     if matches!(arena.node(base), CompactNode::Color { .. })
         && (matches!(
@@ -1299,8 +1264,8 @@ fn write_compound_limits(
         ) || matches!(*arena.node(core), CompactNode::Nary {
                 op, sub, sup, body, limits: LimitStyle::Default,
             } if is_latex_nary(op)
-                && is_effectively_empty_arg(arena, sub)
-                && is_effectively_empty_arg(arena, sup)
+                && sub.is_none()
+                && sup.is_none()
                 && is_empty_body(arena, body)))
     {
         // Both profiles move the limits of a starred operator name with style.
@@ -1312,7 +1277,7 @@ fn write_compound_limits(
             write_math_atom_op(buf, arena, base);
             buf.push_str(r"\limits");
         }
-        write_limits(buf);
+        write_limits(buf, arena, lower, upper);
         return true;
     }
     // The label of a horizontal brace is its limit. A script on the other
@@ -1322,28 +1287,22 @@ fn write_compound_limits(
             AccentPosition::Above => (upper, lower, '^', AccentPosition::Below),
             AccentPosition::Below => (lower, upper, '_', AccentPosition::Above),
         };
-        if !placed(own) {
-            return false;
+        if other.is_some() {
+            begin_brace_label(buf, arena, other, other_side);
         }
-        if placed(other) {
-            begin_stack(buf, arena, other, other_side);
-        }
-        // As in `Overscript`: such a label is a decoration.
-        let decoration = is_line_symbol(arena, own)
-            || match side {
-                AccentPosition::Above => is_overbrace(arena, own),
-                AccentPosition::Below => is_underbrace(arena, own),
-            };
-        if decoration {
+        if own.is_some() && written_decoration(arena, own, side).is_some() {
             begin_stack(buf, arena, own, side);
             write_node(buf, arena, base);
             buf.push('}');
         } else {
             write_node(buf, arena, base);
-            buf.push(marker);
-            write_script_arg(buf, arena, own, ScriptArgGroup::Minimal);
+            let (lower, upper) = match marker {
+                '_' => (own, NodeId::NONE),
+                _ => (NodeId::NONE, own),
+            };
+            write_limits(buf, arena, lower, upper);
         }
-        if placed(other) {
+        if other.is_some() {
             buf.push('}');
         }
         return true;
@@ -1365,7 +1324,7 @@ fn write_compound_limits(
     if !movable {
         buf.push_str("\\limits");
     }
-    write_limits(buf);
+    write_limits(buf, arena, lower, upper);
     true
 }
 
@@ -1437,7 +1396,7 @@ fn write_script_arg(
                 // emits the preferred control word `\Re` without braces, while
                 // non-alphabetic symbols keep the braces needed to isolate
                 // their control words.
-                write_script_base(buf, arena, arg);
+                write_script_base_as(buf, arena, arg, false);
             }
         },
     }
@@ -1756,14 +1715,19 @@ fn write_cases_array(
     true
 }
 
+/// An invisible operator is written `{}`. If that leaves the whole limit
+/// blank, write `_{}` or `^{}` on the first pass, as the reader will read it.
+fn writes_blank_limit(arena: &AstArena, limit: NodeId) -> bool {
+    crate::latex::blank_limit(arena, limit).is_some()
+}
+
 /// Whether `id` is written `{}`: an empty ordinary atom, an invisible
 /// operator or a null `\middle.` (see [`write_symbol_spelling`]).
 fn writes_empty_group(arena: &AstArena, id: NodeId) -> bool {
     match *arena.node(id) {
         CompactNode::Symbol(kind, s) => {
             let s = arena.str_val(s);
-            (kind == SymbolKind::Fence && s.is_empty())
-                || matches!(s, "\u{2061}" | "\u{2062}" | "\u{2063}" | "\u{2064}")
+            (kind == SymbolKind::Fence && s.is_empty()) || crate::ast::atoms::is_invisible(s)
         },
         _ => crate::ast::normalize::is_empty_ordinary(arena, id),
     }
@@ -2451,57 +2415,29 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
 
         CompactNode::Overscript {
             base,
-            over,
+            over: label,
             movable_limits,
-        } => {
-            // A decoration stretches over any base, an operator too.
-            if movable_limits && write_compound_limits(buf, arena, base, NodeId::NONE, over, true) {
-                return;
-            }
-            let decoration = if is_line_symbol(arena, over) {
-                Some("\\overline{")
-            } else if is_overbrace(arena, over) {
-                Some("\\overbrace{")
-            } else {
-                None
-            };
-            if let Some(command) = decoration {
-                buf.push_str(command);
-                write_wrapped_content(buf, arena, base);
-                buf.push('}');
-            } else if !write_compound_limits(buf, arena, base, NodeId::NONE, over, movable_limits) {
-                begin_stack(buf, arena, over, AccentPosition::Above);
-                write_stack_base(buf, arena, over, base);
-                buf.push('}');
-            }
-        },
-
-        CompactNode::Underscript {
+        }
+        | CompactNode::Underscript {
             base,
-            under,
+            under: label,
             movable_limits,
         } => {
-            if movable_limits && write_compound_limits(buf, arena, base, under, NodeId::NONE, true)
-            {
-                return;
-            }
-            let decoration = if is_line_symbol(arena, under) {
-                Some("\\underline{")
-            } else if is_underbrace(arena, under) {
-                Some("\\underbrace{")
-            } else {
-                None
+            let (lower, upper, side) = match *arena.node(id) {
+                CompactNode::Overscript { .. } => (NodeId::NONE, label, AccentPosition::Above),
+                _ => (label, NodeId::NONE, AccentPosition::Below),
             };
-            if let Some(command) = decoration {
-                buf.push_str(command);
+            if stack_decoration(arena, id).is_some() {
+                begin_stack(buf, arena, label, side);
                 write_wrapped_content(buf, arena, base);
-                buf.push('}');
-            } else if !write_compound_limits(buf, arena, base, under, NodeId::NONE, movable_limits)
-            {
-                begin_stack(buf, arena, under, AccentPosition::Below);
-                write_stack_base(buf, arena, under, base);
-                buf.push('}');
+            } else {
+                if write_compound_limits(buf, arena, base, lower, upper, movable_limits) {
+                    return;
+                }
+                begin_stack(buf, arena, label, side);
+                write_stack_base(buf, arena, label, base);
             }
+            buf.push('}');
         },
 
         CompactNode::UnderOver {
@@ -2513,7 +2449,16 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
             if write_compound_limits(buf, arena, base, under, over, movable_limits) {
                 return;
             }
-            begin_stack(buf, arena, under, AccentPosition::Below);
+            // The outer stack labels the inner one. An upper brace mark
+            // makes that inner stack a brace even on a `\sideset` base.
+            if matches!(
+                written_decoration(arena, over, AccentPosition::Above),
+                Some(Decoration::Brace(_))
+            ) {
+                begin_brace_label(buf, arena, under, AccentPosition::Below);
+            } else {
+                begin_stack(buf, arena, under, AccentPosition::Below);
+            }
             begin_stack(buf, arena, over, AccentPosition::Above);
             write_wrapped_content(buf, arena, base);
             buf.push_str("}}");
@@ -2620,14 +2565,7 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                 LimitStyle::SubSup => buf.push_str("\\nolimits"),
                 LimitStyle::Default => {},
             }
-            if !is_effectively_empty_arg(arena, sub) {
-                buf.push('_');
-                write_script_arg(buf, arena, sub, ScriptArgGroup::Minimal);
-            }
-            if !is_effectively_empty_arg(arena, sup) {
-                buf.push('^');
-                write_script_arg(buf, arena, sup, ScriptArgGroup::Minimal);
-            }
+            write_limits(buf, arena, sub, sup);
             // Only write the body if it's non-empty — avoids \prod vs \prod {} divergence
             if !is_empty_body(arena, body) {
                 if !writes_empty_group(arena, body) {
@@ -3947,7 +3885,7 @@ fn write_symbol_spelling(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) {
     // parse/write pass. `{}`, TeX's empty ordinary atom, is zero width and
     // keeps the original ordinary-token boundary, including when the
     // operator is leading or trailing.
-    if matches!(s, "\u{2061}" | "\u{2062}" | "\u{2063}" | "\u{2064}") {
+    if crate::ast::atoms::is_invisible(s) {
         buf.push_str("{}");
         return;
     }
@@ -5159,20 +5097,14 @@ fn write_unnamed_nary(
 ) {
     let start = buf.len();
     write_mathop_glyph(buf, op.0, op.1);
-    let visible = scripts.map(|script| !is_effectively_empty_arg(arena, script));
-    if visible != [false; 2] {
+    if scripts.iter().any(|script| script.is_some()) {
         match limits {
             LimitStyle::AboveBelow => buf.push_str("\\limits"),
             LimitStyle::SubSup => buf.push_str("\\nolimits"),
             LimitStyle::Default => {},
         }
     }
-    for ((marker, script), visible) in ['_', '^'].into_iter().zip(scripts).zip(visible) {
-        if visible {
-            buf.push(marker);
-            write_script_arg(buf, arena, script, ScriptArgGroup::Minimal);
-        }
-    }
+    write_limits(buf, arena, scripts[0], scripts[1]);
     if is_empty_body(arena, body) {
         return;
     }
@@ -5680,6 +5612,13 @@ fn write_text_content(buf: &mut LatexBuffer, text: &str, monospace: bool, bold: 
 /// merge with the preceding output remain explicitly grouped.
 #[inline]
 fn write_script_base(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
+    write_script_base_as(buf, arena, id, true);
+}
+
+/// [`write_script_base`], where `atom` allows one `\mathord{…}` atom without
+/// a group: a base may be a command and its argument, a script argument
+/// may not.
+fn write_script_base_as(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId, atom: bool) {
     let id = written_script_content(arena, id);
     if is_idotsint_row(arena, id) {
         write_idotsint(buf);
@@ -5690,7 +5629,21 @@ fn write_script_base(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
         return;
     }
     if !is_script_base_token(arena, id) {
+        let start = buf.len();
         write_braced(buf, arena, id);
+        // An ordinary atom written `\mathord{…}` is one atom already, which
+        // takes the scripts as it is (`\mathord{\lvert}_1`, not
+        // `{\mathord{\lvert}}_1`).
+        if atom
+            && !buf.stopped()
+            && buf[start..]
+                .strip_prefix('{')
+                .and_then(|text| text.strip_suffix('}'))
+                .is_some_and(is_mathord)
+        {
+            buf.truncate_text(buf.len() - 1);
+            buf.remove_prefix(start, "{");
+        }
         return;
     }
     let token = id;
@@ -5699,10 +5652,39 @@ fn write_script_base(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
     if braced {
         buf.push('{');
     }
+    let start = buf.len();
     write_script_base_token(buf, arena, token);
+    // An ordinary atom of a large operator's glyph (`∑` set by `\char`), spelled
+    // `\mathord{\sum}`, is read back as the ordinary atom of the operator,
+    // which is written as a group of it (`{\sum}^2`, see
+    // `is_braced_ordinary`): it is written so already.
+    // Any other `\mathord{…}` is one atom already, as above.
+    if braced && atom && !buf.stopped() && is_mathord(&buf[start..]) {
+        let large_op = matches!(
+            *arena.node(token),
+            CompactNode::Symbol(SymbolKind::Ordinary, sid)
+                if single_char(arena.str_val(sid))
+                    .is_some_and(|ch| mapped_symbol_kind(ch) == Some(SymbolKind::LargeOp))
+        );
+        if large_op {
+            // Keep the outer opening brace and the command's closing brace.
+            buf.remove_prefix(start, "\\mathord{");
+        } else {
+            buf.remove_prefix(start - 1, "{");
+        }
+        return;
+    }
     if braced {
         buf.push('}');
     }
+}
+
+/// Whether `written` is one `\mathord{…}` atom.
+fn is_mathord(written: &str) -> bool {
+    written
+        .strip_prefix("\\mathord")
+        .and_then(crate::latex::capture_braced)
+        .is_some_and(|(rest, _)| rest.is_empty())
 }
 
 /// Whether `written` places scripts of its own outside every group
@@ -5797,13 +5779,7 @@ fn is_braced_ordinary(arena: &AstArena, id: NodeId, script_base: bool) -> bool {
             body,
             limits: LimitStyle::Default,
             ..
-        } if !script_base
-            && is_effectively_empty_arg(arena, sub)
-            && is_effectively_empty_arg(arena, sup)
-            && is_empty_body(arena, body) =>
-        {
-            false
-        },
+        } if !script_base && sub.is_none() && sup.is_none() && is_empty_body(arena, body) => false,
         _ => crate::ast::atoms::written_braces_make_ordinary(arena, content),
     }
 }
@@ -6160,9 +6136,16 @@ fn is_effectively_empty_arg(arena: &AstArena, id: NodeId) -> bool {
 }
 
 /// True if a script node has at least one non-empty subscript or superscript
-/// argument.
+/// argument, or is a large operator's limits, which are set even when empty.
 fn script_has_any_arg(arena: &AstArena, id: NodeId) -> bool {
     match *arena.node(id) {
+        CompactNode::Subscript { base, .. }
+        | CompactNode::Superscript { base, .. }
+        | CompactNode::SubSup { base, .. }
+            if is_limit_base(arena, base) =>
+        {
+            true
+        },
         CompactNode::Subscript { sub, .. } => !is_effectively_empty_arg(arena, sub),
         CompactNode::Superscript { sup, .. } => !is_effectively_empty_arg(arena, sup),
         CompactNode::SubSup { sub, sup, .. } => {
@@ -6211,18 +6194,6 @@ fn node_produces_only_digits(arena: &AstArena, id: NodeId) -> bool {
         CompactNode::Row(span) => row_produces_only_digits(arena, span),
         _ => false,
     }
-}
-
-fn is_line_symbol(arena: &AstArena, id: NodeId) -> bool {
-    matches!(*arena.node(id), CompactNode::Symbol(_, sid) if arena.str_val(sid) == "\u{203E}")
-}
-
-fn is_overbrace(arena: &AstArena, id: NodeId) -> bool {
-    matches!(*arena.node(id), CompactNode::Symbol(_, sid) if arena.str_val(sid) == "\u{23DE}")
-}
-
-fn is_underbrace(arena: &AstArena, id: NodeId) -> bool {
-    matches!(*arena.node(id), CompactNode::Symbol(_, sid) if arena.str_val(sid) == "\u{23DF}")
 }
 
 #[cfg(test)]
@@ -7138,7 +7109,7 @@ mod tests {
         assert_eq!(first, normalized_latex(&first));
         assert_eq!(
             first,
-            r"{{}^{\prime}\mathord{\mid}}{\mathord{\text{$\backslash$midfle}}}^{\prime}o{e}^{\prime}"
+            r"{{}^{\prime}\mathord{\mid}}\mathord{\text{$\backslash$midfle}}^{\prime}o{e}^{\prime}"
         );
     }
 
@@ -7222,7 +7193,7 @@ mod tests {
     fn binary_minus_script_bases_use_one_canonical_spelling() {
         for (input, expected) in [
             ("-'", r"-^{\prime}"),
-            ("\u{2212}'", r"{\mathord{-}}^{\prime}"),
+            ("\u{2212}'", r"\mathord{-}^{\prime}"),
             (r"\middle-'", r"-^{\prime}"),
         ] {
             let first = roundtrip(input);
@@ -7234,7 +7205,7 @@ mod tests {
             ("<mo>−</mo>", r"-^{\prime}"),
             (
                 r#"<mo data-mjx-texclass="ORD">−</mo>"#,
-                r"{\mathord{-}}^{\prime}",
+                r"\mathord{-}^{\prime}",
             ),
         ] {
             let xml = format!("<math><msup>{minus}<mo>′</mo></msup></math>");
@@ -7256,7 +7227,7 @@ mod tests {
         }]);
         let compact = CompactExpr::from_math_expr(&expr).unwrap();
         let first = LatexWriter::write_compact(&compact, &config).unwrap();
-        assert_eq!(first, r"{\mathord{-}}^{2}");
+        assert_eq!(first, r"\mathord{-}^{2}");
         assert_eq!(first, roundtrip(&first));
     }
 
@@ -7947,13 +7918,16 @@ mod tests {
             (r"\iint\displaylimits_a^b", r"\mathop{\iint}_a^b"),
             (r"\intop_{\intop_a^b}^c", r"\intop_{\intop_a^b}^c"),
             (r"\intop_{}^b", r"\intop_{}^b"),
+            // A present limit is set, even an empty one, as in TeX.
+            (r"\intop_{} x", r"\intop_{}x"),
+            (r"\intop_{\kern0pt} x", r"\intop_{}x"),
+            (r"\ointop^{}", r"\mathop{\oint}^{}"),
             // The last placement modifier wins, as in TeX.
             (r"\intop\limits_a^b x", r"\int\limits_a^b x"),
             (r"\intop\nolimits_a^b x", r"\int\nolimits_a^b x"),
             (r"\intop_a\nolimits^b x", r"\int\nolimits_a^b x"),
             // Without limits there is nothing to place.
             (r"\intop x", r"\int x"),
-            (r"\intop_{} x", r"\int x"),
             (r"\int_a^b x", r"\int_a^b x"),
             (r"\sum\displaylimits_a^b x", r"\sum_a^b x"),
             (
@@ -7975,19 +7949,21 @@ mod tests {
             assert_eq!(portable_roundtrip(input), expected, "{input}");
             assert_eq!(portable_roundtrip(expected), expected, "{input}");
         }
-        // Without a set limit the reader reads no such node, so none is
-        // written: no empty limit is spelled.
-        for mathml in [
-            r#"<math><munder><mo movablelimits="true">∰</mo><mrow/></munder><mi>x</mi></math>"#,
-            r#"<math><munderover><mo movablelimits="true">∫</mo><mrow/><mrow/></munderover><mi>x</mi></math>"#,
+        // An empty limit of MathML is a present one, written `{}`.
+        for (mathml, expected) in [
+            (
+                r#"<math><munder><mo movablelimits="true">∰</mo><mrow/></munder><mi>x</mi></math>"#,
+                r"\mathop{\oiiint}_{}x",
+            ),
+            (
+                r#"<math><munderover><mo movablelimits="true">∫</mo><mrow/><mrow/></munderover><mi>x</mi></math>"#,
+                r"\intop_{}^{}x",
+            ),
         ] {
             let config = Config::default();
             let parsed = crate::reader::mathml::MathmlReader::parse(mathml, &config).unwrap();
             let latex = LatexWriter::write(&parsed.expr, &config).unwrap();
-            assert!(
-                !latex.contains("_{}") && !latex.contains("displaylimits"),
-                "{latex}"
-            );
+            assert_eq!(latex, expected, "{mathml}");
             assert_eq!(roundtrip(&latex), latex, "{mathml}");
         }
     }

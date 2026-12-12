@@ -1138,6 +1138,9 @@ impl<'a> Encoder<'a> {
     #[inline(always)]
     fn node_inner(&mut self, id: NodeId, size: Size) -> Result<()> {
         if let Some(embellished) = self.embellishments(id) {
+            if let CompactNode::SubSup { .. } = *self.arena.node(id) {
+                self.lose("MTEF does not keep empty scripts; they were dropped");
+            }
             let fits = !self.sized || self.marks_have_size(id, &embellished);
             if fits {
                 return self.embellished(size, &embellished);
@@ -2096,6 +2099,16 @@ impl<'a> Encoder<'a> {
                     kinds.push(kind);
                     current = base;
                 },
+                // An empty subscript is dropped (`scripts`), which leaves the
+                // primes.
+                CompactNode::SubSup { base, sub, sup } if self.draws_nothing(sub) => {
+                    if self.sized && !self.marks_fit(base, sup) {
+                        break;
+                    }
+                    let Some(kind) = self.primes(sup) else { break };
+                    kinds.push(kind);
+                    current = base;
+                },
                 CompactNode::Cancel {
                     stroke: StrokeKind::Horizontal,
                     content,
@@ -2342,6 +2355,21 @@ impl<'a> Encoder<'a> {
                 LimitStyle::SubSup => {},
             }
         }
+        // An empty script (`\max\nolimits_{}`) is set by TeX, but MathType
+        // draws nothing for an empty script line, which the reader drops: it
+        // is dropped here, so that the equation reads back as it was written.
+        let filled = |id: &NodeId| !self.draws_nothing(*id);
+        let (sub, sup) = match (sub.filter(filled), sup.filter(filled)) {
+            kept if kept == (sub, sup) => kept,
+            (None, None) => {
+                self.lose("MTEF does not keep empty scripts; they were dropped");
+                return self.node(base, size);
+            },
+            kept => {
+                self.lose("MTEF does not keep empty scripts; they were dropped");
+                kept
+            },
+        };
         // A number or text base must not join the number or text before it,
         // or the script would take both as its base.
         let (leaf, color) = self.leaf_and_color(base);
@@ -2479,8 +2507,16 @@ impl<'a> Encoder<'a> {
         lower: Option<NodeId>,
         upper: Option<NodeId>,
     ) -> Result<()> {
-        // The reader drops empty limit lines (MathType draws nothing there).
-        let filled = |id: &NodeId| !self.draws_nothing(*id);
+        // The reader drops empty limit lines (MathType draws nothing there),
+        // except the present limits of a named operator in MTEF 5, whose
+        // variation says they are present: those are set even when empty, as
+        // TeX sets `\lim_{}`.
+        let keeps_empty = self.v5
+            && matches!(
+                *self.arena.node(self.unwrap_row(base)),
+                CompactNode::Operator { .. }
+            );
+        let filled = |id: &NodeId| keeps_empty || !self.draws_nothing(*id);
         let (lower, upper) = match (lower.filter(filled), upper.filter(filled)) {
             kept if kept == (lower, upper) => kept,
             kept => {
@@ -2625,6 +2661,8 @@ impl<'a> Encoder<'a> {
         } else {
             (if top { 27 } else { 28 }, 0)
         };
+        // Both versions preserve a present empty label as a non-null
+        // line. Only an absent label has a null slot (reader Desc::HBrace).
         self.template(size, selector, variation);
         self.slot(size, Some(main))?;
         self.slot(size.script(), label)?;
@@ -3012,6 +3050,15 @@ impl<'a> Encoder<'a> {
             }
             self.end();
             return Ok(());
+        }
+        // MTEF 3 has no limit bits: the reader drops an empty limit line, as
+        // it does under `tmLIM` (see `limit`).
+        if [sub, sup]
+            .into_iter()
+            .flatten()
+            .any(|id| self.draws_nothing(id))
+        {
+            self.lose("MTEF does not keep empty limits; they were dropped");
         }
         let (selector, variation) =
             chars::v3_big_operator(op, above_below, sub.is_some(), sup.is_some()).unwrap_or_else(
