@@ -5,6 +5,8 @@
 //! which `tests/cross_roundtrip.rs` runs on fixed shapes.
 use libfuzzer_sys::fuzz_target;
 
+#[path = "../support/limits.rs"]
+mod limits;
 #[path = "../../tests/support/cross_roundtrip.rs"]
 mod support;
 
@@ -16,7 +18,7 @@ fuzz_target!(|data: &[u8]| {
     let Ok(input) = std::str::from_utf8(data) else {
         return;
     };
-    if let Err(what) = support::check_all(input) {
+    if let Err(what) = support::check_all(input, limits::config()) {
         panic!("{what}");
     }
 });
