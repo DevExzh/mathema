@@ -13,7 +13,8 @@
 //!   trip must be a fixed point: writing what was read back gives the same
 //!   bytes again. The one exemption is a second write that reports the loss
 //!   of a math atom class: the reader builds a bare operator atom the writer
-//!   only keeps as its content.
+//!   only keeps as its content. Output of a large tree over a size limit
+//!   that the input is not (the input bytes, the nodes) is not read back.
 //! - The un-normalized AST must be writable without panicking.
 use libfuzzer_sys::fuzz_target;
 use mathema::reader::mtef::MtefReader;
@@ -22,6 +23,9 @@ use mathema::writer::mtef::MtefWriter;
 use mathema::{
     Config, ConvertResult, Error, MtefVersion, MtefWriteOptions, Strictness, from_mtef_bytes_with,
 };
+
+#[path = "../support/limits.rs"]
+mod limits;
 
 /// Write `result` as MTEF, and whether no math atom class was lost;
 /// `None` when the content or the limits rule it out.
@@ -41,10 +45,15 @@ fn write(result: &ConvertResult, options: &MtefWriteOptions) -> Option<(Vec<u8>,
     }
 }
 
-/// Read writer output back; it must always decode in Strict mode.
-fn read_back(bytes: &[u8], strict: &Config, pass: u8) -> ConvertResult {
-    from_mtef_bytes_with(bytes, strict)
-        .unwrap_or_else(|e| panic!("pass {pass}: writer output does not read back: {e}"))
+/// Read writer output back; it must always decode in Strict mode, unless it
+/// is the output of a first read of `first_nodes` nodes over a size limit
+/// (`None`).
+fn read_back(bytes: &[u8], strict: &Config, pass: u8, first_nodes: usize) -> Option<ConvertResult> {
+    match from_mtef_bytes_with(bytes, strict) {
+        Ok(result) => Some(result),
+        Err(e) if limits::over_size_limit(&e, first_nodes) => None,
+        Err(e) => panic!("pass {pass}: writer output does not read back: {e}"),
+    }
 }
 
 fn round_trip(result: &ConvertResult, version: MtefVersion, strict: &Config) {
@@ -52,11 +61,16 @@ fn round_trip(result: &ConvertResult, version: MtefVersion, strict: &Config) {
     let Some((first, _)) = write(result, &options) else {
         return;
     };
-    let reread = read_back(&first, strict, 1);
+    let first_nodes = result.compact_expr().arena.node_count();
+    let Some(reread) = read_back(&first, strict, 1, first_nodes) else {
+        return;
+    };
     let Some((second, keeps_atoms)) = write(&reread, &options) else {
         panic!("{version:?}: writer output read back but cannot be written again");
     };
-    let rereread = read_back(&second, strict, 2);
+    let Some(rereread) = read_back(&second, strict, 2, first_nodes) else {
+        return;
+    };
     if !keeps_atoms {
         return;
     }
@@ -79,8 +93,8 @@ fn exercise(result: &ConvertResult, strict: &Config) {
 }
 
 fuzz_target!(|data: &[u8]| {
-    let strict = Config::default().with_strictness(Strictness::Strict);
-    let lenient = Config::default().with_strictness(Strictness::Lenient);
+    let strict = limits::config().with_strictness(Strictness::Strict);
+    let lenient = limits::config().with_strictness(Strictness::Lenient);
     if let Ok(parsed) = MtefReader::parse_bytes(data, &strict) {
         let _ = MtefWriter::write(&parsed.expr, &strict);
     }

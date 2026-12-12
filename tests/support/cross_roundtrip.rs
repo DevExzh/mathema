@@ -7,9 +7,15 @@
 //! The outputs must reach a fixed point by the trip [`Route::settles_by`] sets,
 //! must not cycle, and must not grow on every trip. The input's first
 //! conversion may only fail where it is refused: unread, beyond a limit, or
-//! not representable in the format.
+//! not representable in the format. A later one may only fail where what was
+//! written from a large first read is over a size limit that what was read is
+//! not (the input bytes, the nodes): that refuses the input too, unless the
+//! outputs grew on every trip until then, which is a fault.
 
 use mathema::{Config, Error, Format, Strictness, convert_with, from_latex_with};
+
+#[path = "limits.rs"]
+mod limits;
 
 /// How many trips a route makes at most.
 pub const TRIPS: usize = 5;
@@ -95,8 +101,11 @@ pub fn refused(error: &Error) -> bool {
 }
 
 /// Make the trips of `route` from LaTeX `input`; `None` when the input is
-/// [`refused`]. Any other error of the first conversion is a failure of
-/// trip 0.
+/// [`refused`], or a later conversion of a large input is over a size limit
+/// (`limits::over_size_limit`) without the outputs growing on every trip
+/// until then. Any other error of the first conversion is a failure of trip
+/// 0. A size limit after growth on every trip past [`Route::settles_by`]
+/// ends the trips, without a failure: [`fault`] reports the growth.
 pub fn trips(input: &str, route: Route, config: &Config) -> Option<Trace> {
     let (format, first) = match route {
         Route::Via(format) => (format, input.to_owned()),
@@ -132,6 +141,18 @@ pub fn trips(input: &str, route: Route, config: &Config) -> Option<Trace> {
                     break;
                 }
             },
+            // A route may change its output until the trip it settles by:
+            // a size limit is growth only after that.
+            Err(error)
+                if limits::is_size_error(&error)
+                    && outputs.len() > route.settles_by()
+                    && grows(&outputs) =>
+            {
+                break;
+            },
+            Err(error) if limits::over_size_limit(&error, first_nodes(input, config), config) => {
+                return None;
+            },
             Err(error) => {
                 failure = Some((trip, error.to_string()));
                 break;
@@ -139,6 +160,20 @@ pub fn trips(input: &str, route: Route, config: &Config) -> Option<Trace> {
         }
     }
     Some(Trace { outputs, failure })
+}
+
+/// How many nodes reading LaTeX `input` gives, or none when it is refused.
+fn first_nodes(input: &str, config: &Config) -> usize {
+    from_latex_with(input, config).map_or(0, |read| read.compact_expr().arena.node_count())
+}
+
+/// Whether the outputs of the trips grow: from the first trip on, each is
+/// longer than the one before, over two trips at least.
+pub fn grows(outputs: &[String]) -> bool {
+    outputs.len() > 2
+        && outputs[1..]
+            .windows(2)
+            .all(|pair| pair[1].len() > pair[0].len())
 }
 
 /// The first trip whose output is that of the trip before, or `None` when no
@@ -158,12 +193,7 @@ pub fn fault(route: Route, trace: &Trace) -> Option<String> {
     }
     let settled = settled_at(outputs);
     // Growth: longer on every trip from the first to the last.
-    if settled.is_none()
-        && outputs.len() > 2
-        && outputs[1..]
-            .windows(2)
-            .all(|pair| pair[1].len() > pair[0].len())
-    {
+    if settled.is_none() && grows(outputs) {
         return Some("the output grows on every trip".to_owned());
     }
     // A cycle: an output that comes back after another.
@@ -199,9 +229,9 @@ pub fn check(input: &str, route: Route, config: &Config) -> Result<(), String> {
     Err(text)
 }
 
-/// The configuration for `input`: strict, or lenient where strict refuses it.
-pub fn config_for(input: &str) -> Config {
-    let strict = Config::default();
+/// The configuration for `input`: `strict`, or lenient where `strict` refuses
+/// it.
+pub fn config_for(input: &str, strict: Config) -> Config {
     if from_latex_with(input, &strict).is_ok() {
         strict
     } else {
@@ -209,9 +239,10 @@ pub fn config_for(input: &str) -> Config {
     }
 }
 
-/// Check every route from LaTeX `input`.
-pub fn check_all(input: &str) -> Result<(), String> {
-    let config = config_for(input);
+/// Check every route from LaTeX `input`, read with `strict` or else
+/// leniently ([`config_for`]).
+pub fn check_all(input: &str, strict: Config) -> Result<(), String> {
+    let config = config_for(input, strict);
     ROUTES
         .iter()
         .try_for_each(|&route| check(input, route, &config))

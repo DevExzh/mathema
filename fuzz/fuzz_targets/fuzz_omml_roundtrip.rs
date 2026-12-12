@@ -11,18 +11,24 @@
 //! stable there, for any other the first.
 //!
 //! What is written draws the characters of what was read.
+//!
+//! What was written from a large tree can be over a size limit that what was
+//! read is not (the input bytes, the nodes): that refuses it, any other error
+//! is a failure.
 use libfuzzer_sys::fuzz_target;
 use mathema::ast::MathNode;
 use mathema::ast::compact::CompactExpr;
 use mathema::ast::normalize::normalize_compact_expr;
 use mathema::ast::visit::{MutVisitor, Visitor, walk_node, walk_node_mut};
-use mathema::error::Config;
 use mathema::reader::Reader;
 use mathema::reader::omml::OmmlReader;
 use mathema::writer::Writer;
 use mathema::writer::mathml::MathmlWriter;
 use mathema::writer::omml::OmmlWriter;
-use mathema::{Format, convert};
+use mathema::{Format, convert_with};
+
+#[path = "../support/limits.rs"]
+mod limits;
 
 /// Whether the tree has sizes or colors, which pure OMML does not write.
 fn has_unwritten(expr: &CompactExpr) -> bool {
@@ -42,27 +48,41 @@ fn has_unwritten(expr: &CompactExpr) -> bool {
     finder.0
 }
 
-/// Parse → normalize → write. `None` when the input is refused.
-fn pass(input: &str) -> Option<(String, bool)> {
-    let config = Config::default();
+/// Parse → normalize → write, and how many nodes were read. `None` when the
+/// input is refused.
+fn pass(input: &str) -> Option<(String, bool, usize)> {
+    let config = limits::config();
     let mut read = OmmlReader::parse_compact(input, &config).ok()?;
+    let nodes = read.expr.arena.node_count();
     let unwritten = has_unwritten(&read.expr);
     normalize_compact_expr(&mut read.expr).ok()?;
     let written = OmmlWriter::write_compact(&read.expr, &config).ok()?;
-    Some((written, unwritten))
+    Some((written, unwritten, nodes))
 }
 
-/// [`pass`] over an output, which must be possible.
-fn again(input: &str, written: &str) -> String {
-    let config = Config::default();
-    let Ok(mut read) = OmmlReader::parse_compact(written, &config) else {
-        panic!(
-            "round-trip failed: the output could not be re-parsed.\n\
+/// How many nodes reading `input` gives, or none when it is refused.
+fn first_nodes(input: &str) -> usize {
+    OmmlReader::parse_compact(input, &limits::config())
+        .map_or(0, |read| read.expr.arena.node_count())
+}
+
+/// [`pass`] over an output, which must be possible; `None` when the output
+/// of a first read of `first_nodes` nodes is over a size limit.
+fn again(input: &str, written: &str, first_nodes: usize) -> Option<String> {
+    let config = limits::config();
+    let mut read = match OmmlReader::parse_compact(written, &config) {
+        Ok(read) => read,
+        Err(e) if limits::over_size_limit(&e, first_nodes) => return None,
+        Err(e) => panic!(
+            "round-trip failed: the output could not be re-parsed: {e}\n\
              input:  {input:?}\n\
              write:  {written:?}"
-        );
+        ),
     };
     if let Err(e) = normalize_compact_expr(&mut read.expr) {
+        if limits::over_size_limit(&e, first_nodes) {
+            return None;
+        }
         panic!(
             "round-trip failed: the output could not be normalized: {e}\n\
              input:  {input:?}\n\
@@ -76,13 +96,13 @@ fn again(input: &str, written: &str) -> String {
              write:  {written:?}"
         );
     };
-    next
+    Some(next)
 }
 
 /// The characters a tree draws, in no order: scripts and limits are written
 /// in an order of their own.
 fn drawn(expr: &CompactExpr) -> Option<Vec<char>> {
-    let mathml = MathmlWriter::write_compact(expr, &Config::default()).ok()?;
+    let mathml = MathmlWriter::write_compact(expr, &limits::config()).ok()?;
     let mut inside_tag = false;
     let mut characters: Vec<char> = mathml
         .chars()
@@ -130,9 +150,7 @@ fn colors_are_content(read: &CompactExpr, written: &str) {
     let mut plain = read.to_math_expr();
     Uncolor.visit_expr_mut(&mut plain);
     assert_eq!(
-        OmmlWriter::write(&plain, &Config::default())
-            .ok()
-            .as_deref(),
+        OmmlWriter::write(&plain, &limits::config()).ok().as_deref(),
         Some(written),
         "colors change what is written: {read:?}"
     );
@@ -141,13 +159,13 @@ fn colors_are_content(read: &CompactExpr, written: &str) {
 /// What is written without a loss (but of sizes, colors and fonts of text)
 /// draws what was read.
 fn keeps_text(input: &str) {
-    let config = Config::default();
+    let config = limits::config();
     let Ok(read) = OmmlReader::parse_compact(input, &config) else {
         return;
     };
     let (Ok((written, lost)), Ok(converted)) = (
         OmmlWriter::write_compact_with_diagnostics(&read.expr, &config),
-        convert(input, Format::Omml, Format::Omml),
+        convert_with(input, Format::Omml, Format::Omml, &config),
     ) else {
         return;
     };
@@ -161,8 +179,12 @@ fn keeps_text(input: &str) {
         return;
     }
     for written in [written, converted] {
-        let Ok(again) = OmmlReader::parse_compact(&written, &config) else {
-            panic!("the output could not be re-parsed.\ninput: {input:?}\nwrite: {written:?}");
+        let again = match OmmlReader::parse_compact(&written, &config) {
+            Ok(again) => again,
+            Err(e) if limits::over_size_limit(&e, read.expr.arena.node_count()) => return,
+            Err(e) => panic!(
+                "the output could not be re-parsed: {e}\ninput: {input:?}\nwrite: {written:?}"
+            ),
         };
         assert_eq!(
             drawn(&read.expr),
@@ -180,18 +202,20 @@ fuzz_target!(|data: &[u8]| {
     keeps_text(input);
 
     // The route that writes the normalized tree.
-    if let Some((first, unwritten)) = pass(input) {
-        let second = again(input, &first);
+    if let Some((first, unwritten, nodes)) = pass(input)
+        && let Some(second) = again(input, &first, nodes)
+    {
         if unwritten {
-            let third = again(input, &second);
-            assert_eq!(
-                second, third,
-                "OMML round-trip does not settle.\n\
+            if let Some(third) = again(input, &second, nodes) {
+                assert_eq!(
+                    second, third,
+                    "OMML round-trip does not settle.\n\
                      input:  {input:?}\n\
                      write1: {first:?}\n\
                      write2: {second:?}\n\
                      write3: {third:?}"
-            );
+                );
+            }
         } else {
             assert_eq!(
                 first, second,
@@ -204,14 +228,17 @@ fuzz_target!(|data: &[u8]| {
     }
 
     // The route that drops first.
-    if let Ok(first) = convert(input, Format::Omml, Format::Omml) {
-        let second = convert(&first, Format::Omml, Format::Omml).unwrap_or_else(|e| {
-            panic!(
+    let config = limits::config();
+    if let Ok(first) = convert_with(input, Format::Omml, Format::Omml, &config) {
+        let second = match convert_with(&first, Format::Omml, Format::Omml, &config) {
+            Ok(second) => second,
+            Err(e) if limits::over_size_limit(&e, first_nodes(input)) => return,
+            Err(e) => panic!(
                 "conversion failed: the output could not be converted again: {e}\n\
                  input:  {input:?}\n\
                  write1: {first:?}"
-            )
-        });
+            ),
+        };
         assert_eq!(
             first, second,
             "OMML conversion not idempotent.\n\

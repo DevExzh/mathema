@@ -5,7 +5,7 @@
 #[path = "support/cross_roundtrip.rs"]
 mod support;
 
-use mathema::Format;
+use mathema::{Config, Error, Format, LimitKind, Strictness, convert_with};
 use support::{ROUTES, Route, Trace, check_all, config_for, fault, settled_at, trips};
 
 /// Shapes that once grew or failed to settle on some route, and one of each
@@ -171,7 +171,7 @@ const SHAPES: &[&str] = &[
 #[test]
 fn shapes_settle() {
     for shape in SHAPES {
-        if let Err(what) = check_all(shape) {
+        if let Err(what) = check_all(shape, Config::default()) {
             panic!("{what}");
         }
     }
@@ -180,7 +180,7 @@ fn shapes_settle() {
 #[test]
 fn growth_repro_is_converted_on_every_route() {
     let input = "a{{}_1+}b";
-    let config = config_for(input);
+    let config = config_for(input, Config::default());
     for route in ROUTES {
         let trace = trips(input, route, &config).expect("converted");
         assert!(trace.failure.is_none(), "{route:?}: {trace:?}");
@@ -199,7 +199,7 @@ fn seeds_settle() {
     for entry in entries {
         let path = entry.unwrap().path();
         let source = std::fs::read_to_string(&path).unwrap();
-        if let Err(what) = check_all(&source) {
+        if let Err(what) = check_all(&source, Config::default()) {
             panic!("{}: {what}", path.display());
         }
     }
@@ -242,4 +242,59 @@ fn faults_are_found() {
     let mut failed = trace(&["x", "y"]);
     failed.failure = Some((2, "refused".to_owned()));
     assert!(fault(via, &failed).is_some());
+}
+
+/// Found by fuzzing: nested `\SIrange` and `\qtylist` read leniently as a
+/// tree of 81,910 nodes whose rows all hold under 65,535 items. Its
+/// UnicodeMath does not read back: the UnicodeMath reader flattens plain
+/// groups into their row, which then holds more than 65,535 items, the fixed
+/// list limit of the tree. A known write/read mismatch of UnicodeMath, which
+/// `fuzz_cross_roundtrip` skips as a size limit of a large tree. When the
+/// reader keeps such a group nested instead, this test fails: then make it
+/// assert the round trip.
+#[test]
+fn unicode_math_row_over_the_list_limit_does_not_read_back() {
+    let input = r"tef\dv\d0eL?dvdd?2\SIrange{1}{2}{\SIrange{1}{2}{\SIrange{1}{2}{\SIrange{1}{2}{\SIrange{1}{2}{\rm\rm\rm\rm\rm\Rm\rm\rm\rm\rm\rm\rm\rm\rm\rm\r7;;8{\qtylist{1;2;3;4;5;6;7;8}{\qtylist{1;2;3;4;5;6;7;8}{\metre\\cellcolore\metre\metre\metre\metre\metre\metre\metre\metre\}etre\metre\me;8}{\metre\\cellcolore\metre\metre\metre\metre\mevzatlor{\kolor {}kolo{ss{}kolo{sor 666}}}}}}}}}}}}}}}}}|}}}}\in}}}}}}}}}}}}}}}}}}}}}v,\dv(\AXC{d}}}}}}}}}}6666666666666rm66666666666666666666\rm\rm\r{\sqrt{\sqrt{\s6}ze(\A\\P\XC\";
+    let lenient = Config::default().with_strictness(Strictness::Lenient);
+    assert!(mathema::from_latex_with(input, &Config::default()).is_err());
+    let unicode = convert_with(input, Format::LaTeX, Format::UnicodeMath, &lenient)
+        .expect("written as UnicodeMath");
+    let error = convert_with(&unicode, Format::UnicodeMath, Format::LaTeX, &lenient)
+        .expect_err("the known mismatch is fixed: assert the round trip instead");
+    assert!(
+        matches!(
+            error,
+            Error::LimitExceeded {
+                kind: LimitKind::ListLength,
+                ..
+            }
+        ),
+        "{error}"
+    );
+}
+
+/// A route may change its output until the trip it settles by. A size limit
+/// reached before then is no growth: `prescript-word.tex` repeated is
+/// written longer on trip 2 than on trip 1 and settles at trip 3, but at 120
+/// copies under a node limit of 1,000 the read-back of trip 2 is over the
+/// limit. That is a size limit of a large tree, so the route is skipped,
+/// not reported as growing on every trip.
+#[test]
+fn size_limit_before_settling_is_no_growth() {
+    // `fuzz/seeds/latex/prescript-word.tex`, which the package leaves out.
+    let seed = "\\text{\\verb\u{1}}$'\\va";
+    let small = Config::default().with_max_nodes(Some(1_000));
+    let route = Route::Via(Format::Omml);
+    let input = vec![seed; 120].join(" ");
+    let config = config_for(&input, small);
+    assert!(
+        trips(&input, route, &config).is_none(),
+        "{:?}",
+        trips(&input, route, &config).and_then(|trace| fault(route, &trace))
+    );
+    // The same shape within the limit settles at trip 3.
+    let input = [seed; 10].join(" ");
+    let trace = trips(&input, route, &config_for(&input, small)).expect("converted");
+    assert_eq!(settled_at(&trace.outputs), Some(3), "{trace:?}");
+    assert!(fault(route, &trace).is_none());
 }
