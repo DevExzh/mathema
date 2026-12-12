@@ -172,6 +172,39 @@ fn bench_layout_arena_cold(c: &mut Criterion) {
     group.finish();
 }
 
+/// Layout of an expression whose arena changed since its last check, so each
+/// iteration validates the whole graph again.
+fn bench_layout_arena_uncached(c: &mut Criterion) {
+    let config = Config::default();
+    let options = RenderOptions::default();
+    let mut group = c.benchmark_group("layout_arena_uncached");
+
+    for (name, latex) in [
+        ("simple", SIMPLE),
+        ("quadratic", QUADRATIC),
+        ("navier_stokes", NAVIER_STOKES),
+    ] {
+        let mut expr = LatexReader::parse_compact(latex, &config).unwrap().expr;
+        let first = expr.arena.children(expr.roots)[0];
+        let builder = LayoutBuilder::new(MathStyle::Display, &options);
+        let mut arena = LayoutArena::new();
+        group.bench_function(name, |b| {
+            b.iter(|| {
+                // A mutable access forgets the arena's last check.
+                let _ = expr.arena.try_node_mut_in_place(first);
+                arena.clear();
+                builder
+                    .layout(
+                        std::hint::black_box(&mut arena),
+                        std::hint::black_box(&expr),
+                    )
+                    .unwrap()
+            })
+        });
+    }
+    group.finish();
+}
+
 fn bench_full_pipeline_arena(c: &mut Criterion) {
     let config = Config::default();
     let options = RenderOptions::default();
@@ -218,6 +251,7 @@ criterion_group!(
     bench_layout_heap,
     bench_layout_arena,
     bench_layout_arena_cold,
+    bench_layout_arena_uncached,
     bench_full_pipeline_arena,
     bench_full_pipeline_heap,
     bench_depth_and_shape_sweep,
