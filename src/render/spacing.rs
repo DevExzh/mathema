@@ -153,13 +153,18 @@ fn is_brace(node: &MathNode) -> bool {
 }
 
 /// Depth-limited classification to prevent stack overflow on malicious ASTs.
-fn classify_node_depth(node: &MathNode, style: MathStyle, depth: usize) -> AtomType {
+fn classify_node_depth(mut node: &MathNode, style: MathStyle, depth: usize) -> AtomType {
     // Bail to safe default if recursion is too deep
     if depth > crate::ast::MAX_AST_DEPTH {
         return AtomType::Ord;
     }
+    // As in compact layout, attributes change neither the atom class nor
+    // the depth needed to reach the node carrying them.
+    while let MathNode::Attributed { content, .. } = node {
+        node = content;
+    }
     match node {
-        MathNode::Attributed { content, .. } => classify_node_depth(content, style, depth + 1),
+        MathNode::Attributed { .. } => unreachable!("attributes already skipped"),
         MathNode::Number(_) => AtomType::Ord,
         MathNode::Identifier(_) => AtomType::Ord,
         MathNode::Operator(_) | MathNode::StructuredOperator { .. } => AtomType::Op,

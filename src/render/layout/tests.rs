@@ -23,6 +23,34 @@ fn default_options() -> RenderOptions {
 }
 
 #[test]
+fn attributes_on_nested_colors_keep_relation_spacing() {
+    let options = default_options();
+    let builder = LayoutBuilder::new(MathStyle::Text, &options);
+    let width = |levels| {
+        let mut relation = MathNode::Symbol(SymbolKind::Relation, "=".into());
+        for _ in 0..levels {
+            relation = MathNode::attributed(
+                NodeAttrs::with_size(FontSize::Points(Rational::new(12, 1))),
+                MathNode::color("red".into(), relation),
+            );
+        }
+        let expr = MathExpr::inline(vec![
+            MathNode::Identifier("a".into()),
+            relation,
+            MathNode::Identifier("b".into()),
+        ]);
+        let heap = layout_expr(&expr, MathStyle::Text, &options);
+        let compact = CompactExpr::from_math_expr(&expr).unwrap();
+        let mut arena = LayoutArena::new();
+        let root = builder.layout(&mut arena, &compact).unwrap();
+        assert_eq!(heap.width, arena.get(root).width);
+        heap.width
+    };
+    assert_eq!(width(65), width(1));
+    assert_eq!(width(MAX_AST_DEPTH), width(1));
+}
+
+#[test]
 fn layout_simple_number() {
     let expr = MathExpr::inline(vec![MathNode::Number("42".into())]);
     let root = layout_expr(&expr, MathStyle::Text, &default_options());
