@@ -657,6 +657,7 @@ fn position_array(
 
 #[allow(clippy::needless_range_loop)]
 #[allow(clippy::too_many_arguments)]
+#[inline(never)]
 pub(super) fn layout_array_arena(
     ast: &AstArena,
     smallmatrix: bool,

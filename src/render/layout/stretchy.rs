@@ -615,6 +615,7 @@ pub(super) fn fence_target(
     quantize_delim_height(required)
 }
 
+#[inline(never)]
 pub(super) fn layout_fenced(
     open: &str,
     close: &str,
@@ -777,6 +778,7 @@ pub(super) fn layout_fenced(
     }
 }
 
+#[inline(never)]
 pub(super) fn layout_fenced_arena(
     ast: &AstArena,
     open: StrId,

@@ -853,6 +853,10 @@ fn layout_lines(nodes: &[MathNode], ctx: &LayoutCtx) -> LayoutBox {
     }
 }
 
+/// One frame of this function (and of [`layout_node_arena`]) is spent per
+/// nesting level. The arm helpers that recurse back into it are
+/// `#[inline(never)]`: inlined, their locals tripled this frame in release
+/// builds (`tests/stack_budget.rs`).
 fn layout_node(mut node: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
     // Attributes are stored beside compact nodes. Consume the heap wrappers
     // in this frame too, with the innermost explicit size taking precedence.
@@ -2820,6 +2824,7 @@ fn layout_node_arena(
 /// The emitters recurse through boxes. Keep sibling arguments at one depth
 /// regardless of their number, just as for an ordinary row. Lay them all out
 /// before opening the child span so it excludes their own children.
+#[inline(never)]
 fn layout_arguments_arena(
     label: LayoutBoxId,
     ast: &AstArena,

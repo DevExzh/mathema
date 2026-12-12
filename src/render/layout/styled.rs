@@ -1,5 +1,6 @@
 use super::*;
 
+#[inline(never)]
 pub(super) fn layout_phantom(content: &MathNode, kind: PhantomKind, ctx: &LayoutCtx) -> LayoutBox {
     let inner = layout_node(content, ctx);
     match kind {
@@ -82,6 +83,7 @@ pub(super) fn layout_table_cell(
     layout_row_after(before, crate::ast::table_cell_parts(cell).1, ctx)
 }
 
+#[inline(never)]
 pub(super) fn layout_boxed(
     content: &MathNode,
     bg_color: Option<&str>,
@@ -118,6 +120,7 @@ fn boxed(
     }
 }
 
+#[inline(never)]
 pub(super) fn layout_actuarial(content: &MathNode, force_text: bool, ctx: &LayoutCtx) -> LayoutBox {
     let size = ctx.size();
     let rule = (ctx.params.rule_thickness * size).max(0.04 * size);
@@ -165,6 +168,7 @@ pub(super) fn layout_actuarial(content: &MathNode, force_text: bool, ctx: &Layou
     }
 }
 
+#[inline(never)]
 pub(super) fn layout_reflect(content: &MathNode, text_mode: bool, ctx: &LayoutCtx) -> LayoutBox {
     let inner = if text_mode {
         layout_node(content, &ctx.with_style(MathStyle::Text))
@@ -257,6 +261,7 @@ fn cancel_stroke(stroke: StrokeKind, w: f64, h: f64, d: f64, text_size: f64) -> 
     }
 }
 
+#[inline(never)]
 pub(super) fn layout_cancel(stroke: StrokeKind, content: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
     let math_box = matches!(
         stroke,
@@ -295,6 +300,7 @@ pub(super) fn layout_cancel(stroke: StrokeKind, content: &MathNode, ctx: &Layout
     }
 }
 
+#[inline(never)]
 pub(super) fn layout_scaled(factor: Rational, content: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
     if let MathNode::Symbol(_, s) = content
         && let Some(b) = layout_big_delimiter(factor, s, ctx.size_scale, &ctx.params)
@@ -532,6 +538,7 @@ pub(super) fn layout_styled(style: TextStyle, children: &[MathNode], ctx: &Layou
     }
 }
 
+#[inline(never)]
 pub(super) fn layout_phantom_arena(
     ast: &AstArena,
     content: NodeId,
@@ -593,6 +600,7 @@ pub(super) fn layout_phantom_arena(
     }
 }
 
+#[inline(never)]
 pub(super) fn layout_boxed_arena(
     ast: &AstArena,
     content: NodeId,
@@ -694,6 +702,7 @@ fn boxed_arena(
     })
 }
 
+#[inline(never)]
 pub(super) fn layout_actuarial_arena(
     ast: &AstArena,
     content: NodeId,
@@ -784,6 +793,7 @@ pub(super) fn layout_color_arena(
     })
 }
 
+#[inline(never)]
 pub(super) fn layout_cancel_arena(
     ast: &AstArena,
     stroke: StrokeKind,
@@ -831,6 +841,7 @@ pub(super) fn layout_cancel_arena(
     })
 }
 
+#[inline(never)]
 pub(super) fn layout_scaled_arena(
     ast: &AstArena,
     factor: Rational,
@@ -850,6 +861,7 @@ pub(super) fn layout_scaled_arena(
     inner_id
 }
 
+#[inline(never)]
 pub(super) fn layout_reflect_arena(
     ast: &AstArena,
     content: NodeId,
