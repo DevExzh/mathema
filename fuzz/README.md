@@ -3,6 +3,12 @@
 One target per reader, plus round trips and rendering (`cargo +nightly fuzz list`).
 The corpora (`fuzz/corpus/`) and artifacts are not committed.
 
+`fuzz_arena_graph` constructs compact graphs directly. It reserves handles
+before filling the nodes so edges can point in any direction. Prefix bytes
+`F0 nn` and `F1 nn` build a unary chain or a doubled row chain of length
+`nn`. The target runs consumers under separate work limits, including heap
+conversion, serde, normalization, visitors, writing, layout and rendering.
+
 The LaTeX targets (`fuzz_latex`, `fuzz_latex_roundtrip`,
 `fuzz_cross_roundtrip`, `fuzz_layout`, `fuzz_svg_embed`, `fuzz_render_paths`)
 have a dictionary and seeds, which libFuzzer needs to reach

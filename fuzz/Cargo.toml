@@ -9,10 +9,11 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+serde_json = "1"
 
 [dependencies.mathema]
 path = ".."
-features = ["render", "raster"]
+features = ["render", "raster", "serde"]
 
 [[bin]]
 name = "fuzz_latex"
@@ -84,4 +85,9 @@ doc = false
 [[bin]]
 name = "fuzz_cross_roundtrip"
 path = "fuzz_targets/fuzz_cross_roundtrip.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_arena_graph"
+path = "fuzz_targets/fuzz_arena_graph.rs"
 doc = false
