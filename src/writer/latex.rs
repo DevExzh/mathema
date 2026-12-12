@@ -5698,14 +5698,13 @@ fn write_script_base_as(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId, ato
         // `{\mathord{\lvert}}_1`).
         if atom
             && !buf.stopped()
-            && let Some(written) = buf[start..]
+            && buf[start..]
                 .strip_prefix('{')
                 .and_then(|text| text.strip_suffix('}'))
-                .filter(|written| mathord_content(written).is_some())
+                .is_some_and(is_mathord)
         {
-            let written = written.to_owned();
-            buf.truncate_text(start);
-            buf.push_str(&written);
+            buf.truncate_text(buf.len() - 1);
+            buf.remove_prefix(start, "{");
         }
         return;
     }
@@ -5722,11 +5721,7 @@ fn write_script_base_as(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId, ato
     // which is written as a group of it (`{\sum}^2`, see
     // `is_braced_ordinary`): it is written so already.
     // Any other `\mathord{…}` is one atom already, as above.
-    if braced
-        && atom
-        && !buf.stopped()
-        && let Some(content) = mathord_content(&buf[start..])
-    {
+    if braced && atom && !buf.stopped() && is_mathord(&buf[start..]) {
         let large_op = matches!(
             *arena.node(token),
             CompactNode::Symbol(SymbolKind::Ordinary, sid)
@@ -5734,14 +5729,10 @@ fn write_script_base_as(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId, ato
                     .is_some_and(|ch| mapped_symbol_kind(ch) == Some(SymbolKind::LargeOp))
         );
         if large_op {
-            let content = content.to_owned();
-            buf.truncate_text(start);
-            buf.push_str(&content);
-            buf.push('}');
+            // Keep the outer opening brace and the command's closing brace.
+            buf.remove_prefix(start, "\\mathord{");
         } else {
-            let atom = buf[start..].to_owned();
-            buf.truncate_text(start - 1);
-            buf.push_str(&atom);
+            buf.remove_prefix(start - 1, "{");
         }
         return;
     }
@@ -5750,28 +5741,12 @@ fn write_script_base_as(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId, ato
     }
 }
 
-/// The content of `written` when it is one `\mathord{…}` atom.
-fn mathord_content(written: &str) -> Option<&str> {
-    let rest = written.strip_prefix("\\mathord{")?;
-    let bytes = rest.as_bytes();
-    let mut depth = 1usize;
-    let mut i = 0;
-    while let Some(&byte) = bytes.get(i) {
-        match byte {
-            // An escaped character, or a control word, which a brace ends.
-            b'\\' => i += 1,
-            b'{' => depth += 1,
-            b'}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return (i + 1 == bytes.len()).then(|| &rest[..i]);
-                }
-            },
-            _ => {},
-        }
-        i += 1;
-    }
-    None
+/// Whether `written` is one `\mathord{…}` atom.
+fn is_mathord(written: &str) -> bool {
+    written
+        .strip_prefix("\\mathord")
+        .and_then(crate::latex::capture_braced)
+        .is_some_and(|(rest, _)| rest.is_empty())
 }
 
 /// Whether `written` places scripts of its own outside every group

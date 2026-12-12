@@ -55,6 +55,39 @@ fn contains_undefined(nodes: &[MathNode]) -> bool {
 }
 
 #[test]
+fn unwrapping_a_script_base_keeps_live_command_boundaries() {
+    use mathema::ast::normalize::{normalize_compact_expr, normalize_expr};
+    use mathema::reader::{Reader, latex::LatexReader};
+    use mathema::writer::{Writer, latex::LatexWriter};
+
+    let config = keep();
+    for (source, expected) in [
+        (
+            r"\mathord{\foo\relax{ab}^2}^2",
+            r"\mathord{\foo\relax{ab}^{2}}^{2}",
+        ),
+        (
+            r"\mathord{\foo\relax{a+b}}^2",
+            r"\mathord{\foo\relax {a+ b}}^{2}",
+        ),
+        (r"\mathord{\foo\relax{}a}^2", r"\mathord{\foo\relax{}a}^{2}"),
+    ] {
+        for input in [source, expected] {
+            let mut heap = LatexReader::parse(input, &config).unwrap().expr;
+            normalize_expr(&mut heap);
+            let mut compact = LatexReader::parse_compact(input, &config).unwrap().expr;
+            normalize_compact_expr(&mut compact).unwrap();
+            assert_eq!(LatexWriter::write(&heap, &config).unwrap(), expected);
+            assert_eq!(
+                LatexWriter::write_compact(&compact, &config).unwrap(),
+                expected
+            );
+            assert_eq!(latex(input), expected);
+        }
+    }
+}
+
+#[test]
 fn an_undefined_command_round_trips_as_itself() {
     for (input, expected) in [
         (r"\foo x", r"\foo x"),

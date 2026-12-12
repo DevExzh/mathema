@@ -380,16 +380,28 @@ impl LatexBuffer {
         debug_assert!(!text.starts_with(extends_word) && !ends_with_word(text));
         self.record(text);
         self.text.insert_str(at, text);
-        for end in &mut self.command_ends {
-            if *end > at {
-                *end += text.len();
+        self.shift_ends(at, text.len() as isize);
+    }
+
+    /// Remove a grouping prefix without rewriting what followed it. The
+    /// prefix contains no live command ends. Those inside the group still
+    /// need their argument boundaries when `finish_result` inserts `\relax`.
+    pub(super) fn remove_prefix(&mut self, at: usize, prefix: &str) {
+        debug_assert!(self.text[at..].starts_with(prefix));
+        debug_assert_eq!(self.short_atom_at, usize::MAX);
+        self.text.replace_range(at..at + prefix.len(), "");
+        self.shift_ends(at, -(prefix.len() as isize));
+    }
+
+    fn shift_ends(&mut self, at: usize, delta: isize) {
+        for end in self
+            .command_ends
+            .iter_mut()
+            .chain([&mut self.word_end, &mut self.empty_atom_end])
+        {
+            if *end != usize::MAX && *end > at {
+                *end = end.checked_add_signed(delta).expect("valid output offset");
             }
-        }
-        if self.word_end != usize::MAX && self.word_end > at {
-            self.word_end += text.len();
-        }
-        if self.empty_atom_end != usize::MAX && self.empty_atom_end > at {
-            self.empty_atom_end += text.len();
         }
     }
 
@@ -408,16 +420,7 @@ impl LatexBuffer {
         }
         self.record(text);
         self.text.replace_range(at..at + len, &text[..len]);
-        for end in self
-            .command_ends
-            .iter_mut()
-            .chain(Some(&mut self.word_end).filter(|end| **end != usize::MAX))
-            .chain(Some(&mut self.empty_atom_end).filter(|end| **end != usize::MAX))
-        {
-            if *end > at + len {
-                *end += text.len() - len;
-            }
-        }
+        self.shift_ends(at + len, (text.len() - len) as isize);
         self.text.insert_str(at + len, &text[len..]);
     }
 
