@@ -96,18 +96,17 @@ impl SvgMetadata {
 }
 
 impl SvgOptions {
-    pub(super) fn metadata_for(
+    /// Validate the options, then make `check` of the compact tree: the one
+    /// check of an SVG entry point.
+    pub(super) fn metadata_checked(
         &self,
         expr: &CompactExpr,
         limits: &SvgLimits,
+        check: super::AstCheck,
     ) -> Result<Arc<SvgMetadata>> {
         self.render.validate()?;
         reject_if_cancelled(limits)?;
-        crate::ast::validate_compact_depth_with(
-            &expr.arena,
-            expr.roots,
-            crate::ast::MAX_AST_DEPTH,
-        )?;
+        check.run(expr)?;
         self.metadata_for_validated(expr, limits)
     }
 

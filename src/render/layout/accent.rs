@@ -646,6 +646,7 @@ fn wide_bracket(
     }
 }
 
+#[inline(never)]
 pub(super) fn layout_accent(
     base: &MathNode,
     accent: char,

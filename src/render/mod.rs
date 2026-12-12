@@ -564,11 +564,14 @@ impl RenderOptions {
 /// Prepare a heap expression for repeated rendering.
 pub fn prepare_render(expr: &MathExpr, options: &RenderOptions) -> Result<PreparedRender> {
     options.validate()?;
+    // `from_math_expr` checks the heap tree, which bounds its compaction. The
+    // arena it builds is a tree but may be a level deeper (attributes).
     let compact = Arc::new(CompactExpr::from_math_expr(expr)?);
-    prepare_render_with_source(
+    prepare_render_checked(
         &compact,
         options,
         Some(SvgSource::compact(Arc::clone(&compact))),
+        AstCheck::Compacted,
     )
 }
 
@@ -585,8 +588,74 @@ pub(crate) fn prepare_render_with_source(
     options: &RenderOptions,
     source: Option<Arc<SvgSource>>,
 ) -> Result<PreparedRender> {
+    prepare_render_checked(expr, options, source, AstCheck::Graph)
+}
+
+/// Which check a render entry point still owes its compact tree.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AstCheck {
+    /// A caller-owned arena: the graph check
+    /// ([`validate_compact_depth_with`](crate::ast::validate_compact_depth_with)).
+    Graph,
+    /// An arena the entry point compacted from a heap tree it checked with
+    /// [`validate_ast_depth`](crate::ast::validate_ast_depth). Compaction
+    /// makes a tree with valid handles, but it can add a level (a node's
+    /// attributes wrap it), so only the depth walk
+    /// ([`validate_trusted_depth`](crate::ast::validate_trusted_depth)) is left.
+    Compacted,
+}
+
+impl AstCheck {
+    fn run(self, expr: &CompactExpr) -> Result<()> {
+        match self {
+            Self::Graph => crate::ast::validate_compact_depth_with(
+                &expr.arena,
+                expr.roots,
+                crate::ast::MAX_AST_DEPTH,
+            ),
+            Self::Compacted => crate::ast::validate_trusted_depth(
+                &expr.arena,
+                expr.roots,
+                crate::ast::MAX_AST_DEPTH,
+            ),
+        }
+    }
+}
+
+fn prepare_render_checked(
+    expr: &CompactExpr,
+    options: &RenderOptions,
+    source: Option<Arc<SvgSource>>,
+    check: AstCheck,
+) -> Result<PreparedRender> {
     options.validate()?;
-    crate::ast::validate_compact_depth_with(&expr.arena, expr.roots, crate::ast::MAX_AST_DEPTH)?;
+    let mut layout_arena = arena::LayoutArena::new();
+    let (root, display_mode) = layout_for_render(expr, options, &mut layout_arena, None, check)?;
+    Ok(PreparedRender {
+        config: crate::Config::default(),
+        source: source.unwrap_or_else(|| SvgSource::compact(Arc::new(expr.clone()))),
+        layout_arena,
+        root,
+        display_mode,
+    })
+}
+
+/// Direct raster requests borrow a pooled arena. Prepared renders retain their
+/// own arena, with the same validation and layout charge in either case.
+fn layout_for_render(
+    expr: &CompactExpr,
+    options: &RenderOptions,
+    layout_arena: &mut arena::LayoutArena,
+    output: Option<&crate::OutputLimits>,
+    check: AstCheck,
+) -> Result<(arena::LayoutBoxId, bool)> {
+    // The entry point's check of the compact tree. The graph check charges
+    // its scan and any expansion of shared nodes before the AST and layout
+    // charges below.
+    check.run(expr)?;
+    if let Some(output) = output {
+        output.check_cancelled()?;
+    }
     charge_compact_render_work(expr)?;
     let display_mode = options
         .display_mode
@@ -596,15 +665,10 @@ pub(crate) fn prepare_render_with_source(
     } else {
         style::MathStyle::Text
     };
-    let mut layout_arena = arena::LayoutArena::new();
-    let root = layout::LayoutBuilder::new(style, options).layout_validated(&mut layout_arena, expr);
-    Ok(PreparedRender {
-        config: crate::Config::default(),
-        source: source.unwrap_or_else(|| SvgSource::compact(Arc::new(expr.clone()))),
-        layout_arena,
-        root,
-        display_mode,
-    })
+    layout_arena.clear();
+    // Either check bounded depth by `MAX_AST_DEPTH`.
+    let root = layout::LayoutBuilder::new(style, options).layout_validated(layout_arena, expr);
+    Ok((root, display_mode))
 }
 
 impl PreparedRender {
@@ -771,16 +835,9 @@ impl PreparedRender {
         limits: &raster::RasterRequestLimits,
     ) -> Result<Vec<u8>> {
         options.validate()?;
-        self.charge_output_work()?;
         self.validate_options(&options.render)?;
-        raster::rasterize_layout_arena_with_output(
-            &self.layout_arena,
-            self.root,
-            options,
-            &limits.pixels(),
-            limits.output(),
-        )
-        .map(|(image, _)| image)
+        raster::render_layout(&self.layout_arena, self.root, options, limits, false)
+            .map(|(image, _)| image)
     }
 
     /// Emit a raster image and report missing glyphs and unsupported colors.
@@ -833,22 +890,8 @@ impl PreparedRender {
         limits: &raster::RasterRequestLimits,
     ) -> Result<(Vec<u8>, Vec<Diagnostic>)> {
         options.validate()?;
-        self.charge_output_work()?;
         self.validate_options(&options.render)?;
-        let mut diagnostics = raster::raster_diagnostics_arena(
-            &self.layout_arena,
-            self.root,
-            &options.render.fg_color,
-        );
-        let (image, warning) = raster::rasterize_layout_arena_with_output(
-            &self.layout_arena,
-            self.root,
-            options,
-            &limits.pixels(),
-            limits.output(),
-        )?;
-        diagnostics.extend(warning);
-        Ok((image, diagnostics))
+        raster::render_layout(&self.layout_arena, self.root, options, limits, true)
     }
 
     /// Emit PNG bytes using the supplied raster settings.
@@ -995,13 +1038,15 @@ fn render_heap_svg(
     let compact = CompactExpr::from_math_expr_after_validation(expr)?;
     if crate::ast::has_attributes(expr) {
         return if diagnostics {
-            render_to_svg_compact_with_options_and_limits_and_diagnostics(&compact, options, limits)
+            render_compact_svg_with_diagnostics(&compact, options, limits, AstCheck::Compacted)
         } else {
-            render_to_svg_compact_with_options_and_limits(&compact, options, limits)
+            render_svg_in_arena(&compact, options, limits, None, AstCheck::Compacted)
                 .map(|s| (s, Vec::new()))
         };
     }
-    let metadata = options.metadata_for(&compact, limits)?;
+    // `validate_ast_depth` above bounds the heap layout. The compact tree is
+    // for the metadata only, and is checked as such.
+    let metadata = options.metadata_checked(&compact, limits, AstCheck::Compacted)?;
     charge_heap_render_work(expr)?;
     let style = if options.render.is_display(expr) {
         style::MathStyle::Display
@@ -1045,8 +1090,7 @@ pub fn render_to_svg_text(expr: &MathExpr, options: &RenderOptions) -> Result<St
 
 /// Render an SVG using the backend and document metadata in `options`.
 pub fn render_to_svg_with_options(expr: &MathExpr, options: &SvgOptions) -> Result<String> {
-    let compact = CompactExpr::from_math_expr(expr)?;
-    render_to_svg_compact_with_options(&compact, options)
+    render_to_svg_with_options_and_limits(expr, options, &SvgLimits::default())
 }
 
 /// Render a compact expression to SVG with metadata and compositing options.
@@ -1065,8 +1109,9 @@ pub fn render_to_svg_with_options_and_limits(
     limits: &SvgLimits,
 ) -> Result<String> {
     reject_if_cancelled(limits)?;
+    // `from_math_expr` checks the heap tree; see `AstCheck::Compacted`.
     let compact = CompactExpr::from_math_expr(expr)?;
-    render_to_svg_compact_with_options_and_limits(&compact, options, limits)
+    render_svg_in_arena(&compact, options, limits, None, AstCheck::Compacted)
 }
 
 /// Render SVG with metadata and a byte/cancellation budget.
@@ -1075,7 +1120,7 @@ pub fn render_to_svg_compact_with_options_and_limits(
     options: &SvgOptions,
     limits: &SvgLimits,
 ) -> Result<String> {
-    render_svg_in_arena(expr, options, limits, None)
+    render_svg_in_arena(expr, options, limits, None, AstCheck::Graph)
 }
 
 /// Render an immutable expression already validated by a reader.
@@ -1097,8 +1142,9 @@ fn render_svg_in_arena(
     options: &SvgOptions,
     limits: &SvgLimits,
     arena: Option<&mut arena::LayoutArena>,
+    check: AstCheck,
 ) -> Result<String> {
-    let metadata = options.metadata_for(expr, limits)?;
+    let metadata = options.metadata_checked(expr, limits, check)?;
     layout_compact_svg(expr, &options.render, arena, |layout| {
         layout.emit(options, &metadata, limits)
     })
@@ -1111,7 +1157,16 @@ pub(crate) fn render_to_svg_compact_with_options_and_limits_and_diagnostics(
     options: &SvgOptions,
     limits: &SvgLimits,
 ) -> Result<(String, Vec<Diagnostic>)> {
-    let metadata = options.metadata_for(expr, limits)?;
+    render_compact_svg_with_diagnostics(expr, options, limits, AstCheck::Graph)
+}
+
+fn render_compact_svg_with_diagnostics(
+    expr: &CompactExpr,
+    options: &SvgOptions,
+    limits: &SvgLimits,
+    check: AstCheck,
+) -> Result<(String, Vec<Diagnostic>)> {
+    let metadata = options.metadata_checked(expr, limits, check)?;
     layout_compact_svg(expr, &options.render, None, |layout| {
         let output = layout.emit(options, &metadata, limits)?;
         let diagnostics =
@@ -1122,9 +1177,8 @@ pub(crate) fn render_to_svg_compact_with_options_and_limits_and_diagnostics(
 
 /// Render a text SVG with metadata and compositing options.
 pub fn render_to_svg_text_with_options(expr: &MathExpr, options: &SvgOptions) -> Result<String> {
-    let compact = CompactExpr::from_math_expr(expr)?;
     let options = options.clone().with_mode(SvgMode::Text);
-    render_to_svg_compact_with_options(&compact, &options)
+    render_to_svg_with_options_and_limits(expr, &options, &SvgLimits::default())
 }
 
 /// Render a compact text SVG with metadata and compositing options.
@@ -1246,6 +1300,7 @@ pub fn render_to_svg_text_compact_arena(
         &SvgOptions::new(options.clone()).with_mode(SvgMode::Text),
         &SvgLimits::default(),
         Some(layout_arena),
+        AstCheck::Graph,
     )
 }
 
@@ -1458,6 +1513,7 @@ pub fn render_to_svg_standalone_compact_arena(
         &SvgOptions::new(options.clone()),
         &SvgLimits::default(),
         Some(layout_arena),
+        AstCheck::Graph,
     )
 }
 

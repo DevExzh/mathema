@@ -17,6 +17,13 @@ mod dangerous;
 mod decimal;
 /// Explicit lengths: the rule thickness of a fraction.
 pub mod length;
+mod limits;
+#[cfg(feature = "render")]
+pub(crate) use limits::stack_decoration_math;
+pub(crate) use limits::{
+    Decoration, brace_side, brace_side_math, decoration, is_limit_operator, is_limit_operator_math,
+    stack_decoration,
+};
 /// Structural normalization passes over the AST.
 pub mod normalize;
 #[cfg(feature = "serde")]
@@ -1739,34 +1746,6 @@ fn depth_error(limit: usize) -> crate::error::Error {
     }
 }
 
-/// The side of a horizontal brace or bracket over or under its base
-/// (`\overbrace`, `\underbracket`), an operator whose scripts are limits.
-pub(crate) fn brace_side(arena: &arena::AstArena, id: compact::NodeId) -> Option<AccentPosition> {
-    use compact::CompactNode;
-    let is = |id, brace| matches!(*arena.node(id), CompactNode::Symbol(_, sid) if arena.str_val(sid) == brace);
-    let (position, brace) = match *arena.node(id) {
-        CompactNode::Overscript { over, .. } => (AccentPosition::Above, is(over, "\u{23DE}")),
-        CompactNode::Underscript { under, .. } => (AccentPosition::Below, is(under, "\u{23DF}")),
-        CompactNode::Accent {
-            accent,
-            position,
-            wide,
-            ..
-        } => (
-            position,
-            matches!(
-                (accent, position, wide),
-                ('\u{23DE}', AccentPosition::Above, _)
-                    | ('\u{23DF}', AccentPosition::Below, _)
-                    | ('\u{23B4}', AccentPosition::Above, true)
-                    | ('\u{23B5}', AccentPosition::Below, true)
-            ),
-        ),
-        _ => return None,
-    };
-    brace.then_some(position)
-}
-
 /// The direct children of a compact node, in the order the depth validator
 /// visits them (fence `Middle` separators and absent optional slots are
 /// skipped; array column alignments are not children).
@@ -1985,6 +1964,12 @@ fn scan_charge(stored: usize) -> usize {
     stored / 4
 }
 
+/// What a whole pass charges before [`charge_expansion`]: the larger of the
+/// scan of the stored nodes and a consumer's walk of a tree.
+fn check_charge(stored: usize, expanded: Expansion, capacity: Expansion) -> usize {
+    scan_charge(stored).max(scan_charge(expanded.nodes.min(capacity.nodes) as usize))
+}
+
 /// Charge the occurrences a consumer will visit beyond the stored size: zero
 /// for a tree, and for a node shared only as a leaf (table padding).
 fn charge_expansion(expanded: Expansion, capacity: Expansion) -> crate::Result<()> {
@@ -2020,7 +2005,13 @@ pub(crate) fn validate_compact_graph(
         && root.roots == roots
     {
         check_expansion(root.expanded, memo.arena.capacity, depth, nodes)?;
-        // The pass is free now, but what a consumer expands is not.
+        // The pass is free now, but a request is charged as if it ran: the
+        // same tree costs the same on every route, cached or not.
+        crate::error::request_checkpoint(check_charge(
+            memo.arena.stored,
+            root.expanded,
+            memo.arena.capacity,
+        ))?;
         charge_expansion(root.expanded, memo.arena.capacity)?;
         return Ok(root.shared);
     }

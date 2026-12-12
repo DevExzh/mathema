@@ -539,9 +539,6 @@ fn center_glyph_on_axis(glyph: LayoutBox, ctx: &LayoutCtx) -> LayoutBox {
     }
 }
 
-/// Maximum recursion depth for layout to prevent stack overflow on adversarial input.
-const MAX_LAYOUT_DEPTH: u32 = 128;
-
 // BIG_OP_DISPLAY_SCALE removed: display-mode operators now use per-operator
 // scale factors from metrics::display_op_scale() matching KaTeX Size2/Size1 ratios.
 
@@ -610,7 +607,6 @@ struct LayoutCtx<'a> {
     style: MathStyle,
     params: TexParams,
     options: &'a RenderOptions,
-    depth: u32,
     size_scale: f64,
     /// The size of ordinary text in points, for sizes in points.
     base_pt: f32,
@@ -640,7 +636,6 @@ impl<'a> LayoutCtx<'a> {
             style,
             params: TexParams::for_size_class(style.size_class()),
             options: self.options,
-            depth: self.depth,
             size_scale: self.size_scale,
             base_pt: self.base_pt,
             display_choice: false,
@@ -682,50 +677,25 @@ impl<'a> LayoutCtx<'a> {
         next
     }
 
-    /// The context of a node with attributes. A size is that of its text
-    /// whatever the style.
-    fn with_attrs(&self, attrs: &crate::ast::NodeAttrs) -> LayoutCtx<'a> {
-        let mut next = self.clone();
-        if let Some(size) = attrs.size {
-            next.size_scale = size.scale(f64::from(self.base_pt)) / self.style.size_multiplier();
-        }
-        next
-    }
-
     fn with_switch(&self, marker: u8) -> LayoutCtx<'a> {
         let mut next = self.with_style(MathStyle::from_switch(marker));
         next.display_choice = MathStyle::marker_is_display(marker);
         next
     }
-
-    /// Return a new context with incremented depth for recursion tracking.
-    fn deeper(&self) -> LayoutCtx<'a> {
-        LayoutCtx {
-            style: self.style,
-            params: self.params,
-            options: self.options,
-            depth: self.depth + 1,
-            size_scale: self.size_scale,
-            base_pt: self.base_pt,
-            display_choice: self.display_choice,
-            font_math_box: self.font_math_box,
-            styled_face: self.styled_face,
-        }
-    }
 }
 
-// ── Stretchy decoration SVG path helpers ──────────────────────────────
-
-/// Entry point: layout an entire math expression.
+/// Lay out a heap expression, rejecting over-depth input before recursion.
 pub fn layout_expr(
     expr: &MathExpr,
     style: MathStyle,
     options: &RenderOptions,
 ) -> crate::Result<LayoutBox> {
-    crate::ast::validate_ast_depth(expr)?;
+    validate_ast_depth(expr)?;
     Ok(layout_expr_validated(expr, style, options))
 }
 
+/// Render entry points have already checked the AST. A root is at depth
+/// zero. Each descent to a child follows an edge counted by validation.
 pub(super) fn layout_expr_validated(
     expr: &MathExpr,
     style: MathStyle,
@@ -735,7 +705,6 @@ pub(super) fn layout_expr_validated(
         style,
         params: TexParams::for_size_class(style.size_class()),
         options,
-        depth: 0,
         size_scale: 1.0,
         base_pt: crate::ast::attrs::base_size_pt(Some(&expr.meta)) as f32,
         display_choice: false,
@@ -751,11 +720,17 @@ fn layout_row(nodes: &[MathNode], ctx: &LayoutCtx) -> LayoutBox {
 
 /// A row that the atom `before` is before, in the same list but not drawn.
 fn layout_row_after(before: Option<AtomType>, nodes: &[MathNode], ctx: &LayoutCtx) -> LayoutBox {
-    if nodes.is_empty() {
-        return LayoutBox::kern(0.0);
-    }
     if nodes.contains(&MathNode::LineBreak) {
         return layout_lines(nodes, ctx);
+    }
+    layout_row_segment(before, nodes, ctx)
+}
+
+/// A line is part of its row, so laying out a segment must not re-enter
+/// the row dispatcher with another full row frame on the stack.
+fn layout_row_segment(before: Option<AtomType>, nodes: &[MathNode], ctx: &LayoutCtx) -> LayoutBox {
+    if nodes.is_empty() {
+        return LayoutBox::kern(0.0);
     }
 
     let mut children = Vec::with_capacity(nodes.len() * 2);
@@ -852,7 +827,7 @@ fn layout_lines(nodes: &[MathNode], ctx: &LayoutCtx) -> LayoutBox {
     // A size declaration lasts past the break.
     let mut line_ctx = ctx.clone();
     for nodes in nodes.split(|node| matches!(node, MathNode::LineBreak)) {
-        let line = layout_row(nodes, &line_ctx);
+        let line = layout_row_segment(None, nodes, &line_ctx);
         for node in nodes {
             if let MathNode::SizeSwitch(idx) = node {
                 line_ctx.size_scale = size_scale_factor(*idx);
@@ -878,12 +853,26 @@ fn layout_lines(nodes: &[MathNode], ctx: &LayoutCtx) -> LayoutBox {
     }
 }
 
-fn layout_node(node: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
-    // Guard against stack overflow from deeply nested input (e.g. \frac{\frac{...}{...}}{...})
-    if ctx.depth >= MAX_LAYOUT_DEPTH {
-        return LayoutBox::kern(0.0);
+/// One frame of this function (and of [`layout_node_arena`]) is spent per
+/// nesting level. The arm helpers that recurse back into it are
+/// `#[inline(never)]`: inlined, their locals tripled this frame in release
+/// builds (`tests/stack_budget.rs`).
+fn layout_node(mut node: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
+    // Attributes are stored beside compact nodes. Consume the heap wrappers
+    // in this frame too, with the innermost explicit size taking precedence.
+    let mut size = None;
+    while let MathNode::Attributed { attrs, content } = node {
+        size = attrs.size.or(size);
+        node = content;
     }
-    let ctx = &ctx.deeper();
+    let mut local;
+    let ctx = if let Some(size) = size {
+        local = ctx.clone();
+        local.size_scale = size.scale(f64::from(ctx.base_pt)) / ctx.style.size_multiplier();
+        &local
+    } else {
+        ctx
+    };
     match node {
         MathNode::Number(_)
         | MathNode::Identifier(_)
@@ -974,7 +963,7 @@ fn layout_node(node: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
         MathNode::StyleSwitch(_) | MathNode::SizeSwitch(_) | MathNode::LineBreak => {
             LayoutBox::kern(0.0)
         },
-        MathNode::Attributed { attrs, content } => layout_node(content, &ctx.with_attrs(attrs)),
+        MathNode::Attributed { .. } => unreachable!("attributes already applied"),
     }
 }
 
@@ -1122,10 +1111,10 @@ fn layout_limits_node(node: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
             over,
             movable_limits,
         } => {
-            if let Some((op, color, limits)) = painted_nary(base, *movable_limits) {
+            if let Some((op, color, limits)) = painted_nary(base, *movable_limits, ctx.style) {
                 return layout_nary(
                     op,
-                    Some(color),
+                    color,
                     None,
                     Some(over.as_ref()),
                     &MathNode::Row(Vec::new()),
@@ -1144,10 +1133,10 @@ fn layout_limits_node(node: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
             under,
             movable_limits,
         } => {
-            if let Some((op, color, limits)) = painted_nary(base, *movable_limits) {
+            if let Some((op, color, limits)) = painted_nary(base, *movable_limits, ctx.style) {
                 return layout_nary(
                     op,
-                    Some(color),
+                    color,
                     Some(under.as_ref()),
                     None,
                     &MathNode::Row(Vec::new()),
@@ -1167,10 +1156,10 @@ fn layout_limits_node(node: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
             over,
             movable_limits,
         } => {
-            if let Some((op, color, limits)) = painted_nary(base, *movable_limits) {
+            if let Some((op, color, limits)) = painted_nary(base, *movable_limits, ctx.style) {
                 return layout_nary(
                     op,
-                    Some(color),
+                    color,
                     Some(under.as_ref()),
                     Some(over.as_ref()),
                     &MathNode::Row(Vec::new()),
@@ -1694,17 +1683,17 @@ impl<'a> LayoutBuilder<'a> {
         Self { style, options }
     }
 
-    /// Layout a compact expression into the arena. Returns the root box ID.
-    /// Validates the complete expression before modifying the layout arena.
+    /// Lay out a compact expression, checking depth before allocating any boxes.
     pub fn layout(
         &self,
         arena: &mut LayoutArena,
         expr: &CompactExpr,
     ) -> crate::Result<LayoutBoxId> {
-        crate::ast::validate_compact_depth(&expr.arena, expr.roots)?;
+        validate_compact_depth(&expr.arena, expr.roots)?;
         Ok(self.layout_validated(arena, expr))
     }
 
+    /// As in [`layout_expr_validated`], renderers already validated this tree.
     pub(super) fn layout_validated(
         &self,
         arena: &mut LayoutArena,
@@ -1714,7 +1703,6 @@ impl<'a> LayoutBuilder<'a> {
             style: self.style,
             params: TexParams::for_size_class(self.style.size_class()),
             options: self.options,
-            depth: 0,
             size_scale: 1.0,
             base_pt: crate::ast::attrs::base_size_pt(expr.meta.as_deref()) as f32,
             glyph_scale: 1.0,
@@ -1731,7 +1719,6 @@ struct ArenaLayoutCtx<'a> {
     style: MathStyle,
     params: TexParams,
     options: &'a RenderOptions,
-    depth: u32,
     size_scale: f64,
     /// The size of ordinary text in points, for sizes in points.
     base_pt: f32,
@@ -1759,7 +1746,6 @@ impl<'a> ArenaLayoutCtx<'a> {
             style,
             params: TexParams::for_size_class(style.size_class()),
             options: self.options,
-            depth: self.depth,
             size_scale: self.size_scale,
             base_pt: self.base_pt,
             glyph_scale: 1.0,
@@ -1817,21 +1803,6 @@ impl<'a> ArenaLayoutCtx<'a> {
         let mut next = self.with_style(MathStyle::from_switch(marker));
         next.display_choice = MathStyle::marker_is_display(marker);
         next
-    }
-
-    fn deeper(&self) -> ArenaLayoutCtx<'a> {
-        ArenaLayoutCtx {
-            style: self.style,
-            params: self.params,
-            options: self.options,
-            depth: self.depth + 1,
-            size_scale: self.size_scale,
-            base_pt: self.base_pt,
-            glyph_scale: 1.0,
-            display_choice: self.display_choice,
-            font_math_box: self.font_math_box,
-            styled_face: self.styled_face,
-        }
     }
 }
 
@@ -2450,11 +2421,8 @@ fn layout_node_arena(
     arena: &mut LayoutArena,
     ctx: &ArenaLayoutCtx,
 ) -> LayoutBoxId {
-    if ctx.depth >= MAX_LAYOUT_DEPTH {
-        return arena.alloc(ArenaLayoutBox::kern(0.0));
-    }
-    let mut ctx = ctx.deeper();
-    if let Some(attrs) = ast.attrs(id) {
+    let local;
+    let ctx = if let Some(attrs) = ast.attrs(id) {
         // The size of a node that sets its content in a style of its own
         // is in that style.
         let style = match *ast.node(id) {
@@ -2486,9 +2454,18 @@ fn layout_node_arena(
             ),
             _ => None,
         };
-        ctx = ctx.with_attrs(attrs, style);
-    }
-    let ctx = &ctx;
+        local = ctx.with_attrs(attrs, style);
+        &local
+    } else if ctx.glyph_scale != 1.0 {
+        // A parent's glyph size applies only to its own sign.
+        local = ArenaLayoutCtx {
+            glyph_scale: 1.0,
+            ..*ctx
+        };
+        &local
+    } else {
+        ctx
+    };
     match *ast.node(id) {
         CompactNode::Number(sid) => match ctx.styled_face {
             Some(style) => layout_styled_node_arena(style, ast, id, arena, ctx),
@@ -2551,13 +2528,9 @@ fn layout_node_arena(
         // colour, followed by its possible arguments.
         CompactNode::UndefinedCommand { name, arguments } => {
             let text = layout_text_run_arena(ast.str_val(name), arena, ctx, false, None);
-            let mut result =
+            let label =
                 layout_color_arena(crate::ast::undefined::UNDEFINED_COMMAND_COLOR, text, arena);
-            for &group in ast.children(arguments) {
-                let argument = layout_node_arena(ast, group, arena, ctx);
-                result = build_hbox_arena(result, argument, 0.0, arena);
-            }
-            result
+            layout_arguments_arena(label, ast, arguments, arena, ctx)
         },
         CompactNode::Fenced {
             open,
@@ -2581,11 +2554,12 @@ fn layout_node_arena(
             over,
             movable_limits,
         } => {
-            if let Some((op, color, limits)) = painted_nary_c(ast, base, movable_limits) {
+            if let Some((op, color, limits)) = painted_nary_c(ast, base, movable_limits, ctx.style)
+            {
                 return layout_nary_arena(
                     ast,
                     op,
-                    Some(color),
+                    color,
                     NodeId::NONE,
                     over,
                     NodeId::NONE,
@@ -2605,11 +2579,12 @@ fn layout_node_arena(
             under,
             movable_limits,
         } => {
-            if let Some((op, color, limits)) = painted_nary_c(ast, base, movable_limits) {
+            if let Some((op, color, limits)) = painted_nary_c(ast, base, movable_limits, ctx.style)
+            {
                 return layout_nary_arena(
                     ast,
                     op,
-                    Some(color),
+                    color,
                     under,
                     NodeId::NONE,
                     NodeId::NONE,
@@ -2630,11 +2605,12 @@ fn layout_node_arena(
             over,
             movable_limits,
         } => {
-            if let Some((op, color, limits)) = painted_nary_c(ast, base, movable_limits) {
+            if let Some((op, color, limits)) = painted_nary_c(ast, base, movable_limits, ctx.style)
+            {
                 return layout_nary_arena(
                     ast,
                     op,
-                    Some(color),
+                    color,
                     under,
                     over,
                     NodeId::NONE,
@@ -2846,6 +2822,43 @@ fn layout_node_arena(
             })
         },
     }
+}
+
+/// The emitters recurse through boxes. Keep sibling arguments at one depth
+/// regardless of their number, just as for an ordinary row. Lay them all out
+/// before opening the child span so it excludes their own children.
+#[inline(never)]
+fn layout_arguments_arena(
+    label: LayoutBoxId,
+    ast: &AstArena,
+    arguments: NodeSpan,
+    arena: &mut LayoutArena,
+    ctx: &ArenaLayoutCtx,
+) -> LayoutBoxId {
+    if arguments.is_empty() {
+        return label;
+    }
+    let mut boxes = SmallVec::<[LayoutBoxId; 4]>::new();
+    boxes.push(label);
+    for &group in ast.children(arguments) {
+        boxes.push(layout_node_arena(ast, group, arena, ctx));
+    }
+    let start = arena.begin_children();
+    let (mut width, mut height, mut depth) = (0.0_f64, 0.0_f64, 0.0_f64);
+    for id in boxes {
+        arena.push_child(ArenaPositionedBox::new(width, 0.0, id));
+        let child = arena.get(id);
+        width += child.width;
+        height = height.max(child.height);
+        depth = depth.max(child.depth);
+    }
+    let children = arena.finish_children(start);
+    arena.alloc(ArenaLayoutBox {
+        width,
+        height,
+        depth,
+        kind: ArenaBoxKind::HBox { children },
+    })
 }
 
 // ── Script and fraction arena layout ─────────────────────────────────

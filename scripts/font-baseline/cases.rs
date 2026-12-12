@@ -16,3 +16,22 @@ pub(super) fn formulas() -> impl Iterator<Item = (&'static str, &'static str, Re
         (name, columns.next().unwrap(), options)
     })
 }
+
+// This module is copied into both current and historical renderers. The
+// latter return the box or ID directly. Both must produce a complete trace.
+#[allow(dead_code)]
+pub(super) trait TraceLayout<T> {
+    fn for_trace(self) -> T;
+}
+
+impl<T> TraceLayout<T> for T {
+    fn for_trace(self) -> T {
+        self
+    }
+}
+
+impl<T, E: std::fmt::Debug> TraceLayout<T> for Result<T, E> {
+    fn for_trace(self) -> T {
+        self.unwrap()
+    }
+}

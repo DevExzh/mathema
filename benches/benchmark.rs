@@ -418,8 +418,31 @@ fn bench_arena_memory(c: &mut Criterion) {
     group.finish();
 }
 
+// Large output with short individual lists. Run one case at a time
+// under /usr/bin/time -v to check the writer's peak RSS as well.
+fn bench_unicode_math_large(c: &mut Criterion) {
+    use mathema::ast::{MathExpr, MathNode, TextStyle};
+
+    let config = Config::default();
+    let mut group = c.benchmark_group("unicode_math_large");
+    for n in [2, 15] {
+        let root = MathNode::Sqrt(Box::new(MathNode::Identifier("x".repeat(60_000))));
+        let expr = MathExpr::inline(vec![root; n]);
+        group.bench_function(format!("sqrt_{n}"), |b| {
+            b.iter(|| UnicodeMathWriter::write(std::hint::black_box(&expr), &config).unwrap())
+        });
+    }
+    let text = MathNode::Text(TextStyle::Normal, "a".repeat(4_000_000));
+    let expr = MathExpr::inline(vec![text]);
+    group.bench_function("text_4m", |b| {
+        b.iter(|| UnicodeMathWriter::write(std::hint::black_box(&expr), &config).unwrap())
+    });
+    group.finish();
+}
+
 criterion_group!(
     benches,
+    bench_unicode_math_large,
     bench_latex_parse,
     bench_latex_write,
     bench_mathml_write,
@@ -433,8 +456,44 @@ criterion_group!(
     bench_ast_traversal,
     bench_arena_memory,
     bench_render_svg,
+    bench_render_raster,
 );
 criterion_main!(benches);
+
+#[cfg(feature = "raster")]
+fn bench_render_raster(c: &mut Criterion) {
+    use mathema::{ImageFormat, RasterOptions, from_latex, render_to_image};
+    use std::hint::black_box;
+
+    let parsed = from_latex(QUADRATIC).unwrap();
+    let heap = parsed.expr();
+    let limits = mathema::RasterLimits::default();
+    let mut group = c.benchmark_group("render_raster");
+    for (name, format) in [("png", ImageFormat::Png), ("jpeg", ImageFormat::Jpeg)] {
+        let options = RasterOptions::default().with_format(format);
+        group.bench_function(format!("heap/{name}"), |b| {
+            b.iter(|| render_to_image(black_box(&heap), &options).unwrap())
+        });
+        group.bench_function(format!("compact/{name}"), |b| {
+            b.iter(|| {
+                black_box(&parsed)
+                    .to_image_with_limits(&options, &limits)
+                    .unwrap()
+            })
+        });
+        group.bench_function(format!("diagnostics/{name}"), |b| {
+            b.iter(|| {
+                black_box(&parsed)
+                    .to_image_with_diagnostics_and_limits(&options, &limits)
+                    .unwrap()
+            })
+        });
+    }
+    group.finish();
+}
+
+#[cfg(not(feature = "raster"))]
+fn bench_render_raster(_c: &mut Criterion) {}
 
 #[cfg(feature = "render")]
 fn bench_render_svg(c: &mut Criterion) {

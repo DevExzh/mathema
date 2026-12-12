@@ -54,8 +54,16 @@ A check is one pass over the stored nodes. It charges a `RequestControl` a
 quarter unit per stored node or per reachable occurrence, whichever are
 more, plus one unit per occurrence beyond the stored size, which only
 sharing creates. The result is kept with the arena until a mutable access to
-a node or an append, so checking the same unchanged expression again charges
-only that last part.
+a node or an append, so checking the same unchanged expression again skips
+the pass. It still charges the same: a request costs the same whether or not
+an earlier call checked its tree, so a prepared render and a direct one of the
+same expression meet a work limit at the same unit.
+
+Render entry points make one check of the tree they lay out: the graph check
+for a compact expression, or, for a heap expression, the heap depth check
+followed by a depth walk of the arena it compacts to (compaction can add a
+level for a node's attributes). The check comes before the AST and layout
+charges of the render.
 
 `AstArena::add_attrs` follows only lists and table cells and checks only
 that path. An operation on one node (`CompactVisitor::visit_root`,
@@ -150,6 +158,14 @@ let mathml = convert_with_control_and_limits(
 Ok::<(), mathema::Error>(())
 ```
 
+For PNG and JPEG, put the render call inside `RequestControl::scope` to
+apply its work ceiling. `RasterRequestLimits::with_request_control` shares
+the cancellation flag alone. Direct rendering charges the AST before
+layout, then the resulting boxes and child references before diagnostics
+or painting. A prepared render pays the first charge during preparation
+and the second for each output. Include preparation in the scope to
+budget both. Layout itself runs as one step between checkpoints.
+
 ## Serde
 
 With the `serde` feature, ordinary `Deserialize` calls use `Config::default()`
@@ -169,6 +185,10 @@ pixel plus 64 KiB. Set `Config::with_max_output_bytes(Some(n))` for a fixed
 budget or pass `None` for unlimited bytes. Explicit per-call limits take
 precedence. The low-level layout emitters `emit_svg` and `emit_svg_arena`
 return `Result<String>`.
+
+The encoded-byte limit applies to the image file. Peak memory also includes
+the layout, the four-byte-per-pixel canvas and encoder scratch space. PNG
+and JPEG convert pixels in place in the canvas buffer.
 
 Set the raster area with `Config::with_max_pixels(n)` or
 `RasterLimits::with_max_pixels(n)`. `RasterLimits::unlimited()` lifts the

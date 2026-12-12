@@ -2272,7 +2272,7 @@ fn round_trip_script_base_tokens() {
             r"{{}^{\prime}\Re^{\prime\prime}}|^{\prime}",
         ),
         ("-'", r"-^{\prime}"),
-        ("\u{2212}'", r"{\mathord{-}}^{\prime}"),
+        ("\u{2212}'", r"\mathord{-}^{\prime}"),
         (r"\middle-'", r"-^{\prime}"),
         ("a/+_2'", r"a/+_{2}^{\prime}"),
         ("a/d_2'", r"a/d_{2}^{\prime}"),
@@ -5478,12 +5478,12 @@ fn bare_integrals_read_as_movable_limits() {
 }
 
 /// A limit of `\intop` that is only zero-width glue (`\mkern0mu`, or a
-/// `\mkern` without a dimension, read as zero) is no set limit: the writer
-/// writes it as nothing, so it reads as an empty one, and the integral is
-/// the n-ary node `\intop_{}` is. Beside a set limit it is the empty group
-/// it is written as.
+/// `\mkern` without a dimension, read as zero) is set as the empty limit
+/// `{}` is: TeX makes the same box of `\intop_{\kern0pt}x` and
+/// `\intop_{}x`, with an empty limit below the sign in display style. It
+/// reads as that empty group, which the writer writes `{}`.
 #[test]
-fn zero_width_limit_of_bare_integral_is_not_set() {
+fn zero_width_limit_of_bare_integral_is_the_empty_limit() {
     let config = Config::default();
     let read = |input: &str| {
         let mut parsed = LatexReader::parse_compact(input, &config).unwrap();
@@ -5491,34 +5491,55 @@ fn zero_width_limit_of_bare_integral_is_not_set() {
         let written = LatexWriter::write_compact(&parsed.expr, &config).unwrap();
         (parsed.expr.to_math_expr().unwrap().into_nodes(), written)
     };
+    let empty = |limit: &MathNode| matches!(limit, MathNode::Row(row) if row.is_empty());
     for (input, written) in [
-        (r"\intop_{\mkern0mu}x", r"\int x"),
-        (r"\intop_{\kern0pt\kern0pt}", r"\int"),
-        (r"\intop^{\hspace{0pt}}", r"\int"),
-        (r"\int\displaylimits_{\mkern0mu}^{\kern0pt}", r"\int"),
-        (r"d\intop_\mkern-x", r"d\int {-}x"),
+        (r"\intop_{\mkern0mu}x", r"\intop_{}x"),
+        (r"\intop_{\kern0pt\kern0pt}", r"\intop_{}"),
+        (r"\intop^{\hspace{0pt}}", r"\intop^{}"),
+        (
+            r"\int\displaylimits_{\mkern0mu}^{\kern0pt}",
+            r"\intop_{}^{}",
+        ),
+        (r"d\intop_\mkern-x", r"d\intop_{}- x"),
     ] {
         let (tree, once) = read(input);
         assert!(
-            matches!(
-                tree.as_slice(),
-                [.., MathNode::Nary { .. }, _] | [.., MathNode::Nary { .. }]
-            ),
+            tree.iter().any(|node| match node {
+                MathNode::Underscript {
+                    under,
+                    movable_limits: true,
+                    ..
+                } => empty(under),
+                MathNode::Overscript {
+                    over,
+                    movable_limits: true,
+                    ..
+                } => empty(over),
+                MathNode::UnderOver {
+                    under,
+                    over,
+                    movable_limits: true,
+                    ..
+                } => empty(under) && empty(over),
+                _ => false,
+            }),
             "{input}: {tree:?}"
         );
         assert_eq!(once, written, "{input}");
-        assert_eq!(read(&once).1, once, "{input}");
+        let (again, twice) = read(&once);
+        assert_eq!(twice, once, "{input}");
+        assert_eq!(again, tree, "{input}");
     }
-    // Beside a set limit, an empty group, as `\intop_{}^b` reads.
+    // Beside a set limit too.
     let (tree, once) = read(r"\intop_{\kern0pt}^{b}");
     assert_eq!(once, r"\intop_{}^b");
     assert_eq!(read(&once).0, tree);
     assert!(
         matches!(&tree[..], [MathNode::UnderOver { under, movable_limits: true, .. }]
-            if matches!(&**under, MathNode::Row(row) if row.is_empty())),
+            if empty(under)),
         "{tree:?}"
     );
-    // A nonzero glue limit is still set.
+    // A nonzero glue limit is kept as it is.
     assert_eq!(read(r"\intop_{\,}").1, r"\intop_{\,}");
 }
 

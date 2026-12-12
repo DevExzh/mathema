@@ -832,6 +832,13 @@ fn is_effectively_empty_math(node: &MathNode) -> bool {
 /// AST so the two normalization paths stay equivalent.
 fn flatten_empty_script_math(node: &mut MathNode) {
     let is_candidate = match node {
+        MathNode::Subscript { base, .. }
+        | MathNode::Superscript { base, .. }
+        | MathNode::SubSup { base, .. }
+            if is_limit_base_math(base) =>
+        {
+            false
+        },
         MathNode::Subscript { sub, .. } => is_effectively_empty_math(sub),
         MathNode::Superscript { sup, .. } => is_effectively_empty_math(sup),
         MathNode::SubSup { .. } => true,
@@ -1266,6 +1273,7 @@ pub(crate) fn tree_for_rewrite(expr: &CompactExpr, shared: bool) -> crate::Resul
 /// does not scan unreachable arena slots or clone the expression. Callers must
 /// establish that all handles, spans and strings are valid before using it.
 pub(crate) fn normalize_compact_expr_trusted(expr: &mut CompactExpr) -> crate::error::Result<()> {
+    settle_blank_limits(&mut expr.arena, expr.roots);
     expr.roots = normalize_compact_span(&mut expr.arena, expr.roots, 0).map_err(|error| *error)?;
     expr.roots = open_lone_group(&expr.arena, expr.roots);
     expr.drop_unreachable_attrs();
@@ -1277,6 +1285,7 @@ pub(crate) fn normalize_compact_expr_trusted(expr: &mut CompactExpr) -> crate::e
 pub(crate) fn normalize_compact_expr_keeping_identifiers(
     expr: &mut CompactExpr,
 ) -> crate::error::Result<()> {
+    settle_blank_limits(&mut expr.arena, expr.roots);
     expr.roots = normalize_compact_span_with_identifiers(
         &mut expr.arena,
         expr.roots,
@@ -1302,6 +1311,7 @@ pub(crate) fn normalize_compact_expr_keeping_identifiers(
 pub(crate) fn normalize_compact_expr_leading_scripts(
     expr: &mut CompactExpr,
 ) -> crate::error::Result<()> {
+    settle_blank_limits(&mut expr.arena, expr.roots);
     expr.roots = normalize_compact_span_with_identifiers(
         &mut expr.arena,
         expr.roots,
@@ -1393,6 +1403,7 @@ pub(crate) fn math_expr_needs_compact_write(expr: &MathExpr, attributes: bool) -
 pub(crate) fn normalize_compact_expr_for_markup(
     expr: &mut CompactExpr,
 ) -> crate::error::Result<()> {
+    settle_blank_limits(&mut expr.arena, expr.roots);
     // Scoping is skipped in an arena without a switch or color.
     debug_assert!(
         expr.arena.has_switches() || !expr.arena.scan_switches(),
@@ -1418,6 +1429,7 @@ pub(crate) fn normalize_compact_expr_for_markup(
 pub(crate) fn normalize_compact_expr_opening_arguments(
     expr: &mut CompactExpr,
 ) -> crate::error::Result<()> {
+    settle_blank_limits(&mut expr.arena, expr.roots);
     expr.roots = normalize_compact_span_with_identifiers(
         &mut expr.arena,
         expr.roots,
@@ -2778,6 +2790,93 @@ fn normalize_compact_node_leading_only(arena: &mut AstArena, id: NodeId, depth: 
     Ok(())
 }
 
+/// Whether `base` is a large operator (`\sum`, `\lim`, `\mathop{…}`,
+/// `\operatorname*{…}`), whose scripts are its limits. A present limit is
+/// set even when it is empty, as TeX sets it (`\lim_{}x` has an empty limit
+/// below it in display style, 7pt deeper than `\lim x`), so its script
+/// node is kept. A horizontal brace is one too (`\underbrace` is a
+/// `\mathop`). A coloured operator (`{\color{red}\sum}_{}`) is a group,
+/// an ordinary atom in TeX, whose scripts are no limits.
+pub(crate) fn is_limit_base(arena: &AstArena, mut base: NodeId) -> bool {
+    while let CompactNode::Row(span) = *arena.node(base)
+        && let &[only] = arena.children(span)
+    {
+        base = only;
+    }
+    is_limit_operator(arena.node(base)) || crate::ast::brace_side(arena, base).is_some()
+}
+
+/// Drop the line breaks and style switches from every limit that draws
+/// nothing (only empty groups, zero-width glue, invisible operators and
+/// such controls; see [`crate::latex::blank_limit`]), as the LaTeX reader
+/// does when it reads a limit: `<munder><mo>∑</mo><mrow><mspace
+/// linebreak="newline"/></mrow></munder>` is `\sum_{}`. The invisible
+/// operators stay. A limit with anything visible in it, and a line break
+/// anywhere else, is left alone. A limit is a script of a limit base
+/// ([`is_limit_base`]), a stack label over or under one, or a script of an
+/// n-ary operator. Every reader's tree goes through here, before it is set
+/// and before it is written.
+pub(crate) fn settle_blank_limits(arena: &mut AstArena, roots: NodeSpan) {
+    // Most trees have no line break or style switch at all.
+    if !arena
+        .nodes()
+        .iter()
+        .any(|node| matches!(node, CompactNode::Newline | CompactNode::StyleSwitch(_)))
+    {
+        return;
+    }
+    let Some(roots) = arena.try_children(roots) else {
+        return;
+    };
+    let mut seen = vec![false; arena.node_count()];
+    let mut pending: Vec<NodeId> = roots.to_vec();
+    let mut limits: Vec<NodeId> = Vec::new();
+    while let Some(id) = pending.pop() {
+        let Some(node) = arena.try_node(id) else {
+            continue;
+        };
+        if std::mem::replace(&mut seen[id.index()], true) {
+            continue;
+        }
+        let node = *node;
+        match node {
+            CompactNode::Subscript { base, sub: a }
+            | CompactNode::Superscript { base, sup: a }
+            | CompactNode::Underscript { base, under: a, .. }
+            | CompactNode::Overscript { base, over: a, .. }
+                if is_limit_base(arena, base) =>
+            {
+                limits.push(a);
+            },
+            CompactNode::SubSup { base, sub, sup }
+            | CompactNode::UnderOver {
+                base,
+                under: sub,
+                over: sup,
+                ..
+            } if is_limit_base(arena, base) => limits.extend([sub, sup]),
+            CompactNode::Nary { sub, sup, .. } => limits.extend([sub, sup]),
+            _ => {},
+        }
+        pending.extend(super::compact_children(arena, &node));
+    }
+    for limit in limits {
+        if limit.is_some() && crate::latex::blank_limit(arena, limit).is_some() {
+            crate::latex::drop_blank_controls(arena, limit);
+        }
+    }
+}
+
+/// [`is_limit_base`] for the high-level AST.
+fn is_limit_base_math(mut base: &MathNode) -> bool {
+    while let MathNode::Row(nodes) = base
+        && let [only] = nodes.as_slice()
+    {
+        base = only;
+    }
+    is_limit_operator_math(base) || crate::ast::brace_side_math(base).is_some()
+}
+
 /// If a script node's subscript and/or superscript argument is effectively
 /// empty, collapse it to its base (or to the remaining non-empty script kind).
 /// An empty script marker carries no visual or semantic information, but
@@ -2785,6 +2884,13 @@ fn normalize_compact_node_leading_only(arena: &mut AstArena, id: NodeId, depth: 
 /// re-parse.
 fn flatten_empty_script(arena: &mut AstArena, id: NodeId) {
     let node = *arena.node(id);
+    if let CompactNode::Subscript { base, .. }
+    | CompactNode::Superscript { base, .. }
+    | CompactNode::SubSup { base, .. } = node
+        && is_limit_base(arena, base)
+    {
+        return;
+    }
     let base = match node {
         CompactNode::Subscript { base, sub } if is_effectively_empty_node(arena, sub) => base,
         CompactNode::Superscript { base, sup } if is_effectively_empty_node(arena, sup) => base,

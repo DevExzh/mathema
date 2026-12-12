@@ -39,29 +39,126 @@ pub(crate) fn capture_braced(input: &str) -> Option<(&str, &str)> {
     None
 }
 
-/// Whether `limit` of an integral whose limits move with the style
-/// (`\intop_a^b`) is set: present, and more than an empty group or
-/// zero-width spaces (`\intop_{\mkern0mu}`), which the writer writes as
-/// nothing. The reader makes such an integral only when one limit is set,
-/// and the writer spells it with its limits only then.
-pub(crate) fn is_set_limit(
+/// Both kinds are written as `{}`. Only the first can be collapsed on
+/// input, since other formats (in particular MathML) keep authored symbols.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BlankLimit {
+    Empty,
+    Invisible,
+}
+
+/// A present limit can be replaced by `{}` only if the whole box is empty.
+/// Even glyphless atoms can put glue between them (`\int_{{}\mathop{}}`).
+/// Check each math list separately, including those inside wrappers, using
+/// the same all-styles spacing test as for a single run of glyphs.
+pub(crate) fn blank_limit(
     arena: &crate::ast::arena::AstArena,
     limit: crate::ast::compact::NodeId,
-) -> bool {
-    use crate::ast::compact::{CompactNode, NodeId};
-    if limit == NodeId::NONE {
-        return false;
+) -> Option<BlankLimit> {
+    use crate::ast::atoms::{
+        AtomType, classify_node_c_in, is_invisible, is_space_c, is_unspaced_list,
+    };
+    use crate::ast::compact::CompactNode;
+    use crate::ast::{SymbolKind, style::MathStyle};
+    use smallvec::SmallVec;
+    if limit.is_none() {
+        return None;
     }
-    // Rows nest as deep as the source's groups: walk them without recursion.
-    let mut pending = vec![limit];
+    let mut blank = BlankLimit::Empty;
+    // Groups may be deeply nested. Walk them without recursion.
+    let mut pending = SmallVec::<[_; 8]>::new();
+    pending.push(limit);
     while let Some(id) = pending.pop() {
         match *arena.node(id) {
-            CompactNode::Row(span) => pending.extend_from_slice(arena.children(span)),
+            CompactNode::Row(span) | CompactNode::Styled(_, span) => {
+                let children = arena.children(span);
+                if children.len() > 1 {
+                    let mut atoms = SmallVec::<[_; 8]>::new();
+                    let mut grouped_class = false;
+                    for &child in children {
+                        if !is_space_c(arena, child)
+                            && !matches!(
+                                arena.node(child),
+                                CompactNode::StyleSwitch(_) | CompactNode::Newline
+                            )
+                        {
+                            let class = classify_node_c_in(arena, child, MathStyle::Text);
+                            // Mathema can inherit the inner class of a font
+                            // or color. TeX sees an ordinary group instead.
+                            grouped_class |= class != AtomType::Ord
+                                && matches!(
+                                    arena.node(child),
+                                    CompactNode::Color { .. } | CompactNode::Styled(..)
+                                );
+                            atoms.push(class);
+                        }
+                    }
+                    if atoms.len() > 1 && (grouped_class || !is_unspaced_list(&atoms)) {
+                        return None;
+                    }
+                }
+                pending.extend_from_slice(children);
+            },
+            CompactNode::Color { content, .. }
+            | CompactNode::Phantom(content, _)
+            | CompactNode::MathAtom { content, .. } => pending.push(content),
             CompactNode::Space(width) if width.num == 0 => {},
-            _ => return true,
+            CompactNode::Text(_, text) if arena.str_val(text).is_empty() => {},
+            CompactNode::StyleSwitch(_) | CompactNode::Newline => {},
+            CompactNode::Symbol(kind, text)
+                if is_invisible(arena.str_val(text))
+                    || (kind == SymbolKind::Fence && arena.str_val(text).is_empty()) =>
+            {
+                blank = BlankLimit::Invisible;
+            },
+            _ => return None,
         }
     }
-    false
+    Some(blank)
+}
+
+/// Remove the line breaks and style switches, which draw nothing there,
+/// from every list of a limit that [`blank_limit`] found blank. Visit the
+/// lists and wrappers it visits, without recursion, and keep everything
+/// else (the invisible operators of a [`BlankLimit::Invisible`] limit).
+pub(crate) fn drop_blank_controls(
+    arena: &mut crate::ast::arena::AstArena,
+    limit: crate::ast::compact::NodeId,
+) {
+    use crate::ast::compact::{CompactNode, NodeId};
+    use smallvec::SmallVec;
+    let is_control =
+        |node: &CompactNode| matches!(node, CompactNode::Newline | CompactNode::StyleSwitch(_));
+    let mut pending = SmallVec::<[NodeId; 8]>::new();
+    let mut kept = SmallVec::<[NodeId; 8]>::new();
+    pending.push(limit);
+    while let Some(id) = pending.pop() {
+        match *arena.node(id) {
+            CompactNode::Row(span) | CompactNode::Styled(_, span) => {
+                let children = arena.children(span);
+                pending.extend_from_slice(children);
+                if !children.iter().any(|&child| is_control(arena.node(child))) {
+                    continue;
+                }
+                kept.clear();
+                kept.extend(
+                    children
+                        .iter()
+                        .copied()
+                        .filter(|&child| !is_control(arena.node(child))),
+                );
+                let new_span = arena.push_children_deferred(&kept);
+                match arena.node_mut_in_place(id) {
+                    CompactNode::Row(span) | CompactNode::Styled(_, span) => *span = new_span,
+                    _ => unreachable!(),
+                }
+            },
+            CompactNode::Color { content, .. }
+            | CompactNode::Phantom(content, _)
+            | CompactNode::MathAtom { content, .. } => pending.push(content),
+            _ => {},
+        }
+    }
 }
 
 /// Find the first closing square bracket outside TeX groups. The caller

@@ -394,7 +394,7 @@ fn generated_operator_bodies_are_stable() {
 /// MathML has no group around a body: shapes it reads as a body the LaTeX
 /// writer writes as the reader reads them, so one trip settles. Bare
 /// operators nest their bodies bare (`\int \int x`), an operator ends a body
-/// alone in a group (`{}_{(}\int {\sum}`), the bodies of an ordinary row are
+/// alone in a group (`{}_{(}\int {\sum_{}}`, with its empty limit), the bodies of an ordinary row are
 /// an atom of the operator (`{\prod a}`), tokens after a body join it as
 /// MathML joins them (`\sum 11`), and a binary atom is a body as written.
 #[test]
@@ -415,7 +415,7 @@ fn mathml_bodies_settle_in_one_trip() {
         (
             "<math><mmultiscripts><mo>∫</mo><mprescripts/><mo>(</mo><none/></mmultiscripts>\
              <munder><mo>∑</mo><mrow/></munder></math>",
-            r"{}_{(}\int {\sum}",
+            r"{}_{(}\int {\sum_{}}",
         ),
         (
             r#"<math><mrow data-mjx-texclass="ORD"><mo>∏</mo><mi>a</mi></mrow><mo>)</mo></math>"#,
@@ -423,7 +423,7 @@ fn mathml_bodies_settle_in_one_trip() {
         ),
         (
             "<math><mrow><munder><mo>∏</mo><mrow/></munder><mi>a</mi></mrow><mo>)</mo></math>",
-            r"{\prod a})",
+            r"{\prod_{} a})",
         ),
         (
             "<math><msup><mo>∑</mo><mn>1</mn></msup><mrow><mn>1</mn></mrow><mn>1</mn></math>",

@@ -118,7 +118,6 @@ pub(crate) fn is_invisible(text: &str) -> bool {
     matches!(text.as_bytes(), [0xE2, 0x81, 0xA1..=0xA4])
 }
 
-#[cfg(feature = "render")]
 /// Compact-AST version of `is_space`.
 pub(crate) fn is_space_c(arena: &AstArena, id: NodeId) -> bool {
     match *arena.node(id) {
@@ -245,16 +244,12 @@ pub(crate) fn braces_make_ordinary(arena: &AstArena, id: NodeId) -> bool {
                 }
             )
         ),
-        // The LaTeX writer braces an n-ary operator with its body under
-        // scripts (`{\int x}^{2}`), and a lone operator glyph with side
-        // scripts (`{\sum}^{2}`, `\sideset`'s), an ordinary atom already.
+        // A group around an n-ary operator and its body under
+        // scripts (`{\int x}^{2}`) is already an ordinary atom.
         CompactNode::Subscript { base, .. }
         | CompactNode::Superscript { base, .. }
         | CompactNode::SubSup { base, .. }
-            if matches!(
-                *arena.node(base),
-                CompactNode::Nary { .. } | CompactNode::Symbol(SymbolKind::LargeOp, _)
-            ) =>
+            if matches!(*arena.node(base), CompactNode::Nary { .. }) =>
         {
             false
         },
@@ -484,6 +479,11 @@ pub(crate) fn classify_node_c_depth(
             _ => None,
         }
         .unwrap_or_else(|| classify_node_c_depth(arena, base, style, depth + 1)),
+        CompactNode::UnderOver { .. }
+            if crate::ast::stack_decoration(arena, id) == Some(crate::ast::Decoration::Line) =>
+        {
+            AtomType::Ord
+        },
         CompactNode::UnderOver { base, .. } => classify_node_c_depth(arena, base, style, depth + 1),
         CompactNode::Accent { accent, .. } => accent_atom(accent),
         // Keep heap and compact classification identical. Native tables are

@@ -205,7 +205,7 @@ fn a_grouped_prime_takes_a_prime() {
     assert_eq!(settles("〖′〗′"), "〖′〗′");
     assert_eq!(
         convert("〖′〗′", Format::UnicodeMath, Format::LaTeX).unwrap(),
-        r"{\mathord{\prime}}^{\prime}"
+        r"\mathord{\prime}^{\prime}"
     );
     assert_eq!(settles("′′"), "′′");
 }

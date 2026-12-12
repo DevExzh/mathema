@@ -107,6 +107,7 @@ const MAX_RULE_EM: f64 = 1638.4;
 /// TeXBook Rule 15: fraction layout. A zero rule thickness (θ = 0) takes
 /// Rule 15c's barless shifts and gap; any other takes Rule 15d's, and a
 /// negative one draws no rule.
+#[inline(never)]
 pub(super) fn layout_fraction(
     kind: FractionKind,
     num: &MathNode,
@@ -230,6 +231,7 @@ pub(super) fn layout_fraction(
     }
 }
 
+#[inline(never)]
 pub(super) fn layout_fraction_arena(
     ast: &AstArena,
     kind: FractionKind,

@@ -23,6 +23,34 @@ fn default_options() -> RenderOptions {
 }
 
 #[test]
+fn attributes_on_nested_colors_keep_relation_spacing() {
+    let options = default_options();
+    let builder = LayoutBuilder::new(MathStyle::Text, &options);
+    let width = |levels| {
+        let mut relation = MathNode::Symbol(SymbolKind::Relation, "=".into());
+        for _ in 0..levels {
+            relation = MathNode::attributed(
+                NodeAttrs::with_size(FontSize::Points(Rational::new(12, 1))),
+                MathNode::color("red".into(), relation),
+            );
+        }
+        let expr = MathExpr::inline(vec![
+            MathNode::Identifier("a".into()),
+            relation,
+            MathNode::Identifier("b".into()),
+        ]);
+        let heap = layout_expr(&expr, MathStyle::Text, &options);
+        let compact = CompactExpr::from_math_expr(&expr).unwrap();
+        let mut arena = LayoutArena::new();
+        let root = builder.layout(&mut arena, &compact).unwrap();
+        assert_eq!(heap.width, arena.get(root).width);
+        heap.width
+    };
+    assert_eq!(width(65), width(1));
+    assert_eq!(width(MAX_AST_DEPTH), width(1));
+}
+
+#[test]
 fn layout_simple_number() {
     let expr = MathExpr::inline(vec![MathNode::Number("42".into())]);
     let root = layout_expr(&expr, MathStyle::Text, &default_options());
@@ -659,8 +687,8 @@ fn symbols_in_braces_have_no_space() {
         ("a{=}b", "a\\mathord{=}b"),
         // A relation keeps its class under a script; a group is ordinary.
         ("\\in_t", "\\in_t"),
-        ("{\\to}^t", "{\\mathord{\\rightarrow}}^t"),
-        ("{+}'", "{\\mathord{+}}^{\\prime}"),
+        ("{\\to}^t", "\\mathord{\\rightarrow}^t"),
+        ("{+}'", "\\mathord{+}^{\\prime}"),
         // Alone, or as an operand, the braces only delimit it.
         ("{=}", "="),
         ("x^{{+}}", "x^+"),
@@ -1406,7 +1434,6 @@ fn layout_phantom_has_dimensions_but_invisible() {
             style: MathStyle::Text,
             params: TexParams::default(),
             options: &default_options(),
-            depth: 0,
             size_scale: 1.0,
             base_pt: 12.0,
             display_choice: false,
@@ -1438,7 +1465,6 @@ fn layout_vphantom_has_zero_width() {
             style: MathStyle::Text,
             params: TexParams::default(),
             options: &default_options(),
-            depth: 0,
             size_scale: 1.0,
             base_pt: 12.0,
             display_choice: false,
@@ -1479,7 +1505,6 @@ fn layout_hphantom_has_zero_height_depth() {
             style: MathStyle::Text,
             params: TexParams::default(),
             options: &default_options(),
-            depth: 0,
             size_scale: 1.0,
             base_pt: 12.0,
             display_choice: false,
@@ -1567,7 +1592,6 @@ fn layout_boxed_adds_padding() {
             style: MathStyle::Text,
             params: TexParams::default(),
             options: &default_options(),
-            depth: 0,
             size_scale: 1.0,
             base_pt: 12.0,
             display_choice: false,
@@ -1609,7 +1633,6 @@ fn layout_scaled_doubles_dimensions() {
             style: MathStyle::Text,
             params: TexParams::default(),
             options: &default_options(),
-            depth: 0,
             size_scale: 1.0,
             base_pt: 12.0,
             display_choice: false,
@@ -1645,7 +1668,6 @@ fn layout_scaled_scales_child_positions() {
         style: MathStyle::Text,
         params: TexParams::default(),
         options: &default_options(),
-        depth: 0,
         size_scale: 1.0,
         base_pt: 12.0,
         display_choice: false,
@@ -3564,7 +3586,6 @@ fn scaled_delimiter_with_other_factor_keeps_scaling() {
         style: MathStyle::Text,
         params: TexParams::default(),
         options: &default_options(),
-        depth: 0,
         size_scale: 1.0,
         base_pt: 12.0,
         display_choice: false,
@@ -3598,7 +3619,6 @@ fn big_delimiter_at(latex: &str, size_scale: f64) -> (f64, LayoutBox) {
         style: MathStyle::Text,
         params: TexParams::default(),
         options: &options,
-        depth: 0,
         size_scale,
         base_pt: 12.0,
         display_choice: false,

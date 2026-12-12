@@ -34,6 +34,66 @@ bold or italic normal text with a writer diagnostic. Use the `word` or
 formula goes into a Word or PowerPoint document. See the
 [library guide](library.md#converting) for an example.
 
+## Empty limits
+
+TeX sets a present limit even when it is empty. In display style the empty
+box under `\sum_{}x` makes it 7pt deeper than `\sum x`. Limits such as
+`_{\kern0pt}`, `_{\phantom{}}` and `_{\textcolor{red}{}}` make the same box
+as `_{}`. Mathema reads these as an empty group, and also a limit of only
+line breaks and style switches (`_{\\}`, `_{\displaystyle}`). A limit that
+also has invisible operators (U+2061–U+2064) keeps those operators and
+loses its line breaks and style switches: `\sum_{\\}x` with U+2062
+INVISIBLE TIMES before the `\\` sets the same box as `\sum_{}x`. This is
+a deliberate normalization of every reader's tree, not only LaTeX's: a
+MathML `<munder>`, `<msub>` or `<munderover>` limit of a large operator
+that holds only `<mspace linebreak="newline"/>` (and invisible operators)
+loses the line break when it is read. It is set as the empty limit, and
+LaTeX writes it `_{}`. OMML, UnicodeMath and MTEF limits are treated the
+same way. A line break in a limit that draws something, or outside a
+limit, is kept.
+
+A limit can still take up space without any visible glyphs. In
+`\int_{{}\mathop{}}`, TeX inserts space between the ordinary atom and the
+operator, so Mathema keeps both.
+
+| Format | An empty limit | An empty script beside an operator (`\max\nolimits_{}`) |
+|---|---|---|
+| LaTeX | `\sum_{}`, `\intop_{}`, `\lim_{}`, `\mathop{X}_{}`, `\underbrace{x}_{}` | `\max\nolimits_{}`, `\mathop{\underbrace{x}}\nolimits_{}` |
+| MathML | `<munder>` or `<munderover>` with an empty `<mrow>` | `<msub>` with an empty `<mrow>` |
+| OMML | an `m:sub` or `m:sup` of `m:nary` that `m:subHide`/`m:supHide` does not hide; an empty `m:lim` of `m:limLow`/`m:limUpp` | an empty `m:sub` or `m:sup` of `m:sSub`, `m:sSup` or `m:sSubSup` |
+| UnicodeMath | `∑_〖〗`, `lim_〖〗` | `〖max〗_〖〗` |
+| MTEF 5 | the limit bits of the big-operator or limit template | dropped: MathType draws nothing for an empty script line |
+| MTEF 3 | dropped with a diagnostic: there are no limit bits, and MathType draws nothing for an empty line | dropped with a diagnostic |
+
+Word shows an empty slot as a placeholder while editing. OMML keeps an
+empty script on a large operator. In text style a named operator's limits
+sit beside it, so OMML writes `\textstyle\lim_{}` as a script, read back as
+`\lim\nolimits_{}`. An ordinary base loses an empty script (`x_{}`). The
+OMML writer reports when it drops a script that produces no OMML content
+(`x_{\text{}}`, `x_{\\}`). A group such as `{\color{red}\sum}` is an
+ordinary atom in TeX.
+
+MTEF 3 lacks the limit bits of MTEF 5, so it drops an empty limit with a
+diagnostic (`\sum_{}x` is read back as `\sum\limits x`). Both versions
+drop an empty script in a script template (`\max\nolimits_{}`) with a
+diagnostic. Horizontal braces use a separate label slot.
+In both versions `\underbrace{ab}_{}` has a present, empty line in that
+slot and `\underbrace{ab}` has a null slot. The label survives a round trip.
+
+The LaTeX reader keeps authored invisible operators (U+2061–U+2064) in
+limits, and MathML preserves them. Mathema never inserts U+2061 FUNCTION
+APPLICATION. The LaTeX writer spells an individual invisible operator
+as `{}` and writes a single empty group for a blank limit. U+2062 INVISIBLE
+TIMES as the lower limit of `\lg` gives `\lg_{}`. The same character followed
+by `a` gives `\lg_{{}a}`, and as an ordinary subscript on `x` it gives
+`x_{{}}`. Zero-width controls (U+200B–U+200D, U+2060 and U+FEFF) stay
+literal in LaTeX.
+
+This rule applies to individual symbol nodes. A single MathML token such
+as `<mo>&#x2061;&#x2062;</mo>` can reach LaTeX as two literal characters
+on the first pass. The UnicodeMath reader can lose an authored U+2061
+inside a grouped limit such as `lim_〖…〗`.
+
 ## MTEF (MathType)
 
 `from_mtef_bytes` reads MTEF 2–5, including streams with a 28-byte OLE
