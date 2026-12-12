@@ -730,6 +730,7 @@ fn normalize_for(expr: &mut CompactExpr, from: Format, to: Format) -> Result<()>
 /// lead, after MTEF is normalized as it is when it is read.
 #[cfg(feature = "render")]
 fn normalize_for_render(expr: &mut CompactExpr, from: Format) -> Result<()> {
+    crate::ast::normalize::settle_blank_limits(&mut expr.arena, expr.roots);
     if from == Format::Mtef {
         normalize_compact_expr_keeping_identifiers(expr)?;
     }
@@ -1549,6 +1550,7 @@ impl ConvertResult {
         options: &crate::render::raster::RasterOptions,
         limits: &crate::render::raster::RasterRequestLimits,
     ) -> Result<Vec<u8>> {
+        limits.check_cancelled()?;
         crate::render::raster::render_to_image_compact_with_request_limits(
             self.output_expr()?,
             options,
@@ -1576,6 +1578,7 @@ impl ConvertResult {
         options: &crate::render::raster::RasterOptions,
         limits: &crate::render::raster::RasterRequestLimits,
     ) -> Result<(Vec<u8>, Vec<Diagnostic>)> {
+        limits.check_cancelled()?;
         crate::render::raster::render_to_image_compact_with_diagnostics_and_request_limits(
             self.output_expr()?,
             options,
@@ -1807,6 +1810,7 @@ pub fn from_mathml_with_location(
         .map_err(|error| error.in_format(Format::MathML))?;
     check_depth(&mut compact, config)
         .map_err(|error| LocatedError::new(error, Some(Format::MathML)))?;
+    settle_read_limits(&mut compact);
     Ok(ConvertResult {
         #[cfg(feature = "render")]
         svg_source: OnceLock::new(),
@@ -1830,6 +1834,7 @@ pub fn from_unicode_math_with_location(
         .map_err(|error| error.in_format(Format::UnicodeMath))?;
     check_depth(&mut compact, config)
         .map_err(|error| LocatedError::new(error, Some(Format::UnicodeMath)))?;
+    settle_read_limits(&mut compact);
     Ok(ConvertResult {
         #[cfg(feature = "render")]
         svg_source: OnceLock::new(),
@@ -1872,6 +1877,7 @@ pub fn from_omml_with_location(
         .map_err(|error| error.in_format(Format::Omml))?;
     check_depth(&mut compact, config)
         .map_err(|error| LocatedError::new(error, Some(Format::Omml)))?;
+    settle_read_limits(&mut compact);
     Ok(ConvertResult {
         #[cfg(feature = "render")]
         svg_source: OnceLock::new(),
@@ -2003,6 +2009,14 @@ fn check_read_depth(compact: &mut CompactParseResult, from: Format, config: &Con
         return Ok(());
     }
     check_depth(compact, config)
+}
+
+/// Settle the limits of a tree another reader than LaTeX's has read, as the
+/// LaTeX reader settles them (see
+/// [`settle_blank_limits`](crate::ast::normalize::settle_blank_limits)), so
+/// the tree that is set draws what its writes draw.
+fn settle_read_limits(compact: &mut CompactParseResult) {
+    crate::ast::normalize::settle_blank_limits(&mut compact.expr.arena, compact.expr.roots);
 }
 
 /// Refuse trees deeper than [`Config::max_depth`] before handing them out.

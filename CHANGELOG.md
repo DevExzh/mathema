@@ -428,6 +428,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A present limit of a large operator is kept even when it is empty, as
+  TeX and KaTeX set it: `\sum_{}x` has an empty box under the sum, 7pt
+  deeper than `\sum x` in display style (pdfTeX dp 12.50pt and 5.50pt),
+  and `\intop_{}x` is 15.61pt deep where `\intop x` is 8.61pt. The reader
+  dropped an empty limit of `\lim`, `\mathop{…}`, `\operatorname*` and a
+  movable integral, and the writer dropped one of `\sum`: `\intop_{}x`,
+  `\ointop_{}x`, `\sum_{}x` and `\lim_{}x` were written `\int x`, `\oint x`,
+  `\sum x` and `\lim x`. The writer uses `{}` for blank limits such as
+  `_{\kern0pt}`, `_{\mkern0mu}`, `_{\phantom{}}`, `_{\textcolor{red}{}}`,
+  `_{\text{}}` and `_{\\}`. It keeps empty atoms that generate spacing
+  (`\int_{{}\mathop{}}`). Layout sets the empty limit within 0.02pt of
+  pdfTeX or XeTeX. MathML keeps it as an empty `<mrow>`, OMML as an
+  `m:sub`/`m:sup` that `m:subHide`/`m:supHide` does not hide (which the
+  reader now keeps, where it read it as no limit) or an empty `m:lim`,
+  UnicodeMath as `_〖〗`, and MTEF 5 in the limit bits of the template (which
+  the reader now keeps). MTEF 3 has no limit bits and drops the empty limit
+  with a diagnostic. OMML retains an empty side script on an
+  operator (`\max\nolimits_{}`) and reports dropping one that writes
+  nothing beside an ordinary base (`x_{\text{}}`). MTEF drops the empty
+  script on `\max\nolimits_{}` with a diagnostic. MTEF 3 and 5 keep empty horizontal
+  brace labels (`\underbrace{ab}_{}x`) in a non-null label slot.
+  The LaTeX writer keeps corner scripts beside a bare operator glyph
+  and distinguishes nested brace labels from movable limits such as
+  `\intop^⏞`. A limit made up of individual invisible operator symbols
+  (U+2061–U+2064) becomes `_{}` or `^{}` on the first LaTeX pass. MathML
+  keeps the original characters. The reader drops line breaks and style
+  switches from such a limit, which draw nothing there, so it sets the
+  same box as `_{}` before and after the LaTeX pass. The same
+  normalization applies to every reader: a MathML, OMML, UnicodeMath or
+  MTEF limit of a large operator or horizontal brace that draws nothing
+  loses its line breaks and style switches when it is read and
+  normalized (`<munder><mo>∑</mo><mrow><mspace linebreak="newline"/></mrow></munder>`
+  is set and written as `\sum_{}`). Line breaks in limits that draw
+  something, and outside limits, are kept. See [empty limits](docs/formats.md#empty-limits)
+  for the scope of this conversion.
+- An ordinary atom written `\mathord{…}` takes scripts without another group:
+  `{\lvert}_1` is `\mathord{\lvert}_{1}`, not `{\mathord{\lvert}}_{1}`, and
+  `\foo{a}^2` (an undefined command) is
+  `\mathord{\text{$\backslash$foo}\{a\}}^{2}`. pdfLaTeX sets both spellings
+  alike (`a{\lvert}_1b` and `a\mathord{\lvert}_1b` are 16.84pt wide).
+  With `UndefinedCommands::Keep` the writer preserves the `\relax`
+  separating a live command from a following group inside the atom.
 - LaTeX: a second script of one kind on one base is TeX's double
   superscript or subscript even when white space, a line end, a comment,
   `\relax`, `\nonumber` or a prime comes between (`x^1 ^2`, `x_1` then
@@ -1463,6 +1505,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   apart with a blank so it is not read as a size. An undefined command
   name (API only) ending in a backslash doubles it, so it no longer
   escapes its own closing quote.
+- Direct PNG and JPEG rendering under `RequestControl::scope` now charges
+  the AST before layout and the resulting boxes and child references before
+  diagnostics or painting, just like preparing and emitting the same image.
+  Previously, a direct render could succeed with too little work left for
+  layout. Raster request cancellation is checked before both passes.
 - An ordinary atom of an opening or closing bar (`\mathord{\lvert}`,
   `\mathord{\rvert}`) is written `\mathord{\lvert}`. It was written as a
   group, `{\lvert}`, which the reader reads back as the bar itself where the
@@ -1472,13 +1519,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `a\mathord{\lvert}b` rather than `a{\lvert}b`, the same atom.
 - A limit of `\intop` (or `\int\displaylimits`) that is only zero-width
   glue, such as `\intop_{\mkern0mu}` or a `\mkern` whose dimension is
-  missing and is read as zero, no longer makes the integral one whose limits
-  move with the style. The LaTeX writer writes such a limit as nothing, so
+  missing and is read as zero, reads as the empty limit `\intop_{}`, which
+  TeX sets alike. The LaTeX writer wrote such a limit as nothing, so
   `\intop_{\mkern0mu}` was written `\intop_{}` and then `\int` (a
-  `fuzz_latex_roundtrip` input, `d\intop_\mkern-\de\i`). It now reads as
-  `\intop_{}` does, and beside a set limit as the empty group it is written
-  as (`\intop_{\kern0pt}^b` is `\intop_{}^b`). The MathML reader applies the
-  same rule to a movable integral.
+  `fuzz_latex_roundtrip` input, `d\intop_\mkern-\de\i`); it is now
+  `\intop_{}` on every pass (`\intop_{\kern0pt}^b` is `\intop_{}^b`).
+- The two rules for an empty limit (the writer's and the `\mathop` reader's)
+  disagreed on `\textcolor{red}{}`, so `\ointop_{\textcolor{red}{}}` was
+  written `\mathop{\oint}_{\textcolor{red}{}}` and then `\mathop{\oint}`.
+  One rule now decides whether a limit draws nothing.
+- A movable integral in text style (`\textstyle\intop_a^b`) is laid out
+  with its limits beside the sign as TeX sets them, 10.44pt high as in
+  pdfTeX, where it was 8.53pt: the under/over node was set as scripts
+  without the integral's script shifts.
+- An ordinary atom of a large operator's glyph under a script
+  (`\char`\∲'`) is written `{\varointclockwise}^{\prime}`, the group the
+  reader reads it as. It was written `{\mathord{\varointclockwise}}^{\prime}`
+  and then `{\varointclockwise}^{\prime}` (a `fuzz_latex_roundtrip` input).
+- MTEF: an empty script that MathType does not draw is dropped by the writer,
+  as the reader drops it, so an operator's primes after an empty subscript
+  (`\operatorname{f}_{}'`) are written as the prime embellishment on the
+  first pass too.
 - A `\middle` delimiter outside `\left…\right` (TeX's "Extra \middle",
   which the reader keeps as a symbol) whose command is of another class is
   now read as the ordinary atom it is written as: `\middle>` is
@@ -2327,6 +2388,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Performance
 
+- PNG now undoes alpha premultiplication in the raster canvas. JPEG packs
+  RGB into the same buffer. At the default pixel ceiling this saves a
+  96 MiB copy for PNG and a 72 MiB buffer for JPEG. Both encoders initially
+  reserve up to 64 KiB for output and grow that buffer as needed.
 - The MathML reader caches the active request control and skips namespace
   setup for ordinary unprefixed MathML. Style lookup borrows attribute values
   and repeated style warnings reuse the recorded diagnostic text.

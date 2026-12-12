@@ -762,7 +762,7 @@ fn every_format_escapes_characters() {
     ));
     assert_eq!(
         mathema::from_omml(&braces).unwrap().to_latex().unwrap(),
-        r"\mathop{\}}\nolimits_ia"
+        r"\mathop{\}}\nolimits_i^{}a"
     );
 }
 
@@ -1558,7 +1558,11 @@ fn braced_script_bases_are_stable() {
         (r"{}^2\overset{a}{=}^3K", r"{}^{2}\overset{a}{=}^{3}K"),
         // Scripts on an operator alone are written on it in braces, an
         // ordinary atom, which an operator before it is ended by `{}` for.
-        ("\\intop_$\n_$\n\\intop_$\n_$\n_@", r"\int{}\int {{}_{@}}"),
+        // The empty limits are set, as in TeX.
+        (
+            "\\intop_$\n_$\n\\intop_$\n_$\n_@",
+            r"\intop_{}{}{\intop_{}}_@",
+        ),
         (
             r"{\mathbf{\sideset{_1}{^2}\sum x~}_-}",
             r"\mathbf{{}\mathop{{{}_{1}\sum}^{2}}x\ }_-",
@@ -1596,7 +1600,7 @@ fn class_symbols_take_scripts_bare() {
             r"{}_{\prime}^{\prime}{}_{\prime}^{\prime} {}^{\prime\prime}\lneq_!!;!_{\prime}Z",
         ),
         // A group around one is an ordinary atom.
-        (r"{\lneq}_a", r"{\mathord{\lneq}}_a"),
+        (r"{\lneq}_a", r"\mathord{\lneq}_a"),
         (r"\mathrel{\lneq}_a", r"\mathrel{\lneq}_a"),
     ] {
         let [heap, compact] = normalized_latex(source).expect("reads");
@@ -1897,22 +1901,19 @@ fn settled_class_atoms_are_stable_through_every_format() {
     }
 }
 
-/// A group around an operator whose scripts are empty is an ordinary atom
-/// (`a{\prod^{}}b`, 19.52pt in pdfLaTeX; `a\mathord{\prod}b`, 19.02pt, lacks
-/// only the empty script's \scriptspace). The empty scripts are not written,
-/// so the group is `\mathord`: `{\prod}` alone would read as the operator.
+/// A group around an operator whose scripts are empty is an ordinary atom,
+/// and the empty scripts are limits it sets, as TeX does (`a{\prod^{}}b` is
+/// 19.52pt in pdfLaTeX; `a{\prod}b`, 19.02pt, lacks the empty script's
+/// \scriptspace). The group is written as it is with a set limit.
 #[test]
 fn operators_with_empty_scripts_in_groups_are_ordinary_atoms() {
     for (source, expected) in [
-        (r"{\prod^{}}", r"\mathord{\prod}"),
-        (r"a{\prod^{}}b", r"a\mathord{\prod}b"),
-        (r"{\int_{}}", r"\mathord{\int}"),
-        (r"{\iint_{}}", r"\mathord{\iint}"),
-        (r"a{\sum^{}_{}}b", r"a\mathord{\sum}b"),
-        (
-            r"\left({\prod_{}}\right)",
-            r"\left( \mathord{\prod} \right)",
-        ),
+        (r"{\prod^{}}", r"{\prod^{}}"),
+        (r"a{\prod^{}}b", r"a{\prod^{}}b"),
+        (r"{\int_{}}", r"{\int_{}}"),
+        (r"{\iint_{}}", r"{\iint_{}}"),
+        (r"a{\sum^{}_{}}b", r"a{\sum_{}^{}}b"),
+        (r"\left({\prod_{}}\right)", r"\left( {\prod_{}} \right)"),
     ] {
         assert_written_stably(source, expected);
     }
@@ -1945,30 +1946,57 @@ fn operator_bodies_a_group_makes_ordinary_are_written_bare() {
     }
 }
 
+/// An ordinary atom written `\mathord{…}` takes scripts as one atom, with no
+/// group around it (`\mathord{\lvert}_{1}`). An ordinary atom of a large
+/// operator's glyph is written as the group the reader reads it as
+/// (`{\varointclockwise}^{\prime}`). pdfLaTeX sets `a{\lvert}_1b`,
+/// `a\mathord{\lvert}_1b` and `a{\mathord{\lvert}}_1b` all 16.84pt wide, and
+/// `a{\sum}^2b`, `a\mathord{\sum}^2b` and `a{\mathord{\sum}}^2b` 24.62pt.
+#[test]
+fn ordinary_atoms_take_scripts_without_another_group() {
+    for (source, expected) in [
+        (r"{\lvert}_1", r"\mathord{\lvert}_{1}"),
+        (r"{\mathbin{\lvert}}_1", r"{\mathbin{\lvert}}_{1}"),
+        ("\\char`\\∑^2", r"{\sum}^{2}"),
+        // A fuzzing find: the group was dropped on the second pass.
+        (
+            "@rbec^4= \\char`\\∲'\\ch",
+            r"@rbe{c}^{4}= {\varointclockwise}^{\prime}\operatorname{ch}",
+        ),
+        (
+            r"{\mathord{\varointclockwise}}^{\prime}",
+            r"{\varointclockwise}^{\prime}",
+        ),
+    ] {
+        assert_written_stably(source, expected);
+    }
+}
+
 /// A stack on leading scripts is written in a group under scripts, which the
 /// reader reads as an ordinary atom of it where braces change its class: it
-/// is written as that atom, `{\mathord{…}}`. pdfLaTeX sets
-/// `a{\underset{}{\overbrace{{{}_{1}a}}}}_{2}b` and the same with `\mathord`
-/// inside both 32.06pt wide. Where the braces change no class
-/// (`\mathord{\overset{a}{{}_1+}}_1`), the `\mathord` is what keeps the atom.
+/// is written as that atom, `\mathord{…}`, which takes the scripts as one
+/// atom. pdfLaTeX sets `a{\underset{}{\overbrace{{{}_{1}a}}}}_{2}b`,
+/// `a\mathord{…}_{2}b` and `a{\mathord{…}}_{2}b` all 32.06pt wide. Where the
+/// braces change no class (`\mathord{\overset{a}{{}_1+}}_1`), the `\mathord`
+/// is what keeps the atom.
 #[test]
 fn stacks_on_leading_scripts_take_scripts_as_ordinary_atoms() {
     for (source, expected) in [
         (
             r"\underset{}\overbrace{_1a}_2",
-            r"{\mathord{\underset{}{\overbrace{{{}_{1}a}}}}}_{2}",
+            r"\mathord{\underset{}{\overbrace{{{}_{1}a}}}}_{2}",
         ),
         (
             r"\overbrace{_a,}^''",
-            r"{\mathord{\overbrace{{}_{a},}^{\prime}}}^{\prime}",
+            r"\mathord{\overbrace{{}_{a},}^{\prime}}^{\prime}",
         ),
         (
             r"\mathord{\overset{a}{{}_1+}}_1",
-            r"{\mathord{\overset{a}{{}_{1}+}}}_{1}",
+            r"\mathord{\overset{a}{{}_{1}+}}_{1}",
         ),
         (
             r#"\mathord\stackrel{}{_1\textbullet}_""#,
-            r#"{\mathord{\overset{}{{}_{1}\mathbin{•}}}}_""#,
+            r#"\mathord{\overset{}{{}_{1}\mathbin{•}}}_""#,
         ),
     ] {
         assert_written_stably(source, expected);
@@ -2121,18 +2149,19 @@ fn a_color_switch_holds_a_lone_operator_as_its_symbol() {
             r"\underset)\color{a}\prod",
             r"\mathop{\textcolor{a}{\prod}}\limits_)",
         ),
-        // An empty script is none: the writer drops it.
+        // An empty limit is set, as in TeX: the operator with it is no
+        // lone symbol.
         (
             r"\underset*\color{a}\iint_{}",
-            r"\mathop{\textcolor{a}{\iint}}\limits_*",
+            r"\underset{*}{\textcolor{a}{\iint_{}}}",
         ),
         (
             r"\underset+\textcolor{a}{\prod_{}}",
-            r"\mathop{\textcolor{a}{\prod}}\limits_+",
+            r"\underset{+}{\textcolor{a}{\prod_{}}}",
         ),
         (
             r"\underset{a}{\textcolor{a}{\int^{}}}",
-            r"\mathop{\textcolor{a}{\int}}\limits_a",
+            r"\underset{a}{\textcolor{a}{\int^{}}}",
         ),
     ] {
         assert_written_stably(source, expected);
@@ -2378,7 +2407,8 @@ fn scripts_and_limits_with_nothing_beside_them_are_stable() {
         // The group is an atom of its own, which the script is on.
         (r"\mathop\max{^2}", r"\mathop{\max}{}^{2}"),
         (r"\mathop\bmod{}^t", r"\mathop{\bmod}{}^{t}"),
-        (r"\overset{}\mathop|'", r"{\overset{}{\mathop{|}}}^{\prime}"),
+        // An empty limit is set, as in TeX, and written as a set one is.
+        (r"\overset{}\mathop|'", r"{\mathop{|}\limits^{}}^{\prime}"),
         (r"\overset{a}{\mathop{x}}", r"\mathop{x}\limits^a"),
         (
             "\\xrightarrow{\u{30a}}",
@@ -3133,7 +3163,7 @@ fn braced_atoms_survive_every_format() {
         (r"a{}^2{\quad}b", UnicodeMath, r"a {{}^{2}{\quad }}b"),
         (r"{}^2{}", UnicodeMath, r"{{}^{2}{}}"),
         (r"a{~}^2b", UnicodeMath, r"a{\ }^{2}b"),
-        (r"{-}'", UnicodeMath, r"{\mathord{-}}^{\prime}"),
+        (r"{-}'", UnicodeMath, r"\mathord{-}^{\prime}"),
         // A scripted space in its group is one factor of a fraction.
         (r"\frac{{\,}_{x}}{x}", UnicodeMath, r"\frac{{\,}_x}{x}"),
         // Leading scripts on an operator in braces: OMML's box is the class

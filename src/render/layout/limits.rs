@@ -312,53 +312,95 @@ pub(super) fn layout_op_limits_above_below_heap(
 }
 
 /// A painted large operator uses the same glyph metrics and limit placement
-/// as an n-ary node. The colour applies to its sign only.
-pub(super) fn painted_nary(base: &MathNode, movable: bool) -> Option<(char, &str, LimitStyle)> {
-    let MathNode::Color { color, content } = base else {
-        return None;
-    };
-    let MathNode::Symbol(SymbolKind::LargeOp, text) = &**content else {
-        return None;
-    };
-    painted_nary_sign(text, color, movable)
+/// as an n-ary node. The colour applies to its sign only. So does a sign
+/// whose limits move to its side in this style: TeX sets an operator's
+/// scripts beside it as those of the box it makes of the sign, as it sets
+/// an n-ary node's (`\textstyle\intop_a^b` is `\textstyle\int_a^b`).
+pub(super) fn painted_nary(
+    base: &MathNode,
+    movable: bool,
+    style: MathStyle,
+) -> Option<(char, Option<&str>, LimitStyle)> {
+    let mut base = base;
+    // Its limits move to the side of the sign in a singleton row too, as
+    // `inline_limit_base` takes it.
+    while movable
+        && !style.is_display()
+        && let MathNode::Row(nodes) = base
+        && let [child] = nodes.as_slice()
+    {
+        base = child;
+    }
+    match base {
+        MathNode::Color { color, content } => {
+            let MathNode::Symbol(SymbolKind::LargeOp, text) = &**content else {
+                return None;
+            };
+            painted_nary_sign(text, Some(color), movable, style)
+        },
+        MathNode::Symbol(SymbolKind::LargeOp, text) if movable && !style.is_display() => {
+            painted_nary_sign(text, None, movable, style)
+        },
+        _ => None,
+    }
 }
 
 pub(super) fn painted_nary_c(
     ast: &AstArena,
     base: NodeId,
     movable: bool,
-) -> Option<(char, &str, LimitStyle)> {
-    let CompactNode::Color { color, content } = *ast.node(base) else {
-        return None;
-    };
-    if ast.attrs(base).is_some() || ast.attrs(content).is_some() {
+    style: MathStyle,
+) -> Option<(char, Option<&str>, LimitStyle)> {
+    let mut base = base;
+    while movable
+        && !style.is_display()
+        && ast.attrs(base).is_none()
+        && let CompactNode::Row(span) = *ast.node(base)
+        && let &[child] = ast.children(span)
+    {
+        base = child;
+    }
+    if ast.attrs(base).is_some() {
         return None;
     }
-    let CompactNode::Symbol(SymbolKind::LargeOp, text) = *ast.node(content) else {
-        return None;
-    };
-    painted_nary_sign(ast.str_val(text), ast.str_val(color), movable)
+    match *ast.node(base) {
+        CompactNode::Color { color, content } => {
+            if ast.attrs(content).is_some() {
+                return None;
+            }
+            let CompactNode::Symbol(SymbolKind::LargeOp, text) = *ast.node(content) else {
+                return None;
+            };
+            painted_nary_sign(ast.str_val(text), Some(ast.str_val(color)), movable, style)
+        },
+        CompactNode::Symbol(SymbolKind::LargeOp, text) if movable && !style.is_display() => {
+            painted_nary_sign(ast.str_val(text), None, movable, style)
+        },
+        _ => None,
+    }
 }
 
 fn painted_nary_sign<'a>(
     text: &str,
-    color: &'a str,
+    color: Option<&'a str>,
     movable: bool,
-) -> Option<(char, &'a str, LimitStyle)> {
+    style: MathStyle,
+) -> Option<(char, Option<&'a str>, LimitStyle)> {
     let op = text.chars().next()?;
-    if text.len() != op.len_utf8() || movable && is_integral_operator(op) {
-        // An explicitly movable integral uses the generic under/over layout.
+    if text.len() != op.len_utf8() {
         return None;
     }
-    Some((
-        op,
-        color,
-        if movable {
-            LimitStyle::Default
-        } else {
-            LimitStyle::AboveBelow
-        },
-    ))
+    let limits = if !movable {
+        LimitStyle::AboveBelow
+    } else if !style.is_display() {
+        LimitStyle::SubSup
+    } else if is_integral_operator(op) {
+        // An explicitly movable integral uses the generic under/over layout.
+        return None;
+    } else {
+        LimitStyle::Default
+    };
+    Some((op, color, limits))
 }
 
 pub(super) fn layout_nary(

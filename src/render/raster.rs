@@ -311,6 +311,7 @@ impl RasterRequestLimits {
     }
 
     /// Share cancellation with a request control while retaining this pixel budget.
+    /// To charge work, run the render inside [`crate::RequestControl::scope`].
     #[must_use]
     pub fn with_request_control(self, control: &crate::RequestControl) -> Self {
         Self {
@@ -325,8 +326,9 @@ impl RasterRequestLimits {
         self.pixels
     }
 
-    pub(crate) fn output(&self) -> &OutputLimits {
-        &self.output
+    pub(crate) fn check_cancelled(&self) -> Result<()> {
+        self.output.check_cancelled()?;
+        crate::error::request_checkpoint(0)
     }
 }
 
@@ -570,7 +572,7 @@ pub fn render_to_image_with_limits(
     options: &RasterOptions,
     limits: &RasterLimits,
 ) -> Result<Vec<u8>> {
-    render_to_image_with_output_limits(expr, options, limits, &limits.encoded_limits())
+    render_to_image_with_request_limits(expr, options, &(*limits).into())
 }
 
 /// Render a math expression with pixel, output-byte, and cancellation limits.
@@ -579,32 +581,7 @@ pub fn render_to_image_with_request_limits(
     options: &RasterOptions,
     limits: &RasterRequestLimits,
 ) -> Result<Vec<u8>> {
-    render_to_image_with_output_limits(expr, options, &limits.pixels, limits.output())
-}
-
-fn render_to_image_with_output_limits(
-    expr: &MathExpr,
-    options: &RasterOptions,
-    limits: &RasterLimits,
-    output: &OutputLimits,
-) -> Result<Vec<u8>> {
-    options.validate()?;
-    crate::ast::validate_ast_depth(expr)?;
-    if crate::ast::has_attributes(expr) {
-        return render_to_image_compact_with_output_limits(
-            &CompactExpr::from_math_expr(expr)?,
-            options,
-            limits,
-            output,
-        );
-    }
-    let style = if options.render.is_display(expr) {
-        MathStyle::Display
-    } else {
-        MathStyle::Text
-    };
-    let root = super::layout::layout_expr(expr, style, &options.render);
-    rasterize_layout_with_output(&root, options, limits, output).map(|(image, _)| image)
+    render_heap_image(expr, options, limits, false).map(|(image, _)| image)
 }
 
 /// Render a compact math expression directly to raster image bytes (PNG or JPEG).
@@ -618,7 +595,7 @@ pub fn render_to_image_compact_with_limits(
     options: &RasterOptions,
     limits: &RasterLimits,
 ) -> Result<Vec<u8>> {
-    render_to_image_compact_with_output_limits(expr, options, limits, &limits.encoded_limits())
+    render_to_image_compact_with_request_limits(expr, options, &(*limits).into())
 }
 
 /// Render a compact expression with pixel, output-byte, and cancellation limits.
@@ -627,37 +604,7 @@ pub fn render_to_image_compact_with_request_limits(
     options: &RasterOptions,
     limits: &RasterRequestLimits,
 ) -> Result<Vec<u8>> {
-    render_to_image_compact_with_output_limits(expr, options, &limits.pixels, limits.output())
-}
-
-fn render_to_image_compact_with_output_limits(
-    expr: &CompactExpr,
-    options: &RasterOptions,
-    limits: &RasterLimits,
-    output: &OutputLimits,
-) -> Result<Vec<u8>> {
-    options.validate()?;
-    // Raster layout reads auxiliary compact references as it measures arrays,
-    // strings and cell-boundary metadata. Validate the complete caller-owned
-    // arena before traversal so malformed public input becomes an error rather
-    // than an out-of-bounds panic in an arena accessor.
-    crate::ast::validate_compact_for_write(&expr.arena, expr.roots, crate::ast::MAX_AST_DEPTH)?;
-    let style = if options
-        .render
-        .display_mode
-        .unwrap_or(expr.display == crate::ast::DisplayStyle::Block)
-    {
-        MathStyle::Display
-    } else {
-        MathStyle::Text
-    };
-    crate::render::with_pooled_arena(|layout_arena| {
-        let builder = super::layout::LayoutBuilder::new(style, &options.render);
-        layout_arena.clear();
-        let root = builder.layout(layout_arena, expr);
-        rasterize_layout_arena_with_output(layout_arena, root, options, limits, output)
-            .map(|(image, _)| image)
-    })
+    render_compact_image(expr, options, limits, false).map(|(image, _)| image)
 }
 
 /// Render a math expression to raster bytes and report missing glyphs and
@@ -680,12 +627,7 @@ pub fn render_to_image_with_diagnostics_and_limits(
     options: &RasterOptions,
     limits: &RasterLimits,
 ) -> Result<(Vec<u8>, Vec<Diagnostic>)> {
-    render_to_image_with_diagnostics_and_output_limits(
-        expr,
-        options,
-        limits,
-        &limits.encoded_limits(),
-    )
+    render_to_image_with_diagnostics_and_request_limits(expr, options, &(*limits).into())
 }
 
 /// Render a math expression with diagnostics and request limits.
@@ -694,40 +636,7 @@ pub fn render_to_image_with_diagnostics_and_request_limits(
     options: &RasterOptions,
     limits: &RasterRequestLimits,
 ) -> Result<(Vec<u8>, Vec<Diagnostic>)> {
-    render_to_image_with_diagnostics_and_output_limits(
-        expr,
-        options,
-        &limits.pixels,
-        limits.output(),
-    )
-}
-
-fn render_to_image_with_diagnostics_and_output_limits(
-    expr: &MathExpr,
-    options: &RasterOptions,
-    limits: &RasterLimits,
-    output: &OutputLimits,
-) -> Result<(Vec<u8>, Vec<Diagnostic>)> {
-    options.validate()?;
-    crate::ast::validate_ast_depth(expr)?;
-    if crate::ast::has_attributes(expr) {
-        return render_to_image_compact_with_diagnostics_and_output_limits(
-            &CompactExpr::from_math_expr(expr)?,
-            options,
-            limits,
-            output,
-        );
-    }
-    let style = if options.render.is_display(expr) {
-        MathStyle::Display
-    } else {
-        MathStyle::Text
-    };
-    let root = super::layout::layout_expr(expr, style, &options.render);
-    let mut diagnostics = raster_diagnostics(&root, &options.render.fg_color);
-    let (image, warning) = rasterize_layout_with_output(&root, options, limits, output)?;
-    diagnostics.extend(warning);
-    Ok((image, diagnostics))
+    render_heap_image(expr, options, limits, true)
 }
 
 /// Render a compact math expression to raster bytes and report missing glyphs
@@ -747,12 +656,7 @@ pub fn render_to_image_compact_with_diagnostics_and_limits(
     options: &RasterOptions,
     limits: &RasterLimits,
 ) -> Result<(Vec<u8>, Vec<Diagnostic>)> {
-    render_to_image_compact_with_diagnostics_and_output_limits(
-        expr,
-        options,
-        limits,
-        &limits.encoded_limits(),
-    )
+    render_to_image_compact_with_diagnostics_and_request_limits(expr, options, &(*limits).into())
 }
 
 /// Render a compact expression with diagnostics and request limits.
@@ -761,42 +665,87 @@ pub fn render_to_image_compact_with_diagnostics_and_request_limits(
     options: &RasterOptions,
     limits: &RasterRequestLimits,
 ) -> Result<(Vec<u8>, Vec<Diagnostic>)> {
-    render_to_image_compact_with_diagnostics_and_output_limits(
-        expr,
-        options,
-        &limits.pixels,
-        limits.output(),
-    )
+    render_compact_image(expr, options, limits, true)
 }
 
-fn render_to_image_compact_with_diagnostics_and_output_limits(
-    expr: &CompactExpr,
+fn render_heap_image(
+    expr: &MathExpr,
     options: &RasterOptions,
-    limits: &RasterLimits,
-    output: &OutputLimits,
+    limits: &RasterRequestLimits,
+    diagnostics: bool,
 ) -> Result<(Vec<u8>, Vec<Diagnostic>)> {
     options.validate()?;
-    crate::ast::validate_compact_for_write(&expr.arena, expr.roots, crate::ast::MAX_AST_DEPTH)?;
-    let style = if options
-        .render
-        .display_mode
-        .unwrap_or(expr.display == crate::ast::DisplayStyle::Block)
-    {
+    limits.check_cancelled()?;
+    crate::ast::validate_ast_depth(expr)?;
+    // Heap preparation compacts the validated tree. Use that same representation
+    // for controlled requests so both the AST and the expanded layout cost
+    // exactly the same. Ordinary heap renders can skip the compact copy.
+    if crate::error::request_controlled() || crate::ast::has_attributes(expr) {
+        return render_compact_image(
+            &CompactExpr::from_math_expr_after_validation(expr)?,
+            options,
+            limits,
+            diagnostics,
+        );
+    }
+    let style = if options.render.is_display(expr) {
         MathStyle::Display
     } else {
         MathStyle::Text
     };
-    crate::render::with_pooled_arena(|layout_arena| {
-        let builder = super::layout::LayoutBuilder::new(style, &options.render);
-        layout_arena.clear();
-        let root = builder.layout(layout_arena, expr);
-        let mut diagnostics =
-            raster_diagnostics_arena(layout_arena, root, &options.render.fg_color);
-        let (image, warning) =
-            rasterize_layout_arena_with_output(layout_arena, root, options, limits, output)?;
-        diagnostics.extend(warning);
-        Ok((image, diagnostics))
+    limits.check_cancelled()?;
+    let root = super::layout::layout_expr(expr, style, &options.render);
+    limits.check_cancelled()?;
+    let mut records = if diagnostics {
+        raster_diagnostics(&root, &options.render.fg_color)
+    } else {
+        Vec::new()
+    };
+    let (image, warning) =
+        rasterize_layout_with_output(&root, options, &limits.pixels, &limits.output)?;
+    if diagnostics {
+        records.extend(warning);
+    }
+    Ok((image, records))
+}
+
+fn render_compact_image(
+    expr: &CompactExpr,
+    options: &RasterOptions,
+    limits: &RasterRequestLimits,
+    diagnostics: bool,
+) -> Result<(Vec<u8>, Vec<Diagnostic>)> {
+    options.validate()?;
+    limits.check_cancelled()?;
+    super::with_pooled_arena(|arena| {
+        let (root, _) =
+            super::layout_for_render(expr, &options.render, arena, Some(&limits.output))?;
+        render_layout(arena, root, options, limits, diagnostics)
     })
+}
+
+/// Charge the expanded layout before either diagnostics or rasterization.
+/// A prepared image starts here, without paying for the AST a second time.
+pub(super) fn render_layout(
+    arena: &LayoutArena,
+    root: LayoutBoxId,
+    options: &RasterOptions,
+    limits: &RasterRequestLimits,
+    diagnostics: bool,
+) -> Result<(Vec<u8>, Vec<Diagnostic>)> {
+    limits.output.check_cancelled()?;
+    super::charge_prepared_render_work(arena)?;
+    let mut records = if diagnostics {
+        raster_diagnostics_arena(arena, root, &options.render.fg_color)
+    } else {
+        Vec::new()
+    };
+    let (image, warning) =
+        rasterize_layout_arena_with_output(arena, root, options, &limits.pixels, &limits.output)?;
+    if diagnostics {
+        records.extend(warning);
+    }
+    Ok((image, records))
 }
 
 fn invalid_color_diagnostic(role: &str, color: &str) -> Diagnostic {
@@ -871,7 +820,7 @@ fn collect_raster_colors(
     }
 }
 
-pub(crate) fn raster_diagnostics_arena(
+fn raster_diagnostics_arena(
     arena: &LayoutArena,
     root: LayoutBoxId,
     foreground: &str,
@@ -1170,7 +1119,7 @@ fn rasterize_layout_with_output(
     })
 }
 
-pub(crate) fn rasterize_layout_arena_with_output(
+fn rasterize_layout_arena_with_output(
     arena: &LayoutArena,
     root: LayoutBoxId,
     options: &RasterOptions,
@@ -1235,7 +1184,7 @@ fn paint_canvas(
 
         Ok(())
     })?;
-    Ok((encode_image(&pixmap, options, output)?, canvas.warning()))
+    Ok((encode_image(pixmap, options, output)?, canvas.warning()))
 }
 
 fn check_pixmap_limits(
@@ -2871,11 +2820,7 @@ fn parse_number(chars: &mut std::iter::Peekable<std::str::Chars>) -> Option<f32>
 // Image encoding
 // ---------------------------------------------------------------------------
 
-fn encode_image(
-    pixmap: &Pixmap,
-    options: &RasterOptions,
-    limits: &OutputLimits,
-) -> Result<Vec<u8>> {
+fn encode_image(pixmap: Pixmap, options: &RasterOptions, limits: &OutputLimits) -> Result<Vec<u8>> {
     match options.format {
         ImageFormat::Png => encode_png(pixmap, options.png_compression, limits),
         ImageFormat::Jpeg => encode_jpeg(pixmap, options.quality, limits),
@@ -2883,20 +2828,17 @@ fn encode_image(
 }
 
 fn encode_png(
-    pixmap: &Pixmap,
+    pixmap: Pixmap,
     compression: PngCompression,
     limits: &OutputLimits,
 ) -> Result<Vec<u8>> {
     let (deflate, filter) = compression.encoder_settings()?;
     limits.check_bytes(0)?;
+    let (width, height) = (pixmap.width(), pixmap.height());
     let demultiplied_data = demultiply_pixels(pixmap, limits)?;
-    let capacity = demultiplied_data
-        .len()
-        .saturating_add(128)
-        .min(limits.max_bytes.unwrap_or(usize::MAX));
-    let mut output = LimitedImageWriter::new(limits, capacity);
+    let mut output = LimitedImageWriter::new(limits, demultiplied_data.len().saturating_add(128));
     let encoding_error = {
-        let mut encoder = png::Encoder::new(&mut output, pixmap.width(), pixmap.height());
+        let mut encoder = png::Encoder::new(&mut output, width, height);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
         encoder.set_deflate_compression(deflate);
@@ -2917,8 +2859,8 @@ fn encode_png(
     Ok(output.output)
 }
 
-fn demultiply_pixels(pixmap: &Pixmap, limits: &OutputLimits) -> Result<Vec<u8>> {
-    let mut data = pixmap.data().to_vec();
+fn demultiply_pixels(pixmap: Pixmap, limits: &OutputLimits) -> Result<Vec<u8>> {
+    let mut data = pixmap.take();
     for (index, pixel) in data.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         if index & 4095 == 0 {
             limits.check_bytes(0)?;
@@ -2934,30 +2876,28 @@ fn demultiply_pixels(pixmap: &Pixmap, limits: &OutputLimits) -> Result<Vec<u8>> 
     Ok(data)
 }
 
-fn encode_jpeg(pixmap: &Pixmap, quality: u8, limits: &OutputLimits) -> Result<Vec<u8>> {
+fn encode_jpeg(pixmap: Pixmap, quality: u8, limits: &OutputLimits) -> Result<Vec<u8>> {
     let quality = quality.clamp(1, 100);
     let w = pixmap.width() as usize;
     let h = pixmap.height() as usize;
-    let data = pixmap.data(); // premultiplied RGBA
-
-    // Convert premultiplied RGBA → straight RGB (with white fallback for transparent pixels)
-    let mut rgb = Vec::with_capacity(w * h * 3);
-    for (index, pixel) in data.as_chunks::<4>().0.iter().enumerate() {
+    // Pack RGB into the front of the canvas. Read each complete RGBA pixel
+    // before writing its three bytes, so writes never reach the next pixel.
+    let mut rgb = pixmap.take();
+    for index in 0..w * h {
         if index & 4095 == 0 {
             limits.check_bytes(0)?;
         }
-        let (pr, pg, pb, a) = (pixel[0], pixel[1], pixel[2], pixel[3]);
-        if a == 0 {
-            rgb.extend_from_slice(&[255, 255, 255]); // transparent → white
-        } else if a == 255 {
-            rgb.extend_from_slice(&[pr, pg, pb]); // fully opaque
-        } else {
-            let row = &JPEG_CHANNEL_TABLE[usize::from(a)];
-            rgb.push(row[usize::from(pr)]);
-            rgb.push(row[usize::from(pg)]);
-            rgb.push(row[usize::from(pb)]);
-        }
+        let [r, g, b, alpha] = rgb.as_chunks::<4>().0[index];
+        rgb.as_chunks_mut::<3>().0[index] = match alpha {
+            255 => [r, g, b],
+            0 => [255; 3],
+            _ => {
+                let row = &JPEG_CHANNEL_TABLE[usize::from(alpha)];
+                [r, g, b].map(|channel| row[usize::from(channel)])
+            },
+        };
     }
+    rgb.truncate(w * h * 3);
 
     let w_u16 = u16::try_from(w).map_err(|_| crate::error::Error::Render {
         message: format!("image width {w} exceeds JPEG maximum of 65535"),
@@ -2986,6 +2926,10 @@ struct LimitedImageWriter<'a> {
 
 impl<'a> LimitedImageWriter<'a> {
     fn new(limits: &'a OutputLimits, capacity: usize) -> Self {
+        // Large flat canvases often compress to a few KiB. Grow on demand.
+        let capacity = capacity
+            .min(64 * 1024)
+            .min(limits.max_bytes.unwrap_or(usize::MAX));
         Self {
             output: Vec::with_capacity(capacity),
             limits,
@@ -3038,14 +2982,59 @@ mod tests {
     }
 
     #[test]
+    fn raster_charges_the_ast_before_layout_and_boxes_before_diagnostics() {
+        use crate::{Error, LimitKind, RequestControl, render};
+
+        // One shared subexpression expands into many more boxes in the layout.
+        let mut expr = crate::from_latex(r"\frac{x}{y}")
+            .unwrap()
+            .compact_expr()
+            .clone();
+        let id = expr.arena.children(expr.roots)[0];
+        expr.roots = expr.arena.push_children(&[id; 32]).unwrap();
+        let options = RasterOptions::default();
+        let control = RequestControl::new();
+        let prepared = control
+            .scope(|| render::prepare_render_compact(&expr, &options.render))
+            .unwrap();
+        let preparation = control.work();
+        let ast = expr.arena.node_count() + expr.arena.children_count();
+        let expanded = prepared.layout_arena.work_units();
+        assert!(expanded > ast);
+
+        for (limit, charged, laid_out) in [
+            (preparation - 1, preparation - ast, false),
+            (preparation + expanded - 1, preparation, true),
+        ] {
+            assert!(render::release_thread_render_cache());
+            let request = RequestControl::with_max_work(limit);
+            let result =
+                request.scope(|| render_to_image_compact_with_diagnostics(&expr, &options));
+            assert!(matches!(
+                result,
+                Err(Error::LimitExceeded {
+                    kind: LimitKind::Work,
+                    ..
+                })
+            ));
+            assert_eq!(request.work(), charged);
+            render::with_pooled_arena(|arena| {
+                assert_eq!(!arena.is_empty(), laid_out);
+                Ok(())
+            })
+            .unwrap();
+        }
+    }
+
+    #[test]
     fn raster_byte_budget_tracks_pixels_and_can_be_lifted() {
         assert_eq!(
-            RasterRequestLimits::new().output().max_bytes,
+            RasterRequestLimits::new().output.max_bytes,
             Some(DEFAULT_MAX_PIXELS * 8 + 65536)
         );
         assert_eq!(
             RasterRequestLimits::from(RasterLimits::unlimited())
-                .output()
+                .output
                 .max_bytes,
             None
         );
