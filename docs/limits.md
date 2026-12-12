@@ -15,23 +15,87 @@ formula, or wrap parts in a construct that is kept, such as `\mathord{...}`.
 
 ## Application-built ASTs
 
-An editor may reuse a compact subtree. The LaTeX and MathML readers do this
-for empty padding slots in spanning table cells. Each use, including repeated roots,
-counts toward a ceiling of 1,000,000 expanded nodes. A smaller writer
-`Config::max_nodes` also applies. The count includes fence separators,
-alignment descriptors and missing rectangular table slots. Expanded text
-may occupy up to 4 MiB or the size of the arena's string pool, whichever is
-larger. Validation also bounds the cost of overlapping lists to the number
-of stored child slots plus 1,000,000. A request control charges for expanded
-visits even when validation has already run. Use `RequestControl::scope`
-to supply a smaller work budget.
+An application can build a compact arena (`AstArena`, `CompactExpr`) or a
+heap tree (`MathExpr`, `MathNode`) itself. Every public operation that
+follows its handles or recurses into it checks it first, once per call, and
+returns an error instead of looping, panicking or exhausting the stack.
 
-All stored nodes must be acyclic and have valid references. Only reachable
-nodes count toward depth and expansion. An operation on one node validates
-the subtree starting there. Out-of-range handles and cycles return
-`Error::Unsupported`, excessive text returns `Error::InputTooLarge`, and
-depth or node limits return `Error::LimitExceeded`. Handles are local indices.
-An in-range index copied from another arena names the local entry.
+### Compact arenas
+
+All stored nodes, including dead ones left by edits, must have valid node,
+list and string handles, and the graph must be acyclic. Out-of-range handles
+and cycles return `Error::Unsupported`. Handles are local indices: an
+in-range index copied from another arena names the local entry.
+
+A node may be shared: several handles may name it. Consumers visit and write
+a shared node once per occurrence, as in the heap tree the arena expands to.
+The check bounds that expansion against what is stored:
+
+- Depth: only nodes reachable from the roots count, roots at depth 0, at
+  most `Config::max_depth` (at most 128) levels below.
+- Nodes: the occurrences reachable from the roots may number at most
+  1,000,000 (or a smaller `Config::max_nodes`) or the stored size,
+  whichever is larger. The stored size counts each node, fence separator and
+  alignment descriptor once, plus one per child handle. A tree therefore
+  always passes, and so does a node shared by handle only as a leaf (the
+  readers' table padding is such a node): each of its occurrences is a stored
+  handle. Only sharing an interior subtree can exceed the limit. A missing
+  rectangular table slot is no node: every consumer pads a short row.
+- Text: the occurrences' text may total at most 4 MiB or the stored text
+  (each node's own text once), whichever is larger. `InputTooLarge`
+  reports it.
+
+Depth and node limits return `Error::LimitExceeded`. The same check accepts
+every tree the readers return, so an expression `ConvertResult` writes can
+also be passed to every public compact API; debug builds assert this for each
+parse.
+
+A check is one pass over the stored nodes. It charges a `RequestControl` a
+quarter unit per stored node or per reachable occurrence, whichever are
+more, plus one unit per occurrence beyond the stored size, which only
+sharing creates. The result is kept with the arena until a mutable access to
+a node or an append, so checking the same unchanged expression again charges
+only that last part.
+
+`AstArena::add_attrs` follows only lists and table cells and checks only
+that path. An operation on one node (`CompactVisitor::visit_root`,
+`spacing::classify_node_c`) checks the arena and the subtree there.
+
+### Heap trees
+
+A heap tree is checked for depth with `validate_ast_depth` (at most 128
+levels; an `Attributed` wrapper is no level of its own), iteratively, so even
+a very deep tree is rejected on a small stack. `normalize_expr` normalizes
+any tree within that depth, however wide its lists.
+
+`MathExpr` drops its nodes with bounded recursion at any depth, as does
+`MathNode::drop_iteratively`. A `MathNode` dropped on its own, and the
+derived `Clone`, `Debug` and `PartialEq`, recurse once per level. Every
+reader and serde produce trees at most 128 deep, which is safe for each of
+them on any thread with 64 KiB of stack or more. A deeper tree that an
+application builds must stay within these measured depths, or be checked with
+`validate_ast_depth` first (`Sqrt`/`Row` chain, x86-64, Rust 1.98):
+
+| Operation | Release, 2 MiB | Release, 8 MiB | Debug, 2 MiB | Debug, 8 MiB |
+| --- | ---: | ---: | ---: | ---: |
+| `Clone` | 5,400 | 21,700 | 650 | 2,600 |
+| `Debug` | 7,000 | 28,300 | 1,150 | 4,750 |
+| `PartialEq` | 64,000 | 260,000 | 1,000 | 4,000 |
+| `Drop` of a lone `MathNode` | 21,500 | 87,000 | 13,500 | 54,500 |
+| `Drop` of a `MathExpr` | any | any | any | any |
+
+### Visitors
+
+The visitor traits in `ast::visit` call a `visit_node` hook for each node,
+and its default walks the children with `walk_node`; an override recurses by
+calling `walk_node` itself. A walk starts at a checked entry point
+(`visit_expr`, `visit_root`, and their `_mut` forms), which validates the
+tree once and hands each hook a `Walk` token. Only an entry point can create
+one, and it bounds the recursion to `Walk::MAX_DEPTH` levels, so a mutable
+walk whose edits deepen the tree stops descending instead of overflowing.
+`CompactMutVisitor::visit_expr_mut` first copies shared subtrees, so each
+occurrence of a shared node is edited once; `visit_root_mut` copies the
+subtree below its node if that subtree reaches a node twice.
 
 ### Public entry points
 
@@ -42,7 +106,7 @@ Each listed suffix applies to the corresponding base name.
 | --- | --- |
 | `ast` | `validate_ast_depth`, `validate_ast_depth_with`, `validate_compact_depth`, `validate_compact_depth_with`, `AstArena::add_attrs`, `normalize::{normalize_expr, normalize_compact_expr}` |
 | Bridges | `CompactExpr::{from_math_expr, to_math_expr}`, `error::CompactParseResult::{from_parse_result, to_parse_result}` |
-| `ast::visit` | `Visitor::{visit_expr, visit_node}`, `MutVisitor::{visit_expr_mut, visit_node_mut}`, `CompactVisitor::{visit_expr, visit_node}`, `CompactMutVisitor::visit_node_mut`, `walk_expr`, `walk_node`, `walk_expr_mut`, `walk_node_mut`, `walk_compact_expr`, `walk_compact_node`, `walk_compact_node_mut` |
+| `ast::visit` | `Visitor::{visit_expr, visit_root}`, `MutVisitor::{visit_expr_mut, visit_root_mut}`, `CompactVisitor::{visit_expr, visit_root}`, `CompactMutVisitor::{visit_expr_mut, visit_root_mut}`, `walk_expr`, `walk_expr_mut`, `walk_compact_expr`, `walk_compact_expr_mut`. The per-node `visit_*` hooks and `walk_*` functions take a `Walk` that only these create |
 | `convert` | `write_expr`, `write_compact_expr`, both also with `_with_diagnostics` |
 | `writer` | `Writer::{write, write_compact, write_compact_with_diagnostics}` on `LatexWriter`, `MathmlWriter`, `OmmlWriter`, `UnicodeMathWriter` and `MtefWriter`. All five also have `write_compact_with_limits` and `write_compact_with_diagnostics_and_limits` |
 | Format options | `MathmlWriter::write_with_options`, `OmmlWriter::{write_with_options, write_paragraph}`, `MtefWriter::write_compact_with_control`, `MtefWriter::write_bytes` and its `_with_diagnostics`, `_with_limits`, `_with_diagnostics_and_limits`, `_with_control` forms |

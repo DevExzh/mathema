@@ -10,18 +10,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### API changes
 
 - Caller-built compact ASTs are checked before traversal. Cycles, invalid
-  handles and excessive expansion return errors. Small shared graphs remain
-  supported. See [limits and entry points](docs/limits.md#application-built-asts).
+  handles and excessive expansion of shared nodes return errors; a tree, or
+  a node shared only as a leaf (table padding), always passes the node limit.
+  See [limits and entry points](docs/limits.md#application-built-asts).
 - `AstArena::add_attrs`, `CompactExpr::to_math_expr`,
   `CompactParseResult::to_parse_result`, `normalize_expr`, `layout_expr`,
-  `LayoutBuilder::layout`, `classify_node`, `classify_node_c` and the public
-  visitor entry points and walkers now return `Result`. Propagate errors with
-  `?`. For visitor implementations, override `enter_node` (return true to
-  descend), `leave_node` or the postorder `edit_node` hook. The walker
-  manages recursion. `AstArena::try_node_mut` checks a replacement handle.
-- `MathNode` drops deep trees iteratively. Match fields by reference or use
-  `mem::take` or `mem::replace` to extract owned fields from a node with
-  `Drop`. Serde rejects excessive depth on output as well as input.
+  `LayoutBuilder::layout`, `classify_node` and `classify_node_c` now return
+  `Result`. Propagate errors with `?`. `normalize_expr` fails only for a
+  tree deeper than `MAX_AST_DEPTH`, and normalizes lists of any length.
+  `add_attrs` checks only the lists and cells it follows, and gives a node
+  reached twice its attributes once. `AstArena::try_node_mut` returns `None`
+  for a handle from another arena.
+- Visitors: the `visit_node` hooks of `Visitor`, `MutVisitor`,
+  `CompactVisitor` and `CompactMutVisitor`, and the `walk_node`-style
+  functions, take a `Walk` argument, and an override recurses by passing it
+  on: `fn visit_node(&mut self, node: &MathNode, walk: Walk) {
+  walk_node(self, node, walk) }`. `visit_expr` (and `walk_expr`) validate
+  the tree and return `Result`. To visit a lone node call `visit_root` (or
+  `visit_root_mut`), which validates it first; `CompactMutVisitor` gains
+  `visit_expr_mut`, which copies shared subtrees so each occurrence is
+  edited once. An override in the old form no longer compiles.
+- `MathExpr` implements `Drop` and drops trees of any depth without deep
+  recursion, so its fields cannot be moved out by pattern or field access:
+  use `MathExpr::into_nodes()` (or `std::mem::take(&mut expr.nodes)`).
+  `MathNode::drop_iteratively` drops a lone deep node. Serde rejects
+  excessive depth on output as well as input.
 
 - `MathNode::Fraction` and `CompactNode::Fraction` have a new field,
   `thickness: Option<RuleThickness>`, and `MathNode::Boxed` and
