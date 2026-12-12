@@ -2661,11 +2661,8 @@ impl<'a> Encoder<'a> {
         } else {
             (if top { 27 } else { 28 }, 0)
         };
-        // An empty label is set by TeX (a brace is a `\mathop`), but its
-        // empty line draws nothing in MathType and is read back as none.
-        if label.is_some_and(|label| self.draws_nothing(label)) {
-            self.lose("MTEF does not keep an empty label of a horizontal brace; it was dropped");
-        }
+        // Both versions preserve a present empty label as a non-null
+        // line. Only an absent label has a null slot (reader Desc::HBrace).
         self.template(size, selector, variation);
         self.slot(size, Some(main))?;
         self.slot(size.script(), label)?;

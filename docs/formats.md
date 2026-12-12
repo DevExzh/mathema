@@ -36,12 +36,12 @@ formula goes into a Word or PowerPoint document. See the
 
 ## Empty limits
 
-TeX sets a limit of a large operator that is present, even an empty one:
-`\sum_{}x` has an empty box under the sum, 7pt deeper than `\sum x` in
-display style, and every limit that draws nothing (`_{\kern0pt}`,
-`_{\phantom{}}`, `_{\textcolor{red}{}}`) makes the same box as `_{}`. KaTeX
-agrees. Mathema reads such a limit as the empty group, lays it out as TeX
-does and writes it in each format where the format can hold it:
+TeX sets a present limit even when it is empty. In display style the empty
+box under `\sum_{}x` makes it 7pt deeper than `\sum x`. Limits such as
+`_{\kern0pt}`, `_{\phantom{}}` and `_{\textcolor{red}{}}` make the same box
+as `_{}`. Mathema reads these as an empty group. A limit can still take up
+space without any visible glyphs. In `\int_{{}\mathop{}}`, TeX inserts
+space between the ordinary atom and the operator, so Mathema keeps both.
 
 | Format | An empty limit | An empty script beside an operator (`\max\nolimits_{}`) |
 |---|---|---|
@@ -51,29 +51,33 @@ does and writes it in each format where the format can hold it:
 | UnicodeMath | `∑_〖〗`, `lim_〖〗` | `〖max〗_〖〗` |
 | MTEF 5 | the limit bits of the big-operator or limit template | dropped: MathType draws nothing for an empty script line |
 
-OMML has one rule for an empty slot: it is kept where its base is a large
-operator, whose limit or script TeX sets even when it is empty, and it is no
-script elsewhere. Word shows any empty slot as a placeholder while the
-equation is edited, so a placeholder is what an empty limit looks like
-there. Beside another base an empty script is no script in every format (the
-readers and writers drop `x_{}`); the OMML writer drops one that writes
-nothing in OMML (`x_{\text{}}`, `x_{\\}`), with a diagnostic, since it would
-be read back as no script. MTEF 3 has no limit bits, so an empty limit is
-dropped there, and MTEF drops an empty script and an empty label of a
-horizontal brace, with a diagnostic. In text
-style a named operator's limits sit beside it, so OMML writes
-`\textstyle\lim_{}` as a script, read back as `\lim\nolimits_{}`. A
-horizontal brace is a large operator (`\underbrace` is a `\mathop`), whose
-labels are its limits. A coloured operator in a group (`{\color{red}\sum}_{}`)
-is an ordinary atom in TeX, whose scripts are no limits.
+Word shows an empty slot as a placeholder while editing. OMML keeps an
+empty script on a large operator. In text style a named operator's limits
+sit beside it, so OMML writes `\textstyle\lim_{}` as a script, read back as
+`\lim\nolimits_{}`. An ordinary base loses an empty script (`x_{}`). The
+OMML writer reports when it drops a script that produces no OMML content
+(`x_{\text{}}`, `x_{\\}`). A group such as `{\color{red}\sum}` is an
+ordinary atom in TeX.
 
-The readers and MathML writer preserve invisible operators (U+2061–U+2064)
-even in limits. They never insert U+2061 FUNCTION APPLICATION. The LaTeX
-writer spells each invisible operator `{}`. If that leaves the entire limit
-blank, it writes a single empty group. For example, U+2062 INVISIBLE TIMES
-as the lower limit of `\lg` gives `\lg_{}`. The same character followed by
-`a` gives `\lg_{{}a}`, and as an ordinary subscript on `x` it gives `x_{{}}`.
-Zero-width controls (U+200B–U+200D, U+2060 and U+FEFF) stay literal in LaTeX.
+MTEF 3 lacks the limit bits of MTEF 5. Both versions drop an empty script
+in a script template (`\max\nolimits_{}`) with a diagnostic. Horizontal
+braces use a separate label slot.
+In both versions `\underbrace{ab}_{}` has a present, empty line in that
+slot and `\underbrace{ab}` has a null slot. The label survives a round trip.
+
+The LaTeX reader keeps authored invisible operators (U+2061–U+2064) in
+limits, and MathML preserves them. Mathema never inserts U+2061 FUNCTION
+APPLICATION. The LaTeX writer spells an individual invisible operator
+as `{}` and writes a single empty group for a blank limit. U+2062 INVISIBLE
+TIMES as the lower limit of `\lg` gives `\lg_{}`. The same character followed
+by `a` gives `\lg_{{}a}`, and as an ordinary subscript on `x` it gives
+`x_{{}}`. Zero-width controls (U+200B–U+200D, U+2060 and U+FEFF) stay
+literal in LaTeX.
+
+This rule applies to individual symbol nodes. A single MathML token such
+as `<mo>&#x2061;&#x2062;</mo>` can reach LaTeX as two literal characters
+on the first pass. The UnicodeMath reader can lose an authored U+2061
+inside a grouped limit such as `lim_〖…〗`.
 
 ## MTEF (MathType)
 

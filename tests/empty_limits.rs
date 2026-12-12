@@ -688,6 +688,45 @@ fn a_limit_with_inter_atom_glue_is_not_blank() {
 }
 
 #[test]
+fn mtef_keeps_an_empty_horizontal_brace_label_without_a_loss_warning() {
+    use mathema::reader::mtef::MtefReader;
+    use mathema::writer::mtef::MtefWriter;
+    use mathema::{MtefVersion, MtefWriteOptions};
+
+    let config = Config::default();
+    for source in [
+        r"\underbrace{ab}_{}x",
+        r"\overbrace{ab}^{}x",
+        r"\underbrace{ab}x",
+        r"\overbrace{ab}x",
+    ] {
+        let parsed = mathema::from_latex(source).unwrap();
+        let (hex, diagnostics) = parsed.to_mtef_with_diagnostics().unwrap();
+        assert!(diagnostics.is_empty(), "{source} {diagnostics:?}");
+        assert_eq!(MtefWriter::write(&parsed.expr(), &config).unwrap(), hex);
+        check_latex::<MtefReader>(&hex, source);
+        for version in [MtefVersion::V3, MtefVersion::V5] {
+            let (bytes, diagnostics) = parsed
+                .to_mtef_bytes_with_diagnostics(&MtefWriteOptions::new(version))
+                .unwrap();
+            assert!(
+                diagnostics.is_empty(),
+                "{source} {version:?} {diagnostics:?}"
+            );
+            let heap = MtefReader::parse_bytes(&bytes, &config).unwrap().expr;
+            let compact = MtefReader::parse_bytes_compact(&bytes, &config)
+                .unwrap()
+                .expr;
+            assert_eq!(LatexWriter::write(&heap, &config).unwrap(), source);
+            assert_eq!(
+                LatexWriter::write_compact(&compact, &config).unwrap(),
+                source
+            );
+        }
+    }
+}
+
+#[test]
 fn mathml_keeps_authored_invisible_operators_in_limits() {
     // MathML gives a plain stack the movable flag too. Its base x is
     // no operator, so the mark is a brace which takes the outer label.

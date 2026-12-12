@@ -435,34 +435,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dropped an empty limit of `\lim`, `\mathop{…}`, `\operatorname*` and a
   movable integral, and the writer dropped one of `\sum`: `\intop_{}x`,
   `\ointop_{}x`, `\sum_{}x` and `\lim_{}x` were written `\int x`, `\oint x`,
-  `\sum x` and `\lim x`. Every limit
-  that draws nothing (`_{\kern0pt}`, `_{\mkern0mu}`, `_{\phantom{}}`,
-  `_{\textcolor{red}{}}`, `_{\text{}}`, `_{\\}`) makes the box of `_{}` in TeX: it is
-  read as the empty group and written `{}` (`\intop_{\kern0pt}x` is
-  `\intop_{}x`). Layout sets the empty limit as TeX does, within 0.02pt of
+  `\sum x` and `\lim x`. The writer uses `{}` for blank limits such as
+  `_{\kern0pt}`, `_{\mkern0mu}`, `_{\phantom{}}`, `_{\textcolor{red}{}}`,
+  `_{\text{}}` and `_{\\}`. It keeps empty atoms that generate spacing
+  (`\int_{{}\mathop{}}`). Layout sets the empty limit within 0.02pt of
   pdfTeX or XeTeX. MathML keeps it as an empty `<mrow>`, OMML as an
   `m:sub`/`m:sup` that `m:subHide`/`m:supHide` does not hide (which the
   reader now keeps, where it read it as no limit) or an empty `m:lim`,
   UnicodeMath as `_〖〗`, and MTEF 5 in the limit bits of the template (which
-  the reader now keeps). An empty script beside an operator
-  (`\max\nolimits_{}`) is an empty `m:sub` in OMML; MTEF has none, so the
-  MTEF writer drops it with a diagnostic, and the OMML writer drops one that
-  writes nothing beside another base (`x_{\text{}}`), which would be read
-  back as no script; see [formats](docs/formats.md#empty-limits). The label
-  of a horizontal brace is its limit (`\underbrace` is a `\mathop`):
-  `\underbrace{ab}_{}x` keeps its empty label, 7pt deeper than
-  `\underbrace{ab}x`, and `\mathop{\underbrace{ab}}\nolimits_{}x` its
-  empty script, where both were dropped (MTEF still drops such a label).
-  When a limit contains only invisible operators (U+2061–U+2064), the
-  LaTeX writer now emits `_{}` or `^{}` on the first pass. MathML keeps the
-  original characters.
-  A coloured operator in a group (`{\color{red}\sum}_{\kern0pt}`) is an
-  ordinary atom, whose scripts are no limits.
+  the reader now keeps). OMML retains an empty side script on an
+  operator (`\max\nolimits_{}`) and reports dropping one that writes
+  nothing beside an ordinary base (`x_{\text{}}`). MTEF drops the empty
+  script on `\max\nolimits_{}` with a diagnostic. MTEF 3 and 5 keep empty horizontal
+  brace labels (`\underbrace{ab}_{}x`) in a non-null label slot.
+  The LaTeX writer keeps corner scripts beside a bare operator glyph
+  and distinguishes nested brace labels from movable limits such as
+  `\intop^⏞`. A limit made up of individual invisible operator symbols
+  (U+2061–U+2064) becomes `_{}` or `^{}` on the first LaTeX pass. MathML
+  keeps the original characters. See [empty limits](docs/formats.md#empty-limits)
+  for the scope of this conversion.
 - An ordinary atom written `\mathord{…}` takes scripts without another group:
   `{\lvert}_1` is `\mathord{\lvert}_{1}`, not `{\mathord{\lvert}}_{1}`, and
   `\foo{a}^2` (an undefined command) is
   `\mathord{\text{$\backslash$foo}\{a\}}^{2}`. pdfLaTeX sets both spellings
   alike (`a{\lvert}_1b` and `a\mathord{\lvert}_1b` are 16.84pt wide).
+  With `UndefinedCommands::Keep` the writer preserves the `\relax`
+  separating a live command from a following group inside the atom.
 - LaTeX: a second script of one kind on one base is TeX's double
   superscript or subscript even when white space, a line end, a comment,
   `\relax`, `\nonumber` or a prime comes between (`x^1 ^2`, `x_1` then
