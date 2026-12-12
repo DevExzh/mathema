@@ -1448,12 +1448,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   provided no number or function name changes. Otherwise it returns
   `Error::LimitExceeded` with `LimitKind::ListLength`; this includes an
   operator name whose own UnicodeMath matrix syntax would exceed the
-  limit. Output whose lists all fit is unchanged. The writer bounds
-  each list while writing and reads back only a list whose bound passes
-  the limit, so it never reports the reader's node, depth or work
-  limits. Extra delimiters count toward the normal output limit. The
-  warning about operator spacing now describes the risk of writing a
-  group inline.
+  limit. Other output whose lists all fit is unchanged. The writer
+  bounds each list while writing and reads back only a list whose bound
+  passes the limit, so it never reports the reader's node, depth or
+  work limits. Extra delimiters count toward the normal output limit.
+  Large outputs cost the same as before; small formulas cost a few
+  percent more to write (about 2–5% in the Criterion UnicodeMath writer
+  benchmarks). The warning about operator spacing now describes the
+  risk of writing a group inline.
+- A fence side that is no delimiter (`\right\&`, `\right"`, `\left@`)
+  is written as an escaped symbol after `├` or `┤` (`┤\&`). Written bare
+  it split a matrix cell or row, or paired with the next quote and read
+  following text as math; a side that starts with a digit 0–4 is set
+  apart with a blank so it is not read as a size. An undefined command
+  name (API only) ending in a backslash doubles it, so it no longer
+  escapes its own closing quote.
 - An ordinary atom of an opening or closing bar (`\mathord{\lvert}`,
   `\mathord{\rvert}`) is written `\mathord{\lvert}`. It was written as a
   group, `{\lvert}`, which the reader reads back as the bar itself where the

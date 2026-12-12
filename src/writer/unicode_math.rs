@@ -31,6 +31,18 @@ trait UnicodeSink: std::ops::Deref<Target = str> {
     /// The operand just written has a list of its own. Scratch strings
     /// are counted when they reach the final sink.
     fn closed(&mut self, _start: usize, _kind: OperandKind) {}
+    /// Push `open` and return where its operand starts.
+    fn open_list(&mut self, open: char) -> usize {
+        let start = self.len();
+        self.push(open);
+        start
+    }
+    /// Push `close`, which ends the operand at `start` (see [`Self::closed`]).
+    /// One call, so tracking costs no more calls than the two pushes.
+    fn close_list(&mut self, close: char, start: usize, kind: OperandKind) {
+        self.push(close);
+        self.closed(start, kind);
+    }
     /// An operator name may itself contain delimiters or matrix separators.
     fn verbatim_syntax(&mut self) {}
     fn table(&mut self, _start: usize, _rows: usize, _widest: usize) {}
@@ -234,7 +246,20 @@ impl UnicodeSink for UnicodeOutput<'_> {
         self.expression.as_mut()
     }
     fn closed(&mut self, start: usize, kind: OperandKind) {
-        if !self.stopped() {
+        if !self.buffer.stopped() {
+            self.lists.close(self.buffer, start, kind);
+        }
+    }
+    #[inline]
+    fn open_list(&mut self, open: char) -> usize {
+        let start = self.buffer.len();
+        self.buffer.push(open);
+        start
+    }
+    #[inline]
+    fn close_list(&mut self, close: char, start: usize, kind: OperandKind) {
+        self.buffer.push(close);
+        if !self.buffer.stopped() {
             self.lists.close(self.buffer, start, kind);
         }
     }
@@ -2468,14 +2493,44 @@ fn writes_explicit_side(side: &str) -> bool {
 
 /// Write a side of a fence: plainly for a bracket pair (`(`), otherwise
 /// after `├` or `┤` (`├[`, `┤ ` for none).
+///
+/// A side that is no delimiter (`\right\&`) follows `├` or `┤` as a symbol.
+/// Its literal operators and delimiters are escaped (`┤\&`), as for any
+/// symbol, so that it cannot split a cell or row, pair with a quote or be
+/// taken as a delimiter. Other syntax it holds is flagged for the list count.
 fn write_fence_side(out: &mut dyn UnicodeSink, mark: Option<char>, side: &str) {
-    if let Some(mark) = mark {
-        out.push(mark);
+    let Some(mark) = mark else {
+        out.push_str(side);
+        return;
+    };
+    out.push(mark);
+    if writes_explicit_side(side) {
         if side.is_empty() {
             out.push(' ');
         }
+        out.push_str(side);
+        return;
     }
-    out.push_str(side);
+    write_fence_symbol(out, side);
+}
+
+/// The symbol of a side that is no delimiter, after its `├` or `┤`.
+#[cold]
+#[inline(never)]
+fn write_fence_symbol(out: &mut dyn UnicodeSink, side: &str) {
+    use crate::reader::unicode_math::{is_literal_delimiter, is_literal_operator};
+    // A size digit or a blank would be read as part of the side.
+    if side.starts_with(|c: char| matches!(c, '0'..='4' | ' ')) {
+        out.push(' ');
+    }
+    for c in side.chars() {
+        if is_literal_operator(c) || is_literal_delimiter(c) {
+            out.push('\\');
+        } else if matches!(c, '├' | '┤' | '■' | '█' | 'Ⓒ') {
+            out.verbatim_syntax();
+        }
+        out.push(c);
+    }
 }
 
 fn write_literal(out: &mut dyn UnicodeSink, text: &str) {
@@ -2627,15 +2682,21 @@ fn write_bound(
 
 /// An undefined LaTeX command's name as quoted text. UnicodeMath text has no
 /// escape for its quote, so a `"` in a name that is no control word (only
-/// possible through the API) is written as a full-width quote.
+/// possible through the API) is written as a full-width quote. A backslash
+/// is doubled only where the reader would take it as an escape: before
+/// another backslash or before the closing quote (`"q\\"`, not `"q\"`,
+/// which would pair with the next quote).
 fn write_undefined_command_name(out: &mut dyn UnicodeSink, name: &str) {
     let start = out.len();
     open_quote(out);
-    for ch in name.chars() {
+    let mut chars = name.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' && chars.peek().is_none_or(|&next| next == '\\') {
+            out.push('\\');
+        }
         out.push(if ch == '"' { '\u{FF02}' } else { ch });
     }
-    out.push('"');
-    out.closed(start, OperandKind::Text);
+    out.close_list('\"', start, OperandKind::Text);
 }
 
 /// Open quoted text. Characters the reader keeps as text written bare
@@ -2671,8 +2732,7 @@ fn write_quoted_text(out: &mut dyn UnicodeSink, text: &str) {
         }
     }
     out.push_str(&text[from..]);
-    out.push('"');
-    out.closed(start, OperandKind::Text);
+    out.close_list('\"', start, OperandKind::Text);
 }
 
 /// The loss of writing text of `style`: UnicodeMath has no text faces (UTN
@@ -2975,8 +3035,7 @@ fn write_styled_run<'a>(
         }
     }
     if quoted {
-        out.push('"');
-        out.closed(start, OperandKind::Text);
+        out.close_list('\"', start, OperandKind::Text);
     }
     out.len() > start
 }
@@ -3462,35 +3521,41 @@ fn switched_empty_base_script_c(arena: &AstArena, span: crate::NodeSpan) -> bool
 }
 
 fn parenthesized(out: &mut dyn UnicodeSink, write: impl FnOnce(&mut dyn UnicodeSink)) {
-    let start = out.len();
-    out.push('(');
+    let start = out.open_list('(');
     write(out);
-    out.push(')');
-    out.closed(start, OperandKind::Parentheses);
+    out.close_list(')', start, OperandKind::Parentheses);
 }
 
 fn invisible_group(out: &mut dyn UnicodeSink, write: impl FnOnce(&mut dyn UnicodeSink)) {
-    let start = out.len();
-    out.push('〖');
+    let start = out.open_list('〖');
     write(out);
-    out.push('〗');
-    out.closed(start, OperandKind::Invisible);
+    out.close_list('〗', start, OperandKind::Invisible);
 }
 
 // A parenthesized radical is complete. A bare one may still take
 // letters that follow it (√xy), so leave those in the same count.
 fn close_radical(out: &mut dyn UnicodeSink, start: usize) {
-    if out[start..].starts_with("√(")
-        || out[start..].starts_with("∛(")
-        || out[start..].starts_with("∜(")
-    {
+    let root = &out[start..];
+    if root.starts_with("√(") || root.starts_with("∛(") || root.starts_with("∜(") {
         out.closed(start, OperandKind::Root);
     }
 }
 
 // Operator names, and numbers supplied through the AST API, are
 // written verbatim. A separator in one can change a matrix's shape.
+#[inline]
 fn write_verbatim(out: &mut dyn UnicodeSink, name: &str) {
+    // Most names and numbers hold only letters, digits and points.
+    if name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.') {
+        out.push_str(name);
+    } else {
+        write_verbatim_syntax(out, name);
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn write_verbatim_syntax(out: &mut dyn UnicodeSink, name: &str) {
     if name.chars().any(|c| {
         matches!(c, '@' | '&' | '"' | '\\' | '├' | '┤')
             || crate::reader::unicode_math::is_literal_delimiter(c)
@@ -3879,16 +3944,14 @@ fn write_node(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
             out.push('(');
             out.push_str("6&");
             write_node(out, inner, style);
-            out.push(')');
-            out.closed(start, OperandKind::Box);
+            out.close_list(')', start, OperandKind::Box);
         },
 
         MathNode::Cancel { stroke, content } => {
             let start = out.len();
             write_masked_open(out, cancel_mask(*stroke));
             write_node(out, content, style);
-            out.push(')');
-            out.closed(start, OperandKind::Box);
+            out.close_list(')', start, OperandKind::Box);
         },
 
         // A delimiter of a TeX size is written `├1(┤ `; any other scaled
@@ -3909,8 +3972,7 @@ fn write_node(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
             let start = out.len();
             write_color_open(out, color);
             write_node(out, content, style);
-            out.push(')');
-            out.closed(start, OperandKind::Box);
+            out.close_list(')', start, OperandKind::Box);
         },
         MathNode::Color { content, .. } => write_node(out, content, style),
         MathNode::MathChoice {
@@ -8009,16 +8071,14 @@ fn write_node_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
             out.push('(');
             out.push_str("6&");
             write_node_c(out, arena, inner, style);
-            out.push(')');
-            out.closed(start, OperandKind::Box);
+            out.close_list(')', start, OperandKind::Box);
         },
 
         CompactNode::Cancel { stroke, content } => {
             let start = out.len();
             write_masked_open(out, cancel_mask(stroke));
             write_node_c(out, arena, content, style);
-            out.push(')');
-            out.closed(start, OperandKind::Box);
+            out.close_list(')', start, OperandKind::Box);
         },
 
         CompactNode::Scaled { content, .. } => match fixed_delimiter_c(arena, id) {
@@ -8039,8 +8099,7 @@ fn write_node_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
             let start = out.len();
             write_color_open(out, arena.str_val(color));
             write_node_c(out, arena, content, style);
-            out.push(')');
-            out.closed(start, OperandKind::Box);
+            out.close_list(')', start, OperandKind::Box);
         },
         CompactNode::Color { content, .. } => {
             write_node_c(out, arena, content, style);

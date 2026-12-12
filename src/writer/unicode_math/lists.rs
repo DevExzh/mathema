@@ -15,6 +15,13 @@ use crate::{AstArena, CompactExpr, CompactNode, MathExpr, NodeId, NodeSpan};
 
 const MAX: usize = AstArena::MAX_CHILDREN;
 
+/// Lists that close before the output reaches this many bytes are not
+/// recorded: none can pass the limit, and most outputs stay below it.
+/// An enclosing list then counts their bytes in full, at most this many
+/// more, so the slow check can only fire needlessly for a list already
+/// within this distance of the limit.
+const UNTRACKED: usize = 4096;
+
 pub(super) enum Source<'a> {
     Heap(&'a MathExpr),
     Compact(&'a CompactExpr),
@@ -92,6 +99,13 @@ impl Lists {
     /// Charge the remaining spelling in full in that case.
     #[inline]
     pub(super) fn close(&mut self, out: &str, start: usize, kind: OperandKind) {
+        if out.len() > UNTRACKED {
+            self.close_tracked(out, start, kind);
+        }
+    }
+
+    #[inline(never)]
+    fn close_tracked(&mut self, out: &str, start: usize, kind: OperandKind) {
         if self.overflow || self.verbatim_syntax || out.len() <= start {
             return;
         }
@@ -217,9 +231,12 @@ struct Count {
     function: bool,
 }
 
-/// An exact count for the alphabet of lists we can regroup. Letters
-/// are separate operands, except at a function name. Consecutive digits
-/// make one number, ordinary blanks none, typographic spaces one each.
+/// An upper bound on the reader's items for the alphabet of lists we can
+/// regroup. Letters are separate operands, except at a function name.
+/// Consecutive digits make one number, ordinary blanks none, typographic
+/// spaces one each. The reader may join more (digits across a blank,
+/// adjacent quoted texts), never fewer, so an overflow is never missed;
+/// near the limit a list can be regrouped or refused that would fit.
 fn flat_count(mut text: &str) -> Option<Count> {
     let mut count = Count::default();
     while let Some(c) = text.chars().next() {
@@ -352,6 +369,9 @@ fn write_grouped(
     out.truncate(0);
     let buffer = out;
     let mut lists = Lists::new(strictness);
+    // No `WrittenExpression`: the plain alphabet has no scripts whose
+    // depth or leading base it would track, and the whole expression
+    // already passed those checks in the first write.
     let mut out = UnicodeOutput::new(&mut *buffer, None, &mut lists);
     let style = MathStyle::from(expr.display);
     let mut sum = 0;

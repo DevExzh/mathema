@@ -445,3 +445,123 @@ fn nested_overflow_is_checked_even_beside_large_siblings() {
     nodes.push(MathNode::Identifier("y".into()));
     refuse(nodes);
 }
+
+// A fence side that is no delimiter is a symbol after `├` or `┤`. Written
+// bare, `"` would pair with the next quote and `&` or `@` would add a cell
+// or a row, past what the writer counted.
+#[test]
+fn fence_sides_that_are_syntax_are_escaped() {
+    let long = format!(r#"\left.a\right" \text{{{}}}"#, "y".repeat(70_000));
+    let written = convert(&long, LaTeX, UnicodeMath).unwrap();
+    // The fence, its side as a symbol, and the text kept whole.
+    let read = from_unicode_math(&written).unwrap();
+    assert_eq!(usize::from(read.compact_expr().roots.len()), 3);
+    assert!(
+        read.to_mathml()
+            .unwrap()
+            .contains(&format!("<mtext>{}", "y".repeat(70_000)))
+    );
+    let matrix = format!(
+        r"\begin{{matrix}}{}{}\end{{matrix}}",
+        r"\left.a\right\&".repeat(256),
+        r"\\1".repeat(255)
+    );
+    let written = convert(&matrix, LaTeX, UnicodeMath).unwrap();
+    let read = from_unicode_math(&written).unwrap().to_mathml().unwrap();
+    let source = from_latex(&matrix).unwrap().to_mathml().unwrap();
+    for tag in ["</mtr>", "</mtd>"] {
+        assert!(source.matches(tag).count() > 1);
+        assert_eq!(read.matches(tag).count(), source.matches(tag).count());
+    }
+
+    // Small cases keep their text, cells and rows.
+    for (latex, mathml) in [
+        (r"\left.a\right\& b", None),
+        (
+            r"\begin{matrix}\left.a\right\& & b\end{matrix}",
+            Some("</mtd>"),
+        ),
+        (r#"\left.a\right" \text{bc}"#, Some("<mtext>bc</mtext>")),
+        (
+            r"\begin{matrix}\left.a\right@ & b\end{matrix}",
+            Some("</mtr>"),
+        ),
+    ] {
+        let parsed = from_latex(latex).unwrap();
+        let written = parsed.to_unicode_math().unwrap();
+        let reread = from_unicode_math(&written).unwrap().to_mathml().unwrap();
+        if let Some(tag) = mathml {
+            assert!(parsed.to_mathml().unwrap().contains(tag), "{latex}");
+            assert_eq!(
+                reread.matches(tag).count(),
+                parsed.to_mathml().unwrap().matches(tag).count(),
+                "{latex}: {written}"
+            );
+        }
+        // The side reads back as a symbol after an empty side. The next
+        // write may set it apart with a blank, which changes nothing.
+        let again = from_unicode_math(&written)
+            .unwrap()
+            .to_unicode_math()
+            .unwrap();
+        let reread_again = from_unicode_math(&again).unwrap();
+        assert!(
+            reread_again.to_mathml().unwrap() == reread,
+            "{latex}: {written} then {again}"
+        );
+        assert!(reread_again.to_unicode_math().unwrap() == again);
+    }
+}
+
+#[test]
+fn an_undefined_name_ending_in_a_backslash_keeps_its_quote() {
+    let nodes = vec![
+        MathNode::undefined_command("q\\".into(), vec![]),
+        MathNode::Text(TextStyle::Normal, "x".repeat(70_000)),
+        MathNode::Text(TextStyle::Normal, "z".into()),
+    ];
+    let expr = MathExpr::inline(nodes);
+    let written = UnicodeMathWriter::write(&expr, &Config::default()).unwrap();
+    assert!(written.starts_with(r#""q\\""#));
+    check_writers(&CompactExpr::from_math_expr(&expr).unwrap(), &written);
+    from_unicode_math(&written).unwrap();
+}
+
+#[test]
+fn fence_side_digits_and_middle_separators_stay_symbols() {
+    use mathema::ast::FencedItem;
+    let fenced = |open: &str, close: &str, items: Vec<FencedItem>| {
+        MathNode::fenced(open.into(), close.into(), items)
+    };
+    let a = || FencedItem::Element(MathNode::Identifier("a".into()));
+    // A digit after `┤` would be a size.
+    let expr = MathExpr::inline(vec![fenced("", "1", vec![a()])]);
+    let written = UnicodeMathWriter::write(&expr, &Config::default()).unwrap();
+    check_writers(&CompactExpr::from_math_expr(&expr).unwrap(), &written);
+    assert!(
+        from_unicode_math(&written)
+            .unwrap()
+            .to_mathml()
+            .unwrap()
+            .contains("<mn>1</mn>"),
+        "{written}"
+    );
+    // A separator glyph after `║` is a symbol, even a quote or a cell or
+    // row separator, inside a matrix and before long text.
+    for middle in ["&", "@", "\""] {
+        let cell = vec![fenced(
+            "(",
+            ")",
+            vec![a(), FencedItem::Middle(middle.into()), a()],
+        )];
+        let rows = vec![vec![cell.clone(); 16]; 16];
+        let matrix = MathNode::array(vec![ColumnAlign::Center; 16], rows, None, false);
+        let text = MathNode::Text(TextStyle::Normal, "y".repeat(70_000));
+        let expr = MathExpr::inline(vec![matrix, cell[0].clone(), text]);
+        let written = UnicodeMathWriter::write(&expr, &Config::default()).unwrap();
+        check_writers(&CompactExpr::from_math_expr(&expr).unwrap(), &written);
+        let read = from_unicode_math(&written).unwrap().to_mathml().unwrap();
+        assert_eq!(read.matches("</mtd>").count(), 16 * 16, "{middle}");
+        assert!(read.contains(&format!("<mtext>{}", "y".repeat(70_000))));
+    }
+}
