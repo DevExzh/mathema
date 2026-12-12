@@ -1176,15 +1176,31 @@ fn begin_stack(buf: &mut LatexBuffer, arena: &AstArena, content: NodeId, side: A
                 AccentPosition::Above => "\\overset{",
                 AccentPosition::Below => "\\underset{",
             });
-            // A stacked label is also a limit, including one on the
-            // opposite side of a brace or on a corner-scripted operator.
-            if !writes_blank_limit(arena, content) {
-                write_stacked_content(buf, arena, content);
-            }
+            write_stacked_content(buf, arena, content);
             "}{"
         },
     };
     buf.push_str(command);
+}
+
+/// Only a brace label is a limit here. Ordinary stacks retain their
+/// arguments, including the `\mathclose{}` used for an empty MathML symbol.
+fn begin_brace_label(buf: &mut LatexBuffer, arena: &AstArena, label: NodeId, side: AccentPosition) {
+    if writes_blank_limit(arena, label) {
+        buf.push_str(match side {
+            AccentPosition::Above => "\\overset{}{",
+            AccentPosition::Below => "\\underset{}{",
+        });
+    } else {
+        begin_stack(buf, arena, label, side);
+    }
+}
+
+fn written_decoration(arena: &AstArena, label: NodeId, side: AccentPosition) -> Option<Decoration> {
+    match *arena.node(written_script_content(arena, label)) {
+        CompactNode::Symbol(_, sid) => decoration(arena.str_val(sid), side),
+        _ => None,
+    }
 }
 
 /// The base under or over `content`, which an accent glyph makes an accent's.
@@ -1271,15 +1287,10 @@ fn write_compound_limits(
             AccentPosition::Above => (upper, lower, '^', AccentPosition::Below),
             AccentPosition::Below => (lower, upper, '_', AccentPosition::Above),
         };
-        if own.is_none() {
-            return false;
-        }
         if other.is_some() {
-            begin_stack(buf, arena, other, other_side);
+            begin_brace_label(buf, arena, other, other_side);
         }
-        if matches!(*arena.node(own), CompactNode::Symbol(_, sid)
-            if decoration(arena.str_val(sid), side).is_some())
-        {
+        if own.is_some() && written_decoration(arena, own, side).is_some() {
             begin_stack(buf, arena, own, side);
             write_node(buf, arena, base);
             buf.push('}');
@@ -2438,7 +2449,16 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
             if write_compound_limits(buf, arena, base, under, over, movable_limits) {
                 return;
             }
-            begin_stack(buf, arena, under, AccentPosition::Below);
+            // The outer stack labels the inner one. An upper brace mark
+            // makes that inner stack a brace even on a `\sideset` base.
+            if matches!(
+                written_decoration(arena, over, AccentPosition::Above),
+                Some(Decoration::Brace(_))
+            ) {
+                begin_brace_label(buf, arena, under, AccentPosition::Below);
+            } else {
+                begin_stack(buf, arena, under, AccentPosition::Below);
+            }
             begin_stack(buf, arena, over, AccentPosition::Above);
             write_wrapped_content(buf, arena, base);
             buf.push_str("}}");

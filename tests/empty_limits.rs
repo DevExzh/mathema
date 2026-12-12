@@ -654,6 +654,19 @@ fn a_brace_decoration_can_take_a_label_but_a_movable_limit_cannot() {
 }
 
 #[test]
+fn ordinary_stacks_keep_the_class_of_an_empty_symbol() {
+    use mathema::reader::mathml::MathmlReader;
+
+    for (tag, expected) in [
+        ("mover", r"\overset{\mathclose{}}{x}"),
+        ("munder", r"\underset{\mathclose{}}{x}"),
+    ] {
+        let xml = format!("<math><{tag}><mi>x</mi><mo/></{tag}></math>");
+        check_latex::<MathmlReader>(&xml, expected);
+    }
+}
+
+#[test]
 fn a_limit_with_inter_atom_glue_is_not_blank() {
     for (source, expected) in [
         (r"\int_{{}\mathop{}}", r"\int_{{}\mathop{}}"),
