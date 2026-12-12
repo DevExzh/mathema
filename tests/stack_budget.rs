@@ -589,6 +589,26 @@ mod render {
             M::Identifier("y".into())
         }
 
+        /// The branches of a choice that the text style does not draw.
+        fn z() -> M {
+            M::Identifier("z".into())
+        }
+
+        /// Every `y` the tree holds, so a dropped sibling is noticed.
+        fn count_y(expr: &MathExpr) -> usize {
+            use mathema::ast::visit::{Visitor, walk_node};
+            struct Count(usize);
+            impl Visitor for Count {
+                fn visit_node(&mut self, node: &M) {
+                    self.0 += usize::from(matches!(node, M::Identifier(name) if name == "y"));
+                    walk_node(self, node);
+                }
+            }
+            let mut count = Count(0);
+            count.visit_expr(expr);
+            count.0
+        }
+
         fn one_cell(n: M) -> Vec<Vec<Vec<M>>> {
             // A lone alignment override replaces the compact cell's Row.
             // Keep the ordinary Row for a consistent two-edge compact path.
@@ -602,10 +622,14 @@ mod render {
 
         // Each cost is the number of AST edges down to the previous node.
         // In particular a size on each of 128 arrays still fits at depth 128.
+        // A heap attribute directly inside another is a level. Compaction
+        // merges the two, so only the heap half runs for that wrapper: its
+        // compact tree is that of "attributed".
         type Wrap = fn(M) -> M;
         let wrappers: &[(&str, usize, Wrap)] = &[
             ("bare", 0, |n| n),
             ("attributed", 0, attributed),
+            ("doubly attributed", 1, |n| attributed(attributed(n))),
             ("row", 1, |n| M::Row(vec![n])),
             ("style and size", 1, |n| {
                 M::Row(vec![M::StyleSwitch(1), M::SizeSwitch(3), n])
@@ -662,6 +686,14 @@ mod render {
             ("fence", 1, 1, |n| {
                 M::fenced("(".into(), ")".into(), vec![FencedItem::Element(n)])
             }),
+            ("middle fence", 1, 1, |n| {
+                let items = vec![
+                    FencedItem::Element(y()),
+                    FencedItem::Middle("|".into()),
+                    FencedItem::Element(n),
+                ];
+                M::fenced("(".into(), ")".into(), items)
+            }),
             ("subscript", 1, 1, |n| M::subscript(y(), n)),
             ("superscript", 1, 1, |n| M::superscript(y(), n)),
             ("subsup", 1, 1, |n| M::sub_sup(n, y(), y())),
@@ -682,11 +714,16 @@ mod render {
             ("accent", 1, 1, |n| {
                 M::accent(n, '\u{302}', AccentPosition::Above, true)
             }),
-            ("choice", 1, 1, |n| M::math_choice(y(), n, y(), y())),
+            ("choice", 1, 1, |n| M::math_choice(z(), n, z(), z())),
+            // A table inside a script inside a fraction.
+            ("fraction of a scripted array", 3, 4, |n| {
+                let array = M::array(vec![Center], one_cell(n), None, false);
+                M::fraction(FractionKind::Normal, M::superscript(y(), array), y())
+            }),
         ];
         for &(wrapper, extra, wrap) in wrappers {
             for &(container, heap_cost, compact_cost, enclose) in containers {
-                let tree = |cost| {
+                let tree = |cost: usize, extra: usize| {
                     let mut node = M::Identifier("x".into());
                     let step = cost + extra;
                     for _ in 0..MAX_AST_DEPTH / step {
@@ -697,21 +734,57 @@ mod render {
                     }
                     MathExpr::inline(vec![node])
                 };
+                let heap = tree(heap_cost, extra);
+                let compact_tree = tree(compact_cost, extra);
+                let (heap_y, compact_y) = (count_y(&heap), count_y(&compact_tree));
                 on_budget(format!("{wrapper} × {container}"), || {
                     let options = RenderOptions::default();
-                    let heap = tree(heap_cost);
                     assert!(validate_ast_depth_with(&heap, MAX_AST_DEPTH - 1).is_err());
-                    let root = layout_expr(&heap, MathStyle::Text, &options).unwrap();
-                    let check = |svg: String| {
-                        // An explicit face or a structured operator sets x upright.
-                        assert!(
-                            svg.contains(">𝑥</text>") || svg.contains(">x</text>"),
-                            "{wrapper} × {container} lost x"
-                        );
+                    // An explicit face or a structured operator sets x upright.
+                    // The undrawn branches of a choice hold `z`.
+                    let check = |output: &str, [x, y, z]: [usize; 3], expected_y| {
+                        let case = format!("{wrapper} × {container} → {output}");
+                        assert_eq!(x, 1, "{case} lost x");
+                        assert_eq!(y, expected_y, "{case} lost y");
+                        assert_eq!(z, 0, "{case} drew an undrawn branch");
                     };
-                    check(emit_svg(&root, &options).unwrap());
+                    let glyphs = ['𝑥', 'x', '𝑦', 'y', '𝑧', 'z'];
+                    let text = |output, svg: String, y| {
+                        let count = |i: usize| text_count(&svg, &glyphs[i..i + 2]);
+                        check(output, [count(0), count(2), count(4)], y);
+                    };
+                    let outline = |output, svg: String, y| {
+                        let count = |i: usize| outline_count(&svg, &glyphs[i..i + 2]);
+                        check(output, [count(0), count(2), count(4)], y);
+                    };
+                    let root = layout_expr(&heap, MathStyle::Text, &options).unwrap();
+                    text("heap text SVG", emit_svg(&root, &options).unwrap(), heap_y);
+                    // Compaction adds a Row to each table cell (see
+                    // `compact_cost`), so a heap route that compacts first
+                    // rejects such a tree with the typed depth error.
+                    let deeper = CompactExpr::from_math_expr(&heap).is_ok_and(|compact| {
+                        validate_compact_depth_with(&compact.arena, compact.roots, MAX_AST_DEPTH)
+                            .is_err()
+                    });
+                    // Standalone SVG always lays out the compact tree.
+                    let config = Config::default();
+                    let svg = mathema::write_expr(&heap, Format::Svg, &config);
+                    if let Some(svg) = unless_too_deep(deeper, svg) {
+                        outline("heap standalone SVG", svg, heap_y);
+                    }
+                    // Heap raster compacts only an attributed tree.
+                    #[cfg(feature = "raster")]
+                    if let Some(png) = unless_too_deep(
+                        deeper && wrapper.ends_with("attributed"),
+                        raster::render_to_image(&heap, &Default::default()),
+                    ) {
+                        assert_ink(&png);
+                    }
 
-                    let compact = CompactExpr::from_math_expr(&tree(compact_cost)).unwrap();
+                    if wrapper == "doubly attributed" {
+                        return;
+                    }
+                    let compact = CompactExpr::from_math_expr(&compact_tree).unwrap();
                     assert!(
                         validate_compact_depth_with(
                             &compact.arena,
@@ -724,10 +797,71 @@ mod render {
                     let root = LayoutBuilder::new(MathStyle::Text, &options)
                         .layout(&mut arena, &compact)
                         .unwrap();
-                    check(emit_svg_arena(&arena, root, &options).unwrap());
+                    text(
+                        "compact text SVG",
+                        emit_svg_arena(&arena, root, &options).unwrap(),
+                        compact_y,
+                    );
+                    let prepared = prepare_render_compact(&compact, &options).unwrap();
+                    outline(
+                        "compact standalone SVG",
+                        prepared.to_svg(&options).unwrap(),
+                        compact_y,
+                    );
+                    #[cfg(feature = "raster")]
+                    assert_ink(&prepared.to_image(&Default::default()).unwrap());
                 });
             }
         }
+    }
+
+    /// The output, or `None` after checking that a tree known to be too deep
+    /// was rejected with the typed depth error.
+    fn unless_too_deep<T>(too_deep: bool, result: mathema::Result<T>) -> Option<T> {
+        if too_deep {
+            assert!(matches!(
+                result,
+                Err(Error::LimitExceeded {
+                    kind: LimitKind::Depth,
+                    ..
+                })
+            ));
+            None
+        } else {
+            Some(result.unwrap())
+        }
+    }
+
+    /// Count the drawn glyphs of `chars` in a `<text>` SVG.
+    fn text_count(svg: &str, chars: &[char]) -> usize {
+        let mut runs = svg.split("</text>").collect::<Vec<_>>();
+        runs.pop();
+        runs.iter()
+            .map(|run| {
+                let content = &run[run.rfind('>').unwrap() + 1..];
+                content.chars().filter(|c| chars.contains(c)).count()
+            })
+            .sum()
+    }
+
+    /// Count the drawn outlines of `chars` in a standalone SVG, in any face.
+    fn outline_count(svg: &str, chars: &[char]) -> usize {
+        svg.split("<use href=\"#")
+            .skip(1)
+            .filter(|tail| {
+                let id = tail.split('"').next().unwrap();
+                chars.iter().any(|&c| {
+                    let cp = u32::from(c);
+                    id == format!("g{cp}") || id.ends_with(&format!("_{cp}"))
+                })
+            })
+            .count()
+    }
+
+    #[cfg(feature = "raster")]
+    fn assert_ink(png: &[u8]) {
+        let image = tiny_skia::Pixmap::decode_png(png).unwrap();
+        assert!(image.pixels().iter().any(|pixel| pixel.alpha() > 0));
     }
 
     fn heap_tree(depth: usize, operand: &str) -> MathExpr {
