@@ -137,21 +137,6 @@ pub(super) fn classify_node_in(node: &MathNode, style: MathStyle) -> AtomType {
     classify_node_depth(node, style, 0)
 }
 
-/// A horizontal brace over or under its base (`\overbrace`, `\underbrace`),
-/// as [`crate::ast::brace_side`] judges a stack: an operator that takes
-/// scripts beside it with `\nolimits`.
-fn is_brace(node: &MathNode) -> bool {
-    match node {
-        MathNode::Overscript { over: mark, .. } => {
-            matches!(&**mark, MathNode::Symbol(_, text) if text == "\u{23DE}")
-        },
-        MathNode::Underscript { under: mark, .. } => {
-            matches!(&**mark, MathNode::Symbol(_, text) if text == "\u{23DF}")
-        },
-        _ => false,
-    }
-}
-
 /// Depth-limited classification to prevent stack overflow on malicious ASTs.
 fn classify_node_depth(node: &MathNode, style: MathStyle, depth: usize) -> AtomType {
     // Bail to safe default if recursion is too deep
@@ -191,7 +176,7 @@ fn classify_node_depth(node: &MathNode, style: MathStyle, depth: usize) -> AtomT
                     MathNode::Overscript { .. }
                         | MathNode::Underscript { .. }
                         | MathNode::UnderOver { .. }
-                ) && !is_brace(base)
+                ) && crate::ast::brace_side_math(base).is_none()
                     && !matches!(
                         classify_node_depth(base, MathStyle::Text, depth + 1),
                         AtomType::Rel | AtomType::Bin
@@ -213,6 +198,11 @@ fn classify_node_depth(node: &MathNode, style: MathStyle, depth: usize) -> AtomT
             _ => None,
         }
         .unwrap_or_else(|| classify_node_depth(base, style, depth + 1)),
+        MathNode::UnderOver { .. }
+            if crate::ast::stack_decoration_math(node) == Some(crate::ast::Decoration::Line) =>
+        {
+            AtomType::Ord
+        },
         MathNode::UnderOver { base, .. } => classify_node_depth(base, style, depth + 1),
         MathNode::Accent { accent, .. } => accent_atom(*accent),
         // TeX's bare `array`, `matrix`, `smallmatrix`, `aligned`, and

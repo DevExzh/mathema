@@ -2783,16 +2783,7 @@ pub(crate) fn is_limit_base(arena: &AstArena, mut base: NodeId) -> bool {
     {
         base = only;
     }
-    matches!(
-        *arena.node(base),
-        CompactNode::Symbol(SymbolKind::LargeOp, _)
-            | CompactNode::Operator { .. }
-            | CompactNode::StructuredOperator { .. }
-            | CompactNode::MathAtom {
-                atom_type: MathAtomType::Op,
-                ..
-            }
-    ) || crate::ast::brace_side(arena, base).is_some()
+    is_limit_operator(arena.node(base)) || crate::ast::brace_side(arena, base).is_some()
 }
 
 /// [`is_limit_base`] for the high-level AST.
@@ -2802,38 +2793,7 @@ fn is_limit_base_math(mut base: &MathNode) -> bool {
     {
         base = only;
     }
-    matches!(
-        base,
-        MathNode::Symbol(SymbolKind::LargeOp, _)
-            | MathNode::Operator(_)
-            | MathNode::StructuredOperator { .. }
-            | MathNode::MathAtom {
-                atom_type: MathAtomType::Op,
-                ..
-            }
-    ) || is_brace_math(base)
-}
-
-/// [`crate::ast::brace_side`] for the high-level AST.
-fn is_brace_math(base: &MathNode) -> bool {
-    let is = |node: &MathNode, brace: &str| matches!(node, MathNode::Symbol(_, s) if s == brace);
-    match base {
-        MathNode::Overscript { over, .. } => is(over, "\u{23DE}"),
-        MathNode::Underscript { under, .. } => is(under, "\u{23DF}"),
-        MathNode::Accent {
-            accent,
-            position,
-            wide,
-            ..
-        } => matches!(
-            (*accent, *position, *wide),
-            ('\u{23DE}', AccentPosition::Above, _)
-                | ('\u{23DF}', AccentPosition::Below, _)
-                | ('\u{23B4}', AccentPosition::Above, true)
-                | ('\u{23B5}', AccentPosition::Below, true)
-        ),
-        _ => false,
-    }
+    is_limit_operator_math(base) || crate::ast::brace_side_math(base).is_some()
 }
 
 /// If a script node's subscript and/or superscript argument is effectively

@@ -39,38 +39,65 @@ pub(crate) fn capture_braced(input: &str) -> Option<(&str, &str)> {
     None
 }
 
-/// Whether `limit`, a present limit of a large operator, draws nothing: it
-/// holds only empty groups, zero-width glue, style switches, line breaks and
-/// empty text, fonts, colours, phantoms and atoms (`_{}`, `_{\kern0pt}`,
-/// `_{{\mkern0mu}}`, `_{\textcolor{red}{}}`, `_{\phantom{}}`, `_{\text{}}`,
-/// `_{\\}`). TeX sets such a limit as it sets `_{}`: an empty box, with the
-/// limit's spacing (`\intop_{\kern0pt}x`, `\intop_{\textcolor{red}{}}x`,
-/// `\sum_{\\}x` and `\intop_{}x` make the box of the same limit), so the
-/// reader reads it as the empty group, which the writer writes `{}`.
-pub(crate) fn is_blank_limit(
-    arena: &crate::ast::arena::AstArena,
-    limit: crate::ast::compact::NodeId,
-) -> bool {
-    is_blank_limit_with(arena, limit, |_, _| false)
+/// Both kinds are written as `{}`. Only the first can be collapsed on
+/// input, since other formats (in particular MathML) keep authored symbols.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BlankLimit {
+    Empty,
+    Invisible,
 }
 
-/// The LaTeX writer also counts leaves it spells `{}` as blank. The reader
-/// keeps those leaves so other formats can preserve invisible operators.
-pub(crate) fn is_blank_limit_with(
+/// A present limit can be replaced by `{}` only if the whole box is empty.
+/// Even glyphless atoms can put glue between them (`\int_{{}\mathop{}}`).
+/// Check each math list separately, including those inside wrappers, using
+/// the same all-styles spacing test as for a single run of glyphs.
+pub(crate) fn blank_limit(
     arena: &crate::ast::arena::AstArena,
     limit: crate::ast::compact::NodeId,
-    also_blank: impl Fn(&crate::ast::arena::AstArena, crate::ast::compact::NodeId) -> bool,
-) -> bool {
+) -> Option<BlankLimit> {
+    use crate::ast::atoms::{
+        AtomType, classify_node_c_in, is_invisible, is_space_c, is_unspaced_list,
+    };
     use crate::ast::compact::CompactNode;
+    use crate::ast::{SymbolKind, style::MathStyle};
+    use smallvec::SmallVec;
     if limit.is_none() {
-        return false;
+        return None;
     }
-    // Rows nest as deep as the source's groups: walk them without recursion.
-    let mut pending = vec![limit];
+    let mut blank = BlankLimit::Empty;
+    // Groups may be deeply nested. Walk them without recursion.
+    let mut pending = SmallVec::<[_; 8]>::new();
+    pending.push(limit);
     while let Some(id) = pending.pop() {
         match *arena.node(id) {
             CompactNode::Row(span) | CompactNode::Styled(_, span) => {
-                pending.extend_from_slice(arena.children(span));
+                let children = arena.children(span);
+                if children.len() > 1 {
+                    let mut atoms = SmallVec::<[_; 8]>::new();
+                    let mut grouped_class = false;
+                    for &child in children {
+                        if !is_space_c(arena, child)
+                            && !matches!(
+                                arena.node(child),
+                                CompactNode::StyleSwitch(_) | CompactNode::Newline
+                            )
+                        {
+                            let class = classify_node_c_in(arena, child, MathStyle::Text);
+                            // Mathema can inherit the inner class of a font
+                            // or color. TeX sees an ordinary group instead.
+                            grouped_class |= class != AtomType::Ord
+                                && matches!(
+                                    arena.node(child),
+                                    CompactNode::Color { .. } | CompactNode::Styled(..)
+                                );
+                            atoms.push(class);
+                        }
+                    }
+                    if atoms.len() > 1 && (grouped_class || !is_unspaced_list(&atoms)) {
+                        return None;
+                    }
+                }
+                pending.extend_from_slice(children);
             },
             CompactNode::Color { content, .. }
             | CompactNode::Phantom(content, _)
@@ -78,11 +105,16 @@ pub(crate) fn is_blank_limit_with(
             CompactNode::Space(width) if width.num == 0 => {},
             CompactNode::Text(_, text) if arena.str_val(text).is_empty() => {},
             CompactNode::StyleSwitch(_) | CompactNode::Newline => {},
-            _ if also_blank(arena, id) => {},
-            _ => return false,
+            CompactNode::Symbol(kind, text)
+                if is_invisible(arena.str_val(text))
+                    || (kind == SymbolKind::Fence && arena.str_val(text).is_empty()) =>
+            {
+                blank = BlankLimit::Invisible;
+            },
+            _ => return None,
         }
     }
-    true
+    Some(blank)
 }
 
 /// Find the first closing square bracket outside TeX groups. The caller

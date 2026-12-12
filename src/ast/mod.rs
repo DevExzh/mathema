@@ -17,6 +17,13 @@ mod dangerous;
 mod decimal;
 /// Explicit lengths: the rule thickness of a fraction.
 pub mod length;
+mod limits;
+#[cfg(feature = "render")]
+pub(crate) use limits::stack_decoration_math;
+pub(crate) use limits::{
+    Decoration, brace_side, brace_side_math, decoration, is_limit_operator, is_limit_operator_math,
+    stack_decoration,
+};
 /// Structural normalization passes over the AST.
 pub mod normalize;
 #[cfg(feature = "serde")]
@@ -1504,34 +1511,6 @@ fn depth_error(limit: usize) -> crate::error::Error {
         kind: crate::error::LimitKind::Depth,
         limit,
     }
-}
-
-/// The side of a horizontal brace or bracket over or under its base
-/// (`\overbrace`, `\underbracket`), an operator whose scripts are limits.
-pub(crate) fn brace_side(arena: &arena::AstArena, id: compact::NodeId) -> Option<AccentPosition> {
-    use compact::CompactNode;
-    let is = |id, brace| matches!(*arena.node(id), CompactNode::Symbol(_, sid) if arena.str_val(sid) == brace);
-    let (position, brace) = match *arena.node(id) {
-        CompactNode::Overscript { over, .. } => (AccentPosition::Above, is(over, "\u{23DE}")),
-        CompactNode::Underscript { under, .. } => (AccentPosition::Below, is(under, "\u{23DF}")),
-        CompactNode::Accent {
-            accent,
-            position,
-            wide,
-            ..
-        } => (
-            position,
-            matches!(
-                (accent, position, wide),
-                ('\u{23DE}', AccentPosition::Above, _)
-                    | ('\u{23DF}', AccentPosition::Below, _)
-                    | ('\u{23B4}', AccentPosition::Above, true)
-                    | ('\u{23B5}', AccentPosition::Below, true)
-            ),
-        ),
-        _ => return None,
-    };
-    brace.then_some(position)
 }
 
 /// The direct children of a compact node, in the order the depth validator

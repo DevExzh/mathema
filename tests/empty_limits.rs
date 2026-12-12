@@ -3,13 +3,16 @@
 //! TeX sets a limit that is present, even an empty one: its test is
 //! `math_type(subscr) = empty`, and neither `_{}` nor `_{\kern0pt}` is
 //! empty. `\sum_{}x` puts an empty box under the sum, with the limit's
-//! spacing, so it is 7pt deeper than `\sum x` in display style. Every limit
-//! that draws nothing (`_{\kern0pt}`, `_{\mkern0mu}`, `_{\phantom{}}`,
+//! spacing, so it is 7pt deeper than `\sum x` in display style. A limit
+//! without ink or spacing (`_{\kern0pt}`, `_{\mkern0mu}`, `_{\phantom{}}`,
 //! `_{\textcolor{red}{}}`, …) makes the same box as `_{}`. KaTeX agrees.
 //! Mathema reads such a limit as the empty group, keeps it, writes it `{}`
 //! and lays it out as TeX does.
 
-use mathema::{Format, convert};
+use mathema::ast::normalize::{normalize_compact_expr, normalize_expr};
+use mathema::reader::{Reader, latex::LatexReader, omml::OmmlReader};
+use mathema::writer::{Writer, latex::LatexWriter};
+use mathema::{Config, Format, convert};
 
 /// Display style, operator, placement, limits, pdfTeX and XeTeX boxes.
 type TexRow = (
@@ -510,16 +513,31 @@ fn a_limit_that_draws_nothing_is_read_and_written_as_the_empty_group() {
     }
 }
 
-/// Both paths in fuzz_latex_roundtrip must write an invisible-only limit
-/// as an empty group on the first pass.
+/// Check the first spelling and its strict reparse through both ASTs.
+fn check_latex<R: Reader>(source: &str, expected: &str) {
+    fn write<R: Reader>(input: &str, expected: &str) {
+        let config = Config::default();
+        let mut heap = R::parse(input, &config).unwrap().expr;
+        normalize_expr(&mut heap);
+        let mut compact = R::parse_compact(input, &config).unwrap().expr;
+        normalize_compact_expr(&mut compact).unwrap();
+        assert_eq!(
+            LatexWriter::write(&heap, &config).unwrap(),
+            expected,
+            "heap {input:?}"
+        );
+        assert_eq!(
+            LatexWriter::write_compact(&compact, &config).unwrap(),
+            expected,
+            "compact {input:?}"
+        );
+    }
+    write::<R>(source, expected);
+    write::<LatexReader>(expected, expected);
+}
+
 #[test]
 fn invisible_operators_in_latex_limits_round_trip() {
-    use mathema::Config;
-    use mathema::ast::normalize::normalize_compact_expr;
-    use mathema::reader::{Reader, latex::LatexReader};
-    use mathema::writer::{Writer, latex::LatexWriter};
-
-    let config = Config::default();
     for (source, expected) in [
         // Minimized fuzz inputs.
         ("\\lg_\u{2062}\\in", r"\lg_{}\in"),
@@ -547,11 +565,8 @@ fn invisible_operators_in_latex_limits_round_trip() {
         ("\\int_\u{200B}b", "\\int_{\u{200B}} b"),
         ("\\lim_{\u{2063}\u{200D}}", "\\lim_{{}\u{200D}}"),
     ] {
+        check_latex::<LatexReader>(source, expected);
         for input in [source, expected] {
-            let mut read = LatexReader::parse_compact(input, &config).unwrap();
-            normalize_compact_expr(&mut read.expr).unwrap();
-            let written = LatexWriter::write_compact(&read.expr, &config).unwrap();
-            assert_eq!(written, expected, "compact writer for {input:?}");
             let converted = convert(input, Format::LaTeX, Format::LaTeX).unwrap();
             assert_eq!(converted, expected, "convert for {input:?}");
         }
@@ -559,7 +574,136 @@ fn invisible_operators_in_latex_limits_round_trip() {
 }
 
 #[test]
+fn bare_operators_keep_corner_scripts() {
+    for (source, expected) in [
+        (
+            "\\sideset{_{}}{^\u{2062}}\\sum",
+            r"{}\mathop{\mathop{\sum}\nolimits^{}}",
+        ),
+        (
+            r"\sideset{_{}}{^{}}\sum",
+            r"{}\mathop{\mathop{\sum}\nolimits^{}}",
+        ),
+        (
+            "\\sideset{}{^\u{2062}}\\intop_a",
+            r"{}\mathop{\underset{a}{\mathop{\int}\nolimits^{}}}",
+        ),
+    ] {
+        check_latex::<LatexReader>(source, expected);
+        assert_eq!(
+            convert(source, Format::LaTeX, Format::LaTeX).unwrap(),
+            expected
+        );
+    }
+
+    let omml = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:sSub><m:e><m:r><m:t>∑</m:t></m:r></m:e><m:sub><m:r><m:t>&#x2062;</m:t></m:r></m:sub></m:sSub></m:oMath>"#;
+    let expected = r"\mathop{\sum}\nolimits_{}";
+    check_latex::<OmmlReader>(omml, expected);
+    assert_eq!(
+        convert(omml, Format::Omml, Format::LaTeX).unwrap(),
+        expected
+    );
+    assert!(
+        convert(omml, Format::Omml, Format::MathML)
+            .unwrap()
+            .contains('\u{2062}')
+    );
+}
+
+#[test]
+fn a_brace_decoration_can_take_a_label_but_a_movable_limit_cannot() {
+    for (source, expected) in [
+        (
+            "\\overset{\u{2062}}{\\overbrace{x}^a_⏟}",
+            r"\overset{}{\underbrace{\overbrace{x}^a}}",
+        ),
+        (
+            "\\underset{\u{2062}}{\\overbrace{x}^a_⏟}",
+            r"\underbrace{\overbrace{x}^a}_{}",
+        ),
+        (
+            "\\overset{\u{2061}}{\\underbrace{x}_{}^⏞}",
+            r"\overbrace{\underbrace{x}_{}}^{}",
+        ),
+        (
+            r"\underset{}{\underbracket{x}_a^⏞}",
+            r"\underset{}{\overbrace{\underbracket{x}_a}}",
+        ),
+        (r"\overset{}{\intop^⏞}", r"\overset{}{\intop^{⏞}}"),
+        (r"\underset{}{\intop_⏟}", r"\underset{}{\intop_{⏟}}"),
+        (r"\overset{b}{\mathop{x}^⏞}", r"\overset{b}{\mathop{x}^{⏞}}"),
+        (
+            r"\underset{}{\mathop{\lim}_⏟}",
+            r"\underset{}{\mathop{\lim}_{⏟}}",
+        ),
+        (
+            "\\sideset{_a}{}\\sum_\u{2062}^⏞",
+            r"{}\mathop{\underset{}{\overbrace{{}_{a}\sum}}}",
+        ),
+        (
+            r"\sideset{_a}{^b}\underbrace{x}_{}^‾",
+            r"{{{}_{a}\overline{\underbrace{x}_{}}}}^b",
+        ),
+    ] {
+        check_latex::<LatexReader>(source, expected);
+        assert_eq!(
+            convert(source, Format::LaTeX, Format::LaTeX).unwrap(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn a_limit_with_inter_atom_glue_is_not_blank() {
+    for (source, expected) in [
+        (r"\int_{{}\mathop{}}", r"\int_{{}\mathop{}}"),
+        (
+            r"\lim\nolimits_{{}\mathop{}}",
+            r"\lim\nolimits_{{}\mathop{}}",
+        ),
+        ("\\int_{{}\\mathop{\u{2062}}}", r"\int_{{}\mathop{{}}}"),
+        (
+            r"\int_{\displaystyle{}\mathrel{}}",
+            r"\int_{\displaystyle {}\mathrel{}}",
+        ),
+        (
+            r"\int_{\displaystyle\mathrel{}\mathrm{\mathrel{}}}",
+            r"\int_{\displaystyle \mathrel{} \mathrm{\mathrel{}}}",
+        ),
+        (r"\int_{{}\kern0pt\mathop{}}", r"\int_{{}\mathop{}}"),
+        (
+            r"\int_{\phantom{{}\mathop{}}}",
+            r"\int_{\phantom{{}\mathop{}}}",
+        ),
+        (r"\int_{\mathop{}\mathop{}}", r"\int_{\mathop{}\mathop{}}"),
+        (r"\int_{{}\phantom{\mathop{}}}", r"\int_{}"),
+        (r"\int_{\mathop{}}", r"\int_{}"),
+    ] {
+        check_latex::<LatexReader>(source, expected);
+        assert_eq!(
+            convert(source, Format::LaTeX, Format::LaTeX).unwrap(),
+            expected
+        );
+    }
+}
+
+#[test]
 fn mathml_keeps_authored_invisible_operators_in_limits() {
+    // MathML gives a plain stack the movable flag too. Its base x is
+    // no operator, so the mark is a brace which takes the outer label.
+    let nested =
+        "<math><munder><munder><mi>x</mi><mo>⏟</mo></munder><mo>&#x2061;</mo></munder></math>";
+    check_latex::<mathema::reader::mathml::MathmlReader>(nested, r"\underbrace{x}_{}");
+    assert_eq!(
+        convert(nested, Format::MathML, Format::LaTeX).unwrap(),
+        r"\underbrace{x}_{}"
+    );
+    assert!(
+        convert(nested, Format::MathML, Format::MathML)
+            .unwrap()
+            .contains('\u{2061}')
+    );
+
     for (source, symbol, expected) in [
         ("\\int_\u{2061}b", '\u{2061}', r"\int\nolimits_{} b"),
         ("\\lg_\u{2062}x", '\u{2062}', r"\lg_{}x"),
@@ -706,6 +850,26 @@ mod layout {
         let options = mathema::RenderOptions::default();
         let b = layout_expr(&parsed.expr(), MathStyle::Text, &options);
         [b.width * 10.0, b.height * 10.0, b.depth * 10.0].map(f64::from)
+    }
+
+    #[test]
+    fn empty_atoms_keep_their_spacing_after_conversion() {
+        // pdfTeX at 10pt measures 7.42131pt with the glue, 6.05557pt without.
+        let empty = layout(r"\displaystyle\int_{}");
+        for source in [
+            r"\int_{{}\mathop{}}",
+            "\\int_{{}\\mathop{\u{2062}}}",
+            r"\int_{\displaystyle{}\mathrel{}}",
+        ] {
+            let written = convert(source, Format::LaTeX, Format::LaTeX).unwrap();
+            let before = layout(&format!(r"\displaystyle {source}"));
+            assert!(before[0] > empty[0] + 1.0, "{source} {before:?}");
+            assert_eq!(
+                layout(&format!(r"\displaystyle {written}")),
+                before,
+                "{source}"
+            );
+        }
     }
 
     /// TeX sets a one-glyph `\mathop` on the math axis, which mathema does
