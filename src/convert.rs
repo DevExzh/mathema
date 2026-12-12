@@ -1549,6 +1549,7 @@ impl ConvertResult {
         options: &crate::render::raster::RasterOptions,
         limits: &crate::render::raster::RasterRequestLimits,
     ) -> Result<Vec<u8>> {
+        limits.check_cancelled()?;
         crate::render::raster::render_to_image_compact_with_request_limits(
             self.output_expr()?,
             options,
@@ -1576,6 +1577,7 @@ impl ConvertResult {
         options: &crate::render::raster::RasterOptions,
         limits: &crate::render::raster::RasterRequestLimits,
     ) -> Result<(Vec<u8>, Vec<Diagnostic>)> {
+        limits.check_cancelled()?;
         crate::render::raster::render_to_image_compact_with_diagnostics_and_request_limits(
             self.output_expr()?,
             options,
