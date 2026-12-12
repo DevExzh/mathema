@@ -1,3 +1,5 @@
+mod lists;
+
 use smallvec::SmallVec;
 
 use crate::ast::arena::AstArena;
@@ -958,7 +960,7 @@ impl UnicodeMathWriter {
         limits: &OutputLimits,
     ) -> Result<String> {
         let prepared = super::prepare_leading_scripts(expr, config)?;
-        write_compact_limited_validated(&prepared, limits.clone(), config.effective_max_depth())
+        write_compact_limited_validated(&prepared, limits.clone(), config)
     }
 
     /// Write compact UnicodeMath with diagnostics and output controls.
@@ -968,11 +970,7 @@ impl UnicodeMathWriter {
         limits: &OutputLimits,
     ) -> Result<(String, Vec<Diagnostic>)> {
         let prepared = super::prepare_leading_scripts(expr, config)?;
-        let output = write_compact_limited_validated(
-            &prepared,
-            limits.clone(),
-            config.effective_max_depth(),
-        )?;
+        let output = write_compact_limited_validated(&prepared, limits.clone(), config)?;
         Ok((output, Self::compact_diagnostics_checked(&prepared)?))
     }
 
@@ -982,7 +980,7 @@ impl UnicodeMathWriter {
         limits: &OutputLimits,
     ) -> Result<String> {
         let prepared = super::prepare_leading_scripts_trusted(expr, config)?;
-        write_compact_limited_validated(&prepared, limits.clone(), config.effective_max_depth())
+        write_compact_limited_validated(&prepared, limits.clone(), config)
     }
 
     pub(crate) fn write_compact_with_diagnostics_and_limits_trusted(
@@ -991,11 +989,7 @@ impl UnicodeMathWriter {
         limits: &OutputLimits,
     ) -> Result<(String, Vec<Diagnostic>)> {
         let prepared = super::prepare_leading_scripts_trusted(expr, config)?;
-        let output = write_compact_limited_validated(
-            &prepared,
-            limits.clone(),
-            config.effective_max_depth(),
-        )?;
+        let output = write_compact_limited_validated(&prepared, limits.clone(), config)?;
         Ok((output, Self::compact_diagnostics_checked(&prepared)?))
     }
 
@@ -1049,7 +1043,7 @@ impl UnicodeMathWriter {
     /// conversion result. Public trait calls retain strict arena validation.
     pub(crate) fn write_compact_trusted(expr: &CompactExpr, config: &Config) -> Result<String> {
         super::validate_compact_trusted(expr, config)?;
-        write_compact_limited_validated(expr, config.output_limits(), config.effective_max_depth())
+        write_compact_limited_validated(expr, config.output_limits(), config)
     }
 
     /// Trusted diagnostic compact writer used by the parse-once conversion
@@ -1060,11 +1054,7 @@ impl UnicodeMathWriter {
         config: &Config,
     ) -> Result<(String, Vec<Diagnostic>)> {
         super::validate_compact_trusted(expr, config)?;
-        let out = write_compact_limited_validated(
-            expr,
-            config.output_limits(),
-            config.effective_max_depth(),
-        )?;
+        let out = write_compact_limited_validated(expr, config.output_limits(), config)?;
         Ok((out, Self::compact_diagnostics(expr, config)))
     }
 }
@@ -1134,7 +1124,7 @@ impl UnicodeMathLossVisitor {
                 {
                     self.diagnostics.push(Diagnostic {
                         kind: DiagnosticKind::Warning,
-                        message: "UnicodeMath has no ordinary group ({…}); its content was written in line and is read back with the spacing of its operators".into(),
+                        message: "Writing an ordinary group ({…}) inline in UnicodeMath can change the spacing of its operators".into(),
                         span: arena.source_range(id),
                     });
                 },
@@ -1407,16 +1397,15 @@ impl MathWriter for UnicodeMathWriter {
         if crate::ast::normalize::math_expr_needs_compact_write(expr, true) {
             let mut compact = CompactExpr::from_math_expr_after_validation(expr)?;
             super::normalize_leading_scripts_for_write(&mut compact, config)?;
-            return write_compact_limited_validated(
-                &compact,
-                config.output_limits(),
-                config.effective_max_depth(),
-            );
+            return write_compact_limited_validated(&compact, config.output_limits(), config);
         }
         let mut buffer = OutputBuffer::new(256, config.output_limits());
         let mut out = UnicodeOutput::new(&mut buffer, None);
         write_nodes_with_style(&mut out, &expr.nodes, MathStyle::from(expr.display));
         out.settle();
+        if buffer.len() > AstArena::MAX_CHILDREN && !buffer.stopped() {
+            lists::check(&mut buffer, config, lists::Source::Heap(expr))?;
+        }
         buffer.finish()
     }
 
@@ -1425,29 +1414,22 @@ impl MathWriter for UnicodeMathWriter {
         config: &Config,
     ) -> Result<(String, Vec<Diagnostic>)> {
         let prepared = super::prepare_leading_scripts(expr, config)?;
-        let out = write_compact_limited_validated(
-            &prepared,
-            config.output_limits(),
-            config.effective_max_depth(),
-        )?;
+        let out = write_compact_limited_validated(&prepared, config.output_limits(), config)?;
         Ok((out, Self::compact_diagnostics(&prepared, config)))
     }
 
     fn write_compact(expr: &CompactExpr, config: &Config) -> Result<String> {
         let prepared = super::prepare_leading_scripts(expr, config)?;
-        write_compact_limited_validated(
-            &prepared,
-            config.output_limits(),
-            config.effective_max_depth(),
-        )
+        write_compact_limited_validated(&prepared, config.output_limits(), config)
     }
 }
 
 fn write_compact_limited_validated(
     expr: &CompactExpr,
     limits: OutputLimits,
-    depth_limit: usize,
+    config: &Config,
 ) -> Result<String> {
+    let depth_limit = config.effective_max_depth();
     let vertical = super::arrowvert_as_double_bar(expr);
     let expr = &*vertical;
     let mut buffer = OutputBuffer::new(256, limits);
@@ -1477,6 +1459,9 @@ fn write_compact_limited_validated(
             kind: crate::error::LimitKind::Depth,
             limit: depth_limit,
         });
+    }
+    if buffer.len() > AstArena::MAX_CHILDREN && !buffer.stopped() {
+        lists::check(&mut buffer, config, lists::Source::Compact(expr))?;
     }
     buffer.finish()
 }

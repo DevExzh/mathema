@@ -1439,6 +1439,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Both UnicodeMath writers now check the length of lists formed by writing
+  nested rows and styled runs inline. When a list would exceed 65,535
+  items, the writer keeps existing groups with `〖…〗` where spacing and
+  script binding are safe, or returns `LimitKind::ListLength` during
+  writing. Previously a short LaTeX input with repeated `\SIlist` units
+  could produce UnicodeMath that the reader refused.
 - An ordinary atom of an opening or closing bar (`\mathord{\lvert}`,
   `\mathord{\rvert}`) is written `\mathord{\lvert}`. It was written as a
   group, `{\lvert}`, which the reader reads back as the bar itself where the
