@@ -51,6 +51,16 @@ pub(crate) fn is_blank_limit(
     arena: &crate::ast::arena::AstArena,
     limit: crate::ast::compact::NodeId,
 ) -> bool {
+    is_blank_limit_with(arena, limit, |_, _| false)
+}
+
+/// The LaTeX writer also counts leaves it spells `{}` as blank. The reader
+/// keeps those leaves so other formats can preserve invisible operators.
+pub(crate) fn is_blank_limit_with(
+    arena: &crate::ast::arena::AstArena,
+    limit: crate::ast::compact::NodeId,
+    also_blank: impl Fn(&crate::ast::arena::AstArena, crate::ast::compact::NodeId) -> bool,
+) -> bool {
     use crate::ast::compact::CompactNode;
     if limit.is_none() {
         return false;
@@ -68,6 +78,7 @@ pub(crate) fn is_blank_limit(
             CompactNode::Space(width) if width.num == 0 => {},
             CompactNode::Text(_, text) if arena.str_val(text).is_empty() => {},
             CompactNode::StyleSwitch(_) | CompactNode::Newline => {},
+            _ if also_blank(arena, id) => {},
             _ => return false,
         }
     }

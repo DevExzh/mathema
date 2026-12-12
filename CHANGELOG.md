@@ -453,6 +453,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `\underbrace{ab}_{}x` keeps its empty label, 7pt deeper than
   `\underbrace{ab}x`, and `\mathop{\underbrace{ab}}\nolimits_{}x` its
   empty script, where both were dropped (MTEF still drops such a label).
+  When a limit contains only invisible operators (U+2061–U+2064), the
+  LaTeX writer now emits `_{}` or `^{}` on the first pass. MathML keeps the
+  original characters.
   A coloured operator in a group (`{\color{red}\sum}_{\kern0pt}`) is an
   ordinary atom, whose scripts are no limits.
 - An ordinary atom written `\mathord{…}` takes scripts without another group:

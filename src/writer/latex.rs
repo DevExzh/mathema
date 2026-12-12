@@ -1056,7 +1056,7 @@ fn write_limits(buf: &mut LatexBuffer, arena: &AstArena, lower: NodeId, upper: N
             continue;
         }
         buf.push(marker);
-        if crate::latex::is_blank_limit(arena, limit) {
+        if writes_blank_limit(arena, limit) {
             buf.push_str("{}");
         } else {
             write_script_arg(buf, arena, limit, ScriptArgGroup::Minimal);
@@ -1313,24 +1313,25 @@ fn write_compound_limits(
         };
         // A present label is set even when it is empty, as a limit is
         // (`\underbrace{ab}_{}` is 7pt deeper than `\underbrace{ab}`).
-        if own.is_none() {
-            return false;
-        }
-        let other_blank = other.is_some() && crate::latex::is_blank_limit(arena, other);
-        if other_blank {
+        // A blank label on the opposite side also needs an empty stack
+        // argument when it is the only label.
+        if writes_blank_limit(arena, other) {
             buf.push_str(match other_side {
                 AccentPosition::Above => "\\overset{}{",
                 AccentPosition::Below => "\\underset{}{",
             });
+        } else if own.is_none() {
+            return false;
         } else if other.is_some() {
             begin_stack(buf, arena, other, other_side);
         }
         // As in `Overscript`: such a label is a decoration.
-        let decoration = is_line_symbol(arena, own)
-            || match side {
-                AccentPosition::Above => is_overbrace(arena, own),
-                AccentPosition::Below => is_underbrace(arena, own),
-            };
+        let decoration = own.is_some()
+            && (is_line_symbol(arena, own)
+                || match side {
+                    AccentPosition::Above => is_overbrace(arena, own),
+                    AccentPosition::Below => is_underbrace(arena, own),
+                });
         if decoration {
             begin_stack(buf, arena, own, side);
             write_node(buf, arena, base);
@@ -1754,6 +1755,12 @@ fn write_cases_array(
     buf.push_str(env);
     buf.push('}');
     true
+}
+
+/// An invisible operator is written `{}`. If that leaves the whole limit
+/// blank, write `_{}` or `^{}` on the first pass, as the reader will read it.
+fn writes_blank_limit(arena: &AstArena, limit: NodeId) -> bool {
+    crate::latex::is_blank_limit_with(arena, limit, writes_empty_group)
 }
 
 /// Whether `id` is written `{}`: an empty ordinary atom, an invisible

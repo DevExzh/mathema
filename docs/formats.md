@@ -67,6 +67,14 @@ horizontal brace is a large operator (`\underbrace` is a `\mathop`), whose
 labels are its limits. A coloured operator in a group (`{\color{red}\sum}_{}`)
 is an ordinary atom in TeX, whose scripts are no limits.
 
+The readers and MathML writer preserve invisible operators (U+2061–U+2064)
+even in limits. They never insert U+2061 FUNCTION APPLICATION. The LaTeX
+writer spells each invisible operator `{}`. If that leaves the entire limit
+blank, it writes a single empty group. For example, U+2062 INVISIBLE TIMES
+as the lower limit of `\lg` gives `\lg_{}`. The same character followed by
+`a` gives `\lg_{{}a}`, and as an ordinary subscript on `x` it gives `x_{{}}`.
+Zero-width controls (U+200B–U+200D, U+2060 and U+FEFF) stay literal in LaTeX.
+
 ## MTEF (MathType)
 
 `from_mtef_bytes` reads MTEF 2–5, including streams with a 28-byte OLE

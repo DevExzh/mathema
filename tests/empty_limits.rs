@@ -510,6 +510,76 @@ fn a_limit_that_draws_nothing_is_read_and_written_as_the_empty_group() {
     }
 }
 
+/// Both paths in fuzz_latex_roundtrip must write an invisible-only limit
+/// as an empty group on the first pass.
+#[test]
+fn invisible_operators_in_latex_limits_round_trip() {
+    use mathema::Config;
+    use mathema::ast::normalize::normalize_compact_expr;
+    use mathema::reader::{Reader, latex::LatexReader};
+    use mathema::writer::{Writer, latex::LatexWriter};
+
+    let config = Config::default();
+    for (source, expected) in [
+        // Minimized fuzz inputs.
+        ("\\lg_\u{2062}\\in", r"\lg_{}\in"),
+        ("\\int_\u{2061}bm'", r"\int_{} b{m}^{\prime}"),
+        ("\\sum_{\u{2061}\u{2062}}^\u{2064}x", r"\sum_{}^{} x"),
+        (
+            "\\mathop{X}\\nolimits^{\u{2063}}x",
+            r"\mathop{X}\nolimits^{}x",
+        ),
+        (
+            "\\underbrace{ab}_{\\phantom{\u{2061}}}x",
+            r"\underbrace{ab}_{}x",
+        ),
+        (
+            "\\underbrace{ab}^{\u{2061}}_{}x",
+            r"\overset{}{\underbrace{ab}_{}}x",
+        ),
+        ("\\underbrace{x}^\u{2061}", r"\overset{}{\underbrace{x}}"),
+        ("\\overbrace{x}_\u{2062}", r"\underset{}{\overbrace{x}}"),
+        // Keep the empty atom in ordinary scripts, prescripts and mixed limits.
+        ("x_\u{2062}y", r"x_{{}}y"),
+        ("\\prescript{}{\u{2062}}{x}", r"{{}_{{}}x}"),
+        ("\\lg_{\u{2062}a}x", r"\lg_{{}a}x"),
+        // A zero-width control is written as itself and kept.
+        ("\\int_\u{200B}b", "\\int_{\u{200B}} b"),
+        ("\\lim_{\u{2063}\u{200D}}", "\\lim_{{}\u{200D}}"),
+    ] {
+        for input in [source, expected] {
+            let mut read = LatexReader::parse_compact(input, &config).unwrap();
+            normalize_compact_expr(&mut read.expr).unwrap();
+            let written = LatexWriter::write_compact(&read.expr, &config).unwrap();
+            assert_eq!(written, expected, "compact writer for {input:?}");
+            let converted = convert(input, Format::LaTeX, Format::LaTeX).unwrap();
+            assert_eq!(converted, expected, "convert for {input:?}");
+        }
+    }
+}
+
+#[test]
+fn mathml_keeps_authored_invisible_operators_in_limits() {
+    for (source, symbol, expected) in [
+        ("\\int_\u{2061}b", '\u{2061}', r"\int\nolimits_{} b"),
+        ("\\lg_\u{2062}x", '\u{2062}', r"\lg_{}x"),
+    ] {
+        let mathml = convert(source, Format::LaTeX, Format::MathML).unwrap();
+        assert!(
+            mathml.contains(&format!("<mo>{symbol}</mo></msub>")),
+            "{mathml}"
+        );
+        let latex = convert(&mathml, Format::MathML, Format::LaTeX).unwrap();
+        assert_eq!(latex, expected, "{source:?}");
+        let again = convert(&latex, Format::LaTeX, Format::MathML).unwrap();
+        assert!(!again.contains('\u{2061}'), "{again}");
+        assert_eq!(
+            convert(&again, Format::MathML, Format::LaTeX).unwrap(),
+            latex
+        );
+    }
+}
+
 /// MathML, OMML, UnicodeMath and MTEF carry a present empty limit:
 /// `<munder>` with an empty `<mrow>`, an `m:sub` that `m:subHide` does not
 /// hide (or `m:limLow` with an empty `m:lim`), `_〖〗`, and the limit bits of
