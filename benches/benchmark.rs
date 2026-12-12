@@ -433,8 +433,44 @@ criterion_group!(
     bench_ast_traversal,
     bench_arena_memory,
     bench_render_svg,
+    bench_render_raster,
 );
 criterion_main!(benches);
+
+#[cfg(feature = "raster")]
+fn bench_render_raster(c: &mut Criterion) {
+    use mathema::{ImageFormat, RasterOptions, from_latex, render_to_image};
+    use std::hint::black_box;
+
+    let parsed = from_latex(QUADRATIC).unwrap();
+    let heap = parsed.expr();
+    let limits = mathema::RasterLimits::default();
+    let mut group = c.benchmark_group("render_raster");
+    for (name, format) in [("png", ImageFormat::Png), ("jpeg", ImageFormat::Jpeg)] {
+        let options = RasterOptions::default().with_format(format);
+        group.bench_function(format!("heap/{name}"), |b| {
+            b.iter(|| render_to_image(black_box(&heap), &options).unwrap())
+        });
+        group.bench_function(format!("compact/{name}"), |b| {
+            b.iter(|| {
+                black_box(&parsed)
+                    .to_image_with_limits(&options, &limits)
+                    .unwrap()
+            })
+        });
+        group.bench_function(format!("diagnostics/{name}"), |b| {
+            b.iter(|| {
+                black_box(&parsed)
+                    .to_image_with_diagnostics_and_limits(&options, &limits)
+                    .unwrap()
+            })
+        });
+    }
+    group.finish();
+}
+
+#[cfg(not(feature = "raster"))]
+fn bench_render_raster(_c: &mut Criterion) {}
 
 #[cfg(feature = "render")]
 fn bench_render_svg(c: &mut Criterion) {

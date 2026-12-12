@@ -975,8 +975,17 @@ fn raster_routes_share_prepared_work_budget() {
         let options = RasterOptions::default().with_format(format);
         let prepare = || prepare_render_compact(compact, &options.render);
         let measure = RequestControl::new();
-        let expected = measure.scope(|| prepare()?.to_image(&options)).unwrap();
+        let prepared = measure.scope(prepare).unwrap();
+        let preparation = measure.work();
+        let expected = measure.scope(|| prepared.to_image(&options)).unwrap();
         let work = measure.work();
+        // A retained layout only pays the output portion on each reuse.
+        check(work - preparation, &expected, || {
+            prepared.to_image(&options)
+        });
+        check(work - preparation, &expected, || {
+            prepared.to_image_with_diagnostics(&options).map(|v| v.0)
+        });
         check(work, &expected, || prepare()?.to_image(&options));
         check(work, &expected, || {
             parsed

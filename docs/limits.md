@@ -34,6 +34,14 @@ let mathml = convert_with_control_and_limits(
 Ok::<(), mathema::Error>(())
 ```
 
+For PNG and JPEG, put the render call inside `RequestControl::scope` to
+apply its work ceiling. `RasterRequestLimits::with_request_control` shares
+the cancellation flag alone. Direct rendering charges the AST before
+layout, then the resulting boxes and child references before diagnostics
+or painting. A prepared render pays the first charge during preparation
+and the second for each output. Include preparation in the scope to
+budget both. Layout itself runs as one step between checkpoints.
+
 ## Serde
 
 With the `serde` feature, ordinary `Deserialize` calls use `Config::default()`
@@ -53,6 +61,10 @@ pixel plus 64 KiB. Set `Config::with_max_output_bytes(Some(n))` for a fixed
 budget or pass `None` for unlimited bytes. Explicit per-call limits take
 precedence. The low-level layout emitters `emit_svg` and `emit_svg_arena`
 return `Result<String>`.
+
+The encoded-byte limit applies to the image file. Peak memory also includes
+the layout, the four-byte-per-pixel canvas and encoder scratch space. PNG
+and JPEG convert pixels in place in the canvas buffer.
 
 Set the raster area with `Config::with_max_pixels(n)` or
 `RasterLimits::with_max_pixels(n)`. `RasterLimits::unlimited()` lifts the

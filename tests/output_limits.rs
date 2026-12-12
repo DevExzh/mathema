@@ -307,6 +307,37 @@ fn parsed_and_prepared_svg_apply_the_source_budget_and_honor_overrides() {
 
 #[cfg(feature = "raster")]
 #[test]
+fn raster_encoding_reuses_the_canvas() {
+    use mathema::{ImageFormat, RasterLimits, RasterOptions, RenderOptions};
+
+    // Including the two 0.08 em margins this is a 512 × 512 canvas. The
+    // flat fill compresses well, so only the canvas needs a full image buffer.
+    let parsed = from_latex(r"\rule{0.84em}{0.84em}").unwrap();
+    thread_local! {
+        static LARGE_BUFFERS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+    for format in [ImageFormat::Png, ImageFormat::Jpeg] {
+        let options = RasterOptions::default()
+            .with_format(format)
+            .with_render(RenderOptions::default().with_font_size_px(512.0))
+            .with_background([17, 80, 120, 128]);
+        LARGE_BUFFERS.set(0);
+        let image = allocations::observe(
+            |layout, size| {
+                if layout.align() == 1 && size >= 512 * 512 * 3 {
+                    LARGE_BUFFERS.set(LARGE_BUFFERS.get() + 1);
+                }
+            },
+            || parsed.to_image_with_limits(&options, &RasterLimits::default()),
+        )
+        .unwrap();
+        assert!(image.len() < 64 * 1024);
+        assert_eq!(LARGE_BUFFERS.get(), 1, "{format:?}");
+    }
+}
+
+#[cfg(feature = "raster")]
+#[test]
 fn raster_default_rejects_large_areas_before_encoding() {
     let options = mathema::RasterOptions::default()
         .with_render(mathema::RenderOptions::default().with_font_size_px(1200.0));

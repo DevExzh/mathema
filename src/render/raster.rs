@@ -1184,7 +1184,7 @@ fn paint_canvas(
 
         Ok(())
     })?;
-    Ok((encode_image(&pixmap, options, output)?, canvas.warning()))
+    Ok((encode_image(pixmap, options, output)?, canvas.warning()))
 }
 
 fn check_pixmap_limits(
@@ -2820,11 +2820,7 @@ fn parse_number(chars: &mut std::iter::Peekable<std::str::Chars>) -> Option<f32>
 // Image encoding
 // ---------------------------------------------------------------------------
 
-fn encode_image(
-    pixmap: &Pixmap,
-    options: &RasterOptions,
-    limits: &OutputLimits,
-) -> Result<Vec<u8>> {
+fn encode_image(pixmap: Pixmap, options: &RasterOptions, limits: &OutputLimits) -> Result<Vec<u8>> {
     match options.format {
         ImageFormat::Png => encode_png(pixmap, options.png_compression, limits),
         ImageFormat::Jpeg => encode_jpeg(pixmap, options.quality, limits),
@@ -2832,20 +2828,17 @@ fn encode_image(
 }
 
 fn encode_png(
-    pixmap: &Pixmap,
+    pixmap: Pixmap,
     compression: PngCompression,
     limits: &OutputLimits,
 ) -> Result<Vec<u8>> {
     let (deflate, filter) = compression.encoder_settings()?;
     limits.check_bytes(0)?;
+    let (width, height) = (pixmap.width(), pixmap.height());
     let demultiplied_data = demultiply_pixels(pixmap, limits)?;
-    let capacity = demultiplied_data
-        .len()
-        .saturating_add(128)
-        .min(limits.max_bytes.unwrap_or(usize::MAX));
-    let mut output = LimitedImageWriter::new(limits, capacity);
+    let mut output = LimitedImageWriter::new(limits, demultiplied_data.len().saturating_add(128));
     let encoding_error = {
-        let mut encoder = png::Encoder::new(&mut output, pixmap.width(), pixmap.height());
+        let mut encoder = png::Encoder::new(&mut output, width, height);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
         encoder.set_deflate_compression(deflate);
@@ -2866,8 +2859,8 @@ fn encode_png(
     Ok(output.output)
 }
 
-fn demultiply_pixels(pixmap: &Pixmap, limits: &OutputLimits) -> Result<Vec<u8>> {
-    let mut data = pixmap.data().to_vec();
+fn demultiply_pixels(pixmap: Pixmap, limits: &OutputLimits) -> Result<Vec<u8>> {
+    let mut data = pixmap.take();
     for (index, pixel) in data.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         if index & 4095 == 0 {
             limits.check_bytes(0)?;
@@ -2883,30 +2876,28 @@ fn demultiply_pixels(pixmap: &Pixmap, limits: &OutputLimits) -> Result<Vec<u8>> 
     Ok(data)
 }
 
-fn encode_jpeg(pixmap: &Pixmap, quality: u8, limits: &OutputLimits) -> Result<Vec<u8>> {
+fn encode_jpeg(pixmap: Pixmap, quality: u8, limits: &OutputLimits) -> Result<Vec<u8>> {
     let quality = quality.clamp(1, 100);
     let w = pixmap.width() as usize;
     let h = pixmap.height() as usize;
-    let data = pixmap.data(); // premultiplied RGBA
-
-    // Convert premultiplied RGBA → straight RGB (with white fallback for transparent pixels)
-    let mut rgb = Vec::with_capacity(w * h * 3);
-    for (index, pixel) in data.as_chunks::<4>().0.iter().enumerate() {
+    // Pack RGB into the front of the canvas. Read each complete RGBA pixel
+    // before writing its three bytes, so writes never reach the next pixel.
+    let mut rgb = pixmap.take();
+    for index in 0..w * h {
         if index & 4095 == 0 {
             limits.check_bytes(0)?;
         }
-        let (pr, pg, pb, a) = (pixel[0], pixel[1], pixel[2], pixel[3]);
-        if a == 0 {
-            rgb.extend_from_slice(&[255, 255, 255]); // transparent → white
-        } else if a == 255 {
-            rgb.extend_from_slice(&[pr, pg, pb]); // fully opaque
-        } else {
-            let row = &JPEG_CHANNEL_TABLE[usize::from(a)];
-            rgb.push(row[usize::from(pr)]);
-            rgb.push(row[usize::from(pg)]);
-            rgb.push(row[usize::from(pb)]);
-        }
+        let [r, g, b, alpha] = rgb.as_chunks::<4>().0[index];
+        rgb.as_chunks_mut::<3>().0[index] = match alpha {
+            255 => [r, g, b],
+            0 => [255; 3],
+            _ => {
+                let row = &JPEG_CHANNEL_TABLE[usize::from(alpha)];
+                [r, g, b].map(|channel| row[usize::from(channel)])
+            },
+        };
     }
+    rgb.truncate(w * h * 3);
 
     let w_u16 = u16::try_from(w).map_err(|_| crate::error::Error::Render {
         message: format!("image width {w} exceeds JPEG maximum of 65535"),
@@ -2935,6 +2926,10 @@ struct LimitedImageWriter<'a> {
 
 impl<'a> LimitedImageWriter<'a> {
     fn new(limits: &'a OutputLimits, capacity: usize) -> Self {
+        // Large flat canvases often compress to a few KiB. Grow on demand.
+        let capacity = capacity
+            .min(64 * 1024)
+            .min(limits.max_bytes.unwrap_or(usize::MAX));
         Self {
             output: Vec::with_capacity(capacity),
             limits,

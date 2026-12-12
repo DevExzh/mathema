@@ -2308,6 +2308,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Performance
 
+- PNG now undoes alpha premultiplication in the raster canvas. JPEG packs
+  RGB into the same buffer. At the default pixel ceiling this saves a
+  96 MiB copy for PNG and a 72 MiB buffer for JPEG. Both encoders initially
+  reserve up to 64 KiB for output and grow that buffer as needed.
 - The MathML reader caches the active request control and skips namespace
   setup for ordinary unprefixed MathML. Style lookup borrows attribute values
   and repeated style warnings reuse the recorded diagnostic text.
