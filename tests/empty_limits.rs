@@ -573,6 +573,73 @@ fn invisible_operators_in_latex_limits_round_trip() {
     }
 }
 
+/// Invisible operators with line breaks and style switches in limits:
+/// source, the same without the line breaks and style switches, and its
+/// first LaTeX spelling.
+const INVISIBLE_WITH_CONTROLS: &[(&str, &str, &str)] = &[
+    ("\\sum_{\u{2062}\\\\}x", "\\sum_{\u{2062}}x", r"\sum_{} x"),
+    ("\\sum_{\\\\\u{2062}}x", "\\sum_{\u{2062}}x", r"\sum_{} x"),
+    ("\\lim_{\u{2061}\\\\}", "\\lim_{\u{2061}}", r"\lim_{}"),
+    (
+        "\\overbrace{x}^{\u{2061}\\\\}",
+        "\\overbrace{x}^{\u{2061}}",
+        r"\overbrace{x}^{}",
+    ),
+    (
+        "\\underbrace{ab}_{\u{2063}\\\\}",
+        "\\underbrace{ab}_{\u{2063}}",
+        r"\underbrace{ab}_{}",
+    ),
+    (
+        "\\sum_{\\displaystyle\u{2062}}^{\u{2064}\\scriptstyle}x",
+        "\\sum_{\u{2062}}^{\u{2064}}x",
+        r"\sum_{}^{} x",
+    ),
+    (
+        "\\int\\nolimits_{\u{2062}\\\\}x",
+        "\\int\\nolimits_{\u{2062}}x",
+        r"\int\nolimits_{} x",
+    ),
+    (
+        "\\sum_{\\textcolor{red}{\u{2062}\\\\}\\phantom{\\\\\u{2061}}}x",
+        "\\sum_{\\textcolor{red}{\u{2062}}\\phantom{\u{2061}}}x",
+        r"\sum_{} x",
+    ),
+];
+
+/// Line breaks and style switches draw nothing in a limit. One of only
+/// those is the empty group; beside invisible operators they are dropped
+/// too, which keeps the operators for MathML and draws what `_{}`, the
+/// LaTeX spelling, draws.
+#[test]
+fn invisible_limits_lose_line_breaks_and_style_switches() {
+    use mathema::writer::mathml::MathmlWriter;
+
+    let config = Config::default();
+    let mathml = |input: &str| {
+        let mut heap = LatexReader::parse(input, &config).unwrap().expr;
+        normalize_expr(&mut heap);
+        let mut compact = LatexReader::parse_compact(input, &config).unwrap().expr;
+        normalize_compact_expr(&mut compact).unwrap();
+        let heap = MathmlWriter::write(&heap, &config).unwrap();
+        let compact = MathmlWriter::write_compact(&compact, &config).unwrap();
+        assert_eq!(heap, compact, "{input:?}");
+        heap
+    };
+    for &(source, clean, expected) in INVISIBLE_WITH_CONTROLS {
+        check_latex::<LatexReader>(source, expected);
+        assert_eq!(
+            convert(source, Format::LaTeX, Format::LaTeX).unwrap(),
+            expected
+        );
+        let read = mathml(source);
+        assert_eq!(read, mathml(clean), "{source:?}");
+        assert!(!read.contains("linebreak"), "{read}");
+        assert!(!read.contains("displaystyle"), "{read}");
+        assert!(read.contains(['\u{2061}', '\u{2062}', '\u{2063}', '\u{2064}']));
+    }
+}
+
 #[test]
 fn bare_operators_keep_corner_scripts() {
     for (source, expected) in [
@@ -887,6 +954,22 @@ mod layout {
         r"_{\relax}",
     ];
 
+    /// Limits that draw nothing in mathema but invisible operators (which
+    /// TeX's fonts lack), and line breaks and style switches beside them.
+    const INVISIBLE_LIMITS: &[&str] = &[
+        "_{\u{2062}}",
+        "_{\u{2061}\u{2064}}",
+        "_{\u{2062}\\\\}",
+        "_{\\\\\u{2063}}",
+        "_{\\displaystyle\u{2061}}",
+        "_{\u{2064}\\scriptscriptstyle\\\\}",
+        "_{\\textcolor{red}{\u{2062}\\\\}}",
+        "_{\\phantom{\\\\\u{2061}}}",
+        "_{{\u{2062}\\\\}{}}",
+        "_{\\\\}",
+        "_{\\displaystyle}",
+    ];
+
     fn source(display: bool, op: &str, placement: &str, limits: &str) -> String {
         let style = if display {
             r"\displaystyle "
@@ -921,6 +1004,28 @@ mod layout {
                 before,
                 "{source}"
             );
+        }
+    }
+
+    #[test]
+    fn invisible_limits_draw_alike_before_and_after_a_latex_pass() {
+        let style = |display: bool| {
+            if display {
+                r"\displaystyle "
+            } else {
+                r"\textstyle "
+            }
+        };
+        for &(source, _, expected) in INVISIBLE_WITH_CONTROLS {
+            let written = convert(source, Format::LaTeX, Format::LaTeX).unwrap();
+            assert_eq!(written, expected);
+            for display in [true, false] {
+                assert_eq!(
+                    layout(&format!("{}{source}", style(display))),
+                    layout(&format!("{}{written}", style(display))),
+                    "{source:?} display {display}"
+                );
+            }
         }
     }
 
@@ -964,7 +1069,7 @@ mod layout {
             for marker in ["_", "^"] {
                 let empty = layout(&source(display, op, placement, &format!("{marker}{{}}")));
                 assert_ne!(empty, none, "{op}{placement}{marker}{{}}");
-                for limit in EMPTY_LIMITS {
+                for limit in EMPTY_LIMITS.iter().chain(INVISIBLE_LIMITS) {
                     let limit = limit.replacen('_', marker, 1);
                     let got = layout(&source(display, op, placement, &limit));
                     assert_eq!(got, empty, "{}", source(display, op, placement, &limit));

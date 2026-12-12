@@ -39,9 +39,14 @@ formula goes into a Word or PowerPoint document. See the
 TeX sets a present limit even when it is empty. In display style the empty
 box under `\sum_{}x` makes it 7pt deeper than `\sum x`. Limits such as
 `_{\kern0pt}`, `_{\phantom{}}` and `_{\textcolor{red}{}}` make the same box
-as `_{}`. Mathema reads these as an empty group. A limit can still take up
-space without any visible glyphs. In `\int_{{}\mathop{}}`, TeX inserts
-space between the ordinary atom and the operator, so Mathema keeps both.
+as `_{}`. Mathema reads these as an empty group, and also a limit of only
+line breaks and style switches (`_{\\}`, `_{\displaystyle}`). A limit that
+also has invisible operators (U+2061–U+2064) keeps those operators and
+loses its line breaks and style switches: `\sum_{\\}x` with U+2062
+INVISIBLE TIMES before the `\\` sets the same box as `\sum_{}x`. A limit
+can still take up space without any visible glyphs. In
+`\int_{{}\mathop{}}`, TeX inserts space between the ordinary atom and the
+operator, so Mathema keeps both.
 
 | Format | An empty limit | An empty script beside an operator (`\max\nolimits_{}`) |
 |---|---|---|

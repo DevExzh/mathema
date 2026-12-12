@@ -452,7 +452,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and distinguishes nested brace labels from movable limits such as
   `\intop^⏞`. A limit made up of individual invisible operator symbols
   (U+2061–U+2064) becomes `_{}` or `^{}` on the first LaTeX pass. MathML
-  keeps the original characters. See [empty limits](docs/formats.md#empty-limits)
+  keeps the original characters. The reader drops line breaks and style
+  switches from such a limit, which draw nothing there, so it sets the
+  same box as `_{}` before and after the LaTeX pass. See [empty limits](docs/formats.md#empty-limits)
   for the scope of this conversion.
 - An ordinary atom written `\mathord{…}` takes scripts without another group:
   `{\lvert}_1` is `\mathord{\lvert}_{1}`, not `{\mathord{\lvert}}_{1}`, and
