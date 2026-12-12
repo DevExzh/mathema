@@ -29,7 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the tree and return `Result`. To visit a lone node call `visit_root` (or
   `visit_root_mut`), which validates it first; `CompactMutVisitor` gains
   `visit_expr_mut`, which copies shared subtrees so each occurrence is
-  edited once. An override in the old form no longer compiles.
+  edited once. An override in the old form no longer compiles. A mutable
+  walk whose edits deepen the tree past `Walk::MAX_DEPTH` levels, or leave a
+  dangling compact handle, returns an error from its entry point instead of
+  silently skipping that part.
 - `MathExpr` implements `Drop` and drops trees of any depth without deep
   recursion, so its fields cannot be moved out by pattern or field access:
   use `MathExpr::into_nodes()` (or `std::mem::take(&mut expr.nodes)`).

@@ -312,8 +312,8 @@ fn invalid_root_spans_and_direct_handles() {
 #[test]
 fn a_mutable_walk_that_makes_a_cycle_ends() {
     // Each edit points the node at the root, so the walk follows a cycle it
-    // made itself. It stops after `Walk::MAX_DEPTH` levels, and the next
-    // checked call rejects the cycle.
+    // made itself. It stops after `Walk::MAX_DEPTH` levels with a depth
+    // error, and the next checked call rejects the cycle.
     struct MakeCycle(NodeId, usize);
     impl CompactMutVisitor for MakeCycle {
         fn visit_node_mut(&mut self, arena: &mut AstArena, id: NodeId, walk: visit::Walk) {
@@ -325,9 +325,111 @@ fn a_mutable_walk_that_makes_a_cycle_ends() {
     let mut expr = doubled(3);
     let id = expr.arena.children(expr.roots)[0];
     let mut cycle = MakeCycle(id, 0);
-    cycle.visit_root_mut(&mut expr.arena, id).unwrap();
+    walk_too_deep(cycle.visit_root_mut(&mut expr.arena, id));
     assert_eq!(cycle.1, visit::Walk::MAX_DEPTH + 1);
     rejected(|| validate_compact_depth(&expr.arena, expr.roots));
+}
+
+#[track_caller]
+fn walk_too_deep(result: Result<()>) {
+    match result {
+        Err(Error::LimitExceeded {
+            kind: LimitKind::Depth,
+            limit,
+            ..
+        }) => assert_eq!(limit, visit::Walk::MAX_DEPTH),
+        other => panic!("expected a depth error, got {other:?}"),
+    }
+}
+
+/// A heap edit that wraps each node it visits in one more `Sqrt`, so the
+/// walk always finds a deeper child: it must end with a depth error, after
+/// visiting the rest of the tree.
+#[test]
+fn every_mutable_walk_that_deepens_the_tree_reports_it() {
+    struct Deepen(usize);
+    impl MutVisitor for Deepen {
+        fn visit_node_mut(&mut self, node: &mut MathNode, walk: visit::Walk) {
+            self.0 += 1;
+            let inner = std::mem::replace(node, MathNode::LineBreak);
+            *node = MathNode::Sqrt(Box::new(MathNode::Sqrt(Box::new(inner))));
+            visit::walk_node_mut(self, node, walk);
+        }
+    }
+    let one = || MathNode::Number("1".into());
+    let mut expr = MathExpr::inline(vec![one(), one()]);
+    let mut deepen = Deepen(0);
+    walk_too_deep(deepen.visit_expr_mut(&mut expr));
+    // Both roots were walked to the limit.
+    assert_eq!(deepen.0, 2 * (visit::Walk::MAX_DEPTH + 1));
+    let mut node = one();
+    walk_too_deep(Deepen(0).visit_root_mut(&mut node));
+
+    // The compact walk: each visited node gets a fresh child.
+    struct DeepenCompact;
+    impl CompactMutVisitor for DeepenCompact {
+        fn visit_node_mut(&mut self, arena: &mut AstArena, id: NodeId, walk: visit::Walk) {
+            let text = arena.push_str("1");
+            let child = arena.push_node(CompactNode::Number(text));
+            *arena.node_mut(id) = CompactNode::Sqrt(child);
+            visit::walk_compact_node_mut(self, arena, id, walk);
+        }
+    }
+    let mut expr = doubled(2);
+    walk_too_deep(DeepenCompact.visit_expr_mut(&mut expr));
+    let mut expr = doubled(2);
+    let id = expr.arena.children(expr.roots)[0];
+    walk_too_deep(DeepenCompact.visit_root_mut(&mut expr.arena, id));
+
+    // A read-only walk cannot deepen a tree, but a nested walk that does
+    // reports through its own entry point, and the outer one is unaffected.
+    struct Outer(usize);
+    impl Visitor for Outer {
+        fn visit_node(&mut self, node: &MathNode, walk: visit::Walk) {
+            self.0 += 1;
+            walk_too_deep(Deepen(0).visit_root_mut(&mut node.clone()));
+            visit::walk_node(self, node, walk);
+        }
+    }
+    impl CompactVisitor for Outer {
+        fn visit_node(&mut self, arena: &AstArena, id: NodeId, walk: visit::Walk) {
+            self.0 += 1;
+            let mut copy = arena.clone();
+            walk_too_deep(DeepenCompact.visit_root_mut(&mut copy, id));
+            visit::walk_compact_node(self, arena, id, walk);
+        }
+    }
+    let parsed = mathema::from_latex(r"\frac{a}{b}").unwrap();
+    let mut outer = Outer(0);
+    Visitor::visit_expr(&mut outer, &parsed.expr()).unwrap();
+    assert_eq!(outer.0, 3);
+    let mut outer = Outer(0);
+    CompactVisitor::visit_expr(&mut outer, parsed.compact_expr()).unwrap();
+    assert_eq!(outer.0, 3);
+}
+
+#[test]
+fn a_mutable_walk_that_leaves_a_dangling_handle_reports_it() {
+    struct Dangle;
+    impl CompactMutVisitor for Dangle {
+        fn visit_node_mut(&mut self, arena: &mut AstArena, id: NodeId, walk: visit::Walk) {
+            if let Some(&CompactNode::Row(span)) = arena.try_node(id) {
+                // The first child now names a node past the end of the arena.
+                let mut ids = arena.children(span).to_vec();
+                let far = doubled(12);
+                ids[0] = far.arena.children(far.roots)[0];
+                let span = arena.push_children(&ids).unwrap();
+                *arena.node_mut(id) = CompactNode::Row(span);
+            }
+            visit::walk_compact_node_mut(self, arena, id, walk);
+        }
+    }
+    let mut expr = doubled(1);
+    let id = expr.arena.children(expr.roots)[0];
+    match Dangle.visit_root_mut(&mut expr.arena, id) {
+        Err(Error::Unsupported(message)) => assert!(message.contains("invalid compact AST")),
+        other => panic!("expected an invalid-handle error, got {other:?}"),
+    }
 }
 
 #[test]

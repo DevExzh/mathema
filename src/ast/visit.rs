@@ -30,9 +30,15 @@
 //! [`validate_compact_depth`](super::validate_compact_depth) do, and returns
 //! their error before any hook runs. The hooks are then infallible. The
 //! [`Walk`] each hook receives can only come from an entry point; it also
-//! bounds the recursion, so a mutable walk that deepens the tree as it goes
-//! stops descending after [`Walk::MAX_DEPTH`] levels instead of overflowing
-//! the stack.
+//! bounds the recursion. A mutable walk whose edits deepen the tree past
+//! [`Walk::MAX_DEPTH`] levels does not descend further, so it cannot
+//! overflow the stack, and its entry point returns
+//! [`Error::LimitExceeded`](crate::Error::LimitExceeded) with
+//! [`LimitKind::Depth`](crate::LimitKind::Depth) once the rest of the tree
+//! is visited. A compact edit that leaves a handle naming no node or list
+//! likewise returns [`Error::Unsupported`](crate::Error::Unsupported). Edits
+//! made before the error are kept. A walk over a tree the entry point
+//! validated never fails this way.
 
 use super::arena::AstArena;
 use super::compact::{CompactExpr, CompactNode, NodeId};
@@ -47,6 +53,49 @@ pub(crate) mod trusted;
 #[derive(Clone, Copy, Debug)]
 pub struct Walk {
     remaining: u16,
+    /// Whether a fault ends the walk with an error (see [`run`]). Internal
+    /// walks of checked trees have none to report.
+    checked: bool,
+}
+
+/// What made a checked walk stop short of part of its tree.
+#[derive(Clone, Copy, Debug)]
+enum Fault {
+    /// A node lies more than [`Walk::MAX_DEPTH`] levels below the root.
+    Depth,
+    /// A handle an edit made during the walk names no node or list.
+    Handle,
+}
+
+std::thread_local! {
+    /// The first fault of the innermost checked walk on this thread.
+    static FAULT: std::cell::Cell<Option<Fault>> = const { std::cell::Cell::new(None) };
+}
+
+/// Run a checked walk and report the first part of the tree it could not
+/// visit: a level past [`Walk::MAX_DEPTH`], which only edits made during a
+/// mutable walk can create, or a handle such an edit left dangling. The walk
+/// visits everything else first, and keeps its edits. Walks nested in a
+/// hook report their own faults.
+fn run(walk: impl FnOnce()) -> crate::Result<()> {
+    struct Restore(Option<Fault>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            FAULT.with(|fault| fault.set(self.0));
+        }
+    }
+    let _outer = Restore(FAULT.with(std::cell::Cell::take));
+    walk();
+    match FAULT.with(std::cell::Cell::take) {
+        None => Ok(()),
+        Some(Fault::Depth) => Err(crate::Error::LimitExceeded {
+            kind: crate::LimitKind::Depth,
+            limit: Walk::MAX_DEPTH,
+        }),
+        Some(Fault::Handle) => Err(super::invalid_compact(
+            "an edit during the walk left a handle that names nothing",
+        )),
+    }
 }
 
 impl Walk {
@@ -57,12 +106,14 @@ impl Walk {
 
     const ROOT: Self = Self {
         remaining: Self::MAX_DEPTH as u16,
+        checked: true,
     };
 
     /// Internal walks of trees a reader built, whose depth is checked
     /// elsewhere: each level starts afresh (see [`trusted`]).
     const TRUSTED: Self = Self {
         remaining: u16::MAX,
+        checked: false,
     };
 
     /// How many more levels this walk may descend.
@@ -71,11 +122,46 @@ impl Walk {
         usize::from(self.remaining)
     }
 
+    /// The walk one level down, or `None` (a fault) past the last level.
     #[inline]
     fn child(self) -> Option<Self> {
-        self.remaining
-            .checked_sub(1)
-            .map(|remaining| Self { remaining })
+        match self.remaining.checked_sub(1) {
+            Some(remaining) => Some(Self { remaining, ..self }),
+            None => {
+                self.fault(Fault::Depth);
+                None
+            },
+        }
+    }
+
+    #[cold]
+    fn fault(self, fault: Fault) {
+        if self.checked {
+            FAULT.with(|first| {
+                if first.get().is_none() {
+                    first.set(Some(fault));
+                }
+            });
+        }
+    }
+
+    /// The node at `id`, or `None` (a fault) for a handle that names none.
+    #[inline]
+    fn node(self, arena: &AstArena, id: NodeId) -> Option<CompactNode> {
+        let node = arena.try_node(id).copied();
+        if node.is_none() {
+            self.fault(Fault::Handle);
+        }
+        node
+    }
+
+    /// The handles of `span`, or none (a fault) for a span outside `arena`.
+    #[inline]
+    fn list(self, arena: &AstArena, span: super::compact::NodeSpan) -> &[NodeId] {
+        arena.try_children(span).unwrap_or_else(|| {
+            self.fault(Fault::Handle);
+            &[]
+        })
     }
 }
 
@@ -90,8 +176,7 @@ pub trait Visitor {
     /// Validate the subtree at `node` (as a root), then visit it.
     fn visit_root(&mut self, node: &MathNode) -> crate::Result<()> {
         super::check_node_depth(node, 0, MAX_AST_DEPTH)?;
-        self.visit_node(node, Walk::ROOT);
-        Ok(())
+        run(|| self.visit_node(node, Walk::ROOT))
     }
 
     /// Visit one node. By default walks its children with [`walk_node`].
@@ -111,10 +196,11 @@ pub trait Visitor {
 /// Validate `expr`, then call [`Visitor::visit_node`] for each root.
 pub fn walk_expr<V: Visitor + ?Sized>(v: &mut V, expr: &MathExpr) -> crate::Result<()> {
     super::validate_ast_depth(expr)?;
-    for node in &expr.nodes {
-        v.visit_node(node, Walk::ROOT);
-    }
-    Ok(())
+    run(|| {
+        for node in &expr.nodes {
+            v.visit_node(node, Walk::ROOT);
+        }
+    })
 }
 
 /// Edit a heap tree in document order.
@@ -128,8 +214,7 @@ pub trait MutVisitor {
     /// Validate the subtree at `node` (as a root), then visit it.
     fn visit_root_mut(&mut self, node: &mut MathNode) -> crate::Result<()> {
         super::check_node_depth(node, 0, MAX_AST_DEPTH)?;
-        self.visit_node_mut(node, Walk::ROOT);
-        Ok(())
+        run(|| self.visit_node_mut(node, Walk::ROOT))
     }
 
     /// Visit one node. By default walks its children with [`walk_node_mut`],
@@ -149,10 +234,11 @@ pub trait MutVisitor {
 /// Validate `expr`, then call [`MutVisitor::visit_node_mut`] for each root.
 pub fn walk_expr_mut<V: MutVisitor + ?Sized>(v: &mut V, expr: &mut MathExpr) -> crate::Result<()> {
     super::validate_ast_depth(expr)?;
-    for node in &mut expr.nodes {
-        v.visit_node_mut(node, Walk::ROOT);
-    }
-    Ok(())
+    run(|| {
+        for node in &mut expr.nodes {
+            v.visit_node_mut(node, Walk::ROOT);
+        }
+    })
 }
 
 /// Read a compact graph in document order, once per expanded occurrence of
@@ -168,8 +254,7 @@ pub trait CompactVisitor {
     /// Validate the arena and the subtree at `id` (as a root), then visit it.
     fn visit_root(&mut self, arena: &AstArena, id: NodeId) -> crate::Result<()> {
         super::validate_compact_node(arena, id)?;
-        self.visit_node(arena, id, Walk::ROOT);
-        Ok(())
+        run(|| self.visit_node(arena, id, Walk::ROOT))
     }
 
     /// Visit one node. By default walks its children with
@@ -194,10 +279,11 @@ pub fn walk_compact_expr<V: CompactVisitor + ?Sized>(
     expr: &CompactExpr,
 ) -> crate::Result<()> {
     super::validate_compact_depth(&expr.arena, expr.roots)?;
-    for &id in expr.arena.children(expr.roots) {
-        v.visit_node(&expr.arena, id, Walk::ROOT);
-    }
-    Ok(())
+    run(|| {
+        for &id in expr.arena.children(expr.roots) {
+            v.visit_node(&expr.arena, id, Walk::ROOT);
+        }
+    })
 }
 
 /// Edit a compact tree in document order.
@@ -213,7 +299,9 @@ pub fn walk_compact_expr<V: CompactVisitor + ?Sized>(
 ///
 /// The children of a node are read when it is walked, after the edits its
 /// [`visit_node_mut`] override made first, as on a heap tree. Edits are not
-/// validated during the walk: the next checked call validates the result.
+/// validated during the walk (the next checked call validates the result),
+/// but a handle an edit leaves dangling, or a level past
+/// [`Walk::MAX_DEPTH`], makes the entry point return an error.
 ///
 /// [`visit_expr_mut`]: Self::visit_expr_mut
 /// [`visit_root_mut`]: Self::visit_root_mut
@@ -231,8 +319,7 @@ pub trait CompactMutVisitor {
         if super::validate_compact_node(arena, id)? {
             arena.copy_below(id)?;
         }
-        self.visit_node_mut(arena, id, Walk::ROOT);
-        Ok(())
+        run(|| self.visit_node_mut(arena, id, Walk::ROOT))
     }
 
     /// Visit one node. By default walks its children with
@@ -259,14 +346,15 @@ pub fn walk_compact_expr_mut<V: CompactMutVisitor + ?Sized>(
         expr.roots = expr.arena.copy_roots(expr.roots)?;
     }
     let roots: Vec<NodeId> = expr.arena.children(expr.roots).to_vec();
-    for id in roots {
-        v.visit_node_mut(&mut expr.arena, id, Walk::ROOT);
-    }
-    Ok(())
+    run(|| {
+        for id in roots {
+            v.visit_node_mut(&mut expr.arena, id, Walk::ROOT);
+        }
+    })
 }
 
-/// Call [`Visitor::visit_node`] for each child of `node`, unless `walk`
-/// has no level left.
+/// Call [`Visitor::visit_node`] for each child of `node`. If `walk` has no
+/// level left it visits none, and the walk's entry point returns an error.
 pub fn walk_node<V: Visitor + ?Sized>(v: &mut V, node: &MathNode, walk: Walk) {
     let Some(walk) = walk.child() else {
         return;
@@ -426,8 +514,9 @@ pub fn walk_node<V: Visitor + ?Sized>(v: &mut V, node: &MathNode, walk: Walk) {
     }
 }
 
-/// Call [`MutVisitor::visit_node_mut`] for each child of `node`, unless
-/// `walk` has no level left.
+/// Call [`MutVisitor::visit_node_mut`] for each child of `node`. If `walk`
+/// has no level left it visits none, and the walk's entry point returns an
+/// error.
 pub fn walk_node_mut<V: MutVisitor + ?Sized>(v: &mut V, node: &mut MathNode, walk: Walk) {
     let Some(walk) = walk.child() else {
         return;
@@ -587,15 +676,19 @@ pub fn walk_node_mut<V: MutVisitor + ?Sized>(v: &mut V, node: &mut MathNode, wal
     }
 }
 
-/// Call [`CompactVisitor::visit_node`] for each child of the node at `id`,
-/// unless `walk` has no level left or `id` is not in `arena`.
+/// Call [`CompactVisitor::visit_node`] for each child of the node at `id`.
+/// If `walk` has no level left, or a handle names nothing in `arena`, it
+/// skips what it cannot visit and the walk's entry point returns an error.
 pub fn walk_compact_node<V: CompactVisitor + ?Sized>(
     v: &mut V,
     arena: &AstArena,
     id: NodeId,
     walk: Walk,
 ) {
-    let (Some(walk), Some(&node)) = (walk.child(), arena.try_node(id)) else {
+    let Some(walk) = walk.child() else {
+        return;
+    };
+    let Some(node) = walk.node(arena, id) else {
         return;
     };
     match node {
@@ -617,12 +710,12 @@ pub fn walk_compact_node<V: CompactVisitor + ?Sized>(
         | CompactNode::UndefinedCommand {
             arguments: span, ..
         } => {
-            for &child in arena.try_children(span).unwrap_or_default() {
+            for &child in walk.list(arena, span) {
                 v.visit_node(arena, child, walk);
             }
         },
         CompactNode::Fenced { content, .. } => {
-            for &child in arena.try_children(content).unwrap_or_default() {
+            for &child in walk.list(arena, content) {
                 if matches!(arena.try_node(child), Some(CompactNode::Middle(_))) {
                     v.visit_fenced_separator(arena, child);
                 } else {
@@ -701,7 +794,7 @@ pub fn walk_compact_node<V: CompactVisitor + ?Sized>(
         },
 
         CompactNode::Array { cells, .. } => {
-            for &cell_id in arena.try_children(cells).unwrap_or_default() {
+            for &cell_id in walk.list(arena, cells) {
                 v.visit_node(arena, cell_id, walk);
             }
         },
@@ -744,8 +837,9 @@ pub fn walk_compact_node<V: CompactVisitor + ?Sized>(
 }
 
 /// Call [`CompactMutVisitor::visit_node_mut`] for each child of the node at
-/// `id` as it is now, unless `walk` has no level left or `id` is not in
-/// `arena`.
+/// `id` as it is now. If `walk` has no level left, or a handle names nothing
+/// in `arena`, it skips what it cannot visit and the walk's entry point
+/// returns an error.
 pub fn walk_compact_node_mut<V: CompactMutVisitor + ?Sized>(
     v: &mut V,
     arena: &mut AstArena,
@@ -753,7 +847,10 @@ pub fn walk_compact_node_mut<V: CompactMutVisitor + ?Sized>(
     walk: Walk,
 ) {
     // A copy: the visitor may replace the node while its children are walked.
-    let (Some(walk), Some(&node)) = (walk.child(), arena.try_node(id)) else {
+    let Some(walk) = walk.child() else {
+        return;
+    };
+    let Some(node) = walk.node(arena, id) else {
         return;
     };
     match node {
@@ -775,15 +872,13 @@ pub fn walk_compact_node_mut<V: CompactMutVisitor + ?Sized>(
         | CompactNode::UndefinedCommand {
             arguments: span, ..
         } => {
-            let ids: smallvec::SmallVec<[NodeId; 8]> =
-                arena.try_children(span).unwrap_or_default().into();
+            let ids: smallvec::SmallVec<[NodeId; 8]> = walk.list(arena, span).into();
             for &child in &ids {
                 v.visit_node_mut(arena, child, walk);
             }
         },
         CompactNode::Fenced { content, .. } => {
-            let ids: smallvec::SmallVec<[NodeId; 8]> =
-                arena.try_children(content).unwrap_or_default().into();
+            let ids: smallvec::SmallVec<[NodeId; 8]> = walk.list(arena, content).into();
             for &child in &ids {
                 if matches!(arena.try_node(child), Some(CompactNode::Middle(_))) {
                     v.visit_fenced_separator_mut(arena, child);
@@ -863,8 +958,7 @@ pub fn walk_compact_node_mut<V: CompactMutVisitor + ?Sized>(
         },
 
         CompactNode::Array { cells, .. } => {
-            let ids: smallvec::SmallVec<[NodeId; 8]> =
-                arena.try_children(cells).unwrap_or_default().into();
+            let ids: smallvec::SmallVec<[NodeId; 8]> = walk.list(arena, cells).into();
             for &cell_id in &ids {
                 v.visit_node_mut(arena, cell_id, walk);
             }

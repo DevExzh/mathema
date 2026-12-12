@@ -91,8 +91,14 @@ and its default walks the children with `walk_node`; an override recurses by
 calling `walk_node` itself. A walk starts at a checked entry point
 (`visit_expr`, `visit_root`, and their `_mut` forms), which validates the
 tree once and hands each hook a `Walk` token. Only an entry point can create
-one, and it bounds the recursion to `Walk::MAX_DEPTH` levels, so a mutable
-walk whose edits deepen the tree stops descending instead of overflowing.
+one, and it bounds the recursion to `Walk::MAX_DEPTH` (260) levels. A
+mutable walk whose edits deepen the tree past that does not descend further,
+so it cannot overflow the stack, and its entry point returns
+`Error::LimitExceeded` with `LimitKind::Depth` (limit `Walk::MAX_DEPTH`)
+after visiting the rest of the tree. A compact edit that leaves a handle
+naming no node or list returns `Error::Unsupported` the same way. Edits made
+before the error are kept; a walk that does not deepen its tree never fails
+after the initial check.
 `CompactMutVisitor::visit_expr_mut` first copies shared subtrees, so each
 occurrence of a shared node is edited once; `visit_root_mut` copies the
 subtree below its node if that subtree reaches a node twice.
