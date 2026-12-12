@@ -1081,7 +1081,7 @@ mod layout {
     fn layout(source: &str) -> [f64; 3] {
         let parsed = mathema::from_latex(source).unwrap();
         let options = mathema::RenderOptions::default();
-        let b = layout_expr(&parsed.expr(), MathStyle::Text, &options);
+        let b = layout_expr(&parsed.expr(), MathStyle::Text, &options).unwrap();
         [b.width * 10.0, b.height * 10.0, b.depth * 10.0].map(f64::from)
     }
 
@@ -1131,7 +1131,7 @@ mod layout {
     fn blank_mathml_limits_draw_alike_before_and_after_a_latex_pass() {
         let dims = |parsed: mathema::ConvertResult, style| {
             let options = mathema::RenderOptions::default();
-            let b = layout_expr(&parsed.expr(), style, &options);
+            let b = layout_expr(&parsed.expr(), style, &options).unwrap();
             [b.width, b.height, b.depth]
         };
         let empty = dims(
