@@ -1442,7 +1442,7 @@ mod tests {
     fn render(latex_nodes: Vec<MathNode>) -> String {
         let expr = MathExpr::inline(latex_nodes);
         let options = RenderOptions::default();
-        let root = layout_expr(&expr, MathStyle::Text, &options);
+        let root = layout_expr(&expr, MathStyle::Text, &options).unwrap();
         emit_svg(&root, &options).unwrap()
     }
 
@@ -1483,7 +1483,7 @@ mod tests {
     fn render_display(latex_nodes: Vec<MathNode>) -> String {
         let expr = MathExpr::block(latex_nodes);
         let options = RenderOptions::default();
-        let root = layout_expr(&expr, MathStyle::Display, &options);
+        let root = layout_expr(&expr, MathStyle::Display, &options).unwrap();
         emit_svg(&root, &options).unwrap()
     }
 
@@ -1618,7 +1618,8 @@ mod tests {
             &MathExpr::inline(vec![MathNode::Identifier("x".into())]),
             MathStyle::Text,
             &options,
-        );
+        )
+        .unwrap();
         // Manually construct a color box
         let color_box = LayoutBox {
             width: child_layout.width,
@@ -1721,7 +1722,7 @@ mod tests {
             fg_color: "#ff0000".into(),
             ..RenderOptions::default()
         };
-        let root = layout_expr(&expr, MathStyle::Text, &options);
+        let root = layout_expr(&expr, MathStyle::Text, &options).unwrap();
         let svg = emit_svg(&root, &options).unwrap();
         assert!(svg.contains("#ff0000"), "custom color should appear in SVG");
     }
@@ -1733,7 +1734,7 @@ mod tests {
             font_family: "monospace".into(),
             ..RenderOptions::default()
         };
-        let root = layout_expr(&expr, MathStyle::Text, &options);
+        let root = layout_expr(&expr, MathStyle::Text, &options).unwrap();
         let svg = emit_svg(&root, &options).unwrap();
         assert!(
             svg.contains("monospace"),
@@ -1800,13 +1801,14 @@ mod tests {
         let options = RenderOptions::default();
 
         // Heap path
-        let heap_root = layout_expr(&result.expr.to_math_expr(), MathStyle::Text, &options);
+        let heap_root =
+            layout_expr(&result.expr.to_math_expr(), MathStyle::Text, &options).unwrap();
         let heap_svg = emit_svg(&heap_root, &options).unwrap();
 
         // Arena path
         let mut arena = LayoutArena::new();
         let builder = LayoutBuilder::new(MathStyle::Text, &options);
-        let arena_root = builder.layout(&mut arena, &result.expr);
+        let arena_root = builder.layout(&mut arena, &result.expr).unwrap();
         let arena_svg = emit_svg_arena(&arena, arena_root, &options).unwrap();
 
         assert_eq!(heap_svg, arena_svg, "arena emit must match heap emit");
@@ -1826,12 +1828,13 @@ mod tests {
         .unwrap();
         let options = RenderOptions::default();
 
-        let heap_root = layout_expr(&result.expr.to_math_expr(), MathStyle::Display, &options);
+        let heap_root =
+            layout_expr(&result.expr.to_math_expr(), MathStyle::Display, &options).unwrap();
         let heap_svg = emit_svg(&heap_root, &options).unwrap();
 
         let mut arena = LayoutArena::new();
         let builder = LayoutBuilder::new(MathStyle::Display, &options);
-        let arena_root = builder.layout(&mut arena, &result.expr);
+        let arena_root = builder.layout(&mut arena, &result.expr).unwrap();
         let arena_svg = emit_svg_arena(&arena, arena_root, &options).unwrap();
 
         assert_eq!(heap_svg, arena_svg);

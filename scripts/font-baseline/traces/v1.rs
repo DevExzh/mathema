@@ -2,6 +2,7 @@
 mod cases;
 use super::*;
 use arena::{ArenaBoxKind, LayoutArena, LayoutBoxId};
+use cases::TraceLayout;
 use layout::{BoxKind, LayoutBox};
 use std::{fmt::Write, fs, path::Path};
 
@@ -244,9 +245,14 @@ fn baseline_internal_traces() {
             style::MathStyle::Text
         };
         let mut trace = String::new();
-        heap_trace(&mut trace, &layout::layout_expr(&heap, style, &opts));
+        heap_trace(
+            &mut trace,
+            &layout::layout_expr(&heap, style, &opts).for_trace(),
+        );
         let mut arena = LayoutArena::new();
-        let root = layout::LayoutBuilder::new(style, &opts).layout(&mut arena, compact);
+        let root = layout::LayoutBuilder::new(style, &opts)
+            .layout(&mut arena, compact)
+            .for_trace();
         trace.push_str("arena\n");
         arena_trace(&mut trace, &arena, root);
         fs::write(dir.join(format!("{name}.txt")), trace).unwrap();

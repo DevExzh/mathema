@@ -2834,9 +2834,11 @@ fn decorated_operator_bounds_use_the_outer_atom_and_local_display_style() {
         let config = Config::default().with_display(context);
         let width = |source: &str| {
             let parsed = crate::from_latex_with(source, &config).unwrap();
-            let heap = layout_expr(&parsed.expr(), style, &options);
+            let heap = layout_expr(&parsed.expr(), style, &options).unwrap();
             let mut arena = LayoutArena::new();
-            let id = LayoutBuilder::new(style, &options).layout(&mut arena, parsed.compact_expr());
+            let id = LayoutBuilder::new(style, &options)
+                .layout(&mut arena, parsed.compact_expr())
+                .unwrap();
             assert!((heap.width - arena.get(id).width).abs() < 1e-8, "{source}");
             heap.width
         };

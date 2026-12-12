@@ -1,5 +1,9 @@
 use super::*;
 
+fn layout_expr(expr: &MathExpr, style: MathStyle, options: &RenderOptions) -> LayoutBox {
+    super::layout_expr(expr, style, options).unwrap()
+}
+
 #[test]
 fn invisible_operators_are_zero_width_kerns() {
     for ch in ['\u{2061}', '\u{2062}', '\u{2063}', '\u{2064}', '\u{200B}'] {
@@ -1371,7 +1375,7 @@ fn movable_large_operator_limits_follow_math_style_on_heap_and_arena() {
     .expr;
     let mut arena = LayoutArena::new();
     let text_builder = LayoutBuilder::new(MathStyle::Text, &options);
-    let text_id = text_builder.layout(&mut arena, &compact);
+    let text_id = text_builder.layout(&mut arena, &compact).unwrap();
     let text_child = match arena.get(text_id).kind {
         ArenaBoxKind::HBox { children } => arena.children(children)[0].id,
         _ => panic!("single-node arena expression should have an outer HBox"),
@@ -1382,7 +1386,7 @@ fn movable_large_operator_limits_follow_math_style_on_heap_and_arena() {
     ));
     arena.clear();
     let display_builder = LayoutBuilder::new(MathStyle::Display, &options);
-    let display_id = display_builder.layout(&mut arena, &compact);
+    let display_id = display_builder.layout(&mut arena, &compact).unwrap();
     let display_child = match arena.get(display_id).kind {
         ArenaBoxKind::HBox { children } => arena.children(children)[0].id,
         _ => panic!("single-node arena expression should have an outer HBox"),
@@ -1402,7 +1406,6 @@ fn layout_phantom_has_dimensions_but_invisible() {
             style: MathStyle::Text,
             params: TexParams::default(),
             options: &default_options(),
-            depth: 0,
             size_scale: 1.0,
             base_pt: 12.0,
             display_choice: false,
@@ -1434,7 +1437,6 @@ fn layout_vphantom_has_zero_width() {
             style: MathStyle::Text,
             params: TexParams::default(),
             options: &default_options(),
-            depth: 0,
             size_scale: 1.0,
             base_pt: 12.0,
             display_choice: false,
@@ -1475,7 +1477,6 @@ fn layout_hphantom_has_zero_height_depth() {
             style: MathStyle::Text,
             params: TexParams::default(),
             options: &default_options(),
-            depth: 0,
             size_scale: 1.0,
             base_pt: 12.0,
             display_choice: false,
@@ -1563,7 +1564,6 @@ fn layout_boxed_adds_padding() {
             style: MathStyle::Text,
             params: TexParams::default(),
             options: &default_options(),
-            depth: 0,
             size_scale: 1.0,
             base_pt: 12.0,
             display_choice: false,
@@ -1605,7 +1605,6 @@ fn layout_scaled_doubles_dimensions() {
             style: MathStyle::Text,
             params: TexParams::default(),
             options: &default_options(),
-            depth: 0,
             size_scale: 1.0,
             base_pt: 12.0,
             display_choice: false,
@@ -1641,7 +1640,6 @@ fn layout_scaled_scales_child_positions() {
         style: MathStyle::Text,
         params: TexParams::default(),
         options: &default_options(),
-        depth: 0,
         size_scale: 1.0,
         base_pt: 12.0,
         display_choice: false,
@@ -2001,7 +1999,7 @@ fn arena_layout_simple_number() {
     let mut arena = LayoutArena::new();
     let opts = default_options();
     let builder = LayoutBuilder::new(MathStyle::Text, &opts);
-    let root = builder.layout(&mut arena, &result.expr);
+    let root = builder.layout(&mut arena, &result.expr).unwrap();
     let b = arena.get(root);
     assert!(b.width > 0.0);
     assert!(b.height > 0.0);
@@ -2016,7 +2014,7 @@ fn arena_layout_superscript() {
     let mut arena = LayoutArena::new();
     let opts = default_options();
     let builder = LayoutBuilder::new(MathStyle::Text, &opts);
-    let root = builder.layout(&mut arena, &result.expr);
+    let root = builder.layout(&mut arena, &result.expr).unwrap();
     let b = arena.get(root);
     assert!(b.width > 0.5, "superscript should have positive width");
 }
@@ -2030,7 +2028,7 @@ fn arena_layout_subscript() {
     let mut arena = LayoutArena::new();
     let opts = default_options();
     let builder = LayoutBuilder::new(MathStyle::Text, &opts);
-    let root = builder.layout(&mut arena, &result.expr);
+    let root = builder.layout(&mut arena, &result.expr).unwrap();
     let b = arena.get(root);
     assert!(b.width > 0.5);
     assert!(b.depth > 0.0, "subscript should add depth");
@@ -2045,7 +2043,7 @@ fn arena_layout_subsup() {
     let mut arena = LayoutArena::new();
     let opts = default_options();
     let builder = LayoutBuilder::new(MathStyle::Text, &opts);
-    let root = builder.layout(&mut arena, &result.expr);
+    let root = builder.layout(&mut arena, &result.expr).unwrap();
     let b = arena.get(root);
     assert!(b.width > 0.5);
     assert!(b.height > 0.0);
@@ -2061,7 +2059,7 @@ fn arena_layout_fraction() {
     let mut arena = LayoutArena::new();
     let opts = default_options();
     let builder = LayoutBuilder::new(MathStyle::Display, &opts);
-    let root = builder.layout(&mut arena, &result.expr);
+    let root = builder.layout(&mut arena, &result.expr).unwrap();
     let b = arena.get(root);
     assert!(b.height > 0.0);
     assert!(b.depth > 0.0);
@@ -2076,7 +2074,7 @@ fn arena_layout_sqrt() {
     let mut arena = LayoutArena::new();
     let opts = default_options();
     let builder = LayoutBuilder::new(MathStyle::Text, &opts);
-    let root = builder.layout(&mut arena, &result.expr);
+    let root = builder.layout(&mut arena, &result.expr).unwrap();
     let b = arena.get(root);
     assert!(b.width > 0.0);
     assert!(b.height > 0.0);
@@ -2092,7 +2090,7 @@ fn arena_layout_fenced() {
     let mut arena = LayoutArena::new();
     let opts = default_options();
     let builder = LayoutBuilder::new(MathStyle::Text, &opts);
-    let root = builder.layout(&mut arena, &result.expr);
+    let root = builder.layout(&mut arena, &result.expr).unwrap();
     let b = arena.get(root);
     assert!(b.width > 0.0);
 }
@@ -2107,7 +2105,7 @@ fn arena_layout_nary_display() {
     let mut arena = LayoutArena::new();
     let opts = default_options();
     let builder = LayoutBuilder::new(MathStyle::Display, &opts);
-    let root = builder.layout(&mut arena, &result.expr);
+    let root = builder.layout(&mut arena, &result.expr).unwrap();
     let b = arena.get(root);
     assert!(b.width > 0.0);
     assert!(b.height > 0.0);
@@ -2123,7 +2121,7 @@ fn arena_layout_overunder() {
     let mut arena = LayoutArena::new();
     let opts = default_options();
     let builder = LayoutBuilder::new(MathStyle::Text, &opts);
-    let root = builder.layout(&mut arena, &result.expr);
+    let root = builder.layout(&mut arena, &result.expr).unwrap();
     let b = arena.get(root);
     assert!(b.width > 0.0);
 }
@@ -2141,7 +2139,7 @@ fn arena_layout_array() {
     let mut arena = LayoutArena::new();
     let opts = default_options();
     let builder = LayoutBuilder::new(MathStyle::Text, &opts);
-    let root = builder.layout(&mut arena, &result.expr);
+    let root = builder.layout(&mut arena, &result.expr).unwrap();
     let b = arena.get(root);
     assert!(b.width > 0.0);
 }
@@ -2155,7 +2153,7 @@ fn arena_layout_accent() {
     let mut arena = LayoutArena::new();
     let opts = default_options();
     let builder = LayoutBuilder::new(MathStyle::Text, &opts);
-    let root = builder.layout(&mut arena, &result.expr);
+    let root = builder.layout(&mut arena, &result.expr).unwrap();
     let b = arena.get(root);
     assert!(b.width > 0.0);
     assert!(b.height > 0.0);
@@ -2179,7 +2177,7 @@ fn arena_layout_depth_limit() {
         let opts = default_options();
         let builder = LayoutBuilder::new(MathStyle::Text, &opts);
         // Must not panic or overflow stack
-        let _root = builder.layout(&mut arena, &result.expr);
+        let _root = builder.layout(&mut arena, &result.expr).unwrap();
     }
 }
 
@@ -2193,11 +2191,11 @@ fn arena_clear_and_reuse() {
     let opts = default_options();
     let builder = LayoutBuilder::new(MathStyle::Text, &opts);
 
-    let root1 = builder.layout(&mut arena, &result.expr);
+    let root1 = builder.layout(&mut arena, &result.expr).unwrap();
     let w1 = arena.get(root1).width;
 
     arena.clear();
-    let root2 = builder.layout(&mut arena, &result.expr);
+    let root2 = builder.layout(&mut arena, &result.expr).unwrap();
     let w2 = arena.get(root2).width;
 
     assert!(
@@ -2224,7 +2222,7 @@ fn assert_arena_heap_equivalent(latex: &str, style: MathStyle) {
 
     let mut arena = LayoutArena::new();
     let builder = LayoutBuilder::new(style, &options);
-    let arena_root = builder.layout(&mut arena, &result.expr);
+    let arena_root = builder.layout(&mut arena, &result.expr).unwrap();
     let arena_svg = emit_svg_arena(&arena, arena_root, &options).unwrap();
 
     assert_eq!(heap_svg, arena_svg, "mismatch for {latex:?}");
@@ -2671,7 +2669,9 @@ fn displaystyle_propagation_in_text_mode() {
     // Text-mode sum (no \displaystyle)
     let text_result = crate::reader::latex::LatexReader::parse_compact("\\sum x", &config)
         .expect("parse text sum");
-    let text_id = LayoutBuilder::new(MathStyle::Text, &opts).layout(&mut arena, &text_result.expr);
+    let text_id = LayoutBuilder::new(MathStyle::Text, &opts)
+        .layout(&mut arena, &text_result.expr)
+        .unwrap();
     let text_height = arena.get(text_id).height;
     let heap_text_height =
         layout_expr(&text_result.expr.to_math_expr(), MathStyle::Text, &opts).height;
@@ -2681,8 +2681,9 @@ fn displaystyle_propagation_in_text_mode() {
         crate::reader::latex::LatexReader::parse_compact("{\\displaystyle \\sum} x", &config)
             .expect("parse displaystyle sum");
     arena.clear();
-    let display_id =
-        LayoutBuilder::new(MathStyle::Text, &opts).layout(&mut arena, &display_result.expr);
+    let display_id = LayoutBuilder::new(MathStyle::Text, &opts)
+        .layout(&mut arena, &display_result.expr)
+        .unwrap();
     let display_height = arena.get(display_id).height;
     let heap_display_height =
         layout_expr(&display_result.expr.to_math_expr(), MathStyle::Text, &opts).height;
@@ -2709,7 +2710,9 @@ fn equivalence_displaystyle() {
 
     let plain = crate::reader::latex::LatexReader::parse_compact("\\sum_{i=0}^n a_i", &config)
         .expect("parse plain sum");
-    let plain_id = LayoutBuilder::new(MathStyle::Text, &opts).layout(&mut arena, &plain.expr);
+    let plain_id = LayoutBuilder::new(MathStyle::Text, &opts)
+        .layout(&mut arena, &plain.expr)
+        .unwrap();
     let plain_extent = arena.get(plain_id).height + arena.get(plain_id).depth;
 
     let styled = crate::reader::latex::LatexReader::parse_compact(
@@ -2718,7 +2721,9 @@ fn equivalence_displaystyle() {
     )
     .expect("parse displaystyle sum");
     arena.clear();
-    let styled_id = LayoutBuilder::new(MathStyle::Text, &opts).layout(&mut arena, &styled.expr);
+    let styled_id = LayoutBuilder::new(MathStyle::Text, &opts)
+        .layout(&mut arena, &styled.expr)
+        .unwrap();
     let styled_extent = arena.get(styled_id).height + arena.get(styled_id).depth;
 
     assert!(
@@ -2738,7 +2743,9 @@ fn style_switches_match_heap_and_compact_layouts_in_nested_contexts() {
         let heap = layout_expr(expr, style, &options);
         let compact = CompactExpr::from_math_expr(expr).unwrap();
         let mut arena = LayoutArena::new();
-        let id = LayoutBuilder::new(style, &options).layout(&mut arena, &compact);
+        let id = LayoutBuilder::new(style, &options)
+            .layout(&mut arena, &compact)
+            .unwrap();
         let compact = arena.get(id);
         assert!((heap.width - compact.width).abs() < 1e-9);
         assert!((heap.height - compact.height).abs() < 1e-9);
@@ -2833,7 +2840,9 @@ fn mathchoice_selects_each_active_style_on_heap_and_compact_paths() {
 
         let compact = CompactExpr::from_math_expr(&MathExpr::inline(vec![choice()])).unwrap();
         let mut arena = LayoutArena::new();
-        let id = LayoutBuilder::new(style, &options).layout(&mut arena, &compact);
+        let id = LayoutBuilder::new(style, &options)
+            .layout(&mut arena, &compact)
+            .unwrap();
         let compact = arena.get(id);
         assert_eq!(selected.width, compact.width);
         assert_eq!(selected.height, compact.height);
@@ -3527,7 +3536,6 @@ fn scaled_delimiter_with_other_factor_keeps_scaling() {
         style: MathStyle::Text,
         params: TexParams::default(),
         options: &default_options(),
-        depth: 0,
         size_scale: 1.0,
         base_pt: 12.0,
         display_choice: false,
@@ -3561,7 +3569,6 @@ fn big_delimiter_at(latex: &str, size_scale: f64) -> (f64, LayoutBox) {
         style: MathStyle::Text,
         params: TexParams::default(),
         options: &options,
-        depth: 0,
         size_scale,
         base_pt: 12.0,
         display_choice: false,
@@ -3701,7 +3708,9 @@ fn leading_scripts_ignore_trailing_ones() {
         let heap_root = layout_expr(&expr, MathStyle::Text, &options);
         let compact = crate::CompactExpr::from_math_expr(&expr).unwrap();
         let mut arena = LayoutArena::new();
-        let arena_root = LayoutBuilder::new(MathStyle::Text, &options).layout(&mut arena, &compact);
+        let arena_root = LayoutBuilder::new(MathStyle::Text, &options)
+            .layout(&mut arena, &compact)
+            .unwrap();
         assert_eq!(
             emit_svg(&heap_root, &options).unwrap(),
             emit_svg_arena(&arena, arena_root, &options).unwrap(),
@@ -3958,7 +3967,9 @@ fn cancel_box_stroke_and_scripts_match_the_picture_overlay() {
         let options = default_options();
         let heap = layout_expr(&parsed.expr(), style, &options);
         let mut arena = LayoutArena::new();
-        let id = LayoutBuilder::new(style, &options).layout(&mut arena, parsed.compact_expr());
+        let id = LayoutBuilder::new(style, &options)
+            .layout(&mut arena, parsed.compact_expr())
+            .unwrap();
         let compact = arena.get(id);
         for (h, d) in [(heap.height, heap.depth), (compact.height, compact.depth)] {
             assert!(
@@ -4021,8 +4032,9 @@ fn fraction_rule_has_the_given_thickness_on_heap_and_arena() {
         let parsed = crate::reader::latex::LatexReader::parse_compact(input, &config).unwrap();
         let heap = layout_expr(&parsed.expr.to_math_expr(), MathStyle::Display, &options);
         let mut arena = LayoutArena::new();
-        let root =
-            LayoutBuilder::new(MathStyle::Display, &options).layout(&mut arena, &parsed.expr);
+        let root = LayoutBuilder::new(MathStyle::Display, &options)
+            .layout(&mut arena, &parsed.expr)
+            .unwrap();
         let (heap, arena) = (heap_rule(&heap), arena_rule(&arena, root));
         assert_eq!(heap, arena, "{input}");
         if expected.is_nan() {
@@ -4182,7 +4194,9 @@ fn leading_scripts_on_an_operator_keep_its_class() {
         let heap = layout_expr(&normalized, MathStyle::Display, &options).width;
         let compact = crate::CompactExpr::from_math_expr(&normalized).unwrap();
         let mut arena = LayoutArena::new();
-        let root = LayoutBuilder::new(MathStyle::Display, &options).layout(&mut arena, &compact);
+        let root = LayoutBuilder::new(MathStyle::Display, &options)
+            .layout(&mut arena, &compact)
+            .unwrap();
         let width = arena.get(root).width;
         assert!((heap - width).abs() < 1e-9, "{latex}: {heap} and {width}");
         width

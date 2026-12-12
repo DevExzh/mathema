@@ -539,9 +539,6 @@ fn center_glyph_on_axis(glyph: LayoutBox, ctx: &LayoutCtx) -> LayoutBox {
     }
 }
 
-/// Maximum recursion depth for layout to prevent stack overflow on adversarial input.
-const MAX_LAYOUT_DEPTH: u32 = 128;
-
 // BIG_OP_DISPLAY_SCALE removed: display-mode operators now use per-operator
 // scale factors from metrics::display_op_scale() matching KaTeX Size2/Size1 ratios.
 
@@ -610,7 +607,6 @@ struct LayoutCtx<'a> {
     style: MathStyle,
     params: TexParams,
     options: &'a RenderOptions,
-    depth: u32,
     size_scale: f64,
     /// The size of ordinary text in points, for sizes in points.
     base_pt: f32,
@@ -640,7 +636,6 @@ impl<'a> LayoutCtx<'a> {
             style,
             params: TexParams::for_size_class(style.size_class()),
             options: self.options,
-            depth: self.depth,
             size_scale: self.size_scale,
             base_pt: self.base_pt,
             display_choice: false,
@@ -697,32 +692,30 @@ impl<'a> LayoutCtx<'a> {
         next.display_choice = MathStyle::marker_is_display(marker);
         next
     }
-
-    /// Return a new context with incremented depth for recursion tracking.
-    fn deeper(&self) -> LayoutCtx<'a> {
-        LayoutCtx {
-            style: self.style,
-            params: self.params,
-            options: self.options,
-            depth: self.depth + 1,
-            size_scale: self.size_scale,
-            base_pt: self.base_pt,
-            display_choice: self.display_choice,
-            font_math_box: self.font_math_box,
-            styled_face: self.styled_face,
-        }
-    }
 }
 
-// ── Stretchy decoration SVG path helpers ──────────────────────────────
+/// Lay out a heap expression, rejecting over-depth input before recursion.
+pub fn layout_expr(
+    expr: &MathExpr,
+    style: MathStyle,
+    options: &RenderOptions,
+) -> crate::Result<LayoutBox> {
+    validate_ast_depth(expr)?;
+    Ok(layout_expr_validated(expr, style, options))
+}
 
-/// Entry point: layout an entire math expression.
-pub fn layout_expr(expr: &MathExpr, style: MathStyle, options: &RenderOptions) -> LayoutBox {
+/// Render entry points have already checked the AST. A root is at depth
+/// zero, and an attribute on a node adds a layout call but no AST level.
+/// A separate recursion counter can truncate a valid tree.
+pub(super) fn layout_expr_validated(
+    expr: &MathExpr,
+    style: MathStyle,
+    options: &RenderOptions,
+) -> LayoutBox {
     let ctx = LayoutCtx {
         style,
         params: TexParams::for_size_class(style.size_class()),
         options,
-        depth: 0,
         size_scale: 1.0,
         base_pt: crate::ast::attrs::base_size_pt(Some(&expr.meta)) as f32,
         display_choice: false,
@@ -866,11 +859,6 @@ fn layout_lines(nodes: &[MathNode], ctx: &LayoutCtx) -> LayoutBox {
 }
 
 fn layout_node(node: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
-    // Guard against stack overflow from deeply nested input (e.g. \frac{\frac{...}{...}}{...})
-    if ctx.depth >= MAX_LAYOUT_DEPTH {
-        return LayoutBox::kern(0.0);
-    }
-    let ctx = &ctx.deeper();
     match node {
         MathNode::Number(_)
         | MathNode::Identifier(_)
@@ -1681,13 +1669,26 @@ impl<'a> LayoutBuilder<'a> {
         Self { style, options }
     }
 
-    /// Layout a compact expression into the arena. Returns the root box ID.
-    pub fn layout(&self, arena: &mut LayoutArena, expr: &CompactExpr) -> LayoutBoxId {
+    /// Lay out a compact expression, checking depth before allocating any boxes.
+    pub fn layout(
+        &self,
+        arena: &mut LayoutArena,
+        expr: &CompactExpr,
+    ) -> crate::Result<LayoutBoxId> {
+        validate_compact_depth(&expr.arena, expr.roots)?;
+        Ok(self.layout_validated(arena, expr))
+    }
+
+    /// As in [`layout_expr_validated`], renderers already validated this tree.
+    pub(super) fn layout_validated(
+        &self,
+        arena: &mut LayoutArena,
+        expr: &CompactExpr,
+    ) -> LayoutBoxId {
         let ctx = ArenaLayoutCtx {
             style: self.style,
             params: TexParams::for_size_class(self.style.size_class()),
             options: self.options,
-            depth: 0,
             size_scale: 1.0,
             base_pt: crate::ast::attrs::base_size_pt(expr.meta.as_deref()) as f32,
             glyph_scale: 1.0,
@@ -1704,7 +1705,6 @@ struct ArenaLayoutCtx<'a> {
     style: MathStyle,
     params: TexParams,
     options: &'a RenderOptions,
-    depth: u32,
     size_scale: f64,
     /// The size of ordinary text in points, for sizes in points.
     base_pt: f32,
@@ -1732,7 +1732,6 @@ impl<'a> ArenaLayoutCtx<'a> {
             style,
             params: TexParams::for_size_class(style.size_class()),
             options: self.options,
-            depth: self.depth,
             size_scale: self.size_scale,
             base_pt: self.base_pt,
             glyph_scale: 1.0,
@@ -1790,21 +1789,6 @@ impl<'a> ArenaLayoutCtx<'a> {
         let mut next = self.with_style(MathStyle::from_switch(marker));
         next.display_choice = MathStyle::marker_is_display(marker);
         next
-    }
-
-    fn deeper(&self) -> ArenaLayoutCtx<'a> {
-        ArenaLayoutCtx {
-            style: self.style,
-            params: self.params,
-            options: self.options,
-            depth: self.depth + 1,
-            size_scale: self.size_scale,
-            base_pt: self.base_pt,
-            glyph_scale: 1.0,
-            display_choice: self.display_choice,
-            font_math_box: self.font_math_box,
-            styled_face: self.styled_face,
-        }
     }
 }
 
@@ -2423,11 +2407,8 @@ fn layout_node_arena(
     arena: &mut LayoutArena,
     ctx: &ArenaLayoutCtx,
 ) -> LayoutBoxId {
-    if ctx.depth >= MAX_LAYOUT_DEPTH {
-        return arena.alloc(ArenaLayoutBox::kern(0.0));
-    }
-    let mut ctx = ctx.deeper();
-    if let Some(attrs) = ast.attrs(id) {
+    let local;
+    let ctx = if let Some(attrs) = ast.attrs(id) {
         // The size of a node that sets its content in a style of its own
         // is in that style.
         let style = match *ast.node(id) {
@@ -2459,9 +2440,18 @@ fn layout_node_arena(
             ),
             _ => None,
         };
-        ctx = ctx.with_attrs(attrs, style);
-    }
-    let ctx = &ctx;
+        local = ctx.with_attrs(attrs, style);
+        &local
+    } else if ctx.glyph_scale != 1.0 {
+        // A parent's glyph size applies only to its own sign.
+        local = ArenaLayoutCtx {
+            glyph_scale: 1.0,
+            ..*ctx
+        };
+        &local
+    } else {
+        ctx
+    };
     match *ast.node(id) {
         CompactNode::Number(sid) => match ctx.styled_face {
             Some(style) => layout_styled_node_arena(style, ast, id, arena, ctx),

@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### API changes
 
+- The low-level `render::layout::layout_expr` and `LayoutBuilder::layout`
+  now return `Result<LayoutBox>` and `Result<LayoutBoxId>`. They check AST
+  depth before layout and return `Error::LimitExceeded` with
+  `LimitKind::Depth` for trees deeper than `MAX_AST_DEPTH`.
 - `MathNode::Fraction` and `CompactNode::Fraction` have a new field,
   `thickness: Option<RuleThickness>`, and `MathNode::Boxed` and
   `CompactNode::Boxed` a new field, `shape: BoxShape`. Serialized ASTs carry
@@ -1439,6 +1443,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- SVG and raster output keep the operand at the maximum accepted AST depth
+  (128, counting the root as zero). Both layout engines used to replace
+  nodes at that depth with empty space, so UnicodeMath with 128 pairs of
+  parentheses around `x` lost the `x`. Layout now uses the AST depth check,
+  which also accounts for attributes on heap nodes.
 - An ordinary atom of an opening or closing bar (`\mathord{\lvert}`,
   `\mathord{\rvert}`) is written `\mathord{\lvert}`. It was written as a
   group, `{\lvert}`, which the reader reads back as the bar itself where the

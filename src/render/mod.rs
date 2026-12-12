@@ -598,7 +598,7 @@ pub(crate) fn prepare_render_with_source(
         style::MathStyle::Text
     };
     let mut layout_arena = arena::LayoutArena::new();
-    let root = layout::LayoutBuilder::new(style, options).layout(&mut layout_arena, expr);
+    let root = layout::LayoutBuilder::new(style, options).layout_validated(&mut layout_arena, expr);
     Ok(PreparedRender {
         config: crate::Config::default(),
         source: source.unwrap_or_else(|| SvgSource::compact(Arc::new(expr.clone()))),
@@ -1009,7 +1009,7 @@ fn render_heap_svg(
     } else {
         style::MathStyle::Text
     };
-    let root = layout::layout_expr(expr, style, &options.render);
+    let root = layout::layout_expr_validated(expr, style, &options.render);
     validate_svg_layout(&root, &options.render)?;
     let mut sink = crate::writer::buffer::OutputBuffer::new(4096, limits.emission_limits());
     emit_heap_svg(&root, options, &metadata, limits, &mut sink)?;
@@ -1213,7 +1213,7 @@ fn layout_compact_svg<T>(
     };
     let render = |arena: &mut arena::LayoutArena| {
         arena.clear();
-        let root = layout::LayoutBuilder::new(style, options).layout(arena, expr);
+        let root = layout::LayoutBuilder::new(style, options).layout_validated(arena, expr);
         emit(SvgLayout::new(arena, root, options).validated()?)
     };
     match layout_arena {

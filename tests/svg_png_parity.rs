@@ -319,7 +319,7 @@ fn script_designs_match_at_a_large_scale() {
         }
         let mut found = Vec::new();
         fonts(
-            &layout_expr(&parsed.expr(), MathStyle::Text, &render),
+            &layout_expr(&parsed.expr(), MathStyle::Text, &render).unwrap(),
             &mut found,
         );
         assert_eq!(
@@ -371,8 +371,10 @@ fn wide_accent_ink_spans_the_base_without_clipping() {
         // The phantom keeps the advance and removes the base ink, so both the
         // vector bounds and the raster columns measure just the accent.
         let parsed = mathema::from_latex(&format!(r"\{accent}{{\phantom{{{base}}}}}")).unwrap();
-        let width =
-            layout_expr(&parsed.expr(), MathStyle::Text, &render).width * render.font_size_px;
+        let width = layout_expr(&parsed.expr(), MathStyle::Text, &render)
+            .unwrap()
+            .width
+            * render.font_size_px;
         let svg = parsed.to_svg_with(&render).unwrap();
         let tree = resvg::usvg::Tree::from_str(&svg, &Default::default()).unwrap();
         let bounds = tree.root().abs_bounding_box().unwrap();

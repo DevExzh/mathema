@@ -1,5 +1,6 @@
 //! Installed alongside the private versioned trace adapter in a disposable checkout.
 use super::*;
+use cases::TraceLayout;
 use sha2::{Digest, Sha256};
 use std::{io::Write as _, path::PathBuf, thread};
 
@@ -51,9 +52,14 @@ fn snapshot(path: &Path) -> String {
             style::MathStyle::Text
         };
         let mut trace = String::new();
-        heap_trace(&mut trace, &layout::layout_expr(&heap, style, &options));
+        heap_trace(
+            &mut trace,
+            &layout::layout_expr(&heap, style, &options).for_trace(),
+        );
         let mut arena = LayoutArena::new();
-        let root = layout::LayoutBuilder::new(style, &options).layout(&mut arena, compact);
+        let root = layout::LayoutBuilder::new(style, &options)
+            .layout(&mut arena, compact)
+            .for_trace();
         trace.push_str("arena\n");
         arena_trace(&mut trace, &arena, root);
         write!(row, "\t{:x}", Sha256::digest(trace)).unwrap();
