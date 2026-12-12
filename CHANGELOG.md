@@ -1439,12 +1439,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Both UnicodeMath writers now check the length of lists formed by writing
-  nested rows and styled runs inline. When a list would exceed 65,535
-  items, the writer keeps existing groups with `〖…〗` where spacing and
-  script binding are safe, or returns `LimitKind::ListLength` during
-  writing. Previously a short LaTeX input with repeated `\SIlist` units
-  could produce UnicodeMath that the reader refused.
+- Both UnicodeMath writers check the reader's 65,535-item limit per
+  list, including letters in inline rows and font runs, and the cells
+  added when padding a ragged matrix. A short LaTeX input with repeated
+  `\SIlist` units could previously produce an unreadable list. For a
+  plain outer list (ASCII letters, digits, text, blanks, `+`, `-`, `=`)
+  the writer can keep existing row or font boundaries with `〖…〗`,
+  provided no number or function name changes. Otherwise it returns
+  `Error::LimitExceeded` with `LimitKind::ListLength`; this includes an
+  operator name whose own UnicodeMath matrix syntax would exceed the
+  limit. Output whose lists all fit is unchanged. The writer bounds
+  each list while writing and reads back only a list whose bound passes
+  the limit, so it never reports the reader's node, depth or work
+  limits. Extra delimiters count toward the normal output limit. The
+  warning about operator spacing now describes the risk of writing a
+  group inline.
 - An ordinary atom of an opening or closing bar (`\mathord{\lvert}`,
   `\mathord{\rvert}`) is written `\mathord{\lvert}`. It was written as a
   group, `{\lvert}`, which the reader reads back as the bar itself where the

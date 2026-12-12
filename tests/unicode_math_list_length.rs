@@ -2,8 +2,10 @@
 //! than any one list the writer received.
 
 use mathema::Format::{LaTeX, UnicodeMath};
-use mathema::ast::{MathExpr, MathNode, SymbolKind, TextStyle};
-use mathema::writer::{Writer, unicode_math::UnicodeMathWriter};
+use mathema::ast::{
+    ColumnAlign, LimitStyle, MathExpr, MathNode, OperatorAttr, SymbolKind, TextStyle,
+};
+use mathema::writer::{Writer, mathml::MathmlWriter, unicode_math::UnicodeMathWriter};
 use mathema::{
     AstArena, CompactExpr, Config, Error, LimitKind, OutputLimits, convert, from_latex,
     from_unicode_math,
@@ -29,6 +31,16 @@ fn stable(written: &str, roots: usize) {
     assert!(convert(written, UnicodeMath, UnicodeMath).unwrap() == written);
 }
 
+// A styled run can omit ignored blanks before quoted separators. On
+// reread it is an ordinary list and the next write supplies the blanks.
+fn check_units(written: &str, roots: usize) {
+    let read = from_unicode_math(written).unwrap();
+    assert_eq!(usize::from(read.compact_expr().roots.len()), roots);
+    let next = read.to_unicode_math().unwrap();
+    assert!(from_unicode_math(&next).unwrap().to_mathml().unwrap() == read.to_mathml().unwrap());
+    stable(&next, roots);
+}
+
 fn check_writers(expr: &CompactExpr, expected: &str) {
     let config = Config::default();
     assert!(UnicodeMathWriter::write_compact(expr, &config).unwrap() == expected);
@@ -50,6 +62,12 @@ fn absorbed_parentheses_at_the_list_limit() {
         assert!(parsed.to_unicode_math().unwrap() == expected);
         check_writers(parsed.compact_expr(), &expected);
         stable(&expected, if len == MAX { 2 } else { MAX });
+        if len == MAX {
+            assert!(
+                parsed.to_mathml().unwrap()
+                    == from_unicode_math(&expected).unwrap().to_mathml().unwrap()
+            );
+        }
     }
 }
 
@@ -63,14 +81,29 @@ fn repeated_styled_units_at_the_list_limit() {
         input = format!(r"\SIlist{{{list}}}{{{input}}}");
     }
     let fitting = convert(&input, LaTeX, UnicodeMath).unwrap();
-    stable(&fitting, MAX);
+    check_units(&fitting, MAX);
     check_writers(from_latex(&input).unwrap().compact_expr(), &fitting);
     input.push('x');
     assert_eq!(input.len(), 118);
     let written = convert(&input, LaTeX, UnicodeMath).unwrap();
     assert!(written == format!("〖{fitting}〗x"));
     check_writers(from_latex(&input).unwrap().compact_expr(), &written);
-    stable(&written, 2);
+    check_units(&written, 2);
+    // Project the units alone through the normal UnicodeMath spelling
+    // (which loses upright font changes). The outer row and the final
+    // letter must then have exactly the MathML of the grouped result.
+    let units = from_unicode_math(&fitting)
+        .unwrap()
+        .compact_expr()
+        .to_math_expr();
+    let original = MathExpr::inline(vec![
+        MathNode::Row(units.nodes),
+        MathNode::Identifier("x".into()),
+    ]);
+    assert!(
+        MathmlWriter::write(&original, &Config::default()).unwrap()
+            == from_unicode_math(&written).unwrap().to_mathml().unwrap()
+    );
     convert(&written, UnicodeMath, LaTeX).unwrap();
 }
 
@@ -84,6 +117,16 @@ fn ordinary_styled_run_keeps_its_group_within_output_limits() {
     let expected = format!("〖{}〗y", "𝐱".repeat(MAX));
     check_writers(&compact, &expected);
     stable(&expected, 2);
+    // UnicodeMath spells the font with math-alphabet characters. Compare
+    // MathML with that projection of the same source run.
+    let projected = MathExpr::inline(vec![
+        MathNode::Row(vec![MathNode::Identifier("𝐱".into()); MAX]),
+        MathNode::Identifier("y".into()),
+    ]);
+    assert!(
+        MathmlWriter::write(&projected, &Config::default()).unwrap()
+            == from_unicode_math(&expected).unwrap().to_mathml().unwrap()
+    );
     let write = |limit| {
         UnicodeMathWriter::write_compact_with_limits(
             &compact,
@@ -153,40 +196,24 @@ fn ranges_group_their_styled_units_even_inside_a_lone_outer_row() {
         let input = format!("{prefix}{}{}", "m".repeat(n), "}".repeat(7));
         let written = convert(&input, LaTeX, UnicodeMath).unwrap();
         check_writers(from_latex(&input).unwrap().compact_expr(), &written);
-        stable(&written, if n == 28 { 64_123 } else { 7 });
+        check_units(&written, if n == 28 { 64_123 } else { 7 });
     }
 }
 
 #[test]
-fn readback_and_grouping_observe_the_request_limits() {
+fn counting_does_not_apply_reader_budgets() {
     let expr = MathExpr::inline(vec![
         MathNode::Row(vec![MathNode::Identifier("x".repeat(MAX))]),
         MathNode::Identifier("y".into()),
     ]);
     let compact = CompactExpr::from_math_expr(&expr).unwrap();
-    // The grouped spelling takes a level for the ordinary atom around
-    // the row. It cannot fit the depth of the original tree.
-    let config = Config::default().with_max_depth(1);
-    assert!(matches!(
-        UnicodeMathWriter::write_compact(&compact, &config),
-        Err(Error::LimitExceeded {
-            kind: LimitKind::Depth,
-            limit: 1,
-            ..
-        })
-    ));
-    // Writing two identifiers fits easily. Counting the operands they
-    // produce must itself stop at the request's work limit.
+    let config = Config::default().with_max_depth(1).with_max_nodes(Some(3));
     let control = mathema::RequestControl::with_max_work(1000);
-    let stopped = control.scope(|| UnicodeMathWriter::write_compact(&compact, &Config::default()));
-    assert!(matches!(
-        stopped,
-        Err(Error::LimitExceeded {
-            kind: LimitKind::Work,
-            limit: 1000,
-            ..
-        })
-    ));
+    let written = control
+        .scope(|| UnicodeMathWriter::write_compact(&compact, &config))
+        .unwrap();
+    assert!(written == format!("〖{}〗y", "x".repeat(MAX)));
+    assert!(UnicodeMathWriter::write(&expr, &config).unwrap() == written);
 }
 
 #[test]
@@ -198,4 +225,223 @@ fn a_space_can_write_several_operands() {
     let config = Config::default();
     list_error(UnicodeMathWriter::write(&expr, &config));
     list_error(UnicodeMathWriter::write_compact(&compact, &config));
+}
+
+#[test]
+fn separate_lists_keep_the_normal_spelling_and_work_budget() {
+    let x = "x".repeat(60_000);
+    let sqrt = MathNode::Sqrt(Box::new(MathNode::Identifier(x.clone())));
+    for n in [2, 15, 20] {
+        let mut nodes = vec![sqrt.clone(); n];
+        nodes.push(MathNode::Styled(
+            TextStyle::Bold,
+            vec![
+                MathNode::Identifier("a".into()),
+                MathNode::Text(TextStyle::Normal, "t".into()),
+            ],
+        ));
+        nodes.push(MathNode::Identifier("y".into()));
+        let expr = MathExpr::inline(nodes);
+        let compact = CompactExpr::from_math_expr(&expr).unwrap();
+        let expected = format!("{} 𝐚\"𝐭\"y", format!("√({x})").repeat(n));
+        check_writers(&compact, &expected);
+        let config = Config::default().with_max_nodes(Some(100));
+        let control = mathema::RequestControl::with_max_work(1000);
+        let written = control
+            .scope(|| UnicodeMathWriter::write_compact(&compact, &config))
+            .unwrap();
+        assert!(written == expected);
+    }
+    // Bare text before quoted text is quoted once all is written. That
+    // edit keeps the counts of the roots before it.
+    let tail = vec![
+        MathNode::Identifier("☃".into()),
+        MathNode::Text(TextStyle::Normal, "t".into()),
+    ];
+    let small =
+        UnicodeMathWriter::write(&MathExpr::inline(tail.clone()), &Config::default()).unwrap();
+    assert!(small == "\"☃\" \"t\"");
+    let mut nodes = vec![sqrt.clone(); 2];
+    nodes.extend(tail);
+    let expr = MathExpr::inline(nodes);
+    check_writers(
+        &CompactExpr::from_math_expr(&expr).unwrap(),
+        &format!("{}{small}", format!("√({x})").repeat(2)),
+    );
+    let text = "a".repeat(4_000_000);
+    let expr = MathExpr::inline(vec![MathNode::Text(TextStyle::Normal, text.clone())]);
+    check_writers(
+        &CompactExpr::from_math_expr(&expr).unwrap(),
+        &format!("\"{text}\""),
+    );
+}
+
+fn refuse(nodes: Vec<MathNode>) {
+    let expr = MathExpr::inline(nodes);
+    let compact = CompactExpr::from_math_expr(&expr).unwrap();
+    let config = Config::default();
+    list_error(UnicodeMathWriter::write(&expr, &config));
+    list_error(UnicodeMathWriter::write_compact(&compact, &config));
+}
+
+#[test]
+fn grouping_cannot_create_an_accent_function_or_number_boundary() {
+    let styled =
+        |s: &str| MathNode::Styled(TextStyle::Normal, vec![MathNode::Identifier(s.into())]);
+    let tail = |n| MathNode::Identifier("x".repeat(n));
+    for mark in [
+        '\u{345}', '\u{363}', '\u{5b0}', '\u{64b}', '\u{e34}', '\u{903}',
+    ] {
+        refuse(vec![
+            styled("ab"),
+            MathNode::Identifier(mark.into()),
+            tail(MAX - 1),
+        ]);
+    }
+    // On the exact fit the mark attaches only to the b, as on main.
+    for mark in ['\u{345}', '\u{363}'] {
+        let expr = MathExpr::inline(vec![
+            styled("ab"),
+            MathNode::Identifier(mark.into()),
+            tail(MAX - 2),
+        ]);
+        let expected = format!("ab{mark}{}", "x".repeat(MAX - 2));
+        check_writers(&CompactExpr::from_math_expr(&expr).unwrap(), &expected);
+        assert!(
+            from_unicode_math(&expected)
+                .unwrap()
+                .to_mathml()
+                .unwrap()
+                .contains("<mover accent=\"true\"><mi>b</mi>")
+        );
+    }
+    for word in ["log", "1sin", "xlim"] {
+        refuse(vec![styled(word), tail(MAX - word.len() + 1)]);
+    }
+    refuse(vec![
+        styled("x1"),
+        MathNode::Number("2".into()),
+        tail(MAX - 1),
+    ]);
+}
+
+#[test]
+fn joined_digits_functions_and_scripts_still_fit() {
+    for node in [
+        MathNode::Number("1".repeat(MAX + 10)),
+        MathNode::Operator(OperatorAttr::new("sin", LimitStyle::Default)),
+        MathNode::superscript(
+            MathNode::Identifier("y".into()),
+            MathNode::Number("2".into()),
+        ),
+    ] {
+        let expr = MathExpr::inline(vec![MathNode::Identifier("x".repeat(MAX - 1)), node]);
+        let compact = CompactExpr::from_math_expr(&expr).unwrap();
+        let config = Config::default().with_max_nodes(Some(10));
+        let control = mathema::RequestControl::with_max_work(1000);
+        let written = control
+            .scope(|| UnicodeMathWriter::write_compact(&compact, &config))
+            .unwrap();
+        assert!(UnicodeMathWriter::write(&expr, &config).unwrap() == written);
+        assert!(!written.contains('〖'));
+        assert_eq!(
+            usize::from(
+                from_unicode_math(&written)
+                    .unwrap()
+                    .compact_expr()
+                    .roots
+                    .len()
+            ),
+            MAX
+        );
+    }
+}
+
+#[test]
+fn matrix_padding_and_cell_contents_are_separate_lists() {
+    let one = vec![MathNode::Number("1".into())];
+    for n in [255, 256] {
+        let mut rows = vec![vec![one.clone()]; n];
+        rows[0] = vec![one.clone(); 256];
+        let expr = MathExpr::inline(vec![MathNode::array(
+            vec![ColumnAlign::Center; 256],
+            rows,
+            None,
+            false,
+        )]);
+        let result = UnicodeMathWriter::write(&expr, &Config::default());
+        if n == 256 {
+            list_error(result);
+            list_error(CompactExpr::from_math_expr(&expr));
+        } else {
+            let written = result.unwrap();
+            check_writers(&CompactExpr::from_math_expr(&expr).unwrap(), &written);
+            from_unicode_math(&written).unwrap();
+        }
+    }
+    let cell = vec![MathNode::Identifier("x".repeat(MAX))];
+    let table = |cells| MathNode::array(vec![ColumnAlign::Center; 2], vec![cells], None, false);
+    let expr = MathExpr::inline(vec![table(vec![cell.clone(), cell.clone()])]);
+    let row = "x".repeat(MAX);
+    check_writers(
+        &CompactExpr::from_math_expr(&expr).unwrap(),
+        &format!("■({row}&{row})"),
+    );
+    let mut long = cell;
+    long.push(MathNode::Identifier("y".into()));
+    refuse(vec![table(vec![one, long])]);
+}
+
+#[test]
+fn a_group_of_letters_and_numbers_preserves_mathml() {
+    let mut row = vec![MathNode::Identifier("x".into()); MAX - 2];
+    row.push(MathNode::Number("12".into()));
+    row.push(MathNode::Identifier("z".into()));
+    let expr = MathExpr::inline(vec![MathNode::Row(row), MathNode::Identifier("y".into())]);
+    let expected = format!("〖{}12z〗y", "x".repeat(MAX - 2));
+    check_writers(&CompactExpr::from_math_expr(&expr).unwrap(), &expected);
+    assert!(
+        MathmlWriter::write(&expr, &Config::default()).unwrap()
+            == from_unicode_math(&expected).unwrap().to_mathml().unwrap()
+    );
+}
+
+#[test]
+fn matrix_syntax_in_verbatim_operator_names_is_also_bounded() {
+    let name = format!("■({}{}x)", "&".repeat(255), "@".repeat(255));
+    assert!(name.len() < MAX);
+    list_error(convert(
+        &format!(r"\operatorname{{{name}}}"),
+        LaTeX,
+        UnicodeMath,
+    ));
+    let op = MathNode::Operator(OperatorAttr::new(&name, LimitStyle::Default));
+    refuse(vec![op.clone()]);
+    refuse(vec![MathNode::Identifier("α".repeat(33_000)), op]);
+    let literal = MathExpr::inline(vec![MathNode::Text(TextStyle::Normal, name.clone())]);
+    check_writers(
+        &CompactExpr::from_math_expr(&literal).unwrap(),
+        &format!("\"{name}\""),
+    );
+}
+
+#[test]
+fn nested_overflow_is_checked_even_beside_large_siblings() {
+    let root = |n| MathNode::Sqrt(Box::new(MathNode::Identifier("x".repeat(n))));
+    let mut nodes = vec![root(60_000); 20];
+    nodes.push(root(MAX + 1));
+    refuse(nodes);
+    let mut nodes = vec![root(60_000); 20];
+    nodes.push(MathNode::Identifier("x".repeat(MAX - 20)));
+    let fitting = MathExpr::inline(nodes.clone());
+    // The writer sets the letters apart from the last root with a blank,
+    // which the reader ignores.
+    let expected = format!(
+        "{} {}",
+        format!("√({})", "x".repeat(60_000)).repeat(20),
+        "x".repeat(MAX - 20)
+    );
+    check_writers(&CompactExpr::from_math_expr(&fitting).unwrap(), &expected);
+    nodes.push(MathNode::Identifier("y".into()));
+    refuse(nodes);
 }

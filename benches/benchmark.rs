@@ -418,8 +418,31 @@ fn bench_arena_memory(c: &mut Criterion) {
     group.finish();
 }
 
+// Large output with short individual lists. Run one case at a time
+// under /usr/bin/time -v to check the writer's peak RSS as well.
+fn bench_unicode_math_large(c: &mut Criterion) {
+    use mathema::ast::{MathExpr, MathNode, TextStyle};
+
+    let config = Config::default();
+    let mut group = c.benchmark_group("unicode_math_large");
+    for n in [2, 15] {
+        let root = MathNode::Sqrt(Box::new(MathNode::Identifier("x".repeat(60_000))));
+        let expr = MathExpr::inline(vec![root; n]);
+        group.bench_function(format!("sqrt_{n}"), |b| {
+            b.iter(|| UnicodeMathWriter::write(std::hint::black_box(&expr), &config).unwrap())
+        });
+    }
+    let text = MathNode::Text(TextStyle::Normal, "a".repeat(4_000_000));
+    let expr = MathExpr::inline(vec![text]);
+    group.bench_function("text_4m", |b| {
+        b.iter(|| UnicodeMathWriter::write(std::hint::black_box(&expr), &config).unwrap())
+    });
+    group.finish();
+}
+
 criterion_group!(
     benches,
+    bench_unicode_math_large,
     bench_latex_parse,
     bench_latex_write,
     bench_mathml_write,
