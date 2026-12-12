@@ -947,3 +947,120 @@ fn latex_read_back_charges_no_work() {
     // Past the read-back depth too, and up to the reader's depth limit.
     assert_eq!(work(120) - work(40), 80 * steps[0]);
 }
+
+#[cfg(feature = "raster")]
+#[test]
+fn raster_routes_share_prepared_work_budget() {
+    use mathema::render::raster::*;
+    use mathema::{prepare_render, prepare_render_compact};
+
+    #[track_caller]
+    fn check(work: usize, expected: &[u8], render: impl Fn() -> mathema::Result<Vec<u8>>) {
+        let exact = RequestControl::with_max_work(work);
+        assert_eq!(exact.scope(&render).unwrap(), expected);
+        assert_eq!(exact.work(), work);
+        let short = RequestControl::with_max_work(work - 1);
+        assert!(matches!(
+            short.scope(render),
+            Err(Error::LimitExceeded { kind: mathema::LimitKind::Work, limit, .. }) if limit == work - 1
+        ));
+    }
+
+    let parsed = from_latex(r"\frac{x^2+1}{y}").unwrap();
+    let heap = parsed.expr();
+    let compact = parsed.compact_expr();
+    let limits = RasterRequestLimits::default();
+    let pixels = limits.pixels();
+    for format in [ImageFormat::Png, ImageFormat::Jpeg] {
+        let options = RasterOptions::default().with_format(format);
+        let prepare = || prepare_render_compact(compact, &options.render);
+        let measure = RequestControl::new();
+        let expected = measure.scope(|| prepare()?.to_image(&options)).unwrap();
+        let work = measure.work();
+        check(work, &expected, || prepare()?.to_image(&options));
+        check(work, &expected, || {
+            parsed
+                .prepare_render(&options.render)?
+                .to_image_with_diagnostics(&options)
+                .map(|v| v.0)
+        });
+        check(work, &expected, || {
+            render_to_image_compact(compact, &options)
+        });
+        check(work, &expected, || {
+            render_to_image_compact_with_diagnostics_and_limits(compact, &options, &pixels)
+                .map(|v| v.0)
+        });
+        check(work, &expected, || {
+            parsed.to_image_with_request_limits(&options, &limits)
+        });
+        check(work, &expected, || {
+            parsed
+                .to_image_with_diagnostics_and_request_limits(&options, &limits)
+                .map(|v| v.0)
+        });
+        match format {
+            ImageFormat::Png => {
+                check(work, &expected, || parsed.to_png());
+                check(work, &expected, || {
+                    parsed.to_png_with_diagnostics().map(|v| v.0)
+                });
+            },
+            _ => {
+                check(work, &expected, || parsed.to_jpeg());
+                check(work, &expected, || {
+                    parsed.to_jpeg_with_diagnostics().map(|v| v.0)
+                });
+            },
+        }
+
+        // Heap preparation also validates the heap tree before compaction.
+        let prepare = || prepare_render(&heap, &options.render);
+        let measure = RequestControl::new();
+        assert_eq!(
+            measure.scope(|| prepare()?.to_image(&options)).unwrap(),
+            expected
+        );
+        let work = measure.work();
+        check(work, &expected, || {
+            prepare()?.to_image_with_limits(&options, &pixels)
+        });
+        check(work, &expected, || {
+            prepare()?
+                .to_image_with_diagnostics_and_request_limits(&options, &limits)
+                .map(|v| v.0)
+        });
+        check(work, &expected, || render_to_image(&heap, &options));
+        check(work, &expected, || {
+            render_to_image_with_diagnostics(&heap, &options).map(|v| v.0)
+        });
+    }
+}
+
+#[cfg(feature = "raster")]
+#[test]
+fn raster_cancellation_precedes_layout_and_diagnostics() {
+    use mathema::{
+        RasterOptions, RasterRequestLimits, render_to_image_with_diagnostics_and_request_limits,
+    };
+
+    let options = RasterOptions::default();
+    let parsed = from_latex("x+y").unwrap();
+    let heap = parsed.expr();
+    let prepared = parsed.prepare_render(&options.render).unwrap();
+    let cancelled = RequestControl::new();
+    let limits = RasterRequestLimits::default().with_request_control(&cancelled);
+    cancelled.cancel();
+    // A separate zero budget exposes any attempt to charge validation or
+    // output before checking the cancellation flag attached to the limits.
+    let budget = RequestControl::with_max_work(0);
+    for result in [
+        budget.scope(|| {
+            render_to_image_with_diagnostics_and_request_limits(&heap, &options, &limits)
+        }),
+        budget.scope(|| parsed.to_image_with_diagnostics_and_request_limits(&options, &limits)),
+        budget.scope(|| prepared.to_image_with_diagnostics_and_request_limits(&options, &limits)),
+    ] {
+        assert!(matches!(result, Err(Error::RequestCancelled)));
+    }
+}
