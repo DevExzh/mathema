@@ -1694,6 +1694,27 @@ fn empty_limit_lines_are_dropped() {
 }
 
 #[test]
+fn v5_mathtype_upper_limit_bracket_stays_narrow() {
+    for (base, expected_base) in [
+        ("m", "<mi>m</mi>"),
+        ("ab", "<mrow><mi>a</mi><mi>b</mi></mrow>"),
+    ] {
+        let letters: Vec<_> = base.chars().flat_map(|ch| c5(0, 3, ch)).collect();
+        let data = eq5(&cat(&[
+            &[3, 0, 23, 0x20, 0], // tmLIM, upper only
+            &line5(&letters),
+            &[11, 1, 1], // SUB, null lower LINE
+            &line5(&c5(0, 6, '⎴')),
+            &[0],
+        ]));
+        let mathml = settled_mathml(&data);
+        let expected =
+            format!(r#"<mover accent="true">{expected_base}<mo stretchy="false">⎴</mo></mover>"#);
+        assert!(mathml.contains(&expected), "{mathml}");
+    }
+}
+
+#[test]
 fn v5_upper_limit_bracket_keeps_its_stretch() {
     let base = line5(&cat(&[&c5(0, 3, 'a'), &c5(0, 3, 'b')]));
     for (variation, size, face) in [(0x20, 10, 6), (0x20, 11, 3), (0x30, 11, 6)] {

@@ -1690,6 +1690,8 @@ impl<'a> Decoder<'a> {
 
     /// Encoder::limit_glyph writes a tmLIM with one limit bit, a null
     /// opposite slot and a plain fnSYMBOL CHAR in a script-sized LINE.
+    /// MathType uses the same layout for a one-character upper limit.
+    /// We intentionally read a Symbol-font ⎴ in that form as a narrow accent.
     /// The AST alone loses the typeface and the CHAR options.
     pub(super) fn is_line_segment(&self, start: usize) -> bool {
         if !self.v5 {
