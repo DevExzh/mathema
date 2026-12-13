@@ -4175,6 +4175,90 @@ fn bussproofs_unary_chain_with_label() {
     assert!(ml.contains("<mspace"), "missing inference rule:\n{ml}");
 }
 
+#[track_caller]
+fn assert_bussproofs_depth_error(input: &str, config: &Config) {
+    let result = crate::from_latex_with(input, config);
+    assert!(
+        matches!(
+            result,
+            Err(Error::LimitExceeded {
+                kind: LimitKind::Depth,
+                limit,
+            }) if limit == config.effective_max_depth()
+        ),
+        "expected a depth error in {:?}, got {result:?}",
+        config.strictness
+    );
+}
+
+#[test]
+fn bussproofs_deep_chains_on_a_small_stack() {
+    std::thread::Builder::new()
+        .stack_size(1536 * 1024)
+        .spawn(|| {
+            let unary = r"\UnaryInfC{b}".repeat(3000);
+            let binary = r"\AXC{b}\BIC{c}".repeat(3000);
+            // The width walk can also start deep inside axiom arguments.
+            let nested = super::parse::MAX_PARSE_DEPTH as usize - 2;
+            for proof in [
+                format!(r"\begin{{prooftree}}\AxiomC{{a}}{unary}\end{{prooftree}}"),
+                format!(r"\AXC{{a}}{binary}\DisplayProof"),
+                format!(
+                    r"{}\AxiomC{{a}}{unary}\DP{}",
+                    r"\AxiomC{".repeat(nested),
+                    r"}\DisplayProof".repeat(nested),
+                ),
+            ] {
+                for strictness in [Strictness::Strict, Strictness::Lenient] {
+                    let config = Config::default().with_strictness(strictness);
+                    assert_bussproofs_depth_error(&proof, &config);
+                }
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn bussproofs_default_depth_includes_surrounding_fraction() {
+    let proof = |steps| {
+        format!(
+            r"\begin{{prooftree}}\AxiomC{{a}}{}\end{{prooftree}}",
+            r"\UnaryInfC{b}".repeat(steps)
+        )
+    };
+    // Each inference adds an array and a cell, so 64 steps use all 128 levels.
+    let at_limit = proof(64);
+    let over_limit = proof(65);
+    let in_fraction = format!(r"x+\frac{{{at_limit}}}{{2}}+y");
+    for strictness in [Strictness::Strict, Strictness::Lenient] {
+        let config = Config::default().with_strictness(strictness);
+        let parsed = crate::from_latex_with(&at_limit, &config).unwrap();
+        assert!(parsed.diagnostics().is_empty());
+        assert_bussproofs_depth_error(&over_limit, &config);
+        assert_bussproofs_depth_error(&in_fraction, &config);
+    }
+}
+
+#[test]
+fn bussproofs_respects_configured_tree_depth() {
+    for strictness in [Strictness::Strict, Strictness::Lenient] {
+        let config = Config::default()
+            .with_max_depth(3)
+            .with_strictness(strictness);
+        // The two premises share a row, under the array and its cell.
+        crate::from_latex_with(r"\AXC{a}\AXC{b}\BIC{c}\DP", &config).unwrap();
+        for proof in [
+            r"\AXC{a}\UIC{b}\UIC{c}\DP",
+            r"\AXC{a}\UIC{b}\UIC{c}\UIC{d}\DP",
+            r"\AXC{a}\doubleLine\UIC{b}\DP",
+        ] {
+            assert_bussproofs_depth_error(proof, &config);
+        }
+    }
+}
+
 #[test]
 fn bussproofs_inline_display_proof() {
     use crate::convert::from_latex;

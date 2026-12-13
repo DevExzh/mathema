@@ -2475,6 +2475,7 @@ fn parse_compact_colored(input: &str, config: &Config) -> Result<CompactParseRes
     parser.open_text(&processed);
     parser.lenient = config.strictness == Strictness::Lenient;
     parser.display = config.display;
+    parser.max_depth = config.effective_max_depth();
     if let Some(error) = warning {
         parser.warn(format!(
             "{error}; parsed the original source without macro expansion"
@@ -2871,6 +2872,8 @@ pub(crate) struct LatexCompactParser {
     display: DisplayStyle,
     /// Maximum number of nodes created while parsing, if configured.
     max_nodes: Option<usize>,
+    /// Effective AST depth limit for trees assembled before the final depth check.
+    max_depth: usize,
     /// Work already spent retrying malformed input during lenient recovery.
     recovery_work: usize,
     /// Linear cap for [`recovery_work`](Self::recovery_work).
@@ -3019,6 +3022,7 @@ impl LatexCompactParser {
             abort: None,
             display: DisplayStyle::Block,
             max_nodes,
+            max_depth: MAX_AST_DEPTH,
             recovery_work: 0,
             recovery_work_limit: recovery_work_limit(input_len),
             colors: HashMap::new(),
@@ -9765,7 +9769,7 @@ impl LatexCompactParser {
     /// Parse a `\begin{prooftree} ... \end{prooftree}` environment into a
     /// vertically-stacked proof tree built from [`CompactNode::Array`]
     /// (centered single column) and [`CompactNode::Rule`] inference lines.
-    /// Malformed bodies recover leniently (see [`Self::build_bussproofs`]).
+    /// Missing premises are padded, but resource limits are fatal in both modes.
     fn parse_prooftree_env<'a>(
         &mut self,
         input: &'a str,
@@ -9845,71 +9849,36 @@ impl LatexCompactParser {
             let name = &rest[..nlen];
             rest = &rest[nlen..];
 
+            let arity = match name {
+                "UnaryInfC" | "UIC" => 1,
+                "BinaryInfC" | "BIC" => 2,
+                "TrinaryInfC" | "TIC" => 3,
+                "QuaternaryInfC" => 4,
+                "QuinaryInfC" => 5,
+                _ => 0,
+            };
+            if arity != 0 {
+                let (after, arg) = bussproofs_take_arg(rest);
+                let premises = self.buss_premises(&mut stack, arity)?;
+                let concl = self.buss_content(arg.unwrap_or(""))?;
+                let node = self.buss_make_node(
+                    &premises,
+                    concl,
+                    left_label.take(),
+                    right_label.take(),
+                    line_style,
+                )?;
+                line_style = BussLine::Single;
+                stack.push(node);
+                rest = after;
+                continue;
+            }
+
             match name {
                 "AxiomC" | "AXC" => {
                     let (after, arg) = bussproofs_take_arg(rest);
                     let leaf = self.buss_content(arg.unwrap_or(""))?;
                     stack.push(leaf);
-                    rest = after;
-                },
-                "UnaryInfC" | "UIC" => {
-                    let (after, arg) = bussproofs_take_arg(rest);
-                    self.buss_infer(
-                        &mut stack,
-                        1,
-                        arg.unwrap_or(""),
-                        &mut left_label,
-                        &mut right_label,
-                        &mut line_style,
-                    )?;
-                    rest = after;
-                },
-                "BinaryInfC" | "BIC" => {
-                    let (after, arg) = bussproofs_take_arg(rest);
-                    self.buss_infer(
-                        &mut stack,
-                        2,
-                        arg.unwrap_or(""),
-                        &mut left_label,
-                        &mut right_label,
-                        &mut line_style,
-                    )?;
-                    rest = after;
-                },
-                "TrinaryInfC" | "TIC" => {
-                    let (after, arg) = bussproofs_take_arg(rest);
-                    self.buss_infer(
-                        &mut stack,
-                        3,
-                        arg.unwrap_or(""),
-                        &mut left_label,
-                        &mut right_label,
-                        &mut line_style,
-                    )?;
-                    rest = after;
-                },
-                "QuaternaryInfC" => {
-                    let (after, arg) = bussproofs_take_arg(rest);
-                    self.buss_infer(
-                        &mut stack,
-                        4,
-                        arg.unwrap_or(""),
-                        &mut left_label,
-                        &mut right_label,
-                        &mut line_style,
-                    )?;
-                    rest = after;
-                },
-                "QuinaryInfC" => {
-                    let (after, arg) = bussproofs_take_arg(rest);
-                    self.buss_infer(
-                        &mut stack,
-                        5,
-                        arg.unwrap_or(""),
-                        &mut left_label,
-                        &mut right_label,
-                        &mut line_style,
-                    )?;
                     rest = after;
                 },
                 "RightLabel" | "RL" => {
@@ -9953,17 +9922,12 @@ impl LatexCompactParser {
         Ok(node)
     }
 
-    /// Pop `arity` premises (lenient), build an inference node with the given
-    /// conclusion source and pending labels, and push it back on the stack.
-    fn buss_infer(
+    /// Pop the premises for one inference, padding any missing ones.
+    fn buss_premises(
         &mut self,
         stack: &mut Vec<NodeId>,
         arity: usize,
-        concl_src: &str,
-        left: &mut Option<NodeId>,
-        right: &mut Option<NodeId>,
-        line: &mut BussLine,
-    ) -> Result<()> {
+    ) -> Result<SmallVec<[NodeId; 4]>> {
         let avail = stack.len().min(arity);
         let split = stack.len() - avail;
         let mut premises: SmallVec<[NodeId; 4]> = stack.drain(split..).collect();
@@ -9974,15 +9938,7 @@ impl LatexCompactParser {
             let empty = self.arena.push_node(CompactNode::Row(NodeSpan::EMPTY));
             premises.insert(0, empty);
         }
-        let concl = self.buss_content(concl_src)?;
-        let node = self.buss_make_node(&premises, concl, left.take(), right.take(), *line);
-        if let Some(error) = self.take_resource_error() {
-            return Err(error);
-        }
-        // Line style resets to the default after each inference.
-        *line = BussLine::Single;
-        stack.push(node);
-        Ok(())
+        Ok(premises)
     }
 
     /// Assemble a single proof node: premises stacked horizontally above a
@@ -9995,11 +9951,11 @@ impl LatexCompactParser {
         left: Option<NodeId>,
         right: Option<NodeId>,
         line: BussLine,
-    ) -> NodeId {
+    ) -> Result<NodeId> {
         let prem_row = self.buss_hstack(premises);
         let width = self
-            .buss_width(prem_row)
-            .max(self.buss_width(concl))
+            .buss_width(prem_row, 0)?
+            .max(self.buss_width(concl, 0)?)
             .max(0.6)
             + 0.3;
         // Build the inference line according to the requested style.
@@ -10054,7 +10010,7 @@ impl LatexCompactParser {
             vec![smallvec::smallvec![rule_row]],
             vec![smallvec::smallvec![concl]],
         ];
-        self.build_array(&columns, rows)
+        Ok(self.build_array(&columns, rows))
     }
 
     /// Lay premises out horizontally, separated by gaps.
@@ -10124,8 +10080,23 @@ impl LatexCompactParser {
     }
 
     /// Estimate the rendered em-width of a node (used to size inference lines).
-    fn buss_width(&self, id: NodeId) -> f64 {
-        match *self.arena.node(id) {
+    /// Flat source can stack arbitrarily many inferences before the reader
+    /// checks the finished tree. Bound the walk through earlier proofs here.
+    fn buss_width(&self, id: NodeId, depth: usize) -> Result<f64> {
+        if depth > self.max_depth {
+            return Err(Error::limit_exceeded(
+                crate::error::LimitKind::Depth,
+                self.max_depth,
+            ));
+        }
+        let row_width = |ids: &[NodeId]| -> Result<f64> {
+            let mut width = 0.0;
+            for &child in ids {
+                width += self.buss_width(child, depth + 1)?;
+            }
+            Ok(width)
+        };
+        Ok(match *self.arena.node(id) {
             CompactNode::Number(s)
             | CompactNode::Identifier(s)
             | CompactNode::Text(_, s)
@@ -10136,12 +10107,9 @@ impl LatexCompactParser {
             },
             CompactNode::Space(r) => r.as_f64(),
             CompactNode::Rule { width, .. } => width.as_f64(),
-            CompactNode::Row(span) | CompactNode::Styled(_, span) => self
-                .arena
-                .children(span)
-                .iter()
-                .map(|&c| self.buss_width(c))
-                .sum(),
+            CompactNode::Row(span) | CompactNode::Styled(_, span) => {
+                row_width(self.arena.children(span))?
+            },
             CompactNode::Array {
                 cells, num_cols, ..
             } => {
@@ -10149,13 +10117,12 @@ impl LatexCompactParser {
                 let ids = self.arena.children(cells);
                 let mut max_w = 0.0_f64;
                 for chunk in ids.chunks(nc) {
-                    let row_w: f64 = chunk.iter().map(|&c| self.buss_width(c)).sum();
-                    max_w = max_w.max(row_w);
+                    max_w = max_w.max(row_width(chunk)?);
                 }
                 max_w
             },
             _ => 0.8,
-        }
+        })
     }
 
     // ── xypic (xymatrix) ───────────────────────────────────────────────
