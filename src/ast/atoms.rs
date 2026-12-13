@@ -192,6 +192,67 @@ pub(crate) fn nary_body_atom_c(
     .1
 }
 
+/// A label on a curly brace, excluding a second decoration and wide brackets.
+/// amsmath's \overset and \underset make an ordinary atom on either side.
+pub(crate) fn brace_label(arena: &AstArena, stack: NodeId) -> bool {
+    let (CompactNode::Underscript { base, .. } | CompactNode::Overscript { base, .. }) =
+        *arena.node(stack)
+    else {
+        return false;
+    };
+    matches!(
+        arena.node(base),
+        CompactNode::Overscript { .. }
+            | CompactNode::Underscript { .. }
+            | CompactNode::Accent {
+                accent: '⏞' | '⏟',
+                ..
+            }
+    ) && crate::ast::brace_side(arena, base).is_some()
+        && crate::ast::stack_decoration(arena, stack).is_none()
+}
+
+/// Heap counterpart of [`brace_label`].
+pub(crate) fn brace_label_math(stack: &crate::ast::MathNode) -> bool {
+    use crate::ast::MathNode;
+    let (MathNode::Underscript { base, .. } | MathNode::Overscript { base, .. }) = stack else {
+        return false;
+    };
+    matches!(
+        &**base,
+        MathNode::Overscript { .. }
+            | MathNode::Underscript { .. }
+            | MathNode::Accent {
+                accent: '⏞' | '⏟',
+                ..
+            }
+    ) && crate::ast::brace_side_math(base).is_some()
+        && crate::ast::stack_decoration_math(stack).is_none()
+}
+
+/// The LaTeX writer spells an opposite-side label as \underset or \overset
+/// even for an ungrouped limit. On the brace side it writes a limit.
+pub(crate) fn opposite_brace_label(arena: &AstArena, stack: NodeId) -> bool {
+    use crate::ast::AccentPosition;
+    let (base, opposite) = match *arena.node(stack) {
+        CompactNode::Underscript { base, .. } => (base, AccentPosition::Above),
+        CompactNode::Overscript { base, .. } => (base, AccentPosition::Below),
+        _ => return false,
+    };
+    brace_label(arena, stack) && crate::ast::brace_side(arena, base) == Some(opposite)
+}
+
+/// An enclosing class or box already groups a labelled brace.
+pub(crate) fn ungroup_brace_label(arena: &AstArena, id: NodeId) -> NodeId {
+    match *arena.node(id) {
+        CompactNode::MathAtom {
+            atom_type: MathAtomType::Ord,
+            content,
+        } if arena.attrs(id).is_none() && brace_label(arena, content) => content,
+        _ => id,
+    }
+}
+
 /// Whether scripts on `base` are written on a group around it, which TeX
 /// sets as an ordinary atom: a stack that is an operator with limits, whose
 /// scripts would be limits too (`{\overset{a}{\underbrace{x}}}^{2}`), and
@@ -438,6 +499,12 @@ pub(crate) fn classify_node_c_depth(
         CompactNode::Symbol(kind, sid) => symbol_atom(kind, arena.str_val(sid)),
         CompactNode::Text(..) | CompactNode::UndefinedCommand { .. } => AtomType::Ord,
         CompactNode::Space(_) => AtomType::Ord,
+        // The canonical \idotsint row acts as a single operator.
+        CompactNode::Row(span)
+            if crate::ast::normalize::is_idotsint_ids(arena, arena.children(span)) =>
+        {
+            AtomType::Op
+        },
         // A group is ordinary, and LaTeX's `\frac` and `\boxed` are groups.
         CompactNode::Row(_) | CompactNode::Fraction { .. } => AtomType::Ord,
         CompactNode::Boxed { .. } | CompactNode::Actuarial { .. } => AtomType::Ord,

@@ -632,14 +632,16 @@ fn glyph_skew(ch: char, size: f64, italic: bool, font: FontId, width: f64) -> f6
     math_table::top_accent_attachment(drawn).map_or(0.0, |at| at * size - width / 2.0)
 }
 
-/// Bracket primitives scale the path to the operand and use large-operator
+/// Braces and wide brackets scale the path to the operand and use large-operator
 /// spacing. Line-segment accents use the ordinary accent path.
-fn wide_bracket(
+fn horizontal_decoration(
     accent: char,
     position: AccentPosition,
     wide: bool,
 ) -> Option<(&'static str, usize)> {
     match (wide, accent, position) {
+        (_, '⏞', AccentPosition::Above) => Some(("⏞", 2)),
+        (_, '⏟', AccentPosition::Below) => Some(("⏟", 4)),
         (true, '⎴', AccentPosition::Above) => Some(("⎴", 2)),
         (true, '⎵', AccentPosition::Below) => Some(("⎵", 4)),
         _ => None,
@@ -683,9 +685,9 @@ fn accent_over(
     } else {
         base_box.width
     };
-    if let Some((symbol, spacing)) = wide_bracket(accent, position, wide) {
+    if let Some((symbol, spacing)) = horizontal_decoration(accent, position, wide) {
         let size = ctx.size();
-        let bracket = make_stretchy_overunder_box(symbol, base_width.max(0.5 * size), size);
+        let bracket = make_stretchy_overunder_box(symbol, base_width, ctx);
         return stack_single_script(
             base_box,
             bracket,
@@ -1063,16 +1065,9 @@ pub(super) fn layout_accent_arena(
     } else {
         arena.get(base_id).width
     };
-    if let Some((symbol, spacing)) = wide_bracket(accent, position, wide) {
+    if let Some((symbol, spacing)) = horizontal_decoration(accent, position, wide) {
         let size = ctx.size();
-        let width = base_w.max(0.5 * size);
-        let height = stretchy_overunder_deco_h(symbol, size);
-        let bracket = arena.alloc(ArenaLayoutBox {
-            width,
-            height,
-            depth: 0.0,
-            kind: ArenaBoxKind::SvgPath(stretchy_overunder_path(symbol, width, height)),
-        });
+        let bracket = make_stretchy_overunder_arena(symbol, base_w, arena, ctx);
         return stack_single_script_arena(
             base_id,
             bracket,

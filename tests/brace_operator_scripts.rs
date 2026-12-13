@@ -62,6 +62,75 @@ fn the_fuzz_repro_is_stable() {
 }
 
 #[test]
+fn explicit_stacks_keep_their_group_without_repeating_it_in_latex() {
+    let source = r"a\underset{o}{\overbrace{x}}b";
+    assert_ne!(tree(source), tree(r"a\overbrace{x}_o b"));
+    assert_eq!(raw(source).as_deref(), Some(source));
+    let mathml = convert(source, Format::LaTeX, Format::MathML).unwrap();
+    assert_eq!(
+        convert(&mathml, Format::MathML, Format::LaTeX).unwrap(),
+        source
+    );
+    for latex in [
+        source,
+        r"{}_a\overbrace{x}_o x",
+        r"{\atop {\sum\underbrace{_1a}'}}",
+        r"\underset{}\overbrace{_1a}_2",
+    ] {
+        assert_stable(latex);
+    }
+}
+
+#[test]
+fn a_labelled_brace_needs_only_one_group() {
+    use mathema::writer::unicode_math::UnicodeMathWriter;
+    for (stack, unicode) in [
+        (r"\overset{n}{\underbrace{x}}", "〖⏟x〗┴n"),
+        (r"\underset{n}{\underbrace{x}}", "〖⏟x〗┬n"),
+        (r"\overset{n}{\overbrace{x}}", "〖⏞x〗┴n"),
+        (r"\underset{n}{\overbrace{x}}", "〖⏞x〗┬n"),
+    ] {
+        let ordinary = format!(r"\mathord{{{stack}}}");
+        assert_eq!(tree(stack), tree(&ordinary));
+        for latex in [stack, &ordinary, &format!(r"\mathord{{{ordinary}}}")] {
+            let parsed = mathema::from_latex(latex).unwrap();
+            assert_eq!(parsed.to_omml().unwrap().matches("<m:box>").count(), 1);
+            assert_eq!(
+                parsed
+                    .to_mathml()
+                    .unwrap()
+                    .matches("texclass=\"ORD\"")
+                    .count(),
+                1
+            );
+            assert_eq!(parsed.to_unicode_math().unwrap(), unicode);
+            assert_eq!(
+                UnicodeMathWriter::write(&parsed.expr(), &Config::default()).unwrap(),
+                unicode
+            );
+            assert_stable(latex);
+        }
+        for latex in [
+            format!(r"\mathop{{{stack}}}"),
+            format!(r"\boxed{{{stack}}}"),
+        ] {
+            let parsed = mathema::from_latex(&latex).unwrap();
+            assert!(parsed.to_omml().unwrap().matches("<m:box>").count() <= 1);
+            assert!(!parsed.to_mathml().unwrap().contains("texclass=\"ORD\""));
+            assert_stable(&latex);
+        }
+    }
+
+    let latex = r"\mathord{\underset{}{\overbrace{{{}_{1}a}}}}_{2}";
+    let parsed = mathema::from_latex(latex).unwrap();
+    assert_eq!(parsed.to_omml().unwrap().matches("<m:box>").count(), 1);
+    // The inner group binds the empty label to the brace, the outer the
+    // subscript to the whole stack.
+    assert_eq!(parsed.to_unicode_math().unwrap(), "〖〖⏞((_1)a)〗┬〖〗〗_2");
+    assert_stable(latex);
+}
+
+#[test]
 fn a_brace_with_side_scripts_is_written_as_an_operator() {
     for (input, written) in [
         (

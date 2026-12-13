@@ -2605,7 +2605,7 @@ fn braces_over_operators_take_labels() {
             r"\underbrace{x}\nolimits_n",
             r"\mathop{\underbrace{x}}\nolimits_n",
         ),
-        (r"\underset{n}{\underbrace{x}}", r"\underbrace{x}_n"),
+        (r"\underset{n}{\underbrace{x}}", r"{\underbrace{x}_n}"),
         (r"\overset{⏞}{x}", r"\overbrace{x}"),
     ] {
         assert_eq!(mathema::convert(source, LaTeX, LaTeX).unwrap(), latex);
@@ -3095,7 +3095,10 @@ fn bare_operators_have_no_space() {
     for source in [r"\textcolor{red}{\sum}x", r"\sum x", r"\sum {}x"] {
         assert!((width(source) - width(x)).abs() < 0.01, "{source}");
     }
-    assert!((width(r"\underbrace{\sum}") - width(r"\textcolor{red}\sum")).abs() < 0.01);
+    // A lone sum fits inside the 1.8em brace minimum. Use a wider base
+    // too so that stray glue after a bare sum would still be detected.
+    assert_eq!(width(r"\underbrace{\sum}"), width(r"\underbrace{}"));
+    assert!((width(r"\underbrace{ab\sum}") - width(r"ab\textcolor{red}\sum")).abs() < 0.01);
 }
 
 #[test]

@@ -1,5 +1,6 @@
 use crate::ast::arena::{AstArena, RuleDashes};
 use crate::ast::compact::{self, CompactExpr, CompactNode, NodeId, NodeSpan, StrId};
+use crate::ast::normalize::is_idotsint_ids as is_idotsint_triple;
 use crate::ast::style::MathStyle;
 use crate::ast::*;
 use crate::error::{Config, Diagnostic, DiagnosticKind, LatexProfile, Result, TypesettingPolicy};
@@ -1038,6 +1039,7 @@ fn write_limits(buf: &mut LatexBuffer, arena: &AstArena, lower: NodeId, upper: N
 /// base ordinary and an empty script would disappear on the next read.
 fn write_operator_base(buf: &mut LatexBuffer, arena: &AstArena, base: NodeId) {
     match *arena.node(base) {
+        _ if is_idotsint_row(arena, base) => write_idotsint(buf),
         CompactNode::Operator { .. } | CompactNode::StructuredOperator { .. } => {
             write_node(buf, arena, base)
         },
@@ -1064,7 +1066,20 @@ fn write_operator_base(buf: &mut LatexBuffer, arena: &AstArena, base: NodeId) {
     }
 }
 
+/// The \underset or \overset already supplies this ordinary group.
+/// Use the stack's own spelling also under scripts and as an operand.
+fn written_stack(arena: &AstArena, id: NodeId) -> NodeId {
+    match *arena.node(id) {
+        CompactNode::MathAtom {
+            atom_type: MathAtomType::Ord,
+            content,
+        } if crate::ast::atoms::opposite_brace_label(arena, content) => content,
+        _ => id,
+    }
+}
+
 fn write_postscript_base(buf: &mut LatexBuffer, arena: &AstArena, base: NodeId) {
+    let base = written_stack(arena, base);
     match *arena.node(base) {
         // Without limits and body, such an operator is only its `\mathop`.
         CompactNode::Nary {
@@ -1246,6 +1261,16 @@ fn write_compound_limits(
             buf.push_str("\\mathop{");
             buf.command(nary_op_to_latex(sign).unwrap_or(command));
             buf.push('}');
+        }
+        write_limits(buf, arena, lower, upper);
+        return true;
+    }
+    if is_idotsint_row(arena, base) {
+        if movable && buf.latex_profile != LatexProfile::PdfLaTeX {
+            write_math_atom_op(buf, arena, base);
+        } else {
+            write_idotsint(buf);
+            buf.command(if movable { "displaylimits" } else { "limits" });
         }
         write_limits(buf, arena, lower, upper);
         return true;
@@ -1843,27 +1868,6 @@ fn is_idotsint_row(arena: &AstArena, id: NodeId) -> bool {
     children.len() == 3 && is_idotsint_triple(arena, children)
 }
 
-fn is_idotsint_triple(arena: &AstArena, ids: &[NodeId]) -> bool {
-    if ids.len() != 3 {
-        return false;
-    }
-    let is_int = |id: NodeId| {
-        matches!(
-            *arena.node(id),
-            CompactNode::Symbol(SymbolKind::LargeOp, sid)
-                if arena.str_val(sid) == "\u{222B}"
-        )
-    };
-    let is_dots = |id: NodeId| {
-        matches!(
-            *arena.node(id),
-            CompactNode::Symbol(SymbolKind::Ordinary, sid)
-                if arena.str_val(sid) == "\u{22EF}"
-        )
-    };
-    is_int(ids[0]) && is_dots(ids[1]) && is_int(ids[2])
-}
-
 /// Write the canonical `\idotsint` command for an idotsint row.
 fn write_idotsint(buf: &mut LatexBuffer) {
     buf.push_str("\\idotsint");
@@ -2011,6 +2015,7 @@ fn count_write_node_call() {
 }
 
 fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
+    let id = written_stack(arena, id);
     count_write_node_call();
     buf.enter();
     write_node_entered(buf, arena, id);
@@ -4828,6 +4833,7 @@ fn write_literal_delimiter(buf: &mut LatexBuffer, delim: &str, wrapper: &str) {
 /// ordinary, which the group would make an ordinary one (`x{}_{b}+y` keeps
 /// its binary `+`, as TeX sets it).
 fn prescripts_written_bare(arena: &AstArena, base: NodeId) -> bool {
+    let base = written_stack(arena, base);
     is_bare_space_prescript_base(arena, base)
         || (crate::ast::atoms::braces_make_ordinary(arena, base)
             && !prescript_base_is_mathord(arena, base))
@@ -4920,6 +4926,7 @@ fn prescript_has_non_attachable_base(arena: &AstArena, id: NodeId) -> bool {
 /// Write the (non-empty) body of an n-ary operator, after its separator, and
 /// return whether it is written without a group of its own.
 fn write_nary_body(buf: &mut LatexBuffer, arena: &AstArena, body: NodeId) -> bool {
+    let body = written_stack(arena, body);
     if writes_empty_group(arena, body) {
         // An empty atom after the operator.
         buf.push_str("{}");

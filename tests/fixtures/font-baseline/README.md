@@ -1,6 +1,6 @@
 # Font and renderer references
 
-`SHA256SUMS` pins the complete capture at `0f0e9e83`, which changed only the PNG bytes of the capture at `74f35c78` (level 6 DEFLATE without a row filter; the 116 decoded images are identical). `c589b329.sha256` pins the pre-switch renderer, captured from the equivalent rebased revision `46783d61`. The font compiler tests check its font records, and both browser modules check its public SVG hashes. `4838687.sha256` preserves the original 448-file capture at `4838687`. The 13 upstream inputs are pinned individually in `inputs.sha256` and `NOTICE-FONTS.txt`.
+`SHA256SUMS` pins the complete capture at `c1aaa424`. The `integral_triple` formula now draws three integral signs with amsmath spacing. This changes its four PNGs, six SVGs and layout trace. The separately recorded dependency tree reflects the lockfile at that revision. All other renderer records match `0f0e9e83`, which changed only the PNG encoding of `74f35c78` (level 6 DEFLATE without a row filter, with 116 identical decoded images). `c589b329.sha256` pins the pre-switch renderer, captured from the equivalent rebased revision `46783d61`. The font compiler tests check its font records, and both browser modules check its public SVG hashes. `4838687.sha256` preserves the original 448-file capture at `4838687`. The 13 upstream inputs are pinned individually in `inputs.sha256` and `NOTICE-FONTS.txt`.
 
 The capture runs in a temporary export of the specified Git revision. The public judge in `scripts/font-baseline/render.rs` compiles as an external integration test against that revision’s public API. The corpus and options in `cases.rs` are shared with the internal trace adapter.
 
@@ -28,10 +28,12 @@ Each face dump enumerates every Unicode scalar, records mapped GIDs and raster o
 
 The renderer snapshots contain heap and arena traces with hexadecimal float bits, public geometry, diagnostics and byte-limit failures. They record variant and assembly choices at each threshold and the two adjacent floats. Complete SVGs exercise standalone and client text, both layout representations, prepared output, metadata and prefixes. The 26 parity formulas are supplemented by style, color, missing-character and fixed-geometry cases. Both PNG scales and backgrounds are decoded in comparisons. JPEG fixtures use the renderer's default quality.
 
-The candidate must reproduce the active raster hashes exactly. The additional
-comparison with the historical renderer applies same-origin coverage limits to
-ordinary glyphs. SVG, geometry, glyph selection, diagnostics, limits and fixed
-vector pixels compare exactly in both checks. Each glyph file holds 15 alpha frames of 192 × 224 pixels in increasing ppem (8, 12.5, 16, 32, 64), then phase (0, 0.375, 0.625). Pooled, nearest-rank p95 and individual union-ink MAE limits are 2.5%, 5.5% and 8%. Peak alpha is limited to 96 and centroid displacement to 0.5 px. Formula limits are 2%, 4.5%, 5% and 64 channel levels, measured separately on white and transparent backgrounds. The fixed geometry fixture is exact in both modes.
+The candidate must reproduce the active raster hashes exactly.
+The historical and current `integral_triple` canvases differ in width, so
+the AA comparison checks each of those files against its own pinned SHA-256
+digest. For the formulas with unchanged layout, the historical comparison
+applies same-origin coverage limits to ordinary glyphs. SVG, geometry,
+glyph selection, diagnostics, limits and fixed vector pixels compare exactly. Each glyph file holds 15 alpha frames of 192 × 224 pixels in increasing ppem (8, 12.5, 16, 32, 64), then phase (0, 0.375, 0.625). Pooled, nearest-rank p95 and individual union-ink MAE limits are 2.5%, 5.5% and 8%. Peak alpha is limited to 96 and centroid displacement to 0.5 px. Formula limits are 2%, 4.5%, 5% and 64 channel levels, measured separately on white and transparent backgrounds. The fixed geometry fixture is exact in both modes.
 
 The capture also re-encodes the white PNG to check each JPEG's exact color input, quality and encoder output. The AA comparison measures the decoded mixed-content JPEGs separately. `traces/font-layout.txt` fixes upright and italic metrics, script accent attachments, fallback resolution, and transformed recipe paths. `faces/math-coverage.bin` records the nonzero Unicode coverage bitmap independently of the primary cmap.
 
@@ -40,10 +42,12 @@ The capture also re-encodes the white PNG to check each JPEG's exact color input
 ## Raster fixture changes
 
 `raster-changes.tsv` gives the reason, frame count, union-ink MAE, worst frame
-and peak channel difference for every changed image or glyph mask. Regenerate
-it by passing `--report "$scratch/raster-changes.tsv"` to the AA comparison
-above. Each glyph file pools its 15 frames. The only other manifest change is
-the separately recorded Cargo dependency graph.
+and peak channel difference for each image or glyph mask whose pixels changed
+with the same layout. Each glyph file pools its 15 frames. Pass
+`--report "$scratch/raster-changes.tsv"` to the AA comparison above and
+omit the four `big_family_bars` rows with zero peak difference. Only their
+PNG encoding changed. The layout change and the separate dependency record
+are described above.
 
 ## Corpus comparison
 

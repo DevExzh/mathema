@@ -3759,7 +3759,13 @@ impl<'a> MathmlCompactParser<'a> {
             Ok(atom)
         } else {
             let span = self.arena.push_children_deferred(&children);
-            Ok(self.arena.push_node(CompactNode::Row(span)))
+            let row = self.arena.push_node(CompactNode::Row(span));
+            if attrs.movable_limits
+                && crate::ast::normalize::is_idotsint_ids(&self.arena, &children)
+            {
+                self.movable_limit_operators.insert(row, true);
+            }
+            Ok(row)
         }
     }
 
@@ -4870,6 +4876,12 @@ impl<'a> MathmlCompactParser<'a> {
         stacked: bool,
     ) -> Option<NodeId> {
         while let CompactNode::Row(span) = *self.arena.node(base) {
+            // The three signs of \idotsint have no single core <mo>.
+            // An unmarked stack stays fixed, even in inline math.
+            if crate::ast::normalize::is_idotsint_ids(&self.arena, self.arena.children(span)) {
+                let movable = self.movable_limit_operators.get(&base) == Some(&true);
+                return (stacked || movable).then(|| self.stacked_scripts(base, sub, sup, movable));
+            }
             let &[core] = self.arena.children(span) else {
                 return None;
             };

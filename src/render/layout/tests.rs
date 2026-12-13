@@ -280,7 +280,209 @@ fn accent_is_centred_on_the_attachment_point() {
     assert_eq!(accent_skew(&LayoutBox::kern(1.0)), 0.0);
 }
 
-/// The spacing of atoms, checked against XeTeX with Latin Modern Math.
+/// Width at 10pt, checking the compact renderer against the heap renderer too.
+fn width_pt(latex: &str, style: MathStyle) -> f64 {
+    assert_arena_heap_equivalent(latex, style);
+    let expr = crate::from_latex(latex).unwrap().expr();
+    layout_expr(&expr, style, &default_options()).width * 10.0
+}
+
+#[test]
+fn double_integral_has_amsmath_width_and_operator_spacing() {
+    use MathStyle::{Display, Script, ScriptScript, Text};
+    // pdfTeX, article at 10pt with amsmath. Keep the advance of the
+    // renderer's Latin Modern italic b (cmmi10's b is 4.29166pt).
+    let b_delta = width_pt("b", Text) - 4.29166;
+    for (latex, style, expected) in [
+        (r"\iint", Text, 11.66672),
+        (r"\iint", Display, 16.66678),
+        (r"\iint", Script, 9.41206),
+        (r"\iint", ScriptScript, 6.47157),
+        (r"a\iint b", Text, 24.57751 + b_delta),
+        (r"a\iint{\int}_11b", Text, 40.73033 + b_delta),
+        (r"a\iint b", Display, 29.57758 + b_delta),
+        (r"a\iint{\int}_11b", Display, 49.06374 + b_delta),
+    ] {
+        let got = width_pt(latex, style);
+        assert!((got - expected).abs() < 0.02, "{latex} {style:?}: {got}");
+    }
+    // MathML reads a bare sign as a large-op symbol, without a body.
+    // The script on the ordinary group {\int} still follows the entire box.
+    for latex in [r"a\iint b", r"a\iint{\int}_11b"] {
+        let mathml = crate::from_latex(latex).unwrap().to_mathml().unwrap();
+        let parsed = crate::from_mathml(&mathml).unwrap();
+        let options = default_options();
+        for style in [Display, Text, Script, ScriptScript] {
+            let expected = width_pt(latex, style);
+            let heap = layout_expr(&parsed.expr(), style, &options);
+            let mut arena = LayoutArena::new();
+            let root = LayoutBuilder::new(style, &options)
+                .layout(&mut arena, parsed.compact_expr())
+                .unwrap();
+            for width in [heap.width, arena.get(root).width] {
+                assert!(
+                    (width * 10.0 - expected).abs() < 1e-9,
+                    "{latex} {style:?}: {width}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn multiple_integrals_follow_amsmath_in_each_style() {
+    use MathStyle::{Display, Script, ScriptScript, Text};
+    // pdfTeX at 10pt with amsmath. Script increments are the same for
+    // each operator, including the italic correction on the final sign.
+    for (op, widths) in [
+        (r"\iint", [11.66672, 16.66678, 9.41206, 6.47157]),
+        (r"\iiint", [16.66676, 23.33354, 13.43523, 9.09393]),
+        (r"\iiiint", [21.66681, 30.00030, 17.45839, 11.71630]),
+        (r"\idotsint", [26.66658, 34.99990, 21.54477, 17.84510]),
+    ] {
+        for (suffix, increments) in [
+            ("", [0.0; 4]),
+            ("_a", [2.89320, 0.39320, 2.86521, 3.29576]),
+            ("_{}", [-1.44445, -3.94444, -1.00694, -0.57638]),
+            ("_a^b x", [11.39856, 11.39856, 9.56714, 8.85189]),
+            (r"\nolimits_a^b x", [11.39856, 11.39856, 9.56714, 8.85189]),
+            (r"\limits_a^b x", [7.38189, 7.38189, 5.90047, 5.18521]),
+            (r"\displaylimits_a^b", [4.83764, 0.0, 4.37215, 4.37215]),
+        ] {
+            let latex = format!("{op}{suffix}");
+            let mathml = crate::from_latex(&latex).unwrap().to_mathml().unwrap();
+            let parsed = crate::from_mathml(&mathml).unwrap();
+            let options = default_options();
+            for (i, style) in [Text, Display, Script, ScriptScript]
+                .into_iter()
+                .enumerate()
+            {
+                let width = width_pt(&latex, style);
+                let expected = widths[i] + increments[i];
+                assert!(
+                    (width - expected).abs() < 0.02,
+                    "{latex} {style:?}: {width} vs {expected}"
+                );
+                let heap = layout_expr(&parsed.expr(), style, &options);
+                let mut arena = LayoutArena::new();
+                let root = LayoutBuilder::new(style, &options)
+                    .layout(&mut arena, parsed.compact_expr())
+                    .unwrap();
+                for back in [heap.width, arena.get(root).width] {
+                    assert!(
+                        (back * 10.0 - width).abs() < 1e-9,
+                        "{mathml} {style:?}: {back}"
+                    );
+                }
+            }
+        }
+        // A wide limit extends beyond the padded operator. The advance of
+        // the 15 Latin Modern digits differs from cmr7 by about 0.05pt.
+        let wide = format!(r"{op}\limits_{{123456789012345}}^b");
+        for (style, expected) in [
+            (Text, 55.90315),
+            (Display, 54.79207),
+            (Script, 47.85576),
+            (ScriptScript, 48.17982),
+        ] {
+            let width = width_pt(&wide, style);
+            assert!((width - expected).abs() < 0.06, "{wide} {style:?}: {width}");
+        }
+    }
+}
+
+#[test]
+fn multiple_integrals_draw_each_sign_and_dot() {
+    for (latex, signs, dots) in [
+        (r"\iint", 2, 0),
+        (r"\iiint", 3, 0),
+        (r"\iiiint", 4, 0),
+        (r"\idotsint", 2, 3),
+    ] {
+        let parsed = crate::from_latex(latex).unwrap();
+        for display in [false, true] {
+            let svg = parsed
+                .to_svg_text_with(&default_options().with_display_mode(Some(display)))
+                .unwrap();
+            assert_eq!(svg.matches('∫').count(), signs, "{latex}: {svg}");
+            assert_eq!(svg.matches('⋅').count(), dots, "{latex}: {svg}");
+        }
+    }
+}
+
+#[test]
+fn a_literal_mathop_boxes_the_contour_integral() {
+    // A typed \mathop is a box, even when the writer also uses this
+    // spelling for the movable operator \ointop.
+    for (source, expected) in [
+        (r"\mathop{\oint}_a x", 18.88622),
+        (r"\mathop{\oint}_{}x", 14.54858),
+    ] {
+        let width = width_pt(source, MathStyle::Text);
+        assert!((width - expected).abs() < 0.02, "{source}: {width}");
+    }
+}
+
+#[test]
+fn horizontal_braces_have_room_for_all_four_pieces() {
+    use MathStyle::{Display, Script, ScriptScript, Text};
+    for style in [Text, Display, Script, ScriptScript] {
+        for latex in [
+            r"\overbrace{}",
+            r"\underbrace{}",
+            r"\overbrace{x}",
+            r"\underbrace{x}_n",
+        ] {
+            let width = width_pt(latex, style);
+            assert!(
+                (width - 18.00018).abs() < 0.001,
+                "{latex} {style:?}: {width}"
+            );
+        }
+    }
+    for latex in [r"\overbrace{a+b}", r"\underbrace{a+b}"] {
+        assert_eq!(width_pt(latex, Text), width_pt("a+b", Text));
+    }
+    // The grouped brace still takes its prime at the side. The advance
+    // of the prime plus scriptspace in pdfTeX is 2.80556pt at 10pt.
+    let prime_delta = width_pt("x'", Text) - width_pt("x", Text) - 2.80556;
+    for (style, expected) in [(Text, 44.98048), (Display, 48.86937)] {
+        let got = width_pt(r"a\sum{\bf\overbrace{}}'\bullet", style);
+        assert!(
+            (got - expected - prime_delta).abs() < 0.02,
+            "{style:?}: {got}"
+        );
+    }
+}
+
+#[test]
+fn an_explicit_stack_on_a_brace_is_ordinary_but_its_limits_are_not() {
+    for style in [MathStyle::Text, MathStyle::Display] {
+        // pdfTeX measures ab at 9.57755pt. Only the operator takes 3mu
+        // of glue on either side of the 18pt brace.
+        let letters = width_pt("ab", style) - 9.57755;
+        for (latex, expected) in [
+            (r"a\underset{o}{\overbrace{x}}b", 27.57773),
+            (r"a\overset{o}{\underbrace{x}}b", 27.57773),
+            (r"a\overset{o}{\overbrace{x}}b", 27.57773),
+            (r"a\underset{o}{\underbrace{x}}b", 27.57773),
+            (r"a\overbrace{x}^o b", 30.91098),
+            (r"a\underbrace{x}_o b", 30.91098),
+            (r"a\overbrace{x}_o b", 30.91098),
+            (r"a\mathop{\overbrace{x}}\limits_o b", 30.91098),
+        ] {
+            let got = width_pt(latex, style);
+            assert!((got - expected - letters).abs() < 0.001, "{latex}: {got}");
+            let mathml = crate::from_latex(latex).unwrap().to_mathml().unwrap();
+            let expr = crate::from_mathml(&mathml).unwrap().expr();
+            let back = layout_expr(&expr, style, &default_options()).width * 10.0;
+            assert!((back - got).abs() < 1e-9, "{mathml}: {back}");
+        }
+    }
+}
+
+/// The spacing of atoms, checked against XeTeX with Latin Modern Math
+/// and pdfTeX's minimum width for horizontal braces.
 #[test]
 fn atoms_are_spaced_as_in_tex() {
     use MathStyle::{Display, Text};
@@ -339,10 +541,10 @@ fn atoms_are_spaced_as_in_tex() {
         ("\\left(a+\\middle|b\\right)", Text, 2.806),
         ("a+\\displaystyle b", Text, 2.194),
         // Braces are operators, an overline is ordinary.
-        ("a\\underbrace{x}b", Text, 1.877),
-        ("a\\overbrace{x}b", Text, 1.877),
+        ("a\\underbrace{x}b", Text, 3.105),
+        ("a\\overbrace{x}b", Text, 3.105),
         ("a\\overbracket{x}b", Text, 1.877),
-        ("\\underbrace{x}_n+y", Display, 2.035),
+        ("\\underbrace{x}_n+y", Display, 3.263),
         ("a\\overline{+}b", Text, 1.750),
     ] {
         let expr = crate::from_latex(latex).unwrap().expr();

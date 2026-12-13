@@ -1309,6 +1309,7 @@ impl<'a> Emitter<'a> {
 
     /// The content of a box (`m:e`), a group of which is the box's own.
     fn box_arg(&mut self, content: NodeId, fmt: Fmt) {
+        let content = crate::ast::atoms::ungroup_brace_label(self.arena, content);
         let outer = std::mem::replace(&mut self.box_group, content);
         self.arg("m:e", content, fmt);
         self.box_group = outer;

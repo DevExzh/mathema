@@ -1,6 +1,7 @@
 """Compare two capture directories at their original coordinates (Pillow and NumPy)."""
 import argparse
 from collections import defaultdict
+from hashlib import sha256
 from itertools import zip_longest
 from math import ceil, hypot
 from pathlib import Path
@@ -97,6 +98,14 @@ def pooled(rows):
     return 100 * sum(r[1] for r in rows) / (255 * max(1, sum(r[2] for r in rows)))
 
 
+def check_layout_capture(path, source, manifest):
+    """Check bytes at the geometry of the corresponding renderer revision."""
+    fixtures = Path(__file__).resolve().parents[2] / "tests/fixtures/font-baseline"
+    record = f"{sha256(source.read_bytes()).hexdigest()}  {path.as_posix()}"
+    if record not in (fixtures / manifest).read_text().splitlines():
+        raise ValueError(f"{source} differs from {manifest}")
+
+
 def compare(ref, candidate, aa, render_only, report=None):
     groups = defaultdict(list)
     changes = ["path\tframes\tpooled_mae_pct\tworst_frame_pct\tpeak_255\treason"]
@@ -119,6 +128,11 @@ def compare(ref, candidate, aa, render_only, report=None):
             graph = b.read_text()
             if "mathema-fonts v" not in graph or "read-fonts v" not in graph or "ttf-parser v" in graph or "fontdue v" in graph:
                 raise ValueError("Expected the generated renderer dependency graph")
+        elif aa and path.name.startswith("integral_triple."):
+            # The old single glyph and the three amsmath signs have different
+            # canvas sizes. Require both pinned captures byte for byte.
+            check_layout_capture(path, a, "c589b329.sha256")
+            check_layout_capture(path, b, "SHA256SUMS")
         elif aa and path.suffix == ".alpha":
             compare_glyph(a, b, samples)
         elif path.suffix in {".jpg", ".png"}:

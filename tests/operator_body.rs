@@ -504,6 +504,30 @@ fn leading_scripts_on_a_sign_leave_it_outside_the_body() {
     }
 }
 
+#[test]
+fn dotted_integral_limits_keep_their_placement() {
+    for (latex, expected) in [
+        (r"\idotsint\limits_a^b x", r"\idotsint\limits_a^bx"),
+        (r"\idotsint\nolimits_a^b x", r"\idotsint_a^bx"),
+        (r"\idotsint_{}", r"\idotsint_{}"),
+        (r"\idotsint\limits^{}", r"\idotsint\limits^{}"),
+    ] {
+        assert_written(latex, expected);
+        assert_eq!(via_mathml(latex), expected);
+    }
+    let pdf = Config::default().with_latex_profile(LatexProfile::PdfLaTeX);
+    for prefix in ["", r"\scriptstyle "] {
+        let latex = format!(r"{prefix}\idotsint\displaylimits_a");
+        let mathml = convert(&latex, Format::LaTeX, Format::MathML).unwrap();
+        assert!(
+            mathml.contains("data-mathema-limits=\"movable\""),
+            "{mathml}"
+        );
+        let back = convert_with(&mathml, Format::MathML, Format::LaTeX, &pdf).unwrap();
+        assert!(back.contains(r"\idotsint\displaylimits_a"), "{back}");
+    }
+}
+
 /// `\idotsint` after an operator is its body and an operator in TeX; a
 /// group makes it an ordinary atom (1.4pt narrower before `+`), and the two
 /// spellings stay apart.

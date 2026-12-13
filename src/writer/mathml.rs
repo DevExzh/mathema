@@ -3407,6 +3407,14 @@ fn write_limit_base(
                 write_argument(w, node, display_style)
             }
         },
+        MathNode::Row(children) if movable && is_idotsint(children) => {
+            let mut group = BytesStart::new("mrow");
+            group.push_attribute(("data-mathema-limits", "movable"));
+            w.write_event(Event::Start(group)).map_err(to_err)?;
+            write_nodes(w, children, display_style, false)?;
+            w.write_event(Event::End(BytesEnd::new("mrow")))
+                .map_err(to_err)
+        },
         MathNode::Row(children) if children.len() == 1 => {
             w.write_event(Event::Start(BytesStart::new("mrow")))
                 .map_err(to_err)?;
@@ -5830,6 +5838,7 @@ impl ScriptBase {
             node = only;
         }
         match node {
+            MathNode::Row(nodes) if is_idotsint(nodes) => Self::OperatorGroup,
             MathNode::Operator(attr) => Self::Named(attr.limit_style),
             MathNode::StructuredOperator { form, .. } => Self::Structured(form.limit_style()),
             MathNode::MathAtom {
@@ -5846,6 +5855,11 @@ impl ScriptBase {
             id = only;
         }
         match *arena.node(id) {
+            CompactNode::Row(span)
+                if crate::ast::normalize::is_idotsint_ids(arena, arena.children(span)) =>
+            {
+                Self::OperatorGroup
+            },
             CompactNode::Operator { limits, .. } => Self::Named(limits),
             CompactNode::StructuredOperator { form, .. } => Self::Structured(form.limit_style()),
             CompactNode::MathAtom {
@@ -6349,6 +6363,13 @@ fn write_bare_limit_base(
             } else {
                 write_argument_fast(buf, arena, id, display_style);
             }
+        },
+        CompactNode::Row(span)
+            if movable && crate::ast::normalize::is_idotsint_ids(arena, arena.children(span)) =>
+        {
+            buf.push_str(r#"<mrow data-mathema-limits="movable">"#);
+            write_nodes_fast(buf, arena, arena.children(span), display_style, false);
+            close_tag(buf, "mrow");
         },
         CompactNode::Row(span) if arena.children(span).len() == 1 => {
             open_tag(buf, "mrow");

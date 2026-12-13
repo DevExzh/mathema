@@ -11,7 +11,7 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-BASE = "0f0e9e834f30cc7f2281bbc295cd9112db2c3d00"
+BASE = "c1aaa4244c861949bf32380f8755c9ab9344ff62"
 PRE_SWITCH = "46783d6162d3471eaf5b910d1167bb6aae5a2f80"
 ORIGINAL = "4838687f6bd44c307b215da332a27ebc64dc706b"
 FROZEN = ROOT / "tests/fixtures/font-baseline"

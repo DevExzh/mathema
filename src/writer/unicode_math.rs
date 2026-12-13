@@ -6253,7 +6253,10 @@ fn bracketed_atom(atom_type: MathAtomType, content: &MathNode) -> bool {
     match atom_type {
         MathAtomType::Inner => true,
         MathAtomType::Ord => {
-            !matches!(content, MathNode::Space(_))
+            // The brace is already grouped for its label. If the whole
+            // stack takes another script, write_base supplies its group.
+            !crate::ast::atoms::brace_label_math(content)
+                && !matches!(content, MathNode::Space(_))
                 && !matches!(content, MathNode::Row(children) if children.is_empty())
                 && !matches!(content, MathNode::Symbol(_, glyph) if is_blank_glyph(glyph))
         },
@@ -6272,7 +6275,8 @@ fn bracketed_atom_c(arena: &AstArena, atom_type: MathAtomType, content: NodeId) 
     match atom_type {
         MathAtomType::Inner => true,
         MathAtomType::Ord => {
-            !matches!(*arena.node(content), CompactNode::Space(_))
+            !crate::ast::atoms::brace_label(arena, content)
+                && !matches!(*arena.node(content), CompactNode::Space(_))
                 && !matches!(*arena.node(content), CompactNode::Row(span) if span.is_empty())
                 && !matches!(*arena.node(content), CompactNode::Symbol(_, sid)
                     if is_blank_glyph(arena.str_val(sid)))
