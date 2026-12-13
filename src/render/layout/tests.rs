@@ -317,7 +317,40 @@ fn double_integral_has_amsmath_width_and_operator_spacing() {
     }
 }
 
-/// The spacing of atoms, checked against XeTeX with Latin Modern Math.
+#[test]
+fn horizontal_braces_have_room_for_all_four_pieces() {
+    use MathStyle::{Display, Script, ScriptScript, Text};
+    for style in [Text, Display, Script, ScriptScript] {
+        for latex in [
+            r"\overbrace{}",
+            r"\underbrace{}",
+            r"\overbrace{x}",
+            r"\underbrace{x}_n",
+        ] {
+            let width = width_pt(latex, style);
+            assert!(
+                (width - 18.00018).abs() < 0.001,
+                "{latex} {style:?}: {width}"
+            );
+        }
+    }
+    for latex in [r"\overbrace{a+b}", r"\underbrace{a+b}"] {
+        assert_eq!(width_pt(latex, Text), width_pt("a+b", Text));
+    }
+    // The grouped brace still takes its prime at the side. The advance
+    // of the prime plus scriptspace in pdfTeX is 2.80556pt at 10pt.
+    let prime_delta = width_pt("x'", Text) - width_pt("x", Text) - 2.80556;
+    for (style, expected) in [(Text, 44.98048), (Display, 48.86937)] {
+        let got = width_pt(r"a\sum{\bf\overbrace{}}'\bullet", style);
+        assert!(
+            (got - expected - prime_delta).abs() < 0.02,
+            "{style:?}: {got}"
+        );
+    }
+}
+
+/// The spacing of atoms, checked against XeTeX with Latin Modern Math
+/// and pdfTeX's minimum width for horizontal braces.
 #[test]
 fn atoms_are_spaced_as_in_tex() {
     use MathStyle::{Display, Text};
@@ -376,10 +409,10 @@ fn atoms_are_spaced_as_in_tex() {
         ("\\left(a+\\middle|b\\right)", Text, 2.806),
         ("a+\\displaystyle b", Text, 2.194),
         // Braces are operators, an overline is ordinary.
-        ("a\\underbrace{x}b", Text, 1.877),
-        ("a\\overbrace{x}b", Text, 1.877),
+        ("a\\underbrace{x}b", Text, 3.105),
+        ("a\\overbrace{x}b", Text, 3.105),
         ("a\\overbracket{x}b", Text, 1.877),
-        ("\\underbrace{x}_n+y", Display, 2.035),
+        ("\\underbrace{x}_n+y", Display, 3.263),
         ("a\\overline{+}b", Text, 1.750),
     ] {
         let expr = crate::from_latex(latex).unwrap().expr();

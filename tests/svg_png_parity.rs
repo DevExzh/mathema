@@ -112,6 +112,7 @@ fn svg_matches_png_on_corpus() {
         ("supersub", "x^{2} + y_{i}^{2} + z_{i+1}^{2k}", false),
         ("double_integral", r"a\iint{\int}_11b", false),
         ("double_integral_display", r"a\iint b", true),
+        ("empty_brace", r"a\sum{\bf\overbrace{}}'\bullet", false),
         (
             "sum_int_display",
             r"\sum_{i=1}^{n} i^2 + \int_{0}^{\infty} e^{-x} dx",

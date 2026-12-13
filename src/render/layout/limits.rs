@@ -746,26 +746,42 @@ pub(super) fn quantize_delim_height(h: f64) -> f64 {
     (h * 1.0e9).round() / 1.0e9
 }
 
-/// Decoration box height (em·size) for a stretchy over/under symbol, matched to
-/// KaTeX's `katexImagesData` (viewBoxHeight / 1000). Shared by the legacy and
-/// arena over/under-script layouts so they stay in sync.
-pub(super) fn stretchy_overunder_deco_h(sym: &str, size: f64) -> f64 {
-    match sym {
-        "\u{23DE}" | "\u{23DF}" => 0.548 * size, // overbrace/underbrace
-        "\u{23B4}" | "\u{23B5}" => 0.44 * size,  // overbracket/underbracket
-        "\u{203E}" => 0.08 * size,               // overline/underline (thin rule)
-        _ => 0.40 * size,
+/// LaTeX's \downbracefill and \upbracefill each use four 0.45em
+/// pieces in a fresh text-style formula, even in a script or over an empty
+/// group. The leaders between them stretch to fit a wider base.
+fn decoration_size(sym: &str, base: f64, size: f64, text_size: f64) -> (f64, f64) {
+    let (minimum, height) = match sym {
+        "⏞" | "⏟" => (1.8 * text_size, 0.548 * size),
+        "⎴" | "⎵" => (0.5 * size, 0.44 * size),
+        "‾" => (0.5 * size, 0.08 * size),
+        _ => (0.5 * size, 0.40 * size),
+    };
+    (base.max(minimum), height)
+}
+
+pub(super) fn make_stretchy_overunder_box(sym: &str, base: f64, ctx: &LayoutCtx) -> LayoutBox {
+    let (width, height) = decoration_size(sym, base, ctx.size(), ctx.text_size());
+    LayoutBox {
+        width,
+        height,
+        depth: 0.0,
+        kind: BoxKind::SvgPath(stretchy_overunder_path(sym, width, height)),
     }
 }
 
-pub(super) fn make_stretchy_overunder_box(sym: &str, width: f64, size: f64) -> LayoutBox {
-    let deco_h = stretchy_overunder_deco_h(sym, size);
-    LayoutBox {
+pub(super) fn make_stretchy_overunder_arena(
+    sym: &str,
+    base: f64,
+    arena: &mut LayoutArena,
+    ctx: &ArenaLayoutCtx,
+) -> LayoutBoxId {
+    let (width, height) = decoration_size(sym, base, ctx.size(), ctx.text_size());
+    arena.alloc(ArenaLayoutBox {
         width,
-        height: deco_h,
+        height,
         depth: 0.0,
-        kind: BoxKind::SvgPath(stretchy_overunder_path(sym, width, deco_h)),
-    }
+        kind: ArenaBoxKind::SvgPath(stretchy_overunder_path(sym, width, height)),
+    })
 }
 
 /// The gap below a label above something and the space above it (Rule 13a).
@@ -824,7 +840,7 @@ pub(super) fn layout_overscript(base: &MathNode, over: &MathNode, ctx: &LayoutCt
     // Check if the over decoration is a stretchy symbol that should scale to base width
     let sym = get_stretchy_overunder_sym(over);
     let over_box = if let Some(sym) = sym {
-        make_stretchy_overunder_box(sym, base_w.max(0.5 * size), size)
+        make_stretchy_overunder_box(sym, base_w, ctx)
     } else {
         label.unwrap_or_else(|| {
             let over_ctx = ctx.with_style(ctx.style.sup());
@@ -884,7 +900,7 @@ pub(super) fn layout_underscript(base: &MathNode, under: &MathNode, ctx: &Layout
     // Check if the under decoration is a stretchy symbol that should scale to base width
     let sym = get_stretchy_overunder_sym(under);
     let under_box = if let Some(sym) = sym {
-        make_stretchy_overunder_box(sym, base_w.max(0.5 * size), size)
+        make_stretchy_overunder_box(sym, base_w, ctx)
     } else {
         label.unwrap_or_else(|| {
             let under_ctx = ctx.with_style(ctx.style.sub());
@@ -982,7 +998,7 @@ pub(super) fn layout_underover(
 
     let over_sym = get_stretchy_overunder_sym(over);
     let over_box = if let Some(sym) = over_sym {
-        make_stretchy_overunder_box(sym, base_w.max(0.5 * size), size)
+        make_stretchy_overunder_box(sym, base_w, ctx)
     } else {
         label_over.unwrap_or_else(|| {
             let over_ctx = ctx.with_style(ctx.style.sup());
@@ -992,7 +1008,7 @@ pub(super) fn layout_underover(
 
     let under_sym = get_stretchy_overunder_sym(under);
     let under_box = if let Some(sym) = under_sym {
-        make_stretchy_overunder_box(sym, base_w.max(0.5 * size), size)
+        make_stretchy_overunder_box(sym, base_w, ctx)
     } else {
         label_under.unwrap_or_else(|| {
             let under_ctx = ctx.with_style(ctx.style.sub());
@@ -1564,14 +1580,7 @@ pub(super) fn layout_overscript_arena(
     // Check if the over node is a stretchy decoration symbol
     let sym = get_stretchy_overunder_sym_c(ast, over);
     let over_id = if let Some(sym) = sym {
-        let deco_w = base_w.max(0.5 * size);
-        let deco_h = stretchy_overunder_deco_h(sym, size);
-        arena.alloc(ArenaLayoutBox {
-            width: deco_w,
-            height: deco_h,
-            depth: 0.0,
-            kind: ArenaBoxKind::SvgPath(stretchy_overunder_path(sym, deco_w, deco_h)),
-        })
+        make_stretchy_overunder_arena(sym, base_w, arena, ctx)
     } else {
         label.unwrap_or_else(|| {
             let over_ctx = ctx.with_style(ctx.style.sup());
@@ -1652,14 +1661,7 @@ pub(super) fn layout_underscript_arena(
 
     let sym = get_stretchy_overunder_sym_c(ast, under);
     let under_id = if let Some(sym) = sym {
-        let deco_w = base_w.max(0.5 * size);
-        let deco_h = stretchy_overunder_deco_h(sym, size);
-        arena.alloc(ArenaLayoutBox {
-            width: deco_w,
-            height: deco_h,
-            depth: 0.0,
-            kind: ArenaBoxKind::SvgPath(stretchy_overunder_path(sym, deco_w, deco_h)),
-        })
+        make_stretchy_overunder_arena(sym, base_w, arena, ctx)
     } else {
         label.unwrap_or_else(|| {
             let under_ctx = ctx.with_style(ctx.style.sub());
@@ -1797,14 +1799,7 @@ pub(super) fn layout_underover_arena(
 
     let over_sym = get_stretchy_overunder_sym_c(ast, over);
     let over_id = if let Some(sym) = over_sym {
-        let deco_w = base_w.max(0.5 * size);
-        let deco_h = stretchy_overunder_deco_h(sym, size);
-        arena.alloc(ArenaLayoutBox {
-            width: deco_w,
-            height: deco_h,
-            depth: 0.0,
-            kind: ArenaBoxKind::SvgPath(stretchy_overunder_path(sym, deco_w, deco_h)),
-        })
+        make_stretchy_overunder_arena(sym, base_w, arena, ctx)
     } else {
         label_over.unwrap_or_else(|| {
             let over_ctx = ctx.with_style(ctx.style.sup());
@@ -1814,14 +1809,7 @@ pub(super) fn layout_underover_arena(
 
     let under_sym = get_stretchy_overunder_sym_c(ast, under);
     let under_id = if let Some(sym) = under_sym {
-        let deco_w = base_w.max(0.5 * size);
-        let deco_h = stretchy_overunder_deco_h(sym, size);
-        arena.alloc(ArenaLayoutBox {
-            width: deco_w,
-            height: deco_h,
-            depth: 0.0,
-            kind: ArenaBoxKind::SvgPath(stretchy_overunder_path(sym, deco_w, deco_h)),
-        })
+        make_stretchy_overunder_arena(sym, base_w, arena, ctx)
     } else {
         label_under.unwrap_or_else(|| {
             let under_ctx = ctx.with_style(ctx.style.sub());
