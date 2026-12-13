@@ -257,12 +257,12 @@ fn class_wrapped_glyphs_are_one_script_argument() {
         (SymbolKind::Relation, " ", r"x_{\mathrel{\char32 }}"),
         (SymbolKind::Ordinary, " ", r"x_{\char32 }"),
         (SymbolKind::Relation, "²", r"x_{\mathrel{\char`²}}"),
+        (SymbolKind::LargeOp, "∫", r"x_{\int}"),
         // Unchanged spellings.
         (SymbolKind::Open, "{", r"x_\{"),
         (SymbolKind::Relation, "=", "x_="),
         (SymbolKind::Relation, "≤", r"x_{\leq}"),
         (SymbolKind::Alphabetic, "ℜ", r"x_\Re"),
-        (SymbolKind::LargeOp, "∫", r"x_\int"),
     ] {
         assert_eq!(
             write(vec![sub(sym(kind, glyph))]),

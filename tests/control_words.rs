@@ -458,5 +458,5 @@ fn an_operator_as_a_leading_script_is_not_glued_to_its_base() {
     .unwrap();
     let latex = read.to_latex().unwrap();
     assert!(!latex.contains(r"\inte"), "{latex}");
-    assert_eq!(latex, r"{{}_\int e}ractionmode");
+    assert_eq!(latex, r"{{}_{\int}e}ractionmode");
 }
