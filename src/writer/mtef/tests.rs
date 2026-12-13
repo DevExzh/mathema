@@ -999,11 +999,39 @@ fn leading_script_in_a_dirac_slot_precedes_its_base() {
 }
 
 #[test]
-fn cjk_variables_use_the_far_east_style() {
+fn cjk_variables_use_the_variable_style() {
     let result = crate::from_mathml("<math><mi>中</mi><mo>=</mo><mn>1</mn></math>").unwrap();
     let data = result.to_mtef_bytes(&MtefWriteOptions::default()).unwrap();
-    assert!(data.windows(5).any(|w| w == [0x02, 0x00, 0x8C, 0x2D, 0x4E]));
+    assert!(data.windows(5).any(|w| w == [0x02, 0x00, 0x83, 0x2D, 0x4E]));
     assert!(crate::from_mtef_bytes(&data).is_ok());
+}
+
+#[test]
+fn cjk_variables_stay_out_of_text_and_operator_bodies() {
+    for input in [
+        r"\bigcap\nolimits {\text{硒}}硒",
+        r"{\text{硒}}硒",
+        "硒",
+        r"\text{a硒硒}硒\text{硒}",
+        r"\int\nolimits 磢硒",
+    ] {
+        let original = crate::from_latex(input).unwrap();
+        for options in [MtefWriteOptions::default(), v3()] {
+            let data = original.to_mtef_bytes(&options).unwrap();
+            let back = crate::from_mtef_bytes(&data).unwrap();
+            assert_eq!(
+                back.to_mathml().unwrap(),
+                original.to_mathml().unwrap(),
+                "{input}"
+            );
+            assert_eq!(
+                back.to_latex().unwrap(),
+                original.to_latex().unwrap(),
+                "{input}"
+            );
+            assert_eq!(back.to_mtef_bytes(&options).unwrap(), data, "{input}");
+        }
+    }
 }
 
 #[test]
@@ -1692,7 +1720,7 @@ fn defined_styles_draw_only_what_is_bold_or_italic() {
         ),
         // Far East text has a style of its own, which is not defined.
         (r"\textbf{中}", vec![('中', 0)], 1),
-        (r"\mathbf{中}", vec![('中', 0)], 1),
+        (r"\mathbf{中}", vec![('中', 1)], 0),
         (r"\mathrm{中}", vec![('中', 0)], 0),
         (r"\textbf{a中b}", vec![('a', 0), ('中', 0), ('b', 0)], 1),
         (

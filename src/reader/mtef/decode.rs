@@ -2530,7 +2530,9 @@ impl<'a> Decoder<'a> {
                             while let Some(Item::Glyph(next)) = items.front()
                                 && next.embells.is_empty()
                                 && next.color == glyph.color
-                                && classify(next) == class
+                                // Both text faces can occur in one run (a中).
+                                // A CJK variable or a change of style ends it.
+                                && classify(next) == Class::Text(style)
                                 && (blank || self.same_size(next, size) || next.ch.is_whitespace())
                             {
                                 // Blanks have no size that shows.

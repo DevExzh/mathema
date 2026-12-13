@@ -728,6 +728,17 @@ fn v5_text_runs_and_spaces() {
 }
 
 #[test]
+fn cjk_text_ends_at_a_variable_of_the_same_script() {
+    let content = cat(&[
+        &c5(0, 12, '硒'),
+        &c5(0, 12, '硒'),
+        &c5(0, 3, '硒'),
+        &c5(0, 12, '硒'),
+    ]);
+    assert_eq!(latex(&eq5(&content)), r"\text{硒硒}硒\text{硒}");
+}
+
+#[test]
 fn v5_pile_ruler_has_no_tag_byte() {
     // PILE with mtefOPT_LP_RULER: halign, valign, then one tab stop (count,
     // type, 16-bit offset) directly, then the pile's lines.

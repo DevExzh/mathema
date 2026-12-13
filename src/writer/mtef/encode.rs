@@ -1645,16 +1645,8 @@ impl<'a> Encoder<'a> {
                 },
             },
             Leaf::Number => (chars::symbol_glyph(ch), None),
-            // CJK letters need the Far East font, as in text.
-            Leaf::Identifier if chars::is_far_east(ch) => {
-                self.far_east = true;
-                if self.style.is_some_and(|style| font_bits(style) != 0) {
-                    self.lose(
-                        "MTEF has no font style for Far East letters; they were written plain",
-                    );
-                }
-                (Glyph::new(chars::FN_TEXT_FE, ch), Some(Run::Text))
-            },
+            // CJK letters in math are variables too. fnTEXT_FE would
+            // join them to adjacent text, even across an operator body.
             Leaf::Identifier if ch.is_alphabetic() => self.styled_letter(ch)?,
             Leaf::Identifier => (chars::identifier_glyph(ch), None),
         })
@@ -2180,9 +2172,7 @@ impl<'a> Encoder<'a> {
         matches!(
             *self.arena.node(leaf),
             CompactNode::Identifier(_) | CompactNode::Symbol(..)
-        ) && self
-            .single_char(leaf)
-            .is_some_and(|ch| !chars::is_far_east(ch))
+        ) && self.single_char(leaf).is_some()
     }
 
     /// The font size a node has of its own.
