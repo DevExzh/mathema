@@ -114,6 +114,7 @@ fn svg_matches_png_on_corpus() {
         ("double_integral_display", r"a\iint b", true),
         ("empty_brace", r"a\sum{\bf\overbrace{}}'\bullet", false),
         ("labelled_brace", r"a\underset{o}{\overbrace{x}}b", false),
+        ("movable_contour_integral", r"\ointop_{}x", false),
         (
             "sum_int_display",
             r"\sum_{i=1}^{n} i^2 + \int_{0}^{\infty} e^{-x} dx",
