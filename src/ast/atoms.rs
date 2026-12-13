@@ -192,6 +192,28 @@ pub(crate) fn nary_body_atom_c(
     .1
 }
 
+/// A label on the side opposite a brace, which the LaTeX writer spells
+/// with \underset or \overset. On the brace side it writes a limit.
+pub(crate) fn opposite_brace_label(arena: &AstArena, stack: NodeId) -> bool {
+    use crate::ast::AccentPosition;
+    let (base, opposite) = match *arena.node(stack) {
+        CompactNode::Underscript { base, .. } => (base, AccentPosition::Above),
+        CompactNode::Overscript { base, .. } => (base, AccentPosition::Below),
+        _ => return false,
+    };
+    // Restrict this to curly braces. Wide brackets also take limits.
+    matches!(
+        arena.node(base),
+        CompactNode::Overscript { .. }
+            | CompactNode::Underscript { .. }
+            | CompactNode::Accent {
+                accent: '⏞' | '⏟',
+                ..
+            }
+    ) && crate::ast::brace_side(arena, base) == Some(opposite)
+        && crate::ast::stack_decoration(arena, stack).is_none()
+}
+
 /// Whether scripts on `base` are written on a group around it, which TeX
 /// sets as an ordinary atom: a stack that is an operator with limits, whose
 /// scripts would be limits too (`{\overset{a}{\underbrace{x}}}^{2}`), and

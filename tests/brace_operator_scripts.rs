@@ -62,6 +62,26 @@ fn the_fuzz_repro_is_stable() {
 }
 
 #[test]
+fn explicit_stacks_keep_their_group_without_repeating_it_in_latex() {
+    let source = r"a\underset{o}{\overbrace{x}}b";
+    assert_ne!(tree(source), tree(r"a\overbrace{x}_o b"));
+    assert_eq!(raw(source).as_deref(), Some(source));
+    let mathml = convert(source, Format::LaTeX, Format::MathML).unwrap();
+    assert_eq!(
+        convert(&mathml, Format::MathML, Format::LaTeX).unwrap(),
+        source
+    );
+    for latex in [
+        source,
+        r"{}_a\overbrace{x}_o x",
+        r"{\atop {\sum\underbrace{_1a}'}}",
+        r"\underset{}\overbrace{_1a}_2",
+    ] {
+        assert_stable(latex);
+    }
+}
+
+#[test]
 fn a_brace_with_side_scripts_is_written_as_an_operator() {
     for (input, written) in [
         (

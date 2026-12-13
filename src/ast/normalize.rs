@@ -1763,6 +1763,12 @@ pub(crate) fn is_ordinary(arena: &AstArena, id: NodeId, depth: usize) -> bool {
         return false;
     }
     match *arena.node(id) {
+        // The writer also spells a brace's opposite-side limit as this
+        // stack. Keep surrounding groups on both readings of that spelling.
+        CompactNode::MathAtom {
+            atom_type: MathAtomType::Ord,
+            content,
+        } if crate::ast::atoms::opposite_brace_label(arena, content) => false,
         CompactNode::Identifier(_) | CompactNode::Number(_) => true,
         CompactNode::Styled(_, span) => {
             let children = arena.children(span);

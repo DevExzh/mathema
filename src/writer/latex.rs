@@ -1064,7 +1064,20 @@ fn write_operator_base(buf: &mut LatexBuffer, arena: &AstArena, base: NodeId) {
     }
 }
 
+/// The \underset or \overset already supplies this ordinary group.
+/// Use the stack's own spelling also under scripts and as an operand.
+fn written_stack(arena: &AstArena, id: NodeId) -> NodeId {
+    match *arena.node(id) {
+        CompactNode::MathAtom {
+            atom_type: MathAtomType::Ord,
+            content,
+        } if crate::ast::atoms::opposite_brace_label(arena, content) => content,
+        _ => id,
+    }
+}
+
 fn write_postscript_base(buf: &mut LatexBuffer, arena: &AstArena, base: NodeId) {
+    let base = written_stack(arena, base);
     match *arena.node(base) {
         // Without limits and body, such an operator is only its `\mathop`.
         CompactNode::Nary {
@@ -2029,6 +2042,7 @@ fn count_write_node_call() {
 }
 
 fn write_node(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
+    let id = written_stack(arena, id);
     count_write_node_call();
     buf.enter();
     write_node_entered(buf, arena, id);
@@ -4833,6 +4847,7 @@ fn write_literal_delimiter(buf: &mut LatexBuffer, delim: &str, wrapper: &str) {
 /// ordinary, which the group would make an ordinary one (`x{}_{b}+y` keeps
 /// its binary `+`, as TeX sets it).
 fn prescripts_written_bare(arena: &AstArena, base: NodeId) -> bool {
+    let base = written_stack(arena, base);
     is_bare_space_prescript_base(arena, base)
         || (crate::ast::atoms::braces_make_ordinary(arena, base)
             && !prescript_base_is_mathord(arena, base))
@@ -4925,6 +4940,7 @@ fn prescript_has_non_attachable_base(arena: &AstArena, id: NodeId) -> bool {
 /// Write the (non-empty) body of an n-ary operator, after its separator, and
 /// return whether it is written without a group of its own.
 fn write_nary_body(buf: &mut LatexBuffer, arena: &AstArena, body: NodeId) -> bool {
+    let body = written_stack(arena, body);
     if writes_empty_group(arena, body) {
         // An empty atom after the operator.
         buf.push_str("{}");

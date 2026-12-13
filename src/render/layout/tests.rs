@@ -349,6 +349,28 @@ fn horizontal_braces_have_room_for_all_four_pieces() {
     }
 }
 
+#[test]
+fn an_explicit_stack_on_a_brace_is_ordinary_but_its_limits_are_not() {
+    for style in [MathStyle::Text, MathStyle::Display] {
+        // pdfTeX measures ab at 9.57755pt. Only the operator takes 3mu
+        // of glue on either side of the 18pt brace.
+        let letters = width_pt("ab", style) - 9.57755;
+        for (latex, expected) in [
+            (r"a\underset{o}{\overbrace{x}}b", 27.57773),
+            (r"a\overset{o}{\underbrace{x}}b", 27.57773),
+            (r"a\overbrace{x}_o b", 30.91098),
+            (r"a\mathop{\overbrace{x}}\limits_o b", 30.91098),
+        ] {
+            let got = width_pt(latex, style);
+            assert!((got - expected - letters).abs() < 0.001, "{latex}: {got}");
+            let mathml = crate::from_latex(latex).unwrap().to_mathml().unwrap();
+            let expr = crate::from_mathml(&mathml).unwrap().expr();
+            let back = layout_expr(&expr, style, &default_options()).width * 10.0;
+            assert!((back - got).abs() < 1e-9, "{mathml}: {back}");
+        }
+    }
+}
+
 /// The spacing of atoms, checked against XeTeX with Latin Modern Math
 /// and pdfTeX's minimum width for horizontal braces.
 #[test]

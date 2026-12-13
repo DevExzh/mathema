@@ -5380,8 +5380,7 @@ impl LatexCompactParser {
             "AxiomC" | "AXC" => self.parse_bussproofs_inline(input, name),
 
             // --- Overset / Underset ---
-            "overset" | "stackrel" => self.parse_overset(input),
-            "underset" => self.parse_underset(input),
+            "overset" | "underset" | "stackrel" => self.parse_stack(input, name),
             "sideset" => self.parse_sideset(input),
 
             // --- Operatorname ---
@@ -7371,54 +7370,48 @@ impl LatexCompactParser {
         Ok((input, self.arena.push_node(CompactNode::Row(span))))
     }
 
-    fn parse_overset<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
-        let (input, over_id) = self.parse_required_group(input)?;
-        let (input, base_id) = self.parse_required_group(input)?;
-        if let Some(ch) = self.single_accent_glyph(over_id) {
-            self.fix_accent_base(base_id);
+    fn parse_stack<'a>(&mut self, input: &'a str, name: &str) -> IResult<&'a str, NodeId> {
+        let (input, label) = self.parse_required_group(input)?;
+        let (input, base) = self.parse_required_group(input)?;
+        let position = if name == "underset" {
+            AccentPosition::Below
+        } else {
+            AccentPosition::Above
+        };
+        if let Some(accent) = self.single_accent_glyph(label) {
+            self.fix_accent_base(base);
             return Ok((
                 input,
                 self.arena.push_node(CompactNode::Accent {
-                    base: base_id,
-                    accent: ch,
-                    position: AccentPosition::Above,
+                    base,
+                    accent,
+                    position,
                     wide: false,
                 }),
             ));
         }
-        Ok((
-            input,
-            self.arena.push_node(CompactNode::Overscript {
-                base: base_id,
-                over: over_id,
+        let stack = self.arena.push_node(match position {
+            AccentPosition::Above => CompactNode::Overscript {
+                base,
+                over: label,
                 movable_limits: false,
-            }),
-        ))
-    }
-
-    fn parse_underset<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
-        let (input, under_id) = self.parse_required_group(input)?;
-        let (input, base_id) = self.parse_required_group(input)?;
-        if let Some(ch) = self.single_accent_glyph(under_id) {
-            self.fix_accent_base(base_id);
-            return Ok((
-                input,
-                self.arena.push_node(CompactNode::Accent {
-                    base: base_id,
-                    accent: ch,
-                    position: AccentPosition::Below,
-                    wide: false,
-                }),
-            ));
+            },
+            AccentPosition::Below => CompactNode::Underscript {
+                base,
+                under: label,
+                movable_limits: false,
+            },
+        });
+        // amsmath's \binrel@@ groups a brace in \underset or \overset.
+        // A limit on the brace itself (\overbrace{x}_o) stays an operator.
+        if name != "stackrel" && crate::ast::atoms::opposite_brace_label(&self.arena, stack) {
+            let ordinary = self.arena.push_node(CompactNode::MathAtom {
+                atom_type: MathAtomType::Ord,
+                content: stack,
+            });
+            return Ok((input, ordinary));
         }
-        Ok((
-            input,
-            self.arena.push_node(CompactNode::Underscript {
-                base: base_id,
-                under: under_id,
-                movable_limits: false,
-            }),
-        ))
+        Ok((input, stack))
     }
 
     /// A TeX accent stays attached to its base even in inline math. In
