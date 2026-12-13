@@ -2393,6 +2393,23 @@ impl<'a> Encoder<'a> {
         if joins {
             self.space_code(size, chars::SPACE_ZERO)?;
         }
+        // A script on nothing that itself carries another script needs
+        // an explicit base. Leading the zero space instead would give
+        // the outer script to that space, reversing their nesting.
+        if let Some((inner_sub, inner_sup)) = self.empty_base_scripts(base)
+            && self.line_has_items()
+            && self.arena.attrs(base).is_none()
+            && inner_sub
+                .iter()
+                .chain(&inner_sup)
+                .all(|&id| !self.draws_nothing(id))
+        {
+            self.enter()?;
+            self.space_code(size, chars::SPACE_ZERO)?;
+            self.script_template(size, inner_sub, inner_sup, false)?;
+            self.depth -= 1;
+            return self.script_template(size, sub, sup, false);
+        }
         let before = self.items;
         if !self.is_empty(base) {
             self.node(base, size)?;

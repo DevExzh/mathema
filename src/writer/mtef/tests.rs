@@ -990,6 +990,19 @@ fn trailing_empty_base_script_is_written_stably() {
 }
 
 #[test]
+fn a_script_on_an_empty_base_can_itself_carry_a_script() {
+    for input in ["x{{}_1}^3", "x{{}^2}_1^3"] {
+        let original = crate::from_latex(input).unwrap();
+        for options in [MtefWriteOptions::default(), v3()] {
+            let first = original.to_mtef_bytes(&options).unwrap();
+            let back = crate::from_mtef_bytes(&first).unwrap();
+            assert_eq!(back.to_latex().unwrap(), original.to_latex().unwrap());
+            assert_eq!(back.to_mtef_bytes(&options).unwrap(), first);
+        }
+    }
+}
+
+#[test]
 fn leading_script_in_a_dirac_slot_precedes_its_base() {
     let data = bytes(
         r"\left\langle {}^2 b \middle| c \right\rangle",

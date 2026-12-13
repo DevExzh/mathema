@@ -40,6 +40,10 @@ const SHAPES: &[&str] = &[
         r"\mathop{}\limits^b\boxed{'\textcolor{red}{}\begin{matrix}&\end{matrix}}",
     ),
     r"\overlinesegment{}",
+    // An outer script following an empty-base script changed places
+    // with it via MTEF (fuzz_cross_roundtrip 739f5824 and its reduction).
+    "_'_z''_'_'_''_/'_/'''_'_{{{{{{''٥'_'_''_}']'_'_'ZZ'_'ZZ",
+    "{_'_''_}']",
     // Grew by two `\hspace{0.1667em}` on every LaTeX → MathML → LaTeX trip:
     // the reader took an operator name's thin spaces on a colon for its
     // author's.
