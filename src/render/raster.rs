@@ -678,9 +678,10 @@ fn render_heap_image(
     options.validate()?;
     limits.check_cancelled()?;
     crate::ast::validate_ast_depth(expr)?;
-    // Heap preparation compacts the validated tree. Use that same representation
-    // for controlled requests so both the AST and the expanded layout cost
-    // exactly the same. Ordinary heap renders can skip the compact copy.
+    // Controlled requests need the same work charges as heap preparation.
+    // Keep direct heap layout and painting for unattributed trees outside a
+    // control scope. Compaction adds a Row per ordinary table cell, so it
+    // would reject some valid heap trees (see deepest_multiline_cells_fit_box_walks).
     if crate::error::request_controlled() || crate::ast::has_attributes(expr) {
         return render_compact_image(
             &CompactExpr::from_math_expr_after_validation(expr)?,
