@@ -525,6 +525,22 @@ fn request_work_budget_stops_inside_a_large_text_run() {
 }
 
 #[test]
+fn mtef5_line_segments_in_limit_slots_stay_narrow() {
+    let options = MtefWriteOptions::new(MtefVersion::V5);
+    for input in [
+        r"\overlinesegment{}",
+        r"\underlinesegment{}",
+        r"\overlinesegment{ab}",
+        r"\underlinesegment{x}",
+    ] {
+        let bytes = from_latex(input).unwrap().to_mtef_bytes(&options).unwrap();
+        let back = from_mtef_bytes(&bytes).unwrap();
+        assert_eq!(back.to_latex().unwrap(), input);
+        assert_eq!(back.to_mtef_bytes(&options).unwrap(), bytes, "{input}");
+    }
+}
+
+#[test]
 fn mtef5_horizontal_bracket_templates_keep_their_operand_and_label() {
     let options = MtefWriteOptions::new(MtefVersion::V5);
     for input in [

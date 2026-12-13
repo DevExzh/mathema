@@ -533,8 +533,9 @@ impl Decoder<'_> {
     }
 
     /// The slot and mark of a limit template that is an accent: a tilde, caret,
-    /// dot or arrow above a character, or a combining mark below its base (as
-    /// the writer writes one).
+    /// dot or arrow above a character, a combining mark below its base,
+    /// or a line segment. In MTEF 5 a stretching horizontal bracket has
+    /// its own template (tmHBRACK). MTEF 3 uses limits for both shapes.
     fn accent_of_limits(
         &self,
         base: NodeId,
@@ -543,17 +544,19 @@ impl Decoder<'_> {
     ) -> Option<(NodeId, char, AccentPosition)> {
         match (lower, upper) {
             (None, Some(slot)) => {
-                self.single_char(base)?;
-                let accent = limit_accent(self.single_char(slot)?)?;
+                let mark = self.single_char(slot)?;
+                let accent = if self.v5 && mark == '⎴' {
+                    mark
+                } else {
+                    self.single_char(base)?;
+                    limit_accent(mark)?
+                };
                 Some((slot, accent, AccentPosition::Above))
             },
             (Some(slot), None) => {
                 let mark = self.single_char(slot)?;
-                crate::unicode::symbols::is_mark_below(mark).then_some((
-                    slot,
-                    mark,
-                    AccentPosition::Below,
-                ))
+                (self.v5 && mark == '⎵' || crate::unicode::symbols::is_mark_below(mark))
+                    .then_some((slot, mark, AccentPosition::Below))
             },
             _ => None,
         }

@@ -29,6 +29,17 @@ const SHAPES: &[&str] = &[
     r"\bf66.66'",
     "\\bf77.00\u{a0}",
     "\\bf44\r444.1\t01.444",
+    // A limit carrying ⎴ turned into a stretching bracket on reread
+    // (fuzz_cross_roundtrip c7210a20 and the shared reduction of 349ab3d1).
+    concat!(
+        r"\mathop{\stackrel{'}{}\boxed{\textcolor{red}{\foo{a}}_a^b,\sideset{\relax }{}\sum ",
+        r"\max\mathbf{==11}{\overlinesegment{}}_n}̅}\limits^b",
+        r"\begin{cases}\left(\prime\sideset{\left(\foo\right)_{n}}{}\sum ",
+        r"\fcolorbox{red}{blue}{\alpha }\color{red}\boxed{\int \nolimits}\right)_1",
+        r"\left(\right)\begin{matrix}&\foo{a}\end{matrix}\end{cases}",
+        r"\mathop{}\limits^b\boxed{'\textcolor{red}{}\begin{matrix}&\end{matrix}}",
+    ),
+    r"\overlinesegment{}",
     // Grew by two `\hspace{0.1667em}` on every LaTeX → MathML → LaTeX trip:
     // the reader took an operator name's thin spaces on a colon for its
     // author's.
