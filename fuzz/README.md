@@ -22,7 +22,7 @@ reader route.
 ```sh
 mkdir -p fuzz/corpus/fuzz_latex
 cargo +nightly fuzz run fuzz_latex fuzz/corpus/fuzz_latex fuzz/seeds/latex -- \
-    -dict=fuzz/dict/latex.dict -max_len=2048
+    -dict=fuzz/dict/latex.dict -max_len=2048 -timeout=10
 ```
 
 New finds go to the first directory. With `-fork=N`, run the built binary with
