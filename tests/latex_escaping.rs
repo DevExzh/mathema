@@ -1721,6 +1721,28 @@ fn assert_written_stably(source: &str, expected: &str) {
     assert_eq!(twice, once, "{source}");
 }
 
+#[test]
+fn apostrophes_in_operator_name_glyph_runs_are_stable() {
+    for (source, expected) in [
+        // fuzz_latex_roundtrip 061e1287
+        (
+            r"\operatorname{\sideset{}{⅀}'}",
+            r"\operatorname{\mathord{\char`'⅀}}",
+        ),
+        (
+            r"\operatorname*{\sideset{}{'}'}",
+            r"\operatorname*{\mathord{{\char`'}{\char`'}}}",
+        ),
+        // A letter keeps the apostrophe out of a glyph run.
+        (
+            r"\operatorname{\sideset{}{a}'}",
+            r"\operatorname{\mathord{'a}}",
+        ),
+    ] {
+        assert_written_stably(source, expected);
+    }
+}
+
 /// A class atom's argument holds leading scripts on an atom of another class
 /// in their group, as the reader reads `\mathord{{}_{2}\lneq}`; `\sideset` in
 /// one gave them bare, written as a group that a whole formula opens. TeX

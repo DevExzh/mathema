@@ -3418,15 +3418,26 @@ fn write_structured_operator(
         if buf.stopped() {
             return;
         }
-        buf.in_operator_name = previous;
         separate_leading_mark(buf, start);
         // A constructed structured name may contain only plain letters. Keep
         // a TeX atom boundary so another import can recover its form and
         // placement.
         if !crate::latex::parse::operator_name_needs_math(&buf[start..]) {
-            buf.insert_text(start, r"\mathord{");
-            buf.push('}');
+            // An apostrophe is literal in a name, but the added \mathord
+            // can join it to adjacent glyphs. Spell that run as the reader
+            // will see it, including the apostrophe's character token.
+            if buf[start..].contains('\'')
+                && let Some((kind, text)) =
+                    crate::latex::parse::glyph_run_text(arena, MathAtomType::Ord, content)
+            {
+                buf.truncate_text(start);
+                write_compound_symbol(buf, kind, &text);
+            } else {
+                buf.insert_text(start, r"\mathord{");
+                buf.push('}');
+            }
         }
+        buf.in_operator_name = previous;
     }
     buf.push('}');
     if let OperatorNameForm::Starred(style) = form {
@@ -4384,6 +4395,10 @@ fn write_glyph_run(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) -> bool {
     let Some((wrapper, members, braced)) = glyph_run_spelling(kind, s) else {
         return false;
     };
+    // Separate consecutive apostrophes with braces around the glyphs.
+    // The empty atom between two character tokens would split the run on
+    // reread and make the name write the apostrophes literally again.
+    let braced = braced || (buf.in_operator_name && s.contains("''"));
     buf.push_str(wrapper);
     for glyph in members {
         if braced {
