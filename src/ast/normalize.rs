@@ -252,8 +252,8 @@ pub(crate) const MAX_OPERATOR_BODY_NESTING: usize = 32;
 /// Whether the LaTeX reader takes `id`, after an n-ary operator, as its body.
 /// A row or cell break ends the body; `\middle` is not read as a fence
 /// separator there; a size or style declaration applies to the rest of the
-/// list, as in the parser's `starts_declaration`. The LaTeX writer spells
-/// the pair as the reader reads it.
+/// list, as in the parser's `starts_declaration`. U+2061 separates a name
+/// from its argument, including after the last operator of a chain.
 pub(crate) fn is_operator_body(arena: &AstArena, id: NodeId) -> bool {
     !matches!(
         *arena.node(id),
@@ -262,7 +262,7 @@ pub(crate) fn is_operator_body(arena: &AstArena, id: NodeId) -> bool {
             | CompactNode::Middle(_)
             | CompactNode::SizeScale(_)
             | CompactNode::StyleSwitch(_)
-    )
+    ) && !applies_to_next(arena, id)
 }
 
 /// How deep n-ary operators are nested as bodies in `id`, counting `id`,
@@ -287,7 +287,7 @@ pub(crate) fn operator_body_nesting(arena: &AstArena, mut id: NodeId) -> usize {
 /// list as its body. One with typesetting attributes keeps them to itself.
 /// A bare large operator symbol (`<mo>∑</mo>`) is left as it is: the writer
 /// writes it with its body (`write_large_op_chain`).
-pub(crate) fn trailing_operator(arena: &AstArena, id: NodeId) -> Option<NodeId> {
+fn trailing_operator(arena: &AstArena, id: NodeId) -> Option<NodeId> {
     if !matches!(
         *arena.node(id),
         CompactNode::PreScripts { .. } | CompactNode::Nary { .. }
@@ -302,7 +302,7 @@ pub(crate) fn trailing_operator(arena: &AstArena, id: NodeId) -> Option<NodeId> 
 
 /// The character of a large operator symbol that the LaTeX reader reads as
 /// an n-ary operator.
-fn large_operator_char(text: &str) -> Option<char> {
+pub(crate) fn large_operator_char(text: &str) -> Option<char> {
     let mut chars = text.chars();
     let op = chars.next()?;
     (chars.next().is_none() && crate::unicode::symbols::is_latex_nary(op)).then_some(op)

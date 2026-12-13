@@ -114,3 +114,51 @@ fn scripted_operator_names_survive_mathml() {
     assert_eq!(back.matches("<m:func>").count(), *functions, "{back}");
     assert_eq!(back.matches(EMPTY_BODY).count(), *functions, "{back}");
 }
+
+#[test]
+fn application_follows_the_sum_on_both_routes() {
+    let latex = "\\sum\u{2061}x";
+    let mathml = convert(latex, Format::LaTeX, Format::MathML).unwrap();
+    let direct = convert(latex, Format::LaTeX, Format::Omml).unwrap();
+    let via_mathml = convert(&mathml, Format::MathML, Format::Omml).unwrap();
+    assert_eq!(direct, via_mathml);
+    assert!(direct.contains(r#"<m:func><m:fName><m:nary><m:naryPr><m:chr m:val="∑"/>"#));
+    assert!(direct.contains(&format!(
+        "{EMPTY_BODY}<m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>"
+    )));
+    assert_eq!(
+        convert(&via_mathml, Format::Omml, Format::LaTeX).unwrap(),
+        r"\sum{}{}x"
+    );
+    assert_eq!(
+        convert(&direct, Format::Omml, Format::Omml).unwrap(),
+        direct
+    );
+}
+
+#[test]
+fn a_large_operator_body_does_not_take_the_application() {
+    let input = format!(
+        r#"<m:oMath {NS}><m:func><m:fName><m:nary><m:naryPr><m:chr m:val="∑"/></m:naryPr><m:e><m:r><m:t>∫</m:t></m:r></m:e></m:nary></m:fName><m:e><m:r><m:t>x</m:t></m:r><m:r><m:t>y</m:t></m:r></m:e></m:func></m:oMath>"#
+    );
+    let mathml = convert(&input, Format::Omml, Format::MathML).unwrap();
+    assert!(
+        mathml.contains(&format!(
+            "<mo>∑</mo><mo>∫</mo>{APPLY}<mrow><mi>x</mi><mi>y</mi></mrow>"
+        )),
+        "{mathml}"
+    );
+    let once = convert(&input, Format::Omml, Format::Omml).unwrap();
+    assert!(
+        once.contains("<m:e><m:r><m:t>∫</m:t></m:r></m:e></m:nary></m:fName>"),
+        "{once}"
+    );
+    assert_eq!(convert(&once, Format::Omml, Format::Omml).unwrap(), once);
+}
+
+#[test]
+fn compound_nary_names_settle_in_one_pass() {
+    let input = include_str!("fixtures/omml/nary_function_name_55803174.omml");
+    let once = convert(input, Format::Omml, Format::Omml).unwrap();
+    assert_eq!(convert(&once, Format::Omml, Format::Omml).unwrap(), once);
+}

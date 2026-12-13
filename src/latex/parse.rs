@@ -321,6 +321,8 @@ fn script_marker_has_no_argument(input: &str, marker: ScriptMarker) -> bool {
 fn is_nary_body_boundary(input: &str) -> bool {
     is_table_boundary(input)
         || input.starts_with('}')
+        // FUNCTION APPLICATION applies the operator to the next argument.
+        || input.starts_with('\u{2061}')
         || is_cr_row_separator(input)
         || strip_control_word(input, "right").is_some()
 }

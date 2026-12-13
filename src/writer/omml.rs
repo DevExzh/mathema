@@ -466,6 +466,9 @@ struct Emitter<'a> {
     /// The group a box being written holds, which the box already makes one
     /// atom: a second box around it would be read back as another atom.
     box_group: NodeId,
+    /// The operand occupying all of an applied m:fName, which already
+    /// groups its contents and can hold a bare operator as an m:nary.
+    application_head: NodeId,
     /// Whether something is before what is being written in its OMML
     /// container: U+2061 that starts a sequence would apply it.
     preceded: bool,
@@ -518,6 +521,7 @@ impl<'a> Emitter<'a> {
             in_name: false,
             name_run: None,
             box_group: NodeId::NONE,
+            application_head: NodeId::NONE,
             preceded: false,
             followed: false,
             beside: Vec::new(),
@@ -546,6 +550,7 @@ impl<'a> Emitter<'a> {
             in_name: false,
             name_run: None,
             box_group: NodeId::NONE,
+            application_head: NodeId::NONE,
             preceded: false,
             followed: false,
             beside: Vec::new(),
@@ -1109,6 +1114,17 @@ impl<'a> Emitter<'a> {
             let mut chain: smallvec::SmallVec<[(usize, Option<usize>); 4]> =
                 smallvec::SmallVec::new();
             let mut apply = if nameless { i } else { past_switches(i + 1) };
+            // MathML writes an explicit empty body as an ordinary atom
+            // between the operator symbol and U+2061. It belongs to the
+            // operator, just as it does for a sum with limits.
+            if apply + 1 < ids.len()
+                && self.is_apply(ids[apply + 1])
+                && crate::ast::normalize::is_empty_ordinary(arena, ids[apply])
+                && crate::writer::latex::is_bare_large_op(arena, ids[i])
+                && (followed || past_switches(apply + 2) < ids.len())
+            {
+                apply += 1;
+            }
             while apply < ids.len() && self.is_apply(ids[apply]) {
                 let arg = past_switches(apply + 1);
                 let arg = (arg < ids.len()).then_some(arg);
@@ -1130,15 +1146,20 @@ impl<'a> Emitter<'a> {
             (self.preceded, self.followed) = (preceded || written, true);
             for _ in 0..funcs {
                 self.open("m:func");
-                // What a name holds is followed by its U+2061 once read: an
-                // n-ary operator in it with nothing for a body keeps an empty
-                // box, which the reader does not take U+2061 for.
+                // An n-ary name keeps an explicit empty body, just as the
+                // reader gives it for a missing or empty m:e.
                 self.through = true;
                 self.open("m:fName");
             }
             let in_name = self.in_name;
             self.in_name |= funcs > 0;
-            self.operand(name.map_or(NodeId::NONE, |name| ids[name]), fmt);
+            let head = name.map_or(NodeId::NONE, |name| ids[name]);
+            let outer = self.application_head;
+            if funcs > 0 {
+                self.application_head = head;
+            }
+            self.operand(head, fmt);
+            self.application_head = outer;
             self.in_name = in_name;
             let mut at = name.unwrap_or(i);
             for &(apply, arg) in &chain[..funcs] {
@@ -1464,9 +1485,24 @@ impl<'a> Emitter<'a> {
         if self.sized && !std::mem::take(&mut self.entered) {
             return self.sized_node(id, fmt);
         }
+        // MathML reads a scriptless sum as a symbol. As an application
+        // head it has the same empty body as the LaTeX reader's sum.
+        let mut node = *self.arena.node(id);
+        if id == self.application_head
+            && let CompactNode::Symbol(SymbolKind::LargeOp, sid) = node
+            && let Some(op) = crate::ast::normalize::large_operator_char(self.arena.str_val(sid))
+        {
+            node = CompactNode::Nary {
+                op,
+                sub: NodeId::NONE,
+                sup: NodeId::NONE,
+                body: NodeId::NONE,
+                limits: LimitStyle::Default,
+            };
+        }
         if fmt.color.is_some()
             && matches!(
-                *self.arena.node(id),
+                node,
                 CompactNode::Fenced { .. }
                     | CompactNode::Nary { .. }
                     | CompactNode::Fraction { .. }
@@ -1488,7 +1524,7 @@ impl<'a> Emitter<'a> {
         if let Some((op, sub, sup)) = movable_integral(self.arena, id) {
             return self.movable_integral_nary(op, sub, sup, fmt);
         }
-        match *self.arena.node(id) {
+        match node {
             CompactNode::Number(sid) => self.leaf(sid, Leaf::Number, fmt),
             CompactNode::Identifier(sid) => self.leaf(sid, Leaf::Identifier, fmt),
             CompactNode::Operator { name, .. } => self.leaf(name, Leaf::Operator, fmt),
@@ -1541,7 +1577,8 @@ impl<'a> Emitter<'a> {
                             self.arena,
                             self.arena.children(span),
                         )
-                        || ends_with_operator_without_body(self.arena, span)) =>
+                        || id != self.application_head
+                            && ends_with_operator_without_body(self.arena, span)) =>
             {
                 self.open("m:box");
                 self.open("m:e");
