@@ -19,6 +19,9 @@ pub(super) struct LatexBuffer {
     text: OutputBuffer,
     /// Where the output ended when it last ended with a control word.
     word_end: usize,
+    /// End of the last ordinary point symbol, excluding a bare script
+    /// argument. A point in a number or a null delimiter never sets this.
+    pub(super) ordinary_point_end: usize,
     pub(super) in_operator_name: bool,
     /// Whether undefined commands are written live
     /// ([`UndefinedCommands::Keep`](crate::UndefinedCommands::Keep)).
@@ -143,6 +146,7 @@ impl LatexBuffer {
         Self {
             text: OutputBuffer::new(256, limits.unwrap_or_else(OutputLimits::unlimited)),
             word_end: usize::MAX,
+            ordinary_point_end: usize::MAX,
             in_operator_name: false,
             keep_undefined,
             command_ends: Vec::new(),
@@ -190,8 +194,8 @@ impl LatexBuffer {
     ///   body, and the run stops at the space or brace;
     /// - `appended_ends_with_letter_command` and `ends_with_brace` read only
     ///   the output written since a start of their own;
-    /// - the buffer's own word, empty-atom and short-atom ends are not at a
-    ///   space or a `{`.
+    /// - the buffer's word, ordinary point, empty-atom and short-atom ends
+    ///   are not at a space or a `{`.
     #[inline]
     pub(super) fn note_tail_read(&mut self) {
         self.tail_read = self.tail_read.min(self.text.len());
@@ -394,11 +398,11 @@ impl LatexBuffer {
     }
 
     fn shift_ends(&mut self, at: usize, delta: isize) {
-        for end in self
-            .command_ends
-            .iter_mut()
-            .chain([&mut self.word_end, &mut self.empty_atom_end])
-        {
+        for end in self.command_ends.iter_mut().chain([
+            &mut self.word_end,
+            &mut self.ordinary_point_end,
+            &mut self.empty_atom_end,
+        ]) {
             if *end != usize::MAX && *end > at {
                 *end = end.checked_add_signed(delta).expect("valid output offset");
             }
@@ -434,6 +438,9 @@ impl LatexBuffer {
         }
         self.text.truncate(len);
         self.command_ends.retain(|&end| end <= len);
+        if self.ordinary_point_end > len {
+            self.ordinary_point_end = usize::MAX;
+        }
         if self.empty_atom_end != usize::MAX && self.empty_atom_end > len {
             self.empty_atom_end = usize::MAX;
         }

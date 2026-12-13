@@ -1596,6 +1596,20 @@ fn round_fourteen_quotes_and_marked_pairs_scale_linearly() {
     }
 }
 
+#[test]
+fn escaped_bases_keep_their_brackets_before_quoted_text() {
+    for input in [
+        r"\overbracket{(}\text{e}",
+        r"\underbracket{[}\text{e}",
+        r"\backslash\overbracket{(}\text{e}",
+    ] {
+        let written = written_on_every_route(input, Format::LaTeX);
+        let back = convert(&written, Format::UnicodeMath, Format::LaTeX).unwrap();
+        assert_eq!(back, convert(input, Format::LaTeX, Format::LaTeX).unwrap());
+        assert_eq!(unicode_math(&written), written);
+    }
+}
+
 /// Round 14: a structure sign that takes no operand where it is written
 /// (`■` before no bracket, `┬` after no base) and a character after an
 /// escaped `║` start text the reader keeps to the end of the list: they are
@@ -1715,6 +1729,29 @@ fn round_fourteen_marks_after_text_symbols_stay_marks() {
             }
         }
     }
+}
+
+#[test]
+fn a_literal_backslash_does_not_escape_the_base_of_a_combining_mark() {
+    for input in [
+        r"\backslash☃́",
+        r"\backslash☃\char769",
+        r"\backslash\backslash☃́",
+    ] {
+        let unicode = written_on_every_route(input, Format::LaTeX);
+        assert!(unicode.ends_with(r"\\├0 ║☃║́┤0 "), "{unicode}");
+        let (mathml, warnings) =
+            mathema::convert_with_diagnostics(&unicode, Format::UnicodeMath, Format::MathML)
+                .unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(
+            mathml.contains(r"<mo>\</mo><mi>☃</mi><mo>́</mo>"),
+            "{mathml}"
+        );
+        assert_eq!(unicode_math(&unicode), unicode);
+    }
+    // A letter in the same position keeps its separate fixed-size spelling.
+    assert_eq!(unicode_math(r"\\├0 ║☃║ā┤0 "), r"\\☃├0 ║ā┤0 ");
 }
 
 /// Round 15: a compact list that holds one bracket many times nests the

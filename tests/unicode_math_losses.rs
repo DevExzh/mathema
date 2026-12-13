@@ -14,6 +14,7 @@ use mathema::{
 
 /// LaTeX and a word the loss record must name.
 const LOSSES: &[(&str, &str)] = &[
+    (r"\char130a", "U+0082"),
     (r"\cfrac{1}{2}", r"\cfrac"),
     (r"\dfrac{1}{2}", r"\dfrac"),
     (r"\substack{a\\b}", r"\substack"),
@@ -46,6 +47,52 @@ const LOSSES: &[(&str, &str)] = &[
     (r"\textbf{bold}", r"\textbf"),
     (r"\texttt{ab1}", r"\texttt"),
 ];
+
+#[test]
+fn c1_controls_leave_the_following_math_intact() {
+    use mathema::{DiagnosticKind, MathExpr, MathNode, ast::TextStyle, error::Span, write_expr};
+    let (unicode, warnings) =
+        convert_with_diagnostics(r"\char130a", Format::LaTeX, Format::UnicodeMath).unwrap();
+    assert_eq!(unicode, "a");
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].kind, DiagnosticKind::Warning);
+    assert_eq!(
+        convert(
+            "\\mathrm{\\text{\u{82}}}a",
+            Format::LaTeX,
+            Format::UnicodeMath
+        )
+        .unwrap(),
+        "a"
+    );
+    assert_eq!(
+        convert(&unicode, Format::UnicodeMath, Format::LaTeX).unwrap(),
+        "a"
+    );
+
+    let expr = MathExpr::inline(vec![
+        MathNode::Identifier("x\u{80}".into()),
+        MathNode::Text(TextStyle::Normal, "a\u{85}b\u{9f}".into()),
+    ]);
+    let config = Config::default().with_max_output_bytes(Some(6));
+    let heap = write_expr(&expr, Format::UnicodeMath, &config).unwrap();
+    let (compact, losses) =
+        write_expr_with_diagnostics(&expr, Format::UnicodeMath, &config).unwrap();
+    assert_eq!(heap, r#"x "ab""#);
+    assert_eq!(heap, compact);
+    assert_eq!(losses.len(), 2);
+
+    for (input, start) in [("\u{82}a", 0), (" (x+\u{82}a)", 4)] {
+        let (mathml, warnings) =
+            convert_with_diagnostics(input, Format::UnicodeMath, Format::MathML).unwrap();
+        assert!(
+            mathml.contains("<mtext>\u{82}</mtext><mi>a</mi>"),
+            "{mathml}"
+        );
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].span, Some(Span::new(start, start + 2)));
+    }
+}
 
 fn names(messages: impl IntoIterator<Item = String>, word: &str) -> bool {
     messages.into_iter().any(|message| message.contains(word))
@@ -438,4 +485,28 @@ fn grave_symbol_reads_back() {
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let back = from_unicode_math(&unicode).unwrap();
     assert_eq!(back.to_unicode_math().unwrap(), unicode);
+}
+
+#[test]
+fn c0_controls_and_delete_do_not_swallow_the_next_atom() {
+    use mathema::{MathNode, error::Span};
+    for (code, control) in [(0, '\0'), (7, '\x07'), (31, '\x1f'), (127, '\x7f')] {
+        let input = format!(r"\char{code}a");
+        let (written, warnings) =
+            convert_with_diagnostics(&input, Format::LaTeX, Format::UnicodeMath).unwrap();
+        assert_eq!(written, "a", "{input}");
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].message.contains(&format!("U+{code:04X}")));
+        let read = from_unicode_math(&format!("{control}a")).unwrap();
+        assert_eq!(read.diagnostics().len(), 1);
+        assert_eq!(read.diagnostics()[0].span, Some(Span::new(0, 1)));
+        assert!(matches!(&read.expr().nodes[..],
+            [MathNode::Text(_, text), MathNode::Identifier(name)]
+                if text == &control.to_string() && name == "a"));
+    }
+    let quoted = "\"a\tb\nc\rd\"";
+    assert_eq!(
+        convert(quoted, Format::UnicodeMath, Format::UnicodeMath).unwrap(),
+        quoted
+    );
 }

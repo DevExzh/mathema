@@ -2824,8 +2824,8 @@ fn count_look_ahead_step() {
     }
 }
 
-/// The end of the digits from `start` (a digit) with an optional decimal
-/// point and digits after it, and whether there is a point.
+/// The end of a number starting with a digit or a point followed by a
+/// digit, and whether it contains a point.
 fn number_part(bytes: &[u8], start: usize) -> (usize, bool) {
     count_look_ahead_step();
     let mut i = start;
@@ -4568,13 +4568,16 @@ impl LatexCompactParser {
                 nom::error::ErrorKind::Tag,
             )));
         }
-        if input.as_bytes().first().is_some_and(u8::is_ascii_digit) {
-            // One digit, not the whole number `parse_atom` would read.
+        if matches!(input.as_bytes().first(), Some(b'0'..=b'9' | b'.')) {
+            // One token, even at the start of a decimal (`x^2.5`, `x^.5`).
             if self.check_node_limit() {
                 return Err(nom::Err::Failure(nom::error::Error::new(
                     input,
                     nom::error::ErrorKind::TooLarge,
                 )));
+            }
+            if input.starts_with('.') {
+                return self.parse_symbol_char(input);
             }
             if self.lenient {
                 self.report_split_script_number(input, is_sub);
@@ -4795,6 +4798,11 @@ impl LatexCompactParser {
             Some(b'{') => self.parse_braced_group(input),
             Some(b'\\') => self.parse_command(input),
             Some(b'0'..=b'9') => self.parse_number(input),
+            // Only an adjacent digit starts a decimal. Across whitespace
+            // the point falls through to the ordinary symbol below.
+            Some(b'.') if input.as_bytes().get(1).is_some_and(u8::is_ascii_digit) => {
+                self.parse_number(input)
+            },
             Some(b'-' | b'*' | b'\'') if self.in_operator_name => {
                 // amsopn assigns these literal character codes in the
                 // operator font; an apostrophe here is not a prime field.
@@ -4932,7 +4940,7 @@ impl LatexCompactParser {
         Ok((rest, self.resolve_infix_fraction(ids)))
     }
 
-    /// Parse a number: sequence of digits with optional decimal point.
+    /// Parse digits with an optional decimal point, including `.5`.
     ///
     /// Hand-rolled byte scan replaces nom `recognize(tuple(...))` to avoid
     /// combinator overhead on the hot path.
@@ -4958,7 +4966,6 @@ impl LatexCompactParser {
             ));
         }
         let bytes = input.as_bytes();
-        // We know bytes[0] is a digit from byte dispatch.
         let (first, mut point) = number_part(bytes, 0);
         // The parts after the first that join it: their starts and ends.
         let mut parts: SmallVec<[(usize, usize); 4]> = SmallVec::new();

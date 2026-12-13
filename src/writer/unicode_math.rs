@@ -9,6 +9,7 @@ use crate::ast::style::MathStyle;
 use crate::ast::visit::trusted::{CompactVisitor, walk_compact_node};
 use crate::ast::*;
 use crate::error::{Config, Diagnostic, DiagnosticKind, Result};
+use crate::reader::unicode_math::is_unwritten_control;
 use crate::writer::Writer as MathWriter;
 use crate::writer::limits::OutputLimits;
 
@@ -213,12 +214,29 @@ impl std::ops::Deref for UnicodeOutput<'_> {
     }
 }
 
+/// C1 scalars start with 0xC2 in UTF-8. Accumulate the byte tests
+/// without short-circuiting so the compiler can vectorize long spans.
+fn may_have_control(text: &str) -> bool {
+    text.bytes().fold(false, |found, byte| {
+        found | matches!(byte, 0..=0x1f | 0x7f | 0xc2)
+    })
+}
+
 impl UnicodeSink for UnicodeOutput<'_> {
     fn push(&mut self, value: char) {
-        self.buffer.push(value);
+        if !is_unwritten_control(value) {
+            self.buffer.push(value);
+        }
     }
     fn push_str(&mut self, value: &str) {
-        self.buffer.push_str(value);
+        // Filter before charging the output budget.
+        if may_have_control(value) {
+            for part in value.split(is_unwritten_control) {
+                self.buffer.push_str(part);
+            }
+        } else {
+            self.buffer.push_str(value);
+        }
     }
     fn insert(&mut self, at: usize, value: char) {
         self.edited(at);
@@ -366,11 +384,11 @@ fn join_text_marks(out: &mut OutputBuffer) -> Option<usize> {
         if !marks.as_str().starts_with(CLOSE) || !is_combining_mark(mark.encode_utf8(&mut [0; 4])) {
             continue;
         }
-        let mut before = written[copied..side].chars().rev();
-        let Some(last) = before.next().filter(|&c| starts_text(c)) else {
+        let mut before = written[copied..side].chars();
+        let Some(last) = before.next_back().filter(|&c| starts_text(c)) else {
             continue;
         };
-        if before.next().is_some_and(|c| c == '\\' || starts_text(c)) {
+        if escaped_after(before.as_str()) || before.next_back().is_some_and(starts_text) {
             continue;
         }
         let end = from + mark.len_utf8() + CLOSE.len();
@@ -394,6 +412,12 @@ fn join_text_marks(out: &mut OutputBuffer) -> Option<usize> {
 fn escaped_end(bytes: &[u8], index: usize) -> usize {
     let next = index + 1;
     next + bytes.get(next).map_or(0, |&lead| utf8_len(lead))
+}
+
+/// A pair of backslashes writes one literal backslash. Only an odd one
+/// left over escapes the character after `before`.
+fn escaped_after(before: &str) -> bool {
+    before.bytes().rev().take_while(|&b| b == b'\\').count() % 2 == 1
 }
 
 /// Quote each run of characters the reader keeps as text that is written
@@ -579,16 +603,16 @@ fn prefix_starts_text(c: char, before: &str, after: &str) -> bool {
         // what precedes (an operator takes the space after it, `∑ ┬i`, and
         // so may a script after one, `∫^(′) ┬x`): only nothing or an
         // opening bracket surely gives it no base.
-        '┬' | '┴' => before
-            .trim_end()
-            .chars()
-            .next_back()
-            .is_none_or(|previous| {
+        '┬' | '┴' => {
+            // An escaped opening bracket is itself the base (\(┴⎴).
+            let mut chars = before.trim_end().chars();
+            chars.next_back().is_none_or(|previous| {
                 matches!(
                     previous,
                     '(' | '[' | '{' | '〖' | '&' | '@' | '/' | '^' | '_'
-                )
-            }),
+                ) && !escaped_after(chars.as_str())
+            })
+        },
         _ => false,
     }
 }
@@ -634,6 +658,34 @@ impl UnicodeSink for OutputBuffer {
 /// Classifies a compact node that the UnicodeMath writer cannot fully or
 /// round-trippably represent. UnicodeMath is a lossy linear notation.
 fn unicode_math_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
+    let control = |sid| {
+        let text = arena.str_val(sid);
+        if may_have_control(text) {
+            text.chars().find(|&c| is_unwritten_control(c))
+        } else {
+            None
+        }
+    };
+    let dropped = match *node {
+        CompactNode::Text(_, sid)
+        | CompactNode::Symbol(_, sid)
+        | CompactNode::Identifier(sid)
+        | CompactNode::Number(sid)
+        | CompactNode::Middle(sid)
+        | CompactNode::UndefinedCommand { name: sid, .. }
+        | CompactNode::Operator { name: sid, .. } => control(sid),
+        CompactNode::Fenced { open, close, .. } => control(open).or_else(|| control(close)),
+        CompactNode::Nary { op, .. } | CompactNode::Accent { accent: op, .. } => {
+            is_unwritten_control(op).then_some(op)
+        },
+        _ => None,
+    };
+    if let Some(c) = dropped {
+        return Some(format!(
+            "UnicodeMath dropped the control character U+{:04X}",
+            c as u32
+        ));
+    }
     match node {
         CompactNode::Text(style, sid) => text_style_loss(*style, arena.str_val(*sid)),
         // UTN #28 has one fraction of each bar (`/`, `¦`), in the style
@@ -1193,6 +1245,20 @@ impl UnicodeMathLossVisitor {
                     });
                 },
                 _ => {},
+            }
+            // A grouped point reads back as ordinary, including when it
+            // is the body of an n-ary operator. Still report its limits.
+            if grouped_point_c(arena, id, &ids[index + 1..]) {
+                let mut node = arena.node(id);
+                while let CompactNode::Nary { sub, sup, body, .. } = *node {
+                    node = arena.node(body);
+                    for limit in [sub, sup] {
+                        if limit.is_some() {
+                            self.visit_node(arena, limit);
+                        }
+                    }
+                }
+                continue;
             }
             self.visit_node(arena, id);
         }
@@ -2398,14 +2464,15 @@ fn ordinary_middle(glyph: &str) -> Option<char> {
 #[cold]
 #[inline(never)]
 fn write_lone_middle(out: &mut dyn UnicodeSink, glyph: &str) {
-    let mut tail = out.chars().rev();
-    if tail.next().is_some_and(starts_text) {
-        let before = tail.next();
-        if before == Some('\\') {
-            // A literal: the glyph goes between null sides below.
-        } else if is_combining_mark(glyph) && !before.is_some_and(starts_text) {
+    let mut tail = out.chars();
+    if tail.next_back().is_some_and(starts_text) {
+        let before = tail.as_str();
+        if is_combining_mark(glyph)
+            && !escaped_after(before)
+            && !tail.next_back().is_some_and(starts_text)
+        {
             out.wrote_text_mark();
-        } else {
+        } else if !before.ends_with('\\') {
             out.push_str(glyph);
             return;
         }
@@ -2474,6 +2541,7 @@ fn marks_previous(c: char) -> bool {
 fn starts_text(c: char) -> bool {
     use crate::reader::unicode_math::{is_explicit_delimiter, is_literal_delimiter, reads_as_text};
     !c.is_ascii()
+        && !is_unwritten_control(c)
         && !is_literal_delimiter(c)
         && !is_explicit_delimiter(c)
         // No symbol of the table is read as text.
@@ -2719,16 +2787,21 @@ fn write_quoted_text(out: &mut dyn UnicodeSink, text: &str) {
         out.push(ZERO_WIDTH_SPACE);
         return;
     }
+    if text.chars().all(is_unwritten_control) {
+        return;
+    }
     let start = out.len();
     open_quote(out);
     // Only the two ASCII escape characters need individual writes.
     // Copy the other spans directly, even for a multi-megabyte operand.
     let mut from = 0;
-    for (at, byte) in text.bytes().enumerate() {
-        if matches!(byte, b'"' | b'\\') {
-            out.push_str(&text[from..at]);
-            out.push('\\');
-            from = at;
+    if text.as_bytes().contains(&b'"') || text.as_bytes().contains(&b'\\') {
+        for (at, byte) in text.bytes().enumerate() {
+            if matches!(byte, b'"' | b'\\') {
+                out.push_str(&text[from..at]);
+                out.push('\\');
+                from = at;
+            }
         }
     }
     out.push_str(&text[from..]);
@@ -2939,6 +3012,9 @@ fn write_styled_children(
             },
             _ => write_node(out, child, current_style),
         }
+        if grouped_point(child, &children[index + 1..]) {
+            group_point(out);
+        }
         separate_after_script(
             out,
             start,
@@ -3022,6 +3098,13 @@ fn write_styled_run<'a>(
     texts: impl Iterator<Item = (TextStyle, &'a str)>,
     quoted: bool,
 ) -> bool {
+    // Avoid an empty pair of quotes when every character was dropped.
+    let mut texts = texts
+        .skip_while(|(_, s)| s.chars().all(is_unwritten_control))
+        .peekable();
+    if texts.peek().is_none() {
+        return false;
+    }
     let start = out.len();
     if quoted {
         open_quote(out);
@@ -3541,11 +3624,11 @@ fn close_radical(out: &mut dyn UnicodeSink, start: usize) {
     }
 }
 
-// Operator names, and numbers supplied through the AST API, are
-// written verbatim. A separator in one can change a matrix's shape.
+// Operator names are written verbatim. A separator in one can change
+// a matrix's shape.
 #[inline]
 fn write_verbatim(out: &mut dyn UnicodeSink, name: &str) {
-    // Most names and numbers hold only letters, digits and points.
+    // Most names hold only letters, digits and points.
     if name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.') {
         out.push_str(name);
     } else {
@@ -3570,7 +3653,7 @@ fn write_node(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
         return;
     }
     match node {
-        MathNode::Number(s) => write_verbatim(out, s),
+        MathNode::Number(s) => push_word(out, s),
         MathNode::Identifier(s) => write_identifier(out, s),
         MathNode::Operator(attr) => write_verbatim(out, &attr.name),
         // A literal solidus is quoted: `/` alone is the fraction operator
@@ -4058,7 +4141,7 @@ fn write_structured_nodes_with_style(
     let mut last = None;
     let mut edge = OperandEdge::Break;
     let mut identifier_run = String::new();
-    for node in nodes {
+    for (index, node) in nodes.iter().enumerate() {
         if let MathNode::StyleSwitch(value) = node {
             if !identifier_run.is_empty() {
                 write_structured_identifier_run(out, &identifier_run);
@@ -4094,6 +4177,9 @@ fn write_structured_nodes_with_style(
         }
         let start = out.len();
         write_structured_content(out, node, current_style);
+        if grouped_point(node, &nodes[index + 1..]) {
+            group_point(out);
+        }
         let current = operand_edge(select_mathchoice(node, current_style));
         separate_following_operand(
             out,
@@ -4695,9 +4781,7 @@ use crate::reader::unicode_math::{
 /// (`x(`, `☃`).
 fn takes_prime_after(node: &MathNode) -> bool {
     match node {
-        MathNode::Identifier(name) => takes_prime_after_name(name),
-        // The heap writer writes a number bare (`(`, not `\(`).
-        MathNode::Number(digits) => !recovers_text(digits),
+        MathNode::Identifier(name) | MathNode::Number(name) => takes_prime_after_name(name),
         MathNode::Symbol(_, glyph) => !is_prime_run(glyph) && takes_prime_after_name(glyph),
         // What is written as its last node ends as that does, if that
         // recovers text.
@@ -6392,6 +6476,9 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
         } else {
             write_node(out, node, current_style);
         }
+        if grouped_point(selected, &nodes[index + 1..]) {
+            group_point(out);
+        }
         // A group of switches, written as nothing, leaves it.
         after_operator_nary = prime_grouped
             || is_operator_nary(selected)
@@ -6461,6 +6548,7 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
         track_word(out, &mut word, start, identifier);
         if matches!(selected, MathNode::PreScripts { .. })
             && let Some(letter) = prescripted_letter(selected, current_style)
+            && out.ends_with(letter)
         {
             word = Some(out.len() - letter.len());
         }
@@ -6606,13 +6694,11 @@ fn separate_following_operand(
     let previous_operator = (alphanumeric || signed || first == '.') && previous_operator();
     // Adjacent numbers would read as one (`1 12′` is not `112′`, `𝟏 𝟐` is
     // not `𝟏𝟐`, `0 .1′` is not `0.1′`, `2. 5′` is not `2.5′`, `b. .5′` is
-    // not `b..5′`), as the reader's number lexer says. An ordinary point
-    // before digits starts their number, as TeX reads it the same
-    // (`x=.25`); a point of punctuation is set apart (`separate_point`).
+    // not `b..5′`), as the reader's number lexer says. A separate
+    // ordinary point before a number is already grouped (`〖.〗5`).
     let digits = out.number_across(start).is_some_and(|taken| {
-        // An ordinary point, written alone, goes into a number with the
-        // digits next to it, as TeX reads it the same (`x=.25`, and `1.5` of
-        // `1`, `.` and `5`, and `2._x`); a point of punctuation does not
+        // A point still written bare can join an adjacent number
+        // (`2._x`). A point of punctuation does not
         // (`.5 .(2)`, and see `separate_point`), nor a number that starts
         // with its point (`b. .5′`).
         // A bound or an accent on the digits would go on the number
@@ -6671,6 +6757,46 @@ fn separate_following_operand(
         || sign;
     if joins && !out[..start].ends_with(' ') {
         out.insert(start, ' ');
+    }
+}
+
+/// A number that would absorb a bare point. Syntax in a number is quoted.
+fn starts_with_digit(number: &str) -> bool {
+    number.as_bytes().first().is_some_and(u8::is_ascii_digit) && !quotes_name(number)
+}
+
+/// A point stored separately from the digits is an ordinary symbol. A
+/// blank would turn it into punctuation. The point may itself be the
+/// preceding operator's body (`\sum {.}5`).
+fn grouped_point(node: &MathNode, following: &[impl std::borrow::Borrow<MathNode>]) -> bool {
+    let mut point = node;
+    while let MathNode::Nary { op, body, .. } = point
+        && is_nary_char(*op)
+    {
+        point = body;
+    }
+    matches!(point, MathNode::Symbol(SymbolKind::Ordinary, glyph) if glyph == ".")
+        && matches!(following.first().map(std::borrow::Borrow::borrow),
+            Some(MathNode::Number(n)) if starts_with_digit(n))
+}
+
+fn grouped_point_c(arena: &AstArena, id: NodeId, following: &[NodeId]) -> bool {
+    let mut point = arena.node(id);
+    while let CompactNode::Nary { op, body, .. } = *point
+        && is_nary_char(op)
+    {
+        point = arena.node(body);
+    }
+    matches!(*point, CompactNode::Symbol(SymbolKind::Ordinary, sid) if arena.str_val(sid) == ".")
+        && matches!(following.first().map(|&next| arena.node(next)),
+            Some(CompactNode::Number(sid)) if starts_with_digit(arena.str_val(*sid)))
+}
+
+fn group_point(out: &mut dyn UnicodeSink) {
+    if !out.stopped() && out.ends_with('.') {
+        let start = out.len() - 1;
+        out.insert(start, '〖');
+        out.close_list('〗', start, OperandKind::Invisible);
     }
 }
 
@@ -7664,6 +7790,9 @@ fn write_styled_children_c(
             ),
             _ => write_node_c(out, arena, child_id, current_style),
         }
+        if grouped_point_c(arena, child_id, &children[index + 1..]) {
+            group_point(out);
+        }
         // A script on nothing followed by more would lead it (`〖〗^2"t"`
         // is a prescript of `t`), as in a list (see `grouped_scripts`).
         if out[start..].starts_with("〖〗")
@@ -7698,7 +7827,7 @@ fn write_node_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
         return;
     }
     match *arena.node(id) {
-        CompactNode::Number(sid) => write_verbatim(out, arena.str_val(sid)),
+        CompactNode::Number(sid) => push_word(out, arena.str_val(sid)),
         CompactNode::Identifier(sid) => write_identifier(out, arena.str_val(sid)),
         CompactNode::Operator { name, .. } => write_verbatim(out, arena.str_val(name)),
         // A literal solidus is quoted: `/` alone is the fraction operator
@@ -8199,7 +8328,8 @@ fn write_structured_nodes_c_with_style(
     let mut last = None;
     let mut edge = OperandEdge::Break;
     let mut identifier_run = String::new();
-    for &id in arena.children(span) {
+    let children = arena.children(span);
+    for (index, &id) in children.iter().enumerate() {
         if let CompactNode::StyleSwitch(value) = *arena.node(id) {
             if !identifier_run.is_empty() {
                 write_structured_identifier_run(out, &identifier_run);
@@ -8235,6 +8365,9 @@ fn write_structured_nodes_c_with_style(
         }
         let start = out.len();
         write_structured_content_c(out, arena, id, current_style);
+        if grouped_point_c(arena, id, &children[index + 1..]) {
+            group_point(out);
+        }
         let current = operand_edge_c(arena, select_mathchoice_c(arena, id, current_style));
         separate_following_operand(
             out,
@@ -9136,6 +9269,9 @@ fn write_nodes_c_tracking(
         } else {
             write_node_c(out, arena, selected, current_style);
         }
+        if grouped_point_c(arena, selected, &children[index + 1..]) {
+            group_point(out);
+        }
         after_operator_nary = if after_operator_nary {
             stays_after_operator_nary_c(arena, selected, prime_grouped)
         } else {
@@ -9222,6 +9358,7 @@ fn write_nodes_c_tracking(
         track_word(out, &mut word, start, identifier);
         if matches!(node, CompactNode::PreScripts { .. })
             && let Some(letter) = prescripted_letter_c(arena, selected, current_style)
+            && out.ends_with(letter)
         {
             word = Some(out.len() - letter.len());
         }
