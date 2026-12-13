@@ -2567,7 +2567,7 @@ fn braces_over_operators_take_labels() {
             r"\underbrace{x}\nolimits_n",
             r"\mathop{\underbrace{x}}\nolimits_n",
         ),
-        (r"\underset{n}{\underbrace{x}}", r"\underbrace{x}_n"),
+        (r"\underset{n}{\underbrace{x}}", r"{\underbrace{x}_n}"),
         (r"\overset{⏞}{x}", r"\overbrace{x}"),
     ] {
         assert_eq!(mathema::convert(source, LaTeX, LaTeX).unwrap(), latex);

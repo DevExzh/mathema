@@ -18,11 +18,9 @@ mod decimal;
 /// Explicit lengths: the rule thickness of a fraction.
 pub mod length;
 mod limits;
-#[cfg(feature = "render")]
-pub(crate) use limits::stack_decoration_math;
 pub(crate) use limits::{
     Decoration, brace_side, brace_side_math, decoration, is_limit_operator, is_limit_operator_math,
-    stack_decoration,
+    stack_decoration, stack_decoration_math,
 };
 /// Structural normalization passes over the AST.
 pub mod normalize;

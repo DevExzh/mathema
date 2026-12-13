@@ -370,6 +370,10 @@ fn an_explicit_stack_on_a_brace_is_ordinary_but_its_limits_are_not() {
         for (latex, expected) in [
             (r"a\underset{o}{\overbrace{x}}b", 27.57773),
             (r"a\overset{o}{\underbrace{x}}b", 27.57773),
+            (r"a\overset{o}{\overbrace{x}}b", 27.57773),
+            (r"a\underset{o}{\underbrace{x}}b", 27.57773),
+            (r"a\overbrace{x}^o b", 30.91098),
+            (r"a\underbrace{x}_o b", 30.91098),
             (r"a\overbrace{x}_o b", 30.91098),
             (r"a\mathop{\overbrace{x}}\limits_o b", 30.91098),
         ] {

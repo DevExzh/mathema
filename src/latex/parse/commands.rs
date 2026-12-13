@@ -107,7 +107,7 @@ impl LatexCompactParser {
         Ok((
             input,
             self.arena.push_node(CompactNode::Boxed {
-                content: arg_id,
+                content: crate::ast::atoms::ungroup_brace_label(&self.arena, arg_id),
                 bg_color: empty_sid,
                 border_color: empty_sid,
                 shape: BoxShape::Framed,

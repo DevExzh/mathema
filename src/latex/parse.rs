@@ -5106,6 +5106,11 @@ impl LatexCompactParser {
     /// bounds how deep a debug build nests.
     #[inline(never)]
     fn class_atom(&mut self, atom_type: MathAtomType, content: NodeId) -> NodeId {
+        let ungrouped = crate::ast::atoms::ungroup_brace_label(&self.arena, content);
+        if atom_type == MathAtomType::Ord && ungrouped != content {
+            return content;
+        }
+        let content = ungrouped;
         self.glyph_run_symbol(atom_type, content)
             .unwrap_or_else(|| {
                 self.arena
@@ -7404,7 +7409,7 @@ impl LatexCompactParser {
         });
         // amsmath's \binrel@@ groups a brace in \underset or \overset.
         // A limit on the brace itself (\overbrace{x}_o) stays an operator.
-        if name != "stackrel" && crate::ast::atoms::opposite_brace_label(&self.arena, stack) {
+        if name != "stackrel" && crate::ast::atoms::brace_label(&self.arena, stack) {
             let ordinary = self.arena.push_node(CompactNode::MathAtom {
                 atom_type: MathAtomType::Ord,
                 content: stack,

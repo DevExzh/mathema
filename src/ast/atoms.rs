@@ -192,16 +192,14 @@ pub(crate) fn nary_body_atom_c(
     .1
 }
 
-/// A label on the side opposite a brace, which the LaTeX writer spells
-/// with \underset or \overset. On the brace side it writes a limit.
-pub(crate) fn opposite_brace_label(arena: &AstArena, stack: NodeId) -> bool {
-    use crate::ast::AccentPosition;
-    let (base, opposite) = match *arena.node(stack) {
-        CompactNode::Underscript { base, .. } => (base, AccentPosition::Above),
-        CompactNode::Overscript { base, .. } => (base, AccentPosition::Below),
-        _ => return false,
+/// A label on a curly brace, excluding a second decoration and wide brackets.
+/// amsmath's \overset and \underset make an ordinary atom on either side.
+pub(crate) fn brace_label(arena: &AstArena, stack: NodeId) -> bool {
+    let (CompactNode::Underscript { base, .. } | CompactNode::Overscript { base, .. }) =
+        *arena.node(stack)
+    else {
+        return false;
     };
-    // Restrict this to curly braces. Wide brackets also take limits.
     matches!(
         arena.node(base),
         CompactNode::Overscript { .. }
@@ -210,8 +208,49 @@ pub(crate) fn opposite_brace_label(arena: &AstArena, stack: NodeId) -> bool {
                 accent: '⏞' | '⏟',
                 ..
             }
-    ) && crate::ast::brace_side(arena, base) == Some(opposite)
+    ) && crate::ast::brace_side(arena, base).is_some()
         && crate::ast::stack_decoration(arena, stack).is_none()
+}
+
+/// Heap counterpart of [`brace_label`].
+pub(crate) fn brace_label_math(stack: &crate::ast::MathNode) -> bool {
+    use crate::ast::MathNode;
+    let (MathNode::Underscript { base, .. } | MathNode::Overscript { base, .. }) = stack else {
+        return false;
+    };
+    matches!(
+        &**base,
+        MathNode::Overscript { .. }
+            | MathNode::Underscript { .. }
+            | MathNode::Accent {
+                accent: '⏞' | '⏟',
+                ..
+            }
+    ) && crate::ast::brace_side_math(base).is_some()
+        && crate::ast::stack_decoration_math(stack).is_none()
+}
+
+/// The LaTeX writer spells an opposite-side label as \underset or \overset
+/// even for an ungrouped limit. On the brace side it writes a limit.
+pub(crate) fn opposite_brace_label(arena: &AstArena, stack: NodeId) -> bool {
+    use crate::ast::AccentPosition;
+    let (base, opposite) = match *arena.node(stack) {
+        CompactNode::Underscript { base, .. } => (base, AccentPosition::Above),
+        CompactNode::Overscript { base, .. } => (base, AccentPosition::Below),
+        _ => return false,
+    };
+    brace_label(arena, stack) && crate::ast::brace_side(arena, base) == Some(opposite)
+}
+
+/// An enclosing class or box already groups a labelled brace.
+pub(crate) fn ungroup_brace_label(arena: &AstArena, id: NodeId) -> NodeId {
+    match *arena.node(id) {
+        CompactNode::MathAtom {
+            atom_type: MathAtomType::Ord,
+            content,
+        } if arena.attrs(id).is_none() && brace_label(arena, content) => content,
+        _ => id,
+    }
 }
 
 /// Whether scripts on `base` are written on a group around it, which TeX
