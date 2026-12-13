@@ -244,6 +244,63 @@ fn faults_are_found() {
     assert!(fault(via, &failed).is_some());
 }
 
+#[test]
+fn writer_faults_are_not_refusals() {
+    let config = Config::default();
+    for message in [
+        "invalid MathML UTF-8: example",
+        "MathML output contained invalid UTF-8: example",
+        "unknown writer error",
+    ] {
+        let error = Error::Unsupported(message.into());
+        for format in [
+            Format::MathML,
+            Format::Mtef,
+            Format::Omml,
+            Format::UnicodeMath,
+        ] {
+            assert!(
+                !support::refused("x", format, &config, &error),
+                "{format:?}: {error}"
+            );
+        }
+    }
+    let error = Error::mtef_write("unreadable output".into());
+    assert!(!support::refused("x", Format::Mtef, &config, &error));
+}
+
+#[test]
+fn first_conversion_skips_unreadable_input_and_documented_limits() {
+    let strict = Config::default();
+    let short = strict.with_max_output_bytes(Some(1));
+    for route in [Route::Via(Format::MathML), Route::Within(Format::MathML)] {
+        assert!(trips(r"\frac{a", route, &strict).is_none());
+        assert!(trips("x", route, &short).is_none());
+    }
+    let error = Error::latex_parse("unexpected parse failure".into(), None);
+    assert!(!support::refused("x", Format::MathML, &strict, &error));
+}
+
+#[test]
+fn only_known_mtef_constructs_refuse_the_first_write() {
+    let strict = Config::default();
+    let lenient = Config::default().with_strictness(Strictness::Lenient);
+    let matrix = format!(r"\begin{{matrix}}{}x\end{{matrix}}", "x&".repeat(255));
+    for input in [r"\char130", "🙂", "𝔸", &matrix] {
+        mathema::from_latex_with(input, &strict).unwrap();
+        let error = convert_with(input, Format::LaTeX, Format::Mtef, &strict).unwrap_err();
+        assert!(matches!(error, Error::Unsupported(_)), "{error}");
+        assert!(!support::refused(input, Format::MathML, &strict, &error));
+        assert_eq!(
+            support::refused(input, Format::Mtef, &lenient, &error),
+            input == matrix
+        );
+        for route in [Route::Via(Format::Mtef), Route::Within(Format::Mtef)] {
+            assert!(trips(input, route, &strict).is_none(), "{route:?}: {error}");
+        }
+    }
+}
+
 /// Found by fuzzing: nested `\SIrange` and `\qtylist` read leniently as a
 /// tree of 81,910 nodes. Inlining its rows would overflow one list.
 /// Refuse the first write, before the round trip has started.
@@ -264,6 +321,7 @@ fn unicode_math_refuses_an_unrepresentable_list_on_the_first_write() {
         ),
         "{error}"
     );
+    assert!(trips(input, Route::Via(Format::UnicodeMath), &lenient).is_none());
 }
 
 /// A route may change its output until the trip it settles by. A size limit
