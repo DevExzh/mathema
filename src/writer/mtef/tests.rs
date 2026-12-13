@@ -1012,11 +1012,38 @@ fn leading_script_in_a_dirac_slot_precedes_its_base() {
 }
 
 #[test]
-fn cjk_variables_use_the_variable_style() {
+fn cjk_variables_use_an_explicit_far_east_font() {
     let result = crate::from_mathml("<math><mi>中</mi><mo>=</mo><mn>1</mn></math>").unwrap();
-    let data = result.to_mtef_bytes(&MtefWriteOptions::default()).unwrap();
-    assert!(data.windows(5).any(|w| w == [0x02, 0x00, 0x83, 0x2D, 0x4E]));
-    assert!(crate::from_mtef_bytes(&data).is_ok());
+    for options in [MtefWriteOptions::default(), v3()] {
+        let data = result.to_mtef_bytes(&options).unwrap();
+        // Explicit typeface -1, italic like a variable, with 中 as its MTCode.
+        let records: &[u8] = if options.v5() {
+            assert!(data.windows(9).any(|w| w == b"\x11\x06SimSun\0"));
+            &[8, 5, 2, 2, 0, 127, 0x2D, 0x4E]
+        } else {
+            b"\x08\x01\x02SimSun\0\x02\x7f\x2d\x4e"
+        };
+        assert!(data.windows(records.len()).any(|w| w == records));
+        let back = crate::from_mtef_bytes(&data).unwrap();
+        assert_eq!(back.to_mathml().unwrap(), result.to_mathml().unwrap());
+        assert_eq!(back.to_mtef_bytes(&options).unwrap(), data);
+    }
+}
+
+#[test]
+fn cjk_variables_share_simsun_with_text_even_before_an_alphabet() {
+    let options = MtefWriteOptions::default();
+    let original =
+        crate::from_latex(r"中\mathfrak{A}\mathbf{中}\mathrm{x}\mathrm{中}\text{中}中").unwrap();
+    let data = original.to_mtef_bytes(&options).unwrap();
+    // The two Euclid definitions move SimSun to font 7, encoding 8.
+    assert!(data.windows(9).any(|w| w == b"\x11\x08SimSun\0"));
+    for style in [0, 1, 2] {
+        assert_eq!(data.windows(3).filter(|w| *w == [8, 7, style]).count(), 1);
+    }
+    let back = crate::from_mtef_bytes(&data).unwrap();
+    assert_eq!(back.to_mathml().unwrap(), original.to_mathml().unwrap());
+    assert_eq!(back.to_mtef_bytes(&options).unwrap(), data);
 }
 
 #[test]
@@ -1027,6 +1054,13 @@ fn cjk_variables_stay_out_of_text_and_operator_bodies() {
         "硒",
         r"\text{a硒硒}硒\text{硒}",
         r"\int\nolimits 磢硒",
+        r"\hat{中}中'中_2",
+        r"\mathbf{中}\mathrm{中}\boldsymbol{中}",
+        r"\mathbf{x中y}^2",
+        r"\mathrm{中x中}_i",
+        r"\boldsymbol{x中y}",
+        r"\mathbf{中1}",
+        r"\mathbf{x}\mathbf{中}^2",
     ] {
         let original = crate::from_latex(input).unwrap();
         for options in [MtefWriteOptions::default(), v3()] {
