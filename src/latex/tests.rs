@@ -4176,6 +4176,75 @@ fn bussproofs_unary_chain_with_label() {
 }
 
 #[test]
+fn bussproofs_deep_chains_on_a_small_stack() {
+    std::thread::Builder::new()
+        .stack_size(1536 * 1024)
+        .spawn(|| {
+            let unary = r"\UnaryInfC{b}".repeat(3000);
+            let binary = r"\AXC{b}\BIC{c}".repeat(3000);
+            // The width walk can also start deep inside axiom arguments.
+            let nested = super::parse::MAX_PARSE_DEPTH as usize - 2;
+            for proof in [
+                format!(r"\begin{{prooftree}}\AxiomC{{a}}{unary}\end{{prooftree}}"),
+                format!(r"\AXC{{a}}{binary}\DisplayProof"),
+                format!(
+                    r"{}\AxiomC{{a}}{unary}\DP{}",
+                    r"\AxiomC{".repeat(nested),
+                    r"}\DisplayProof".repeat(nested),
+                ),
+            ] {
+                assert!(matches!(
+                    crate::from_latex(&proof),
+                    Err(Error::LimitExceeded {
+                        kind: LimitKind::Depth,
+                        limit: crate::ast::MAX_AST_DEPTH,
+                    })
+                ));
+                let lenient = Config::default().with_strictness(Strictness::Lenient);
+                let parsed = crate::from_latex_with(&format!("x+{proof}+y"), &lenient).unwrap();
+                let [warning] = parsed.diagnostics() else {
+                    panic!("expected a single proof depth diagnostic");
+                };
+                assert_eq!(warning.kind, crate::DiagnosticKind::Warning);
+                assert!(warning.message.contains("depth"));
+                let ml = parsed.to_mathml().unwrap();
+                assert!(ml.contains("<mi>x</mi>") && ml.contains("<mi>y</mi>"));
+                #[cfg(feature = "render")]
+                parsed.to_svg().unwrap();
+                #[cfg(feature = "raster")]
+                parsed.to_png().unwrap();
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn bussproofs_respects_configured_tree_depth() {
+    let config = Config::default().with_max_depth(3);
+    // The two premises share a row, under the array and its cell.
+    crate::from_latex_with(r"\AXC{a}\AXC{b}\BIC{c}\DP", &config).unwrap();
+    for proof in [
+        r"\AXC{a}\UIC{b}\UIC{c}\DP",
+        r"\AXC{a}\UIC{b}\UIC{c}\UIC{d}\DP",
+        r"\AXC{a}\doubleLine\UIC{b}\DP",
+    ] {
+        assert!(matches!(
+            crate::from_latex_with(proof, &config),
+            Err(Error::LimitExceeded {
+                kind: LimitKind::Depth,
+                limit: 3,
+            })
+        ));
+        let lenient = config.with_strictness(Strictness::Lenient);
+        let parsed = crate::from_latex_with(proof, &lenient).unwrap();
+        assert_eq!(parsed.diagnostics().len(), 1);
+        assert!(parsed.diagnostics()[0].message.contains("depth limit of 3"));
+    }
+}
+
+#[test]
 fn bussproofs_inline_display_proof() {
     use crate::convert::from_latex;
     let r = from_latex(r"\AxiomC{A}\UnaryInfC{B}\DisplayProof").unwrap();

@@ -85,6 +85,15 @@ fn boundary(extra: usize, operand: char) -> Vec<(&'static str, Source, Vec<u8>)>
             Latex,
             text(nested(r"\begin{matrix}", &id, r"\end{matrix}", 64)),
         ),
+        // Each inference nests the preceding proof under an array and a cell.
+        (
+            "LaTeX prooftree",
+            Latex,
+            text(format!(
+                r"\begin{{prooftree}}\AxiomC{{{operand}}}{}\end{{prooftree}}",
+                r"\UnaryInfC{y}".repeat(MAX_AST_DEPTH / 2 + extra)
+            )),
+        ),
         (
             "UnicodeMath (",
             UnicodeMath,
