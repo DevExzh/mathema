@@ -13,6 +13,13 @@ with `Error::LimitExceeded { kind: LimitKind::ListLength, .. }`. Plain brace
 groups and `<mrow>` are flattened into their row and do not help; split the
 formula, or wrap parts in a construct that is kept, such as `\mathord{...}`.
 
+The LaTeX reader checks `max_depth` across the entire expression. Each
+`\UnaryInfC` in a `prooftree` adds two levels (an array and a cell). With
+single-letter premises and conclusions, 64 steps fit at the default limit.
+Adding a 65th step or placing the 64-step proof inside `\frac` returns
+`Error::LimitExceeded` with `LimitKind::Depth` in both `Strict` and `Lenient`
+mode.
+
 ## Application-built ASTs
 
 An application can build a compact arena (`AstArena`, `CompactExpr`) or a

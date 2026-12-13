@@ -4175,6 +4175,22 @@ fn bussproofs_unary_chain_with_label() {
     assert!(ml.contains("<mspace"), "missing inference rule:\n{ml}");
 }
 
+#[track_caller]
+fn assert_bussproofs_depth_error(input: &str, config: &Config) {
+    let result = crate::from_latex_with(input, config);
+    assert!(
+        matches!(
+            result,
+            Err(Error::LimitExceeded {
+                kind: LimitKind::Depth,
+                limit,
+            }) if limit == config.effective_max_depth()
+        ),
+        "expected a depth error in {:?}, got {result:?}",
+        config.strictness
+    );
+}
+
 #[test]
 fn bussproofs_deep_chains_on_a_small_stack() {
     std::thread::Builder::new()
@@ -4193,26 +4209,10 @@ fn bussproofs_deep_chains_on_a_small_stack() {
                     r"}\DisplayProof".repeat(nested),
                 ),
             ] {
-                assert!(matches!(
-                    crate::from_latex(&proof),
-                    Err(Error::LimitExceeded {
-                        kind: LimitKind::Depth,
-                        limit: crate::ast::MAX_AST_DEPTH,
-                    })
-                ));
-                let lenient = Config::default().with_strictness(Strictness::Lenient);
-                let parsed = crate::from_latex_with(&format!("x+{proof}+y"), &lenient).unwrap();
-                let [warning] = parsed.diagnostics() else {
-                    panic!("expected a single proof depth diagnostic");
-                };
-                assert_eq!(warning.kind, crate::DiagnosticKind::Warning);
-                assert!(warning.message.contains("depth"));
-                let ml = parsed.to_mathml().unwrap();
-                assert!(ml.contains("<mi>x</mi>") && ml.contains("<mi>y</mi>"));
-                #[cfg(feature = "render")]
-                parsed.to_svg().unwrap();
-                #[cfg(feature = "raster")]
-                parsed.to_png().unwrap();
+                for strictness in [Strictness::Strict, Strictness::Lenient] {
+                    let config = Config::default().with_strictness(strictness);
+                    assert_bussproofs_depth_error(&proof, &config);
+                }
             }
         })
         .unwrap()
@@ -4221,26 +4221,41 @@ fn bussproofs_deep_chains_on_a_small_stack() {
 }
 
 #[test]
+fn bussproofs_default_depth_includes_surrounding_fraction() {
+    let proof = |steps| {
+        format!(
+            r"\begin{{prooftree}}\AxiomC{{a}}{}\end{{prooftree}}",
+            r"\UnaryInfC{b}".repeat(steps)
+        )
+    };
+    // Each inference adds an array and a cell, so 64 steps use all 128 levels.
+    let at_limit = proof(64);
+    let over_limit = proof(65);
+    let in_fraction = format!(r"x+\frac{{{at_limit}}}{{2}}+y");
+    for strictness in [Strictness::Strict, Strictness::Lenient] {
+        let config = Config::default().with_strictness(strictness);
+        let parsed = crate::from_latex_with(&at_limit, &config).unwrap();
+        assert!(parsed.diagnostics().is_empty());
+        assert_bussproofs_depth_error(&over_limit, &config);
+        assert_bussproofs_depth_error(&in_fraction, &config);
+    }
+}
+
+#[test]
 fn bussproofs_respects_configured_tree_depth() {
-    let config = Config::default().with_max_depth(3);
-    // The two premises share a row, under the array and its cell.
-    crate::from_latex_with(r"\AXC{a}\AXC{b}\BIC{c}\DP", &config).unwrap();
-    for proof in [
-        r"\AXC{a}\UIC{b}\UIC{c}\DP",
-        r"\AXC{a}\UIC{b}\UIC{c}\UIC{d}\DP",
-        r"\AXC{a}\doubleLine\UIC{b}\DP",
-    ] {
-        assert!(matches!(
-            crate::from_latex_with(proof, &config),
-            Err(Error::LimitExceeded {
-                kind: LimitKind::Depth,
-                limit: 3,
-            })
-        ));
-        let lenient = config.with_strictness(Strictness::Lenient);
-        let parsed = crate::from_latex_with(proof, &lenient).unwrap();
-        assert_eq!(parsed.diagnostics().len(), 1);
-        assert!(parsed.diagnostics()[0].message.contains("depth limit of 3"));
+    for strictness in [Strictness::Strict, Strictness::Lenient] {
+        let config = Config::default()
+            .with_max_depth(3)
+            .with_strictness(strictness);
+        // The two premises share a row, under the array and its cell.
+        crate::from_latex_with(r"\AXC{a}\AXC{b}\BIC{c}\DP", &config).unwrap();
+        for proof in [
+            r"\AXC{a}\UIC{b}\UIC{c}\DP",
+            r"\AXC{a}\UIC{b}\UIC{c}\UIC{d}\DP",
+            r"\AXC{a}\doubleLine\UIC{b}\DP",
+        ] {
+            assert_bussproofs_depth_error(proof, &config);
+        }
     }
 }
 

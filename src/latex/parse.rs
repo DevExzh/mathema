@@ -9769,7 +9769,7 @@ impl LatexCompactParser {
     /// Parse a `\begin{prooftree} ... \end{prooftree}` environment into a
     /// vertically-stacked proof tree built from [`CompactNode::Array`]
     /// (centered single column) and [`CompactNode::Rule`] inference lines.
-    /// Malformed bodies recover leniently (see [`Self::build_bussproofs`]).
+    /// Missing premises are padded, but resource limits are fatal in both modes.
     fn parse_prooftree_env<'a>(
         &mut self,
         input: &'a str,
@@ -9861,16 +9861,13 @@ impl LatexCompactParser {
                 let (after, arg) = bussproofs_take_arg(rest);
                 let premises = self.buss_premises(&mut stack, arity)?;
                 let concl = self.buss_content(arg.unwrap_or(""))?;
-                let node = match self.buss_make_node(
+                let node = self.buss_make_node(
                     &premises,
                     concl,
                     left_label.take(),
                     right_label.take(),
                     line_style,
-                ) {
-                    Ok(node) => node,
-                    Err(error) => return self.buss_depth_limit(error),
-                };
+                )?;
                 line_style = BussLine::Single;
                 stack.push(node);
                 rest = after;
@@ -9922,30 +9919,7 @@ impl LatexCompactParser {
         if let Some(error) = self.take_resource_error() {
             return Err(error);
         }
-        // The final array, labels, leftover proofs and subtrees with a
-        // fixed width can add levels that buss_width never visits.
-        if let Err(error) = check_compact_depth(&self.arena, node, 0, self.max_depth) {
-            return self.buss_depth_limit(error);
-        }
         Ok(node)
-    }
-
-    /// The caller already consumed the whole proof. Only recover here for
-    /// its assembled depth, leaving parser and arena failures fatal.
-    fn buss_depth_limit(&mut self, error: Error) -> Result<NodeId> {
-        match error {
-            Error::LimitExceeded {
-                kind: crate::error::LimitKind::Depth,
-                limit,
-            } if self.editor_recovery_enabled() => {
-                self.warn_with_code(
-                    format!("omitted proof tree exceeding the nesting depth limit of {limit}"),
-                    DiagnosticCode::ReaderRecovery,
-                );
-                Ok(self.arena.push_node(CompactNode::Row(NodeSpan::EMPTY)))
-            },
-            other => Err(other),
-        }
     }
 
     /// Pop the premises for one inference, padding any missing ones.
