@@ -2087,7 +2087,9 @@ impl<'a> Encoder<'a> {
                     if self.sized && !self.marks_fit(base, sup) {
                         break;
                     }
-                    let Some(kind) = self.primes(sup) else { break };
+                    let Some(kind) = self.primes(base, sup) else {
+                        break;
+                    };
                     kinds.push(kind);
                     current = base;
                 },
@@ -2097,7 +2099,9 @@ impl<'a> Encoder<'a> {
                     if self.sized && !self.marks_fit(base, sup) {
                         break;
                     }
-                    let Some(kind) = self.primes(sup) else { break };
+                    let Some(kind) = self.primes(base, sup) else {
+                        break;
+                    };
                     kinds.push(kind);
                     current = base;
                 },
@@ -2235,7 +2239,18 @@ impl<'a> Encoder<'a> {
 
     /// The prime embellishment a superscript of one, two or three primes is.
     #[inline(always)]
-    fn primes(&self, sup: NodeId) -> Option<u8> {
+    fn primes(&self, base: NodeId, sup: NodeId) -> Option<u8> {
+        // A CHAR embellishment always sits beside the glyph. Leave a
+        // named operator with limits to the template chosen by scripts().
+        if matches!(
+            *self.arena.node(base),
+            CompactNode::Operator {
+                limits: LimitStyle::Default | LimitStyle::AboveBelow,
+                ..
+            }
+        ) {
+            return None;
+        }
         let is_prime = |id: NodeId| self.is_str(id, "\u{2032}");
         let count = match *self.arena.node(sup) {
             CompactNode::Row(span) => {

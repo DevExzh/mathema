@@ -574,6 +574,31 @@ fn named_operator_templates_preserve_bound_placement_and_function_spaces() {
 }
 
 #[test]
+fn a_prime_on_a_named_operator_keeps_its_limit_placement() {
+    for input in [
+        r"\operatorname*{f}^{\prime}",
+        r"\operatorname*{f}^{\prime\prime}",
+        r"\operatorname*{f}\limits^{\prime}",
+        r"\operatorname{f}^{\prime}",
+        r"\operatorname*{f}_n",
+    ] {
+        let original = from_latex(input).unwrap();
+        for version in [MtefVersion::V5, MtefVersion::V3] {
+            let options = MtefWriteOptions::new(version);
+            let bytes = original.to_mtef_bytes(&options).unwrap();
+            let back = from_mtef_bytes(&bytes).unwrap();
+            assert_eq!(back.to_latex().unwrap(), input, "{version:?}");
+            assert_eq!(
+                back.to_mathml().unwrap(),
+                original.to_mathml().unwrap(),
+                "{input}"
+            );
+            assert_eq!(back.to_mtef_bytes(&options).unwrap(), bytes, "{input}");
+        }
+    }
+}
+
+#[test]
 fn mtef5_compound_operator_limits_use_native_bigop_slots() {
     let options = MtefWriteOptions::new(MtefVersion::V5);
     for (input, selector, expected_marker) in [
