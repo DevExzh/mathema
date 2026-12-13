@@ -1245,7 +1245,7 @@ pub fn normalize_compact_expr(expr: &mut CompactExpr) -> crate::error::Result<()
     // example, flattening a list past an arena limit) also leaves the caller's
     // expression untouched on error.
     let graph = super::validate_compact_graph(&expr.arena, expr.roots, super::MAX_AST_DEPTH, None)?;
-    let mut normalized = tree_for_rewrite(expr, graph)?;
+    let mut normalized = tree_for_rewrite(expr, graph.shared)?;
     // The rewrite of a checked tree is a tree within the same limits, so it
     // needs no second check.
     normalize_compact_expr_trusted(&mut normalized)?;

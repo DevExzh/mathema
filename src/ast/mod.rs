@@ -1978,6 +1978,13 @@ fn charge_expansion(expanded: Expansion, capacity: Expansion) -> crate::Result<(
     )
 }
 
+/// Keep the original capacity for mutable walks. Appending copies or
+/// changing links during a walk must not increase its expansion limits.
+pub(crate) struct CheckedGraph {
+    pub(crate) shared: bool,
+    capacity: Expansion,
+}
+
 /// The boundary for an application-built expression (see
 /// [`validate_compact_depth_with`]). Every stored node, live or dead, must
 /// have valid handles and the graph must be acyclic. The roots' expansion
@@ -1995,7 +2002,7 @@ pub(crate) fn validate_compact_graph(
     roots: compact::NodeSpan,
     depth: usize,
     nodes: Option<usize>,
-) -> crate::Result<bool> {
+) -> crate::Result<CheckedGraph> {
     arena.check_limits()?;
     let ids = arena
         .try_children(roots)
@@ -2013,11 +2020,17 @@ pub(crate) fn validate_compact_graph(
             memo.arena.capacity,
         ))?;
         charge_expansion(root.expanded, memo.arena.capacity)?;
-        return Ok(root.shared);
+        return Ok(CheckedGraph {
+            shared: root.shared,
+            capacity: memo.arena.capacity,
+        });
     }
     let (facts, root) = check_compact_graph(arena, roots, ids, depth, nodes)?;
     arena.checked.set(facts, Some(root));
-    Ok(root.shared)
+    Ok(CheckedGraph {
+        shared: root.shared,
+        capacity: facts.capacity,
+    })
 }
 
 /// [`validate_compact_graph`] without the memo.
@@ -2098,7 +2111,7 @@ fn reachable_shared(arena: &arena::AstArena, roots: &[compact::NodeId]) -> bool 
 pub(crate) fn validate_compact_node(
     arena: &arena::AstArena,
     id: compact::NodeId,
-) -> crate::Result<bool> {
+) -> crate::Result<CheckedGraph> {
     arena.check_limits()?;
     check_compact_id(arena, id, true)?;
     let facts = match arena.checked.get(arena) {
@@ -2112,12 +2125,18 @@ pub(crate) fn validate_compact_node(
     // Without a node of two parents every subtree is a tree, so its size is
     // within the stored size and its height within the deepest node's.
     if !facts.multi_parent && facts.capacity.height as usize <= MAX_AST_DEPTH {
-        return Ok(false);
+        return Ok(CheckedGraph {
+            shared: false,
+            capacity: facts.capacity,
+        });
     }
     let (expanded, shared) = subtree_expansion(arena, id);
     check_expansion(expanded, facts.capacity, MAX_AST_DEPTH, None)?;
     charge_expansion(expanded, facts.capacity)?;
-    Ok(shared)
+    Ok(CheckedGraph {
+        shared,
+        capacity: facts.capacity,
+    })
 }
 
 /// The expansion of a subtree of a checked arena, and whether it reaches a
@@ -2328,38 +2347,17 @@ fn check_compact_id(
         .ok_or_else(|| invalid_compact("node reference belongs to another arena"))
 }
 
-fn check_compact_node_data(
-    arena: &arena::AstArena,
-    node: &compact::CompactNode,
-    edges: &mut usize,
-    mut child: impl FnMut(compact::NodeId),
-) -> crate::Result<Expansion> {
+/// Text owned by one node. A fence's separators are counted separately.
+#[inline]
+fn compact_text_bytes(arena: &arena::AstArena, node: &compact::CompactNode) -> crate::Result<u64> {
     use compact::CompactNode;
-    let mut size = Expansion {
-        nodes: 1,
-        ..Expansion::default()
-    };
+    let mut bytes = 0_u64;
     let mut string = |id| -> crate::Result<()> {
         let text = arena
             .try_str_val(id)
             .ok_or_else(|| invalid_compact("string reference belongs to another arena"))?;
-        size.bytes = size.bytes.saturating_add(text.len() as u64);
+        bytes = bytes.saturating_add(text.len() as u64);
         Ok(())
-    };
-    let mut list = |span| -> crate::Result<&[compact::NodeId]> {
-        let ids = arena
-            .try_children(span)
-            .ok_or_else(|| invalid_compact("child span is outside its arena"))?;
-        *edges = edges
-            .checked_sub(ids.len())
-            .ok_or(crate::Error::LimitExceeded {
-                kind: crate::LimitKind::Nodes,
-                limit: crate::error::DEFAULT_MAX_NODES,
-            })?;
-        for &id in ids {
-            check_compact_id(arena, id, true)?;
-        }
-        Ok(ids)
     };
     match *node {
         CompactNode::Number(text) | CompactNode::Identifier(text) | CompactNode::Middle(text) => {
@@ -2368,44 +2366,11 @@ fn check_compact_node_data(
         CompactNode::Operator { name, .. }
         | CompactNode::Symbol(_, name)
         | CompactNode::Text(_, name) => string(name)?,
-        CompactNode::Fenced {
-            open,
-            close,
-            content,
-        } => {
+        CompactNode::Fenced { open, close, .. } => {
             string(open)?;
             string(close)?;
-            for &id in list(content)? {
-                if let compact::CompactNode::Middle(sid) = *arena.node(id) {
-                    string(sid)?;
-                    size.nodes = size.nodes.saturating_add(1);
-                } else {
-                    child(id);
-                }
-            }
         },
-        CompactNode::Row(span) | CompactNode::Styled(_, span) => {
-            list(span)?.iter().for_each(|&id| child(id));
-        },
-        CompactNode::UndefinedCommand { name, arguments } => {
-            string(name)?;
-            list(arguments)?.iter().for_each(|&id| child(id));
-        },
-        CompactNode::Array {
-            col_aligns, cells, ..
-        } => {
-            for &id in list(col_aligns)? {
-                if !matches!(arena.node(id), CompactNode::ColAlign(_)) {
-                    return Err(invalid_compact(
-                        "array alignment is not a column descriptor",
-                    ));
-                }
-                size.nodes = size.nodes.saturating_add(1);
-            }
-            // Missing rectangular slots are no nodes: a reader stores a
-            // ragged or spanning row as it is, and every consumer pads it.
-            list(cells)?.iter().for_each(|&id| child(id));
-        },
+        CompactNode::UndefinedCommand { name, .. } => string(name)?,
         CompactNode::SpannedCell {
             left_boundaries,
             right_boundaries,
@@ -2423,6 +2388,74 @@ fn check_compact_node_data(
             string(border_color)?;
         },
         CompactNode::Color { color, .. } => string(color)?,
+        _ => {},
+    }
+    Ok(bytes)
+}
+
+fn check_compact_node_data(
+    arena: &arena::AstArena,
+    node: &compact::CompactNode,
+    edges: &mut usize,
+    mut child: impl FnMut(compact::NodeId),
+) -> crate::Result<Expansion> {
+    use compact::CompactNode;
+    let mut size = Expansion {
+        nodes: 1,
+        bytes: compact_text_bytes(arena, node)?,
+        ..Expansion::default()
+    };
+    let mut list = |span| -> crate::Result<&[compact::NodeId]> {
+        let ids = arena
+            .try_children(span)
+            .ok_or_else(|| invalid_compact("child span is outside its arena"))?;
+        *edges = edges
+            .checked_sub(ids.len())
+            .ok_or(crate::Error::LimitExceeded {
+                kind: crate::LimitKind::Nodes,
+                limit: crate::error::DEFAULT_MAX_NODES,
+            })?;
+        for &id in ids {
+            check_compact_id(arena, id, true)?;
+        }
+        Ok(ids)
+    };
+    match *node {
+        CompactNode::Fenced { content, .. } => {
+            for &id in list(content)? {
+                let separator = arena.node(id);
+                if matches!(separator, CompactNode::Middle(_)) {
+                    size.bytes = size
+                        .bytes
+                        .saturating_add(compact_text_bytes(arena, separator)?);
+                    size.nodes = size.nodes.saturating_add(1);
+                } else {
+                    child(id);
+                }
+            }
+        },
+        CompactNode::Row(span)
+        | CompactNode::Styled(_, span)
+        | CompactNode::UndefinedCommand {
+            arguments: span, ..
+        } => {
+            list(span)?.iter().for_each(|&id| child(id));
+        },
+        CompactNode::Array {
+            col_aligns, cells, ..
+        } => {
+            for &id in list(col_aligns)? {
+                if !matches!(arena.node(id), CompactNode::ColAlign(_)) {
+                    return Err(invalid_compact(
+                        "array alignment is not a column descriptor",
+                    ));
+                }
+                size.nodes = size.nodes.saturating_add(1);
+            }
+            // Missing rectangular slots are no nodes: a reader stores a
+            // ragged or spanning row as it is, and every consumer pads it.
+            list(cells)?.iter().for_each(|&id| child(id));
+        },
         _ => {},
     }
 

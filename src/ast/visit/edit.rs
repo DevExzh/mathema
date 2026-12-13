@@ -4,6 +4,55 @@ use super::{
     AstArena, CompactExpr, CompactNode, Fault, Level, MAX_AST_DEPTH, NodeId, Target, Walk, run,
 };
 use crate::ast::compact::NodeSpan;
+use crate::ast::{CheckedGraph, Expansion, check_expansion, compact_text_bytes};
+
+/// A hook can attach a previously unreachable DAG. Count each occurrence
+/// before handing it to the hook, using the capacity from the initial check.
+/// No second graph scan is needed, even when the arena grows.
+struct Budget {
+    graph: CheckedGraph,
+    visited: Expansion,
+    error: Option<crate::Error>,
+}
+
+impl Budget {
+    fn new(graph: CheckedGraph) -> Self {
+        Self {
+            graph,
+            visited: Expansion::default(),
+            error: None,
+        }
+    }
+
+    fn enter(&mut self, arena: &AstArena, node: &CompactNode) -> bool {
+        if self.error.is_some() {
+            return false;
+        }
+        let bytes = match compact_text_bytes(arena, node) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.error = Some(error);
+                return false;
+            },
+        };
+        // Separators get their own hook. Column descriptors do not.
+        let nodes = match node {
+            CompactNode::Array { col_aligns, .. } => 1 + u32::from(col_aligns.len()),
+            _ => 1,
+        };
+        self.visited.nodes = self.visited.nodes.saturating_add(nodes);
+        self.visited.bytes = self.visited.bytes.saturating_add(bytes);
+        self.error = check_expansion(self.visited, self.graph.capacity, MAX_AST_DEPTH, None).err();
+        self.error.is_none()
+    }
+
+    fn finish(self, arena: &AstArena) -> crate::Result<()> {
+        if let Some(error) = self.error {
+            return Err(error);
+        }
+        arena.check_limits()
+    }
+}
 
 /// One occurrence of a compact node in a mutable walk.
 ///
@@ -37,9 +86,7 @@ use crate::ast::compact::NodeSpan;
 pub struct CompactEdit<'a> {
     arena: &'a mut AstArena,
     id: NodeId,
-    /// Whether the checked graph shares nodes. Descendants may still be
-    /// shared even after we have copied the current node.
-    shared: bool,
+    budget: &'a mut Budget,
     /// False for an in-place root, a tree, or an already detached node.
     detach: bool,
 }
@@ -95,8 +142,10 @@ impl CompactEdit<'_> {
 ///
 /// Children are read when the hook calls [`walk_compact_node_mut`], after
 /// any edits it has made. The next checked call validates the result.
-/// A dangling child handle or descent past [`Walk::MAX_DEPTH`] makes this
-/// walk return an error. Earlier edits are kept.
+/// The walk still bounds the nodes and text it visits by the limits at
+/// entry, even if an edit links in a previously unreachable subtree.
+/// Exceeding those limits, leaving a dangling child handle or descending
+/// past [`Walk::MAX_DEPTH`] returns an error. Earlier edits are kept.
 pub trait CompactMutVisitor {
     /// Validate `expr`, then visit each root with [`walk_compact_expr_mut`].
     fn visit_expr_mut(&mut self, expr: &mut CompactExpr) -> crate::Result<()> {
@@ -107,15 +156,17 @@ pub trait CompactMutVisitor {
     /// place. Sharing is determined within this subtree. If it is a tree,
     /// edits are visible to any other references to those nodes.
     fn visit_root_mut(&mut self, arena: &mut AstArena, id: NodeId) -> crate::Result<()> {
-        let shared = crate::ast::validate_compact_node(arena, id)?;
-        let mut root = CompactEdit {
-            arena,
-            id,
-            shared,
-            detach: false,
-        };
-        run(|level| root.visit(level, self))?;
-        arena.check_limits()
+        let mut budget = Budget::new(crate::ast::validate_compact_node(arena, id)?);
+        if budget.enter(arena, arena.node(id)) {
+            let mut root = CompactEdit {
+                arena,
+                id,
+                budget: &mut budget,
+                detach: false,
+            };
+            run(|level| root.visit(level, self))?;
+        }
+        budget.finish(arena)
     }
 
     /// Visit one occurrence. By default walks its children.
@@ -133,11 +184,12 @@ pub fn walk_compact_expr_mut<V: CompactMutVisitor + ?Sized>(
     v: &mut V,
     expr: &mut CompactExpr,
 ) -> crate::Result<()> {
-    let shared = crate::ast::validate_compact_graph(&expr.arena, expr.roots, MAX_AST_DEPTH, None)?;
+    let graph = crate::ast::validate_compact_graph(&expr.arena, expr.roots, MAX_AST_DEPTH, None)?;
+    let mut budget = Budget::new(graph);
     run(|level| {
-        level.edit_list(v, &mut expr.arena, &mut expr.roots, shared, false);
+        level.edit_list(v, &mut expr.arena, &mut expr.roots, &mut budget, false);
     })?;
-    expr.arena.check_limits()
+    budget.finish(&expr.arena)
 }
 
 impl Level<'_> {
@@ -147,21 +199,24 @@ impl Level<'_> {
         v: &mut V,
         arena: &mut AstArena,
         id: &mut NodeId,
-        shared: bool,
+        budget: &mut Budget,
         fenced: bool,
     ) -> bool {
         let Some(node) = arena.try_node(*id) else {
             self.fault(Fault::Handle);
             return false;
         };
+        if !budget.enter(arena, node) {
+            return false;
+        }
         let separator = fenced && matches!(node, CompactNode::Middle(_));
         let mut edit = CompactEdit {
             arena,
             id: *id,
-            shared,
             // Fence separators count towards the expansion as metadata,
             // so the graph's child-sharing flag does not cover them.
-            detach: shared || separator,
+            detach: budget.graph.shared || separator,
+            budget,
         };
         if separator {
             v.visit_fenced_separator_mut(&mut edit);
@@ -178,10 +233,10 @@ impl Level<'_> {
         v: &mut V,
         arena: &mut AstArena,
         span: &mut NodeSpan,
-        shared: bool,
+        budget: &mut Budget,
         fenced: bool,
     ) -> bool {
-        if span.is_empty() {
+        if *span == NodeSpan::EMPTY {
             return false;
         }
         // Snapshot the handles before hooks can append to the arena. Store
@@ -189,7 +244,10 @@ impl Level<'_> {
         let mut ids: smallvec::SmallVec<[NodeId; 8]> = self.list(arena, *span).into();
         let mut changed = false;
         for id in &mut ids {
-            changed |= self.edit_child(v, arena, id, shared, fenced);
+            changed |= self.edit_child(v, arena, id, budget, fenced);
+            if budget.error.is_some() {
+                break;
+            }
         }
         if changed {
             let new = arena.push_children_deferred(&ids);
@@ -217,7 +275,7 @@ pub fn walk_compact_node_mut<V: CompactMutVisitor + ?Sized>(
     };
     let mut changed = false;
     let mut child = |id: &mut NodeId| {
-        changed |= level.edit_child(v, edit.arena, id, edit.shared, false);
+        changed |= level.edit_child(v, edit.arena, id, edit.budget, false);
     };
     match &mut node {
         CompactNode::Number(_)
@@ -238,10 +296,10 @@ pub fn walk_compact_node_mut<V: CompactMutVisitor + ?Sized>(
             arguments: span, ..
         }
         | CompactNode::Array { cells: span, .. } => {
-            changed = level.edit_list(v, edit.arena, span, edit.shared, false);
+            changed = level.edit_list(v, edit.arena, span, edit.budget, false);
         },
         CompactNode::Fenced { content, .. } => {
-            changed = level.edit_list(v, edit.arena, content, edit.shared, true);
+            changed = level.edit_list(v, edit.arena, content, edit.budget, true);
         },
         CompactNode::Subscript { base, sub: other }
         | CompactNode::Superscript { base, sup: other }

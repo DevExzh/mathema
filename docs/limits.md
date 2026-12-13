@@ -119,8 +119,14 @@ Edit children through their own hooks because they may still be shared.
 On a shared graph the first write copies just that occurrence. The walker
 updates the path back to it, storing a new list only where a handle changed.
 `visit_root_mut` keeps the root handle in place. If the checked subtree is
-a tree, edits are in place and visible to any references from outside it.
-The next checked call validates the edited graph.
+a tree, edits to its nodes are visible to any references from outside it.
+Fence separators are metadata and get a private handle on a write.
+
+An edit can link in a subtree that the original roots never reached.
+The walker counts the occurrences and text it visits against the limits
+at entry, so copies cannot raise those limits during the walk. It stops
+before a hook would exceed either limit. The next checked call validates
+the edited graph.
 
 ### Public entry points
 

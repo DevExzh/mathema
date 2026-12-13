@@ -993,6 +993,39 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_detach_never_edits_the_original_or_installs_an_empty_list() {
+        use crate::NodeSpan;
+
+        struct Replace;
+        impl CompactMutVisitor for Replace {
+            fn visit_node_mut(&mut self, edit: &mut CompactEdit<'_>, _: Walk<'_>) {
+                edit.with_mut(|arena, id| *arena.node_mut(id) = CompactNode::Newline);
+            }
+        }
+
+        // One arena has no room for the first copy. The other can store
+        // both copies but cannot append the rewritten root list.
+        for limit in [2, 3] {
+            let mut arena = AstArena::with_entry_limit(limit);
+            if limit == 2 {
+                arena.push_node(CompactNode::Row(NodeSpan::EMPTY));
+            }
+            let leaf = arena.push_node(CompactNode::Row(NodeSpan::EMPTY));
+            let roots = arena.push_children(&[leaf, leaf]).unwrap();
+            let mut expr = CompactExpr::new(arena, roots, DisplayStyle::Inline);
+            assert!(matches!(
+                Replace.visit_expr_mut(&mut expr),
+                Err(crate::Error::LimitExceeded {
+                    kind: crate::LimitKind::ArenaSize,
+                    ..
+                })
+            ));
+            assert_eq!(expr.roots, roots);
+            assert_eq!(*expr.arena.node(leaf), CompactNode::Row(NodeSpan::EMPTY));
+        }
+    }
+
+    #[test]
     fn compact_mut_visitor_transforms() {
         struct DoubleCompactNumbers;
         impl CompactMutVisitor for DoubleCompactNumbers {

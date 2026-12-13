@@ -362,6 +362,47 @@ fn a_mutable_walk_that_makes_a_cycle_ends() {
     rejected(|| validate_compact_depth(&expr.arena, expr.roots));
 }
 
+#[test]
+fn an_edit_cannot_expand_a_previously_unreachable_graph_without_limit() {
+    struct Attach(NodeId, usize);
+    impl CompactMutVisitor for Attach {
+        fn visit_node_mut(&mut self, edit: &mut visit::CompactEdit<'_>, walk: visit::Walk<'_>) {
+            if self.1 == 0 {
+                edit.with_mut(|arena, id| *arena.node_mut(id) = CompactNode::Sqrt(self.0));
+            }
+            self.1 += 1;
+            visit::walk_compact_node_mut(self, edit, walk);
+        }
+    }
+    let mut expr = doubled(20);
+    let mut attach = Attach(expr.arena.children(expr.roots)[0], 0);
+    let leaf = expr.arena.push_node(CompactNode::Newline);
+    assert!(matches!(
+        attach.visit_root_mut(&mut expr.arena, leaf),
+        Err(Error::LimitExceeded {
+            kind: LimitKind::Nodes,
+            limit: 1_000_000,
+            ..
+        })
+    ));
+    assert_eq!(attach.1, 1_000_000);
+
+    let mut arena = AstArena::new();
+    let text = arena.push_str(&"x".repeat(1 << 16));
+    let word = arena.push_node(CompactNode::Identifier(text));
+    let list = arena.push_children(&[word; 65]).unwrap();
+    let row = arena.push_node(CompactNode::Row(list));
+    let leaf = arena.push_node(CompactNode::Newline);
+    let roots = single(&mut arena, leaf);
+    let mut expr = CompactExpr::new(arena, roots, DisplayStyle::Inline);
+    let mut attach = Attach(row, 0);
+    assert!(matches!(
+        attach.visit_expr_mut(&mut expr),
+        Err(Error::InputTooLarge { .. })
+    ));
+    assert_eq!(attach.1, 2 + 64); // leaf, row and 4 MiB of text
+}
+
 #[track_caller]
 fn walk_too_deep(result: Result<()>) {
     match result {
@@ -817,6 +858,7 @@ fn a_single_edit_detaches_only_its_path() {
     let mut arena = AstArena::new();
     let leaf = number(&mut arena, "1");
     let pair = arena.push_node(CompactNode::subscript(leaf, leaf));
+    arena.add_attrs(pair, &NodeAttrs::stretched()).unwrap();
     let roots = arena.push_children(&[pair, pair]).unwrap();
     let mut expr = CompactExpr::new(arena, roots, DisplayStyle::Inline);
 
@@ -824,6 +866,7 @@ fn a_single_edit_detaches_only_its_path() {
     assert_eq!(expr.arena.node_count(), 4);
     let new = expr.arena.children(expr.roots);
     assert_eq!(new[1], pair);
+    assert_eq!(expr.arena.attrs(new[0]), Some(&NodeAttrs::stretched()));
     assert_eq!(*expr.arena.node(pair), CompactNode::subscript(leaf, leaf));
     let CompactNode::Subscript { base, sub, .. } = *expr.arena.node(new[0]) else {
         unreachable!()
