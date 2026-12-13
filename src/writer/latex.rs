@@ -3895,19 +3895,11 @@ fn write_symbol_spelling(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) {
         buf.command(cmd);
         return;
     }
-    // A scalar large-operator glyph represented as an ordinary symbol can
-    // come from a middle delimiter or an imported/direct AST. Emit an
-    // explicit ordinary atom so the LaTeX command cannot be reparsed as an
-    // n-ary operator that absorbs the following element as its body.
-    // `canonical` is the table entry `nary_op_to_latex` reads; no ASCII
-    // glyph, compound or minus sign is a large operator there.
-    if kind == SymbolKind::Ordinary
-        && canonical.is_some()
-        && let Some((cmd, SymbolKind::LargeOp)) = crate::unicode::symbols::ordinary_class_atom(ch)
-    {
-        buf.push_str("\\mathord{");
-        buf.command(cmd);
-        buf.push('}');
+    // A literal glyph from \char has its ordinary size even in display
+    // style. Wrapping an operator command in \mathord only changes its
+    // spacing. The operator would still grow and shift its scripts.
+    if kind == SymbolKind::Ordinary && matches!(canonical, Some((_, SymbolKind::LargeOp))) {
+        write_char_token(buf, ch);
         return;
     }
     // A word such as `<mo>lim</mo>` is a function name: `\lim` when LaTeX
@@ -5637,24 +5629,9 @@ fn write_script_base_as(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId, ato
     }
     let start = buf.len();
     write_script_base_token(buf, arena, token);
-    // An ordinary atom of a large operator's glyph (`∑` set by `\char`), spelled
-    // `\mathord{\sum}`, is read back as the ordinary atom of the operator,
-    // which is written as a group of it (`{\sum}^2`, see
-    // `is_braced_ordinary`): it is written so already.
-    // Any other `\mathord{…}` is one atom already, as above.
+    // A \mathord{…} is one atom already, as above.
     if braced && atom && !buf.stopped() && is_mathord(&buf[start..]) {
-        let large_op = matches!(
-            *arena.node(token),
-            CompactNode::Symbol(SymbolKind::Ordinary, sid)
-                if single_char(arena.str_val(sid))
-                    .is_some_and(|ch| mapped_symbol_kind(ch) == Some(SymbolKind::LargeOp))
-        );
-        if large_op {
-            // Keep the outer opening brace and the command's closing brace.
-            buf.remove_prefix(start, "\\mathord{");
-        } else {
-            buf.remove_prefix(start - 1, "{");
-        }
+        buf.remove_prefix(start - 1, "{");
         return;
     }
     if braced {
