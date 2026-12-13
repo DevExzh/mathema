@@ -1382,7 +1382,7 @@ fn write_script_arg(buf: &mut LatexBuffer, arena: &AstArena, arg: NodeId, group:
     if written == "." {
         // The script takes one token. A digit after `x^.` starts a new atom.
         buf.ordinary_point_end = usize::MAX;
-        return false;
+        return;
     }
     // A base may be a command and its argument, a script argument may not: TeX
     // would take the command alone. So a single glyph spelled `\char…`,
