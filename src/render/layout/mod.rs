@@ -18,6 +18,7 @@ mod accent;
 mod array;
 mod fraction;
 mod limits;
+mod operator;
 mod radical;
 mod scripts;
 mod stretchy;
@@ -29,6 +30,7 @@ use accent::*;
 use array::*;
 use fraction::*;
 use limits::*;
+use operator::*;
 use radical::*;
 use scripts::*;
 use stretchy::*;
@@ -736,6 +738,7 @@ fn layout_row_segment(before: Option<AtomType>, nodes: &[MathNode], ctx: &Layout
     let mut children = Vec::with_capacity(nodes.len() * 2);
     let mut cursor_x = 0.0;
     let mut prev_atom = before;
+    let mut prev_multiple = false;
     let mut max_height: f64 = 0.0;
     let mut max_depth: f64 = 0.0;
     let mut current_ctx = ctx.clone();
@@ -756,6 +759,7 @@ fn layout_row_segment(before: Option<AtomType>, nodes: &[MathNode], ctx: &Layout
             current_ctx.branch_style(),
         ) {
             cursor_x += before * current_ctx.size();
+            prev_multiple = false;
             prev_atom = Some(spacing::right_atom(node, atom, current_ctx.branch_style()));
             let MathNode::PreScripts {
                 base,
@@ -785,15 +789,23 @@ fn layout_row_segment(before: Option<AtomType>, nodes: &[MathNode], ctx: &Layout
             let raw_atom = spacing::first_atom(&nodes[index..], current_ctx.branch_style());
             let (adj_prev, adj_cur) = spacing::adjust_bin_context(prev_atom, Some(raw_atom));
             let cur_atom = adj_cur.unwrap(); // safe: we passed Some
+            let multiple = current_ctx.params.quad != 1.0
+                && cur_atom == AtomType::Op
+                && multiple_integral(node);
             if let Some(prev) = adj_prev {
                 let space = spacing::inter_atom_space(prev, cur_atom, current_ctx.branch_style());
                 if space > 0.0 {
-                    let kern_width = space * current_ctx.size();
-                    cursor_x += kern_width;
+                    let quad = if multiple || prev_multiple {
+                        current_ctx.params.quad
+                    } else {
+                        1.0
+                    };
+                    cursor_x += space * current_ctx.size() * quad;
                 }
             }
             let style = current_ctx.branch_style();
             prev_atom = Some(spacing::right_atom(node, cur_atom, style));
+            prev_multiple = multiple && prev_atom == Some(AtomType::Op);
         }
 
         if index > 0 && is_prime(node) && is_prime(&nodes[index - 1]) {
@@ -883,14 +895,24 @@ fn layout_node(mut node: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
         | MathNode::ExplicitSpace { .. }
         | MathNode::Rule { .. }
         | MathNode::UndefinedCommand { .. } => layout_leaf(node, ctx),
+        MathNode::Row(_) if dotted_integral(node) => layout_idotsint(None, None, ctx),
         MathNode::Row(children) => layout_row(children, ctx),
         MathNode::Fenced {
             open,
             close,
             content,
         } => layout_fenced(open, close, content, ctx),
+        MathNode::Subscript { base, sub } if dotted_integral(base) => {
+            layout_idotsint(Some(sub), None, ctx)
+        },
         MathNode::Subscript { base, sub } => layout_subscript(base, sub, ctx),
+        MathNode::Superscript { base, sup } if dotted_integral(base) => {
+            layout_idotsint(None, Some(sup), ctx)
+        },
         MathNode::Superscript { base, sup } => layout_superscript(base, sup, ctx),
+        MathNode::SubSup { base, sub, sup } if dotted_integral(base) => {
+            layout_idotsint(Some(sub), Some(sup), ctx)
+        },
         MathNode::SubSup { base, sub, sup } => layout_subsup(base, sub, sup, ctx),
         MathNode::PreScripts {
             base,
@@ -915,7 +937,7 @@ fn layout_node(mut node: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
             body,
             limits,
         } => layout_nary(
-            *op,
+            (*op).into(),
             None,
             sub.as_deref(),
             sup.as_deref(),
@@ -1034,9 +1056,10 @@ fn layout_leaf(node: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
         },
         MathNode::Symbol(kind, s) => {
             if let Some(ch) = s.chars().next() {
-                if *kind == SymbolKind::LargeOp && (ch == '∬' || ctx.branch_style().is_display())
+                if *kind == SymbolKind::LargeOp
+                    && (ctx.branch_style().is_display() || LargeOp::from(ch).is_multiple())
                 {
-                    OperatorSign::new(ch, ctx.branch_style(), ctx.size(), 1.0).layout()
+                    OperatorSign::new(ch.into(), ctx.branch_style(), ctx.size(), 1.0).layout()
                 } else {
                     let (ch, _, font) =
                         math_glyph(ch, false, ctx.style.size_class(), ctx.font_math_box);
@@ -2211,6 +2234,7 @@ fn layout_row_segment_arena(
     let mut laid_out: SmallVec<[(LayoutBoxId, f64); 16]> = SmallVec::new();
     let mut cursor_x = 0.0;
     let mut prev_atom = before;
+    let mut prev_multiple = false;
     let mut max_height: f64 = 0.0;
     let mut max_depth: f64 = 0.0;
     let mut current_ctx = ctx.clone();
@@ -2235,6 +2259,7 @@ fn layout_row_segment_arena(
             current_ctx.branch_style(),
         ) {
             cursor_x += before * current_ctx.size();
+            prev_multiple = false;
             prev_atom = Some(spacing::right_atom_c(
                 ast,
                 id,
@@ -2266,14 +2291,23 @@ fn layout_row_segment_arena(
             let raw_atom = spacing::first_atom_c(ast, &ids[index..], current_ctx.branch_style());
             let (adj_prev, adj_cur) = spacing::adjust_bin_context(prev_atom, Some(raw_atom));
             let cur_atom = adj_cur.unwrap(); // safe: we passed Some
+            let multiple = current_ctx.params.quad != 1.0
+                && cur_atom == AtomType::Op
+                && multiple_integral_c(ast, id);
             if let Some(prev) = adj_prev {
                 let space = spacing::inter_atom_space(prev, cur_atom, current_ctx.branch_style());
                 if space > 0.0 {
-                    cursor_x += space * current_ctx.size();
+                    let quad = if multiple || prev_multiple {
+                        current_ctx.params.quad
+                    } else {
+                        1.0
+                    };
+                    cursor_x += space * current_ctx.size() * quad;
                 }
             }
             let style = current_ctx.branch_style();
             prev_atom = Some(spacing::right_atom_c(ast, id, cur_atom, style));
+            prev_multiple = multiple && prev_atom == Some(AtomType::Op);
         }
 
         if index > 0 && is_prime_c(ast, id) && is_prime_c(ast, ids[index - 1]) {
@@ -2389,8 +2423,10 @@ fn layout_symbol_arena(
         return layout_glyph_run_arena(s, kern, arena, ctx);
     }
     if let Some(ch) = s.chars().next() {
-        if kind == SymbolKind::LargeOp && (ch == '∬' || ctx.branch_style().is_display()) {
-            OperatorSign::new(ch, ctx.branch_style(), ctx.size(), 1.0).layout_arena(arena)
+        if kind == SymbolKind::LargeOp
+            && (ctx.branch_style().is_display() || LargeOp::from(ch).is_multiple())
+        {
+            OperatorSign::new(ch.into(), ctx.branch_style(), ctx.size(), 1.0).layout_arena(arena)
         } else {
             let (ch, _, font) = math_glyph(ch, false, ctx.style.size_class(), ctx.font_math_box);
             let glyph_id = alloc_glyph_font(arena, ch, ctx.size(), false, font);
@@ -2532,6 +2568,9 @@ fn layout_node_arena(
                 ctx.size_scale,
             )))
         },
+        CompactNode::Row(_) if dotted_integral_c(ast, id) => {
+            layout_idotsint_arena(ast, NodeId::NONE, NodeId::NONE, arena, ctx)
+        },
         CompactNode::Row(span) => layout_row_arena(ast, span, arena, ctx),
         // KaTeX's undefined-command rendering: the name upright in its error
         // colour, followed by its possible arguments.
@@ -2546,9 +2585,24 @@ fn layout_node_arena(
             close,
             content,
         } => layout_fenced_arena(ast, open, close, content, arena, ctx),
+        CompactNode::Subscript { base, sub }
+            if dotted_integral_c(ast, base) && ast.attrs(base).is_none() =>
+        {
+            layout_idotsint_arena(ast, sub, NodeId::NONE, arena, ctx)
+        },
         CompactNode::Subscript { base, sub } => layout_subscript_arena(ast, base, sub, arena, ctx),
+        CompactNode::Superscript { base, sup }
+            if dotted_integral_c(ast, base) && ast.attrs(base).is_none() =>
+        {
+            layout_idotsint_arena(ast, NodeId::NONE, sup, arena, ctx)
+        },
         CompactNode::Superscript { base, sup } => {
             layout_superscript_arena(ast, base, sup, arena, ctx)
+        },
+        CompactNode::SubSup { base, sub, sup }
+            if dotted_integral_c(ast, base) && ast.attrs(base).is_none() =>
+        {
+            layout_idotsint_arena(ast, sub, sup, arena, ctx)
         },
         CompactNode::SubSup { base, sub, sup } => {
             layout_subsup_arena(ast, base, sub, sup, arena, ctx)
@@ -2650,7 +2704,7 @@ fn layout_node_arena(
             sup,
             body,
             limits,
-        } => layout_nary_arena(ast, op, None, sub, sup, body, limits, arena, ctx),
+        } => layout_nary_arena(ast, op.into(), None, sub, sup, body, limits, arena, ctx),
         CompactNode::Accent {
             base,
             accent,

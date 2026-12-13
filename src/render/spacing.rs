@@ -163,6 +163,8 @@ fn classify_node_depth(mut node: &MathNode, style: MathStyle, depth: usize) -> A
         MathNode::Space(_) | MathNode::ExplicitSpace { .. } | MathNode::Rule { .. } => {
             AtomType::Ord
         },
+        // The canonical \idotsint row acts as a single operator.
+        MathNode::Row(nodes) if crate::ast::normalize::is_idotsint_math(nodes) => AtomType::Op,
         // A group is ordinary, and LaTeX's `\frac` and `\boxed` are groups.
         MathNode::Row(_) | MathNode::Fraction { .. } => AtomType::Ord,
         MathNode::Boxed { .. } | MathNode::Actuarial { .. } => AtomType::Ord,

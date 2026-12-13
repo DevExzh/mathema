@@ -1,5 +1,6 @@
 use crate::ast::arena::{AstArena, RuleDashes};
 use crate::ast::compact::{self, CompactExpr, CompactNode, NodeId, NodeSpan, StrId};
+use crate::ast::normalize::is_idotsint_ids as is_idotsint_triple;
 use crate::ast::style::MathStyle;
 use crate::ast::*;
 use crate::error::{Config, Diagnostic, DiagnosticKind, LatexProfile, Result, TypesettingPolicy};
@@ -1038,6 +1039,7 @@ fn write_limits(buf: &mut LatexBuffer, arena: &AstArena, lower: NodeId, upper: N
 /// base ordinary and an empty script would disappear on the next read.
 fn write_operator_base(buf: &mut LatexBuffer, arena: &AstArena, base: NodeId) {
     match *arena.node(base) {
+        _ if is_idotsint_row(arena, base) => write_idotsint(buf),
         CompactNode::Operator { .. } | CompactNode::StructuredOperator { .. } => {
             write_node(buf, arena, base)
         },
@@ -1259,6 +1261,16 @@ fn write_compound_limits(
             buf.push_str("\\mathop{");
             buf.command(nary_op_to_latex(sign).unwrap_or(command));
             buf.push('}');
+        }
+        write_limits(buf, arena, lower, upper);
+        return true;
+    }
+    if is_idotsint_row(arena, base) {
+        if movable && buf.latex_profile != LatexProfile::PdfLaTeX {
+            write_math_atom_op(buf, arena, base);
+        } else {
+            write_idotsint(buf);
+            buf.command(if movable { "displaylimits" } else { "limits" });
         }
         write_limits(buf, arena, lower, upper);
         return true;
@@ -1872,27 +1884,6 @@ fn is_idotsint_row(arena: &AstArena, id: NodeId) -> bool {
     };
     let children = arena.children(span);
     children.len() == 3 && is_idotsint_triple(arena, children)
-}
-
-fn is_idotsint_triple(arena: &AstArena, ids: &[NodeId]) -> bool {
-    if ids.len() != 3 {
-        return false;
-    }
-    let is_int = |id: NodeId| {
-        matches!(
-            *arena.node(id),
-            CompactNode::Symbol(SymbolKind::LargeOp, sid)
-                if arena.str_val(sid) == "\u{222B}"
-        )
-    };
-    let is_dots = |id: NodeId| {
-        matches!(
-            *arena.node(id),
-            CompactNode::Symbol(SymbolKind::Ordinary, sid)
-                if arena.str_val(sid) == "\u{22EF}"
-        )
-    };
-    is_int(ids[0]) && is_dots(ids[1]) && is_int(ids[2])
 }
 
 /// Write the canonical `\idotsint` command for an idotsint row.

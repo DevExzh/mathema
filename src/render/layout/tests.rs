@@ -330,6 +330,100 @@ fn double_integral_has_amsmath_width_and_operator_spacing() {
 }
 
 #[test]
+fn multiple_integrals_follow_amsmath_in_each_style() {
+    use MathStyle::{Display, Script, ScriptScript, Text};
+    // pdfTeX at 10pt with amsmath. Script increments are the same for
+    // each operator, including the italic correction on the final sign.
+    for (op, widths) in [
+        (r"\iint", [11.66672, 16.66678, 9.41206, 6.47157]),
+        (r"\iiint", [16.66676, 23.33354, 13.43523, 9.09393]),
+        (r"\iiiint", [21.66681, 30.00030, 17.45839, 11.71630]),
+        (r"\idotsint", [26.66658, 34.99990, 21.54477, 17.84510]),
+    ] {
+        for (suffix, increments) in [
+            ("", [0.0; 4]),
+            ("_a", [2.89320, 0.39320, 2.86521, 3.29576]),
+            ("_{}", [-1.44445, -3.94444, -1.00694, -0.57638]),
+            ("_a^b x", [11.39856, 11.39856, 9.56714, 8.85189]),
+            (r"\nolimits_a^b x", [11.39856, 11.39856, 9.56714, 8.85189]),
+            (r"\limits_a^b x", [7.38189, 7.38189, 5.90047, 5.18521]),
+            (r"\displaylimits_a^b", [4.83764, 0.0, 4.37215, 4.37215]),
+        ] {
+            let latex = format!("{op}{suffix}");
+            let mathml = crate::from_latex(&latex).unwrap().to_mathml().unwrap();
+            let parsed = crate::from_mathml(&mathml).unwrap();
+            let options = default_options();
+            for (i, style) in [Text, Display, Script, ScriptScript]
+                .into_iter()
+                .enumerate()
+            {
+                let width = width_pt(&latex, style);
+                let expected = widths[i] + increments[i];
+                assert!(
+                    (width - expected).abs() < 0.02,
+                    "{latex} {style:?}: {width} vs {expected}"
+                );
+                let heap = layout_expr(&parsed.expr(), style, &options);
+                let mut arena = LayoutArena::new();
+                let root = LayoutBuilder::new(style, &options)
+                    .layout(&mut arena, parsed.compact_expr())
+                    .unwrap();
+                for back in [heap.width, arena.get(root).width] {
+                    assert!(
+                        (back * 10.0 - width).abs() < 1e-9,
+                        "{mathml} {style:?}: {back}"
+                    );
+                }
+            }
+        }
+        // A wide limit extends beyond the padded operator. The advance of
+        // the 15 Latin Modern digits differs from cmr7 by about 0.05pt.
+        let wide = format!(r"{op}\limits_{{123456789012345}}^b");
+        for (style, expected) in [
+            (Text, 55.90315),
+            (Display, 54.79207),
+            (Script, 47.85576),
+            (ScriptScript, 48.17982),
+        ] {
+            let width = width_pt(&wide, style);
+            assert!((width - expected).abs() < 0.06, "{wide} {style:?}: {width}");
+        }
+    }
+}
+
+#[test]
+fn multiple_integrals_draw_each_sign_and_dot() {
+    for (latex, signs, dots) in [
+        (r"\iint", 2, 0),
+        (r"\iiint", 3, 0),
+        (r"\iiiint", 4, 0),
+        (r"\idotsint", 2, 3),
+    ] {
+        let parsed = crate::from_latex(latex).unwrap();
+        for display in [false, true] {
+            let svg = parsed
+                .to_svg_text_with(&default_options().with_display_mode(Some(display)))
+                .unwrap();
+            assert_eq!(svg.matches('∫').count(), signs, "{latex}: {svg}");
+            assert_eq!(svg.matches('⋅').count(), dots, "{latex}: {svg}");
+        }
+    }
+}
+
+#[test]
+fn a_literal_mathop_boxes_the_contour_integral() {
+    // A typed \mathop is a box, even when the writer also uses this
+    // spelling for the movable operator \ointop.
+    for (source, expected) in [
+        (r"\mathop{\oint}_a x", 18.88622),
+        (r"\mathop{\oint}_{}x", 14.54858),
+    ] {
+        let width = width_pt(source, MathStyle::Text);
+        assert!((width - expected).abs() < 0.02, "{source}: {width}");
+    }
+}
+
+#[test]
 fn horizontal_braces_have_room_for_all_four_pieces() {
     use MathStyle::{Display, Script, ScriptScript, Text};
     for style in [Text, Display, Script, ScriptScript] {

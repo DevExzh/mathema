@@ -19,7 +19,7 @@ pub(super) fn inline_limit_base(
     }
     while let MathNode::Row(nodes) = base {
         let [child] = nodes.as_slice() else {
-            return None;
+            return dotted_integral(base).then_some(base);
         };
         base = child;
     }
@@ -64,7 +64,7 @@ pub(super) fn inline_limit_base_c(
     }
     while let CompactNode::Row(span) = *ast.node(base) {
         let &[child] = ast.children(span) else {
-            return None;
+            return dotted_integral_c(ast, base).then_some(base);
         };
         base = child;
     }
@@ -320,7 +320,7 @@ pub(super) fn painted_nary(
     base: &MathNode,
     movable: bool,
     style: MathStyle,
-) -> Option<(char, Option<&str>, LimitStyle)> {
+) -> Option<(LargeOp, Option<&str>, LimitStyle)> {
     let mut base = base;
     // Its limits move to the side of the sign in a singleton row too, as
     // `inline_limit_base` takes it.
@@ -332,13 +332,16 @@ pub(super) fn painted_nary(
         base = child;
     }
     match base {
+        _ if (!movable || style.is_display()) && dotted_integral(base) => {
+            Some((LargeOp::DottedIntegral, None, LimitStyle::AboveBelow))
+        },
         MathNode::Color { color, content } => {
             let MathNode::Symbol(SymbolKind::LargeOp, text) = &**content else {
                 return None;
             };
             painted_nary_sign(text, Some(color), movable, style)
         },
-        MathNode::Symbol(SymbolKind::LargeOp, text) if movable && !style.is_display() => {
+        MathNode::Symbol(SymbolKind::LargeOp, text) if movable => {
             painted_nary_sign(text, None, movable, style)
         },
         _ => None,
@@ -350,7 +353,7 @@ pub(super) fn painted_nary_c(
     base: NodeId,
     movable: bool,
     style: MathStyle,
-) -> Option<(char, Option<&str>, LimitStyle)> {
+) -> Option<(LargeOp, Option<&str>, LimitStyle)> {
     let mut base = base;
     while movable
         && !style.is_display()
@@ -364,6 +367,9 @@ pub(super) fn painted_nary_c(
         return None;
     }
     match *ast.node(base) {
+        _ if (!movable || style.is_display()) && dotted_integral_c(ast, base) => {
+            Some((LargeOp::DottedIntegral, None, LimitStyle::AboveBelow))
+        },
         CompactNode::Color { color, content } => {
             if ast.attrs(content).is_some() {
                 return None;
@@ -373,7 +379,7 @@ pub(super) fn painted_nary_c(
             };
             painted_nary_sign(ast.str_val(text), Some(ast.str_val(color)), movable, style)
         },
-        CompactNode::Symbol(SymbolKind::LargeOp, text) if movable && !style.is_display() => {
+        CompactNode::Symbol(SymbolKind::LargeOp, text) if movable => {
             painted_nary_sign(ast.str_val(text), None, movable, style)
         },
         _ => None,
@@ -385,14 +391,19 @@ fn painted_nary_sign<'a>(
     color: Option<&'a str>,
     movable: bool,
     style: MathStyle,
-) -> Option<(char, Option<&'a str>, LimitStyle)> {
+) -> Option<(LargeOp, Option<&'a str>, LimitStyle)> {
     let op = text.chars().next()?;
     if text.len() != op.len_utf8() {
         return None;
     }
-    // amsmath puts the two signs in a single \mathop for \displaylimits.
-    // The side script then follows the whole box, with no italic correction.
-    if movable && op == '∬' {
+    // \displaylimits wraps a multiple integral in a single \mathop.
+    // Beside it the scripts follow the full box, without italic correction.
+    if movable && LargeOp::from(op).is_multiple() {
+        return style
+            .is_display()
+            .then_some((op.into(), color, LimitStyle::AboveBelow));
+    }
+    if color.is_none() && style.is_display() {
         return None;
     }
     let limits = if !movable {
@@ -405,11 +416,49 @@ fn painted_nary_sign<'a>(
     } else {
         LimitStyle::Default
     };
-    Some((op, color, limits))
+    Some((op.into(), color, limits))
+}
+
+/// Side scripts on \idotsint are scripts on its last sign. The AST
+/// keeps the canonical row of three symbols and no operator body.
+pub(super) fn layout_idotsint(
+    sub: Option<&MathNode>,
+    sup: Option<&MathNode>,
+    ctx: &LayoutCtx,
+) -> LayoutBox {
+    layout_nary(
+        LargeOp::DottedIntegral,
+        None,
+        sub,
+        sup,
+        &MathNode::Row(Vec::new()),
+        LimitStyle::SubSup,
+        ctx,
+    )
+}
+
+pub(super) fn layout_idotsint_arena(
+    ast: &AstArena,
+    sub: NodeId,
+    sup: NodeId,
+    arena: &mut LayoutArena,
+    ctx: &ArenaLayoutCtx,
+) -> LayoutBoxId {
+    layout_nary_arena(
+        ast,
+        LargeOp::DottedIntegral,
+        None,
+        sub,
+        sup,
+        NodeId::NONE,
+        LimitStyle::SubSup,
+        arena,
+        ctx,
+    )
 }
 
 pub(super) fn layout_nary(
-    op: char,
+    op: LargeOp,
     color: Option<&str>,
     sub: Option<&MathNode>,
     sup: Option<&MathNode>,
@@ -421,7 +470,7 @@ pub(super) fn layout_nary(
     // together: only this frame is on the stack while the body is laid out.
     let operator = nary_operator(op, color, body, ctx);
     let body_box = layout_node(body, ctx);
-    nary_with_body(op, sub, sup, limits, ctx, operator, body_box)
+    nary_with_body(op.glyph(), sub, sup, limits, ctx, operator, body_box)
 }
 
 /// A large operator laid out before its body: the glyph, centered on the
@@ -431,92 +480,25 @@ struct NaryOperator {
     op_box: LayoutBox,
     op_size: f64,
     op_ic: f64,
+    limit_kern: f64,
     axis_delta: f64,
     thin_space: f64,
 }
 
-/// The sign of an operator, shared by n-ary nodes and bare MathML signs.
-pub(super) struct OperatorSign {
-    ch: char,
-    size: f64,
-    metrics: GlyphMetrics,
-    font: FontId,
-    repeat_kern: Option<f64>,
-}
-
-impl OperatorSign {
-    pub(super) fn new(op: char, style: MathStyle, size: f64, scale: f64) -> Self {
-        let ch = if op == '∬' { '∫' } else { op };
-        let (factor, mut metrics, font) = if style.is_display() {
-            (
-                metrics::display_op_scale(ch),
-                metrics::glyph_metrics_display(ch),
-                display_font(ch),
-            )
-        } else {
-            (1.0, metrics::glyph_metrics(ch), FontId::Math)
-        };
-        // amsmath's \iint is two \intop signs. Their 3mu Op-Op glue
-        // combines with \intkern@ (-6mu, another -3mu in display).
-        // Use the advances and italic corrections of cmex10 and cmex7
-        // for the pair, keeping the height and depth of the drawn glyph.
-        let repeat_kern = (op == '∬').then(|| {
-            let (advance, italic) = style.choose(
-                (1.0, 4.0 / 9.0),
-                (2.0 / 3.0, 7.0 / 36.0),
-                (0.769845, 0.21528),
-                (0.769845, 0.21528),
-            );
-            metrics.width = (advance - italic) / factor;
-            metrics.italic = italic / factor;
-            let quad = TexParams::for_size_class(style.size_class()).quad;
-            let mu = if style.is_display() { -6.0 } else { -3.0 };
-            mu / 18.0 * quad * size * scale
-        });
-        Self {
-            ch,
-            size: size * factor * scale,
-            metrics,
-            font,
-            repeat_kern,
-        }
-    }
-
-    pub(super) fn layout(&self) -> LayoutBox {
-        let glyph = LayoutBox::glyph_with_metrics(self.ch, self.metrics, self.size, self.font);
-        let Some(kern) = self.repeat_kern else {
-            return glyph;
-        };
-        let dx = glyph.width + kern;
-        LayoutBox {
-            width: dx + glyph.width,
-            height: glyph.height,
-            depth: glyph.depth,
-            kind: BoxKind::HBox {
-                children: vec![
-                    PositionedBox::at_origin(glyph.clone()),
-                    PositionedBox::new(dx, 0.0, glyph),
-                ],
-            },
-        }
-    }
-
-    pub(super) fn layout_arena(&self, arena: &mut LayoutArena) -> LayoutBoxId {
-        let glyph = alloc_glyph_with_metrics(arena, self.ch, self.metrics, self.size, self.font);
-        match self.repeat_kern {
-            Some(kern) => build_hbox_arena(glyph, glyph, kern, arena),
-            None => glyph,
-        }
-    }
-}
-
 /// The operator of [`layout_nary`].
-fn nary_operator(op: char, color: Option<&str>, body: &MathNode, ctx: &LayoutCtx) -> NaryOperator {
+fn nary_operator(
+    op: LargeOp,
+    color: Option<&str>,
+    body: &MathNode,
+    ctx: &LayoutCtx,
+) -> NaryOperator {
     let p = &ctx.params;
     let size = ctx.size();
     // The space between the operator and its operand.
     let thin_space = spacing::nary_body_atom(body, ctx.branch_style()).map_or(0.0, |atom| {
-        spacing::inter_atom_space(AtomType::Op, atom, ctx.branch_style()) * size
+        spacing::inter_atom_space(AtomType::Op, atom, ctx.branch_style())
+            * size
+            * if op.is_multiple() { p.quad } else { 1.0 }
     });
 
     let sign = OperatorSign::new(op, ctx.branch_style(), size, 1.0);
@@ -529,7 +511,7 @@ fn nary_operator(op: char, color: Option<&str>, body: &MathNode, ctx: &LayoutCtx
 
     // TeX: center the large operator on the math axis.
     // delta = axis_height - (height - depth) / 2
-    let axis_delta = if ctx.branch_style().is_display() || metrics::is_integral(op) {
+    let axis_delta = if ctx.branch_style().is_display() || metrics::is_integral(op.glyph()) {
         p.axis_height * size - (op_box.height - op_box.depth) / 2.0
     } else {
         0.0
@@ -542,6 +524,7 @@ fn nary_operator(op: char, color: Option<&str>, body: &MathNode, ctx: &LayoutCtx
         op_box,
         op_size,
         op_ic,
+        limit_kern: op.limit_kern(ctx.branch_style(), size),
         axis_delta,
         thin_space,
     }
@@ -561,6 +544,7 @@ fn nary_with_body(
         op_box,
         op_size,
         op_ic,
+        limit_kern,
         axis_delta,
         thin_space,
     } = operator;
@@ -579,7 +563,8 @@ fn nary_with_body(
     };
 
     if use_limits {
-        // Limits above/below
+        // A multiple integral is boxed with a leading kern for limits.
+        let op_ic = if limit_kern == 0.0 { op_ic } else { 0.0 };
         let mut children = Vec::new();
         // Account for axis centering shift in effective op dimensions
         let eff_op_h = op_box.height + axis_delta;
@@ -608,11 +593,11 @@ fn nary_with_body(
         let padding = p.big_op_spacing[4] * size;
 
         if let Some(ref sb) = sup_box {
-            max_w = max_w.max(sb.width);
+            max_w = max_w.max(sb.width - limit_kern);
             total_h += sb.height + sb.depth + sup_gap + padding;
         }
         if let Some(ref sb) = sub_box {
-            max_w = max_w.max(sb.width);
+            max_w = max_w.max(sb.width - limit_kern);
             total_d += sb.height + sb.depth + sub_gap + padding;
         }
 
@@ -622,13 +607,13 @@ fn nary_with_body(
         if let Some(sb) = sup_box {
             // Center over the op; for a slanted operator (integral) nudge toward
             // the glyph's top by half its italic correction.
-            let sup_dx = (max_w - sb.width) / 2.0 + op_ic / 2.0;
+            let sup_dx = (max_w - sb.width - limit_kern) / 2.0 + op_ic / 2.0;
             let sup_dy = eff_op_h + sup_gap + sb.depth;
             children.push(PositionedBox::new(sup_dx, sup_dy, sb));
         }
         children.push(PositionedBox::new(op_dx, axis_delta, op_box));
         if let Some(sb) = sub_box {
-            let sub_dx = (max_w - sb.width) / 2.0 - op_ic / 2.0;
+            let sub_dx = (max_w - sb.width - limit_kern) / 2.0 - op_ic / 2.0;
             let sub_dy = -(eff_op_d + sub_gap + sb.height);
             children.push(PositionedBox::new(sub_dx, sub_dy, sb));
         }
@@ -1279,7 +1264,7 @@ pub(super) fn layout_op_limits_above_below_arena(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn layout_nary_arena(
     ast: &AstArena,
-    op: char,
+    op: LargeOp,
     color: Option<&str>,
     sub: NodeId,
     sup: NodeId,
@@ -1296,7 +1281,9 @@ pub(super) fn layout_nary_arena(
         .then(|| spacing::nary_body_atom_c(ast, body, ctx.branch_style()))
         .flatten()
         .map_or(0.0, |atom| {
-            spacing::inter_atom_space(AtomType::Op, atom, ctx.branch_style()) * size
+            spacing::inter_atom_space(AtomType::Op, atom, ctx.branch_style())
+                * size
+                * if op.is_multiple() { p.quad } else { 1.0 }
         });
 
     let sign = OperatorSign::new(op, ctx.branch_style(), size, ctx.glyph_scale);
@@ -1310,7 +1297,7 @@ pub(super) fn layout_nary_arena(
     // TeX: center the large operator on the math axis.
     let op_h_raw = arena.get(op_id).height;
     let op_d_raw = arena.get(op_id).depth;
-    let axis_delta = if ctx.branch_style().is_display() || metrics::is_integral(op) {
+    let axis_delta = if ctx.branch_style().is_display() || metrics::is_integral(op.glyph()) {
         p.axis_height * size - (op_h_raw - op_d_raw) / 2.0
     } else {
         0.0
@@ -1324,6 +1311,8 @@ pub(super) fn layout_nary_arena(
     // Italic correction of the operator glyph (lost once it is wrapped in an
     // HBox), used to offset side-set scripts diagonally (e.g. integral limits).
     let op_ic = sign.metrics.italic * op_size;
+    let limit_kern = op.limit_kern(ctx.branch_style(), size * ctx.glyph_scale);
+    let op = op.glyph();
     let body_w = arena.get(body_id).width;
     let body_h = arena.get(body_id).height;
     let body_d = arena.get(body_id).depth;
@@ -1336,7 +1325,8 @@ pub(super) fn layout_nary_arena(
     };
 
     if use_limits {
-        // Limits above/below
+        // A multiple integral is boxed with a leading kern for limits.
+        let op_ic = if limit_kern == 0.0 { op_ic } else { 0.0 };
         let op_w = arena.get(op_id).width;
         let op_h = arena.get(op_id).height;
         let op_d = arena.get(op_id).depth;
@@ -1391,11 +1381,11 @@ pub(super) fn layout_nary_arena(
         let padding = p.big_op_spacing[4] * size;
 
         if sup_id_opt.is_some() {
-            max_w = max_w.max(sup_w_opt);
+            max_w = max_w.max(sup_w_opt - limit_kern);
             total_h += sup_h_opt + sup_d_opt + sup_gap + padding;
         }
         if sub_id_opt.is_some() {
-            max_w = max_w.max(sub_w_opt);
+            max_w = max_w.max(sub_w_opt - limit_kern);
             total_d += sub_h_opt + sub_d_opt + sub_gap + padding;
         }
 
@@ -1404,7 +1394,7 @@ pub(super) fn layout_nary_arena(
         let children_start = arena.begin_children();
 
         if let Some(sid) = sup_id_opt {
-            let sup_dx = (max_w - sup_w_opt) / 2.0 + op_ic / 2.0;
+            let sup_dx = (max_w - sup_w_opt - limit_kern) / 2.0 + op_ic / 2.0;
             let sup_dy = eff_op_h + sup_gap + sup_d_opt;
             arena.push_child(ArenaPositionedBox {
                 dx: sup_dx,
@@ -1418,7 +1408,7 @@ pub(super) fn layout_nary_arena(
             id: op_id,
         });
         if let Some(sid) = sub_id_opt {
-            let sub_dx = (max_w - sub_w_opt) / 2.0 - op_ic / 2.0;
+            let sub_dx = (max_w - sub_w_opt - limit_kern) / 2.0 - op_ic / 2.0;
             let sub_dy = -(eff_op_d + sub_gap + sub_h_opt);
             arena.push_child(ArenaPositionedBox {
                 dx: sub_dx,

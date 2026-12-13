@@ -923,7 +923,7 @@ pub(crate) fn is_function_name(name: &str) -> bool {
 }
 
 /// Heap form of `is_idotsint_row`.
-fn is_idotsint_math(nodes: &[MathNode]) -> bool {
+pub(crate) fn is_idotsint_math(nodes: &[MathNode]) -> bool {
     let is = |node: &MathNode, kind, text: &str| matches!(peel_attributes(node), MathNode::Symbol(k, t) if *k == kind && t == text);
     matches!(nodes, [first, dots, last]
         if is(first, SymbolKind::LargeOp, "\u{222B}")
@@ -2809,7 +2809,9 @@ pub(crate) fn is_limit_base(arena: &AstArena, mut base: NodeId) -> bool {
     {
         base = only;
     }
-    is_limit_operator(arena.node(base)) || crate::ast::brace_side(arena, base).is_some()
+    is_limit_operator(arena.node(base))
+        || crate::ast::brace_side(arena, base).is_some()
+        || matches!(*arena.node(base), CompactNode::Row(span) if is_idotsint_row(arena, span))
 }
 
 /// Drop the line breaks and style switches from every limit that draws
@@ -2880,7 +2882,9 @@ fn is_limit_base_math(mut base: &MathNode) -> bool {
     {
         base = only;
     }
-    is_limit_operator_math(base) || crate::ast::brace_side_math(base).is_some()
+    is_limit_operator_math(base)
+        || crate::ast::brace_side_math(base).is_some()
+        || matches!(base, MathNode::Row(nodes) if is_idotsint_math(nodes))
 }
 
 /// If a script node's subscript and/or superscript argument is effectively

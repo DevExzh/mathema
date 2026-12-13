@@ -3780,6 +3780,17 @@ impl LatexCompactParser {
             return Ok((rest, self.make_script_node(operator, sub, sup)));
         }
 
+        // \idotsint is an operator but takes no body. Keep its canonical
+        // three-symbol row, including when it takes an empty limit.
+        if !grouped
+            && let CompactNode::Row(span) = *self.arena.node(base)
+            && crate::ast::normalize::is_idotsint_ids(&self.arena, self.arena.children(span))
+        {
+            let (rest, ((sub, sup), modifier)) = self.parse_script_fields_with_limits(input)?;
+            let style = modifier.unwrap_or(LimitStyle::SubSup);
+            return Ok((rest, self.scripts_on_mathop(base, sub, sup, style)));
+        }
+
         // Compound `\mathop` bases need an under/over wrapper because the
         // existing MathAtom node has no limit-style field.
         if let Some(default_style) = self.operator_limit_style(base) {

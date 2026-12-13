@@ -499,6 +499,12 @@ pub(crate) fn classify_node_c_depth(
         CompactNode::Symbol(kind, sid) => symbol_atom(kind, arena.str_val(sid)),
         CompactNode::Text(..) | CompactNode::UndefinedCommand { .. } => AtomType::Ord,
         CompactNode::Space(_) => AtomType::Ord,
+        // The canonical \idotsint row acts as a single operator.
+        CompactNode::Row(span)
+            if crate::ast::normalize::is_idotsint_ids(arena, arena.children(span)) =>
+        {
+            AtomType::Op
+        },
         // A group is ordinary, and LaTeX's `\frac` and `\boxed` are groups.
         CompactNode::Row(_) | CompactNode::Fraction { .. } => AtomType::Ord,
         CompactNode::Boxed { .. } | CompactNode::Actuarial { .. } => AtomType::Ord,
