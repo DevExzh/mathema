@@ -129,6 +129,51 @@ fn leading_scripts_lead_the_whole_group_in_mathml() {
     }
 }
 
+#[test]
+fn syntax_in_caller_supplied_numbers_is_literal_on_both_paths() {
+    use mathema::{
+        CompactExpr, MathExpr, MathNode, ast::FractionKind, write_compact_expr, write_expr,
+    };
+    let config = Config::default();
+    let write = |node| {
+        let expr = MathExpr::inline(vec![node]);
+        let compact = CompactExpr::from_math_expr(&expr).unwrap();
+        let heap = write_expr(&expr, Format::UnicodeMath, &config).unwrap();
+        assert_eq!(
+            heap,
+            write_compact_expr(&compact, Format::UnicodeMath, &config).unwrap()
+        );
+        heap
+    };
+    for (number, escaped) in [
+        ("1/2", "1/2"),
+        ("1&", "1&amp;"),
+        ("1^2", "1^2"),
+        ("1_2", "1_2"),
+    ] {
+        let node = MathNode::Number(number.into());
+        let written = write(node.clone());
+        assert_eq!(written, format!("\"{number}\""));
+        let text = format!("<mtext>{escaped}</mtext>");
+        assert!(
+            from_unicode_math(&written)
+                .unwrap()
+                .to_mathml()
+                .unwrap()
+                .contains(&text)
+        );
+
+        // A fraction argument can bypass the list writer on either path.
+        let fraction = write(MathNode::fraction(
+            FractionKind::Normal,
+            node,
+            MathNode::Number("3".into()),
+        ));
+        assert!(fraction.contains(&written), "{fraction}");
+    }
+    assert_eq!(write(MathNode::Number("1.25".into())), "1.25");
+}
+
 /// Heap trees, as normalization leaves them, are written as the compact ones:
 /// rows set apart by the edges of their first and last nodes, a base with
 /// leading scripts that takes a script.

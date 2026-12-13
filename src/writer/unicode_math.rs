@@ -3591,11 +3591,11 @@ fn close_radical(out: &mut dyn UnicodeSink, start: usize) {
     }
 }
 
-// Operator names, and numbers supplied through the AST API, are
-// written verbatim. A separator in one can change a matrix's shape.
+// Operator names are written verbatim. A separator in one can change
+// a matrix's shape.
 #[inline]
 fn write_verbatim(out: &mut dyn UnicodeSink, name: &str) {
-    // Most names and numbers hold only letters, digits and points.
+    // Most names hold only letters, digits and points.
     if name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.') {
         out.push_str(name);
     } else {
@@ -3620,7 +3620,7 @@ fn write_node(out: &mut dyn UnicodeSink, node: &MathNode, style: MathStyle) {
         return;
     }
     match node {
-        MathNode::Number(s) => write_verbatim(out, s),
+        MathNode::Number(s) => push_word(out, s),
         MathNode::Identifier(s) => write_identifier(out, s),
         MathNode::Operator(attr) => write_verbatim(out, &attr.name),
         // A literal solidus is quoted: `/` alone is the fraction operator
@@ -4745,9 +4745,7 @@ use crate::reader::unicode_math::{
 /// (`x(`, `☃`).
 fn takes_prime_after(node: &MathNode) -> bool {
     match node {
-        MathNode::Identifier(name) => takes_prime_after_name(name),
-        // The heap writer writes a number bare (`(`, not `\(`).
-        MathNode::Number(digits) => !recovers_text(digits),
+        MathNode::Identifier(name) | MathNode::Number(name) => takes_prime_after_name(name),
         MathNode::Symbol(_, glyph) => !is_prime_run(glyph) && takes_prime_after_name(glyph),
         // What is written as its last node ends as that does, if that
         // recovers text.
@@ -7749,7 +7747,7 @@ fn write_node_c(out: &mut dyn UnicodeSink, arena: &AstArena, id: NodeId, style: 
         return;
     }
     match *arena.node(id) {
-        CompactNode::Number(sid) => write_verbatim(out, arena.str_val(sid)),
+        CompactNode::Number(sid) => push_word(out, arena.str_val(sid)),
         CompactNode::Identifier(sid) => write_identifier(out, arena.str_val(sid)),
         CompactNode::Operator { name, .. } => write_verbatim(out, arena.str_val(name)),
         // A literal solidus is quoted: `/` alone is the fraction operator
