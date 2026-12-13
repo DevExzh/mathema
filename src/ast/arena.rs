@@ -751,6 +751,12 @@ impl AstArena {
         }
         let mut node = self.nodes[id.index()];
         self.copy_handles(&mut node);
+        self.copy_node(id, node)
+    }
+
+    /// Store a node with the metadata of `id`. Handles in `node` may
+    /// already have been rewritten, or may still refer to shared children.
+    pub(super) fn copy_node(&mut self, id: NodeId, node: CompactNode) -> NodeId {
         let copy = self.push_node(node);
         if self.node_overflow || self.size_overflow {
             // Refused: the id is that of an existing node.
@@ -873,27 +879,6 @@ impl AstArena {
                 *content = self.copy_subtree(*content);
             },
         }
-    }
-
-    /// Copy the subtree below `id` so that it no longer shares a node with
-    /// any other part of the arena; `id` itself is kept, with its metadata.
-    /// The arena must have been validated. Leaves `id` unchanged when the
-    /// copies would exceed the arena's limits.
-    pub(crate) fn copy_below(&mut self, id: NodeId) -> crate::Result<()> {
-        let mut node = *self.node(id);
-        self.clear_node_limit();
-        self.copy_handles(&mut node);
-        self.check_limits()?;
-        *self.node_mut_in_place(id) = node;
-        Ok(())
-    }
-
-    /// [`Self::copy_span`] for a validated root list, checking the limits.
-    pub(crate) fn copy_roots(&mut self, roots: NodeSpan) -> crate::Result<NodeSpan> {
-        self.clear_node_limit();
-        let copies = self.copy_span(roots);
-        self.check_limits()?;
-        Ok(copies)
     }
 
     /// Copy each subtree of a list into a new list (an empty list is kept).

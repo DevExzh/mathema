@@ -348,10 +348,10 @@ fn a_mutable_walk_that_makes_a_cycle_ends() {
     // error, and the next checked call rejects the cycle.
     struct MakeCycle(NodeId, usize);
     impl CompactMutVisitor for MakeCycle {
-        fn visit_node_mut(&mut self, arena: &mut AstArena, id: NodeId, walk: visit::Walk<'_>) {
+        fn visit_node_mut(&mut self, edit: &mut visit::CompactEdit<'_>, walk: visit::Walk<'_>) {
             self.1 += 1;
-            *arena.node_mut(id) = CompactNode::Sqrt(self.0);
-            visit::walk_compact_node_mut(self, arena, id, walk);
+            edit.with_mut(|arena, id| *arena.node_mut(id) = CompactNode::Sqrt(self.0));
+            visit::walk_compact_node_mut(self, edit, walk);
         }
     }
     let mut expr = doubled(3);
@@ -400,11 +400,13 @@ fn every_mutable_walk_that_deepens_the_tree_reports_it() {
     // The compact walk: each visited node gets a fresh child.
     struct DeepenCompact;
     impl CompactMutVisitor for DeepenCompact {
-        fn visit_node_mut(&mut self, arena: &mut AstArena, id: NodeId, walk: visit::Walk<'_>) {
-            let text = arena.push_str("1");
-            let child = arena.push_node(CompactNode::Number(text));
-            *arena.node_mut(id) = CompactNode::Sqrt(child);
-            visit::walk_compact_node_mut(self, arena, id, walk);
+        fn visit_node_mut(&mut self, edit: &mut visit::CompactEdit<'_>, walk: visit::Walk<'_>) {
+            edit.with_mut(|arena, id| {
+                let text = arena.push_str("1");
+                let child = arena.push_node(CompactNode::Number(text));
+                *arena.node_mut(id) = CompactNode::Sqrt(child);
+            });
+            visit::walk_compact_node_mut(self, edit, walk);
         }
     }
     let mut expr = doubled(2);
@@ -444,16 +446,18 @@ fn every_mutable_walk_that_deepens_the_tree_reports_it() {
 fn a_mutable_walk_that_leaves_a_dangling_handle_reports_it() {
     struct Dangle;
     impl CompactMutVisitor for Dangle {
-        fn visit_node_mut(&mut self, arena: &mut AstArena, id: NodeId, walk: visit::Walk<'_>) {
-            if let Some(&CompactNode::Row(span)) = arena.try_node(id) {
+        fn visit_node_mut(&mut self, edit: &mut visit::CompactEdit<'_>, walk: visit::Walk<'_>) {
+            if let CompactNode::Row(span) = *edit.node() {
                 // The first child now names a node past the end of the arena.
-                let mut ids = arena.children(span).to_vec();
+                let mut ids = edit.arena().children(span).to_vec();
                 let far = doubled(12);
                 ids[0] = far.arena.children(far.roots)[0];
-                let span = arena.push_children(&ids).unwrap();
-                *arena.node_mut(id) = CompactNode::Row(span);
+                edit.with_mut(|arena, id| {
+                    let span = arena.push_children(&ids).unwrap();
+                    *arena.node_mut(id) = CompactNode::Row(span);
+                });
             }
-            visit::walk_compact_node_mut(self, arena, id, walk);
+            visit::walk_compact_node_mut(self, edit, walk);
         }
     }
     let mut expr = doubled(1);
@@ -501,11 +505,22 @@ fn interned_payloads_are_bounded_too() {
     let sid = arena.push_str(&"x".repeat(1 << 16));
     let id = arena.push_node(CompactNode::Identifier(sid));
     let roots = arena.push_children(&[id; 1000]).unwrap();
-    let expr = CompactExpr::new(arena, roots, DisplayStyle::Inline);
+    let mut expr = CompactExpr::new(arena, roots, DisplayStyle::Inline);
     assert!(matches!(
         expr.to_math_expr(),
         Err(Error::InputTooLarge { .. })
     ));
+    assert!(matches!(
+        CompactMutVisitor::visit_expr_mut(&mut Walk, &mut expr),
+        Err(Error::InputTooLarge { .. })
+    ));
+    assert_eq!(expr.arena.node_count(), 1);
+    let row = expr.arena.push_node(CompactNode::Row(roots));
+    assert!(matches!(
+        CompactMutVisitor::visit_root_mut(&mut Walk, &mut expr.arena, row),
+        Err(Error::InputTooLarge { .. })
+    ));
+    assert_eq!(expr.arena.node_count(), 2);
 }
 
 #[test]
@@ -691,9 +706,9 @@ fn visitor_overrides_recurse_with_walk() {
         }
     }
     impl CompactMutVisitor for Count {
-        fn visit_node_mut(&mut self, arena: &mut AstArena, id: NodeId, walk: visit::Walk<'_>) {
+        fn visit_node_mut(&mut self, edit: &mut visit::CompactEdit<'_>, walk: visit::Walk<'_>) {
             self.0 += 1;
-            visit::walk_compact_node_mut(self, arena, id, walk);
+            visit::walk_compact_node_mut(self, edit, walk);
         }
     }
     let parsed = mathema::from_latex(r"\frac{a+b}{c}").unwrap();
@@ -727,12 +742,14 @@ fn number(arena: &mut AstArena, text: &str) -> NodeId {
 
 struct Double;
 impl CompactMutVisitor for Double {
-    fn visit_node_mut(&mut self, arena: &mut AstArena, id: NodeId, walk: visit::Walk<'_>) {
-        visit::walk_compact_node_mut(self, arena, id, walk);
-        if let CompactNode::Number(text) = *arena.node(id) {
-            let doubled = (arena.str_val(text).parse::<u32>().unwrap() * 2).to_string();
-            let text = arena.push_str(&doubled);
-            *arena.node_mut(id) = CompactNode::Number(text);
+    fn visit_node_mut(&mut self, edit: &mut visit::CompactEdit<'_>, walk: visit::Walk<'_>) {
+        visit::walk_compact_node_mut(self, edit, walk);
+        if let CompactNode::Number(text) = *edit.node() {
+            edit.with_mut(|arena, id| {
+                let doubled = (arena.str_val(text).parse::<u32>().unwrap() * 2).to_string();
+                let text = arena.push_str(&doubled);
+                *arena.node_mut(id) = CompactNode::Number(text);
+            });
         }
     }
 }
@@ -774,7 +791,7 @@ fn a_mutable_walk_edits_each_occurrence_of_a_shared_node_once() {
     assert_eq!(numbers(&expr), ["2", "2", "2"]);
     assert_eq!(expr.to_math_expr().unwrap(), heap);
 
-    // Below a root, a node the subtree reaches twice is copied first.
+    // The root stays in place while each child gets its own edit.
     let mut arena = AstArena::new();
     let a = number(&mut arena, "1");
     let list = arena.push_children(&[a, a]).unwrap();
@@ -785,10 +802,125 @@ fn a_mutable_walk_edits_each_occurrence_of_a_shared_node_once() {
     assert_eq!(numbers(&expr), ["2", "2"]);
 }
 
+#[test]
+fn a_single_edit_detaches_only_its_path() {
+    struct First(bool);
+    impl CompactMutVisitor for First {
+        fn visit_node_mut(&mut self, edit: &mut visit::CompactEdit<'_>, walk: visit::Walk<'_>) {
+            if !self.0 && matches!(edit.node(), CompactNode::Number(_)) {
+                self.0 = true;
+                edit.with_mut(|arena, id| *arena.node_mut(id) = CompactNode::Newline);
+            }
+            visit::walk_compact_node_mut(self, edit, walk);
+        }
+    }
+    let mut arena = AstArena::new();
+    let leaf = number(&mut arena, "1");
+    let pair = arena.push_node(CompactNode::subscript(leaf, leaf));
+    let roots = arena.push_children(&[pair, pair]).unwrap();
+    let mut expr = CompactExpr::new(arena, roots, DisplayStyle::Inline);
+
+    First(false).visit_expr_mut(&mut expr).unwrap();
+    assert_eq!(expr.arena.node_count(), 4);
+    let new = expr.arena.children(expr.roots);
+    assert_eq!(new[1], pair);
+    assert_eq!(*expr.arena.node(pair), CompactNode::subscript(leaf, leaf));
+    let CompactNode::Subscript { base, sub, .. } = *expr.arena.node(new[0]) else {
+        unreachable!()
+    };
+    assert_eq!(sub, leaf);
+    assert_eq!(*expr.arena.node(base), CompactNode::Newline);
+    validate_compact_depth(&expr.arena, expr.roots).unwrap();
+}
+
+#[test]
+fn a_repeated_fence_separator_can_be_edited_independently() {
+    struct First(bool);
+    impl CompactMutVisitor for First {
+        fn visit_fenced_separator_mut(&mut self, edit: &mut visit::CompactEdit<'_>) {
+            if !self.0 {
+                self.0 = true;
+                edit.with_mut(|arena, id| {
+                    let text = arena.push_str(":");
+                    *arena.node_mut(id) = CompactNode::Middle(text);
+                });
+            }
+        }
+    }
+    let mut arena = AstArena::new();
+    let text = arena.push_str("|");
+    let sep = arena.push_node(CompactNode::Middle(text));
+    let list = arena.push_children(&[sep, sep]).unwrap();
+    let fence = arena.push_node(CompactNode::fenced(text, text, list));
+    First(false).visit_root_mut(&mut arena, fence).unwrap();
+    let CompactNode::Fenced { content, .. } = *arena.node(fence) else {
+        unreachable!()
+    };
+    let ids = arena.children(content);
+    assert_ne!(ids[0], sep);
+    assert_eq!(ids[1], sep);
+    assert_eq!(*arena.node(sep), CompactNode::Middle(text));
+}
+
 /// 16 tables of a spanning cell 65,000 columns wide: about 800 bytes of
 /// LaTeX, 1,040,000 padding slots shared by handle.
 fn wide_spans() -> String {
     r"\begin{array}{c}\multicolumn{65000}{l}{x}\end{array}".repeat(16)
+}
+
+#[test]
+fn a_mutable_walk_keeps_unedited_padding_shared() {
+    struct Padding {
+        seen: usize,
+        change: Option<usize>,
+    }
+    impl CompactMutVisitor for Padding {
+        fn visit_node_mut(&mut self, edit: &mut visit::CompactEdit<'_>, walk: visit::Walk<'_>) {
+            if matches!(edit.node(), CompactNode::Row(span) if span.is_empty()) {
+                self.seen += 1;
+                if self.change == Some(self.seen) {
+                    edit.with_mut(|arena, id| *arena.node_mut(id) = CompactNode::Newline);
+                }
+            }
+            visit::walk_compact_node_mut(self, edit, walk);
+        }
+    }
+
+    let mut expr = mathema::from_latex(&wide_spans())
+        .unwrap()
+        .compact_expr()
+        .clone();
+    let stored = expr.arena.node_count();
+    let handles = expr.arena.children_count();
+    let roots = expr.roots;
+    let mut inspect = Padding {
+        seen: 0,
+        change: None,
+    };
+    inspect.visit_expr_mut(&mut expr).unwrap();
+    assert_eq!(inspect.seen, 16 * 64_999);
+    assert_eq!(expr.arena.node_count(), stored);
+    assert_eq!(expr.arena.children_count(), handles);
+    assert_eq!(expr.roots, roots);
+
+    // Only the second padding slot changes. Its two neighbours still share
+    // the original empty row. The table root is edited in place.
+    let table = expr.arena.children(roots)[0];
+    let mut change = Padding {
+        seen: 0,
+        change: Some(2),
+    };
+    change.visit_root_mut(&mut expr.arena, table).unwrap();
+    assert_eq!(change.seen, 64_999);
+    assert_eq!(expr.arena.node_count(), stored + 1);
+    let CompactNode::Array { cells, .. } = *expr.arena.node(table) else {
+        unreachable!()
+    };
+    let cells = expr.arena.children(cells);
+    assert_eq!(cells[1], cells[3]);
+    assert!(matches!(expr.arena.node(cells[1]), CompactNode::Row(span) if span.is_empty()));
+    assert_eq!(*expr.arena.node(cells[2]), CompactNode::Newline);
+    validate_compact_depth(&expr.arena, expr.roots).unwrap();
 }
 
 #[test]

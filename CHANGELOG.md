@@ -28,12 +28,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `fn visit_node(&mut self, node: &MathNode, walk: Walk<'_>) {
   walk_node(self, node, walk) }`. `visit_expr` (and `walk_expr`) validate
   the tree and return `Result`. To visit a lone node call `visit_root` (or
-  `visit_root_mut`), which validates it first; `CompactMutVisitor` gains
-  `visit_expr_mut`, which copies shared subtrees so each occurrence is
-  edited once. An override in the old form no longer compiles. A mutable
-  walk whose edits deepen the tree past `Walk::MAX_DEPTH` levels, or leave a
-  dangling compact handle, returns an error from its entry point instead of
-  silently skipping that part.
+  `visit_root_mut`), which validates it first. An override in the old form
+  no longer compiles. A mutable walk whose edits deepen the tree past
+  `Walk::MAX_DEPTH` levels or leave a dangling compact handle returns an
+  error from its entry point.
+- `CompactMutVisitor` gains `visit_expr_mut`. Its node and separator hooks
+  receive `&mut CompactEdit<'_>` in place of the arena and handle. Inspect
+  the node with `edit.node()`, write with `edit.with_mut(|arena, id| …)`,
+  and recurse with `walk_compact_node_mut(self, edit, walk)`. Each shared
+  occurrence can be edited independently without copying untouched table
+  padding.
 - `MathExpr` implements `Drop` and drops trees of any depth without deep
   recursion, so its fields cannot be moved out by pattern or field access:
   use `MathExpr::into_nodes()` (or `std::mem::take(&mut expr.nodes)`).

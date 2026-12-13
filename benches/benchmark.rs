@@ -308,10 +308,43 @@ fn bench_ast_traversal(c: &mut Criterion) {
         })
     });
 
-    // Count nodes via visitor (compact only — measures traversal speed)
+    // Hand-written traversal, for comparison with the checked visitor.
     group.bench_function("visitor_count_nodes/quadratic", |b| {
         let compact = LatexReader::parse_compact(QUADRATIC, &config).unwrap().expr;
         b.iter(|| count_arena_nodes(std::hint::black_box(&compact)))
+    });
+    group.bench_function("checked_visitor/quadratic", |b| {
+        use mathema::ast::visit::{CompactVisitor, Walk, walk_compact_node};
+        struct Count(usize);
+        impl CompactVisitor for Count {
+            fn visit_node(
+                &mut self,
+                arena: &mathema::AstArena,
+                id: mathema::NodeId,
+                walk: Walk<'_>,
+            ) {
+                self.0 += 1;
+                walk_compact_node(self, arena, id, walk);
+            }
+        }
+        let compact = LatexReader::parse_compact(QUADRATIC, &config).unwrap().expr;
+        b.iter(|| {
+            let mut count = Count(0);
+            count.visit_expr(std::hint::black_box(&compact)).unwrap();
+            count.0
+        })
+    });
+    group.bench_function("mutable_visitor/shared_padding", |b| {
+        use mathema::ast::visit::CompactMutVisitor;
+        struct NoEdit;
+        impl CompactMutVisitor for NoEdit {}
+        let latex = r"\begin{array}{c}\multicolumn{65000}{c}{x}\end{array}".repeat(16);
+        let compact = LatexReader::parse_compact(&latex, &config).unwrap().expr;
+        b.iter_batched_ref(
+            || compact.clone(),
+            |expr| NoEdit.visit_expr_mut(std::hint::black_box(expr)).unwrap(),
+            criterion::BatchSize::PerIteration,
+        )
     });
 
     group.finish();

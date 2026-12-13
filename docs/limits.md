@@ -109,9 +109,18 @@ after visiting the rest of the tree. A compact edit that leaves a handle
 naming no node or list returns `Error::Unsupported` the same way. Edits made
 before the error are kept.
 
-`CompactMutVisitor::visit_expr_mut` first copies shared subtrees, so each
-occurrence of a shared node is edited once; `visit_root_mut` copies the
-subtree below its node if that subtree reaches a node twice.
+`CompactMutVisitor` checks the full expansion against the same node and
+text limits before the first hook. It visits each occurrence, including
+shared empty rows used for table padding. Read through `CompactEdit::node`
+and `CompactEdit::arena` without copying. For a write, call
+`edit.with_mut(|arena, id| …)` and use the handle supplied to the closure.
+Edit children through their own hooks because they may still be shared.
+
+On a shared graph the first write copies just that occurrence. The walker
+updates the path back to it, storing a new list only where a handle changed.
+`visit_root_mut` keeps the root handle in place. If the checked subtree is
+a tree, edits are in place and visible to any references from outside it.
+The next checked call validates the edited graph.
 
 ### Public entry points
 
