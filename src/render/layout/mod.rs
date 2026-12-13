@@ -1022,10 +1022,9 @@ fn layout_leaf(node: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
         },
         MathNode::Symbol(kind, s) => {
             if let Some(ch) = s.chars().next() {
-                if *kind == SymbolKind::LargeOp && ctx.branch_style().is_display() {
-                    let size = ctx.size() * metrics::display_op_scale(ch);
-                    let m = metrics::glyph_metrics_display(ch);
-                    LayoutBox::glyph_with_metrics(ch, m, size, display_font(ch))
+                if *kind == SymbolKind::LargeOp && (ch == '∬' || ctx.branch_style().is_display())
+                {
+                    OperatorSign::new(ch, ctx.branch_style(), ctx.size(), 1.0).layout()
                 } else {
                     let (ch, _, font) =
                         math_glyph(ch, false, ctx.style.size_class(), ctx.font_math_box);
@@ -2378,10 +2377,8 @@ fn layout_symbol_arena(
         return layout_glyph_run_arena(s, kern, arena, ctx);
     }
     if let Some(ch) = s.chars().next() {
-        if kind == SymbolKind::LargeOp && ctx.branch_style().is_display() {
-            let size = ctx.size() * metrics::display_op_scale(ch);
-            let m = metrics::glyph_metrics_display(ch);
-            alloc_glyph_with_metrics(arena, ch, m, size, display_font(ch))
+        if kind == SymbolKind::LargeOp && (ch == '∬' || ctx.branch_style().is_display()) {
+            OperatorSign::new(ch, ctx.branch_style(), ctx.size(), 1.0).layout_arena(arena)
         } else {
             let (ch, _, font) = math_glyph(ch, false, ctx.style.size_class(), ctx.font_math_box);
             let glyph_id = alloc_glyph_font(arena, ch, ctx.size(), false, font);
@@ -2863,7 +2860,7 @@ fn layout_arguments_arena(
 
 // ── Script and fraction arena layout ─────────────────────────────────
 
-/// Helper: build an HBox of [result, thin_space, body] for nary non-limits mode.
+/// Build a horizontal pair with the given space between its boxes.
 fn build_hbox_arena(
     result_id: LayoutBoxId,
     body_id: LayoutBoxId,

@@ -390,6 +390,11 @@ fn painted_nary_sign<'a>(
     if text.len() != op.len_utf8() {
         return None;
     }
+    // amsmath puts the two signs in a single \mathop for \displaylimits.
+    // The side script then follows the whole box, with no italic correction.
+    if movable && op == '∬' {
+        return None;
+    }
     let limits = if !movable {
         LimitStyle::AboveBelow
     } else if !style.is_display() {
@@ -430,6 +435,81 @@ struct NaryOperator {
     thin_space: f64,
 }
 
+/// The sign of an operator, shared by n-ary nodes and bare MathML signs.
+pub(super) struct OperatorSign {
+    ch: char,
+    size: f64,
+    metrics: GlyphMetrics,
+    font: FontId,
+    repeat_kern: Option<f64>,
+}
+
+impl OperatorSign {
+    pub(super) fn new(op: char, style: MathStyle, size: f64, scale: f64) -> Self {
+        let ch = if op == '∬' { '∫' } else { op };
+        let (factor, mut metrics, font) = if style.is_display() {
+            (
+                metrics::display_op_scale(ch),
+                metrics::glyph_metrics_display(ch),
+                display_font(ch),
+            )
+        } else {
+            (1.0, metrics::glyph_metrics(ch), FontId::Math)
+        };
+        // amsmath's \iint is two \intop signs. Their 3mu Op-Op glue
+        // combines with \intkern@ (-6mu, another -3mu in display).
+        // Use the advances and italic corrections of cmex10 and cmex7
+        // for the pair, keeping the height and depth of the drawn glyph.
+        let repeat_kern = (op == '∬').then(|| {
+            let (advance, italic) = style.choose(
+                (1.0, 4.0 / 9.0),
+                (2.0 / 3.0, 7.0 / 36.0),
+                (0.769845, 0.21528),
+                (0.769845, 0.21528),
+            );
+            metrics.width = (advance - italic) / factor;
+            metrics.italic = italic / factor;
+            let quad = TexParams::for_size_class(style.size_class()).quad;
+            let mu = if style.is_display() { -6.0 } else { -3.0 };
+            mu / 18.0 * quad * size * scale
+        });
+        Self {
+            ch,
+            size: size * factor * scale,
+            metrics,
+            font,
+            repeat_kern,
+        }
+    }
+
+    pub(super) fn layout(&self) -> LayoutBox {
+        let glyph = LayoutBox::glyph_with_metrics(self.ch, self.metrics, self.size, self.font);
+        let Some(kern) = self.repeat_kern else {
+            return glyph;
+        };
+        let dx = glyph.width + kern;
+        LayoutBox {
+            width: dx + glyph.width,
+            height: glyph.height,
+            depth: glyph.depth,
+            kind: BoxKind::HBox {
+                children: vec![
+                    PositionedBox::at_origin(glyph.clone()),
+                    PositionedBox::new(dx, 0.0, glyph),
+                ],
+            },
+        }
+    }
+
+    pub(super) fn layout_arena(&self, arena: &mut LayoutArena) -> LayoutBoxId {
+        let glyph = alloc_glyph_with_metrics(arena, self.ch, self.metrics, self.size, self.font);
+        match self.repeat_kern {
+            Some(kern) => build_hbox_arena(glyph, glyph, kern, arena),
+            None => glyph,
+        }
+    }
+}
+
 /// The operator of [`layout_nary`].
 fn nary_operator(op: char, color: Option<&str>, body: &MathNode, ctx: &LayoutCtx) -> NaryOperator {
     let p = &ctx.params;
@@ -439,18 +519,9 @@ fn nary_operator(op: char, color: Option<&str>, body: &MathNode, ctx: &LayoutCtx
         spacing::inter_atom_space(AtomType::Op, atom, ctx.branch_style()) * size
     });
 
-    // Large op in display mode: use per-operator scale matching KaTeX Size2/Size1
-    let (op_size, m, font) = if ctx.branch_style().is_display() {
-        (
-            size * metrics::display_op_scale(op),
-            metrics::glyph_metrics_display(op),
-            display_font(op),
-        )
-    } else {
-        (size, metrics::glyph_metrics(op), FontId::Math)
-    };
-    let op_box = LayoutBox::glyph_with_metrics(op, m, op_size, font);
-
+    let sign = OperatorSign::new(op, ctx.branch_style(), size, 1.0);
+    let op_size = sign.size;
+    let op_box = sign.layout();
     let op_box = match color {
         Some(color) => op_box.with_color(color),
         None => op_box,
@@ -466,7 +537,7 @@ fn nary_operator(op: char, color: Option<&str>, body: &MathNode, ctx: &LayoutCtx
 
     // Italic correction of the operator glyph (lost once it is wrapped in an
     // HBox), used to offset side-set scripts diagonally (e.g. integral limits).
-    let op_ic = m.italic * op_size;
+    let op_ic = sign.metrics.italic * op_size;
     NaryOperator {
         op_box,
         op_size,
@@ -1212,19 +1283,9 @@ pub(super) fn layout_nary_arena(
             spacing::inter_atom_space(AtomType::Op, atom, ctx.branch_style()) * size
         });
 
-    // Large op in display mode: use per-operator scale matching KaTeX Size2/Size1
-    let (op_size, m, font) = if ctx.branch_style().is_display() {
-        (
-            size * metrics::display_op_scale(op),
-            metrics::glyph_metrics_display(op),
-            display_font(op),
-        )
-    } else {
-        (size, metrics::glyph_metrics(op), FontId::Math)
-    };
-    let op_size = op_size * ctx.glyph_scale;
-    let op_id = alloc_glyph_with_metrics(arena, op, m, op_size, font);
-
+    let sign = OperatorSign::new(op, ctx.branch_style(), size, ctx.glyph_scale);
+    let op_size = sign.size;
+    let op_id = sign.layout_arena(arena);
     let op_id = match color {
         Some(color) => layout_color_arena(color, op_id, arena),
         None => op_id,
@@ -1246,7 +1307,7 @@ pub(super) fn layout_nary_arena(
     };
     // Italic correction of the operator glyph (lost once it is wrapped in an
     // HBox), used to offset side-set scripts diagonally (e.g. integral limits).
-    let op_ic = m.italic * op_size;
+    let op_ic = sign.metrics.italic * op_size;
     let body_w = arena.get(body_id).width;
     let body_h = arena.get(body_id).height;
     let body_d = arena.get(body_id).depth;

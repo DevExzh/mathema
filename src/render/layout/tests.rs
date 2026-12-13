@@ -280,6 +280,43 @@ fn accent_is_centred_on_the_attachment_point() {
     assert_eq!(accent_skew(&LayoutBox::kern(1.0)), 0.0);
 }
 
+/// Width at 10pt, checking the compact renderer against the heap renderer too.
+fn width_pt(latex: &str, style: MathStyle) -> f64 {
+    assert_arena_heap_equivalent(latex, style);
+    let expr = crate::from_latex(latex).unwrap().expr();
+    layout_expr(&expr, style, &default_options()).width * 10.0
+}
+
+#[test]
+fn double_integral_has_amsmath_width_and_operator_spacing() {
+    use MathStyle::{Display, Script, ScriptScript, Text};
+    // pdfTeX, article at 10pt with amsmath. Keep the advance of the
+    // renderer's Latin Modern italic b (cmmi10's b is 4.29166pt).
+    let b_delta = width_pt("b", Text) - 4.29166;
+    for (latex, style, expected) in [
+        (r"\iint", Text, 11.66672),
+        (r"\iint", Display, 16.66678),
+        (r"\iint", Script, 9.41206),
+        (r"\iint", ScriptScript, 6.47157),
+        (r"a\iint b", Text, 24.57751 + b_delta),
+        (r"a\iint{\int}_11b", Text, 40.73033 + b_delta),
+        (r"a\iint b", Display, 29.57758 + b_delta),
+        (r"a\iint{\int}_11b", Display, 49.06374 + b_delta),
+    ] {
+        let got = width_pt(latex, style);
+        assert!((got - expected).abs() < 0.02, "{latex} {style:?}: {got}");
+    }
+    // MathML reads a bare sign as a large-op symbol, without a body.
+    for style in [Display, Text, Script, ScriptScript] {
+        let latex = r"a\iint b";
+        let got = width_pt(latex, style);
+        let mathml = crate::from_latex(latex).unwrap().to_mathml().unwrap();
+        let expr = crate::from_mathml(&mathml).unwrap().expr();
+        let back = layout_expr(&expr, style, &default_options()).width * 10.0;
+        assert!((back - got).abs() < 1e-9, "{latex}: {got} vs {back}");
+    }
+}
+
 /// The spacing of atoms, checked against XeTeX with Latin Modern Math.
 #[test]
 fn atoms_are_spaced_as_in_tex() {
