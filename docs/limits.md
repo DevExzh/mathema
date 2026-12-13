@@ -66,11 +66,10 @@ the pass. It still charges the same: a request costs the same whether or not
 an earlier call checked its tree, so a prepared render and a direct one of the
 same expression meet a work limit at the same unit.
 
-Render entry points make one check of the tree they lay out: the graph check
-for a compact expression, or, for a heap expression, the heap depth check
-followed by a depth walk of the arena it compacts to (compaction can add a
-level for a node's attributes). The check comes before the AST and layout
-charges of the render.
+Renderers check the graph for a compact expression and the depth for a heap
+tree. When a renderer compacts a heap tree, it also checks the resulting
+arena's depth before charging for layout. Compaction can add levels for
+attributes and table cells.
 
 `AstArena::add_attrs` follows only lists and table cells and checks only
 that path. An operation on one node (`CompactVisitor::visit_root`,
@@ -82,6 +81,13 @@ A heap tree is checked for depth with `validate_ast_depth` (at most 128
 levels; an `Attributed` wrapper is no level of its own), iteratively, so even
 a very deep tree is rejected on a small stack. `normalize_expr` normalizes
 any tree within that depth, however wide its lists.
+
+Outside a `RequestControl::scope`, direct PNG and JPEG rendering lays out
+and paints a heap tree without compacting it if it has no node attributes.
+Prepared renders, controlled renders and trees with node attributes use the
+compact layout. This matters near the depth limit. For example, 65 nested
+one-cell arrays around a letter have heap depth 65. Compaction adds a row
+per cell, so the compact depth is 130 and exceeds the limit of 128.
 
 `MathExpr` drops its nodes with bounded recursion at any depth, as does
 `MathNode::drop_iteratively`. A `MathNode` dropped on its own, and the
@@ -189,6 +195,10 @@ layout, then the resulting boxes and child references before diagnostics
 or painting. A prepared render pays the first charge during preparation
 and the second for each output. Include preparation in the scope to
 budget both. Layout itself runs as one step between checkpoints.
+
+The first render of a `ConvertResult` with leading scripts such as `^2 x`
+also pays for attaching those scripts to their base. Later renders reuse
+the normalized tree.
 
 ## Serde
 

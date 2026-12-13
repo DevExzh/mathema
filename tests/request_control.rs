@@ -949,6 +949,149 @@ fn latex_read_back_charges_no_work() {
 }
 
 #[cfg(feature = "raster")]
+#[track_caller]
+fn check_raster_work(
+    label: &str,
+    work: usize,
+    expected: &[u8],
+    render: impl Fn() -> mathema::Result<Vec<u8>>,
+) {
+    let exact = RequestControl::with_max_work(work);
+    let image = exact
+        .scope(&render)
+        .unwrap_or_else(|e| panic!("{label} at {work}: {e}"));
+    assert!(image == expected, "{label}: image differs at {work}");
+    assert_eq!(exact.work(), work, "{label}");
+    let short = RequestControl::with_max_work(work - 1);
+    let result = short.scope(render);
+    assert!(
+        matches!(
+            result,
+            Err(Error::LimitExceeded { kind: mathema::LimitKind::Work, limit, .. }) if limit == work - 1
+        ),
+        "{label} at {}: {:?}",
+        work - 1,
+        result.map(|bytes| bytes.len())
+    );
+}
+
+#[cfg(feature = "raster")]
+#[test]
+fn raster_work_boundaries_match_each_prepared_route() {
+    use mathema::render::raster::*;
+    use mathema::{prepare_render, prepare_render_compact};
+
+    const FORMULAS: &[&str] = &[
+        r"x",
+        r"\sqrt[3]{\frac{a+b}{c-d}}",
+        r"\sum_{i=0}^{n} \int_0^1 f_i(x)\,dx",
+        r"\begin{pmatrix} a & b & c \\ d & e & f \\ g & h & i \end{pmatrix}",
+        r"\left( \frac{\partial^2 u}{\partial x^2} \right)",
+        r"\text{hello world, a long text run of many characters}",
+        r"\overbrace{a+b+c}^{3} \underbrace{x+y}_{2}",
+        r"\color{red}{x} + \colorbox{yellow}{y}",
+        r"\widehat{abc} \widetilde{xyz} \overrightarrow{AB}",
+        r"\begin{cases} x & x>0 \\ -x & \text{otherwise} \end{cases}",
+        r"\ce{H2O + CO2 -> H2CO3}",
+        r"\xymatrix{A \ar[r] & B \ar[d] \\ C & D}",
+        r"^2 x",
+        r"\foo{a}{b} + \unknownsymbol",
+        r"🙂 + ⨌ + 𝔸",
+    ];
+
+    // Each entry point prepares its own representation. In particular, the
+    // parsed result attaches leading scripts, while the raw trees keep them.
+    #[track_caller]
+    fn check(
+        label: &str,
+        prepared: impl FnOnce() -> mathema::Result<Vec<u8>>,
+        direct: impl Fn() -> mathema::Result<Vec<u8>>,
+        diagnostics: impl Fn() -> mathema::Result<Vec<u8>>,
+    ) -> Vec<u8> {
+        let measure = RequestControl::new();
+        let expected = measure
+            .scope(prepared)
+            .unwrap_or_else(|e| panic!("{label}: {e}"));
+        check_raster_work(label, measure.work(), &expected, direct);
+        check_raster_work(label, measure.work(), &expected, diagnostics);
+        expected
+    }
+
+    let limits = RasterRequestLimits::default();
+    for (i, &latex) in FORMULAS.iter().enumerate() {
+        let parsed = from_latex(latex).unwrap();
+        let heap = parsed.expr();
+        let compact = parsed.compact_expr();
+        // Pay the one-time normalization cost of ^2 x before measuring reuse.
+        parsed.to_png().unwrap();
+        for format in [ImageFormat::Png, ImageFormat::Jpeg] {
+            for display in [None, Some(true)] {
+                let mut options = RasterOptions::default()
+                    .with_format(format)
+                    .with_background((i % 2 == 1).then_some([255; 4]));
+                options.render.display_mode = display;
+                let label = format!("{latex} {format:?} {display:?}");
+
+                check(
+                    &format!("parsed {label}"),
+                    || parsed.prepare_render(&options.render)?.to_image(&options),
+                    || parsed.to_image_with_request_limits(&options, &limits),
+                    || {
+                        parsed
+                            .to_image_with_diagnostics_and_request_limits(&options, &limits)
+                            .map(|v| v.0)
+                    },
+                );
+                check(
+                    &format!("compact {label}"),
+                    || prepare_render_compact(compact, &options.render)?.to_image(&options),
+                    || render_to_image_compact(compact, &options),
+                    || render_to_image_compact_with_diagnostics(compact, &options).map(|v| v.0),
+                );
+                let expected = check(
+                    &format!("heap {label}"),
+                    || prepare_render(&heap, &options.render)?.to_image(&options),
+                    || render_to_image(&heap, &options),
+                    || {
+                        render_to_image_with_diagnostics_and_request_limits(
+                            &heap, &options, &limits,
+                        )
+                        .map(|v| v.0)
+                    },
+                );
+                // Outside the scope an unattributed heap tree uses its own layout and painter.
+                assert!(
+                    render_to_image(&heap, &options).unwrap() == expected,
+                    "{label}"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(feature = "raster")]
+#[test]
+fn cancelled_scope_stops_direct_and_prepared_raster_routes() {
+    use mathema::render::raster::*;
+
+    let options = RasterOptions::default();
+    let parsed = from_latex(r"\frac{a}{b}").unwrap();
+    let heap = parsed.expr();
+    let prepared = parsed.prepare_render(&options.render).unwrap();
+    let cancelled = RequestControl::new();
+    cancelled.cancel();
+    for result in [
+        cancelled.scope(|| render_to_image(&heap, &options)),
+        cancelled.scope(|| render_to_image_compact(parsed.compact_expr(), &options)),
+        cancelled.scope(|| parsed.to_png()),
+        cancelled.scope(|| prepared.to_image(&options)),
+        cancelled.scope(|| prepared.to_image_with_diagnostics(&options).map(|v| v.0)),
+    ] {
+        assert!(matches!(result, Err(Error::RequestCancelled)), "{result:?}");
+    }
+}
+
+#[cfg(feature = "raster")]
 #[test]
 fn raster_routes_share_prepared_work_budget() {
     use mathema::render::raster::*;
@@ -956,14 +1099,7 @@ fn raster_routes_share_prepared_work_budget() {
 
     #[track_caller]
     fn check(work: usize, expected: &[u8], render: impl Fn() -> mathema::Result<Vec<u8>>) {
-        let exact = RequestControl::with_max_work(work);
-        assert_eq!(exact.scope(&render).unwrap(), expected);
-        assert_eq!(exact.work(), work);
-        let short = RequestControl::with_max_work(work - 1);
-        assert!(matches!(
-            short.scope(render),
-            Err(Error::LimitExceeded { kind: mathema::LimitKind::Work, limit, .. }) if limit == work - 1
-        ));
+        check_raster_work("shared prepared budget", work, expected, render);
     }
 
     let parsed = from_latex(r"\frac{x^2+1}{y}").unwrap();

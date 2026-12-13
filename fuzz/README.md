@@ -79,10 +79,16 @@ input is skipped only when both of these hold (`tests/support/limits.rs`):
 A small tree whose output reaches a size limit has grown, and that still
 fails. So does every other error, depth included.
 
-`fuzz_cross_roundtrip` adds one more rule. A route may still change its
-output up to the trip it must settle by (`Route::settles_by`). If the outputs
-kept growing on every trip past that point until the size limit, it reports
-the growth instead of skipping.
+On the first conversion, `fuzz_cross_roundtrip` skips unreadable LaTeX,
+resource and output limits, and known MTEF restrictions. MTEF stores at
+most 255 rows and 255 columns per matrix. Strict writing also refuses
+non-whitespace control characters and characters without a 16-bit MTEF
+representation. Other writer errors on readable input are faults, including
+unexpected `Unsupported` errors.
+
+On read-back, a route may still change its output up to the trip it must
+settle by (`Route::settles_by`). If the outputs kept growing on every trip
+past that point until the size limit, the check reports the growth.
 
 The original nested `\SIrange` and `\qtylist` example is pinned by
 `unicode_math_refuses_an_unrepresentable_list_on_the_first_write` in

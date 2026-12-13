@@ -87,17 +87,37 @@ pub struct Trace {
     pub failure: Option<(usize, String)>,
 }
 
-/// Whether the input's first conversion refuses it rather than fails: the
-/// LaTeX is not read, a limit is reached, or the format cannot hold it.
-pub fn refused(error: &Error) -> bool {
-    matches!(
-        error,
-        Error::LatexParse { .. }
-            | Error::Unsupported(_)
-            | Error::InputTooLarge { .. }
-            | Error::LimitExceeded { .. }
-            | Error::OutputLimit { .. }
-    )
+/// Only the first conversion may refuse the original LaTeX. A writer
+/// failing on readable input is a fault unless it hit a documented limit
+/// or the target format cannot represent the construct.
+pub fn refused(input: &str, format: Format, config: &Config, error: &Error) -> bool {
+    match error {
+        Error::LatexParse { .. } | Error::InputTooLarge { .. } => {
+            from_latex_with(input, config).is_err()
+        },
+        Error::LimitExceeded { .. } | Error::OutputLimit { .. } => true,
+        // Unsupported also carries internal errors, including invalid MathML
+        // UTF-8. Only MTEF has known representation refusals on these routes.
+        Error::Unsupported(message) if format == Format::Mtef => {
+            mtef_cannot_represent(message, config.strictness)
+        },
+        _ => false,
+    }
+}
+
+/// MTEF 5 has one-byte matrix dimensions and 16-bit character codes.
+/// Lenient writing substitutes unencodable characters, including controls.
+fn mtef_cannot_represent(message: &str, strictness: Strictness) -> bool {
+    if message.starts_with("an MTEF matrix has at most 255 rows and 255 columns; this array has ") {
+        return true;
+    }
+    if strictness != Strictness::Strict {
+        return false;
+    }
+    (message.starts_with("the control character U+")
+        && message.ends_with(" cannot be written in MTEF"))
+        || (message.starts_with("character U+")
+            && message.contains(" cannot be written in MTEF, whose character values have 16 bits"))
 }
 
 /// Make the trips of `route` from LaTeX `input`; `None` when the input is
@@ -111,7 +131,7 @@ pub fn trips(input: &str, route: Route, config: &Config) -> Option<Trace> {
         Route::Via(format) => (format, input.to_owned()),
         Route::Within(format) => match convert_with(input, Format::LaTeX, format, config) {
             Ok(first) => (format, first),
-            Err(error) if refused(&error) => return None,
+            Err(error) if refused(input, format, config, &error) => return None,
             Err(error) => {
                 return Some(Trace {
                     outputs: vec![input.to_owned()],
@@ -128,7 +148,7 @@ pub fn trips(input: &str, route: Route, config: &Config) -> Option<Trace> {
         let next = match route {
             Route::Via(_) => match convert_with(last, Format::LaTeX, format, config) {
                 Ok(text) => convert_with(&text, format, Format::LaTeX, config),
-                Err(error) if trip == 1 && refused(&error) => return None,
+                Err(error) if trip == 1 && refused(input, format, config, &error) => return None,
                 Err(error) => Err(error),
             },
             Route::Within(_) => convert_with(last, format, format, config),
