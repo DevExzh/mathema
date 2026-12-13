@@ -1690,6 +1690,19 @@ impl<'a> Emitter<'a> {
             } => {
                 let mut tmp = [0u8; 4];
                 let chr = accent.encode_utf8(&mut tmp);
+                // A group character preserves both the side and the stretch
+                // of a bracket. An m:acc would read back as a line segment.
+                let bracket_pos = match (wide, accent, position) {
+                    (true, '⎴', AccentPosition::Above) => Some("top"),
+                    (true, '⎵', AccentPosition::Below) => Some("bot"),
+                    _ => None,
+                };
+                if let Some(pos) = bracket_pos {
+                    if self.has_size(id) {
+                        self.loss("OMML group characters have no font size; that of a bracket was dropped");
+                    }
+                    return self.group_chr(chr, pos, base, fmt);
+                }
                 if wide {
                     self.loss(
                         "OMML accents stretch on their own; the wide-accent flag is not kept",
@@ -1700,13 +1713,7 @@ impl<'a> Emitter<'a> {
                     if self.has_size(id) {
                         self.loss("OMML group characters have no font size; that of a below accent was dropped");
                     }
-                    self.open("m:groupChr");
-                    self.open("m:groupChrPr");
-                    self.val("m:chr", chr);
-                    self.val("m:pos", "bot");
-                    self.close("m:groupChrPr");
-                    self.arg("m:e", base, fmt);
-                    self.close("m:groupChr");
+                    self.group_chr(chr, "bot", base, fmt);
                 } else {
                     self.open("m:acc");
                     self.open("m:accPr");
@@ -1988,6 +1995,17 @@ impl<'a> Emitter<'a> {
         self.close("m:nary");
     }
 
+    fn group_chr(&mut self, chr: &str, pos: &str, base: NodeId, fmt: Fmt) {
+        // CT_GroupChrPr: chr, pos, vertJc.
+        self.open("m:groupChr");
+        self.open("m:groupChrPr");
+        self.val("m:chr", chr);
+        self.val("m:pos", pos);
+        self.close("m:groupChrPr");
+        self.arg("m:e", base, fmt);
+        self.close("m:groupChr");
+    }
+
     fn over_under(&mut self, base: NodeId, script: NodeId, movable: bool, top: bool, fmt: Fmt) {
         let style = self.style;
         let (limit_tag, pos) = if top {
@@ -2019,14 +2037,7 @@ impl<'a> Emitter<'a> {
                         .next()
                         .is_some_and(crate::unicode::symbols::is_accent_glyph) =>
             {
-                // CT_GroupChrPr: chr, pos, vertJc.
-                self.open("m:groupChr");
-                self.open("m:groupChrPr");
-                self.val("m:chr", chr);
-                self.val("m:pos", pos);
-                self.close("m:groupChrPr");
-                self.with_style(style, |e| e.arg("m:e", base, fmt));
-                self.close("m:groupChr");
+                self.with_style(style, |e| e.group_chr(chr, pos, base, fmt));
             },
             _ => {
                 if !movable {

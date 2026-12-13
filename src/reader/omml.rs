@@ -2710,12 +2710,13 @@ impl<'i> Parser<'i> {
             }
         }
         let base = self.or_empty(base);
-        let sym = self.symbol(SymbolKind::Ordinary, &chr);
         // The writer's form of a combining mark below (`m:acc` is above).
         let mark = !top
             && chr.chars().count() == 1
             && chr.starts_with(crate::unicode::symbols::is_mark_below);
-        if mark || matches!(chr.as_str(), "→" | "←") {
+        // A group bracket stretches over its base, unlike a line segment.
+        let bracket = matches!((chr.as_str(), top), ("⎴", true) | ("⎵", false));
+        if bracket || mark || matches!(chr.as_str(), "→" | "←") {
             return Ok(self.arena.push_node(CompactNode::Accent {
                 base,
                 accent: chr.chars().next().unwrap_or('→'),
@@ -2724,9 +2725,10 @@ impl<'i> Parser<'i> {
                 } else {
                     AccentPosition::Below
                 },
-                wide: false,
+                wide: bracket,
             }));
         }
+        let sym = self.symbol(SymbolKind::Ordinary, &chr);
         Ok(self.arena.push_node(if top {
             CompactNode::Overscript {
                 base,

@@ -13,6 +13,21 @@ mod omml_schema;
 use omml_schema::{check_schema, dialects};
 
 #[test]
+fn group_characters_keep_their_wide_brackets() {
+    for (chr, pos, latex) in [
+        ("⎴", "top", r"\overbracket{x}"),
+        ("⎵", "bot", r"\underbracket{x}"),
+    ] {
+        let input = format!(
+            r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:groupChr><m:groupChrPr><m:chr m:val="{chr}"/><m:pos m:val="{pos}"/></m:groupChrPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:groupChr></m:oMath>"#
+        );
+        let parsed = from_omml(&input).unwrap();
+        assert_eq!(parsed.to_latex().unwrap(), latex);
+        assert_eq!(parsed.to_omml().unwrap(), input);
+    }
+}
+
+#[test]
 fn host_math_run_bold_and_italic_overrides_survive_reading() {
     let source = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
         <m:r><w:rPr><w:b/></w:rPr><m:t>x</m:t></m:r>
