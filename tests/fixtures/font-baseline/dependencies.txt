@@ -5,7 +5,7 @@ mathema v0.1.0 (.)
 │   │   └── unicode-ident v1.0.27
 │   ├── quote v1.0.47
 │   │   └── proc-macro2 v1.0.107 (*)
-│   ├── read-fonts v0.46.0
+│   ├── read-fonts v0.47.0
 │   │   ├── bytemuck v1.25.2
 │   │   │   └── bytemuck_derive v1.12.1 (proc-macro)
 │   │   │       ├── proc-macro2 v1.0.107 (*)
@@ -35,10 +35,7 @@ mathema v0.1.0 (.)
 │   │               ├── quote v1.0.47 (*)
 │   │               ├── syn v3.0.10 (*)
 │   │               └── synstructure v0.14.0 (*)
-│   └── syn v2.0.119
-│       ├── proc-macro2 v1.0.107 (*)
-│       ├── quote v1.0.47 (*)
-│       └── unicode-ident v1.0.27
+│   └── syn v3.0.10 (*)
 ├── nom v8.0.0
 │   └── memchr v2.8.3
 ├── phf v0.14.0
@@ -50,7 +47,10 @@ mathema v0.1.0 (.)
 │   │   ├── phf_shared v0.14.0 (*)
 │   │   ├── proc-macro2 v1.0.107 (*)
 │   │   ├── quote v1.0.47 (*)
-│   │   └── syn v2.0.119 (*)
+│   │   └── syn v2.0.119
+│   │       ├── proc-macro2 v1.0.107 (*)
+│   │       ├── quote v1.0.47 (*)
+│   │       └── unicode-ident v1.0.27
 │   └── phf_shared v0.14.0
 │       └── siphasher v1.0.4
 ├── png v0.18.1
