@@ -1,6 +1,7 @@
 # OMML fixtures
 
-Equations used by `tests/omml_round_trip.rs`.
+Equations used by `tests/omml_round_trip.rs` and
+`tests/omml_nary_name_fixtures.rs`.
 
 ## Hand-written
 
@@ -22,6 +23,13 @@ Equations used by `tests/omml_round_trip.rs`.
 
 All three were written by hand from ECMA-376 Part 1, §22.1 and its schema;
 they are not copied from any document.
+
+## From fuzzing
+
+- `nary_function_name_55803174.omml`: an input of the `fuzz_omml_roundtrip`
+  target, kept byte for byte: functions whose names are n-ary operators,
+  nested in each other's names and arguments, one after a run. It is not a
+  document any editor wrote. Used by `tests/omml_nary_name_fixtures.rs`.
 
 ## From plurimath
 
