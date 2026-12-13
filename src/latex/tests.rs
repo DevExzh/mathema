@@ -5725,3 +5725,36 @@ fn package_rewrite_with_a_double_script_names_it() {
         parsed.diagnostics()
     );
 }
+
+/// U+2061 FUNCTION APPLICATION ends an n-ary body, literal or as `\char`:
+/// the operator applies to what follows it. In braces the operator and the
+/// U+2061 are one ordinary atom, as the operator alone would be.
+#[test]
+fn function_application_ends_an_nary_body() {
+    let empty_body = |body: &MathNode| matches!(body, MathNode::Row(nodes) if nodes.is_empty());
+    let apply = |node: &MathNode| matches!(node, MathNode::Symbol(_, s) if s == "\u{2061}");
+    for input in ["\\sum\u{2061}x", "\\sum\\char\"2061 x", "\\sum\\char8289 x"] {
+        let expr = crate::from_latex(input).unwrap().expr();
+        let nodes = expr.nodes.as_slice();
+        assert!(
+            matches!(nodes, [MathNode::Nary { body, .. }, a, MathNode::Identifier(x)]
+                if empty_body(body) && apply(a) && x == "x"),
+            "{input}: {nodes:?}"
+        );
+    }
+    let parsed = crate::from_latex("{\\sum\u{2061}}x").unwrap();
+    let expr = parsed.expr();
+    let nodes = expr.nodes.as_slice();
+    assert!(
+        matches!(nodes, [MathNode::MathAtom { atom_type: crate::ast::MathAtomType::Ord, content }, MathNode::Identifier(_)]
+            if matches!(&**content, MathNode::Row(row)
+                if matches!(row.as_slice(), [MathNode::Nary { body, .. }, a] if empty_body(body) && apply(a)))),
+        "{nodes:?}"
+    );
+    assert!(
+        parsed
+            .to_mathml()
+            .unwrap()
+            .contains(r#"<mrow data-mjx-texclass="ORD"><mo>∑</mo><mo>⁡</mo></mrow><mi>x</mi>"#)
+    );
+}

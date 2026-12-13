@@ -20,6 +20,10 @@ pub(super) struct LatexBuffer {
     /// Where the output ended when it last ended with a control word.
     word_end: usize,
     pub(super) in_operator_name: bool,
+    /// Whether U+2061 follows the n-ary operator about to be written. It is
+    /// written `{}`, which the reader takes for the body of the operator
+    /// that operator's body ends with (`\sum \int{}x`).
+    pub(super) applied_operator: bool,
     /// Whether undefined commands are written live
     /// ([`UndefinedCommands::Keep`](crate::UndefinedCommands::Keep)).
     pub(super) keep_undefined: bool,
@@ -144,6 +148,7 @@ impl LatexBuffer {
             text: OutputBuffer::new(256, limits.unwrap_or_else(OutputLimits::unlimited)),
             word_end: usize::MAX,
             in_operator_name: false,
+            applied_operator: false,
             keep_undefined,
             command_ends: Vec::new(),
             empty_atom_end: usize::MAX,

@@ -159,6 +159,62 @@ fn a_large_operator_body_does_not_take_the_application() {
 #[test]
 fn compound_nary_names_settle_in_one_pass() {
     let input = include_str!("fixtures/omml/nary_function_name_55803174.omml");
+    let mathml = convert(input, Format::Omml, Format::MathML).unwrap();
+    // Each of the five functions keeps its U+2061, and the n-ary nested in
+    // the last name keeps its empty body before it.
+    assert_eq!(input.matches("<m:func>").count(), 5);
+    assert_eq!(mathml.matches(APPLY).count(), 5, "{mathml}");
+    assert!(
+        mathml.contains(&format!(
+            concat!(
+                r#"<mo>∐</mo><msup><mo movablelimits="false">∑</mo>"#,
+                r#"<mrow><mo>=</mo><mo>∑</mo></mrow></msup>"#,
+                r#"<mrow data-mjx-texclass="ORD"></mrow>{}"#,
+            ),
+            APPLY
+        )),
+        "{mathml}"
+    );
     let once = convert(input, Format::Omml, Format::Omml).unwrap();
+    check_schema(&once);
+    assert_eq!(
+        convert(&once, Format::Omml, Format::MathML).unwrap(),
+        mathml
+    );
     assert_eq!(convert(&once, Format::Omml, Format::Omml).unwrap(), once);
+}
+
+/// A name of several nodes is a row, where the reader gives the n-ary at
+/// its end no body: it is written back as it was, its `m:e` empty.
+#[test]
+fn an_operator_ending_a_longer_name_keeps_its_empty_body() {
+    let input = format!(
+        r#"<m:oMath {NS}><m:func><m:fName><m:r><m:t>a</m:t></m:r><m:nary><m:naryPr><m:chr m:val="∑"/></m:naryPr><m:sub/><m:sup/><m:e/></m:nary></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func></m:oMath>"#
+    );
+    let once = convert(&input, Format::Omml, Format::Omml).unwrap();
+    assert_eq!(
+        once,
+        format!(
+            r#"<m:oMath {NS}><m:func><m:fName><m:r><m:t>a</m:t></m:r><m:nary><m:naryPr><m:chr m:val="∑"/></m:naryPr><m:sub></m:sub><m:sup></m:sup><m:e></m:e></m:nary></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func></m:oMath>"#
+        )
+    );
+    assert_eq!(convert(&once, Format::Omml, Format::Omml).unwrap(), once);
+    assert_eq!(
+        convert(&once, Format::Omml, Format::MathML).unwrap(),
+        convert(&input, Format::Omml, Format::MathML).unwrap()
+    );
+}
+
+/// U+2061 after an operator chain is written `{}`, the body of the last
+/// operator, which keeps its class (`{\int}` would be an ordinary atom).
+#[test]
+fn an_operator_chain_before_the_application_is_written_bare() {
+    for (latex, written) in [
+        ("\\sum\\int\u{2061}x", r"\sum \int{}x"),
+        ("\\sum_a\\int\\oint^b\u{2061}x", r"\sum_a \int \oint^b{}x"),
+    ] {
+        let out = convert(latex, Format::LaTeX, Format::LaTeX).unwrap();
+        assert_eq!(out, written);
+        assert_eq!(convert(&out, Format::LaTeX, Format::LaTeX).unwrap(), out);
+    }
 }

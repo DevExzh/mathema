@@ -3507,11 +3507,18 @@ fn write_big_delim_fast(buf: &mut XmlBuffer, class: &str, delim: BigDelim<'_>) {
 /// another atom as before. A list that holds the ORD row of an operator with
 /// its body (`\mathord{{\sum x}1}`) is one too: the reader would open the
 /// plain row of ordinary atoms, which LaTeX writes as a group of them.
+/// So is an operator that U+2061 ends (`{\sum⁡}`), a group of one atom.
 fn ord_group(content: &MathNode) -> bool {
     match content {
         MathNode::Row(children) => {
             children.is_empty()
                 || is_idotsint(children)
+                || matches!(children.as_slice(), [
+                    MathNode::Nary { .. }
+                        | MathNode::PreScripts { .. }
+                        | MathNode::Symbol(SymbolKind::LargeOp, _),
+                    MathNode::Symbol(_, apply),
+                ] if apply == "\u{2061}")
                 || children.iter().any(|child| {
                     matches!(child, MathNode::MathAtom {
                         atom_type: MathAtomType::Ord,
@@ -3548,6 +3555,12 @@ fn ord_group_c(arena: &AstArena, content: NodeId) -> bool {
             span.is_empty()
                 // `\idotsint`, an operator, is an ordinary atom in a group.
                 || crate::ast::normalize::is_idotsint_ids(arena, arena.children(span))
+                || matches!(*arena.children(span), [operator, apply]
+                    if matches!(*arena.node(operator), CompactNode::Nary { .. }
+                        | CompactNode::PreScripts { .. }
+                        | CompactNode::Symbol(SymbolKind::LargeOp, _))
+                        && matches!(*arena.node(apply), CompactNode::Symbol(_, sid)
+                            if arena.str_val(sid) == "\u{2061}"))
                 || arena.children(span).iter().any(|&child| {
                     matches!(*arena.node(child), CompactNode::MathAtom {
                         atom_type: MathAtomType::Ord,
