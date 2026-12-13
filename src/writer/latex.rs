@@ -3899,9 +3899,9 @@ fn write_symbol_spelling(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) {
     }
     // Write a literal glyph from \char as \char again: wrapping an operator
     // command in \mathord only changes its spacing, and the operator would
-    // still grow and shift its scripts. In pdfLaTeX the glyph keeps its
-    // text size; with unicode-math (XeLaTeX, LuaLaTeX) it grows in display
-    // style like the source \char does, so the output still matches it.
+    // still grow and shift its scripts. pdfLaTeX cannot set such a glyph
+    // (nor the source \char); with unicode-math (XeLaTeX, LuaLaTeX) it grows
+    // in display style like the source \char does, so the output matches it.
     if kind == SymbolKind::Ordinary && matches!(canonical, Some((_, SymbolKind::LargeOp))) {
         write_char_token(buf, ch);
         return;
