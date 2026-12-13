@@ -23,6 +23,10 @@ pub(super) struct LatexBuffer {
     /// argument. A point in a number or a null delimiter never sets this.
     pub(super) ordinary_point_end: usize,
     pub(super) in_operator_name: bool,
+    /// Whether U+2061 follows the n-ary operator about to be written. It is
+    /// written `{}`, which the reader takes for the body of the operator
+    /// that operator's body ends with (`\sum \int{}x`).
+    pub(super) applied_operator: bool,
     /// Whether undefined commands are written live
     /// ([`UndefinedCommands::Keep`](crate::UndefinedCommands::Keep)).
     pub(super) keep_undefined: bool,
@@ -148,6 +152,7 @@ impl LatexBuffer {
             word_end: usize::MAX,
             ordinary_point_end: usize::MAX,
             in_operator_name: false,
+            applied_operator: false,
             keep_undefined,
             command_ends: Vec::new(),
             empty_atom_end: usize::MAX,

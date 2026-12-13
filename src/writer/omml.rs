@@ -466,6 +466,9 @@ struct Emitter<'a> {
     /// The group a box being written holds, which the box already makes one
     /// atom: a second box around it would be read back as another atom.
     box_group: NodeId,
+    /// The operand occupying all of an applied m:fName, which groups its
+    /// contents already; a bare operator there is written as an m:nary.
+    application_head: NodeId,
     /// Whether something is before what is being written in its OMML
     /// container: U+2061 that starts a sequence would apply it.
     preceded: bool,
@@ -518,6 +521,7 @@ impl<'a> Emitter<'a> {
             in_name: false,
             name_run: None,
             box_group: NodeId::NONE,
+            application_head: NodeId::NONE,
             preceded: false,
             followed: false,
             beside: Vec::new(),
@@ -546,6 +550,7 @@ impl<'a> Emitter<'a> {
             in_name: false,
             name_run: None,
             box_group: NodeId::NONE,
+            application_head: NodeId::NONE,
             preceded: false,
             followed: false,
             beside: Vec::new(),
@@ -1109,6 +1114,17 @@ impl<'a> Emitter<'a> {
             let mut chain: smallvec::SmallVec<[(usize, Option<usize>); 4]> =
                 smallvec::SmallVec::new();
             let mut apply = if nameless { i } else { past_switches(i + 1) };
+            // MathML writes an explicit empty body as an ordinary atom
+            // between the operator symbol and U+2061. It belongs to the
+            // operator, just as it does for a sum with limits.
+            if apply + 1 < ids.len()
+                && self.is_apply(ids[apply + 1])
+                && crate::ast::normalize::is_empty_ordinary(arena, ids[apply])
+                && crate::writer::latex::is_bare_large_op(arena, ids[i])
+                && (followed || past_switches(apply + 2) < ids.len())
+            {
+                apply += 1;
+            }
             while apply < ids.len() && self.is_apply(ids[apply]) {
                 let arg = past_switches(apply + 1);
                 let arg = (arg < ids.len()).then_some(arg);
@@ -1130,15 +1146,20 @@ impl<'a> Emitter<'a> {
             (self.preceded, self.followed) = (preceded || written, true);
             for _ in 0..funcs {
                 self.open("m:func");
-                // What a name holds is followed by its U+2061 once read: an
-                // n-ary operator in it with nothing for a body keeps an empty
-                // box, which the reader does not take U+2061 for.
+                // An n-ary name keeps an explicit empty body, just as the
+                // reader gives it for a missing or empty m:e.
                 self.through = true;
                 self.open("m:fName");
             }
             let in_name = self.in_name;
             self.in_name |= funcs > 0;
-            self.operand(name.map_or(NodeId::NONE, |name| ids[name]), fmt);
+            let head = name.map_or(NodeId::NONE, |name| ids[name]);
+            let outer = self.application_head;
+            if funcs > 0 {
+                self.application_head = head;
+            }
+            self.operand(head, fmt);
+            self.application_head = outer;
             self.in_name = in_name;
             let mut at = name.unwrap_or(i);
             for &(apply, arg) in &chain[..funcs] {
@@ -1465,9 +1486,24 @@ impl<'a> Emitter<'a> {
         if self.sized && !std::mem::take(&mut self.entered) {
             return self.sized_node(id, fmt);
         }
+        // MathML reads a scriptless sum as a symbol. As an application
+        // head it has the same empty body as the LaTeX reader's sum.
+        let mut node = *self.arena.node(id);
+        if id == self.application_head
+            && let CompactNode::Symbol(SymbolKind::LargeOp, sid) = node
+            && let Some(op) = crate::ast::normalize::large_operator_char(self.arena.str_val(sid))
+        {
+            node = CompactNode::Nary {
+                op,
+                sub: NodeId::NONE,
+                sup: NodeId::NONE,
+                body: NodeId::NONE,
+                limits: LimitStyle::Default,
+            };
+        }
         if fmt.color.is_some()
             && matches!(
-                *self.arena.node(id),
+                node,
                 CompactNode::Fenced { .. }
                     | CompactNode::Nary { .. }
                     | CompactNode::Fraction { .. }
@@ -1489,7 +1525,7 @@ impl<'a> Emitter<'a> {
         if let Some((op, sub, sup)) = movable_integral(self.arena, id) {
             return self.movable_integral_nary(op, sub, sup, fmt);
         }
-        match *self.arena.node(id) {
+        match node {
             CompactNode::Number(sid) => self.leaf(sid, Leaf::Number, fmt),
             CompactNode::Identifier(sid) => self.leaf(sid, Leaf::Identifier, fmt),
             CompactNode::Operator { name, .. } => self.leaf(name, Leaf::Operator, fmt),
@@ -1542,13 +1578,21 @@ impl<'a> Emitter<'a> {
                             self.arena,
                             self.arena.children(span),
                         )
-                        || ends_with_operator_without_body(self.arena, span)) =>
+                        || id != self.application_head
+                            && ends_with_operator_without_body(self.arena, span)) =>
             {
                 self.open("m:box");
                 self.open("m:e");
                 self.children(span, fmt);
                 self.close("m:e");
                 self.close("m:box");
+            },
+            // A name of several nodes is a row in m:fName, where the reader
+            // gives an operator ending it no body: its m:e stays empty.
+            CompactNode::Row(span) if id == self.application_head && span.len() > 1 => {
+                let followed = std::mem::replace(&mut self.followed, false);
+                self.children(span, fmt);
+                self.followed = followed;
             },
             CompactNode::Row(span) => self.children(span, fmt),
             CompactNode::AlignedCell { content, .. } | CompactNode::SpannedCell { content, .. } => {
@@ -1691,23 +1735,36 @@ impl<'a> Emitter<'a> {
             } => {
                 let mut tmp = [0u8; 4];
                 let chr = accent.encode_utf8(&mut tmp);
+                // A group character preserves both the side and the stretch
+                // of a bracket. An m:acc would read back as a line segment.
+                let bracket_pos = match (wide, accent, position) {
+                    (true, '⎴', AccentPosition::Above) => Some("top"),
+                    (true, '⎵', AccentPosition::Below) => Some("bot"),
+                    _ => None,
+                };
+                if let Some(pos) = bracket_pos {
+                    if self.has_size(id) {
+                        self.loss("OMML group characters have no font size; that of a bracket was dropped");
+                    }
+                    return self.group_chr(chr, pos, base, fmt);
+                }
                 if wide {
                     self.loss(
                         "OMML accents stretch on their own; the wide-accent flag is not kept",
                     );
                 }
-                if position == AccentPosition::Below {
+                if position == AccentPosition::Below && accent == '\u{23B5}' {
+                    // A group character ⎵ below is a bracket.
+                    self.loss(
+                        "OMML accents sit above the base; a below accent was written as a limit",
+                    );
+                    self.char_limit(chr, base, false, fmt);
+                } else if position == AccentPosition::Below {
                     self.loss("OMML accents sit above the base; a below accent was written as a group character");
                     if self.has_size(id) {
                         self.loss("OMML group characters have no font size; that of a below accent was dropped");
                     }
-                    self.open("m:groupChr");
-                    self.open("m:groupChrPr");
-                    self.val("m:chr", chr);
-                    self.val("m:pos", "bot");
-                    self.close("m:groupChrPr");
-                    self.arg("m:e", base, fmt);
-                    self.close("m:groupChr");
+                    self.group_chr(chr, "bot", base, fmt);
                 } else {
                     self.open("m:acc");
                     self.open("m:accPr");
@@ -1989,6 +2046,35 @@ impl<'a> Emitter<'a> {
         self.close("m:nary");
     }
 
+    fn group_chr(&mut self, chr: &str, pos: &str, base: NodeId, fmt: Fmt) {
+        // CT_GroupChrPr: chr, pos, vertJc.
+        self.open("m:groupChr");
+        self.open("m:groupChrPr");
+        self.val("m:chr", chr);
+        self.val("m:pos", pos);
+        self.close("m:groupChrPr");
+        self.arg("m:e", base, fmt);
+        self.close("m:groupChr");
+    }
+
+    /// `chr` as a fixed limit of `base` (`m:limUpp`/`m:limLow`).
+    fn char_limit(&mut self, chr: &str, base: NodeId, top: bool, fmt: Fmt) {
+        let style = self.style;
+        let tag = if top { "m:limUpp" } else { "m:limLow" };
+        self.open(tag);
+        self.arg("m:e", base, fmt);
+        self.open("m:lim");
+        let host = Host {
+            color: fmt.color,
+            ..Host::default()
+        };
+        self.with_style(if top { style.sup() } else { style.sub() }, |e| {
+            e.run(chr, None, None, false, host)
+        });
+        self.close("m:lim");
+        self.close(tag);
+    }
+
     fn over_under(&mut self, base: NodeId, script: NodeId, movable: bool, top: bool, fmt: Fmt) {
         let style = self.style;
         let (limit_tag, pos) = if top {
@@ -2001,6 +2087,12 @@ impl<'a> Emitter<'a> {
             CompactNode::Symbol(_, sid) => Some(arena.str_val(sid)),
             _ => None,
         };
+        // A group character ⎴ above or ⎵ below is read as a bracket; as a
+        // limit, the mark keeps its place and size.
+        let bracket = matches!(
+            (symbol, top),
+            (Some("\u{23B4}"), true) | (Some("\u{23B5}"), false)
+        );
         match symbol {
             Some("\u{203E}") if !movable => {
                 self.open("m:bar");
@@ -2013,6 +2105,7 @@ impl<'a> Emitter<'a> {
             // A group character has no size: a mark that has one is a limit.
             Some(chr)
                 if !movable
+                    && !bracket
                     && chr.chars().count() <= 1
                     && !self.has_size(script)
                     && chr
@@ -2020,17 +2113,10 @@ impl<'a> Emitter<'a> {
                         .next()
                         .is_some_and(crate::unicode::symbols::is_accent_glyph) =>
             {
-                // CT_GroupChrPr: chr, pos, vertJc.
-                self.open("m:groupChr");
-                self.open("m:groupChrPr");
-                self.val("m:chr", chr);
-                self.val("m:pos", pos);
-                self.close("m:groupChrPr");
-                self.with_style(style, |e| e.arg("m:e", base, fmt));
-                self.close("m:groupChr");
+                self.with_style(style, |e| e.group_chr(chr, pos, base, fmt));
             },
             _ => {
-                if !movable {
+                if !movable && !bracket {
                     self.loss(
                         "OMML has no fixed over/under script for general content; written as a limit",
                     );

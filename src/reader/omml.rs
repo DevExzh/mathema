@@ -2650,34 +2650,28 @@ impl<'i> Parser<'i> {
         Ok(self.arena.push_node(CompactNode::Row(span)))
     }
 
-    /// Give an n-ary operator without a body that a function's name ends with
-    /// (`<m:fName><m:nary>…<m:e/></m:nary></m:fName>`, which Word and other
-    /// tools write; ours never does) an empty atom `{}` as its body.
-    ///
-    /// `m:func` (§22.1.2.39) applies the whole of `m:fName` to `m:e`; an
-    /// `m:nary` (§22.1.2.70) owns its `m:e`, which Word shows as an empty
-    /// placeholder when it holds nothing. So such a name is the operator with
-    /// an empty body, then the function-application boundary, then the
-    /// argument: the tree our writer writes as
-    /// `<m:fName><m:nary>…<m:e><m:box><m:e/></m:box></m:e></m:nary></m:fName>`
-    /// and LaTeX's `\sum{}⁡x` reads. Left without a body, normalization would
-    /// give the operator the next node of the list the function is read into
-    /// as its body, as it does after an operator anywhere else (`\sum_{1}a`),
-    /// and that node is the U+2061 between name and argument. An operator
-    /// followed by more of the name (`<m:nary>…</m:nary><m:r>ab</m:r>`) takes
-    /// that as its body as in any other list; the name stays one group, so it
-    /// does not reach the U+2061.
-    fn close_trailing_operator(&mut self, name: NodeId) {
-        let Some(operator) = crate::ast::normalize::trailing_operator(&self.arena, name) else {
-            return;
-        };
-        let content = self.empty_row();
-        let empty = self.arena.push_node(CompactNode::MathAtom {
-            atom_type: MathAtomType::Ord,
-            content,
-        });
-        if let CompactNode::Nary { body, .. } = self.arena.node_mut_in_place(operator) {
-            *body = empty;
+    /// Give the n-ary operator a function's name ends with, when its `m:e`
+    /// is missing or empty (Word shows a placeholder there), the empty atom
+    /// `{}` that our writer writes as `<m:e><m:box><m:e/></m:box></m:e>`,
+    /// so the U+2061 after the name is never taken as its body. Nested
+    /// operators (`∑∫` as the name) are followed to the innermost body. A
+    /// name of several nodes is a row: an operator in it takes the next node
+    /// of that row as its body, and the row ends before the U+2061.
+    fn close_trailing_operator(&mut self, mut name: NodeId) {
+        loop {
+            match *self.arena.node(name) {
+                CompactNode::PreScripts { base, .. } => name = base,
+                CompactNode::Nary { body, .. } if self.is_empty_row(body) => {
+                    let content = self.empty_row();
+                    *self.arena.node_mut_in_place(body) = CompactNode::MathAtom {
+                        atom_type: MathAtomType::Ord,
+                        content,
+                    };
+                    return;
+                },
+                CompactNode::Nary { body, .. } => name = body,
+                _ => return,
+            }
         }
     }
 
@@ -2710,12 +2704,13 @@ impl<'i> Parser<'i> {
             }
         }
         let base = self.or_empty(base);
-        let sym = self.symbol(SymbolKind::Ordinary, &chr);
         // The writer's form of a combining mark below (`m:acc` is above).
         let mark = !top
             && chr.chars().count() == 1
             && chr.starts_with(crate::unicode::symbols::is_mark_below);
-        if mark || matches!(chr.as_str(), "→" | "←") {
+        // A group bracket stretches over its base, unlike a line segment.
+        let bracket = matches!((chr.as_str(), top), ("⎴", true) | ("⎵", false));
+        if bracket || mark || matches!(chr.as_str(), "→" | "←") {
             return Ok(self.arena.push_node(CompactNode::Accent {
                 base,
                 accent: chr.chars().next().unwrap_or('→'),
@@ -2724,9 +2719,10 @@ impl<'i> Parser<'i> {
                 } else {
                     AccentPosition::Below
                 },
-                wide: false,
+                wide: bracket,
             }));
         }
+        let sym = self.symbol(SymbolKind::Ordinary, &chr);
         Ok(self.arena.push_node(if top {
             CompactNode::Overscript {
                 base,

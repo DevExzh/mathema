@@ -627,6 +627,12 @@ fn write_sequence(
         if is_script_node(arena, id) && !is_script_with_empty_base(arena, id) {
             write_script_node(buf, arena, id);
         } else {
+            buf.applied_operator = matches!(*arena.node(id), CompactNode::Nary { .. })
+                && children.get(i + 1).is_some_and(|&next| {
+                    arena.attrs(next).is_none()
+                        && matches!(*arena.node(next), CompactNode::Symbol(_, sid)
+                            if arena.str_val(sid) == "\u{2061}")
+                });
             write_node(buf, arena, id);
             // The reader takes the node after an operator without a body as
             // its body: write it as one.
@@ -2538,6 +2544,7 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
             body,
             limits,
         } => {
+            let applied = std::mem::take(&mut buf.applied_operator);
             let entry = crate::unicode::symbols::unicode_to_latex_entry(op);
             match entry {
                 Some((cmd, SymbolKind::LargeOp)) => buf.command(cmd),
@@ -2559,7 +2566,17 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                 if !writes_empty_group(arena, body) {
                     buf.push(' ');
                 }
-                write_nary_body(buf, arena, body);
+                if applied && is_empty_body_nary(arena, body) && arena.attrs(body).is_none() {
+                    // The `{}` of the U+2061 after it is this body's body,
+                    // as after an operator alone (`\int{}x`); in a group it
+                    // would be an ordinary atom.
+                    write_node(buf, arena, body);
+                } else {
+                    buf.applied_operator =
+                        applied && matches!(*arena.node(body), CompactNode::Nary { .. });
+                    write_nary_body(buf, arena, body);
+                    buf.applied_operator = false;
+                }
             }
         },
 
@@ -5777,6 +5794,7 @@ fn is_braced_ordinary(arena: &AstArena, id: NodeId, script_base: bool) -> bool {
 /// the second node as its body, and read back so: an operator without a body
 /// before an empty ordinary atom (`\int{}`, see `write_sibling_bodies`)
 /// or a script on an empty base (`\int {{}_{1}}`, see `write_nodes`).
+/// U+2061, which is no body but is written `{}`, reads back as that body too.
 fn operator_written_with_body(arena: &AstArena, row: NodeId) -> Option<NodeId> {
     let CompactNode::Row(span) = *arena.node(row) else {
         return None;
@@ -5784,11 +5802,19 @@ fn operator_written_with_body(arena: &AstArena, row: NodeId) -> Option<NodeId> {
     let [op, next] = *arena.children(span) else {
         return None;
     };
+    let applies = arena.attrs(next).is_none()
+        && matches!(*arena.node(next), CompactNode::Symbol(_, sid)
+            if arena.str_val(sid) == "\u{2061}");
+    // MathML's `<mo>∑</mo>` is written `\sum` too.
+    if applies && is_bare_large_op(arena, op) && arena.attrs(op).is_none() {
+        return Some(op);
+    }
     (is_empty_body_nary(arena, op)
         && (is_script_with_empty_base(arena, next)
             || ends_with_empty_body_nary(arena, op)
-                && arena.attrs(next).is_none()
-                && crate::ast::normalize::is_empty_ordinary(arena, next)))
+                && (applies
+                    || arena.attrs(next).is_none()
+                        && crate::ast::normalize::is_empty_ordinary(arena, next))))
     .then_some(op)
 }
 

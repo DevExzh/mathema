@@ -321,8 +321,19 @@ fn script_marker_has_no_argument(input: &str, marker: ScriptMarker) -> bool {
 fn is_nary_body_boundary(input: &str) -> bool {
     is_table_boundary(input)
         || input.starts_with('}')
+        // FUNCTION APPLICATION applies the operator to the next argument.
+        || starts_function_application(input)
         || is_cr_row_separator(input)
         || strip_control_word(input, "right").is_some()
+}
+
+/// Whether `input` starts with U+2061 FUNCTION APPLICATION, literal or as
+/// `\char` (`\char"2061`, `\char8289`).
+fn starts_function_application(input: &str) -> bool {
+    input.starts_with('\u{2061}')
+        || strip_control_word(input, "char")
+            .and_then(|rest| LatexCompactParser::character_code(rest).ok())
+            .is_some_and(|(_, ch)| ch == '\u{2061}')
 }
 
 /// A bare character in the math parser would not reconstruct an ordinary
@@ -8366,6 +8377,23 @@ impl LatexCompactParser {
         // amsmath sets `\cdots` by the token after it (`{{}\cdots}` is
         // narrower than `{}\cdots`; see `normalize::open_lone_group`).
         if let CompactNode::Row(span) = *self.arena.node(base) {
+            // An operator ends its body at U+2061 (`{\sum⁡}`): the braces
+            // still make the pair one ordinary atom, as they make the
+            // operator alone.
+            if let [operator, apply] = *self.arena.children(span)
+                && matches!(*self.arena.node(apply), CompactNode::Symbol(_, sid)
+                    if self.arena.str_val(sid) == "\u{2061}")
+                && crate::ast::normalize::trailing_operator(&self.arena, operator).is_some()
+                && crate::ast::atoms::braces_make_ordinary(&self.arena, operator)
+                && !starts_limit_modifier(&rest[skip_ws_bytes(rest.as_bytes())..])
+                && !(crate::ast::atoms::braced_base_takes_scripts(&self.arena, operator)
+                    && self.scripts_follow(rest))
+            {
+                return Some(self.arena.push_node(CompactNode::MathAtom {
+                    atom_type: MathAtomType::Ord,
+                    content: base,
+                }));
+            }
             if self.arena.children(span).iter().any(|&id| {
                 matches!(*self.arena.node(id), CompactNode::Symbol(_, sid)
                     if matches!(self.arena.str_val(sid), "\u{22EF}" | "\u{2026}"))
