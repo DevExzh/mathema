@@ -6,7 +6,7 @@ use mathema::ast::{MathNode, TextStyle};
 use mathema::reader::Reader;
 use mathema::reader::omml::OmmlReader;
 use mathema::writer::omml::OmmlWriter;
-use mathema::{Config, OmmlJustification, OmmlOptions, OmmlRunProperties, from_omml};
+use mathema::{Config, OmmlJustification, OmmlOptions, OmmlRunProperties, from_latex, from_omml};
 
 #[path = "support/omml_schema.rs"]
 mod omml_schema;
@@ -25,6 +25,62 @@ fn group_characters_keep_their_wide_brackets() {
         assert_eq!(parsed.to_latex().unwrap(), latex);
         assert_eq!(parsed.to_omml().unwrap(), input);
     }
+}
+
+/// A line segment and a mark used as a limit are no brackets: they are
+/// written as limits, which the reader keeps apart from Word's group
+/// brackets.
+#[test]
+fn line_segments_and_limits_do_not_become_brackets() {
+    for (latex, tag, back, lost) in [
+        (
+            r"\underlinesegment{x}",
+            "<m:limLow>",
+            r"\underlinesegment{x}",
+            true,
+        ),
+        (
+            r"\underset{⎵}{x}",
+            "<m:limLow>",
+            r"\underlinesegment{x}",
+            true,
+        ),
+        (
+            r"\mathop{a+b}\limits^⎴",
+            "<m:limUpp>",
+            r"\mathop{a+ b}\limits^{⎴}",
+            false,
+        ),
+        (
+            r"\mathop{a+b}\limits_⎵",
+            "<m:limLow>",
+            r"\mathop{a+ b}\limits_{⎵}",
+            false,
+        ),
+    ] {
+        let (omml, diagnostics) = from_latex(latex)
+            .unwrap()
+            .to_omml_with_diagnostics()
+            .unwrap();
+        check_schema(&omml);
+        assert!(omml.contains(tag), "{latex}: {omml}");
+        assert!(!omml.contains("m:groupChr"), "{latex}: {omml}");
+        // An accent below is reported: it is read back as a mark under x.
+        assert_eq!(!diagnostics.is_empty(), lost, "{latex}: {diagnostics:?}");
+        let parsed = from_omml(&omml).unwrap();
+        assert_eq!(parsed.to_latex().unwrap(), back, "{latex}: {omml}");
+        assert_eq!(parsed.to_omml().unwrap(), omml);
+    }
+    // `\overlinesegment` stays an accent.
+    let omml = from_latex(r"\overlinesegment{x}")
+        .unwrap()
+        .to_omml()
+        .unwrap();
+    assert!(omml.contains("<m:acc>"), "{omml}");
+    assert_eq!(
+        from_omml(&omml).unwrap().to_latex().unwrap(),
+        r"\overlinesegment{x}"
+    );
 }
 
 #[test]

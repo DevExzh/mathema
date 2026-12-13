@@ -466,8 +466,8 @@ struct Emitter<'a> {
     /// The group a box being written holds, which the box already makes one
     /// atom: a second box around it would be read back as another atom.
     box_group: NodeId,
-    /// The operand occupying all of an applied m:fName, which already
-    /// groups its contents and can hold a bare operator as an m:nary.
+    /// The operand occupying all of an applied m:fName, which groups its
+    /// contents already; a bare operator there is written as an m:nary.
     application_head: NodeId,
     /// Whether something is before what is being written in its OMML
     /// container: U+2061 that starts a sequence would apply it.
@@ -1586,6 +1586,13 @@ impl<'a> Emitter<'a> {
                 self.close("m:e");
                 self.close("m:box");
             },
+            // A name of several nodes is a row in m:fName, where the reader
+            // gives an operator ending it no body: its m:e stays empty.
+            CompactNode::Row(span) if id == self.application_head && span.len() > 1 => {
+                let followed = std::mem::replace(&mut self.followed, false);
+                self.children(span, fmt);
+                self.followed = followed;
+            },
             CompactNode::Row(span) => self.children(span, fmt),
             CompactNode::AlignedCell { content, .. } | CompactNode::SpannedCell { content, .. } => {
                 self.node(content, fmt)
@@ -1745,7 +1752,13 @@ impl<'a> Emitter<'a> {
                         "OMML accents stretch on their own; the wide-accent flag is not kept",
                     );
                 }
-                if position == AccentPosition::Below {
+                if position == AccentPosition::Below && accent == '\u{23B5}' {
+                    // A group character ⎵ below is a bracket.
+                    self.loss(
+                        "OMML accents sit above the base; a below accent was written as a limit",
+                    );
+                    self.char_limit(chr, base, false, fmt);
+                } else if position == AccentPosition::Below {
                     self.loss("OMML accents sit above the base; a below accent was written as a group character");
                     if self.has_size(id) {
                         self.loss("OMML group characters have no font size; that of a below accent was dropped");
@@ -2043,6 +2056,24 @@ impl<'a> Emitter<'a> {
         self.close("m:groupChr");
     }
 
+    /// `chr` as a fixed limit of `base` (`m:limUpp`/`m:limLow`).
+    fn char_limit(&mut self, chr: &str, base: NodeId, top: bool, fmt: Fmt) {
+        let style = self.style;
+        let tag = if top { "m:limUpp" } else { "m:limLow" };
+        self.open(tag);
+        self.arg("m:e", base, fmt);
+        self.open("m:lim");
+        let host = Host {
+            color: fmt.color,
+            ..Host::default()
+        };
+        self.with_style(if top { style.sup() } else { style.sub() }, |e| {
+            e.run(chr, None, None, false, host)
+        });
+        self.close("m:lim");
+        self.close(tag);
+    }
+
     fn over_under(&mut self, base: NodeId, script: NodeId, movable: bool, top: bool, fmt: Fmt) {
         let style = self.style;
         let (limit_tag, pos) = if top {
@@ -2055,6 +2086,12 @@ impl<'a> Emitter<'a> {
             CompactNode::Symbol(_, sid) => Some(arena.str_val(sid)),
             _ => None,
         };
+        // A group character ⎴ above or ⎵ below is read as a bracket; as a
+        // limit, the mark keeps its place and size.
+        let bracket = matches!(
+            (symbol, top),
+            (Some("\u{23B4}"), true) | (Some("\u{23B5}"), false)
+        );
         match symbol {
             Some("\u{203E}") if !movable => {
                 self.open("m:bar");
@@ -2067,6 +2104,7 @@ impl<'a> Emitter<'a> {
             // A group character has no size: a mark that has one is a limit.
             Some(chr)
                 if !movable
+                    && !bracket
                     && chr.chars().count() <= 1
                     && !self.has_size(script)
                     && chr
@@ -2077,7 +2115,7 @@ impl<'a> Emitter<'a> {
                 self.with_style(style, |e| e.group_chr(chr, pos, base, fmt));
             },
             _ => {
-                if !movable {
+                if !movable && !bracket {
                     self.loss(
                         "OMML has no fixed over/under script for general content; written as a limit",
                     );
