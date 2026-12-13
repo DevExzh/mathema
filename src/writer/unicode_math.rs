@@ -9,7 +9,7 @@ use crate::ast::style::MathStyle;
 use crate::ast::visit::trusted::{CompactVisitor, walk_compact_node};
 use crate::ast::*;
 use crate::error::{Config, Diagnostic, DiagnosticKind, Result};
-use crate::reader::unicode_math::is_c1_control;
+use crate::reader::unicode_math::is_unwritten_control;
 use crate::writer::Writer as MathWriter;
 use crate::writer::limits::OutputLimits;
 
@@ -214,17 +214,24 @@ impl std::ops::Deref for UnicodeOutput<'_> {
     }
 }
 
+/// C1 scalars start with 0xC2 in UTF-8. Accumulate the byte tests
+/// without short-circuiting so the compiler can vectorize long spans.
+fn may_have_control(text: &str) -> bool {
+    text.bytes().fold(false, |found, byte| {
+        found | matches!(byte, 0..=0x1f | 0x7f | 0xc2)
+    })
+}
+
 impl UnicodeSink for UnicodeOutput<'_> {
     fn push(&mut self, value: char) {
-        if !is_c1_control(value) {
+        if !is_unwritten_control(value) {
             self.buffer.push(value);
         }
     }
     fn push_str(&mut self, value: &str) {
-        // Filter before charging the output budget. All C1 scalars start
-        // with 0xC2 in UTF-8, so most spans pass through as a single write.
-        if value.as_bytes().contains(&0xC2) {
-            for part in value.split(is_c1_control) {
+        // Filter before charging the output budget.
+        if may_have_control(value) {
+            for part in value.split(is_unwritten_control) {
                 self.buffer.push_str(part);
             }
         } else {
@@ -651,7 +658,14 @@ impl UnicodeSink for OutputBuffer {
 /// Classifies a compact node that the UnicodeMath writer cannot fully or
 /// round-trippably represent. UnicodeMath is a lossy linear notation.
 fn unicode_math_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
-    let control = |sid| arena.str_val(sid).chars().find(|&c| is_c1_control(c));
+    let control = |sid| {
+        let text = arena.str_val(sid);
+        if may_have_control(text) {
+            text.chars().find(|&c| is_unwritten_control(c))
+        } else {
+            None
+        }
+    };
     let dropped = match *node {
         CompactNode::Text(_, sid)
         | CompactNode::Symbol(_, sid)
@@ -662,13 +676,13 @@ fn unicode_math_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
         | CompactNode::Operator { name: sid, .. } => control(sid),
         CompactNode::Fenced { open, close, .. } => control(open).or_else(|| control(close)),
         CompactNode::Nary { op, .. } | CompactNode::Accent { accent: op, .. } => {
-            is_c1_control(op).then_some(op)
+            is_unwritten_control(op).then_some(op)
         },
         _ => None,
     };
     if let Some(c) = dropped {
         return Some(format!(
-            "UnicodeMath dropped the C1 control character U+{:04X}",
+            "UnicodeMath dropped the control character U+{:04X}",
             c as u32
         ));
     }
@@ -2527,7 +2541,7 @@ fn marks_previous(c: char) -> bool {
 fn starts_text(c: char) -> bool {
     use crate::reader::unicode_math::{is_explicit_delimiter, is_literal_delimiter, reads_as_text};
     !c.is_ascii()
-        && !is_c1_control(c)
+        && !is_unwritten_control(c)
         && !is_literal_delimiter(c)
         && !is_explicit_delimiter(c)
         // No symbol of the table is read as text.
@@ -2773,7 +2787,7 @@ fn write_quoted_text(out: &mut dyn UnicodeSink, text: &str) {
         out.push(ZERO_WIDTH_SPACE);
         return;
     }
-    if text.chars().all(is_c1_control) {
+    if text.chars().all(is_unwritten_control) {
         return;
     }
     let start = out.len();
@@ -2781,11 +2795,13 @@ fn write_quoted_text(out: &mut dyn UnicodeSink, text: &str) {
     // Only the two ASCII escape characters need individual writes.
     // Copy the other spans directly, even for a multi-megabyte operand.
     let mut from = 0;
-    for (at, byte) in text.bytes().enumerate() {
-        if matches!(byte, b'"' | b'\\') {
-            out.push_str(&text[from..at]);
-            out.push('\\');
-            from = at;
+    if text.as_bytes().contains(&b'"') || text.as_bytes().contains(&b'\\') {
+        for (at, byte) in text.bytes().enumerate() {
+            if matches!(byte, b'"' | b'\\') {
+                out.push_str(&text[from..at]);
+                out.push('\\');
+                from = at;
+            }
         }
     }
     out.push_str(&text[from..]);
@@ -3084,7 +3100,7 @@ fn write_styled_run<'a>(
 ) -> bool {
     // Avoid an empty pair of quotes when every character was dropped.
     let mut texts = texts
-        .skip_while(|(_, s)| s.chars().all(is_c1_control))
+        .skip_while(|(_, s)| s.chars().all(is_unwritten_control))
         .peekable();
     if texts.peek().is_none() {
         return false;

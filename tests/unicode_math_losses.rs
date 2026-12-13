@@ -486,3 +486,27 @@ fn grave_symbol_reads_back() {
     let back = from_unicode_math(&unicode).unwrap();
     assert_eq!(back.to_unicode_math().unwrap(), unicode);
 }
+
+#[test]
+fn c0_controls_and_delete_do_not_swallow_the_next_atom() {
+    use mathema::{MathNode, error::Span};
+    for (code, control) in [(0, '\0'), (7, '\x07'), (31, '\x1f'), (127, '\x7f')] {
+        let input = format!(r"\char{code}a");
+        let (written, warnings) =
+            convert_with_diagnostics(&input, Format::LaTeX, Format::UnicodeMath).unwrap();
+        assert_eq!(written, "a", "{input}");
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].message.contains(&format!("U+{code:04X}")));
+        let read = from_unicode_math(&format!("{control}a")).unwrap();
+        assert_eq!(read.diagnostics().len(), 1);
+        assert_eq!(read.diagnostics()[0].span, Some(Span::new(0, 1)));
+        assert!(matches!(&read.expr().nodes[..],
+            [MathNode::Text(_, text), MathNode::Identifier(name)]
+                if text == &control.to_string() && name == "a"));
+    }
+    let quoted = "\"a\tb\nc\rd\"";
+    assert_eq!(
+        convert(quoted, Format::UnicodeMath, Format::UnicodeMath).unwrap(),
+        quoted
+    );
+}

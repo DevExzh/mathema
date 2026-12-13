@@ -20,8 +20,10 @@ use crate::reader::Reader;
 
 pub struct UnicodeMathReader;
 
-pub(crate) fn is_c1_control(c: char) -> bool {
-    matches!(c, '\u{80}'..='\u{9f}')
+/// C0 and C1 controls and DEL, except for ASCII whitespace, which
+/// separates operands and is literal inside quoted text.
+pub(crate) fn is_unwritten_control(c: char) -> bool {
+    matches!(c, '\0'..='\u{8}' | '\u{e}'..='\u{1f}' | '\u{7f}'..='\u{9f}')
 }
 
 /// Decode the text after an opening quote and return the byte offset of the
@@ -475,7 +477,7 @@ struct CompactParser {
     /// Legacy one-sided brace forms canonicalized as the UnicodeMath cases
     /// operator.
     legacy_case_warnings: Vec<(usize, usize)>,
-    /// C1 controls recovered individually and any unparsed suffix kept as text.
+    /// Controls recovered individually and any unparsed suffix kept as text.
     literal_fallbacks: Vec<Span>,
     /// Matrix cells created but not yet stored as nodes; they count towards
     /// [`Config::max_nodes`] as soon as they are created.
@@ -2234,10 +2236,10 @@ impl CompactParser {
         // delimiters, quoted text and malformed numeric runs.
         match input.as_bytes().first().copied() {
             Some(b'0'..=b'9') => return self.parse_number(input),
-            // A C1 control has no syntax. Recover just that scalar, so the
+            // A control has no syntax. Recover just that scalar, so the
             // next atom (also inside a group) is still parsed as math.
-            Some(0xC2) if input.starts_with(is_c1_control) => {
-                let (control, rest) = input.split_at(2);
+            Some(byte @ (0..=0x1f | 0x7f | 0xc2)) if input.starts_with(is_unwritten_control) => {
+                let (control, rest) = input.split_at(if byte.is_ascii() { 1 } else { 2 });
                 let start = self.offset(input);
                 // Speculative parses can visit the same offset again.
                 if self.literal_fallbacks.len() < MAX_SKIP_WARNINGS
