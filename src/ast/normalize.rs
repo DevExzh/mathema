@@ -511,6 +511,8 @@ fn merge_into_bodies(
         if let Some(holder) = last_body_holder(arena, list[i])
             && let CompactNode::Nary { body, .. } = *arena.node(holder)
             && crate::writer::latex::is_bare_large_op(arena, body)
+            // A sign's own size must not spread to the next node.
+            && arena.attrs(body).is_none()
             && is_operator_body(arena, next)
             && !is_classed_prescripts(arena, next)
             && operator_body_nesting(arena, list[i]) < MAX_OPERATOR_BODY_NESTING
@@ -586,6 +588,7 @@ fn operator_body_chain(
     let mut run = 1;
     while let Some(&operator) = reversed.len().checked_sub(run).map(|at| &reversed[at])
         && crate::writer::latex::is_bare_large_op(arena, operator)
+        && arena.attrs(operator).is_none()
         && let Some(&next) = reversed.len().checked_sub(run + 1).map(|at| &reversed[at])
         && is_operator_body(arena, next)
     {

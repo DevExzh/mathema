@@ -512,6 +512,39 @@ fn v5_integral_limits_use_bits_0x10_and_0x20() {
     ));
 }
 
+/// The sum is SUB2, but the x after it is FULL. The sum can start
+/// inside the integral slot or follow the integral (fuzz_mtef b36827aa).
+#[test]
+fn a_sized_sign_keeps_its_size_to_itself_when_a_body_is_attached() {
+    let sum = cat(&[&[12], &c5(0, 6, '∑'), &[10]]);
+    for (inside, outside) in [(&sum[..], &[][..]), (&[][..], &sum[..])] {
+        let data = eq5(&cat(&[
+            &[3, 0, 15, 1, 0],
+            &line5(inside),
+            &[1, 1, 1, 1, 13],
+            &c5(0, 6, '∫'),
+            &[0, 10],
+            outside,
+            &c5(0, 3, 'x'),
+        ]));
+        let read = crate::from_mtef_bytes(&data).unwrap();
+        let expr = read.expr();
+        assert!(
+            matches!(expr.nodes.as_slice(), [MathNode::Nary { .. }, MathNode::Identifier(x)] if x == "x"),
+            "{expr:?}"
+        );
+        for version in [crate::MtefVersion::V3, crate::MtefVersion::V5] {
+            let options = crate::MtefWriteOptions::new(version);
+            let one = read.to_mtef_bytes(&options).unwrap();
+            let two = crate::from_mtef_bytes(&one)
+                .unwrap()
+                .to_mtef_bytes(&options)
+                .unwrap();
+            assert_eq!(one, two, "{version:?}");
+        }
+    }
+}
+
 #[test]
 fn template_specific_layout_options_report_ast_losses() {
     // A non-default fence alignment is accepted by MTEF but has no field in

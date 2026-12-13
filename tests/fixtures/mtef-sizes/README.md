@@ -1,12 +1,11 @@
 # Nested MTEF sizes
 
-Inputs with font sizes nested in operator slots, primes, fences and matrices,
-used by `tests/typesetting.rs` (`nested_sizes_settle_after_one_rewrite` reads
-all 14 leniently and checks that writing MTEF 3 and 5 settles after one
-rewrite; the size-route tests use those that read strictly). `01.bin` to
-`10.bin` were found by the `fuzz_mtef` target while font sizes were being
-added; `11.bin` to `14.bin` are written by mathema itself. None is a
-document.
+The test `nested_sizes_settle_after_one_rewrite` in
+`tests/typesetting_fixtures.rs` reads these 16 inputs leniently and checks
+that writing MTEF 3 and 5 settles after one rewrite. The size tests for
+other formats use the inputs that read strictly. The fuzzer found the
+first ten and last two inputs. Mathema wrote `11.bin` to `14.bin`.
+None is a document.
 
 ## `01.bin` to `10.bin`
 
@@ -81,3 +80,11 @@ Made with the writer at commit `1c16bc4d`.
 ```xml
 <math><msup><mi mathsize="10pt">L</mi><mi mathsize="6pt">″</mi></msup><mi>x</mi></math>
 ```
+
+## `15.bin` and `16.bin`
+
+These are the original `fuzz_mtef` inputs 4d56dd4f and a33f53ae
+respectively (SHA-1 prefixes). Each needs lenient reading. When an empty
+structure disappears, a sum or circled dot with its own size becomes
+adjacent to a new operand. Giving the sign's size to the whole expression
+used to move the size records between the second and third writes.
