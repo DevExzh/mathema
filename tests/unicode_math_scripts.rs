@@ -1596,6 +1596,20 @@ fn round_fourteen_quotes_and_marked_pairs_scale_linearly() {
     }
 }
 
+#[test]
+fn escaped_bases_keep_their_brackets_before_quoted_text() {
+    for input in [
+        r"\overbracket{(}\text{e}",
+        r"\underbracket{[}\text{e}",
+        r"\backslash\overbracket{(}\text{e}",
+    ] {
+        let written = written_on_every_route(input, Format::LaTeX);
+        let back = convert(&written, Format::UnicodeMath, Format::LaTeX).unwrap();
+        assert_eq!(back, convert(input, Format::LaTeX, Format::LaTeX).unwrap());
+        assert_eq!(unicode_math(&written), written);
+    }
+}
+
 /// Round 14: a structure sign that takes no operand where it is written
 /// (`■` before no bracket, `┬` after no base) and a character after an
 /// escaped `║` start text the reader keeps to the end of the list: they are

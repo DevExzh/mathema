@@ -396,6 +396,12 @@ fn escaped_end(bytes: &[u8], index: usize) -> usize {
     next + bytes.get(next).map_or(0, |&lead| utf8_len(lead))
 }
 
+/// A pair of backslashes writes one literal backslash. Only an odd one
+/// left over escapes the character after `before`.
+fn escaped_after(before: &str) -> bool {
+    before.bytes().rev().take_while(|&b| b == b'\\').count() % 2 == 1
+}
+
 /// Quote each run of characters the reader keeps as text that is written
 /// bare before quoted text. The reader takes the input from such a
 /// character to the end of its list as text (`☃9"ln"` is the one text
@@ -579,16 +585,16 @@ fn prefix_starts_text(c: char, before: &str, after: &str) -> bool {
         // what precedes (an operator takes the space after it, `∑ ┬i`, and
         // so may a script after one, `∫^(′) ┬x`): only nothing or an
         // opening bracket surely gives it no base.
-        '┬' | '┴' => before
-            .trim_end()
-            .chars()
-            .next_back()
-            .is_none_or(|previous| {
+        '┬' | '┴' => {
+            // An escaped opening bracket is itself the base (\(┴⎴).
+            let mut chars = before.trim_end().chars();
+            chars.next_back().is_none_or(|previous| {
                 matches!(
                     previous,
                     '(' | '[' | '{' | '〖' | '&' | '@' | '/' | '^' | '_'
-                )
-            }),
+                ) && !escaped_after(chars.as_str())
+            })
+        },
         _ => false,
     }
 }
