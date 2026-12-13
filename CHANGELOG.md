@@ -35,9 +35,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CompactMutVisitor` gains `visit_expr_mut`. Its node and separator hooks
   receive `&mut CompactEdit<'_>` in place of the arena and handle. Inspect
   the node with `edit.node()`, write with `edit.with_mut(|arena, id| …)`,
-  and recurse with `walk_compact_node_mut(self, edit, walk)`. Each shared
-  occurrence can be edited independently without copying untouched table
-  padding.
+  and recurse with `walk_compact_node_mut(self, edit, walk)`. The node a
+  hook receives is copied on its first write, so each shared occurrence of
+  it can be edited independently without copying untouched table padding.
+  Children may still be shared: edit them through their own hooks, not
+  through a child handle inside `with_mut`, or the write reaches every
+  occurrence (`visit_expr_mut` used to copy every shared subtree first).
 - `MathExpr` implements `Drop` and drops trees of any depth without deep
   recursion, so its fields cannot be moved out by pattern or field access:
   use `MathExpr::into_nodes()` (or `std::mem::take(&mut expr.nodes)`).
