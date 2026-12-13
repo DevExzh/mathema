@@ -953,7 +953,19 @@ fn layout_node(mut node: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
         MathNode::RaiseBox { .. } | MathNode::MathChoice { .. } => layout_other_node(node, ctx),
         MathNode::Styled(style, children) => layout_styled(*style, children, ctx),
         MathNode::Color { color, content } => layout_node(content, ctx).with_color(color),
-        MathNode::MathAtom { content, .. } => layout_node(content, ctx),
+        // MathML can represent {\int}_1 as an ordinary atom around a
+        // large-op symbol. TeX puts the sign in a box before attaching
+        // the group's scripts, just as the LaTeX n-ary node does.
+        MathNode::MathAtom { atom_type, content } => {
+            let inner = layout_node(content, ctx);
+            if *atom_type == MathAtomType::Ord
+                && large_op_char(content).is_some_and(crate::unicode::symbols::is_integral_operator)
+            {
+                center_glyph_on_axis(inner, ctx)
+            } else {
+                inner
+            }
+        },
         MathNode::StructuredOperator { content, .. } => {
             layout_node(content, &ctx.with_styled_face(TextStyle::Normal))
         },
@@ -2734,7 +2746,18 @@ fn layout_node_arena(
                 .choose(display, text, script, script_script);
             layout_node_arena(ast, chosen, arena, ctx)
         },
-        CompactNode::MathAtom { content, .. } => layout_node_arena(ast, content, arena, ctx),
+        CompactNode::MathAtom { atom_type, content } => {
+            let inner = layout_node_arena(ast, content, arena, ctx);
+            if atom_type == MathAtomType::Ord
+                && ast.attrs(content).is_none()
+                && large_op_char_c(ast, content)
+                    .is_some_and(crate::unicode::symbols::is_integral_operator)
+            {
+                center_glyph_on_axis_arena(inner, arena, ctx)
+            } else {
+                inner
+            }
+        },
         CompactNode::StructuredOperator { content, .. } => layout_node_arena(
             ast,
             content,

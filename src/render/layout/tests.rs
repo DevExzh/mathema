@@ -307,13 +307,25 @@ fn double_integral_has_amsmath_width_and_operator_spacing() {
         assert!((got - expected).abs() < 0.02, "{latex} {style:?}: {got}");
     }
     // MathML reads a bare sign as a large-op symbol, without a body.
-    for style in [Display, Text, Script, ScriptScript] {
-        let latex = r"a\iint b";
-        let got = width_pt(latex, style);
+    // The script on the ordinary group {\int} still follows the entire box.
+    for latex in [r"a\iint b", r"a\iint{\int}_11b"] {
         let mathml = crate::from_latex(latex).unwrap().to_mathml().unwrap();
-        let expr = crate::from_mathml(&mathml).unwrap().expr();
-        let back = layout_expr(&expr, style, &default_options()).width * 10.0;
-        assert!((back - got).abs() < 1e-9, "{latex}: {got} vs {back}");
+        let parsed = crate::from_mathml(&mathml).unwrap();
+        let options = default_options();
+        for style in [Display, Text, Script, ScriptScript] {
+            let expected = width_pt(latex, style);
+            let heap = layout_expr(&parsed.expr(), style, &options);
+            let mut arena = LayoutArena::new();
+            let root = LayoutBuilder::new(style, &options)
+                .layout(&mut arena, parsed.compact_expr())
+                .unwrap();
+            for width in [heap.width, arena.get(root).width] {
+                assert!(
+                    (width * 10.0 - expected).abs() < 1e-9,
+                    "{latex} {style:?}: {width}"
+                );
+            }
+        }
     }
 }
 
