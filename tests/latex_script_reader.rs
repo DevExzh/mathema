@@ -26,6 +26,8 @@ fn lenient() -> Config {
 const SAME_AS_BRACED: &[(&str, &str)] = &[
     (r"x^22", r"x^{2}2"),
     (r"x^2.5", r"x^{2}.5"),
+    (r"x^.5", r"x^{.}5"),
+    (r"x_.5", r"x_{.}5"),
     (r"x_ab", r"x_{a}b"),
     (r"x_12", r"x_{1}2"),
     (r"x^\alpha\beta", r"x^{\alpha}\beta"),
@@ -79,7 +81,7 @@ fn mathml_of_a_split_number() {
     );
     let math = mathml(r"x^2.5");
     assert!(
-        math.contains("<msup><mi>x</mi><mn>2</mn></msup><mi>.</mi><mn>5</mn>"),
+        math.contains("<msup><mi>x</mi><mn>2</mn></msup><mn>.5</mn>"),
         "{math}"
     );
     let math = mathml(r"x^{22}");
@@ -431,4 +433,13 @@ fn pu_exponents_are_braced() {
         math.contains("<mo>−</mo><mn>1</mn></mrow></msup>"),
         "{math}"
     );
+}
+
+#[test]
+fn a_separate_ordinary_point_does_not_start_a_decimal_on_reread() {
+    for input in [r"1{.}5", r"1{.}5^2", r"\sum {.}5", r"\sum\limits {.}5.2"] {
+        let written = latex(input);
+        assert_eq!(mathml(&written), mathml(input), "{input}: {written}");
+        assert_eq!(latex(&written), written, "{input}");
+    }
 }

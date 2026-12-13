@@ -2043,7 +2043,15 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
         CompactNode::Number(sid) => {
             let s = arena.str_val(sid);
             if s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'.' | b',')) {
-                buf.push_str(s);
+                // A separate point would start this number on the next
+                // read, even as an operator's body (`\sum .{5}`).
+                if buf.ends_with('.') && s.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+                    buf.push('{');
+                    buf.push_str(s);
+                    buf.push('}');
+                } else {
+                    buf.push_str(s);
+                }
             } else if !write_leaf_with_math_spaces(buf, s, MathLeafKind::Number) {
                 write_number_chars(buf, s);
             }

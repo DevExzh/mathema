@@ -489,12 +489,17 @@ const DECIMALS: &[(&str, &str)] = &[
     (".5", ".5"),
     ("x=.25", "x=.25"),
     ("(0,.5)", "├0(0,.5┤0)"),
-    (r"\frac{.5}{2}", "(.5)/2"),
-    ("x^{.5}", "x^(.5)"),
+    (r"\frac{.5}{2}", ".5/2"),
+    ("x^{.5}", "x^.5"),
     (r"1.3 \times .2", "1.3×.2"),
     (",5", ",5"),
-    (".5.5", ".5.5"),
-    ("1..5", "1..5"),
+    (".5.5", ".5 .5"),
+    ("1.5.2", "1.5 .2"),
+    ("a. 5", "a. 5"),
+    (r"\ldotp 5", ". 5"),
+    (r"\cdotp 5", "⋅5"),
+    (r"\mathrm{.5}", ".5"),
+    ("1..5", "1. .5"),
     ("5.", "5."),
     ("5.x", "5.x"),
     ("a.b", "a.b"),
@@ -527,6 +532,57 @@ const DECIMALS: &[(&str, &str)] = &[
     ("<math><mn>1</mn><mo>.</mo><mn>5</mn></math>", "1.5"),
     ("<math><mn>1,234.5</mn></math>", "1,234.5"),
 ];
+
+#[test]
+fn a_leading_decimal_point_belongs_to_the_number_in_math_mode() {
+    for (input, expected) in [
+        (".5", "<mn>.5</mn>"),
+        ("x.5", "<mi>x</mi><mn>.5</mn>"),
+        ("1.5.2", "<mn>1.5</mn><mn>.2</mn>"),
+        (r"\mathrm{.5}", "<mn>.5</mn>"),
+        (r"\text{.5}", "<mtext>.5</mtext>"),
+        (r"\num{.5}", "<mn>0.5</mn>"),
+        (r"\SI{.5}{m}", "<mn>0.5</mn><mspace"),
+        (r"\pu{.5 cm}", "<mn>.5</mn><mspace"),
+        (r"\ce{.5H2O}", "<mo>⋅</mo>"),
+        (r"\sqrt.5", "<msqrt><mi>.</mi></msqrt><mn>5</mn>"),
+        ("...", "<mi>.</mi><mi>.</mi><mi>.</mi>"),
+        (r"\dots", "<mo>…</mo>"),
+    ] {
+        let mathml = convert(input, Format::LaTeX, Format::MathML).unwrap();
+        assert!(mathml.contains(expected), "{input}: {mathml}");
+    }
+    for (input, equivalent) in [
+        ("a. 5", r"a\ldotp 5"),
+        (r"\kern-.5truecm x", r"\kern-0.5truecm x"),
+        (r"\hspace{-.5truecm}x", r"\hspace{-0.5truecm}x"),
+    ] {
+        let mathml = |s| convert(s, Format::LaTeX, Format::MathML).unwrap();
+        assert_eq!(mathml(input), mathml(equivalent), "{input}");
+    }
+}
+
+#[test]
+fn leading_decimals_return_to_latex_as_numbers() {
+    for (latex, expected) in [
+        (".5", ".5"),
+        ("x=.25", "x= .25"),
+        ("f(.5)", "f(.5)"),
+        ("x^{.5}", "x^{.5}"),
+        (r"\frac{.5}{2}", r"\frac{.5}{2}"),
+    ] {
+        let (unicode, losses) = from_latex(latex)
+            .unwrap()
+            .to_unicode_math_with_diagnostics()
+            .unwrap();
+        assert!(losses.is_empty(), "{latex}: {losses:?}");
+        assert_eq!(
+            convert(&unicode, Format::UnicodeMath, Format::LaTeX).unwrap(),
+            expected,
+            "{latex}: {unicode}"
+        );
+    }
+}
 
 #[test]
 fn decimals_round_trip() {
