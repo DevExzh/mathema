@@ -226,6 +226,10 @@ fn numbers_written_next_to_each_other_stay_apart() {
     // LaTeX writes `2.5^{\prime}`, which TeX sets the same and its reader
     // reads as one number, so only the UnicodeMath routes are checked.
     assert_eq!(settles_from("〖2.〗5′", Format::UnicodeMath), "2. 5′");
+    assert_eq!(
+        convert("〖2.〗5′", Format::UnicodeMath, Format::LaTeX).unwrap(),
+        r"2.5^{\prime}"
+    );
     for (input, from, written) in [
         ("b.{.5}'", Format::LaTeX, "b. .5′"),
         (

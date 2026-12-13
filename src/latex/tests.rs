@@ -4517,11 +4517,21 @@ fn separated_decimal_numbers_after_a_leading_script_are_stable() {
         );
     }
 
-    for input in ["8 .888 88 8.9 8.88", "1 . 2", "1.2 .3^a"] {
+    for (input, expected) in [
+        (
+            "8 .888 88 8.9 8.88",
+            "<mn>8.88888</mn><mn>8.9</mn><mn>8.88</mn>",
+        ),
+        (
+            "1 . 2",
+            r#"<mn>1</mn><mo data-mjx-texclass="PUNCT">.</mo><mn>2</mn>"#,
+        ),
+        ("1.2 .3^a", "<mn>1.2</mn><msup><mn>.3</mn><mi>a</mi></msup>"),
+    ] {
         let tex = crate::convert(input, crate::Format::LaTeX, crate::Format::LaTeX).unwrap();
         let xml =
             |src: &str| crate::convert(src, crate::Format::LaTeX, crate::Format::MathML).unwrap();
-        assert!(xml(input).contains("<mi>.</mi>"), "{input}");
+        assert!(xml(input).contains(expected), "{input}");
         assert_eq!(xml(input), xml(&tex), "{tex}");
         let again = crate::convert(&tex, crate::Format::LaTeX, crate::Format::LaTeX).unwrap();
         assert_eq!(tex, again);

@@ -2045,7 +2045,12 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
             if s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'.' | b',')) {
                 // A separate point would start this number on the next
                 // read, even as an operator's body (`\sum .{5}`).
-                if buf.ends_with('.') && s.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+                // A trailing point of a number (`2.`) already belongs
+                // to it. A point consumed by a script (`x^.`) is one token.
+                if buf.ends_with('.')
+                    && !matches!(buf.as_bytes(), [.., b'0'..=b'9' | b'^' | b'_', b'.'])
+                    && s.as_bytes().first().is_some_and(u8::is_ascii_digit)
+                {
                     buf.push('{');
                     buf.push_str(s);
                     buf.push('}');

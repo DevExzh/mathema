@@ -528,6 +528,7 @@ const DECIMALS: &[(&str, &str)] = &[
     (r"1.\,5", "1.\u{2009}5"),
     ("<math><mo>.</mo><mn>5</mn></math>", "〖.〗5"),
     ("<math><mn>.5</mn></math>", ".5"),
+    ("<math><mn>.100</mn></math>", ".100"),
     ("<math><mi>x</mi><mo>=</mo><mn>.5</mn></math>", "x=.5"),
     ("<math><mn>1</mn><mo>.</mo><mn>5</mn></math>", "1〖.〗5"),
     ("<math><mn>1,234.5</mn></math>", "1,234.5"),

@@ -67,6 +67,7 @@ fn a_script_argument_is_one_tex_token() {
 fn written_examples() {
     assert_eq!(latex(r"x^22"), r"x^{2}2");
     assert_eq!(latex(r"x^2.5"), r"x^{2}.5");
+    assert_eq!(latex(r"x^.5"), r"x^.5");
     assert_eq!(latex(r"x^\frac12"), r"x^{\frac{1}{2}}");
     assert_eq!(latex(r"x^{22}"), r"x^{22}");
     assert_eq!(latex(r"x^{2.5}"), r"x^{2.5}");

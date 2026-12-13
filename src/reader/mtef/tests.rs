@@ -2866,7 +2866,13 @@ fn plain_digits_do_not_join_bold_numbers() {
     data.extend_from_slice(b"Arial\0");
     data.extend_from_slice(&[2, 127, b'1', 0, 2, 130, b'.', 0, 2, 136, b'5', 0, 0, 0]);
     let result = crate::from_mtef_bytes(&data).unwrap();
-    assert_eq!(result.to_latex().unwrap(), r"\mathbf{1}.5");
+    // The MTEF point is a separate symbol preceding the plain digit.
+    let latex = result.to_latex().unwrap();
+    assert_eq!(latex, r"\mathbf{1}.{5}");
+    assert_eq!(
+        crate::from_latex(&latex).unwrap().to_mathml().unwrap(),
+        result.to_mathml().unwrap()
+    );
 }
 
 /// The style around a leaf counts for the depth, which embellishments add to.
