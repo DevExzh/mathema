@@ -117,8 +117,10 @@ writer keeps TeX's and KaTeX's, and these constructs depend on the engine:
 Other limits: MathJax 3 without its `textmacros` extension shows the
 contents of `\text{…}` verbatim apart from `$…$`, so text-mode spellings
 such as `\^{}` appear as typed; MathJax 4 loads `textmacros` by default.
-KaTeX rejects a large operator written bare as a script (`x_\sum`, which TeX
-and MathJax accept) and a combining mark directly after `$` or `{` in text.
+The writer braces large operators in scripts (`x_{\sum}`, `x_{\idotsint}`)
+so that amsmath's macro expansions stay inside the script. KaTeX also
+requires braces around a large operator in a script and rejects a combining
+mark directly after `$` or `{` in text.
 
 These results are from MathJax 3.2.2 (`mathjax-full`) and 4.1.3
 (`@mathjax/src`) with the `input/tex` component's default packages

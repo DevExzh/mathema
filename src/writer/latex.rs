@@ -1328,20 +1328,6 @@ fn write_compound_limits(
     true
 }
 
-/// In an unbraced script a large-operator control word is one token. A
-/// group around the same command instead gives the parser an n-ary body.
-fn write_scalar_operator_arg(buf: &mut LatexBuffer, arena: &AstArena, arg: NodeId) -> bool {
-    let CompactNode::Symbol(SymbolKind::LargeOp, sid) = *arena.node(arg) else {
-        return false;
-    };
-    if let Some(cmd) = single_char(arena.str_val(sid)).and_then(nary_op_to_latex) {
-        buf.command(cmd);
-        true
-    } else {
-        false
-    }
-}
-
 /// How a script argument is grouped.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ScriptArgGroup {
@@ -1349,8 +1335,7 @@ enum ScriptArgGroup {
     /// whole argument, otherwise a brace group.
     Minimal,
     /// Always a brace group, for scripts that must stay isolated from the
-    /// text around them (scripts without a base, leading scripts). A large
-    /// operator's control word is still written bare.
+    /// text around them (scripts without a base, leading scripts).
     Always,
 }
 
@@ -1363,30 +1348,20 @@ enum ScriptArgGroup {
 /// written either as one token (`x^a`, `x^\alpha`) or as one brace group.
 /// Numbers are always braced, so that neither a following digit or `.` nor
 /// the argument's position in its row changes the spelling.
-///
-/// Returns whether the argument was written as a bare control word, which
-/// needs a separator before a following letter.
-fn write_script_arg(
-    buf: &mut LatexBuffer,
-    arena: &AstArena,
-    arg: NodeId,
-    group: ScriptArgGroup,
-) -> bool {
+/// Large operators keep their braces even as scalar symbols. With amsmath
+/// their macros expand to more than a single math character.
+fn write_script_arg(buf: &mut LatexBuffer, arena: &AstArena, arg: NodeId, group: ScriptArgGroup) {
     let start = buf.len();
     match group {
         ScriptArgGroup::Always => {
-            if !write_scalar_operator_arg(buf, arena, arg) {
-                write_always_braced(buf, arena, arg);
-                if buf.len() == start {
-                    buf.push_str("{}");
-                }
+            write_always_braced(buf, arena, arg);
+            if buf.len() == start {
+                buf.push_str("{}");
             }
         },
         ScriptArgGroup::Minimal => {
             let arg = written_script_content(arena, arg);
-            if write_scalar_operator_arg(buf, arena, arg) {
-                // A large-operator control word is one token.
-            } else if is_numeric_argument(arena, arg) || is_ordinary_colon(arena, arg) {
+            if is_numeric_argument(arena, arg) || is_ordinary_colon(arena, arg) {
                 buf.push('{');
                 write_node(buf, arena, arg);
                 buf.push('}');
@@ -1401,7 +1376,7 @@ fn write_script_arg(
         },
     }
     if buf.stopped() {
-        return false;
+        return;
     }
     let written = &buf[start..];
     // A base may be a command and its argument, a script argument may not: TeX
@@ -1422,17 +1397,14 @@ fn write_script_arg(
         buf.insert_text(start, "{");
         buf.push('}');
         if buf.stopped() {
-            return false;
+            return;
         }
         debug_assert!(
             is_one_tex_argument(&buf[start..]),
             "script argument `{}` is not one group",
             &buf[start..]
         );
-        return false;
     }
-    let bytes = written.as_bytes();
-    bytes.len() > 1 && bytes[0] == b'\\' && bytes[1..].iter().all(u8::is_ascii_alphabetic)
 }
 
 /// An ordinary colon is written `{:}`, which as an argument is a plain one.
@@ -1443,7 +1415,9 @@ fn is_ordinary_colon(arena: &AstArena, id: NodeId) -> bool {
 
 /// Whether TeX reads `text`, written right after a `_`/`^` marker, as exactly
 /// that marker's argument: a single character, a single control sequence, or
-/// one brace group spanning all of `text`.
+/// one brace group spanning all of `text`. `\And` and `\colon` are excluded
+/// by name: they are amsmath macros that expand to more than one token, so
+/// they must be braced.
 fn is_one_tex_argument(text: &str) -> bool {
     let mut chars = text.chars();
     match chars.next() {
@@ -1470,7 +1444,10 @@ fn is_one_tex_argument(text: &str) -> bool {
         },
         Some('\\') => match chars.next() {
             None => false,
-            Some(ch) if ch.is_ascii_alphabetic() => chars.all(|ch| ch.is_ascii_alphabetic()),
+            // These ASCII signs have amsmath macros that add spacing.
+            Some(ch) if ch.is_ascii_alphabetic() => {
+                !matches!(text, r"\And" | r"\colon") && chars.all(|ch| ch.is_ascii_alphabetic())
+            },
             // A space command is no argument in KaTeX.
             Some(ch) => chars.next().is_none() && !matches!(ch, ',' | ':' | ';' | '!' | '>' | ' '),
         },
@@ -2332,13 +2309,12 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
             } else {
                 buf.push_str("{{}");
             }
-            let mut scalar_last = false;
             for (mark, script, visible) in
                 [('_', pre_sub, sub_visible), ('^', pre_sup, sup_visible)]
             {
                 if visible {
                     buf.push(mark);
-                    scalar_last = write_script_arg(buf, arena, script, ScriptArgGroup::Always);
+                    write_script_arg(buf, arena, script, ScriptArgGroup::Always);
                 }
             }
             // An identifier of several letters is read back as one letter
@@ -2359,14 +2335,6 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
             // delimiters, ordinary as the group is, and gives the writer a
             // stable, package-free spelling.
             let grouped_base = prescript_base_is_mathord(arena, base);
-            // Inside `\mathord{` the base needs no space from the script, and
-            // its atom, read back, gets none.
-            if scalar_last
-                && (word.is_some() || !grouped_base)
-                && node_starts_with_ascii_letter(arena, base)
-            {
-                buf.push(' ');
-            }
             if let Some((first, rest)) = word {
                 write_identifier_text(buf, first);
                 if !bare_space_base {
@@ -3418,15 +3386,26 @@ fn write_structured_operator(
         if buf.stopped() {
             return;
         }
-        buf.in_operator_name = previous;
         separate_leading_mark(buf, start);
         // A constructed structured name may contain only plain letters. Keep
         // a TeX atom boundary so another import can recover its form and
         // placement.
         if !crate::latex::parse::operator_name_needs_math(&buf[start..]) {
-            buf.insert_text(start, r"\mathord{");
-            buf.push('}');
+            // An apostrophe is literal in a name, but the added \mathord
+            // can join it to adjacent glyphs. Spell that run as the reader
+            // will see it, including the apostrophe's character token.
+            if buf[start..].contains('\'')
+                && let Some((kind, text)) =
+                    crate::latex::parse::glyph_run_text(arena, MathAtomType::Ord, content)
+            {
+                buf.truncate_text(start);
+                write_compound_symbol(buf, kind, &text);
+            } else {
+                buf.insert_text(start, r"\mathord{");
+                buf.push('}');
+            }
         }
+        buf.in_operator_name = previous;
     }
     buf.push('}');
     if let OperatorNameForm::Starred(style) = form {
@@ -3918,19 +3897,13 @@ fn write_symbol_spelling(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) {
         buf.command(cmd);
         return;
     }
-    // A scalar large-operator glyph represented as an ordinary symbol can
-    // come from a middle delimiter or an imported/direct AST. Emit an
-    // explicit ordinary atom so the LaTeX command cannot be reparsed as an
-    // n-ary operator that absorbs the following element as its body.
-    // `canonical` is the table entry `nary_op_to_latex` reads; no ASCII
-    // glyph, compound or minus sign is a large operator there.
-    if kind == SymbolKind::Ordinary
-        && canonical.is_some()
-        && let Some((cmd, SymbolKind::LargeOp)) = crate::unicode::symbols::ordinary_class_atom(ch)
-    {
-        buf.push_str("\\mathord{");
-        buf.command(cmd);
-        buf.push('}');
+    // Write a literal glyph from \char as \char again: wrapping an operator
+    // command in \mathord only changes its spacing, and the operator would
+    // still grow and shift its scripts. pdfLaTeX cannot set such a glyph
+    // (nor the source \char); with unicode-math (XeLaTeX, LuaLaTeX) it grows
+    // in display style like the source \char does, so the output matches it.
+    if kind == SymbolKind::Ordinary && matches!(canonical, Some((_, SymbolKind::LargeOp))) {
+        write_char_token(buf, ch);
         return;
     }
     // A word such as `<mo>lim</mo>` is a function name: `\lim` when LaTeX
@@ -4384,6 +4357,10 @@ fn write_glyph_run(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) -> bool {
     let Some((wrapper, members, braced)) = glyph_run_spelling(kind, s) else {
         return false;
     };
+    // Separate consecutive apostrophes with braces around the glyphs.
+    // The empty atom between two character tokens would split the run on
+    // reread and make the name write the apostrophes literally again.
+    let braced = braced || (buf.in_operator_name && s.contains("''"));
     buf.push_str(wrapper);
     for glyph in members {
         if braced {
@@ -5620,7 +5597,9 @@ fn write_script_base(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
 /// may not.
 fn write_script_base_as(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId, atom: bool) {
     let id = written_script_content(arena, id);
-    if is_idotsint_row(arena, id) {
+    // The collapsed \idotsint is one base, but as a script argument the
+    // macro needs the group that write_braced gives the original row.
+    if atom && is_idotsint_row(arena, id) {
         write_idotsint(buf);
         return;
     }
@@ -5654,24 +5633,9 @@ fn write_script_base_as(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId, ato
     }
     let start = buf.len();
     write_script_base_token(buf, arena, token);
-    // An ordinary atom of a large operator's glyph (`∑` set by `\char`), spelled
-    // `\mathord{\sum}`, is read back as the ordinary atom of the operator,
-    // which is written as a group of it (`{\sum}^2`, see
-    // `is_braced_ordinary`): it is written so already.
-    // Any other `\mathord{…}` is one atom already, as above.
+    // A \mathord{…} is one atom already, as above.
     if braced && atom && !buf.stopped() && is_mathord(&buf[start..]) {
-        let large_op = matches!(
-            *arena.node(token),
-            CompactNode::Symbol(SymbolKind::Ordinary, sid)
-                if single_char(arena.str_val(sid))
-                    .is_some_and(|ch| mapped_symbol_kind(ch) == Some(SymbolKind::LargeOp))
-        );
-        if large_op {
-            // Keep the outer opening brace and the command's closing brace.
-            buf.remove_prefix(start, "\\mathord{");
-        } else {
-            buf.remove_prefix(start - 1, "{");
-        }
+        buf.remove_prefix(start - 1, "{");
         return;
     }
     if braced {

@@ -257,12 +257,12 @@ fn class_wrapped_glyphs_are_one_script_argument() {
         (SymbolKind::Relation, " ", r"x_{\mathrel{\char32 }}"),
         (SymbolKind::Ordinary, " ", r"x_{\char32 }"),
         (SymbolKind::Relation, "²", r"x_{\mathrel{\char`²}}"),
+        (SymbolKind::LargeOp, "∫", r"x_{\int}"),
         // Unchanged spellings.
         (SymbolKind::Open, "{", r"x_\{"),
         (SymbolKind::Relation, "=", "x_="),
         (SymbolKind::Relation, "≤", r"x_{\leq}"),
         (SymbolKind::Alphabetic, "ℜ", r"x_\Re"),
-        (SymbolKind::LargeOp, "∫", r"x_\int"),
     ] {
         assert_eq!(
             write(vec![sub(sym(kind, glyph))]),
@@ -1721,6 +1721,28 @@ fn assert_written_stably(source: &str, expected: &str) {
     assert_eq!(twice, once, "{source}");
 }
 
+#[test]
+fn apostrophes_in_operator_name_glyph_runs_are_stable() {
+    for (source, expected) in [
+        // fuzz_latex_roundtrip 061e1287
+        (
+            r"\operatorname{\sideset{}{⅀}'}",
+            r"\operatorname{\mathord{\char`'⅀}}",
+        ),
+        (
+            r"\operatorname*{\sideset{}{'}'}",
+            r"\operatorname*{\mathord{{\char`'}{\char`'}}}",
+        ),
+        // A letter keeps the apostrophe out of a glyph run.
+        (
+            r"\operatorname{\sideset{}{a}'}",
+            r"\operatorname{\mathord{'a}}",
+        ),
+    ] {
+        assert_written_stably(source, expected);
+    }
+}
+
 /// A class atom's argument holds leading scripts on an atom of another class
 /// in their group, as the reader reads `\mathord{{}_{2}\lneq}`; `\sideset` in
 /// one gave them bare, written as a group that a whole formula opens. TeX
@@ -1946,9 +1968,31 @@ fn operator_bodies_a_group_makes_ordinary_are_written_bare() {
     }
 }
 
+/// A literal character keeps its size in display style. Reading it as a
+/// large operator would enlarge it even inside an ordinary atom.
+#[test]
+fn literal_operator_glyphs_keep_their_size_and_scripts() {
+    for (source, expected) in [
+        (r"\char`\∲'", r"{\char`∲}^{\prime}"),
+        (
+            r"@rbec^4= \char`\∲'\ch",
+            r"@rbe{c}^{4}= {\char`∲}^{\prime}\operatorname{ch}",
+        ),
+        (r"\char`\∑^2", r"{\char`∑}^{2}"),
+        (r"\char`∫x", r"\char`∫x"),
+    ] {
+        assert_written_stably(source, expected);
+        assert_eq!(
+            mathema::from_latex(source).unwrap().expr(),
+            mathema::from_latex(expected).unwrap().expr(),
+            "{source}"
+        );
+    }
+}
+
 /// An ordinary atom written `\mathord{…}` takes scripts as one atom, with no
-/// group around it (`\mathord{\lvert}_{1}`). An ordinary atom of a large
-/// operator's glyph is written as the group the reader reads it as
+/// group around it (`\mathord{\lvert}_{1}`). An ordinary atom containing a
+/// large operator is written as the group the reader reads it as
 /// (`{\varointclockwise}^{\prime}`). pdfLaTeX sets `a{\lvert}_1b`,
 /// `a\mathord{\lvert}_1b` and `a{\mathord{\lvert}}_1b` all 16.84pt wide, and
 /// `a{\sum}^2b`, `a\mathord{\sum}^2b` and `a{\mathord{\sum}}^2b` 24.62pt.
@@ -1957,12 +2001,6 @@ fn ordinary_atoms_take_scripts_without_another_group() {
     for (source, expected) in [
         (r"{\lvert}_1", r"\mathord{\lvert}_{1}"),
         (r"{\mathbin{\lvert}}_1", r"{\mathbin{\lvert}}_{1}"),
-        ("\\char`\\∑^2", r"{\sum}^{2}"),
-        // A fuzzing find: the group was dropped on the second pass.
-        (
-            "@rbec^4= \\char`\\∲'\\ch",
-            r"@rbe{c}^{4}= {\varointclockwise}^{\prime}\operatorname{ch}",
-        ),
         (
             r"{\mathord{\varointclockwise}}^{\prime}",
             r"{\varointclockwise}^{\prime}",

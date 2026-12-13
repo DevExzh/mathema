@@ -181,6 +181,31 @@ fn char_primitive_script_arguments_are_braced() {
     assert_eq!(latex(r"x_{\char`<}"), r"x_{\char`<}");
 }
 
+/// amsmath expands these commands while TeX scans the script. Only a
+/// brace group keeps the whole expansion in the argument.
+#[test]
+fn macro_script_arguments_are_braced() {
+    use mathema::{Config, LatexProfile, convert_with};
+
+    for profile in [LatexProfile::KaTeX, LatexProfile::PdfLaTeX] {
+        let config = Config::default().with_latex_profile(profile);
+        let write = |s| convert_with(s, Format::LaTeX, Format::LaTeX, &config).unwrap();
+        for (input, expected) in [
+            (r"x_{\idotsint}", r"x_{\idotsint}"),
+            (r"x^\idotsint y", r"x^{\idotsint}y"),
+            (r"\sum_{\idotsint}^n", r"\sum_{\idotsint}^n"),
+            (r"x_\iint^\iiint", r"x_{\iint}^{\iiint}"),
+            (r"x_\sum^\int", r"x_{\sum}^{\int}"),
+            (r"x_\And^\colon", r"x_{\And}^{\colon}"),
+            // As a base, the macro still takes scripts directly.
+            (r"\idotsint_a^\alpha", r"\idotsint_a^\alpha"),
+        ] {
+            assert_eq!(write(input), expected, "{input}");
+            assert_eq!(write(expected), expected, "{input}");
+        }
+    }
+}
+
 const LATEX_CORPUS: &[&str] = &[
     r"x^{22}",
     r"x^{2.5}",

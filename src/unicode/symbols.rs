@@ -1226,8 +1226,8 @@ impl std::hash::Hasher for GlyphClassHasher {
     }
 }
 
-/// How the LaTeX writer spells `ch` as one ordinary symbol when its
-/// command is of another class: `\mathord{\cmd}`, which reads back as the
+/// How the LaTeX writer spells `ch` as an ordinary atom when its command is
+/// of another class: `\mathord{\cmd}`, which reads back as the
 /// ordinary atom of what `\cmd` reads. The command and its class, or `None`
 /// when `ch` is written so that it reads back as the ordinary symbol: an
 /// ordinary or alphabetic glyph, one with an ordinary command of its own
@@ -1235,7 +1235,8 @@ impl std::hash::Hasher for GlyphClassHasher {
 /// ordinary symbol), or no table glyph.
 ///
 /// The LaTeX reader builds that atom for a `\middle` delimiter outside its
-/// fence, so both must take this one rule.
+/// fence. A literal large-operator glyph from `\char` stays a character
+/// token instead, since the command would change its size.
 pub(crate) fn ordinary_class_atom(ch: char) -> Option<(&'static str, SymbolKind)> {
     let (command, kind) = unicode_to_latex_entry(ch)?;
     match kind {
