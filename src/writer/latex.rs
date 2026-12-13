@@ -5788,6 +5788,7 @@ fn is_braced_ordinary(arena: &AstArena, id: NodeId, script_base: bool) -> bool {
 /// the second node as its body, and read back so: an operator without a body
 /// before an empty ordinary atom (`\int{}`, see `write_sibling_bodies`)
 /// or a script on an empty base (`\int {{}_{1}}`, see `write_nodes`).
+/// U+2061, which is no body but is written `{}`, reads back as that body too.
 fn operator_written_with_body(arena: &AstArena, row: NodeId) -> Option<NodeId> {
     let CompactNode::Row(span) = *arena.node(row) else {
         return None;
@@ -5799,7 +5800,9 @@ fn operator_written_with_body(arena: &AstArena, row: NodeId) -> Option<NodeId> {
         && (is_script_with_empty_base(arena, next)
             || ends_with_empty_body_nary(arena, op)
                 && arena.attrs(next).is_none()
-                && crate::ast::normalize::is_empty_ordinary(arena, next)))
+                && (crate::ast::normalize::is_empty_ordinary(arena, next)
+                    || matches!(*arena.node(next), CompactNode::Symbol(_, sid)
+                        if arena.str_val(sid) == "\u{2061}"))))
     .then_some(op)
 }
 
