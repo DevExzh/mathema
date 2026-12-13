@@ -25,7 +25,7 @@ type Step<T> = std::result::Result<T, Box<crate::error::Error>>;
 ///
 /// # Errors
 ///
-/// A tree deeper than [`MAX_AST_DEPTH`](super::MAX_AST_DEPTH) returns
+/// A tree deeper than [`MAX_AST_DEPTH`] returns
 /// [`Error::LimitExceeded`](crate::Error::LimitExceeded) with
 /// [`LimitKind::Depth`](crate::LimitKind::Depth) and is left unchanged. A
 /// tree within that depth always normalizes, however wide its lists.

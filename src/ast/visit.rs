@@ -26,12 +26,12 @@
 //! A walk starts at a checked entry point: `visit_expr`, `visit_root` and
 //! their `_mut` forms (and `walk_expr`, `walk_compact_expr` and
 //! `walk_compact_expr_mut`). It validates the tree once, as
-//! [`validate_ast_depth`](super::validate_ast_depth) or
-//! [`validate_compact_depth`](super::validate_compact_depth) do, and returns
+//! [`validate_ast_depth`](crate::ast::validate_ast_depth) or
+//! [`validate_compact_depth`](crate::ast::validate_compact_depth) do, and returns
 //! their error before any hook runs. The hooks are then infallible. The
-//! [`Walk`] each hook receives can only come from an entry point; it also
+//! [`Walk`](crate::ast::visit::Walk) each hook receives can only come from an entry point; it also
 //! bounds the recursion. A mutable walk whose edits deepen the tree past
-//! [`Walk::MAX_DEPTH`] levels does not descend further, so it cannot
+//! [`Walk::MAX_DEPTH`](crate::ast::visit::Walk::MAX_DEPTH) levels does not descend further, so it cannot
 //! overflow the stack, and its entry point returns
 //! [`Error::LimitExceeded`](crate::Error::LimitExceeded) with
 //! [`LimitKind::Depth`](crate::LimitKind::Depth) once the rest of the tree
