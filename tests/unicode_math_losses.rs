@@ -14,6 +14,7 @@ use mathema::{
 
 /// LaTeX and a word the loss record must name.
 const LOSSES: &[(&str, &str)] = &[
+    (r"\char130a", "U+0082"),
     (r"\cfrac{1}{2}", r"\cfrac"),
     (r"\dfrac{1}{2}", r"\dfrac"),
     (r"\substack{a\\b}", r"\substack"),
@@ -46,6 +47,52 @@ const LOSSES: &[(&str, &str)] = &[
     (r"\textbf{bold}", r"\textbf"),
     (r"\texttt{ab1}", r"\texttt"),
 ];
+
+#[test]
+fn c1_controls_leave_the_following_math_intact() {
+    use mathema::{DiagnosticKind, MathExpr, MathNode, ast::TextStyle, error::Span, write_expr};
+    let (unicode, warnings) =
+        convert_with_diagnostics(r"\char130a", Format::LaTeX, Format::UnicodeMath).unwrap();
+    assert_eq!(unicode, "a");
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].kind, DiagnosticKind::Warning);
+    assert_eq!(
+        convert(
+            "\\mathrm{\\text{\u{82}}}a",
+            Format::LaTeX,
+            Format::UnicodeMath
+        )
+        .unwrap(),
+        "a"
+    );
+    assert_eq!(
+        convert(&unicode, Format::UnicodeMath, Format::LaTeX).unwrap(),
+        "a"
+    );
+
+    let expr = MathExpr::inline(vec![
+        MathNode::Identifier("x\u{80}".into()),
+        MathNode::Text(TextStyle::Normal, "a\u{85}b\u{9f}".into()),
+    ]);
+    let config = Config::default().with_max_output_bytes(Some(6));
+    let heap = write_expr(&expr, Format::UnicodeMath, &config).unwrap();
+    let (compact, losses) =
+        write_expr_with_diagnostics(&expr, Format::UnicodeMath, &config).unwrap();
+    assert_eq!(heap, r#"x "ab""#);
+    assert_eq!(heap, compact);
+    assert_eq!(losses.len(), 2);
+
+    for (input, start) in [("\u{82}a", 0), (" (x+\u{82}a)", 4)] {
+        let (mathml, warnings) =
+            convert_with_diagnostics(input, Format::UnicodeMath, Format::MathML).unwrap();
+        assert!(
+            mathml.contains("<mtext>\u{82}</mtext><mi>a</mi>"),
+            "{mathml}"
+        );
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].span, Some(Span::new(start, start + 2)));
+    }
+}
 
 fn names(messages: impl IntoIterator<Item = String>, word: &str) -> bool {
     messages.into_iter().any(|message| message.contains(word))

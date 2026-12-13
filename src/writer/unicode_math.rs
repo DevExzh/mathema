@@ -9,6 +9,7 @@ use crate::ast::style::MathStyle;
 use crate::ast::visit::trusted::{CompactVisitor, walk_compact_node};
 use crate::ast::*;
 use crate::error::{Config, Diagnostic, DiagnosticKind, Result};
+use crate::reader::unicode_math::is_c1_control;
 use crate::writer::Writer as MathWriter;
 use crate::writer::limits::OutputLimits;
 
@@ -215,10 +216,20 @@ impl std::ops::Deref for UnicodeOutput<'_> {
 
 impl UnicodeSink for UnicodeOutput<'_> {
     fn push(&mut self, value: char) {
-        self.buffer.push(value);
+        if !is_c1_control(value) {
+            self.buffer.push(value);
+        }
     }
     fn push_str(&mut self, value: &str) {
-        self.buffer.push_str(value);
+        // Filter before charging the output budget. All C1 scalars start
+        // with 0xC2 in UTF-8, so most spans pass through as a single write.
+        if value.as_bytes().contains(&0xC2) {
+            for part in value.split(is_c1_control) {
+                self.buffer.push_str(part);
+            }
+        } else {
+            self.buffer.push_str(value);
+        }
     }
     fn insert(&mut self, at: usize, value: char) {
         self.edited(at);
@@ -640,6 +651,27 @@ impl UnicodeSink for OutputBuffer {
 /// Classifies a compact node that the UnicodeMath writer cannot fully or
 /// round-trippably represent. UnicodeMath is a lossy linear notation.
 fn unicode_math_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
+    let control = |sid| arena.str_val(sid).chars().find(|&c| is_c1_control(c));
+    let dropped = match *node {
+        CompactNode::Text(_, sid)
+        | CompactNode::Symbol(_, sid)
+        | CompactNode::Identifier(sid)
+        | CompactNode::Number(sid)
+        | CompactNode::Middle(sid)
+        | CompactNode::UndefinedCommand { name: sid, .. }
+        | CompactNode::Operator { name: sid, .. } => control(sid),
+        CompactNode::Fenced { open, close, .. } => control(open).or_else(|| control(close)),
+        CompactNode::Nary { op, .. } | CompactNode::Accent { accent: op, .. } => {
+            is_c1_control(op).then_some(op)
+        },
+        _ => None,
+    };
+    if let Some(c) = dropped {
+        return Some(format!(
+            "UnicodeMath dropped the C1 control character U+{:04X}",
+            c as u32
+        ));
+    }
     match node {
         CompactNode::Text(style, sid) => text_style_loss(*style, arena.str_val(*sid)),
         // UTN #28 has one fraction of each bar (`/`, `¦`), in the style
@@ -2480,6 +2512,7 @@ fn marks_previous(c: char) -> bool {
 fn starts_text(c: char) -> bool {
     use crate::reader::unicode_math::{is_explicit_delimiter, is_literal_delimiter, reads_as_text};
     !c.is_ascii()
+        && !is_c1_control(c)
         && !is_literal_delimiter(c)
         && !is_explicit_delimiter(c)
         // No symbol of the table is read as text.
@@ -2723,6 +2756,9 @@ fn write_quoted_text(out: &mut dyn UnicodeSink, text: &str) {
     // which the zero-width space writes.
     if text.is_empty() {
         out.push(ZERO_WIDTH_SPACE);
+        return;
+    }
+    if text.chars().all(is_c1_control) {
         return;
     }
     let start = out.len();
@@ -3028,6 +3064,13 @@ fn write_styled_run<'a>(
     texts: impl Iterator<Item = (TextStyle, &'a str)>,
     quoted: bool,
 ) -> bool {
+    // Avoid an empty pair of quotes when every character was dropped.
+    let mut texts = texts
+        .skip_while(|(_, s)| s.chars().all(is_c1_control))
+        .peekable();
+    if texts.peek().is_none() {
+        return false;
+    }
     let start = out.len();
     if quoted {
         open_quote(out);
@@ -6467,6 +6510,7 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
         track_word(out, &mut word, start, identifier);
         if matches!(selected, MathNode::PreScripts { .. })
             && let Some(letter) = prescripted_letter(selected, current_style)
+            && out.ends_with(letter)
         {
             word = Some(out.len() - letter.len());
         }
@@ -9228,6 +9272,7 @@ fn write_nodes_c_tracking(
         track_word(out, &mut word, start, identifier);
         if matches!(node, CompactNode::PreScripts { .. })
             && let Some(letter) = prescripted_letter_c(arena, selected, current_style)
+            && out.ends_with(letter)
         {
             word = Some(out.len() - letter.len());
         }

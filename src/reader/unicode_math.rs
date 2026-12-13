@@ -20,6 +20,10 @@ use crate::reader::Reader;
 
 pub struct UnicodeMathReader;
 
+pub(crate) fn is_c1_control(c: char) -> bool {
+    matches!(c, '\u{80}'..='\u{9f}')
+}
+
 /// Decode the text after an opening quote and return the byte offset of the
 /// closing quote. UTN #28 sections 3.2 and 3.15 use `\"` for a quote and
 /// `\\` for a backslash. A backslash before the last quote remains literal.
@@ -471,10 +475,8 @@ struct CompactParser {
     /// Legacy one-sided brace forms canonicalized as the UnicodeMath cases
     /// operator.
     legacy_case_warnings: Vec<(usize, usize)>,
-    /// Structured input left over after the element parser stopped. The
-    /// parser intentionally keeps this as text for compatibility, but the
-    /// loss of structure must be observable to callers.
-    literal_fallback: Option<Span>,
+    /// C1 controls recovered individually and any unparsed suffix kept as text.
+    literal_fallbacks: Vec<Span>,
     /// Matrix cells created but not yet stored as nodes; they count towards
     /// [`Config::max_nodes`] as soon as they are created.
     pending_cells: usize,
@@ -583,7 +585,7 @@ impl CompactParser {
             equation_number_losses: Vec::new(),
             horizontal_smashes: Vec::new(),
             legacy_case_warnings: Vec::new(),
-            literal_fallback: None,
+            literal_fallbacks: Vec::new(),
             pending_cells: 0,
             baseless_ok: false,
             fixed_fences: Vec::new(),
@@ -804,7 +806,9 @@ impl CompactParser {
         if !remaining.is_empty() {
             let start = self.offset(remaining);
             let end = start + remaining.len();
-            self.literal_fallback = Some(Span::new(start, end));
+            // A failed group may already have recovered controls in this suffix.
+            self.literal_fallbacks.retain(|span| span.end <= start);
+            self.literal_fallbacks.push(Span::new(start, end));
             let sid = self.arena.push_str(remaining);
             ids.push(self.push_node(CompactNode::Text(TextStyle::Normal, sid)));
         }
@@ -2229,6 +2233,27 @@ impl CompactParser {
         // delimiters, quoted text and malformed numeric runs.
         match input.as_bytes().first().copied() {
             Some(b'0'..=b'9') => return self.parse_number(input),
+            // A C1 control has no syntax. Recover just that scalar, so the
+            // next atom (also inside a group) is still parsed as math.
+            Some(0xC2) if input.starts_with(is_c1_control) => {
+                let (control, rest) = input.split_at(2);
+                let start = self.offset(input);
+                // Speculative parses can visit the same offset again.
+                if self.literal_fallbacks.len() < MAX_SKIP_WARNINGS
+                    && self
+                        .literal_fallbacks
+                        .last()
+                        .is_none_or(|span| span.end <= start)
+                {
+                    self.literal_fallbacks
+                        .push(Span::new(start, start + control.len()));
+                }
+                let sid = self.arena.push_str(control);
+                return Ok((
+                    rest,
+                    self.push_node(CompactNode::Text(TextStyle::Normal, sid)),
+                ));
+            },
             Some(b'a'..=b'z' | b'A'..=b'Z') => {
                 if let Ok(result) = self.parse_operator_word(input) {
                     return Ok(result);
@@ -3073,7 +3098,7 @@ impl CompactParser {
                 end,
             ));
         }
-        if let Some(fallback) = self.literal_fallback {
+        for fallback in &self.literal_fallbacks {
             diagnostics.push(warning(DiagnosticCode::ReaderRecovery,
                 format!(
                     "UnicodeMath parse fallback (recovered as text): unparsed input was kept as literal text at bytes {}..{}",
