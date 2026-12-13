@@ -98,7 +98,7 @@ fn nested_sizes_settle_after_one_rewrite() {
         }
         tried += 1;
     }
-    assert_eq!(tried, 14);
+    assert_eq!(tried, 16);
 }
 
 #[cfg(feature = "render")]

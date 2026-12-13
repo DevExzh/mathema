@@ -23,6 +23,27 @@ const SHAPES: &[&str] = &[
     r"\mathop{⅀}{{}_1^2}^3",
     r"\bbsum'_/'_''",
     r"\bbsum x",
+    // A bold decimal split at the point, then joined on the next
+    // MTEF read (fuzz_cross_roundtrip 94d3c989 and its reduction).
+    "0ern5++mkern266EE\\chatag\n_1K\\bf%\r\\si    f\\d88888888888e: trfe:\\_-'  f:\\det:\\erf_-'\r8e: trfe:\\_-'  f:\\detr6>666666.66666666'z",
+    r"\bf66.66'",
+    "\\bf77.00\u{a0}",
+    "\\bf44\r444.1\t01.444",
+    // A limit carrying ⎴ turned into a stretching bracket on reread
+    // (fuzz_cross_roundtrip c7210a20 and the shared reduction of 349ab3d1).
+    concat!(
+        r"\mathop{\stackrel{'}{}\boxed{\textcolor{red}{\foo{a}}_a^b,\sideset{\relax }{}\sum ",
+        r"\max\mathbf{==11}{\overlinesegment{}}_n}̅}\limits^b",
+        r"\begin{cases}\left(\prime\sideset{\left(\foo\right)_{n}}{}\sum ",
+        r"\fcolorbox{red}{blue}{\alpha }\color{red}\boxed{\int \nolimits}\right)_1",
+        r"\left(\right)\begin{matrix}&\foo{a}\end{matrix}\end{cases}",
+        r"\mathop{}\limits^b\boxed{'\textcolor{red}{}\begin{matrix}&\end{matrix}}",
+    ),
+    r"\overlinesegment{}",
+    // An outer script following an empty-base script changed places
+    // with it via MTEF (fuzz_cross_roundtrip 739f5824 and its reduction).
+    "_'_z''_'_'_''_/'_/'''_'_{{{{{{''٥'_'_''_}']'_'_'ZZ'_'ZZ",
+    "{_'_''_}']",
     // Grew by two `\hspace{0.1667em}` on every LaTeX → MathML → LaTeX trip:
     // the reader took an operator name's thin spaces on a colon for its
     // author's.

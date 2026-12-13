@@ -525,6 +525,43 @@ fn request_work_budget_stops_inside_a_large_text_run() {
 }
 
 #[test]
+fn mtef5_line_segments_in_limit_slots_stay_narrow() {
+    let options = MtefWriteOptions::new(MtefVersion::V5);
+    for input in [
+        r"\overlinesegment{}",
+        r"\underlinesegment{}",
+        r"\overlinesegment{ab}",
+        r"\underlinesegment{x}",
+        r"\overlinesegment{\underlinesegment{ab}}",
+        r"x^{a^{\overlinesegment{b}}}",
+    ] {
+        let original = from_latex(input).unwrap();
+        let bytes = original.to_mtef_bytes(&options).unwrap();
+        let back = from_mtef_bytes(&bytes).unwrap();
+        assert_eq!(back.to_latex().unwrap(), input);
+        assert_eq!(back.to_mathml().unwrap(), original.to_mathml().unwrap());
+        assert_eq!(back.to_mtef_bytes(&options).unwrap(), bytes, "{input}");
+    }
+}
+
+#[test]
+fn mtef5_separately_sized_line_segments_stay_narrow() {
+    let options = MtefWriteOptions::new(MtefVersion::V5);
+    for (element, attr, mark) in [("mover", "accent", '⎴'), ("munder", "accentunder", '⎵')] {
+        let input = format!(
+            r#"<math><{element} {attr}="true"><mi>x</mi><mo mathsize="18pt" stretchy="false">{mark}</mo></{element}></math>"#
+        );
+        let bytes = mathema::from_mathml(&input)
+            .unwrap()
+            .to_mtef_bytes(&options)
+            .unwrap();
+        let back = from_mtef_bytes(&bytes).unwrap();
+        assert!(back.to_mathml().unwrap().contains(r#"stretchy="false""#));
+        assert_eq!(back.to_mtef_bytes(&options).unwrap(), bytes);
+    }
+}
+
+#[test]
 fn mtef5_horizontal_bracket_templates_keep_their_operand_and_label() {
     let options = MtefWriteOptions::new(MtefVersion::V5);
     for input in [
@@ -569,6 +606,31 @@ fn named_operator_templates_preserve_bound_placement_and_function_spaces() {
                     "{mode:?} {source} {v:?}"
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn a_prime_on_a_named_operator_keeps_its_limit_placement() {
+    for input in [
+        r"\operatorname*{f}^{\prime}",
+        r"\operatorname*{f}^{\prime\prime}",
+        r"\operatorname*{f}\limits^{\prime}",
+        r"\operatorname{f}^{\prime}",
+        r"\operatorname*{f}_n",
+    ] {
+        let original = from_latex(input).unwrap();
+        for version in [MtefVersion::V5, MtefVersion::V3] {
+            let options = MtefWriteOptions::new(version);
+            let bytes = original.to_mtef_bytes(&options).unwrap();
+            let back = from_mtef_bytes(&bytes).unwrap();
+            assert_eq!(back.to_latex().unwrap(), input, "{version:?}");
+            assert_eq!(
+                back.to_mathml().unwrap(),
+                original.to_mathml().unwrap(),
+                "{input}"
+            );
+            assert_eq!(back.to_mtef_bytes(&options).unwrap(), bytes, "{input}");
         }
     }
 }

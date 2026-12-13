@@ -19,6 +19,21 @@ pub(super) const FN_TEXT_FE: i32 = 12;
 pub(super) const FN_MARKER: i32 = 23;
 pub(super) const FN_SPACE: i32 = 24;
 
+/// Characters of the CJK scripts and their punctuation and full-width forms,
+/// which the applications write in the Far East text style.
+pub(crate) fn is_far_east(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{1100}'..='\u{11FF}'
+            | '\u{2E80}'..='\u{9FFF}'
+            | '\u{A960}'..='\u{A97F}'
+            | '\u{AC00}'..='\u{D7FF}'
+            | '\u{F900}'..='\u{FAFF}'
+            | '\u{FE30}'..='\u{FE4F}'
+            | '\u{FF00}'..='\u{FFEF}'
+    )
+}
+
 /// Font encodings a character code can be written in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Encoding {

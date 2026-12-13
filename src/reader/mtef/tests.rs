@@ -512,6 +512,39 @@ fn v5_integral_limits_use_bits_0x10_and_0x20() {
     ));
 }
 
+/// The sum is SUB2, but the x after it is FULL. The sum can start
+/// inside the integral slot or follow the integral (fuzz_mtef b36827aa).
+#[test]
+fn a_sized_sign_keeps_its_size_to_itself_when_a_body_is_attached() {
+    let sum = cat(&[&[12], &c5(0, 6, '∑'), &[10]]);
+    for (inside, outside) in [(&sum[..], &[][..]), (&[][..], &sum[..])] {
+        let data = eq5(&cat(&[
+            &[3, 0, 15, 1, 0],
+            &line5(inside),
+            &[1, 1, 1, 1, 13],
+            &c5(0, 6, '∫'),
+            &[0, 10],
+            outside,
+            &c5(0, 3, 'x'),
+        ]));
+        let read = crate::from_mtef_bytes(&data).unwrap();
+        let expr = read.expr();
+        assert!(
+            matches!(expr.nodes.as_slice(), [MathNode::Nary { .. }, MathNode::Identifier(x)] if x == "x"),
+            "{expr:?}"
+        );
+        for version in [crate::MtefVersion::V3, crate::MtefVersion::V5] {
+            let options = crate::MtefWriteOptions::new(version);
+            let one = read.to_mtef_bytes(&options).unwrap();
+            let two = crate::from_mtef_bytes(&one)
+                .unwrap()
+                .to_mtef_bytes(&options)
+                .unwrap();
+            assert_eq!(one, two, "{version:?}");
+        }
+    }
+}
+
 #[test]
 fn template_specific_layout_options_report_ast_losses() {
     // A non-default fence alignment is accepted by MTEF but has no field in
@@ -1658,6 +1691,75 @@ fn empty_limit_lines_are_dropped() {
         &[0],
     ]);
     assert_eq!(latex(&eq5(&lim)), "CD");
+}
+
+#[test]
+fn v5_mathtype_upper_limit_bracket_stays_narrow() {
+    for (base, expected_base) in [
+        ("m", "<mi>m</mi>"),
+        ("ab", "<mrow><mi>a</mi><mi>b</mi></mrow>"),
+    ] {
+        let letters: Vec<_> = base.chars().flat_map(|ch| c5(0, 3, ch)).collect();
+        let data = eq5(&cat(&[
+            &[3, 0, 23, 0x20, 0], // tmLIM, upper only
+            &line5(&letters),
+            &[11, 1, 1], // SUB, null lower LINE
+            &line5(&c5(0, 6, '⎴')),
+            &[0],
+        ]));
+        let mathml = settled_mathml(&data);
+        let expected =
+            format!(r#"<mover accent="true">{expected_base}<mo stretchy="false">⎴</mo></mover>"#);
+        assert!(mathml.contains(&expected), "{mathml}");
+    }
+}
+
+#[test]
+fn v5_upper_limit_bracket_keeps_its_stretch() {
+    let base = line5(&cat(&[&c5(0, 3, 'a'), &c5(0, 3, 'b')]));
+    for (variation, size, face) in [(0x20, 10, 6), (0x20, 11, 3), (0x30, 11, 6)] {
+        let data = eq5(&cat(&[
+            &[3, 0, 23, variation, 0],
+            &base,
+            &[size, 1, 1],
+            &line5(&c5(0, face, '⎴')),
+            &[0],
+        ]));
+        assert!(matches!(
+            nodes(&data).as_slice(),
+            [MathNode::Overscript { .. }]
+        ));
+        let read = crate::from_mtef_bytes(&data).unwrap();
+        assert!(read.to_mathml().unwrap().contains("<mo>⎴</mo>"));
+        assert_eq!(
+            latex(&read.to_mtef_bytes(&Default::default()).unwrap()),
+            r"\overbracket{ab}"
+        );
+    }
+}
+
+#[test]
+fn v5_lower_limit_bracket_keeps_its_stretch() {
+    let base = line5(&c5(0, 3, 'x'));
+    for (variation, size, face) in [(0x10, 10, 6), (0x10, 11, 3), (0x30, 11, 6)] {
+        let data = eq5(&cat(&[
+            &[3, 0, 23, variation, 0],
+            &base,
+            &[size],
+            &line5(&c5(0, face, '⎵')),
+            &[1, 1, 0],
+        ]));
+        assert!(matches!(
+            nodes(&data).as_slice(),
+            [MathNode::Underscript { .. }]
+        ));
+        let read = crate::from_mtef_bytes(&data).unwrap();
+        assert!(read.to_mathml().unwrap().contains("<mo>⎵</mo>"));
+        assert_eq!(
+            latex(&read.to_mtef_bytes(&Default::default()).unwrap()),
+            r"\underbracket{x}"
+        );
+    }
 }
 
 #[test]
@@ -2847,6 +2949,21 @@ fn scripts_of_explicit_fonts_have_the_run_as_base() {
     data.extend_from_slice(&[3, 15, 0, 0, 11, 17, 1, 2, 136, b'2', 0, 0, 0, 0, 0]);
     let result = crate::from_mtef_bytes(&data).unwrap();
     assert_eq!(result.to_latex().unwrap(), r"\mathbf{ab}^{2}");
+}
+
+#[test]
+fn a_far_east_font_change_keeps_the_styled_script_base() {
+    // Bold SimSun between two Vector-Matrix letters in the same base.
+    let data = eq3(&cat(&[
+        b"\x08\x01\x01SimSun\0",
+        &c3(0, 7, 'x'),
+        &[2, 127, 0x2D, 0x4E],
+        &c3(0, 7, 'y'),
+        &[3, 15, 0, 0, 11, 17],
+        &line3(&c3(0, 8, '2')),
+        &[0],
+    ]));
+    assert_eq!(latex(&data), r"\mathbf{x中y}^{2}");
 }
 
 /// Far East text is not of the Text style.

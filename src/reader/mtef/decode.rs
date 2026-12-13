@@ -247,6 +247,8 @@ impl OpenTemplate {
 pub(super) struct FontStyle {
     pub(super) bold: bool,
     pub(super) italic: bool,
+    /// An explicit use of the Far East font for a math letter.
+    far_east: bool,
 }
 
 /// The sub- and superscript slots of a script template.
@@ -1615,6 +1617,7 @@ impl<'a> Decoder<'a> {
                 Ok(FontStyle {
                     bold: false,
                     italic: false,
+                    far_east: false,
                 })
             },
         }
@@ -1683,6 +1686,55 @@ impl<'a> Decoder<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Encoder::limit_glyph writes a tmLIM with one limit bit, a null
+    /// opposite slot and a plain fnSYMBOL CHAR in a script-sized LINE.
+    /// MathType uses the same layout for a one-character upper limit.
+    /// We intentionally read a Symbol-font ⎴ in that form as a narrow accent.
+    /// The AST alone loses the typeface and the CHAR options.
+    pub(super) fn is_line_segment(&self, start: usize) -> bool {
+        if !self.v5 {
+            return false;
+        }
+        let [TMPL, 0, 23, variation, 0, slots @ .., END] = &self.data[start..self.pos] else {
+            return false;
+        };
+        // The base can already have left SUB or SUB2 in effect. A sized
+        // equation or mark can use an absolute point size instead.
+        let script = (self.slot_size + 1).min(2);
+        if self.size != SizeState::level(script)
+            && !matches!(self.size.record(), SizeRecord::Points(_))
+        {
+            return false;
+        }
+        let (line, mark) = match (variation, slots) {
+            (0x20, _) => (slots, '⎴'),
+            (0x10, [line @ .., LINE, OPT_LINE_NULL]) => {
+                // After a separately sized lower mark the writer restores
+                // the script size for the null upper line.
+                let line = match line {
+                    [line @ .., SIZE, 101, _, _] => line,
+                    [line @ .., size] if *size == FULL + script => line,
+                    _ => line,
+                };
+                (line, '⎵')
+            },
+            _ => return false,
+        };
+        const SYMBOL: u8 = 128 + chars::FN_SYMBOL as u8;
+        let [prefix @ .., CHAR, 0, SYMBOL, lo, hi, END] = line else {
+            return false;
+        };
+        let prefix = match prefix {
+            [line @ .., SIZE, 101, _, _] => line,
+            _ => prefix,
+        };
+        u16::from_le_bytes([*lo, *hi]) == mark as u16
+            && match variation {
+                0x20 => prefix.ends_with(&[LINE, OPT_LINE_NULL, LINE, 0]),
+                _ => prefix.ends_with(&[LINE, 0]),
+            }
     }
 
     /// Template-specific alignment and integral-expansion flags affect
@@ -1920,6 +1972,8 @@ impl<'a> Decoder<'a> {
         let style = FontStyle {
             bold: style & if is_v4 { 0x02 } else { 0x01 } != 0,
             italic: style & if is_v4 { 0x01 } else { 0x02 } != 0,
+            // MTEF 3 has no table of style fonts.
+            far_east: name.eq_ignore_ascii_case(b"SimSun"),
         };
         self.v3_fonts[usize::from(typeface)] = Some((Encoding::from_font_name(name), style));
         Ok(())
@@ -1934,6 +1988,8 @@ impl<'a> Decoder<'a> {
             FontStyle {
                 bold: style & 0x01 != 0,
                 italic: style & 0x02 != 0,
+                far_east: font != 0
+                    && self.style_fonts.get(chars::FN_TEXT_FE as usize - 1) == Some(&font),
             },
         ));
         Ok(())
@@ -2283,6 +2339,7 @@ impl<'a> Decoder<'a> {
                     *defined = Some(FontStyle {
                         bold: bits & 0x01 != 0,
                         italic: bits & 0x02 != 0,
+                        far_east: false,
                     });
                 }
             }
@@ -2636,7 +2693,7 @@ impl<'a> Decoder<'a> {
                             while let Some(Item::Glyph(next)) = items.front()
                                 && next.embells.is_empty()
                                 && next.color == glyph.color
-                                && next.typeface == glyph.typeface
+                                && same_styled_face(&glyph, next)
                                 && classify(next) == class
                                 && self.same_size(next, size)
                                 && !(is_variable
@@ -4167,6 +4224,18 @@ fn is_decimal_point(glyph: &Glyph) -> bool {
     glyph.ch == '.'
         && glyph.embells.is_empty()
         && !matches!(glyph.typeface, chars::FN_TEXT | chars::FN_TEXT_FE)
+}
+
+/// A switch to the Far East font inside a styled run (e.g. the 中 in
+/// \mathbf{x中y}^2) leaves the whole run as the base of the script.
+/// The caller still checks the style, size and colour.
+fn same_styled_face(a: &Glyph, b: &Glyph) -> bool {
+    let fallback = |g: &Glyph, other: &Glyph| {
+        g.font_style.is_some_and(|style| style.far_east)
+            && chars::is_far_east(g.ch)
+            && (other.typeface < 0 || other.typeface == chars::FN_VECTOR)
+    };
+    a.typeface == b.typeface || fallback(a, b) || fallback(b, a)
 }
 
 /// How a character takes part in its line, from its typeface and value.

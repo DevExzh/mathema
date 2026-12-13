@@ -27,7 +27,7 @@ use crate::ast::{
     Rational, SpanBoundary, StrokeKind, TextStyle, TypeSize,
 };
 use crate::error::{Config, Diagnostic, DiagnosticKind, Error, LimitKind, Result, Strictness};
-use crate::reader::mtef::chars::{is_bold_symbol, negated};
+use crate::reader::mtef::chars::{is_bold_symbol, is_far_east, negated};
 use crate::unicode::fonts::upright_greek_capital;
 use crate::writer::limits::OutputFailure;
 
@@ -73,8 +73,12 @@ const TEXT_FONT_DEF: u8 = 1;
 const DEFINED_TEXT: usize = 0;
 const DEFINED_FUNCTION: usize = 1;
 const DEFINED_GREEK: usize = 2;
-/// The font name of explicit fonts in MTEF 3 FONT records.
-const TEXT_FONT_NAME: &[u8] = b"Times New Roman";
+
+#[derive(Clone, Copy)]
+enum ExplicitFont {
+    Text,
+    FarEast,
+}
 
 /// Upper bound on the space records written for one space node.
 pub(super) const MAX_SPACE_RECORDS: usize = 32;
@@ -179,7 +183,8 @@ enum Run {
     Point,
     Text,
     Function,
-    Styled(i32),
+    /// A single styled run can switch fonts for Far East letters.
+    Styled(TextStyle),
 }
 
 /// How the glyphs of a leaf are chosen.
@@ -322,9 +327,11 @@ pub(super) struct Encoder<'a> {
     deepest: usize,
     nodes: usize,
     pub(super) diagnostics: Vec<Diagnostic>,
-    /// Typeface values of the explicit fonts defined so far, by style bits
-    /// (bit 0 bold, bit 1 italic).
-    explicit: [Option<i32>; 4],
+    /// Typeface values by font and style bits (bit 0 bold, bit 1 italic).
+    explicit: [[Option<i32>; 4]; 2],
+    /// FONT_STYLE_DEF references to the Far East font, whose index depends
+    /// on whether an alphabet occurs anywhere in the equation.
+    far_east_refs: SmallVec<[usize; 4]>,
     explicit_count: i32,
     /// The bold (1) and italic (2) bits of the Text and Function styles and of
     /// upper-case Greek, in that order: `Some(None)` where they differ.
@@ -355,7 +362,7 @@ pub(super) struct Encoder<'a> {
     possessive_s: Option<(usize, usize)>,
     /// Set when the object lists nest deeper than the reader accepts.
     too_deep: bool,
-    /// Set when Far East text was written (MTEF 5 then defines its font).
+    /// Set for Far East text or variables (MTEF 5 then defines the font).
     pub(super) far_east: bool,
     /// Set when a Fraktur or script letter was written (MTEF 5 then defines
     /// the Euclid Fraktur and Euclid Math One fonts).
@@ -410,7 +417,8 @@ impl<'a> Encoder<'a> {
             deepest: 0,
             nodes: 0,
             diagnostics: Vec::new(),
-            explicit: [None; 4],
+            explicit: [[None; 4]; 2],
+            far_east_refs: SmallVec::new(),
             explicit_count: 0,
             defined: [None; 3],
             has_function_punctuation: false,
@@ -1025,6 +1033,12 @@ impl<'a> Encoder<'a> {
             },
         }
         self.end();
+        // SimSun follows the optional Euclid fonts. Use the same FONT_DEF
+        // as fnTEXT_FE even if the first alphabet came after a CJK variable.
+        for &at in &self.far_east_refs {
+            self.out
+                .set_at(at, super::far_east_style(true, self.alphabets)[0]);
+        }
         if self.too_deep {
             return Err(Error::LimitExceeded {
                 kind: LimitKind::Depth,
@@ -1549,7 +1563,13 @@ impl<'a> Encoder<'a> {
     fn leaf(&mut self, size: Size, kind: Leaf, sid: StrId) -> Result<()> {
         let arena = self.arena;
         let text = arena.str_val(sid);
-        if kind == Leaf::Number && self.style == Some(TextStyle::Bold) && self.lone_styled {
+        // The Vector-Matrix face can group digits with adjacent letters,
+        // but cannot carry the decimal point. Keep a decimal in one font
+        // even inside a larger bold expression or under a script.
+        if kind == Leaf::Number
+            && self.style == Some(TextStyle::Bold)
+            && (self.lone_styled || text.contains('.') && is_bold_number(text))
+        {
             return self.bold_number(size, text);
         }
         if kind == Leaf::Number {
@@ -1581,7 +1601,7 @@ impl<'a> Encoder<'a> {
     #[cold]
     #[inline(never)]
     fn bold_number(&mut self, size: Size, text: &str) -> Result<()> {
-        let typeface = self.explicit_font(1);
+        let typeface = self.explicit_font(ExplicitFont::Text, 1);
         let run = Run::Number(typeface);
         if self.run_before() == Some(run) {
             self.space_code(size, chars::SPACE_ZERO)?;
@@ -1612,7 +1632,7 @@ impl<'a> Encoder<'a> {
         Ok(match kind {
             // Equation Editor and MathType put CJK text in the Far East text
             // style, whose font has the glyphs.
-            Leaf::Text if chars::is_far_east(ch) => {
+            Leaf::Text if is_far_east(ch) => {
                 self.far_east = true;
                 let glyph = Glyph::new(chars::FN_TEXT_FE, ch);
                 (glyph.drawn(font_bits(self.text_style)), Some(Run::Text))
@@ -1630,13 +1650,17 @@ impl<'a> Encoder<'a> {
             // As `\boldsymbol` sets it: bold, not italic.
             Leaf::Symbol if self.style == Some(TextStyle::BoldItalic) && is_bold_symbol(ch) => {
                 let ch = if ch == '-' { '\u{2212}' } else { ch };
-                (Glyph::new(self.explicit_font(1), ch), None)
+                (
+                    Glyph::new(self.explicit_font(ExplicitFont::Text, 1), ch),
+                    None,
+                )
             },
             Leaf::Symbol => (chars::symbol_glyph(ch), None),
             Leaf::Number if ch.is_ascii_digit() || ch == '.' => match self.style {
-                Some(TextStyle::Bold) if ch != '.' => {
-                    (Glyph::new(FN_VECTOR, ch), Some(Run::Styled(FN_VECTOR)))
-                },
+                Some(TextStyle::Bold) if ch != '.' => (
+                    Glyph::new(FN_VECTOR, ch),
+                    Some(Run::Styled(TextStyle::Bold)),
+                ),
                 style => {
                     if style == Some(TextStyle::Italic) {
                         self.lose("MTEF has no italic numbers; they were written upright");
@@ -1645,16 +1669,6 @@ impl<'a> Encoder<'a> {
                 },
             },
             Leaf::Number => (chars::symbol_glyph(ch), None),
-            // CJK letters need the Far East font, as in text.
-            Leaf::Identifier if chars::is_far_east(ch) => {
-                self.far_east = true;
-                if self.style.is_some_and(|style| font_bits(style) != 0) {
-                    self.lose(
-                        "MTEF has no font style for Far East letters; they were written plain",
-                    );
-                }
-                (Glyph::new(chars::FN_TEXT_FE, ch), Some(Run::Text))
-            },
             Leaf::Identifier if ch.is_alphabetic() => self.styled_letter(ch)?,
             Leaf::Identifier => (chars::identifier_glyph(ch), None),
         })
@@ -1725,24 +1739,19 @@ impl<'a> Encoder<'a> {
             Some(capital) => (capital, self.style),
             None => (ch, self.style),
         };
-        let style_bits = match style {
-            None => return Ok((chars::identifier_glyph(ch), None)),
+        let style = match style {
+            None => TextStyle::Italic,
             Some(TextStyle::Italic) => {
                 let glyph = chars::identifier_glyph(ch);
                 if glyph.typeface == FN_UCGREEK {
-                    return Ok((glyph.drawn(2), Some(Run::Styled(FN_UCGREEK))));
+                    return Ok((glyph.drawn(2), Some(Run::Styled(TextStyle::Italic))));
                 }
                 self.lose(
                     "MTEF has no italic math alphabet; italic letters were written as variables",
                 );
-                return Ok((glyph, None));
+                TextStyle::Italic
             },
-            // The Vector-Matrix style is bold upright.
-            Some(TextStyle::Bold) => {
-                return Ok((Glyph::new(FN_VECTOR, ch), Some(Run::Styled(FN_VECTOR))));
-            },
-            Some(TextStyle::Normal) => 0,
-            Some(TextStyle::BoldItalic) => 3,
+            Some(style @ (TextStyle::Bold | TextStyle::Normal | TextStyle::BoldItalic)) => style,
             Some(
                 style @ (TextStyle::Fraktur
                 | TextStyle::BoldFraktur
@@ -1757,11 +1766,25 @@ impl<'a> Encoder<'a> {
             },
             Some(_) => {
                 self.lose("MTEF has no equivalent of this math alphabet; the letters were written in the variable style");
-                return Ok((chars::identifier_glyph(ch), None));
+                TextStyle::Italic
             },
         };
-        let typeface = self.explicit_font(style_bits);
-        Ok((Glyph::new(typeface, ch), Some(Run::Styled(typeface))))
+        let typeface = if is_far_east(ch) {
+            // MathType's fnTEXT_FE would join the letter to adjacent text.
+            // Name its font (SimSun) explicitly and give a variable the
+            // italic bit of fnVARIABLE: the reader treats an italic letter
+            // in an explicit font as an identifier. Upright and bold
+            // variants keep their own style bits in the same font.
+            self.explicit_font(ExplicitFont::FarEast, font_bits(style))
+        } else {
+            match style {
+                TextStyle::Italic => return Ok((chars::identifier_glyph(ch), None)),
+                TextStyle::Bold => FN_VECTOR,
+                _ => self.explicit_font(ExplicitFont::Text, font_bits(style)),
+            }
+        };
+        let run = (style != TextStyle::Italic).then_some(Run::Styled(style));
+        Ok((Glyph::new(typeface, ch), run))
     }
 
     /// A Fraktur letter or script capital as MathType writes it: in the explicit
@@ -1797,10 +1820,7 @@ impl<'a> Encoder<'a> {
             letter - b'a' + 26
         };
         let code = char::from_u32(block + u32::from(index)).unwrap_or(ch);
-        (
-            Glyph::at(typeface, code, letter),
-            Some(Run::Styled(typeface)),
-        )
+        (Glyph::at(typeface, code, letter), Some(Run::Styled(style)))
     }
 
     /// The COLOR_DEF index of `rgb`, writing its definition before its first
@@ -1901,28 +1921,38 @@ impl<'a> Encoder<'a> {
 
     /// The typeface value of an explicit font with the given style bits,
     /// writing its definition before the first character that uses it.
-    fn explicit_font(&mut self, style_bits: usize) -> i32 {
-        if let Some(typeface) = self.explicit[style_bits] {
+    fn explicit_font(&mut self, font: ExplicitFont, style_bits: u8) -> i32 {
+        let cached = &mut self.explicit[font as usize][usize::from(style_bits)];
+        if let Some(typeface) = *cached {
             return typeface;
         }
         self.explicit_count += 1;
         let index = self.explicit_count;
+        self.out.push(FONT);
         if self.v5 {
             // FONT_STYLE_DEF: font definition index and character style
             // (bit 0 bold, bit 1 italic); it has no options byte.
-            self.out.push(FONT);
-            self.out.push(TEXT_FONT_DEF);
-            self.out.push(style_bits as u8);
+            match font {
+                ExplicitFont::Text => self.out.push(TEXT_FONT_DEF),
+                ExplicitFont::FarEast => {
+                    self.far_east = true;
+                    self.far_east_refs.push(self.out.len());
+                    self.out.push(0);
+                },
+            }
+            self.out.push(style_bits);
         } else {
             // FONT: typeface number, style (as in MTEF 5 and against the
             // description of MTEF 3: docs/mtef-legacy.md), font name.
-            self.out.push(FONT);
             self.out.push(index as u8);
-            self.out.push(style_bits as u8);
-            self.out.extend_from_slice(TEXT_FONT_NAME);
+            self.out.push(style_bits);
+            self.out.extend_from_slice(match font {
+                ExplicitFont::Text => b"Times New Roman",
+                ExplicitFont::FarEast => b"SimSun",
+            });
             self.out.push(0);
         }
-        self.explicit[style_bits] = Some(-index);
+        *cached = Some(-index);
         -index
     }
 
@@ -1936,7 +1966,7 @@ impl<'a> Encoder<'a> {
             && glyph.drawn.is_none()
             && !glyph.ch.is_whitespace()
         {
-            glyph.typeface = self.explicit_font(0);
+            glyph.typeface = self.explicit_font(ExplicitFont::Text, 0);
         }
         let which = match glyph.typeface {
             FN_TEXT => DEFINED_TEXT,
@@ -2095,7 +2125,9 @@ impl<'a> Encoder<'a> {
                     if self.sized && !self.marks_fit(base, sup) {
                         break;
                     }
-                    let Some(kind) = self.primes(sup) else { break };
+                    let Some(kind) = self.primes(base, sup) else {
+                        break;
+                    };
                     kinds.push(kind);
                     current = base;
                 },
@@ -2105,7 +2137,9 @@ impl<'a> Encoder<'a> {
                     if self.sized && !self.marks_fit(base, sup) {
                         break;
                     }
-                    let Some(kind) = self.primes(sup) else { break };
+                    let Some(kind) = self.primes(base, sup) else {
+                        break;
+                    };
                     kinds.push(kind);
                     current = base;
                 },
@@ -2180,9 +2214,7 @@ impl<'a> Encoder<'a> {
         matches!(
             *self.arena.node(leaf),
             CompactNode::Identifier(_) | CompactNode::Symbol(..)
-        ) && self
-            .single_char(leaf)
-            .is_some_and(|ch| !chars::is_far_east(ch))
+        ) && self.single_char(leaf).is_some()
     }
 
     /// The font size a node has of its own.
@@ -2245,7 +2277,18 @@ impl<'a> Encoder<'a> {
 
     /// The prime embellishment a superscript of one, two or three primes is.
     #[inline(always)]
-    fn primes(&self, sup: NodeId) -> Option<u8> {
+    fn primes(&self, base: NodeId, sup: NodeId) -> Option<u8> {
+        // A CHAR embellishment always sits beside the glyph. Leave a
+        // named operator with limits to the template chosen by scripts().
+        if matches!(
+            *self.arena.node(base),
+            CompactNode::Operator {
+                limits: LimitStyle::Default | LimitStyle::AboveBelow,
+                ..
+            }
+        ) {
+            return None;
+        }
         let is_prime = |id: NodeId| self.is_str(id, "\u{2032}");
         let count = match *self.arena.node(sup) {
             CompactNode::Row(span) => {
@@ -2381,6 +2424,23 @@ impl<'a> Encoder<'a> {
         };
         if joins {
             self.space_code(size, chars::SPACE_ZERO)?;
+        }
+        // A script on nothing that itself carries another script needs
+        // an explicit base. Leading the zero space instead would give
+        // the outer script to that space, reversing their nesting.
+        if let Some((inner_sub, inner_sup)) = self.empty_base_scripts(base)
+            && self.line_has_items()
+            && self.arena.attrs(base).is_none()
+            && inner_sub
+                .iter()
+                .chain(&inner_sup)
+                .all(|&id| !self.draws_nothing(id))
+        {
+            self.enter()?;
+            self.space_code(size, chars::SPACE_ZERO)?;
+            self.script_template(size, inner_sub, inner_sup, false)?;
+            self.depth -= 1;
+            return self.script_template(size, sub, sup, false);
         }
         let before = self.items;
         if !self.is_empty(base) {
