@@ -62,6 +62,38 @@ fn exponential() {
 }
 
 #[test]
+fn a_live_walk_cannot_be_redirected_to_an_unchecked_subtree() {
+    struct Redirect<'a>(&'a AstArena, NodeId);
+    impl CompactVisitor for Redirect<'_> {
+        fn visit_node(&mut self, _: &AstArena, _: NodeId, walk: visit::Walk<'_>) {
+            struct NoChildren;
+            impl CompactVisitor for NoChildren {
+                fn visit_node(&mut self, _: &AstArena, _: NodeId, _: visit::Walk<'_>) {
+                    panic!("walk descended into an unchecked subtree");
+                }
+            }
+            visit::walk_compact_node(&mut NoChildren, self.0, self.1, walk);
+        }
+    }
+
+    let mut dag = doubled(24);
+    let root = dag.arena.children(dag.roots)[0];
+    let mut safe = dag.clone();
+    *safe.arena.node_mut(root) = CompactNode::Newline;
+    // Same handle in another arena.
+    assert!(matches!(
+        Redirect(&dag.arena, root).visit_expr(&safe),
+        Err(Error::Unsupported(_))
+    ));
+    // The checked root is a leaf. The same arena contains an unrelated DAG.
+    let leaf = dag.arena.push_node(CompactNode::Newline);
+    assert!(matches!(
+        Redirect(&dag.arena, root).visit_root(&dag.arena, leaf),
+        Err(Error::Unsupported(_))
+    ));
+}
+
+#[test]
 fn small_stack_drop() {
     std::thread::Builder::new()
         .stack_size(64 * 1024)
@@ -316,7 +348,7 @@ fn a_mutable_walk_that_makes_a_cycle_ends() {
     // error, and the next checked call rejects the cycle.
     struct MakeCycle(NodeId, usize);
     impl CompactMutVisitor for MakeCycle {
-        fn visit_node_mut(&mut self, arena: &mut AstArena, id: NodeId, walk: visit::Walk) {
+        fn visit_node_mut(&mut self, arena: &mut AstArena, id: NodeId, walk: visit::Walk<'_>) {
             self.1 += 1;
             *arena.node_mut(id) = CompactNode::Sqrt(self.0);
             visit::walk_compact_node_mut(self, arena, id, walk);
@@ -349,7 +381,7 @@ fn walk_too_deep(result: Result<()>) {
 fn every_mutable_walk_that_deepens_the_tree_reports_it() {
     struct Deepen(usize);
     impl MutVisitor for Deepen {
-        fn visit_node_mut(&mut self, node: &mut MathNode, walk: visit::Walk) {
+        fn visit_node_mut(&mut self, node: &mut MathNode, walk: visit::Walk<'_>) {
             self.0 += 1;
             let inner = std::mem::replace(node, MathNode::LineBreak);
             *node = MathNode::Sqrt(Box::new(MathNode::Sqrt(Box::new(inner))));
@@ -368,7 +400,7 @@ fn every_mutable_walk_that_deepens_the_tree_reports_it() {
     // The compact walk: each visited node gets a fresh child.
     struct DeepenCompact;
     impl CompactMutVisitor for DeepenCompact {
-        fn visit_node_mut(&mut self, arena: &mut AstArena, id: NodeId, walk: visit::Walk) {
+        fn visit_node_mut(&mut self, arena: &mut AstArena, id: NodeId, walk: visit::Walk<'_>) {
             let text = arena.push_str("1");
             let child = arena.push_node(CompactNode::Number(text));
             *arena.node_mut(id) = CompactNode::Sqrt(child);
@@ -385,14 +417,14 @@ fn every_mutable_walk_that_deepens_the_tree_reports_it() {
     // reports through its own entry point, and the outer one is unaffected.
     struct Outer(usize);
     impl Visitor for Outer {
-        fn visit_node(&mut self, node: &MathNode, walk: visit::Walk) {
+        fn visit_node(&mut self, node: &MathNode, walk: visit::Walk<'_>) {
             self.0 += 1;
             walk_too_deep(Deepen(0).visit_root_mut(&mut node.clone()));
             visit::walk_node(self, node, walk);
         }
     }
     impl CompactVisitor for Outer {
-        fn visit_node(&mut self, arena: &AstArena, id: NodeId, walk: visit::Walk) {
+        fn visit_node(&mut self, arena: &AstArena, id: NodeId, walk: visit::Walk<'_>) {
             self.0 += 1;
             let mut copy = arena.clone();
             walk_too_deep(DeepenCompact.visit_root_mut(&mut copy, id));
@@ -412,7 +444,7 @@ fn every_mutable_walk_that_deepens_the_tree_reports_it() {
 fn a_mutable_walk_that_leaves_a_dangling_handle_reports_it() {
     struct Dangle;
     impl CompactMutVisitor for Dangle {
-        fn visit_node_mut(&mut self, arena: &mut AstArena, id: NodeId, walk: visit::Walk) {
+        fn visit_node_mut(&mut self, arena: &mut AstArena, id: NodeId, walk: visit::Walk<'_>) {
             if let Some(&CompactNode::Row(span)) = arena.try_node(id) {
                 // The first child now names a node past the end of the arena.
                 let mut ids = arena.children(span).to_vec();
@@ -481,7 +513,7 @@ fn unit_fractions_and_macros_make_fresh_nodes_for_each_occurrence() {
     #[derive(Default)]
     struct Unique(std::collections::HashSet<NodeId>);
     impl CompactVisitor for Unique {
-        fn visit_node(&mut self, arena: &AstArena, id: NodeId, walk: visit::Walk) {
+        fn visit_node(&mut self, arena: &AstArena, id: NodeId, walk: visit::Walk<'_>) {
             assert!(self.0.insert(id), "reused {id:?}");
             visit::walk_compact_node(self, arena, id, walk);
         }
@@ -641,25 +673,25 @@ fn visitor_overrides_recurse_with_walk() {
     // The documented pattern: override the hook, recurse with the walker.
     struct Count(usize);
     impl Visitor for Count {
-        fn visit_node(&mut self, node: &MathNode, walk: visit::Walk) {
+        fn visit_node(&mut self, node: &MathNode, walk: visit::Walk<'_>) {
             self.0 += 1;
             visit::walk_node(self, node, walk);
         }
     }
     impl MutVisitor for Count {
-        fn visit_node_mut(&mut self, node: &mut MathNode, walk: visit::Walk) {
+        fn visit_node_mut(&mut self, node: &mut MathNode, walk: visit::Walk<'_>) {
             self.0 += 1;
             visit::walk_node_mut(self, node, walk);
         }
     }
     impl CompactVisitor for Count {
-        fn visit_node(&mut self, arena: &AstArena, id: NodeId, walk: visit::Walk) {
+        fn visit_node(&mut self, arena: &AstArena, id: NodeId, walk: visit::Walk<'_>) {
             self.0 += 1;
             visit::walk_compact_node(self, arena, id, walk);
         }
     }
     impl CompactMutVisitor for Count {
-        fn visit_node_mut(&mut self, arena: &mut AstArena, id: NodeId, walk: visit::Walk) {
+        fn visit_node_mut(&mut self, arena: &mut AstArena, id: NodeId, walk: visit::Walk<'_>) {
             self.0 += 1;
             visit::walk_compact_node_mut(self, arena, id, walk);
         }
@@ -695,7 +727,7 @@ fn number(arena: &mut AstArena, text: &str) -> NodeId {
 
 struct Double;
 impl CompactMutVisitor for Double {
-    fn visit_node_mut(&mut self, arena: &mut AstArena, id: NodeId, walk: visit::Walk) {
+    fn visit_node_mut(&mut self, arena: &mut AstArena, id: NodeId, walk: visit::Walk<'_>) {
         visit::walk_compact_node_mut(self, arena, id, walk);
         if let CompactNode::Number(text) = *arena.node(id) {
             let doubled = (arena.str_val(text).parse::<u32>().unwrap() * 2).to_string();
@@ -731,7 +763,7 @@ fn a_mutable_walk_edits_each_occurrence_of_a_shared_node_once() {
     let mut heap = expr.to_math_expr().unwrap();
     struct HeapDouble;
     impl MutVisitor for HeapDouble {
-        fn visit_node_mut(&mut self, node: &mut MathNode, _: visit::Walk) {
+        fn visit_node_mut(&mut self, node: &mut MathNode, _: visit::Walk<'_>) {
             if let MathNode::Number(text) = node {
                 *text = (text.parse::<u32>().unwrap() * 2).to_string();
             }

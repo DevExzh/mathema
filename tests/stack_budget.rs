@@ -599,7 +599,7 @@ mod render {
             use mathema::ast::visit::{Visitor, Walk, walk_node};
             struct Count(usize);
             impl Visitor for Count {
-                fn visit_node(&mut self, node: &M, walk: Walk) {
+                fn visit_node(&mut self, node: &M, walk: Walk<'_>) {
                     self.0 += usize::from(matches!(node, M::Identifier(name) if name == "y"));
                     walk_node(self, node, walk);
                 }

@@ -94,19 +94,21 @@ application builds must stay within these measured depths, or be checked with
 
 ### Visitors
 
-The visitor traits in `ast::visit` call a `visit_node` hook for each node,
-and its default walks the children with `walk_node`; an override recurses by
-calling `walk_node` itself. A walk starts at a checked entry point
-(`visit_expr`, `visit_root`, and their `_mut` forms), which validates the
-tree once and hands each hook a `Walk` token. Only an entry point can create
-one, and it bounds the recursion to `Walk::MAX_DEPTH` (260) levels. A
+A checked entry point (`visit_expr`, `visit_root`, or their `_mut` forms)
+validates the tree once. Each node hook gets a single-use `Walk<'_>` that
+borrows the state of that call. Pass it to the matching `walk_*` function
+with the node and arena the hook received. A different node or arena skips
+the descent and makes the entry point return `Error::Unsupported`. Start a
+new checked walk to visit another tree, even inside a hook.
+
+The token bounds recursion to `Walk::MAX_DEPTH` (260) levels. A
 mutable walk whose edits deepen the tree past that does not descend further,
 so it cannot overflow the stack, and its entry point returns
 `Error::LimitExceeded` with `LimitKind::Depth` (limit `Walk::MAX_DEPTH`)
 after visiting the rest of the tree. A compact edit that leaves a handle
 naming no node or list returns `Error::Unsupported` the same way. Edits made
-before the error are kept; a walk that does not deepen its tree never fails
-after the initial check.
+before the error are kept.
+
 `CompactMutVisitor::visit_expr_mut` first copies shared subtrees, so each
 occurrence of a shared node is edited once; `visit_root_mut` copies the
 subtree below its node if that subtree reaches a node twice.
@@ -120,7 +122,7 @@ Each listed suffix applies to the corresponding base name.
 | --- | --- |
 | `ast` | `validate_ast_depth`, `validate_ast_depth_with`, `validate_compact_depth`, `validate_compact_depth_with`, `AstArena::add_attrs`, `normalize::{normalize_expr, normalize_compact_expr}` |
 | Bridges | `CompactExpr::{from_math_expr, to_math_expr}`, `error::CompactParseResult::{from_parse_result, to_parse_result}` |
-| `ast::visit` | `Visitor::{visit_expr, visit_root}`, `MutVisitor::{visit_expr_mut, visit_root_mut}`, `CompactVisitor::{visit_expr, visit_root}`, `CompactMutVisitor::{visit_expr_mut, visit_root_mut}`, `walk_expr`, `walk_expr_mut`, `walk_compact_expr`, `walk_compact_expr_mut`. The per-node `visit_*` hooks and `walk_*` functions take a `Walk` that only these create |
+| `ast::visit` | `Visitor::{visit_expr, visit_root}`, `MutVisitor::{visit_expr_mut, visit_root_mut}`, `CompactVisitor::{visit_expr, visit_root}`, `CompactMutVisitor::{visit_expr_mut, visit_root_mut}`, `walk_expr`, `walk_expr_mut`, `walk_compact_expr`, `walk_compact_expr_mut`. The per-node `visit_*` hooks and `walk_*` functions take a `Walk<'_>` scoped to the checked call |
 | `convert` | `write_expr`, `write_compact_expr`, both also with `_with_diagnostics` |
 | `writer` | `Writer::{write, write_compact, write_compact_with_diagnostics}` on `LatexWriter`, `MathmlWriter`, `OmmlWriter`, `UnicodeMathWriter` and `MtefWriter`. All five also have `write_compact_with_limits` and `write_compact_with_diagnostics_and_limits` |
 | Format options | `MathmlWriter::write_with_options`, `OmmlWriter::{write_with_options, write_paragraph}`, `MtefWriter::write_compact_with_control`, `MtefWriter::write_bytes` and its `_with_diagnostics`, `_with_limits`, `_with_diagnostics_and_limits`, `_with_control` forms |

@@ -68,7 +68,7 @@ pub(crate) fn strip(expr: &CompactExpr) -> CompactExpr {
     use mathema::ast::visit::{MutVisitor, Walk, walk_node_mut};
     struct Strip;
     impl MutVisitor for Strip {
-        fn visit_node_mut(&mut self, node: &mut MathNode, walk: Walk) {
+        fn visit_node_mut(&mut self, node: &mut MathNode, walk: Walk<'_>) {
             while let MathNode::Attributed { content, .. } = node {
                 *node = (**content).clone();
             }

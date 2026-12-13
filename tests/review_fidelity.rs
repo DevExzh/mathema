@@ -53,7 +53,7 @@ fn visit_expr(expr: &MathExpr, mut visit: impl FnMut(&MathNode)) {
     struct Walker<'a, F>(&'a mut F);
 
     impl<F: FnMut(&MathNode)> Visitor for Walker<'_, F> {
-        fn visit_node(&mut self, node: &MathNode, walk: Walk) {
+        fn visit_node(&mut self, node: &MathNode, walk: Walk<'_>) {
             self.0(node);
             walk_node(self, node, walk);
         }

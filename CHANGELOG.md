@@ -23,8 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for a handle from another arena.
 - Visitors: the `visit_node` hooks of `Visitor`, `MutVisitor`,
   `CompactVisitor` and `CompactMutVisitor`, and the `walk_node`-style
-  functions, take a `Walk` argument, and an override recurses by passing it
-  on: `fn visit_node(&mut self, node: &MathNode, walk: Walk) {
+  functions, take a single-use `Walk<'_>` argument scoped to the checked
+  call. Pass it on with the same node and arena to recurse, as in
+  `fn visit_node(&mut self, node: &MathNode, walk: Walk<'_>) {
   walk_node(self, node, walk) }`. `visit_expr` (and `walk_expr`) validate
   the tree and return `Result`. To visit a lone node call `visit_root` (or
   `visit_root_mut`), which validates it first; `CompactMutVisitor` gains
