@@ -377,11 +377,11 @@ fn join_text_marks(out: &mut OutputBuffer) -> Option<usize> {
         if !marks.as_str().starts_with(CLOSE) || !is_combining_mark(mark.encode_utf8(&mut [0; 4])) {
             continue;
         }
-        let mut before = written[copied..side].chars().rev();
-        let Some(last) = before.next().filter(|&c| starts_text(c)) else {
+        let mut before = written[copied..side].chars();
+        let Some(last) = before.next_back().filter(|&c| starts_text(c)) else {
             continue;
         };
-        if before.next().is_some_and(|c| c == '\\' || starts_text(c)) {
+        if escaped_after(before.as_str()) || before.next_back().is_some_and(starts_text) {
             continue;
         }
         let end = from + mark.len_utf8() + CLOSE.len();
@@ -2436,14 +2436,15 @@ fn ordinary_middle(glyph: &str) -> Option<char> {
 #[cold]
 #[inline(never)]
 fn write_lone_middle(out: &mut dyn UnicodeSink, glyph: &str) {
-    let mut tail = out.chars().rev();
-    if tail.next().is_some_and(starts_text) {
-        let before = tail.next();
-        if before == Some('\\') {
-            // A literal: the glyph goes between null sides below.
-        } else if is_combining_mark(glyph) && !before.is_some_and(starts_text) {
+    let mut tail = out.chars();
+    if tail.next_back().is_some_and(starts_text) {
+        let before = tail.as_str();
+        if is_combining_mark(glyph)
+            && !escaped_after(before)
+            && !tail.next_back().is_some_and(starts_text)
+        {
             out.wrote_text_mark();
-        } else {
+        } else if !before.ends_with('\\') {
             out.push_str(glyph);
             return;
         }

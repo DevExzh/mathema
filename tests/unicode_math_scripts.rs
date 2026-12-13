@@ -1731,6 +1731,29 @@ fn round_fourteen_marks_after_text_symbols_stay_marks() {
     }
 }
 
+#[test]
+fn a_literal_backslash_does_not_escape_the_base_of_a_combining_mark() {
+    for input in [
+        r"\backslash☃́",
+        r"\backslash☃\char769",
+        r"\backslash\backslash☃́",
+    ] {
+        let unicode = written_on_every_route(input, Format::LaTeX);
+        assert!(unicode.ends_with(r"\\├0 ║☃║́┤0 "), "{unicode}");
+        let (mathml, warnings) =
+            mathema::convert_with_diagnostics(&unicode, Format::UnicodeMath, Format::MathML)
+                .unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(
+            mathml.contains(r"<mo>\</mo><mi>☃</mi><mo>́</mo>"),
+            "{mathml}"
+        );
+        assert_eq!(unicode_math(&unicode), unicode);
+    }
+    // A letter in the same position keeps its separate fixed-size spelling.
+    assert_eq!(unicode_math(r"\\├0 ║☃║ā┤0 "), r"\\☃├0 ║ā┤0 ");
+}
+
 /// Round 15: a compact list that holds one bracket many times nests the
 /// reader at each one. The bound on the depth of the output counts each
 /// listed child, not each node, so such a write either reads back within
