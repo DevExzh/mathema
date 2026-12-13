@@ -7422,7 +7422,7 @@ impl LatexCompactParser {
     }
 
     /// A TeX accent stays attached to its base even in inline math. In
-    /// native MathML a movable <mo> would move the accent to a side script.
+    /// native MathML a movable `<mo>` would move the accent to a side script.
     fn fix_accent_base(&mut self, base: NodeId) {
         if let CompactNode::Operator { limits, .. } = self.arena.node_mut_in_place(base)
             && *limits == LimitStyle::Default
@@ -10874,7 +10874,7 @@ impl LatexCompactParser {
         Ok((rest, rows))
     }
 
-    /// Like [`parse_table_body`], but also returns the horizontal-rule bitmask
+    /// Like [`Self::parse_table_body`], but also returns the horizontal-rule bitmask
     /// and its dashed (`\hdashline`) subset: bit `i` set means a rule
     /// precedes row `i` (bit `num_rows` means a rule at the bottom edge).
     /// `spaced` is as for [`parse_row_separator`].

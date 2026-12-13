@@ -58,7 +58,7 @@ pub(crate) enum Token {
     EndEnvironment,
     /// A token protected by ordinary `\noexpand`.  The protected token is
     /// treated as `\relax` when it reaches the stream; this is distinct from
-    /// [`Frozen`], which preserves an unexpandable token's meaning.
+    /// [`Token::Frozen`], which preserves an unexpandable token's meaning.
     NoExpand(Box<Token>),
     /// A frozen control-sequence token is emitted literally.  It carries the
     /// identity captured by `\let` or by ordinary `\noexpand` handling.

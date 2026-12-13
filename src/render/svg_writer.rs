@@ -70,7 +70,7 @@ fn push_glyph_id(out: &mut impl SvgSink, font: FontId, cp: u32) {
 }
 
 /// Write a float with exactly `places` decimal digits into `out`, avoiding the
-/// `std::fmt` machinery. Mirrors [`emit::push_f3`] (3-5x faster than `write!`)
+/// `std::fmt` machinery. Mirrors [`push_f3`] (3-5x faster than `write!`)
 /// but for the higher precisions the embedded path needs (`.4` stroke widths,
 /// `.6` glyph scales). Output is byte-identical to the previous
 /// `write!(out, "{v:.N}")` for the finite values produced here.

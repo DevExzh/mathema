@@ -186,7 +186,8 @@ pub(super) fn layout_reflect(content: &MathNode, text_mode: bool, ctx: &LayoutCt
 }
 
 /// Build the stroke `<path>` data for a `\cancel`/`\bcancel`/`\xcancel`/`\sout`
-/// strike, rounded to the minimal coordinate precision via [`PathWriter`].
+/// strike, rounded to the minimal coordinate precision via
+/// [`PathWriter`](crate::render::path_writer::PathWriter).
 /// Shared by the heap and arena cancel layouts.
 fn cancel_stroke_path(stroke: StrokeKind, w: f64, h: f64) -> String {
     use crate::render::path_writer::PathWriter;

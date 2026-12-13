@@ -1,5 +1,5 @@
 //! Walkers for trees whose depth and handles a reader or an internal pass
-//! has already checked. They take no [`Walk`](super::Walk) and return
+//! has already checked. They take no [`Walk`] and return
 //! nothing; each delegates to the checked walker of [`super`] through an
 //! adapter, so both visit the same children in the same order.
 use crate::ast::arena::AstArena;
