@@ -486,15 +486,17 @@ fn check_structure(rows: &[(&str, &str)]) {
 /// keep their structure through UnicodeMath, and the UnicodeMath.
 #[rustfmt::skip]
 const DECIMALS: &[(&str, &str)] = &[
-    (".5", ".5"),
-    ("x=.25", "x=.25"),
-    ("(0,.5)", "├0(0,.5┤0)"),
-    (r"\frac{.5}{2}", "(.5)/2"),
-    ("x^{.5}", "x^(.5)"),
-    (r"1.3 \times .2", "1.3×.2"),
+    // LaTeX reads a leading point as an ordinary symbol before a number.
+    (".5", "〖.〗5"),
+    (r"\mathrm{.5}", "〖.〗5"),
+    ("x=.25", "x=〖.〗25"),
+    ("(0,.5)", "├0(0,〖.〗5┤0)"),
+    (r"\frac{.5}{2}", "(〖.〗5)/2"),
+    ("x^{.5}", "x^(〖.〗5)"),
+    (r"1.3 \times .2", "1.3×〖.〗2"),
     (",5", ",5"),
-    (".5.5", ".5.5"),
-    ("1..5", "1..5"),
+    (".5.5", "〖.〗5.5"),
+    ("1..5", "1.〖.〗5"),
     ("5.", "5."),
     ("5.x", "5.x"),
     ("a.b", "a.b"),
@@ -507,26 +509,50 @@ const DECIMALS: &[(&str, &str)] = &[
     ("x_{1.5}", "x_1.5"),
     (r"3.14\,\mathrm{m}", "3.14\u{2009}m"),
     (r"5\times10^{-3}", "5×10^−3"),
-    (r"\sqrt{.5}", "√(.5)"),
+    (r"\sqrt{.5}", "√(〖.〗5)"),
     (r"\sum .5", "∑ .5"),
-    (r"\sqrt2.5", "√2 .5"),
-    ("x^2.5", "x^2 .5"),
+    (r"\sqrt2.5", "√2〖.〗5"),
+    ("x^2.5", "x^2〖.〗5"),
     ("x^2.", "x^2 ."),
-    (r"\frac12.5", "1/2 .5"),
+    (r"\frac12.5", "1/2 〖.〗5"),
     (r".\frac12", ". 1/2"),
     (r"2.\frac12", "2. 1/2"),
     (r"\frac{.}{x}", "(.)/x"),
-    ("x.5", "x.5"),
-    ("a.5.", "a.5."),
-    ("|.5|", "|.5|"),
-    (r"\{.5\}", "├0{.5┤0}"),
+    ("x.5", "x〖.〗5"),
+    ("a.5.", "a〖.〗5."),
+    ("|.5|", "|〖.〗5|"),
+    (r"\{.5\}", "├0{〖.〗5┤0}"),
     (r"1.\,5", "1.\u{2009}5"),
-    ("<math><mo>.</mo><mn>5</mn></math>", ".5"),
+    ("<math><mo>.</mo><mn>5</mn></math>", "〖.〗5"),
     ("<math><mn>.5</mn></math>", ".5"),
     ("<math><mi>x</mi><mo>=</mo><mn>.5</mn></math>", "x=.5"),
-    ("<math><mn>1</mn><mo>.</mo><mn>5</mn></math>", "1.5"),
+    ("<math><mn>1</mn><mo>.</mo><mn>5</mn></math>", "1〖.〗5"),
     ("<math><mn>1,234.5</mn></math>", "1,234.5"),
 ];
+
+#[test]
+fn an_ordinary_point_before_a_number_keeps_its_own_mathml_token() {
+    let input = "<math><mi>.</mi><mn>100</mn></math>";
+    let (unicode, warnings) = from_mathml(input)
+        .unwrap()
+        .to_unicode_math_with_diagnostics()
+        .unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    for (path, written) in by_path(input, Format::MathML, Format::UnicodeMath) {
+        assert_eq!(written, "〖.〗100", "{path}");
+        assert_eq!(written, unicode);
+        let mathml = convert(&written, Format::UnicodeMath, Format::MathML).unwrap();
+        assert!(
+            mathml.contains("<mi>.</mi><mn>100</mn>"),
+            "{path}: {mathml}"
+        );
+    }
+    let decimal = "<math><mn>.100</mn></math>";
+    assert_eq!(
+        convert(decimal, Format::MathML, Format::UnicodeMath).unwrap(),
+        ".100"
+    );
+}
 
 #[test]
 fn decimals_round_trip() {
