@@ -438,9 +438,55 @@ fn pu_exponents_are_braced() {
 
 #[test]
 fn a_separate_ordinary_point_does_not_start_a_decimal_on_reread() {
-    for input in [r"1{.}5", r"1{.}5^2", r"\sum {.}5", r"\sum\limits {.}5.2"] {
+    for input in [
+        r"1{.}5",
+        r"1{.}5^2",
+        r"\sum {.}5",
+        r"\sum\limits {.}5.2",
+        r"\char46 5",
+        r"\_ . 5",
+        r"\char94. 5",
+        "1 . 2",
+        "2. 5′",
+        ". 1/2",
+    ] {
         let written = latex(input);
         assert_eq!(mathml(&written), mathml(input), "{input}: {written}");
         assert_eq!(latex(&written), written, "{input}");
+    }
+}
+
+#[test]
+fn whitespace_after_a_point_keeps_it_ordinary() {
+    for input in ["a. 5", "a.\t5", "a.\n5", "a.\r\n 5"] {
+        assert!(mathml(input).contains("<mi>a</mi><mi>.</mi><mn>5</mn>"));
+        assert_eq!(latex(input), "a.{5}");
+        assert_eq!(mathml(&latex(input)), mathml(input));
+        let unicode = convert(input, Format::LaTeX, Format::UnicodeMath).unwrap();
+        assert_eq!(unicode, "a〖.〗5");
+        assert_eq!(
+            convert(&unicode, Format::UnicodeMath, Format::LaTeX).unwrap(),
+            "a.{5}"
+        );
+    }
+}
+
+#[cfg(feature = "raster")]
+#[test]
+fn a_space_after_a_point_adds_no_math_spacing() {
+    let drawing = |input| mathema::from_latex(input).unwrap().to_png().unwrap();
+    assert_eq!(drawing("a. 5"), drawing("a.5"));
+    assert_ne!(drawing("a. 5"), drawing(r"a\ldotp 5"));
+}
+
+#[test]
+fn a_null_delimiter_does_not_start_a_decimal() {
+    for (input, expected) in [
+        (r"\left(x\right.5", r"\left( x \right.5"),
+        (r"\bigl.5", r"\bigl.5"),
+        (r"\big.5", r"\big.5"),
+    ] {
+        assert_eq!(latex(input), expected);
+        assert_eq!(latex(expected), expected);
     }
 }

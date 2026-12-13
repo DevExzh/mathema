@@ -1404,6 +1404,11 @@ fn write_script_arg(
         return false;
     }
     let written = &buf[start..];
+    if written == "." {
+        // The script takes one token. A digit after `x^.` starts a new atom.
+        buf.ordinary_point_end = usize::MAX;
+        return false;
+    }
     // A base may be a command and its argument, a script argument may not: TeX
     // would take the command alone. So a single glyph spelled `\char…`,
     // `\mathrel{…}` or `\mathop{…}`, or a run of glyphs in its class atom,
@@ -2045,10 +2050,7 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
             if s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'.' | b',')) {
                 // A separate point would start this number on the next
                 // read, even as an operator's body (`\sum .{5}`).
-                // A trailing point of a number (`2.`) already belongs
-                // to it. A point consumed by a script (`x^.`) is one token.
-                if buf.ends_with('.')
-                    && !matches!(buf.as_bytes(), [.., b'0'..=b'9' | b'^' | b'_', b'.'])
+                if buf.ordinary_point_end == buf.len()
                     && s.as_bytes().first().is_some_and(u8::is_ascii_digit)
                 {
                     buf.push('{');
@@ -3818,6 +3820,9 @@ fn write_symbol(buf: &mut LatexBuffer, arena: &AstArena, kind: SymbolKind, sid: 
         return;
     }
     write_symbol_text(buf, kind, s);
+    if kind == SymbolKind::Ordinary && s == "." {
+        buf.ordinary_point_end = buf.len();
+    }
 }
 
 fn write_symbol_text(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) {

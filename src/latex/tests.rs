@@ -4522,10 +4522,7 @@ fn separated_decimal_numbers_after_a_leading_script_are_stable() {
             "8 .888 88 8.9 8.88",
             "<mn>8.88888</mn><mn>8.9</mn><mn>8.88</mn>",
         ),
-        (
-            "1 . 2",
-            r#"<mn>1</mn><mo data-mjx-texclass="PUNCT">.</mo><mn>2</mn>"#,
-        ),
+        ("1 . 2", "<mn>1</mn><mi>.</mi><mn>2</mn>"),
         ("1.2 .3^a", "<mn>1.2</mn><msup><mn>.3</mn><mi>a</mi></msup>"),
     ] {
         let tex = crate::convert(input, crate::Format::LaTeX, crate::Format::LaTeX).unwrap();

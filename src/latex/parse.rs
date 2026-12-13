@@ -4794,22 +4794,10 @@ impl LatexCompactParser {
             Some(b'{') => self.parse_braced_group(input),
             Some(b'\\') => self.parse_command(input),
             Some(b'0'..=b'9') => self.parse_number(input),
-            Some(b'.') => {
-                // Only an adjacent digit makes this a decimal point. Keep
-                // the punctuation in `a. 5` distinct after dropping spaces.
-                let next = past_line_space(input.as_bytes(), 1);
-                if !input.as_bytes().get(next).is_some_and(u8::is_ascii_digit) {
-                    self.parse_symbol_char(input)
-                } else if next == 1 {
-                    self.parse_number(input)
-                } else {
-                    let sid = self.push_char_str('.');
-                    Ok((
-                        &input[1..],
-                        self.arena
-                            .push_node(CompactNode::Symbol(SymbolKind::Punctuation, sid)),
-                    ))
-                }
+            // Only an adjacent digit starts a decimal. Across whitespace
+            // the point falls through to the ordinary symbol below.
+            Some(b'.') if input.as_bytes().get(1).is_some_and(u8::is_ascii_digit) => {
+                self.parse_number(input)
             },
             Some(b'-' | b'*' | b'\'') if self.in_operator_name => {
                 // amsopn assigns these literal character codes in the

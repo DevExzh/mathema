@@ -495,7 +495,10 @@ const DECIMALS: &[(&str, &str)] = &[
     (",5", ",5"),
     (".5.5", ".5 .5"),
     ("1.5.2", "1.5 .2"),
-    ("a. 5", "a. 5"),
+    ("a. 5", "a〖.〗5"),
+    ("1 . 2", "1〖.〗2"),
+    ("2. 5′", "2〖.〗5 ′"),
+    (". 1/2", r"〖.〗1\/2"),
     (r"\ldotp 5", ". 5"),
     (r"\cdotp 5", "⋅5"),
     (r"\mathrm{.5}", ".5"),
@@ -554,7 +557,7 @@ fn a_leading_decimal_point_belongs_to_the_number_in_math_mode() {
         assert!(mathml.contains(expected), "{input}: {mathml}");
     }
     for (input, equivalent) in [
-        ("a. 5", r"a\ldotp 5"),
+        ("a. 5", "a{.}5"),
         (r"\kern-.5truecm x", r"\kern-0.5truecm x"),
         (r"\hspace{-.5truecm}x", r"\hspace{-0.5truecm}x"),
     ] {
