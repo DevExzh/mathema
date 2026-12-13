@@ -218,7 +218,7 @@ fn numbers_written_next_to_each_other_stay_apart() {
         ("b.〖.5〗′", "b. .5′"),
         ("x.〖.5〗′", "x. .5′"),
         ("〖.5〗.(2)", ".5 .(2)"),
-        // The point in a UnicodeMath decimal belongs to its number.
+        // An ordinary point goes into the number as TeX reads it.
         ("x=.25", "x=.25"),
     ] {
         assert_eq!(settles(input), written, "{input}");
@@ -227,7 +227,7 @@ fn numbers_written_next_to_each_other_stay_apart() {
     // reads as one number, so only the UnicodeMath routes are checked.
     assert_eq!(settles_from("〖2.〗5′", Format::UnicodeMath), "2. 5′");
     for (input, from, written) in [
-        ("b.{.5}'", Format::LaTeX, "b.〖〖.〗5〗′"),
+        ("b.{.5}'", Format::LaTeX, "b.〖.5〗′"),
         (
             "<math><mn>2.</mn><msup><mn>5</mn><mo>′</mo></msup></math>",
             Format::MathML,
@@ -241,7 +241,7 @@ fn numbers_written_next_to_each_other_stay_apart() {
         (
             "<math><mn>1</mn><mo>.</mo><mn>5</mn></math>",
             Format::MathML,
-            "1〖.〗5",
+            "1.5",
         ),
     ] {
         assert_eq!(settles_from(input, from), written, "{input}");

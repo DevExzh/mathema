@@ -1199,10 +1199,6 @@ impl UnicodeMathLossVisitor {
                 // separator mark (`├0(x║+║́┤0)`) is read back in its class.
                 CompactNode::Symbol(kind, sid) => {
                     let glyph = arena.str_val(sid);
-                    if grouped_point_c(arena, arena.node(id), &ids[index + 1..]) {
-                        // The invisible group restores the ordinary class.
-                        continue;
-                    }
                     if opened
                         && marks_in_pair(kind, glyph)
                         && around.within(
@@ -2984,9 +2980,6 @@ fn write_styled_children(
             MathNode::Styled(nested_style, inner) => {
                 write_styled_children(out, inner, *nested_style, current_style)
             },
-            _ if grouped_point(child, &children[index + 1..]) => {
-                invisible_group(out, |out| out.push('.'));
-            },
             _ => write_node(out, child, current_style),
         }
         separate_after_script(
@@ -4115,7 +4108,7 @@ fn write_structured_nodes_with_style(
     let mut last = None;
     let mut edge = OperandEdge::Break;
     let mut identifier_run = String::new();
-    for (index, node) in nodes.iter().enumerate() {
+    for node in nodes {
         if let MathNode::StyleSwitch(value) = node {
             if !identifier_run.is_empty() {
                 write_structured_identifier_run(out, &identifier_run);
@@ -4150,11 +4143,7 @@ fn write_structured_nodes_with_style(
             out.push(' ');
         }
         let start = out.len();
-        if grouped_point(node, &nodes[index + 1..]) {
-            invisible_group(out, |out| out.push('.'));
-        } else {
-            write_structured_content(out, node, current_style);
-        }
+        write_structured_content(out, node, current_style);
         let current = operand_edge(select_mathchoice(node, current_style));
         separate_following_operand(
             out,
@@ -6421,8 +6410,6 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
             prime_grouped = true;
             write_node(out, selected, current_style);
             fenced_here = fence_primes(out, start, primes);
-        } else if grouped_point(selected, &nodes[index + 1..]) {
-            invisible_group(out, |out| out.push('.'));
         } else if within > 0
             && let MathNode::Symbol(kind, glyph) = selected
             && let Some(glyph) = pair_middle(*kind, glyph)
@@ -6668,11 +6655,13 @@ fn separate_following_operand(
     let previous_operator = (alphanumeric || signed || first == '.') && previous_operator();
     // Adjacent numbers would read as one (`1 12′` is not `112′`, `𝟏 𝟐` is
     // not `𝟏𝟐`, `0 .1′` is not `0.1′`, `2. 5′` is not `2.5′`, `b. .5′` is
-    // not `b..5′`), as the reader's number lexer says. A point of punctuation
-    // is set apart by `separate_point`.
+    // not `b..5′`), as the reader's number lexer says. An ordinary point
+    // before digits starts their number, as TeX reads it the same
+    // (`x=.25`); a point of punctuation is set apart (`separate_point`).
     let digits = out.number_across(start).is_some_and(|taken| {
-        // An ordinary point still written bare can join an adjacent
-        // number (`2._x`); a point of punctuation does not
+        // An ordinary point, written alone, goes into a number with the
+        // digits next to it, as TeX reads it the same (`x=.25`, and `1.5` of
+        // `1`, `.` and `5`, and `2._x`); a point of punctuation does not
         // (`.5 .(2)`, and see `separate_point`), nor a number that starts
         // with its point (`b. .5′`).
         // A bound or an accent on the digits would go on the number
@@ -6732,26 +6721,6 @@ fn separate_following_operand(
     if joins && !out[..start].ends_with(' ') {
         out.insert(start, ' ');
     }
-}
-
-/// Whether a number starts with a digit when written. A number supplied
-/// with syntax in it is quoted.
-fn starts_with_digit(number: &str) -> bool {
-    number.as_bytes().first().is_some_and(u8::is_ascii_digit) && !quotes_name(number)
-}
-
-/// A separate ordinary point followed by a number needs its own group
-/// (`〖.〗100`). A space alone would make the point punctuation.
-fn grouped_point(node: &MathNode, following: &[impl std::borrow::Borrow<MathNode>]) -> bool {
-    matches!(node, MathNode::Symbol(SymbolKind::Ordinary, glyph) if glyph == ".")
-        && matches!(following.first().map(std::borrow::Borrow::borrow),
-            Some(MathNode::Number(n)) if starts_with_digit(n))
-}
-
-fn grouped_point_c(arena: &AstArena, node: &CompactNode, following: &[NodeId]) -> bool {
-    matches!(*node, CompactNode::Symbol(SymbolKind::Ordinary, sid) if arena.str_val(sid) == ".")
-        && matches!(following.first().map(|&id| arena.node(id)),
-            Some(CompactNode::Number(sid)) if starts_with_digit(arena.str_val(*sid)))
 }
 
 /// Whether `node` is an ordinary point (TeX's `.`, which its numbers have),
@@ -7742,9 +7711,6 @@ fn write_styled_children_c(
                 nested_style,
                 current_style,
             ),
-            _ if grouped_point_c(arena, &child, &children[index + 1..]) => {
-                invisible_group(out, |out| out.push('.'));
-            },
             _ => write_node_c(out, arena, child_id, current_style),
         }
         // A script on nothing followed by more would lead it (`〖〗^2"t"`
@@ -8282,8 +8248,7 @@ fn write_structured_nodes_c_with_style(
     let mut last = None;
     let mut edge = OperandEdge::Break;
     let mut identifier_run = String::new();
-    let children = arena.children(span);
-    for (index, &id) in children.iter().enumerate() {
+    for &id in arena.children(span) {
         if let CompactNode::StyleSwitch(value) = *arena.node(id) {
             if !identifier_run.is_empty() {
                 write_structured_identifier_run(out, &identifier_run);
@@ -8318,11 +8283,7 @@ fn write_structured_nodes_c_with_style(
             out.push(' ');
         }
         let start = out.len();
-        if grouped_point_c(arena, arena.node(id), &children[index + 1..]) {
-            invisible_group(out, |out| out.push('.'));
-        } else {
-            write_structured_content_c(out, arena, id, current_style);
-        }
+        write_structured_content_c(out, arena, id, current_style);
         let current = operand_edge_c(arena, select_mathchoice_c(arena, id, current_style));
         separate_following_operand(
             out,
@@ -9190,9 +9151,7 @@ fn write_nodes_c_tracking(
             fenced_here = fence_primes(out, start, primes);
         } else if let CompactNode::Symbol(kind, sid) = node {
             let glyph = arena.str_val(sid);
-            if grouped_point_c(arena, &node, &children[index + 1..]) {
-                invisible_group(out, |out| out.push('.'));
-            } else if writes_bare_symbol(kind, glyph)
+            if writes_bare_symbol(kind, glyph)
                 && (within == 0
                     || kind != SymbolKind::Ordinary
                     || (glyph.is_ascii() && pair_middle(kind, glyph).is_none()))
