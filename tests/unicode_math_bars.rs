@@ -526,10 +526,10 @@ const DECIMALS: &[(&str, &str)] = &[
     ("|.5|", "|.5|"),
     (r"\{.5\}", "├0{.5┤0}"),
     (r"1.\,5", "1.\u{2009}5"),
-    ("<math><mo>.</mo><mn>5</mn></math>", ".5"),
+    ("<math><mo>.</mo><mn>5</mn></math>", "〖.〗5"),
     ("<math><mn>.5</mn></math>", ".5"),
     ("<math><mi>x</mi><mo>=</mo><mn>.5</mn></math>", "x=.5"),
-    ("<math><mn>1</mn><mo>.</mo><mn>5</mn></math>", "1.5"),
+    ("<math><mn>1</mn><mo>.</mo><mn>5</mn></math>", "1〖.〗5"),
     ("<math><mn>1,234.5</mn></math>", "1,234.5"),
 ];
 
@@ -581,6 +581,75 @@ fn leading_decimals_return_to_latex_as_numbers() {
             expected,
             "{latex}: {unicode}"
         );
+    }
+}
+
+#[test]
+fn separate_points_survive_both_unicode_math_writers_and_read_back_as_ordinary() {
+    for (input, from, expected, tokens) in [
+        (
+            "<math><mi>.</mi><mn>100</mn></math>",
+            Format::MathML,
+            "〖.〗100",
+            "<mi>.</mi><mn>100</mn>",
+        ),
+        (
+            "<math><mo>∑</mo><mi>.</mi><mn>5</mn></math>",
+            Format::MathML,
+            "∑〖.〗5",
+            "<mo>∑</mo><mi>.</mi><mn>5</mn>",
+        ),
+        (
+            r"\sum {.}5",
+            Format::LaTeX,
+            "∑ 〖.〗5",
+            "<mo>∑</mo><mi>.</mi><mn>5</mn>",
+        ),
+        (
+            r"\mathrm{.{5}}",
+            Format::LaTeX,
+            "〖.〗5",
+            "<mi>.</mi><mn>5</mn>",
+        ),
+    ] {
+        let (written, warnings) =
+            mathema::convert_with_diagnostics(input, from, Format::UnicodeMath).unwrap();
+        assert!(warnings.is_empty(), "{input}: {warnings:?}");
+        for (path, unicode) in by_path(input, from, Format::UnicodeMath) {
+            assert_eq!(unicode, expected, "{path}: {input}");
+            assert_eq!(unicode, written);
+        }
+        let (mathml, warnings) = from_unicode_math(&written)
+            .unwrap()
+            .to_mathml_with_diagnostics()
+            .unwrap();
+        assert!(warnings.is_empty(), "{written}: {warnings:?}");
+        assert!(mathml.contains(tokens), "{written}: {mathml}");
+    }
+}
+
+#[test]
+fn nary_points_settle_through_latex_by_the_second_write() {
+    for (input, from, expected) in [
+        ("∑ .5", Format::UnicodeMath, "∑ .5"),
+        (r"\sum .5", Format::LaTeX, "∑ .5"),
+        (r"\int .5", Format::LaTeX, "∫ .5"),
+        (r"\sum\nolimits .5", Format::LaTeX, "∑2 .5"),
+        (
+            "<math><mo>∑</mo><mi>.</mi><mn>5</mn></math>",
+            Format::MathML,
+            "∑ 〖.〗5",
+        ),
+        (r"\sum {.}5", Format::LaTeX, "∑ 〖.〗5"),
+    ] {
+        let trip = |unicode| {
+            let latex = convert(unicode, Format::UnicodeMath, Format::LaTeX).unwrap();
+            convert(&latex, Format::LaTeX, Format::UnicodeMath).unwrap()
+        };
+        let first = convert(input, from, Format::UnicodeMath).unwrap();
+        let second = trip(&first);
+        assert_eq!(second, expected, "{input} via {first}");
+        assert_eq!(trip(&second), second, "{input} via {first}");
     }
 }
 

@@ -241,7 +241,7 @@ fn numbers_written_next_to_each_other_stay_apart() {
         (
             "<math><mn>1</mn><mo>.</mo><mn>5</mn></math>",
             Format::MathML,
-            "1.5",
+            "1〖.〗5",
         ),
     ] {
         assert_eq!(settles_from(input, from), written, "{input}");

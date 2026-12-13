@@ -1232,6 +1232,20 @@ impl UnicodeMathLossVisitor {
                 },
                 _ => {},
             }
+            // A grouped point reads back as ordinary, including when it
+            // is the body of an n-ary operator. Still report its limits.
+            if grouped_point_c(arena, id, &ids[index + 1..]) {
+                let mut node = arena.node(id);
+                while let CompactNode::Nary { sub, sup, body, .. } = *node {
+                    node = arena.node(body);
+                    for limit in [sub, sup] {
+                        if limit.is_some() {
+                            self.visit_node(arena, limit);
+                        }
+                    }
+                }
+                continue;
+            }
             self.visit_node(arena, id);
         }
     }
@@ -2982,6 +2996,9 @@ fn write_styled_children(
             },
             _ => write_node(out, child, current_style),
         }
+        if grouped_point(child, &children[index + 1..]) {
+            group_point(out);
+        }
         separate_after_script(
             out,
             start,
@@ -4108,7 +4125,7 @@ fn write_structured_nodes_with_style(
     let mut last = None;
     let mut edge = OperandEdge::Break;
     let mut identifier_run = String::new();
-    for node in nodes {
+    for (index, node) in nodes.iter().enumerate() {
         if let MathNode::StyleSwitch(value) = node {
             if !identifier_run.is_empty() {
                 write_structured_identifier_run(out, &identifier_run);
@@ -4144,6 +4161,9 @@ fn write_structured_nodes_with_style(
         }
         let start = out.len();
         write_structured_content(out, node, current_style);
+        if grouped_point(node, &nodes[index + 1..]) {
+            group_point(out);
+        }
         let current = operand_edge(select_mathchoice(node, current_style));
         separate_following_operand(
             out,
@@ -6440,6 +6460,9 @@ fn write_nodes_tracking<N: std::borrow::Borrow<MathNode>>(
         } else {
             write_node(out, node, current_style);
         }
+        if grouped_point(selected, &nodes[index + 1..]) {
+            group_point(out);
+        }
         // A group of switches, written as nothing, leaves it.
         after_operator_nary = prime_grouped
             || is_operator_nary(selected)
@@ -6655,13 +6678,11 @@ fn separate_following_operand(
     let previous_operator = (alphanumeric || signed || first == '.') && previous_operator();
     // Adjacent numbers would read as one (`1 12′` is not `112′`, `𝟏 𝟐` is
     // not `𝟏𝟐`, `0 .1′` is not `0.1′`, `2. 5′` is not `2.5′`, `b. .5′` is
-    // not `b..5′`), as the reader's number lexer says. An ordinary point
-    // before digits starts their number, as TeX reads it the same
-    // (`x=.25`); a point of punctuation is set apart (`separate_point`).
+    // not `b..5′`), as the reader's number lexer says. A separate
+    // ordinary point before a number is already grouped (`〖.〗5`).
     let digits = out.number_across(start).is_some_and(|taken| {
-        // An ordinary point, written alone, goes into a number with the
-        // digits next to it, as TeX reads it the same (`x=.25`, and `1.5` of
-        // `1`, `.` and `5`, and `2._x`); a point of punctuation does not
+        // A point still written bare can join an adjacent number
+        // (`2._x`). A point of punctuation does not
         // (`.5 .(2)`, and see `separate_point`), nor a number that starts
         // with its point (`b. .5′`).
         // A bound or an accent on the digits would go on the number
@@ -6720,6 +6741,46 @@ fn separate_following_operand(
         || sign;
     if joins && !out[..start].ends_with(' ') {
         out.insert(start, ' ');
+    }
+}
+
+/// A number that would absorb a bare point. Syntax in a number is quoted.
+fn starts_with_digit(number: &str) -> bool {
+    number.as_bytes().first().is_some_and(u8::is_ascii_digit) && !quotes_name(number)
+}
+
+/// A point stored separately from the digits is an ordinary symbol. A
+/// blank would turn it into punctuation. The point may itself be the
+/// preceding operator's body (`\sum {.}5`).
+fn grouped_point(node: &MathNode, following: &[impl std::borrow::Borrow<MathNode>]) -> bool {
+    let mut point = node;
+    while let MathNode::Nary { op, body, .. } = point
+        && is_nary_char(*op)
+    {
+        point = body;
+    }
+    matches!(point, MathNode::Symbol(SymbolKind::Ordinary, glyph) if glyph == ".")
+        && matches!(following.first().map(std::borrow::Borrow::borrow),
+            Some(MathNode::Number(n)) if starts_with_digit(n))
+}
+
+fn grouped_point_c(arena: &AstArena, id: NodeId, following: &[NodeId]) -> bool {
+    let mut point = arena.node(id);
+    while let CompactNode::Nary { op, body, .. } = *point
+        && is_nary_char(op)
+    {
+        point = arena.node(body);
+    }
+    matches!(*point, CompactNode::Symbol(SymbolKind::Ordinary, sid) if arena.str_val(sid) == ".")
+        && matches!(following.first().map(|&next| arena.node(next)),
+            Some(CompactNode::Number(sid)) if starts_with_digit(arena.str_val(*sid)))
+}
+
+fn group_point(out: &mut dyn UnicodeSink) {
+    if !out.stopped() && out.ends_with('.') {
+        let start = out.len() - 1;
+        out.insert(start, '〖');
+        out.close_list('〗', start, OperandKind::Invisible);
     }
 }
 
@@ -7713,6 +7774,9 @@ fn write_styled_children_c(
             ),
             _ => write_node_c(out, arena, child_id, current_style),
         }
+        if grouped_point_c(arena, child_id, &children[index + 1..]) {
+            group_point(out);
+        }
         // A script on nothing followed by more would lead it (`〖〗^2"t"`
         // is a prescript of `t`), as in a list (see `grouped_scripts`).
         if out[start..].starts_with("〖〗")
@@ -8248,7 +8312,8 @@ fn write_structured_nodes_c_with_style(
     let mut last = None;
     let mut edge = OperandEdge::Break;
     let mut identifier_run = String::new();
-    for &id in arena.children(span) {
+    let children = arena.children(span);
+    for (index, &id) in children.iter().enumerate() {
         if let CompactNode::StyleSwitch(value) = *arena.node(id) {
             if !identifier_run.is_empty() {
                 write_structured_identifier_run(out, &identifier_run);
@@ -8284,6 +8349,9 @@ fn write_structured_nodes_c_with_style(
         }
         let start = out.len();
         write_structured_content_c(out, arena, id, current_style);
+        if grouped_point_c(arena, id, &children[index + 1..]) {
+            group_point(out);
+        }
         let current = operand_edge_c(arena, select_mathchoice_c(arena, id, current_style));
         separate_following_operand(
             out,
@@ -9184,6 +9252,9 @@ fn write_nodes_c_tracking(
             write_nary_c(out, arena, selected, current_style, true);
         } else {
             write_node_c(out, arena, selected, current_style);
+        }
+        if grouped_point_c(arena, selected, &children[index + 1..]) {
+            group_point(out);
         }
         after_operator_nary = if after_operator_nary {
             stays_after_operator_nary_c(arena, selected, prime_grouped)

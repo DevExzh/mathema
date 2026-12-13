@@ -1151,9 +1151,10 @@ impl CompactParser {
             | CompactNode::Subscript { base, .. }
             | CompactNode::Superscript { base, .. }
             | CompactNode::SubSup { base, .. } => self.breaks_operand(base),
-            // The kind is the character's class (see `breaks_operand_at`).
+            // As in `breaks_operand_at`, a point ends the operand even
+            // when grouped as ordinary (`∑ 〖.〗5` has the body `.`).
             CompactNode::Symbol(kind, sid) => {
-                class_breaks_operand(kind) || self.arena.str_val(sid) == "?"
+                class_breaks_operand(kind) || matches!(self.arena.str_val(sid), "?" | ".")
             },
             // Text is a factor (UTN #28 section 3.15:
             // `"rate"="distance"/"time"`).
@@ -2572,6 +2573,20 @@ impl CompactParser {
         }
         let is_base = is_base && starts_script(rest);
         let base = self.flatten_single(children);
+        // Before digits, `〖.〗` spells an ordinary point separate from
+        // the number. Restore the symbol itself, without a class wrapper.
+        if let CompactNode::Symbol(SymbolKind::Punctuation, sid) = *self.arena.node(base)
+            && self.arena.str_val(sid) == "."
+            && skip_blanks(rest)
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_digit)
+        {
+            return (
+                rest,
+                self.push_node(CompactNode::Symbol(SymbolKind::Ordinary, sid)),
+            );
+        }
         // A grouped space is how the writer gives a space a script
         // (`〖\u{2009}〗^2`, LaTeX `{\,}^2`), and alone TeX's ordinary
         // atom around it (`{\quad}`).
