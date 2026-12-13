@@ -311,46 +311,16 @@ pub(super) fn layout_op_limits_above_below_heap(
     }
 }
 
-/// The sign and placement of an n-ary node or of a stack on a bare sign.
-pub(super) struct NaryOp<'a> {
-    op: char,
-    color: Option<&'a str>,
-    limits: LimitStyle,
-    movable: bool,
-}
-
-impl NaryOp<'_> {
-    pub(super) fn plain(op: char, limits: LimitStyle) -> Self {
-        Self {
-            op,
-            color: None,
-            limits,
-            movable: false,
-        }
-    }
-
-    fn sign(&self, style: MathStyle, size: f64, scale: f64) -> OperatorSign {
-        let mut sign = OperatorSign::new(self.op, style, size, scale);
-        // The text-style subscript of \ointop starts at cmex10's
-        // uncorrected advance, 17/36 em. Keep the drawn glyph's full
-        // advance for a superscript, as for the other large operators.
-        if self.movable
-            && self.op == '∮'
-            && matches!(style, MathStyle::Text | MathStyle::TextCramped)
-        {
-            sign.metrics.italic = sign.metrics.advance() - 17.0 / 36.0;
-            sign.metrics.width = 17.0 / 36.0;
-        }
-        sign
-    }
-}
-
 /// A painted large operator uses the same glyph metrics and limit placement
 /// as an n-ary node. The colour applies to its sign only. So does a sign
 /// whose limits move to its side in this style: TeX sets an operator's
 /// scripts beside it as those of the box it makes of the sign, as it sets
 /// an n-ary node's (`\textstyle\intop_a^b` is `\textstyle\int_a^b`).
-pub(super) fn painted_nary(base: &MathNode, movable: bool, style: MathStyle) -> Option<NaryOp<'_>> {
+pub(super) fn painted_nary(
+    base: &MathNode,
+    movable: bool,
+    style: MathStyle,
+) -> Option<(char, Option<&str>, LimitStyle)> {
     let mut base = base;
     // Its limits move to the side of the sign in a singleton row too, as
     // `inline_limit_base` takes it.
@@ -368,26 +338,6 @@ pub(super) fn painted_nary(base: &MathNode, movable: bool, style: MathStyle) -> 
             };
             painted_nary_sign(text, Some(color), movable, style)
         },
-        // The portable LaTeX spelling for \ointop is \mathop{\oint}.
-        // Its bare sign is an operandless n-ary node after a LaTeX pass
-        // and a symbol after a MathML pass. A compound stays a box.
-        MathNode::MathAtom {
-            atom_type: MathAtomType::Op,
-            content,
-        } if movable && !style.is_display() => {
-            match &**content {
-                MathNode::Symbol(SymbolKind::LargeOp, text) if text == "∮" => {},
-                MathNode::Nary {
-                    op: '∮',
-                    sub: None,
-                    sup: None,
-                    body,
-                    limits: LimitStyle::Default,
-                } if matches!(&**body, MathNode::Row(row) if row.is_empty()) => {},
-                _ => return None,
-            }
-            painted_nary_sign("∮", None, movable, style)
-        },
         MathNode::Symbol(SymbolKind::LargeOp, text) if movable && !style.is_display() => {
             painted_nary_sign(text, None, movable, style)
         },
@@ -400,7 +350,7 @@ pub(super) fn painted_nary_c(
     base: NodeId,
     movable: bool,
     style: MathStyle,
-) -> Option<NaryOp<'_>> {
+) -> Option<(char, Option<&str>, LimitStyle)> {
     let mut base = base;
     while movable
         && !style.is_display()
@@ -423,28 +373,6 @@ pub(super) fn painted_nary_c(
             };
             painted_nary_sign(ast.str_val(text), Some(ast.str_val(color)), movable, style)
         },
-        CompactNode::MathAtom {
-            atom_type: MathAtomType::Op,
-            content,
-        } if movable && !style.is_display() && ast.attrs(content).is_none() => {
-            match *ast.node(content) {
-                CompactNode::Symbol(SymbolKind::LargeOp, text) if ast.str_val(text) == "∮" => {},
-                CompactNode::Nary {
-                    op: '∮',
-                    sub,
-                    sup,
-                    body,
-                    limits: LimitStyle::Default,
-                } if sub.is_none()
-                    && sup.is_none()
-                    && (body.is_none()
-                        || ast.attrs(body).is_none()
-                            && matches!(*ast.node(body), CompactNode::Row(row) if row.is_empty())) =>
-                    {},
-                _ => return None,
-            }
-            painted_nary_sign("∮", None, movable, style)
-        },
         CompactNode::Symbol(SymbolKind::LargeOp, text) if movable && !style.is_display() => {
             painted_nary_sign(ast.str_val(text), None, movable, style)
         },
@@ -457,7 +385,7 @@ fn painted_nary_sign<'a>(
     color: Option<&'a str>,
     movable: bool,
     style: MathStyle,
-) -> Option<NaryOp<'a>> {
+) -> Option<(char, Option<&'a str>, LimitStyle)> {
     let op = text.chars().next()?;
     if text.len() != op.len_utf8() {
         return None;
@@ -477,26 +405,23 @@ fn painted_nary_sign<'a>(
     } else {
         LimitStyle::Default
     };
-    Some(NaryOp {
-        op,
-        color,
-        limits,
-        movable,
-    })
+    Some((op, color, limits))
 }
 
 pub(super) fn layout_nary(
-    spec: NaryOp<'_>,
+    op: char,
+    color: Option<&str>,
     sub: Option<&MathNode>,
     sup: Option<&MathNode>,
     body: &MathNode,
+    limits: LimitStyle,
     ctx: &LayoutCtx,
 ) -> LayoutBox {
     // The operator is set first, then its body, then the two are put
     // together: only this frame is on the stack while the body is laid out.
-    let operator = nary_operator(&spec, body, ctx);
+    let operator = nary_operator(op, color, body, ctx);
     let body_box = layout_node(body, ctx);
-    nary_with_body(spec.op, sub, sup, spec.limits, ctx, operator, body_box)
+    nary_with_body(op, sub, sup, limits, ctx, operator, body_box)
 }
 
 /// A large operator laid out before its body: the glyph, centered on the
@@ -586,8 +511,7 @@ impl OperatorSign {
 }
 
 /// The operator of [`layout_nary`].
-fn nary_operator(spec: &NaryOp<'_>, body: &MathNode, ctx: &LayoutCtx) -> NaryOperator {
-    let NaryOp { op, color, .. } = *spec;
+fn nary_operator(op: char, color: Option<&str>, body: &MathNode, ctx: &LayoutCtx) -> NaryOperator {
     let p = &ctx.params;
     let size = ctx.size();
     // The space between the operator and its operand.
@@ -595,7 +519,7 @@ fn nary_operator(spec: &NaryOp<'_>, body: &MathNode, ctx: &LayoutCtx) -> NaryOpe
         spacing::inter_atom_space(AtomType::Op, atom, ctx.branch_style()) * size
     });
 
-    let sign = spec.sign(ctx.branch_style(), size, 1.0);
+    let sign = OperatorSign::new(op, ctx.branch_style(), size, 1.0);
     let op_size = sign.size;
     let op_box = sign.layout();
     let op_box = match color {
@@ -1352,18 +1276,18 @@ pub(super) fn layout_op_limits_above_below_arena(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn layout_nary_arena(
     ast: &AstArena,
-    spec: NaryOp<'_>,
+    op: char,
+    color: Option<&str>,
     sub: NodeId,
     sup: NodeId,
     body: NodeId,
+    limits: LimitStyle,
     arena: &mut LayoutArena,
     ctx: &ArenaLayoutCtx,
 ) -> LayoutBoxId {
-    let NaryOp {
-        op, color, limits, ..
-    } = spec;
     let p = &ctx.params;
     let size = ctx.size();
     // The space between the operator and its operand.
@@ -1375,7 +1299,7 @@ pub(super) fn layout_nary_arena(
             spacing::inter_atom_space(AtomType::Op, atom, ctx.branch_style()) * size
         });
 
-    let sign = spec.sign(ctx.branch_style(), size, ctx.glyph_scale);
+    let sign = OperatorSign::new(op, ctx.branch_style(), size, ctx.glyph_scale);
     let op_size = sign.size;
     let op_id = sign.layout_arena(arena);
     let op_id = match color {

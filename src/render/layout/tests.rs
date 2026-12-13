@@ -1399,46 +1399,6 @@ fn layout_underover() {
 }
 
 #[test]
-fn movable_contour_integral_keeps_its_subscript_across_routes() {
-    let options = default_options().with_display_mode(Some(false));
-    // Render without source metadata, which depends on the input format.
-    let render = |parsed: &crate::ConvertResult| {
-        crate::render::render_to_svg_standalone_compact(parsed.compact_expr(), &options).unwrap()
-    };
-    for (source, expected) in [
-        (r"\ointop_{}x", 12.60413),
-        (r"\ointop_{\kern0pt}x", 12.60413),
-        (r"\ointop_a x", 16.94177),
-    ] {
-        let original = crate::from_latex(source).unwrap();
-        let via_mathml = crate::from_mathml(&original.to_mathml().unwrap()).unwrap();
-        let portable = via_mathml.to_latex().unwrap();
-        assert!(portable.starts_with(r"\mathop{\oint}_"));
-        let via_latex = crate::from_latex(&portable).unwrap();
-        let again = crate::from_mathml(&via_latex.to_mathml().unwrap()).unwrap();
-        let svg = render(&original);
-        for parsed in [&original, &via_mathml, &via_latex, &again] {
-            let root = layout_expr(&parsed.expr(), MathStyle::Text, &options);
-            assert!(
-                (root.width * 10.0 - expected).abs() < 0.02,
-                "{source}: {root:?}"
-            );
-            assert_eq!(render(parsed), svg, "{source}");
-        }
-        assert_arena_heap_equivalent(source, MathStyle::Text);
-        assert_arena_heap_equivalent(&portable, MathStyle::Text);
-    }
-    // The portable spelling stands for the sign alone. A real operand
-    // or an inner script belongs inside the compound operator.
-    for base in [r"\oint y", r"\oint_a"] {
-        let op = format!(r"\mathop{{{base}}}");
-        let extra =
-            width_pt(&format!("{op}_{{}}"), MathStyle::Text) - width_pt(&op, MathStyle::Text);
-        assert!((extra - 0.5).abs() < 1e-9, "{base}: {extra}");
-    }
-}
-
-#[test]
 fn singleton_rows_preserve_inline_integral_limit_geometry() {
     let parse = |base: &str| {
         let xml = format!(

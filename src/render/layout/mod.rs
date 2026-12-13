@@ -915,10 +915,12 @@ fn layout_node(mut node: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
             body,
             limits,
         } => layout_nary(
-            NaryOp::plain(*op, *limits),
+            *op,
+            None,
             sub.as_deref(),
             sup.as_deref(),
             body,
+            *limits,
             ctx,
         ),
         MathNode::Accent {
@@ -1120,12 +1122,14 @@ fn layout_limits_node(node: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
             over,
             movable_limits,
         } => {
-            if let Some(spec) = painted_nary(base, *movable_limits, ctx.style) {
+            if let Some((op, color, limits)) = painted_nary(base, *movable_limits, ctx.style) {
                 return layout_nary(
-                    spec,
+                    op,
+                    color,
                     None,
                     Some(over.as_ref()),
                     &MathNode::Row(Vec::new()),
+                    limits,
                     ctx,
                 );
             }
@@ -1140,12 +1144,14 @@ fn layout_limits_node(node: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
             under,
             movable_limits,
         } => {
-            if let Some(spec) = painted_nary(base, *movable_limits, ctx.style) {
+            if let Some((op, color, limits)) = painted_nary(base, *movable_limits, ctx.style) {
                 return layout_nary(
-                    spec,
+                    op,
+                    color,
                     Some(under.as_ref()),
                     None,
                     &MathNode::Row(Vec::new()),
+                    limits,
                     ctx,
                 );
             }
@@ -1161,12 +1167,14 @@ fn layout_limits_node(node: &MathNode, ctx: &LayoutCtx) -> LayoutBox {
             over,
             movable_limits,
         } => {
-            if let Some(spec) = painted_nary(base, *movable_limits, ctx.style) {
+            if let Some((op, color, limits)) = painted_nary(base, *movable_limits, ctx.style) {
                 return layout_nary(
-                    spec,
+                    op,
+                    color,
                     Some(under.as_ref()),
                     Some(over.as_ref()),
                     &MathNode::Row(Vec::new()),
+                    limits,
                     ctx,
                 );
             }
@@ -2555,8 +2563,19 @@ fn layout_node_arena(
             over,
             movable_limits,
         } => {
-            if let Some(spec) = painted_nary_c(ast, base, movable_limits, ctx.style) {
-                return layout_nary_arena(ast, spec, NodeId::NONE, over, NodeId::NONE, arena, ctx);
+            if let Some((op, color, limits)) = painted_nary_c(ast, base, movable_limits, ctx.style)
+            {
+                return layout_nary_arena(
+                    ast,
+                    op,
+                    color,
+                    NodeId::NONE,
+                    over,
+                    NodeId::NONE,
+                    limits,
+                    arena,
+                    ctx,
+                );
             }
             if let Some(base) = inline_limit_base_c(ast, base, movable_limits, ctx.style) {
                 layout_superscript_arena(ast, base, over, arena, ctx)
@@ -2569,8 +2588,19 @@ fn layout_node_arena(
             under,
             movable_limits,
         } => {
-            if let Some(spec) = painted_nary_c(ast, base, movable_limits, ctx.style) {
-                return layout_nary_arena(ast, spec, under, NodeId::NONE, NodeId::NONE, arena, ctx);
+            if let Some((op, color, limits)) = painted_nary_c(ast, base, movable_limits, ctx.style)
+            {
+                return layout_nary_arena(
+                    ast,
+                    op,
+                    color,
+                    under,
+                    NodeId::NONE,
+                    NodeId::NONE,
+                    limits,
+                    arena,
+                    ctx,
+                );
             }
             if let Some(base) = inline_limit_base_c(ast, base, movable_limits, ctx.style) {
                 layout_subscript_arena(ast, base, under, arena, ctx)
@@ -2584,8 +2614,19 @@ fn layout_node_arena(
             over,
             movable_limits,
         } => {
-            if let Some(spec) = painted_nary_c(ast, base, movable_limits, ctx.style) {
-                return layout_nary_arena(ast, spec, under, over, NodeId::NONE, arena, ctx);
+            if let Some((op, color, limits)) = painted_nary_c(ast, base, movable_limits, ctx.style)
+            {
+                return layout_nary_arena(
+                    ast,
+                    op,
+                    color,
+                    under,
+                    over,
+                    NodeId::NONE,
+                    limits,
+                    arena,
+                    ctx,
+                );
             }
             if let Some(base) = inline_limit_base_c(ast, base, movable_limits, ctx.style) {
                 layout_subsup_arena(ast, base, under, over, arena, ctx)
@@ -2609,7 +2650,7 @@ fn layout_node_arena(
             sup,
             body,
             limits,
-        } => layout_nary_arena(ast, NaryOp::plain(op, limits), sub, sup, body, arena, ctx),
+        } => layout_nary_arena(ast, op, None, sub, sup, body, limits, arena, ctx),
         CompactNode::Accent {
             base,
             accent,
