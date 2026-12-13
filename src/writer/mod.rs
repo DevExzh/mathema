@@ -50,13 +50,13 @@ pub(crate) fn prepare_leading_scripts<'a>(
     expr: &'a CompactExpr,
     config: &Config,
 ) -> Result<Cow<'a, CompactExpr>> {
-    let shared = crate::ast::validate_compact_graph(
+    let graph = crate::ast::validate_compact_graph(
         &expr.arena,
         expr.roots,
         config.effective_max_depth(),
         config.max_nodes,
     )?;
-    prepare_scripts(expr, config, shared)
+    prepare_scripts(expr, config, graph.shared)
 }
 
 /// Prepare a compact tree that was already validated by a parser or by the

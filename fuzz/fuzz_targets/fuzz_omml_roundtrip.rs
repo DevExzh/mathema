@@ -34,7 +34,7 @@ mod limits;
 fn has_unwritten(expr: &CompactExpr) -> bool {
     struct Finder(bool);
     impl Visitor for Finder {
-        fn visit_node(&mut self, node: &MathNode, walk: Walk) {
+        fn visit_node(&mut self, node: &MathNode, walk: Walk<'_>) {
             self.0 |= matches!(node, MathNode::Color { .. });
             if !self.0 {
                 walk_node(self, node, walk);
@@ -122,7 +122,7 @@ fn drawn(expr: &CompactExpr) -> Option<Vec<char>> {
 fn applies_function(expr: &CompactExpr) -> bool {
     struct Finder(bool);
     impl Visitor for Finder {
-        fn visit_node(&mut self, node: &MathNode, walk: Walk) {
+        fn visit_node(&mut self, node: &MathNode, walk: Walk<'_>) {
             self.0 |= matches!(node, MathNode::Symbol(_, text) if text.contains('\u{2061}'));
             if !self.0 {
                 walk_node(self, node, walk);
@@ -139,7 +139,7 @@ fn applies_function(expr: &CompactExpr) -> bool {
 fn colors_are_content(read: &CompactExpr, written: &str) {
     struct Uncolor;
     impl MutVisitor for Uncolor {
-        fn visit_node_mut(&mut self, node: &mut MathNode, walk: Walk) {
+        fn visit_node_mut(&mut self, node: &mut MathNode, walk: Walk<'_>) {
             while let MathNode::Color { content, .. } = node {
                 let content = std::mem::replace(&mut **content, MathNode::Row(Vec::new()));
                 *node = content;

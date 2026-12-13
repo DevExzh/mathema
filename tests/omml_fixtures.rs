@@ -30,7 +30,7 @@ fn nodes(para: &OmmlParagraph) -> Vec<Vec<MathNode>> {
 fn drop_expected_colors(nodes: &mut [MathNode]) {
     struct DropColors;
     impl MutVisitor for DropColors {
-        fn visit_node_mut(&mut self, node: &mut MathNode, walk: Walk) {
+        fn visit_node_mut(&mut self, node: &mut MathNode, walk: Walk<'_>) {
             while let MathNode::Color { content, .. } = node {
                 *node = std::mem::replace(content.as_mut(), MathNode::Row(Vec::new()));
             }

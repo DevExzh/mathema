@@ -89,7 +89,7 @@ struct Adapter<'a, V: ?Sized>(&'a mut V);
 
 impl<V: Visitor + ?Sized> super::Visitor for Adapter<'_, V> {
     #[inline]
-    fn visit_node(&mut self, node: &MathNode, _: Walk) {
+    fn visit_node(&mut self, node: &MathNode, _: Walk<'_>) {
         self.0.visit_node(node);
     }
 
@@ -100,7 +100,7 @@ impl<V: Visitor + ?Sized> super::Visitor for Adapter<'_, V> {
 
 impl<V: MutVisitor + ?Sized> super::MutVisitor for Adapter<'_, V> {
     #[inline]
-    fn visit_node_mut(&mut self, node: &mut MathNode, _: Walk) {
+    fn visit_node_mut(&mut self, node: &mut MathNode, _: Walk<'_>) {
         self.0.visit_node_mut(node);
     }
 
@@ -111,7 +111,7 @@ impl<V: MutVisitor + ?Sized> super::MutVisitor for Adapter<'_, V> {
 
 impl<V: CompactVisitor + ?Sized> super::CompactVisitor for Adapter<'_, V> {
     #[inline]
-    fn visit_node(&mut self, arena: &AstArena, id: NodeId, _: Walk) {
+    fn visit_node(&mut self, arena: &AstArena, id: NodeId, _: Walk<'_>) {
         self.0.visit_node(arena, id);
     }
 
