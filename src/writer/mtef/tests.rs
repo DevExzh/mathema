@@ -1590,6 +1590,18 @@ fn bold_numbers_and_symbols_read_back() {
         ] {
             assert_eq!(read(latex), latex, "{version:?}");
         }
+        for (input, expected) in [
+            (r"\bf55.55'", r"\mathbf{55.55}^{\prime}"),
+            (r"\bf+12.34+", r"+\mathbf{12.34}+"),
+        ] {
+            assert_eq!(read(input), expected, "{version:?}");
+            let data = write(input);
+            let back = crate::from_mtef_bytes(&data).unwrap();
+            assert_eq!(
+                back.to_mtef_bytes(&MtefWriteOptions::new(version)).unwrap(),
+                data
+            );
+        }
         // The point in a bold number is not of the plain one after it.
         let split = r"\mathbf{7.8} 12 .6";
         assert_eq!(write(&read(split)), write(split));

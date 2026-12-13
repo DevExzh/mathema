@@ -23,6 +23,12 @@ const SHAPES: &[&str] = &[
     r"\mathop{⅀}{{}_1^2}^3",
     r"\bbsum'_/'_''",
     r"\bbsum x",
+    // A bold decimal split at the point, then joined on the next
+    // MTEF read (fuzz_cross_roundtrip 94d3c989 and its reduction).
+    "0ern5++mkern266EE\\chatag\n_1K\\bf%\r\\si    f\\d88888888888e: trfe:\\_-'  f:\\det:\\erf_-'\r8e: trfe:\\_-'  f:\\detr6>666666.66666666'z",
+    r"\bf66.66'",
+    "\\bf77.00\u{a0}",
+    "\\bf44\r444.1\t01.444",
     // Grew by two `\hspace{0.1667em}` on every LaTeX → MathML → LaTeX trip:
     // the reader took an operator name's thin spaces on a colon for its
     // author's.

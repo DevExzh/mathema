@@ -1549,7 +1549,13 @@ impl<'a> Encoder<'a> {
     fn leaf(&mut self, size: Size, kind: Leaf, sid: StrId) -> Result<()> {
         let arena = self.arena;
         let text = arena.str_val(sid);
-        if kind == Leaf::Number && self.style == Some(TextStyle::Bold) && self.lone_styled {
+        // The Vector-Matrix face can group digits with adjacent letters,
+        // but cannot carry the decimal point. Keep a decimal in one font
+        // even inside a larger bold expression or under a script.
+        if kind == Leaf::Number
+            && self.style == Some(TextStyle::Bold)
+            && (self.lone_styled || text.contains('.') && is_bold_number(text))
+        {
             return self.bold_number(size, text);
         }
         if kind == Leaf::Number {
