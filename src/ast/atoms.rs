@@ -552,7 +552,7 @@ pub(crate) fn classify_node_c_depth(
 /// TeXBook spacing table values in mu (1 mu = 1/18 em).
 /// 0 = no space, 1 = thin space (3mu), 2 = medium space (4mu), 3 = thick space (5mu).
 /// Negative values indicate spacing only in display/text styles.
-/// Entry: SPACING_TABLE[left][right]
+/// Look up a pair of atom types with `SPACING_TABLE[left][right]`.
 pub(crate) const SPACING_TABLE: [[i8; 8]; 8] = [
     //         Ord  Op  Bin  Rel  Open Close Punct Inner
     /* Ord   */

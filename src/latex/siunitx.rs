@@ -156,9 +156,9 @@ pub fn translate<'a>(name: &str, input: &'a str) -> (&'a str, String) {
     (rest, latex)
 }
 
-/// [`translate`], also returning the errors siunitx reports for a unit and
-/// recovers from (a part with no unit, a part given twice, a power or
-/// qualifier before the first unit), as warning messages.
+/// Translate a siunitx command into LaTeX and return the remaining input,
+/// the translation and warnings for recoverable unit errors (a part with no
+/// unit, a part given twice, a power or qualifier before the first unit).
 #[must_use]
 pub fn translate_reporting<'a>(name: &str, input: &'a str) -> (&'a str, String, Vec<String>) {
     let mut warnings = Vec::new();
