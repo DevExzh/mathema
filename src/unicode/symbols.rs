@@ -1226,7 +1226,7 @@ impl std::hash::Hasher for GlyphClassHasher {
     }
 }
 
-/// How LaTeX spells `ch` as an ordinary atom when its command is
+/// How the LaTeX writer spells `ch` as an ordinary atom when its command is
 /// of another class: `\mathord{\cmd}`, which reads back as the
 /// ordinary atom of what `\cmd` reads. The command and its class, or `None`
 /// when `ch` is written so that it reads back as the ordinary symbol: an

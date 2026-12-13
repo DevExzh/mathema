@@ -1415,7 +1415,9 @@ fn is_ordinary_colon(arena: &AstArena, id: NodeId) -> bool {
 
 /// Whether TeX reads `text`, written right after a `_`/`^` marker, as exactly
 /// that marker's argument: a single character, a single control sequence, or
-/// one brace group spanning all of `text`.
+/// one brace group spanning all of `text`. `\And` and `\colon` are excluded
+/// by name: they are amsmath macros that expand to more than one token, so
+/// they must be braced.
 fn is_one_tex_argument(text: &str) -> bool {
     let mut chars = text.chars();
     match chars.next() {
@@ -3895,9 +3897,11 @@ fn write_symbol_spelling(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) {
         buf.command(cmd);
         return;
     }
-    // A literal glyph from \char has its ordinary size even in display
-    // style. Wrapping an operator command in \mathord only changes its
-    // spacing. The operator would still grow and shift its scripts.
+    // Write a literal glyph from \char as \char again: wrapping an operator
+    // command in \mathord only changes its spacing, and the operator would
+    // still grow and shift its scripts. In pdfLaTeX the glyph keeps its
+    // text size; with unicode-math (XeLaTeX, LuaLaTeX) it grows in display
+    // style like the source \char does, so the output still matches it.
     if kind == SymbolKind::Ordinary && matches!(canonical, Some((_, SymbolKind::LargeOp))) {
         write_char_token(buf, ch);
         return;
