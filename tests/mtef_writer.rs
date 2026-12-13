@@ -532,11 +532,32 @@ fn mtef5_line_segments_in_limit_slots_stay_narrow() {
         r"\underlinesegment{}",
         r"\overlinesegment{ab}",
         r"\underlinesegment{x}",
+        r"\overlinesegment{\underlinesegment{ab}}",
+        r"x^{a^{\overlinesegment{b}}}",
     ] {
-        let bytes = from_latex(input).unwrap().to_mtef_bytes(&options).unwrap();
+        let original = from_latex(input).unwrap();
+        let bytes = original.to_mtef_bytes(&options).unwrap();
         let back = from_mtef_bytes(&bytes).unwrap();
         assert_eq!(back.to_latex().unwrap(), input);
+        assert_eq!(back.to_mathml().unwrap(), original.to_mathml().unwrap());
         assert_eq!(back.to_mtef_bytes(&options).unwrap(), bytes, "{input}");
+    }
+}
+
+#[test]
+fn mtef5_separately_sized_line_segments_stay_narrow() {
+    let options = MtefWriteOptions::new(MtefVersion::V5);
+    for (element, attr, mark) in [("mover", "accent", '⎴'), ("munder", "accentunder", '⎵')] {
+        let input = format!(
+            r#"<math><{element} {attr}="true"><mi>x</mi><mo mathsize="18pt" stretchy="false">{mark}</mo></{element}></math>"#
+        );
+        let bytes = mathema::from_mathml(&input)
+            .unwrap()
+            .to_mtef_bytes(&options)
+            .unwrap();
+        let back = from_mtef_bytes(&bytes).unwrap();
+        assert!(back.to_mathml().unwrap().contains(r#"stretchy="false""#));
+        assert_eq!(back.to_mtef_bytes(&options).unwrap(), bytes);
     }
 }
 

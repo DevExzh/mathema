@@ -1688,6 +1688,53 @@ impl<'a> Decoder<'a> {
         Ok(())
     }
 
+    /// Encoder::limit_glyph writes a tmLIM with one limit bit, a null
+    /// opposite slot and a plain fnSYMBOL CHAR in a script-sized LINE.
+    /// The AST alone loses the typeface and the CHAR options.
+    pub(super) fn is_line_segment(&self, start: usize) -> bool {
+        if !self.v5 {
+            return false;
+        }
+        let [TMPL, 0, 23, variation, 0, slots @ .., END] = &self.data[start..self.pos] else {
+            return false;
+        };
+        // The base can already have left SUB or SUB2 in effect. A sized
+        // equation or mark can use an absolute point size instead.
+        let script = (self.slot_size + 1).min(2);
+        if self.size != SizeState::level(script)
+            && !matches!(self.size.record(), SizeRecord::Points(_))
+        {
+            return false;
+        }
+        let (line, mark) = match (variation, slots) {
+            (0x20, _) => (slots, '⎴'),
+            (0x10, [line @ .., LINE, OPT_LINE_NULL]) => {
+                // After a separately sized lower mark the writer restores
+                // the script size for the null upper line.
+                let line = match line {
+                    [line @ .., SIZE, 101, _, _] => line,
+                    [line @ .., size] if *size == FULL + script => line,
+                    _ => line,
+                };
+                (line, '⎵')
+            },
+            _ => return false,
+        };
+        const SYMBOL: u8 = 128 + chars::FN_SYMBOL as u8;
+        let [prefix @ .., CHAR, 0, SYMBOL, lo, hi, END] = line else {
+            return false;
+        };
+        let prefix = match prefix {
+            [line @ .., SIZE, 101, _, _] => line,
+            _ => prefix,
+        };
+        u16::from_le_bytes([*lo, *hi]) == mark as u16
+            && match variation {
+                0x20 => prefix.ends_with(&[LINE, OPT_LINE_NULL, LINE, 0]),
+                _ => prefix.ends_with(&[LINE, 0]),
+            }
+    }
+
     /// Template-specific alignment and integral-expansion flags affect
     /// placement or glyph sizing that the shared AST cannot represent. Keep
     /// reading the records, but make the accepted loss visible to callers.

@@ -1694,6 +1694,54 @@ fn empty_limit_lines_are_dropped() {
 }
 
 #[test]
+fn v5_upper_limit_bracket_keeps_its_stretch() {
+    let base = line5(&cat(&[&c5(0, 3, 'a'), &c5(0, 3, 'b')]));
+    for (variation, size, face) in [(0x20, 10, 6), (0x20, 11, 3), (0x30, 11, 6)] {
+        let data = eq5(&cat(&[
+            &[3, 0, 23, variation, 0],
+            &base,
+            &[size, 1, 1],
+            &line5(&c5(0, face, '⎴')),
+            &[0],
+        ]));
+        assert!(matches!(
+            nodes(&data).as_slice(),
+            [MathNode::Overscript { .. }]
+        ));
+        let read = crate::from_mtef_bytes(&data).unwrap();
+        assert!(read.to_mathml().unwrap().contains("<mo>⎴</mo>"));
+        assert_eq!(
+            latex(&read.to_mtef_bytes(&Default::default()).unwrap()),
+            r"\overbracket{ab}"
+        );
+    }
+}
+
+#[test]
+fn v5_lower_limit_bracket_keeps_its_stretch() {
+    let base = line5(&c5(0, 3, 'x'));
+    for (variation, size, face) in [(0x10, 10, 6), (0x10, 11, 3), (0x30, 11, 6)] {
+        let data = eq5(&cat(&[
+            &[3, 0, 23, variation, 0],
+            &base,
+            &[size],
+            &line5(&c5(0, face, '⎵')),
+            &[1, 1, 0],
+        ]));
+        assert!(matches!(
+            nodes(&data).as_slice(),
+            [MathNode::Underscript { .. }]
+        ));
+        let read = crate::from_mtef_bytes(&data).unwrap();
+        assert!(read.to_mathml().unwrap().contains("<mo>⎵</mo>"));
+        assert_eq!(
+            latex(&read.to_mtef_bytes(&Default::default()).unwrap()),
+            r"\underbracket{x}"
+        );
+    }
+}
+
+#[test]
 fn partition_lines_beyond_the_ast_are_retained_for_mtef_roundtrip() {
     // 1 x 40 matrix with a solid line before column 35. MTEF's partition
     // field carries it even though the historical u32 AST mask does not.

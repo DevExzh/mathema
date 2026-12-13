@@ -534,18 +534,19 @@ impl Decoder<'_> {
 
     /// The slot and mark of a limit template that is an accent: a tilde, caret,
     /// dot or arrow above a character, a combining mark below its base,
-    /// or a line segment. In MTEF 5 a stretching horizontal bracket has
-    /// its own template (tmHBRACK). MTEF 3 uses limits for both shapes.
+    /// or a line segment. Other limits with ⎴ or ⎵ stay ordinary
+    /// overscripts or underscripts, which can stretch as brackets.
     fn accent_of_limits(
         &self,
         base: NodeId,
         lower: Option<NodeId>,
         upper: Option<NodeId>,
+        line_segment: bool,
     ) -> Option<(NodeId, char, AccentPosition)> {
         match (lower, upper) {
             (None, Some(slot)) => {
                 let mark = self.single_char(slot)?;
-                let accent = if self.v5 && mark == '⎴' {
+                let accent = if line_segment && mark == '⎴' {
                     mark
                 } else {
                     self.single_char(base)?;
@@ -555,7 +556,7 @@ impl Decoder<'_> {
             },
             (Some(slot), None) => {
                 let mark = self.single_char(slot)?;
-                (self.v5 && mark == '⎵' || crate::unicode::symbols::is_mark_below(mark))
+                (line_segment && mark == '⎵' || crate::unicode::symbols::is_mark_below(mark))
                     .then_some((slot, mark, AccentPosition::Below))
             },
             _ => None,
@@ -655,7 +656,8 @@ impl Decoder<'_> {
         };
 
         let count = desc.slot_count(self.v5);
-        let extra: SmallVec<[NodeId; 4]> = if slots.len() > count {
+        let extra_slots = slots.len() > count;
+        let extra: SmallVec<[NodeId; 4]> = if extra_slots {
             slots
                 .split_off(count)
                 .into_iter()
@@ -886,6 +888,13 @@ impl Decoder<'_> {
                 }
             },
             Desc::Limit => {
+                let line_segment = !extra_slots
+                    && glyphs.is_empty()
+                    && matches!(
+                        slots.as_slice(),
+                        [Some(_), None, Some(_)] | [Some(_), Some(_), None]
+                    )
+                    && self.is_line_segment(start);
                 let base = self.take_or_empty(&mut slots, 0)?;
                 // An empty limit line draws nothing.
                 let lower = self.take_filled(&mut slots, 1);
@@ -909,7 +918,7 @@ impl Decoder<'_> {
                         },
                     )?
                 } else if let Some((slot, accent, position)) =
-                    self.accent_of_limits(base, lower, upper)
+                    self.accent_of_limits(base, lower, upper, line_segment)
                 {
                     // An accent mark alone beside a character, typed with the
                     // limit template.
