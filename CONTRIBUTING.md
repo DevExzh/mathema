@@ -101,13 +101,26 @@ environment `publish`. Remove the secret and revoke the bootstrap token
 afterwards. With the secret unset the workflow requests a short-lived OIDC
 token. [crates.io trusted publishing](https://crates.io/docs/trusted-publishing)
 
-The public npm package is `@devexzh/mathema`. For its first upload, set
-`NPM_TOKEN` to a granular token with write access to the scope and permission
-to bypass 2FA for CI. For subsequent releases, an owner can configure a
-GitHub Actions trusted publisher in the package settings with the same
-repository, workflow filename and environment. Allow direct `npm publish`
-in the trusted publisher settings, then remove and revoke the token. The npm job uses a GitHub-hosted runner, Node 24 and npm with OIDC
-support. It uploads the verified tarball with `--access public --provenance`.
+The public npm package is `@devexzh/mathema`. The workflow publishes it
+only through npm trusted publishing (OIDC); no npm token is stored in the
+repository. npm can register a trusted publisher only for a package that
+already exists, so an owner uploads the first version by hand (see First
+release by hand), then registers the publisher with npm 11.15.0 or later
+and two-factor authentication:
+
+```sh
+npm trust github @devexzh/mathema --file crates-io.yml \
+  --repo DevExzh/mathema --env publish --allow-publish
+```
+
+The same settings (repository, workflow filename `crates-io.yml`,
+environment `publish`, direct `npm publish` allowed) can be entered in the
+package settings on npmjs.com instead. A configuration expires unless it
+publishes within two days, and npm does not check it when saved, so a typo
+shows only as a failed publish. Afterwards, consider setting the package to
+require two-factor authentication and disallow tokens. The npm job uses a
+GitHub-hosted runner and Node 24 (npm 11.5.1 or later), and uploads the
+verified tarball with `--access public --provenance`.
 [npm trusted publishers](https://docs.npmjs.com/trusted-publishers/)
 
 ### Publish v0.1.0
@@ -179,10 +192,24 @@ cargo publish --locked -p mathema
 `mathema` pins `mathema-fonts` exactly, so publish the font crate first and
 wait until `cargo search mathema-fonts` shows `0.1.0`. Then tag that commit
 and push the tag as above: the workflow finds both crate versions already on
-crates.io and skips them, publishes `@devexzh/mathema` (it needs
-`NPM_TOKEN` for that first upload) and attaches the native archive to the
-GitHub Release. Register the trusted publishers afterwards as described in
-Registry setup.
+crates.io and skips them, builds and verifies the npm tarball, and attaches
+the CLI binaries to the GitHub Release once npm has the version.
+
+The first npm upload is also by hand, because a trusted publisher needs an
+existing package. Publish the tarball the tag run verified (its
+`mathema-npm` artifact), so npm receives exactly the checked bytes:
+
+```sh
+gh run download <tag-run-id> -n mathema-npm -D npm-release
+npm publish --access public --ignore-scripts npm-release/mathema.tgz
+```
+
+A local upload carries no provenance; later versions published by the
+workflow do. Then register the trusted publishers as described in Registry
+setup. If the tag run's npm job failed before the package existed, rerun its
+failed jobs (`gh run rerun <tag-run-id> --failed`): the npm job then finds
+the version already published and skips it, and the release job attaches
+the binaries.
 
 Manual dispatch uses the same tag guards. A dry run rehearses the pending
 uploads. A publishing retry rechecks each registry and skips versions it

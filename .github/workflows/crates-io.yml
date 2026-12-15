@@ -216,17 +216,18 @@ jobs:
         with:
           node-version: '24.14.0'
           package-manager-cache: false
+      # Trusted publishing: npm exchanges this job's GitHub OIDC token for a
+      # short-lived publish token (npm 11.5.1 or later; Node 24.14.0 ships
+      # 11.9.0) and attaches provenance itself. No registry secret is used.
+      # The package's trusted publisher names this repository, crates-io.yml
+      # and the publish environment.
       - name: Publish the verified tarball with provenance
         if: steps.registry.outputs.npm == 'true'
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          NPM_CONFIG_USERCONFIG: ${{ runner.temp }}/publish.npmrc
         run: |
-          if [[ -n "$NODE_AUTH_TOKEN" ]]; then
-            umask 077
-            cat > "$NPM_CONFIG_USERCONFIG" <<'NPMRC'
-          //registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}
-          NPMRC
+          npm_version=$(npm --version)
+          if ! printf '11.5.1\n%s\n' "$npm_version" | sort -V -C; then
+            echo "::error::npm $npm_version cannot use trusted publishing (needs 11.5.1 or later)"
+            exit 1
           fi
           npm publish --provenance --access public --ignore-scripts "$RUNNER_TEMP/npm-release/mathema.tgz"
 
