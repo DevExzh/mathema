@@ -1528,6 +1528,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- npm: the TypeScript declarations match what the package returns.
+  `NodeAttrs` declares `stretchy` (set by `<mo stretchy="true">`), and the
+  diagnostic code union includes `render_downscaled`. The kind, code and
+  phase unions are exported as `DiagnosticKind`, `DiagnosticCode` and
+  `DiagnosticPhase`, and `DisplayStyle` as a named type. CI now compares every
+  field and variant of the declared AST, attribute, diagnostic and option
+  types with the Rust source, and type-checks sample values against the
+  generated declaration.
+- WASM documentation: the rustdoc example initializes the module through the
+  generated glue (`await wasmInit()`, then `init()` for the panic hook)
+  instead of importing classes from the `.wasm` file, and the Node.js
+  example installs the panic hook. AST serialization is described as building
+  a JavaScript object tree without a JSON string intermediate, not as
+  zero-copy.
 - SVG and raster output keep the operand at the maximum accepted AST depth
   (128, counting the root as zero). Both layout engines used to replace
   nodes at that depth with empty space, so UnicodeMath with 128 pairs of

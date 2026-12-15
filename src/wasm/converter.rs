@@ -1,14 +1,19 @@
 //! MathemaConverter builder class for WASM.
 //!
-//! Usage from JavaScript:
+//! Usage from JavaScript. The default export of the generated glue fetches and
+//! instantiates the WebAssembly module; `init()` then installs the panic hook.
 //! ```js
-//! import { init, MathemaConverter } from './mathema_bg.wasm';
+//! import wasmInit, { init, MathemaConverter } from '@devexzh/mathema';
+//!
+//! await wasmInit();
 //! init();
 //! const conv = new MathemaConverter('latex');
 //! const result = conv.parse('x^2');
 //! console.log(result.toMathml());
+//! console.log(result.toMathml({ profile: 'standard' }));
 //! console.log(result.toOmml());
 //! result.free(); // release WASM memory
+//! conv.free();
 //! ```
 
 use std::fmt::Write as _;
@@ -691,12 +696,6 @@ mod tests {
     }
 
     #[test]
-    fn converter_unknown_format_errors() {
-        let result = MathemaConverter::new("pdf");
-        assert!(result.is_err());
-    }
-
-    #[test]
     fn mathml_options_select_each_profile() {
         let parsed = MathemaConverter::new("latex")
             .unwrap()
@@ -757,6 +756,12 @@ mod tests {
             parsed.result.diagnostics_for(Format::MathML).unwrap()
         );
         assert!(parsed.records_for(Format::Omml, Some(&standard)).is_err());
+    }
+
+    #[test]
+    fn converter_unknown_format_errors() {
+        let result = MathemaConverter::new("pdf");
+        assert!(result.is_err());
     }
 
     #[test]

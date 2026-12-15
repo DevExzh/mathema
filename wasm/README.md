@@ -55,7 +55,8 @@ console.log(result.toUnicodeMath());
 const boundedSvg = result.toSvgWithLimits({ maxBytes: 32768 });
 const boundedText = result.toSvgTextWithLimits({ maxBytes: 32768 });
 
-// AST inspection (zero-copy via serde-wasm-bindgen)
+// AST inspection. serde-wasm-bindgen builds the JS object tree directly,
+// without a JSON string in between.
 const ast = result.toAst();
 console.log(JSON.stringify(ast, null, 2));
 
@@ -92,10 +93,11 @@ default initializer.
 
 ```javascript
 import { readFile } from 'node:fs/promises';
-import init, { convert } from '@devexzh/mathema';
+import wasmInit, { init, convert } from '@devexzh/mathema';
 
 const bytes = await readFile(new URL(import.meta.resolve('@devexzh/mathema/mathema_bg.wasm')));
-await init({ module_or_path: bytes });
+await wasmInit({ module_or_path: bytes });
+init();
 console.log(convert('x^2', 'latex', 'mathml'));
 ```
 
