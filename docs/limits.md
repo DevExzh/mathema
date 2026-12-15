@@ -167,6 +167,13 @@ only the display mode. The arena's indexing methods `node`, `node_mut`,
 `try_str_val`. Metadata lookups return `Option`. A `ConvertResult` holds an
 immutable reader result. Its methods cannot accept an edited expression.
 
+The layout box arena and SVG emitters (`render::arena::LayoutArena`,
+`render::emit::emit_svg*`, hidden from the API documentation) are not on
+this list. They trust their box ids, child spans and graph shape. They do not
+detect cycles, and they recurse once per box level. Pass them only layouts
+that `layout_expr` or `LayoutBuilder::layout` produced. Use `prepare_render`
+or a `render_to_*` function for application-built expressions.
+
 ## Request control
 
 A service can give one conversion a work ceiling and an output-byte limit.

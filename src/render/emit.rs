@@ -1,4 +1,16 @@
 //! Emit SVG from a laid-out expression.
+//!
+//! # Trust precondition
+//!
+//! These emitters are a low-level, unstable interface, not a validation
+//! boundary. They trust the layout they are given: they recurse once per
+//! level of the box tree, follow arena ids and child spans without checking
+//! them, and do not detect cycles. Pass only layouts that
+//! [`layout`](super::layout) produced from a checked expression. To render
+//! an application-built expression, use the checked entry points
+//! ([`prepare_render`](crate::prepare_render), the `render_to_svg_*` and
+//! `render_to_image_*` functions), which validate it first (see
+//! [Limits and resources](https://github.com/DevExzh/mathema/blob/main/docs/limits.md#application-built-asts)).
 
 use super::RenderOptions;
 use super::SvgMetadata;
@@ -519,6 +531,9 @@ fn compute_x_bounds_arena(
 }
 
 /// Emit a laid-out box tree with the default SVG byte ceiling.
+///
+/// `root` must come from the layout engine; see the
+/// [module documentation](self) for the trust precondition.
 pub fn emit_svg(root: &LayoutBox, options: &RenderOptions) -> Result<String> {
     emit_svg_with_limits(root, options, &SvgLimits::default())
 }
@@ -925,6 +940,9 @@ use super::arena::{ArenaBoxKind, LayoutArena, LayoutBoxId};
 
 /// Emit the final SVG string from an arena-based layout.
 /// Produces byte-identical output to `emit_svg` for the same expression.
+///
+/// `arena` and `root` must come from the layout engine; see the
+/// [module documentation](self) for the trust precondition.
 pub fn emit_svg_arena(
     arena: &LayoutArena,
     root: LayoutBoxId,
