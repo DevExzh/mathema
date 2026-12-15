@@ -145,6 +145,32 @@ It publishes `mathema-fonts` and waits for indexing, publishes `mathema` with
 its exact font dependency, then publishes `@devexzh/mathema`. It attaches
 the native archive to the GitHub Release after the registry jobs succeed.
 
+### First release by hand
+
+The owner may upload the first crates.io release from a local checkout
+instead of the workflow (no registry token in CI is then needed for it).
+Do it from exactly the commit that will be tagged, after its CI run is
+green and both `scripts/check_release.py` checks pass:
+
+```sh
+git switch --detach <release-sha>
+git status --short                      # must print nothing
+scripts/check_release.py versions
+scripts/check_release.py ci --commit "$(git rev-parse HEAD)"
+cargo publish --locked -p mathema-fonts --dry-run
+cargo publish --locked -p mathema-fonts
+cargo publish --locked -p mathema --dry-run   # once mathema-fonts is indexed
+cargo publish --locked -p mathema
+```
+
+`mathema` pins `mathema-fonts` exactly, so publish the font crate first and
+wait until `cargo search mathema-fonts` shows `0.1.0`. Then tag that commit
+and push the tag as above: the workflow finds both crate versions already on
+crates.io and skips them, publishes `@devexzh/mathema` (it needs
+`NPM_TOKEN` for that first upload) and attaches the native archive to the
+GitHub Release. Register the trusted publishers afterwards as described in
+Registry setup.
+
 Manual dispatch uses the same tag guards. A dry run rehearses the pending
 uploads. A publishing retry rechecks each registry and skips versions it
 already has. Select the release tag as the workflow ref so npm provenance
