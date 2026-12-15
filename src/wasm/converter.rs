@@ -30,6 +30,9 @@ unsafe extern "C" {
     #[cfg(feature = "render")]
     #[wasm_bindgen(typescript_type = "SvgOutputLimits")]
     pub type SvgOutputLimitsJs;
+    /// MathML output options supplied by the JavaScript caller.
+    #[wasm_bindgen(typescript_type = "MathmlOptions")]
+    pub type MathmlOptionsJs;
 }
 
 #[wasm_bindgen(typescript_custom_section)]
@@ -101,6 +104,44 @@ fn render_options(font_size_px: Option<f64>, display: Option<bool>) -> crate::Re
     }
     options.display_mode = display;
     options
+}
+
+/// The keys of the `MathmlOptions` object declared in `wasm/mathema.d.ts`.
+/// As for [`ReaderLimits`], a map rejects a key it does not know.
+#[derive(::serde::Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+enum MathmlOption {
+    #[serde(rename = "profile")]
+    Profile,
+}
+
+/// The JavaScript spelling of [`crate::MathmlProfile`], declared as
+/// `MathmlProfile` in `wasm/mathema.d.ts`.
+#[derive(::serde::Deserialize, Clone, Copy)]
+#[serde(rename_all = "kebab-case")]
+enum MathmlOutputProfile {
+    RoundTrip,
+    Standard,
+}
+
+type MathmlOutputOptions = std::collections::BTreeMap<MathmlOption, Option<MathmlOutputProfile>>;
+
+fn native_mathml_options(options: &MathmlOutputOptions) -> crate::MathmlOptions {
+    let profile = match options.get(&MathmlOption::Profile).copied().flatten() {
+        None | Some(MathmlOutputProfile::RoundTrip) => crate::MathmlProfile::RoundTrip,
+        Some(MathmlOutputProfile::Standard) => crate::MathmlProfile::Standard,
+    };
+    crate::MathmlOptions::default().with_profile(profile)
+}
+
+fn mathml_options(
+    options: Option<MathmlOptionsJs>,
+) -> Result<Option<crate::MathmlOptions>, JsValue> {
+    options
+        .map(|options| {
+            super::serde::from_js_value::<MathmlOutputOptions>(options.into())
+                .map(|options| native_mathml_options(&options))
+        })
+        .transpose()
 }
 
 /// A configured converter that parses input and produces multi-format output.
@@ -253,10 +294,19 @@ impl ParsedMath {
         self.result.to_latex().map_err(to_js_err)
     }
 
-    /// Write as MathML.
+    /// Write as Presentation MathML.
+    ///
+    /// Without options, or with `{ profile: "round-trip" }`, the output keeps
+    /// Mathema's private round-trip metadata. `{ profile: "standard" }`
+    /// removes it for schema-oriented MathML 3 consumers, at the cost of
+    /// formatting details only the round-trip profile preserves.
     #[wasm_bindgen(js_name = "toMathml")]
-    pub fn to_mathml(&self) -> Result<String, JsValue> {
-        self.result.to_mathml().map_err(to_js_err)
+    pub fn to_mathml_with_options(
+        &self,
+        options: Option<MathmlOptionsJs>,
+    ) -> Result<String, JsValue> {
+        self.write_mathml(mathml_options(options)?.as_ref())
+            .map_err(to_js_err)
     }
 
     /// Write as Office Math Markup Language (OMML).
@@ -425,17 +475,67 @@ impl ParsedMath {
 
     /// Get reader and writer diagnostics for an output format as native
     /// JavaScript objects. Reader records precede writer records.
+    ///
+    /// `mathml` selects the MathML profile whose losses are reported, as for
+    /// `toMathml`. It is accepted only with the `"mathml"` target.
     #[wasm_bindgen(js_name = "diagnosticsFor")]
-    pub fn diagnostics_for(&self, target: &str) -> Result<DiagnosticArray, JsValue> {
+    pub fn diagnostics_for_with_options(
+        &self,
+        target: &str,
+        mathml: Option<MathmlOptionsJs>,
+    ) -> Result<DiagnosticArray, JsValue> {
         let target = super::parse_format(target)?;
+        let mathml = mathml_options(mathml)?;
         let diagnostics = self
-            .result
-            .diagnostics_for(target)
+            .records_for(target, mathml.as_ref())
             .map_err(to_js_err)?
             .into_iter()
             .map(WasmDiagnostic::from_record)
             .collect::<Vec<_>>();
         crate::wasm::serde::to_js_value(&diagnostics).map(JsCast::unchecked_into)
+    }
+}
+
+// Rust callers keep the original arity; JavaScript may omit the options.
+impl ParsedMath {
+    /// Write round-trip MathML.
+    pub fn to_mathml(&self) -> Result<String, JsValue> {
+        self.write_mathml(None).map_err(to_js_err)
+    }
+
+    /// Get reader and writer diagnostics for an output format.
+    pub fn diagnostics_for(&self, target: &str) -> Result<DiagnosticArray, JsValue> {
+        self.diagnostics_for_with_options(target, None)
+    }
+
+    fn write_mathml(&self, options: Option<&crate::MathmlOptions>) -> crate::Result<String> {
+        match options {
+            None => self.result.to_mathml(),
+            Some(options) => self.result.to_mathml_with_options(options),
+        }
+    }
+
+    fn records_for(
+        &self,
+        target: Format,
+        mathml: Option<&crate::MathmlOptions>,
+    ) -> crate::Result<Vec<DiagnosticRecord>> {
+        let Some(options) = mathml else {
+            return self.result.diagnostics_for(target);
+        };
+        if target != Format::MathML {
+            return Err(crate::Error::Unsupported(format!(
+                "MathML options apply only to the mathml target, not {target}"
+            )));
+        }
+        let mut records = self.result.diagnostic_records();
+        let (_, written) = self
+            .result
+            .to_mathml_with_options_and_diagnostics(options)?;
+        records.extend(written.into_iter().map(|diagnostic| {
+            DiagnosticRecord::from_owned_write(diagnostic, crate::error::DiagnosticCode::TargetLoss)
+        }));
+        Ok(records)
     }
 }
 
@@ -594,6 +694,69 @@ mod tests {
     fn converter_unknown_format_errors() {
         let result = MathemaConverter::new("pdf");
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn mathml_options_select_each_profile() {
+        let parsed = MathemaConverter::new("latex")
+            .unwrap()
+            .parse(r"\begin{matrix}a&b\\c&d\end{matrix}")
+            .unwrap();
+        let options = |json: &str| {
+            native_mathml_options(&serde_json::from_str::<MathmlOutputOptions>(json).unwrap())
+        };
+        let round_trip = parsed.to_mathml().unwrap();
+        assert!(round_trip.contains("data-"), "{round_trip}");
+        for json in ["{}", r#"{"profile":null}"#, r#"{"profile":"round-trip"}"#] {
+            assert_eq!(
+                parsed.write_mathml(Some(&options(json))).unwrap(),
+                round_trip
+            );
+        }
+        let standard = options(r#"{"profile":"standard"}"#);
+        let written = parsed.write_mathml(Some(&standard)).unwrap();
+        assert_eq!(
+            written,
+            parsed
+                .result
+                .to_mathml_with_options(&crate::MathmlOptions::standard())
+                .unwrap()
+        );
+        assert!(!written.contains("data-"), "{written}");
+        for json in [r#"{"profile":"Standard"}"#, r#"{"profle":"standard"}"#] {
+            assert!(
+                serde_json::from_str::<MathmlOutputOptions>(json).is_err(),
+                "{json}"
+            );
+        }
+    }
+
+    #[test]
+    fn mathml_options_report_the_selected_profile_and_only_for_mathml() {
+        let parsed = MathemaConverter::new("latex")
+            .unwrap()
+            .parse(r"\begin{matrix}a&b\\c&d\end{matrix}")
+            .unwrap();
+        let standard = crate::MathmlOptions::standard();
+        let records = parsed.records_for(Format::MathML, Some(&standard)).unwrap();
+        let (_, expected) = parsed
+            .result
+            .to_mathml_with_options_and_diagnostics(&standard)
+            .unwrap();
+        assert_eq!(records.len(), expected.len());
+        assert!(
+            records
+                .iter()
+                .any(|record| record.message.contains("private round-trip"))
+        );
+        assert!(records.iter().all(
+            |record| record.phase.as_str() == "write" && record.code.as_str() == "target_loss"
+        ));
+        assert_eq!(
+            parsed.records_for(Format::MathML, None).unwrap(),
+            parsed.result.diagnostics_for(Format::MathML).unwrap()
+        );
+        assert!(parsed.records_for(Format::Omml, Some(&standard)).is_err());
     }
 
     #[test]

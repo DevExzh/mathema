@@ -93,7 +93,8 @@ for (const signature of [
   'toSvgTextWithLimits(options: SvgOutputLimits): string;',
   'toAst(): MathExpr;',
   'diagnosticsStructured(): Diagnostic[];',
-  'diagnosticsFor(target: string): Diagnostic[];',
+  'toMathml(options?: MathmlOptions | null): string;',
+  'diagnosticsFor(target: string, mathml?: MathmlOptions | null): Diagnostic[];',
   'parseAsync(input: string): Promise<ParsedMath>;',
 ]) {
   if (!generated.includes(signature)) {

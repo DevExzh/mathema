@@ -46,7 +46,8 @@ const conv = new MathemaConverter('latex');
 // Supply integer limits. Null resets an individual field or the whole patch.
 conv.configure({ maxInputBytes: 65536, maxNodes: 10000, maxDepth: 48 });
 const result = conv.parse('\\frac{1}{2}');
-console.log(result.toMathml());
+console.log(result.toMathml()); // round-trip profile
+console.log(result.toMathml({ profile: 'standard' })); // schema-oriented MathML 3
 console.log(result.toOmml());
 console.log(result.toUnicodeMath());
 
@@ -97,6 +98,31 @@ const bytes = await readFile(new URL(import.meta.resolve('@devexzh/mathema/mathe
 await init({ module_or_path: bytes });
 console.log(convert('x^2', 'latex', 'mathml'));
 ```
+
+## MathML profiles
+
+`toMathml()` writes Presentation MathML in one of two profiles, as the Rust
+`MathmlProfile` does:
+
+- `"round-trip"`, the default, keeps Mathema and MathJax private metadata
+  (`data-*` attributes and similar) that recovers TeX spacing classes, sizes
+  and table provenance when Mathema reads the MathML back.
+- `"standard"` removes that metadata and canonicalizes colors outside the
+  MathML 3 color grammar, for schema-oriented MathML 3 consumers. It can lose
+  formatting details that round-trip output keeps.
+
+```javascript
+const roundTrip = result.toMathml(); // same as { profile: 'round-trip' }
+const standard = result.toMathml({ profile: 'standard' });
+// Write diagnostics for the chosen profile, such as dropped private metadata.
+const losses = result.diagnosticsFor('mathml', { profile: 'standard' });
+```
+
+Use `"standard"` when MathML goes to a validator or another product, and the
+default when Mathema reads it again. The package does not enable MathML 4
+function `intent`, so both profiles write MathML 3 markup. An unknown option
+or profile throws. `diagnosticsFor()` accepts the options only with the
+`"mathml"` target.
 
 ## Demo
 

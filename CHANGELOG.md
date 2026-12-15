@@ -121,6 +121,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- npm: `toMathml({ profile: "standard" })` writes schema-oriented MathML 3
+  without Mathema's private round-trip metadata, and
+  `diagnosticsFor("mathml", { profile: "standard" })` reports what that
+  profile drops. `toMathml()` with no argument still writes the round-trip
+  profile. `wasm/mathema.d.ts` declares `MathmlOptions` and `MathmlProfile`.
 - The MathML reader finds embedded `<math>` elements in XML documents and
   fragments, including XHTML and SVG wrappers. It preserves surrounding text
   and reads multiple formulas in document order.

@@ -21,6 +21,23 @@ export interface SvgOutputLimits {
   display?: boolean;
 }
 
+/**
+ * MathML output profile.
+ *
+ * `"round-trip"` (the default) keeps Mathema and MathJax private metadata
+ * that recovers TeX spacing classes, sizes and table provenance when the
+ * MathML is read back. `"standard"` removes that metadata and canonicalizes
+ * colors outside the MathML 3 color grammar, for schema-oriented MathML 3
+ * consumers; it can lose formatting details that round-trip output keeps.
+ */
+export type MathmlProfile = "round-trip" | "standard";
+
+/** Options for `toMathml()` and the `"mathml"` target of `diagnosticsFor()`. */
+export interface MathmlOptions {
+  /** Null or omitted selects `"round-trip"`. */
+  profile?: MathmlProfile | null;
+}
+
 /** Top-level expression returned by toAst() */
 export interface MathExpr {
   nodes: MathNode[];
