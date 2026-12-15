@@ -174,7 +174,8 @@ pub struct ConvertArgs {
     mathml_profile: Option<MathmlProfileArg>,
 
     /// Mark a named function and its argument with MathML 4 `intent` for
-    /// screen readers, where the input has no U+2061 between them.
+    /// screen readers, where the input has no U+2061 between them. Not
+    /// allowed with `--mathml-profile standard`, which writes MathML 3.
     #[arg(long)]
     function_intent: bool,
 
@@ -453,6 +454,12 @@ fn run_convert(args: ConvertArgs) -> Result<(), CliError> {
     if args.function_intent && args.to != Format::MathML {
         return Err(CliError::Unsupported(
             "--function-intent requires --to mathml".into(),
+        ));
+    }
+    if args.function_intent && matches!(args.mathml_profile, Some(MathmlProfileArg::Standard)) {
+        // The standard profile writes MathML 3, which has no `intent`.
+        return Err(CliError::Unsupported(
+            "--function-intent conflicts with --mathml-profile standard".into(),
         ));
     }
     #[cfg(feature = "render")]

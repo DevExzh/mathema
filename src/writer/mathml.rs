@@ -125,21 +125,42 @@ fn mathml_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
     }
 }
 
-/// The amount of MathML metadata emitted by the writer.
+/// The consumer a MathML document is written for.
 ///
-/// [`RoundTrip`](Self::RoundTrip) keeps Mathema and MathJax metadata used to
-/// recover TeX spacing classes, sizes, and table provenance. [`Standard`](Self::Standard)
-/// removes that private metadata and canonicalizes colors that are outside the
-/// MathML 3 color grammar, making the result suitable for schema-oriented
-/// consumers. Standard output can lose formatting details that round-trip
-/// output preserves.
+/// Successful MathML output is not necessarily lossless: both profiles report
+/// what they cannot keep as diagnostics (see the
+/// [fidelity matrix](https://github.com/DevExzh/mathema/blob/main/docs/fidelity.md)).
+///
+/// # Which profile to use
+///
+/// - [`RoundTrip`](Self::RoundTrip), the **default**, is *not* the
+///   strict-interoperability profile. It adds private `data-mathema-*`
+///   attributes and MathJax `data-*` metadata (TeX spacing classes, sizes,
+///   table provenance, operator names) so that Mathema, or MathJax, can read
+///   the document back as the same tree. Browsers and most MathML consumers
+///   ignore these attributes, but a MathML 3 schema rejects them. With
+///   [`Config::function_intent`](crate::Config::function_intent) it also
+///   writes MathML 4 `intent`/`arg` attributes.
+/// - [`Standard`](Self::Standard) is for schema-oriented MathML 3 consumers
+///   (validators, XSLT pipelines, document stores that check the MathML 3
+///   schema). It removes the private metadata, canonicalizes colors outside
+///   the MathML 3 color grammar (and drops unrecognized ones), and moves
+///   `scriptlevel` where MathML 3 allows it. It never writes MathML 4
+///   `intent`: `Config::function_intent` is ignored under this profile and a
+///   warning diagnostic says so. Each removal is reported as a diagnostic by
+///   [`MathmlWriter::write_with_options`] and
+///   [`ConvertResult::to_mathml_with_options_and_diagnostics`](crate::ConvertResult::to_mathml_with_options_and_diagnostics).
+///   Standard output read back by Mathema can lose details (spacing classes,
+///   table provenance) that round-trip output keeps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum MathmlProfile {
-    /// Preserve Mathema's private round-trip metadata (the default).
+    /// Keep Mathema's and MathJax's private round-trip metadata (the
+    /// default). Not intended for strict MathML 3 schema validation.
     #[default]
     RoundTrip,
-    /// Emit MathML 3 Presentation markup without private attributes.
+    /// Emit MathML 3 Presentation markup without private attributes or
+    /// MathML 4 `intent`.
     Standard,
 }
 
@@ -319,19 +340,31 @@ impl MathmlWriter {
     }
 }
 
+/// Reported when [`Config::function_intent`] meets [`MathmlProfile::Standard`].
+const STANDARD_IGNORES_INTENT: &str = "standard MathML profile writes MathML 3, which has no intent attribute; Config::function_intent was ignored";
+
 pub(crate) fn write_with_options_validated(
     expr: &CompactExpr,
     options: &MathmlOptions,
     function_intent: bool,
     limits: &OutputLimits,
 ) -> Result<(String, Vec<Diagnostic>)> {
-    let (output, mut diagnostics) = write_limited_with_diagnostics(expr, function_intent, limits)?;
     if options.profile == MathmlProfile::Standard {
+        // MathML 3 has no `intent` or `arg`: the standard profile promises
+        // output its schema accepts, so it writes no function applications.
+        let (output, mut diagnostics) = write_limited_with_diagnostics(expr, false, limits)?;
+        if function_intent {
+            diagnostics.push(Diagnostic {
+                kind: DiagnosticKind::Warning,
+                message: STANDARD_IGNORES_INTENT.into(),
+                span: None,
+            });
+        }
         let standardized = standardize_mathml(&output, limits)?;
         diagnostics.extend(standardized.diagnostics);
         return Ok((standardized.output, diagnostics));
     }
-    Ok((output, diagnostics))
+    write_limited_with_diagnostics(expr, function_intent, limits)
 }
 
 pub(crate) fn write_limited_with_diagnostics(
@@ -8142,20 +8175,25 @@ mod function_intent_tests {
     }
 
     #[test]
-    fn standard_profile_keeps_the_intent() {
+    fn standard_profile_ignores_the_intent() {
         let parsed = crate::from_latex(r"\operatorname{foo} x").unwrap();
         let options = MathmlOptions::default().with_profile(MathmlProfile::Standard);
-        let (written, _) = MathmlWriter::write_with_options(
+        let (written, diagnostics) = MathmlWriter::write_with_options(
             &crate::ast::compact::CompactExpr::from_math_expr(&parsed.expr()).unwrap(),
             &intent(),
             &options,
         )
         .unwrap();
-        assert!(
-            written.contains(r#"<mrow intent="$f:function($x)"><mi arg="f""#),
-            "{written}"
-        );
+        assert!(!written.contains("intent="), "{written}");
+        assert!(!written.contains("arg="), "{written}");
         assert!(!written.contains("data-"), "{written}");
+        assert!(
+            diagnostics.iter().any(|diagnostic| {
+                diagnostic.kind == DiagnosticKind::Warning
+                    && diagnostic.message == STANDARD_IGNORES_INTENT
+            }),
+            "{diagnostics:?}"
+        );
     }
 
     #[test]

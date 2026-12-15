@@ -140,6 +140,53 @@ fn standard_profile_validates_box_style_colors() {
 }
 
 #[test]
+fn standard_profile_ignores_function_intent_with_a_warning() {
+    let config = mathema::Config::default().with_function_intent(true);
+    let source = r"\operatorname{foo} x";
+    let result = mathema::from_latex_with(source, &config).unwrap();
+    let round_trip = result.to_mathml().unwrap();
+    assert!(
+        round_trip.contains(r#"intent="$f:function($x)""#),
+        "{round_trip}"
+    );
+
+    let (standard, diagnostics) = result
+        .to_mathml_with_options_and_diagnostics(&MathmlOptions::standard())
+        .unwrap();
+    assert!(!standard.contains("intent="), "{standard}");
+    assert!(!standard.contains("arg="), "{standard}");
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.kind == mathema::DiagnosticKind::Warning
+                && diagnostic
+                    .message
+                    .contains("Config::function_intent was ignored")
+        }),
+        "{diagnostics:?}"
+    );
+    // Without the option there is nothing to report.
+    let (_, diagnostics) = from_latex(source)
+        .unwrap()
+        .to_mathml_with_options_and_diagnostics(&MathmlOptions::standard())
+        .unwrap();
+    assert!(
+        !diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("function_intent")),
+        "{diagnostics:?}"
+    );
+    // The compact writer entry point behaves the same.
+    let (compact, _) = MathmlWriter::write_with_options(
+        result.compact_expr(),
+        &config,
+        &MathmlOptions::standard(),
+    )
+    .unwrap();
+    assert_eq!(compact, standard);
+    roxmltree::Document::parse(&standard).unwrap();
+}
+
+#[test]
 fn compact_writer_options_match_builder_output() {
     let result = from_latex(r"x^2").unwrap();
     let options = MathmlOptions::default().with_profile(MathmlProfile::Standard);
@@ -177,10 +224,18 @@ fn standard_profile_validates_with_external_mathml_schema() {
         r#"<math><mfrac bevelled="true"><mi>a</mi><mi>b</mi></mfrac></math>"#,
         r#"<math><mfenced separators=" ; |"><mi>a</mi><mi>b</mi><mi>c</mi></mfenced></math>"#,
     ];
+    // Function intent is MathML 4; the standard profile must leave it out.
+    let intent = mathema::Config::default().with_function_intent(true);
+    let intent_sources = [r"\operatorname{foo} x + \operatorname{bar}\left(y\right)"];
     let parsed = latex_sources
         .into_iter()
         .map(|s| (s, from_latex(s)))
-        .chain(mathml_sources.into_iter().map(|s| (s, from_mathml(s))));
+        .chain(mathml_sources.into_iter().map(|s| (s, from_mathml(s))))
+        .chain(
+            intent_sources
+                .into_iter()
+                .map(|s| (s, mathema::from_latex_with(s, &intent))),
+        );
     for (index, (source, expr)) in parsed.enumerate() {
         let output = expr
             .unwrap()
