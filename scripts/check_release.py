@@ -12,7 +12,7 @@
         A run of .github/workflows/ci.yml for exactly this commit, started by
         a push or by workflow_dispatch, completed successfully with every job
         successful. A queued or running run is waited for, up to --wait
-        minutes (default 0). Needs the GitHub CLI with read access to Actions
+        minutes (default 0); a failed GitHub CLI call is retried meanwhile. Needs the GitHub CLI with read access to Actions
         (GH_TOKEN, or `gh auth login`); GH_REPO selects the repository. The
         default commit is HEAD.
 """
@@ -29,6 +29,10 @@ import time
 import tomllib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+# A transient GitHub API error while waiting for CI is retried this often.
+GH_ATTEMPTS = 4
+GH_RETRY_SECONDS = float(os.environ.get("CHECK_RELEASE_RETRY_SECONDS", 20))
 
 # Jobs of ci.yml a release depends on by name, so that renaming or dropping
 # one is a deliberate change here too. Every other job must succeed as well.
@@ -68,10 +72,12 @@ def check_versions(tag):
         fail("mathema must depend on the exact tagged mathema-fonts version")
 
     changelog = (ROOT / "CHANGELOG.md").read_text()
-    heading = re.search(rf"^## \[{re.escape(version)}\][^\n]*$", changelog, re.MULTILINE)
-    if heading is None:
+    headings = re.findall(rf"^## \[{re.escape(version)}\][^\n]*$", changelog, re.MULTILINE)
+    if not headings:
         fail(f"CHANGELOG.md has no heading for [{version}]")
-    line = heading.group(0)
+    if len(headings) > 1:
+        fail(f"CHANGELOG.md has {len(headings)} headings for [{version}]: {headings}")
+    line = headings[0]
     dated = re.fullmatch(rf"## \[{re.escape(version)}\] - (\d{{4}}-\d{{2}}-\d{{2}})", line)
     if dated is None:
         what = "still says Unreleased" if "unreleased" in line.lower() else "has no date"
@@ -83,11 +89,21 @@ def check_versions(tag):
     print(f"Versions and CHANGELOG.md heading match {tag} ({dated.group(1)})")
 
 
-def gh_json(*args):
-    result = subprocess.run(["gh", *args], capture_output=True, text=True)
-    if result.returncode != 0:
-        fail(f"gh {' '.join(args)} failed: {result.stderr.strip()}")
-    return json.loads(result.stdout)
+def gh_json(*args, attempts=1):
+    """The JSON output of `gh args`, trying up to `attempts` times."""
+    for attempt in range(1, attempts + 1):
+        result = subprocess.run(["gh", *args], capture_output=True, text=True)
+        if result.returncode == 0:
+            try:
+                return json.loads(result.stdout)
+            except json.JSONDecodeError as error:
+                problem = f"unreadable output: {error}"
+        else:
+            problem = result.stderr.strip()
+        if attempt < attempts:
+            print(f"gh {' '.join(args)} failed ({problem}); retrying", flush=True)
+            time.sleep(GH_RETRY_SECONDS)
+    fail(f"gh {' '.join(args)} failed: {problem}")
 
 
 def check_ci(commit, wait_minutes):
@@ -97,7 +113,8 @@ def check_ci(commit, wait_minutes):
     while True:
         runs = gh_json(
             "run", "list", "--workflow", "ci.yml", "--commit", commit, "--limit", "100",
-            "--json", "databaseId,event,status,conclusion,headSha,url",
+            "--json", "databaseId,event,status,conclusion,headSha,url,createdAt",
+            attempts=GH_ATTEMPTS,
         )
         # A pull_request run tests a merge of the branch into its base, not
         # this commit's tree, so only push and workflow_dispatch runs count.
@@ -105,13 +122,24 @@ def check_ci(commit, wait_minutes):
             run for run in runs
             if run["headSha"] == commit and run["event"] in ("push", "workflow_dispatch")
         ]
-        for run in runs:
-            if run["status"] == "completed" and run["conclusion"] == "success":
-                check_jobs(run)
+        # Newest first: a later successful run may pass the job check that an
+        # earlier one fails.
+        successful = sorted(
+            (run for run in runs if run["status"] == "completed" and run["conclusion"] == "success"),
+            key=lambda run: run["createdAt"],
+            reverse=True,
+        )
+        problems = []
+        for run in successful:
+            problem = job_problem(run)
+            if problem is None:
                 print(f"CI passed for {commit}: {run['url']}")
                 return
+            problems.append(problem)
         pending = [run for run in runs if run["status"] != "completed"]
         if not pending:
+            if problems:
+                fail("; ".join(problems))
             seen = ", ".join(f"{run['url']} ({run['conclusion']})" for run in runs) or "none"
             fail(
                 f"no successful ci.yml push or workflow_dispatch run for {commit} (runs: {seen}). "
@@ -124,15 +152,17 @@ def check_ci(commit, wait_minutes):
         time.sleep(60)
 
 
-def check_jobs(run):
-    jobs = gh_json("run", "view", str(run["databaseId"]), "--json", "jobs")["jobs"]
+def job_problem(run):
+    """Why the jobs of a successful run do not satisfy the gate, or None."""
+    jobs = gh_json("run", "view", str(run["databaseId"]), "--json", "jobs", attempts=GH_ATTEMPTS)["jobs"]
     failed = [f"{job['name']} ({job['conclusion']})" for job in jobs if job["conclusion"] != "success"]
     if failed:
-        fail(f"{run['url']} has jobs that did not succeed: {', '.join(failed)}")
+        return f"{run['url']} has jobs that did not succeed: {', '.join(failed)}"
     names = {job["name"] for job in jobs}
     missing = [name for name in REQUIRED_JOBS if name not in names]
     if missing:
-        fail(f"{run['url']} lacks required jobs: {', '.join(missing)}")
+        return f"{run['url']} lacks required jobs: {', '.join(missing)}"
+    return None
 
 
 def main():

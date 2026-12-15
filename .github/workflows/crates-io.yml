@@ -31,11 +31,13 @@ jobs:
   # The tag push does not start ci.yml, and this workflow runs only part of
   # it. Publishing therefore requires a successful ci.yml run (every job,
   # Miri, fuzz smoke, external compatibility and renderer goldens included)
-  # for exactly the tagged commit. A queued or running run is waited for.
+  # for exactly the tagged commit. A queued or running run is waited for, up
+  # to 340 minutes: Miri alone takes 2.5 to 4 hours, and 360 minutes is the
+  # hosted-runner limit for a job.
   ci-gate:
     name: Require full CI for the tagged commit
     runs-on: ubuntu-latest
-    timeout-minutes: 130
+    timeout-minutes: 355
     permissions:
       contents: read
       actions: read
@@ -58,7 +60,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           COMMIT: ${{ steps.commit.outputs.commit }}
-        run: python3 scripts/check_release.py ci --commit "$COMMIT" --wait 120
+        run: python3 scripts/check_release.py ci --commit "$COMMIT" --wait 340
 
   verify:
     name: Verify the tagged source and packages
