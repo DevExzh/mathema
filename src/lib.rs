@@ -24,14 +24,49 @@
 //! let _mathml = result.to_mathml().unwrap();
 //! let _omml = result.to_omml().unwrap();
 //!
-//! // Ask a one-shot conversion to report both reader and writer diagnostics.
-//! let (_unicode_math, diagnostics) = mathema::convert_with_diagnostics(
-//!     r"\colorbox{red}{x}",
+//! ```
+//!
+//! ## Fidelity: a successful conversion is not necessarily lossless
+//!
+//! Mathema converts a broad subset of each format. A destination that cannot
+//! express a construct approximates or drops it and reports a diagnostic;
+//! `Ok` alone does not mean nothing was lost. Production code should use a
+//! diagnostics-returning route ([`convert_with_diagnostic_records`],
+//! [`ConvertResult::diagnostics_for`], or the `to_*_with_diagnostics`
+//! methods) and decide what each loss means for it:
+//!
+//! ```
+//! use mathema::{DiagnosticCode, DiagnosticKind, DiagnosticPhase, Format};
+//!
+//! let (unicode_math, records) = mathema::convert_with_diagnostic_records(
+//!     r"\colorbox{yellow}{x}",
 //!     Format::LaTeX,
 //!     Format::UnicodeMath,
 //! ).unwrap();
-//! assert!(!diagnostics.is_empty());
+//! for record in &records {
+//!     // Stable, machine-readable codes and phases for logs and policies.
+//!     let _ = (record.code.as_str(), record.phase.as_str(), &record.message);
+//! }
+//! // For example: quarantine output when a writer dropped or approximated
+//! // something visible.
+//! let lossy = records.iter().any(|record| {
+//!     record.phase == DiagnosticPhase::Write
+//!         && record.code == DiagnosticCode::TargetLoss
+//!         && record.kind == DiagnosticKind::Warning
+//! });
+//! assert!(lossy, "UnicodeMath dropped the box colour: {unicode_math}");
 //! ```
+//!
+//! The [fidelity matrix] lists, for each construct family and destination,
+//! what is kept, approximated, dropped or rejected, and is checked by the
+//! test suite.
+//!
+//! **MathML profiles.** The default [`MathmlProfile::RoundTrip`] output keeps
+//! private metadata for Mathema and MathJax round trips. It is not the
+//! profile for strict MathML 3 consumers. Use [`MathmlOptions::standard`]
+//! for those; it never writes MathML 4 `intent` (see [`MathmlProfile`]).
+//!
+//! [fidelity matrix]: https://github.com/DevExzh/mathema/blob/main/docs/fidelity.md
 //!
 //! ## Feature flags
 //!
@@ -57,6 +92,20 @@
 //! `Config::with_source_ranges` enables conservative source byte ranges on
 //! compact nodes for editing clients.
 //!
+//! These guarantees cover the checked entry points: the readers, writers,
+//! converters and renderers, which validate caller-built trees first. Some
+//! low-level APIs instead trust their arguments and can panic or recurse
+//! deeply on arbitrary values: [`AstArena`]'s indexing methods
+//! ([`node`](AstArena::node), [`node_mut`](AstArena::node_mut),
+//! [`children`](AstArena::children), [`str_val`](AstArena::str_val); use
+//! the `try_*` forms for unverified handles); the derived `Clone`, `Debug`
+//! and `PartialEq` of a [`MathNode`] or [`MathExpr`], and the `Drop` of a
+//! lone `MathNode`, which recurse once per level (check an
+//! application-built tree with [`ast::validate_ast_depth`] first; a
+//! `MathExpr` drops iteratively); and the layout and emit internals under
+//! `render`. See
+//! [Limits and resources](https://github.com/DevExzh/mathema/blob/main/docs/limits.md#application-built-asts).
+//!
 //! Rendering uses embedded-outline SVG by default when the `render` feature is
 //! enabled.
 // The render types exist only with `render`; link them only when they do, so
@@ -70,6 +119,14 @@
     doc = " Its `SvgMode` and `SvgOptions` choose between outline and client-font text SVG."
 )]
 #![deny(missing_docs)]
+
+// The Rust examples of the README and the fidelity document compile as doc tests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme_doctests {}
+#[cfg(doctest)]
+#[doc = include_str!("../docs/fidelity.md")]
+mod fidelity_doctests {}
 
 pub mod ast;
 pub mod convert;

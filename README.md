@@ -20,8 +20,32 @@ let omml  = result.to_omml().unwrap();
 let umath = result.to_unicode_math().unwrap();
 ```
 
-More examples, including diagnostics and OMML for Word or PowerPoint, are in
-the [library guide](docs/library.md).
+A successful conversion is **not necessarily lossless**: each format keeps,
+approximates or drops constructs the others cannot express. In production,
+use a diagnostics-returning route and decide what each loss means for you:
+
+```rust
+use mathema::{DiagnosticCode, DiagnosticKind, Format};
+
+let (umath, records) = mathema::convert_with_diagnostic_records(
+    r"\colorbox{yellow}{x}",
+    Format::LaTeX,
+    Format::UnicodeMath,
+).unwrap();
+for record in &records {
+    // Stable codes: `target_loss` is a writer loss, `undefined_command`,
+    // `reader_interpretation` and `reader_recovery` come from the reader.
+    eprintln!("{} {:?}: {}", record.code.as_str(), record.kind, record.message);
+}
+let lossy = records
+    .iter()
+    .any(|r| r.code == DiagnosticCode::TargetLoss && r.kind == DiagnosticKind::Warning);
+assert!(lossy, "the box colour of {umath} was dropped");
+```
+
+The [fidelity matrix](docs/fidelity.md) lists what each destination keeps,
+approximates or drops. More examples, including OMML for Word or PowerPoint,
+are in the [library guide](docs/library.md).
 
 ## Supported formats
 
@@ -36,7 +60,11 @@ the [library guide](docs/library.md).
 | PNG | -- | Yes (`raster`) |
 | JPEG | -- | Yes (`raster`) |
 
-Details for each format are in [Formats](docs/formats.md).
+Details for each format are in [Formats](docs/formats.md). Read and write
+support is for a broad subset of each format, not lossless conversion; see
+[Feature support and fidelity](docs/fidelity.md). Default MathML output keeps
+private round-trip metadata; use the Standard profile
+(`MathmlOptions::standard()`) for consumers that validate MathML 3.
 
 ## Features
 
@@ -74,6 +102,7 @@ runtime. [Build instructions and examples](wasm/README.md)
 ## Documentation
 
 - [Library guide](docs/library.md): conversion API, diagnostics, colors, source ranges
+- [Feature support and fidelity](docs/fidelity.md): what each destination keeps, approximates or drops; MathML profiles
 - [Formats](docs/formats.md): MathML, MTEF and OMML details
 - [Limits and resources](docs/limits.md): input limits, request control, output budgets, caches
 - [CLI guide](docs/cli.md): commands, file handling, exit codes

@@ -2,6 +2,9 @@
 
 [Back to README](../README.md)
 
+What each destination keeps, approximates or drops is in the
+[fidelity matrix](fidelity.md).
+
 | Format | Read | Write |
 |---|---|---|
 | LaTeX | Yes | Yes |
@@ -25,6 +28,12 @@ in [LaTeX output](latex-output.md).
 
 Input accepts both Presentation and Content MathML (Content is lowered to
 Presentation on read); output emits **Presentation MathML only**.
+
+The default `MathmlProfile::RoundTrip` output keeps private `data-*`
+metadata for Mathema and MathJax round trips and is not the profile for
+strict MathML 3 consumers. Use `MathmlOptions::standard()`
+(`--mathml-profile standard`) for those; it never writes MathML 4 `intent`.
+See [MathML profiles](fidelity.md#mathml-profiles).
 
 ## OMML
 

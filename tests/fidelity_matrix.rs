@@ -8,10 +8,9 @@
 //! silent cell has no diagnostic at all. A writer change that adds, removes
 //! or rewords a loss therefore fails here until the document is updated.
 
-use mathema::writer::mathml::MathmlOptions;
 use mathema::{
-    Config, ConvertResult, DiagnosticCode, DiagnosticKind, DiagnosticPhase, from_latex_with,
-    from_mathml_with, from_mtef_bytes_with,
+    Config, ConvertResult, DiagnosticCode, DiagnosticKind, DiagnosticPhase, MathmlOptions,
+    from_latex_with, from_mathml_with, from_mtef_bytes_with,
 };
 
 /// The destination columns of the matrix, in document order.
