@@ -1,6 +1,7 @@
 //! MTEF in OLE compound files (CFB): the `oleObject*.bin` an Office document
-//! embeds, real ones from `tests/fixtures/mtef-ole/` and containers built
-//! here, including damaged and hostile ones.
+//! embeds, stored ones from `tests/fixtures/mtef-ole/` (one from a real
+//! document, two built by `tests/fixtures/mtef/synthetic.py`) and containers
+//! built here, including damaged and hostile ones.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -28,21 +29,21 @@ fn message(error: Error) -> String {
     error.to_string()
 }
 
-// ── Real containers ────────────────────────────────────────────────────
+// ── Stored containers ────────────────────────────────────────────────────
 
 #[test]
-fn real_containers_read_like_their_streams() {
+fn stored_containers_read_like_their_streams() {
     let cases = [
         ("govdocs-docx-oleobject.bin", "Equation Native", r"\geq"),
         (
-            "govdocs-pptx-oleobject.bin",
+            "synthetic-equation-native-object.bin",
             "Equation Native",
-            r"I(x)= I_{\max}\cdot \exp \left( -\frac{x^{2}}{2\sigma_I^{2}} \right)",
+            r"f(x)= \exp \left( -\frac{x}{2} \right)",
         ),
         (
-            "govdocs-ppt-ole1-equation.bin",
+            "synthetic-ole1-equation.bin",
             "\u{1}Ole10Native",
-            r"\delta_j= \rho w_j- \rho_{0}w_{0j};j= 1,2,3",
+            r"s_i= 2{t}_i+ u_{1i};i= 1,2",
         ),
     ];
     for (name, stream, latex) in cases {
@@ -73,7 +74,7 @@ fn real_containers_read_like_their_streams() {
 
 #[test]
 fn an_ole1_buffer_reports_its_slack() {
-    let bytes = fixture("mtef-ole/govdocs-ppt-ole1-equation.bin");
+    let bytes = fixture("mtef-ole/synthetic-ole1-equation.bin");
     let result = from_mtef_bytes(&bytes).unwrap();
     assert!(
         result
@@ -81,7 +82,7 @@ fn an_ole1_buffer_reports_its_slack() {
             .iter()
             .any(|d| d.kind == DiagnosticKind::Warning
                 && d.message
-                    .contains("ignored 51 bytes of OLE 1 buffer leftovers")),
+                    .contains("ignored 41 bytes of OLE 1 buffer leftovers")),
         "{:?}",
         result.diagnostics()
     );
@@ -92,11 +93,11 @@ fn an_ole1_buffer_reports_its_slack() {
 }
 
 #[test]
-fn every_byte_of_a_real_container_can_be_damaged() {
+fn every_byte_of_a_stored_container_can_be_damaged() {
     for name in [
         "govdocs-docx-oleobject.bin",
-        "govdocs-pptx-oleobject.bin",
-        "govdocs-ppt-ole1-equation.bin",
+        "synthetic-equation-native-object.bin",
+        "synthetic-ole1-equation.bin",
     ] {
         let original = fixture(&format!("mtef-ole/{name}"));
         for at in 0..original.len() {
@@ -1176,7 +1177,7 @@ fn listing_honours_the_request_control() {
 
 #[test]
 fn every_listed_equation_reads_as_the_container_would() {
-    let bytes = fixture("mtef-ole/govdocs-ppt-ole1-equation.bin");
+    let bytes = fixture("mtef-ole/synthetic-ole1-equation.bin");
     let equation = &MtefReader::ole_equations(&bytes).unwrap()[0];
     let parsed = MtefReader::parse_ole_equation(equation, &Config::default()).unwrap();
     assert!(!parsed.expr.nodes.is_empty());
@@ -1202,10 +1203,10 @@ fn leftovers_at(result: &mathema::ConvertResult) -> Option<usize> {
 
 #[test]
 fn a_damaged_ole1_equation_never_loses_content_silently() {
-    // Zero each byte of a real OLE 1 equation in turn: an END too early
+    // Zero each byte of a stored OLE 1 equation in turn: an END too early
     // leaves the rest of the equation after it, which Strict mode must not
     // take for leftovers.
-    let bytes = fixture("mtef-ole/govdocs-ppt-ole1-equation.bin");
+    let bytes = fixture("mtef-ole/synthetic-ole1-equation.bin");
     let data = MtefReader::ole_equations(&bytes).unwrap()[0].data.clone();
     let original = leftovers_at(&from_mtef_bytes(&ole1_object(&data).bytes).unwrap()).unwrap();
     for at in 5..original {
