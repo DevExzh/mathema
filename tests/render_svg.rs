@@ -351,6 +351,7 @@ fn public_heap_and_compact_smallmatrix_layouts_agree() {
 /// stretchy-delimiter target height against cross-engine f64 noise). The gate now
 /// asserts full agreement, so any new divergence is caught immediately.
 #[test]
+#[ignore = "needs the local corpora tests/data/katex_corpus.json and tests/data/formulas.json"]
 fn legacy_vs_arena_render_divergence_baseline() {
     use mathema::CompactExpr;
     use mathema::ast::DisplayStyle;
@@ -359,21 +360,20 @@ fn legacy_vs_arena_render_divergence_baseline() {
     const EXPECTED_CHECKED: usize = 135;
     const EXPECTED_DIVERGENCES: usize = 0;
 
+    // Not in the repository: a missing corpus fails the (ignored) test.
     let corpora = ["tests/data/katex_corpus.json", "tests/data/formulas.json"];
-    if corpora.iter().any(|p| !std::path::Path::new(p).exists()) {
-        println!("skipping: one or more render corpus files are not present");
-        return;
+    for path in corpora {
+        assert!(
+            std::path::Path::new(path).is_file(),
+            "{path} is missing: this local corpus is not in the repository (see CONTRIBUTING.md)"
+        );
     }
 
     let opts = RenderOptions::default();
     let mut checked = 0usize;
     let mut mismatches: Vec<String> = Vec::new();
 
-    for path in ["tests/data/katex_corpus.json", "tests/data/formulas.json"] {
-        if !std::path::Path::new(path).exists() {
-            println!("skipping {path}: corpus not present");
-            continue;
-        }
+    for path in corpora {
         let data = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read {path}: {e}"));
         let arr: Vec<serde_json::Value> = serde_json::from_str(&data).unwrap();
         for v in &arr {

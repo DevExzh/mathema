@@ -120,12 +120,23 @@ fn portable_unfilled_frame_preserves_inherited_ink_on_reread() {
     }
 }
 
+/// Panics unless `pdflatex` runs. The tests that compile with it are
+/// ignored by default; `scripts/external_compat.sh` (the CI external
+/// compatibility job) runs them with `--include-ignored`.
+fn require_pdflatex() {
+    assert!(
+        Command::new("pdflatex")
+            .arg("--version")
+            .output()
+            .is_ok_and(|output| output.status.success()),
+        "pdflatex is not installed"
+    );
+}
+
 #[test]
+#[ignore = "needs pdflatex; scripts/external_compat.sh runs it"]
 fn portable_colored_math_compiles_and_reimports() {
-    let probe = Command::new("pdflatex").arg("--version").output();
-    if probe.is_err() {
-        return;
-    }
+    require_pdflatex();
 
     let config = Config::default().with_latex_profile(LatexProfile::PdfLaTeX);
     for input in [
@@ -172,10 +183,9 @@ fn portable_colored_math_compiles_and_reimports() {
 }
 
 #[test]
+#[ignore = "needs pdflatex; scripts/external_compat.sh runs it"]
 fn portable_profile_compiles_unicode_math_alphabets() {
-    if Command::new("pdflatex").arg("--version").output().is_err() {
-        return;
-    }
+    require_pdflatex();
     let config = Config::default().with_latex_profile(LatexProfile::PdfLaTeX);
     let directory = tempfile::tempdir().expect("temporary LaTeX directory");
     for input in ["𝔤", "𝖠𝖡𝖢𝖣", "𝚌𝚘𝚍𝚎", "𝐯", "𝕮", "𝜶", "𝝏", "𝜶x", "ℕ⊂ℤ⊂ℚ⊂ℝ"]

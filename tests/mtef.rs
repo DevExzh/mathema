@@ -254,13 +254,14 @@ fn mathtype_alphabets_and_spaces_decode_without_private_use_or_replacement_chara
 }
 
 /// Decode every `.bin` file of the directory named by `MATHEMA_MTEF_CORPUS`
-/// in Strict mode; none may fail or come out empty.
+/// in Strict mode; none may fail or come out empty. The corpus is local (it
+/// is not redistributable), so the test is ignored by default and fails when
+/// run without it.
 #[test]
+#[ignore = "needs a local MTEF corpus named by MATHEMA_MTEF_CORPUS"]
 fn corpus() {
-    let Some(dir) = std::env::var_os("MATHEMA_MTEF_CORPUS") else {
-        eprintln!("MATHEMA_MTEF_CORPUS is not set; skipping the MTEF corpus run");
-        return;
-    };
+    let dir = std::env::var_os("MATHEMA_MTEF_CORPUS")
+        .expect("set MATHEMA_MTEF_CORPUS to a directory of MTEF .bin files");
     let mut files: Vec<_> = std::fs::read_dir(&dir)
         .unwrap_or_else(|e| panic!("cannot read {}: {e}", Path::new(&dir).display()))
         .map(|entry| entry.unwrap().path())

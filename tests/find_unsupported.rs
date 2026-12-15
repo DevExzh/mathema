@@ -70,14 +70,22 @@ fn extract_svg_text_content(svg: &str) -> Vec<String> {
     texts
 }
 
+/// The local third-party corpus at `path`, which is not in the repository.
+/// The tests that read one are `#[ignore]`d; run with `--ignored` once it is
+/// in place. A missing corpus then fails the test instead of passing it.
+fn local_corpus(path: &str) -> &str {
+    assert!(
+        std::path::Path::new(path).is_file(),
+        "{path} is missing: this local corpus is not in the repository (see CONTRIBUTING.md)"
+    );
+    path
+}
+
 #[cfg(feature = "render")]
 #[test]
+#[ignore = "needs the local corpus tests/data/formulas.json"]
 fn find_unsupported_commands() {
-    let path = "tests/data/formulas.json";
-    if !std::path::Path::new(path).exists() {
-        println!("skipping {path}: corpus not present");
-        return;
-    }
+    let path = local_corpus("tests/data/formulas.json");
     let data = std::fs::read_to_string(path).expect("Failed to read formulas.json");
     let formulas = parse_formulas(&data);
 
@@ -330,6 +338,7 @@ fn unsupported_commands_in(path: &str) -> (BTreeSet<String>, Vec<(String, String
 /// a command gains real support, remove it from `KNOWN_UNSUPPORTED`; the test
 /// then guards against regressing it. The baseline must only shrink.
 #[test]
+#[ignore = "needs the local corpus tests/data/katex_corpus.json"]
 fn katex_corpus_no_new_unsupported_commands() {
     // Commands the corpus currently reports as undefined. Keep sorted.
     // These are custom macro names used by a handful of corpus fixtures, not
@@ -338,11 +347,7 @@ fn katex_corpus_no_new_unsupported_commands() {
         "endExp", "err", "fracerr", "sqrterr", "startExp", "suberr", "superr",
     ];
 
-    let corpus = "tests/data/katex_corpus.json";
-    if !std::path::Path::new(corpus).exists() {
-        println!("skipping {corpus}: corpus not present");
-        return;
-    }
+    let corpus = local_corpus("tests/data/katex_corpus.json");
     let allow: BTreeSet<&str> = KNOWN_UNSUPPORTED.iter().copied().collect();
     let (found, parse_failures) = unsupported_commands_in(corpus);
 
@@ -378,12 +383,9 @@ fn katex_corpus_no_new_unsupported_commands() {
 /// The full corpus must render to SVG without error (no panics, no `Err`).
 #[cfg(feature = "render")]
 #[test]
+#[ignore = "needs the local corpus tests/data/katex_corpus.json"]
 fn katex_corpus_renders_without_error() {
-    let corpus = "tests/data/katex_corpus.json";
-    if !std::path::Path::new(corpus).exists() {
-        println!("skipping {corpus}: corpus not present");
-        return;
-    }
+    let corpus = local_corpus("tests/data/katex_corpus.json");
     let data = std::fs::read_to_string(corpus).expect("read {corpus}");
     let formulas = parse_formulas(&data);
 

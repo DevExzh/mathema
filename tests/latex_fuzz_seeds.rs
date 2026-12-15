@@ -9,8 +9,29 @@ fn fuzz(path: &str) -> std::path::PathBuf {
         .join(path)
 }
 
+/// Whether this is the published crate, which leaves `fuzz/` out. Cargo
+/// adds `Cargo.toml.orig` to every package it builds.
+fn packaged() -> bool {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("Cargo.toml.orig")
+        .is_file()
+}
+
+/// The contents of `path` under `fuzz/`, or `None` in the published crate
+/// (with a SKIPPED line). In a checkout a missing file fails the test.
+fn read_fuzz(path: &str) -> Option<std::fs::ReadDir> {
+    match std::fs::read_dir(fuzz(path)) {
+        Ok(entries) => Some(entries),
+        Err(_) if packaged() => {
+            println!("SKIPPED: fuzz/{path} is not in the published crate");
+            None
+        },
+        Err(error) => panic!("fuzz/{path}: {error}"),
+    }
+}
+
 fn seeds(format: &str) -> Vec<(String, String)> {
-    let Ok(entries) = std::fs::read_dir(fuzz("seeds").join(format)) else {
+    let Some(entries) = read_fuzz(&format!("seeds/{format}")) else {
         return Vec::new();
     };
     let mut seeds: Vec<_> = entries
@@ -20,6 +41,7 @@ fn seeds(format: &str) -> Vec<(String, String)> {
             (name, std::fs::read_to_string(&path).unwrap())
         })
         .collect();
+    assert!(!seeds.is_empty(), "fuzz/seeds/{format} holds no seeds");
     seeds.sort();
     seeds
 }
@@ -60,8 +82,13 @@ fn seeds_of_other_formats_are_written_as_latex() {
 /// Every environment of the dictionary is in a seed.
 #[test]
 fn seeds_hold_every_environment() {
-    let Ok(dictionary) = std::fs::read_to_string(fuzz("dict/latex.dict")) else {
-        return;
+    let dictionary = match std::fs::read_to_string(fuzz("dict/latex.dict")) {
+        Ok(dictionary) => dictionary,
+        Err(_) if packaged() => {
+            println!("SKIPPED: fuzz/dict/latex.dict is not in the published crate");
+            return;
+        },
+        Err(error) => panic!("fuzz/dict/latex.dict: {error}"),
     };
     let seeds: String = seeds("latex")
         .into_iter()

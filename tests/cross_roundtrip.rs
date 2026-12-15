@@ -210,12 +210,18 @@ fn growth_repro_is_converted_on_every_route() {
 }
 
 /// The committed LaTeX fuzzing seeds, which are left out of the published
-/// crate.
+/// crate (Cargo adds `Cargo.toml.orig` to every package). A checkout without
+/// them fails.
 #[test]
 fn seeds_settle() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fuzz/seeds/latex");
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let entries = match std::fs::read_dir(root.join("fuzz/seeds/latex")) {
+        Ok(entries) => entries,
+        Err(_) if root.join("Cargo.toml.orig").is_file() => {
+            println!("SKIPPED: fuzz/seeds/latex is not in the published crate");
+            return;
+        },
+        Err(error) => panic!("fuzz/seeds/latex: {error}"),
     };
     for entry in entries {
         let path = entry.unwrap().path();

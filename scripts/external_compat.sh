@@ -30,7 +30,7 @@ fi
 # The checked-in profile test uses Config::with_latex_profile with the public
 # PdfLaTeX profile. It compiles ordinary, mixed, hexadecimal, nested, boxed,
 # script, fraction, and colored expressions with the declared package set.
-cargo test --quiet --locked --test latex_profile -- --nocapture
+cargo test --quiet --locked --test latex_profile -- --include-ignored --nocapture
 
 # The MathML profile test uses ConvertResult::to_mathml_with_options with the
 # schema-oriented MathML 3 profile. The ordinary CLI route intentionally keeps

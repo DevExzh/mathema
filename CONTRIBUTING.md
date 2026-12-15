@@ -45,6 +45,31 @@ cargo deny check                   # licences, bans, sources and advisories (den
 a dependency. The licence list in `deny.toml` matches the current dependency
 tree, so a dependency with a new licence needs a deliberate addition there.
 
+### Required and optional test data
+
+A green run must not imply coverage that did not run. A test whose data is
+in the repository or provided by CI fails when that data is missing. A test
+whose data is local is `#[ignore]`d with a reason naming the data, so
+`cargo test` reports it as ignored, and it fails when run with `--ignored`
+without that data.
+
+| Test | Data | Class |
+| --- | --- | --- |
+| `tests/*_fixtures.rs`, `tests/mtef.rs`, `tests/mtef_ole.rs` | `tests/fixtures/` (left out of the crate archive, with the test targets) | Required |
+| `cross_roundtrip::seeds_settle`, `tests/latex_fuzz_seeds.rs` | `fuzz/seeds/`, `fuzz/dict/` | Required in a checkout; prints `SKIPPED` only in the extracted crate, which has no `fuzz/` (detected by Cargo's `Cargo.toml.orig`) |
+| `latex_profile::portable_*` | `pdflatex` | Required in CI: ignored by default, run by `scripts/external_compat.sh` with `--include-ignored` |
+| `mathml_profile::standard_profile_validates_with_external_mathml_schema`, `omml_fixtures::writer_output_validates_against_omml_xsd` | `xmllint`, `MATHEMA_MATHML_XSD`, `MATHEMA_OMML_XSD`, `MATHEMA_XML_XSD` | Required in CI: ignored by default, run by `scripts/external_compat.sh` |
+| `find_unsupported::{find_unsupported_commands, katex_corpus_no_new_unsupported_commands, katex_corpus_renders_without_error}`, `render_svg::legacy_vs_arena_render_divergence_baseline`, `visual_regression::render_third_party_visual_fixture_pngs` | `tests/data/katex_corpus.json`, `tests/data/formulas.json` (third-party, not in the repository) | Optional, local: ignored |
+| `mtef::corpus` | a directory of MTEF `.bin` files named by `MATHEMA_MTEF_CORPUS` (not redistributable) | Optional, local: ignored |
+
+Run an optional test with its data in place, for example
+`cargo test --features render --test find_unsupported -- --ignored` or
+`MATHEMA_MTEF_CORPUS=/path/to/bins cargo test --test mtef -- --ignored corpus`.
+Property tests that assert only on inputs a step accepts reject or count
+the other inputs and fail when too few are checked, so they cannot pass
+vacuously. `tests/proptest_roundtrip.rs` fails when `MathNode` gains a
+variant that its generator neither builds nor excludes with a reason.
+
 Fuzz targets live in `fuzz/`, one per reader (`cargo +nightly fuzz run
 fuzz_latex`). A crash or slow input found by fuzzing becomes a fixture under
 `tests/fixtures/` with a regression test.

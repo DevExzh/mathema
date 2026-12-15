@@ -15,10 +15,10 @@ struct Formula {
 
 fn load_formulas() -> Vec<Formula> {
     let path = "tests/data/formulas.json";
-    if !Path::new(path).exists() {
-        println!("skipping {path}: corpus not present");
-        return Vec::new();
-    }
+    assert!(
+        Path::new(path).is_file(),
+        "{path} is missing: this local corpus is not in the repository (see CONTRIBUTING.md)"
+    );
     let data = fs::read_to_string(path).expect("tests/data/formulas.json should exist");
     let values: Vec<serde_json::Value> =
         serde_json::from_str(&data).expect("formulas.json should be valid JSON");
@@ -45,7 +45,7 @@ fn escape_html(text: &str) -> String {
 }
 
 #[test]
-#[ignore = "generates the full third-party visual fixture PNG set"]
+#[ignore = "generates the full third-party visual fixture PNG set from the local corpus tests/data/formulas.json"]
 fn render_third_party_visual_fixture_pngs() {
     let formulas = load_formulas();
     let output_dir = Path::new("tests/data/output");
