@@ -47,6 +47,8 @@ const COLOR_DEF: u8 = 16;
 /// Distinct colours written before further ones are dropped.
 const MAX_COLORS: usize = 4096;
 const SYMBOL_SIZE_LOSS: &str = "symbol sizes of characters were dropped";
+const ROW_SPACING_LOSS: &str =
+    "MTEF has no row spacing (\\jot, \\arraystretch); rows are read back at the default spacing";
 const V3_COLOR_LOSS: &str = "MTEF 3 has no colours; the content was written without colour";
 /// The typesize records FULL (10) to SUBSYM (14) are 10 + the typesize.
 const TYPESIZE_BASE: u8 = 10;
@@ -3049,7 +3051,13 @@ impl<'a> Encoder<'a> {
         let above_below = match limits {
             LimitStyle::AboveBelow => true,
             LimitStyle::SubSup => false,
-            LimitStyle::Default => !chars::is_integral(op),
+            // MTEF limits do not move with the style: they are written where
+            // TeX sets them in this style, beside the sign outside display
+            // style, and read back there.
+            LimitStyle::Default => {
+                !chars::is_integral(op)
+                    && (self.math_style.is_display() || (sub.is_none() && sup.is_none()))
+            },
         };
         self.nary_template(size, op, sub, sup, Some(body), above_below, id)
     }
@@ -3467,6 +3475,7 @@ impl<'a> Encoder<'a> {
         let rows = self.arena.children(cells);
         let (exported, halign, _) = self.column_align(col_aligns, rows, 1);
         self.note_array_padding(array_style, false);
+        self.note_row_spacing(id);
         self.need(size);
         self.tag(PILE, 0);
         self.out.push(halign);
@@ -3508,6 +3517,7 @@ impl<'a> Encoder<'a> {
             )));
         };
         let (exported, h_just, has_overrides) = self.column_align(col_aligns, cells, cols);
+        self.note_row_spacing(id);
         let column_rules = if has_overrides {
             self.column_partition_rules(col_seps, cells, cols)
         } else {
@@ -3543,6 +3553,23 @@ impl<'a> Encoder<'a> {
         }
         self.end();
         Ok(())
+    }
+
+    /// MTEF piles and matrices have no row spacing of their own: `\jot`
+    /// (`aligned`, `gathered`, `cases`) and `\arraystretch` are not written.
+    fn note_row_spacing(&mut self, id: NodeId) {
+        let CompactNode::Array {
+            arraystretch_pct,
+            add_jot,
+            ..
+        } = *self.arena.node(id)
+        else {
+            return;
+        };
+        let stretch = self.arena.arraystretch_value(id, arraystretch_pct);
+        if add_jot || (stretch - 1.0).abs() > f64::EPSILON {
+            self.lose(ROW_SPACING_LOSS);
+        }
     }
 
     fn note_array_padding(&mut self, padded: bool, ruled: bool) {

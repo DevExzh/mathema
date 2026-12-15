@@ -1525,6 +1525,16 @@ impl<'a> Emitter<'a> {
         if let Some((op, sub, sup)) = movable_integral(self.arena, id) {
             return self.movable_integral_nary(op, sub, sup, fmt);
         }
+        if let CompactNode::Operator { name, .. } = node
+            && !crate::unicode::symbols::is_operator_command(self.arena.str_val(name))
+        {
+            // The reader knows TeX's own names in an upright run; any other
+            // name reads back as upright letters, without the operator's
+            // spacing.
+            self.loss(
+                "OMML has no operator-name object; a name TeX does not define (\\operatorname) was written as upright text and is read back without the operator's spacing",
+            );
+        }
         match node {
             CompactNode::Number(sid) => self.leaf(sid, Leaf::Number, fmt),
             CompactNode::Identifier(sid) => self.leaf(sid, Leaf::Identifier, fmt),
