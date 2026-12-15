@@ -4125,7 +4125,8 @@ where
 // `:function` is defined only for the head of an application (MathML 4
 // §5.3, "Applicability: intent function head"); on the name alone it means
 // nothing, so the `mrow` that holds both is what carries it. The reader
-// reads such an `mrow` back as its two children.
+// reads such an `mrow` back as its two children. The standard profile is
+// MathML 3 and writes none (`write_with_options_validated`).
 
 /// The `intent` of the `mrow` around a function and its argument.
 pub(crate) const FUNCTION_INTENT: &str = "$f:function($x)";
