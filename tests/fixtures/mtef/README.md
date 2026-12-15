@@ -91,10 +91,10 @@ that read the original now read the replacement and check the same behaviour.
 | `synthetic-v4-embellishments.bin` (OLE) | 4, Mac, MathType 3.7 | dot, double-dot and bar embellishments without the MTEF 3 zero byte, angle brackets | `v4-embellishments.bin` |
 | `synthetic-v4-hbar-root.bin` (OLE) | 4, Mac, MathType 3.7 | MT Extra `ℏ` (0x68), root, fence, scripts | `v4-hbar-root.bin` |
 | `synthetic-v5-bare-space-codes.bin` (OLE) | 5, MathType 5.0 | Spacing-style characters written as the bare codes 2 and 4; an explicit font defined inside the equation | `govdocs-v5-bare-space-codes.bin` |
-| `synthetic-v5-defined-styles.bin` (OLE) | 5, MathType 4.0 | EQN_PREFS with bold text, functions, numbers, symbols and upper-case Greek and bold italic variables and Greek; COLOR_DEF and COLOR; SIZE with 16-bit and 8-bit deltas | `govdocs-v5-defined-styles.bin` |
-| `synthetic-v5-fraktur.bin` (OLE) | 5, MathType 5.2 | Euclid Fraktur letter as MTCode U+F00B with font position `L` | `govdocs-v5-fraktur.bin` |
+| `synthetic-v5-defined-styles.bin` (OLE) | 5, MathType 4.0 | EQN_PREFS with bold text, functions, numbers, symbols and upper-case Greek and bold italic variables and Greek; COLOR_DEF and COLOR; SIZE with 16-bit and 8-bit deltas; Spacing-style U+EF02; a parenthesis fence; an MT Extra `ℏ` | `govdocs-v5-defined-styles.bin` |
+| `synthetic-v5-fraktur.bin` (OLE) | 5, MathType 5.2 | Euclid Fraktur letter as MTCode U+F00B with font position `L`; a `(` in the same font | `govdocs-v5-fraktur.bin` |
 | `synthetic-v5-line-ruler.bin` (OLE) | 5, MathType 5.2 | LINE with `mtefOPT_LP_RULER`, its tab stop written without a RULER tag | `govdocs-v5-line-ruler.bin` |
-| `synthetic-v5-script.bin` (OLE) | 5, MathType 5.2 | Euclid Math One letter as MTCode U+F103 with font position `D` | `govdocs-v5-script.bin` |
+| `synthetic-v5-script.bin` (OLE) | 5, MathType 5.2 | Euclid Math One letter as MTCode U+F103 with font position `D`; Spacing-style U+EF05; an MT Extra `∼` | `govdocs-v5-script.bin` |
 | `synthetic-v5-symbol-arrow-extension.bin` (OLE) | 5, MathType 5.2 | Symbol-font arrow extension written as Adobe's U+F8E6; subscripts set by typesize records | `govdocs-v5-symbol-arrow-extension.bin` |
 
 The pictures of the replaced equations confirmed some of the readings these

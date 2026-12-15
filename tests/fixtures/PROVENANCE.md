@@ -35,8 +35,9 @@ Each directory's README gives the details for its files.
 
 The fuzzer inputs in `mtef-sizes/` and `mtef-writer/` started from the MTEF
 fixtures. Their longest byte runs shared with the replaced govdocs1 files
-(at most 34 bytes) were checked on 2026-12-15. These runs are header fields,
-zeros and MathType preference values. They contain no equation content.
+were checked on 2026-12-15: no shared run goes beyond header fields, zero
+padding, fill bytes and MathType preference values (apart from runs of zeros
+or `FF`, the longest is 34 bytes). They contain no equation content.
 
 ## govdocs1 review
 
@@ -102,25 +103,27 @@ Result: 14 A, 17 B.
 
 "Properties" quotes the company or organisation the document's properties or
 title page give. Individuals' names are left out. "Host" is the host of the
-download URL in `dump.sql`.
+download URL in `dump.sql`. "Equation" shows the content of a kept file and
+only describes that of a replaced one. The replaced files remain in the
+repository's history before this review.
 
 | Fixture | Source member | Host | Document (properties) | Equation | Class | Now |
 | --- | --- | --- | --- | --- | --- | --- |
-| `mtef/govdocs-v3-buffer-slack.bin` | `231/231818.doc` | www.fhwa.dot.gov | FHWA hydraulic engineering circular; company "Parsons Brinckerhoff" (a contractor) | `t = V_n/(15Q_p)` | B: contractor, formula | `synthetic-v3-buffer-slack.bin` |
-| `mtef/govdocs-v3-script-before-slash.bin` | `127/127291.doc` | d0server1.fnal.gov | Fermilab detector design report; company "Fermilab - Particle Physics Division" (contractor-operated laboratory) | `x_B = Δm_s/Γ = 30.03` | B: contractor laboratory, formula | `synthetic-v3-script-before-slash.bin` |
+| `mtef/govdocs-v3-buffer-slack.bin` | `231/231818.doc` | www.fhwa.dot.gov | FHWA hydraulic engineering circular; company "Parsons Brinckerhoff" (a contractor) | a fraction with subscripted letters | B: contractor, formula | `synthetic-v3-buffer-slack.bin` |
+| `mtef/govdocs-v3-script-before-slash.bin` | `127/127291.doc` | d0server1.fnal.gov | Fermilab detector design report; company "Fermilab - Particle Physics Division" (contractor-operated laboratory) | a subscripted variable equal to a ratio and a decimal number | B: contractor laboratory, formula | `synthetic-v3-script-before-slash.bin` |
 | `mtef/govdocs-v5-buffer-slack.bin` | `254/254031.doc` | www1.va.gov | VA survey methodology report "prepared by Westat" (a contractor) | `v(θ̂)` | A: bare equation, no notice | kept |
-| `mtef/govdocs-v5-line-ruler.bin` | `816/816303.ppt` | www.phenix.bnl.gov | talk given in Frankfurt; company "NNBt." | `T = ε/(κn)` | B: non-federal author, formula | `synthetic-v5-line-ruler.bin` |
-| `mtef/govdocs-v5-bare-space-codes.bin` | `802/802059.ppt` | fire.pppl.gov | workshop talk citing an EFDA-JET preprint (European institution) | `∫ residual . D_i(x) dx = 0` | B: foreign institution, formula with words | `synthetic-v5-bare-space-codes.bin` |
-| `mtef/govdocs-v5-fraktur.bin` | `302/302170.ppt` | www.cs.sandia.gov | workshop talk; company "MPDC" (a university research group) | `𝔅(u: x,t,ξ) = 0` | B: university, formula | `synthetic-v5-fraktur.bin` |
-| `mtef/govdocs-v5-script.bin` | `456/456574.doc` | genomics.lbl.gov | supplementary information to a research article; no organisation given | `y = f(θ) + ε, ε ∼ 𝒩(0, σ²)` | B: authorship not verified, formula | `synthetic-v5-script.bin` |
-| `mtef/govdocs-v5-symbol-arrow-extension.bin` | `871/871082.doc` | www.ed.gov | Department of Education report prepared under contract by RAND and AIR; "in the public domain with the exception of the cover photo, which is © 2007 JupiterImages Corp." | logistic regression formula | B: third-party notice, contractor, formula | `synthetic-v5-symbol-arrow-extension.bin` |
-| `mtef/govdocs-v2-font-styles.bin` | `208/208232.ppt` | stm.arm.gov | science team meeting talk; no organisation given | `S_a = 'A priori' covariance` | B: authorship not verified, words | `synthetic-v2-font-styles.bin` |
-| `mtef/govdocs-v3-font-styles.bin` | `303/303614.ppt` | cnls.lanl.gov | talk; company "Center for Nonlinear Studies", Los Alamos (contractor-operated laboratory) | an integral of `\|KΨ(t;Z)\|²` | B: contractor laboratory, formula | `synthetic-v3-font-styles.bin` |
-| `mtef/govdocs-v5-defined-styles.bin` | `559/559481.ppt` | t8web.lanl.gov | workshop talk; company "UCR" (a university) | a relation for `I_x` in Greek letters and `ħ` | B: university, formula | `synthetic-v5-defined-styles.bin` |
+| `mtef/govdocs-v5-line-ruler.bin` | `816/816303.ppt` | www.phenix.bnl.gov | talk given in Frankfurt; company "NNBt." | a variable equal to a fraction of Greek letters | B: non-federal author, formula | `synthetic-v5-line-ruler.bin` |
+| `mtef/govdocs-v5-bare-space-codes.bin` | `802/802059.ppt` | fire.pppl.gov | workshop talk citing an EFDA-JET preprint (European institution) | an integral of a word and a styled letter, equal to zero | B: foreign institution, formula with words | `synthetic-v5-bare-space-codes.bin` |
+| `mtef/govdocs-v5-fraktur.bin` | `302/302170.ppt` | www.cs.sandia.gov | workshop talk; company "MPDC" (a university research group) | a Fraktur function of four arguments, equal to zero | B: university, formula | `synthetic-v5-fraktur.bin` |
+| `mtef/govdocs-v5-script.bin` | `456/456574.doc` | genomics.lbl.gov | supplementary information to a research article; no organisation given | a statistical model with a script-letter distribution | B: authorship not verified, formula | `synthetic-v5-script.bin` |
+| `mtef/govdocs-v5-symbol-arrow-extension.bin` | `871/871082.doc` | www.ed.gov | Department of Education report prepared under contract by RAND and AIR; "in the public domain with the exception of the cover photo, which is © 2007 JupiterImages Corp." | a conditional probability equal to a logistic expression | B: third-party notice, contractor, formula | `synthetic-v5-symbol-arrow-extension.bin` |
+| `mtef/govdocs-v2-font-styles.bin` | `208/208232.ppt` | stm.arm.gov | science team meeting talk; no organisation given | a bold subscripted letter equal to a phrase of text | B: authorship not verified, words | `synthetic-v2-font-styles.bin` |
+| `mtef/govdocs-v3-font-styles.bin` | `303/303614.ppt` | cnls.lanl.gov | talk; company "Center for Nonlinear Studies", Los Alamos (contractor-operated laboratory) | an integral of the squared modulus of a product of functions | B: contractor laboratory, formula | `synthetic-v3-font-styles.bin` |
+| `mtef/govdocs-v5-defined-styles.bin` | `559/559481.ppt` | t8web.lanl.gov | workshop talk; company "UCR" (a university) | a physical relation with Greek letters and ħ, all bold | B: university, formula | `synthetic-v5-defined-styles.bin` |
 | `mtef/govdocs-v3-size-points.bin` | `637/637999.ppt` | www-physics.lbl.gov | colloquium talk; company "Physics Department - Oxford University" | `↑` | A: one symbol, no notice | kept |
 | `mtef/govdocs-v5-size-points.bin` | `723/723266.pps` | neutrons.ornl.gov | workshop talk; company "University of Michigan" | `r` | A: one letter, no notice | kept |
 | `mtef/govdocs-v5-size-delta.bin` | `474/474123.doc` | www.cebaf.gov | Jefferson Lab advisory committee report (laboratory managed by SURA, Inc.) | `H` | A: one letter, no notice | kept |
-| `mtef/govdocs-v3-size-typesize.bin` | `832/832299.ppt` | www-cdf.fnal.gov | collaboration talk; no organisation given | `F_12 = k q_1·q_2/r_2` | B: authorship not verified, formula | `synthetic-v3-size-typesize.bin` |
+| `mtef/govdocs-v3-size-typesize.bin` | `832/832299.ppt` | www-cdf.fnal.gov | collaboration talk; no organisation given | a force law with hand-sized digit subscripts | B: authorship not verified, formula | `synthetic-v3-size-typesize.bin` |
 | `mtef/govdocs-v5-size-typesize.bin` | `848/848516.ppt` | astrogravs.gsfc.nasa.gov | workshop talk; company "California Institute of Technology" | `o` | A: one letter, no notice | kept |
 | `mtef/v3-govdocs-decimal.bin` | `424/424693.ppt` | femci.gsfc.nasa.gov | NASA workshop talk; company "NASA Code 552" | `1.0` | A: bare number, no notice | kept |
 | `mtef/v3-govdocs-tilde.bin` | `868/868817.doc` | www.nrel.gov | Colorado School of Mines subcontract report to NREL | `τ∼` | A: two symbols, no notice | kept |
@@ -128,15 +131,15 @@ download URL in `dump.sql`.
 | `mtef/v3-govdocs-leading-script.bin` | `321/321609.ppt` | beamdocs.fnal.gov | talk; company "Fermilab \| Accelerator Division" | `Z_o` | A: two symbols, no notice | kept |
 | `mtef/v3-govdocs-bold-accent.bin` | `183/183756.doc` | www-bdnew.fnal.gov | article, "Work supported by the US DOE under contract #DE-AC05-84ER40150"; company "Robert Kelly Associates" | bold `Ξ̂` | A: one symbol, no notice | kept |
 | `mtef/v5-govdocs-colour.bin` | `700/700515.ppt` | p25ext.lanl.gov | talk; company "Los Alamos National Laboratory" | coloured `τ_0` | A: two symbols, no notice | kept |
-| `mtef/v2-mac-prime-integral.bin` | `822/822775.ppt` | online04.lbl.gov | conference talk; no organisation given | `1 + z = 1/a; d(z) ∝ ∫ dz′/H(z′)` | B: authorship not verified, formula | `synthetic-v2-mac-prime-integral.bin` |
-| `mtef/v2-mac-roman-underbraces.bin` | `990/990293.ppt` | trotsky.arc.nasa.gov | workshop talk; no legible organisation | four time scales with text labels | B: authorship not verified, words | `synthetic-v2-mac-roman-underbraces.bin` |
+| `mtef/v2-mac-prime-integral.bin` | `822/822775.ppt` | online04.lbl.gov | conference talk; no organisation given | a relation and a proportionality to an integral with primes | B: authorship not verified, formula | `synthetic-v2-mac-prime-integral.bin` |
+| `mtef/v2-mac-roman-underbraces.bin` | `990/990293.ppt` | trotsky.arc.nasa.gov | workshop talk; no legible organisation | a chain of inequalities between time scales with text labels | B: authorship not verified, words | `synthetic-v2-mac-roman-underbraces.bin` |
 | `mtef/v2-win-matrix-slack.bin` | `773/773208.ppt` | www.cpc.ncep.noaa.gov | NOAA workshop presentation; company "National Weather Service", slides name its Climate Services Division | `(1/8)` times a 3×3 matrix | A: federal agency, no notice | kept |
 | `mtef/v2-win-mt-extra-slack.bin` | `127/127720.doc` | www.usda.gov | RUS Bulletin 1751F-810 of the Rural Utilities Service, "Office of primary interest: … Telecommunications Standards Division" | `L_g = 0.2ℓ(ℓn 155ℓ/d)` | A: federal agency, no notice | kept |
-| `mtef/v4-hbar-root.bin` | `802/802062.ppt` | www.aps.anl.gov | conference talk; company "Naval Research Laboratory / IREAP-UMD" (federal and university) | `F > (4/ħ)√(2mΦ) k_B T` | B: joint authorship not verified, formula | `synthetic-v4-hbar-root.bin` |
-| `mtef/v4-embellishments.bin` | `983/983458.ppt` | www-astro-theory.fnal.gov | conference talk; company "nd" (a university) | a field equation in `φ` | B: university, formula | `synthetic-v4-embellishments.bin` |
+| `mtef/v4-hbar-root.bin` | `802/802062.ppt` | www.aps.anl.gov | conference talk; company "Naval Research Laboratory / IREAP-UMD" (federal and university) | an inequality with ħ, a square root and subscripts | B: joint authorship not verified, formula | `synthetic-v4-hbar-root.bin` |
+| `mtef/v4-embellishments.bin` | `983/983458.ppt` | www-astro-theory.fnal.gov | conference talk; company "nd" (a university) | a differential equation with dotted and barred Greek letters | B: university, formula | `synthetic-v4-embellishments.bin` |
 | `mtef-ole/govdocs-docx-oleobject.bin` | `448/448024.docx` | science.nature.nps.gov | National Park Service Natural Resource Report; company "National Park Service" | `≥` | A: federal agency, one symbol, no notice | kept |
-| `mtef-ole/govdocs-pptx-oleobject.bin` | `346/346596.pptx` | replicator.phenix.bnl.gov | talk; company "BNL" (contractor-operated laboratory) | a Gaussian `I(x)` | B: contractor laboratory, formula | `synthetic-equation-native-object.bin` |
-| `mtef-ole/govdocs-ppt-ole1-equation.bin` | `197/197984.ppt` | projects.fnal.gov | talk; company "Quantum Research Services" (a private company) | `δ_j = ρw_j − ρ_0 w_0j; j = 1,2,3` | B: private company, formula | `synthetic-ole1-equation.bin` |
+| `mtef-ole/govdocs-pptx-oleobject.bin` | `346/346596.pptx` | replicator.phenix.bnl.gov | talk; company "BNL" (contractor-operated laboratory) | a Gaussian function of one variable | B: contractor laboratory, formula | `synthetic-equation-native-object.bin` |
+| `mtef-ole/govdocs-ppt-ole1-equation.bin` | `197/197984.ppt` | projects.fnal.gov | talk; company "Quantum Research Services" (a private company) | a subscripted difference with an index range | B: private company, formula | `synthetic-ole1-equation.bin` |
 
 The copies of the two replaced `mtef-ole/` files in `fuzz/seeds/mtef-ole/`
 were replaced by copies of the synthetic files.

@@ -116,8 +116,8 @@ gh workflow run crates-io.yml --ref v0.1.0 -f tag=v0.1.0 -f dry_run=false
 - Add a regression test for every bug fix, and keep test fixtures in
   `tests/fixtures/` with a README naming their source and licence, and a row
   in `tests/fixtures/PROVENANCE.md`. Only add files that may be redistributed
-  in the repository; prefer a synthetic file to an excerpt of a document. Put new tests that read
-  these files in a `tests/*_fixtures.rs` target so Cargo runs them in the
-  checkout and excludes them from the crate archive.
+  in the repository; prefer a synthetic file to an excerpt of a document.
+  Put new tests that read these files in a `tests/*_fixtures.rs` target so
+  Cargo runs them in the checkout and excludes them from the crate archive.
 - Record user-visible changes in `CHANGELOG.md` in the unreleased version section.
 - New source files are licensed under Apache-2.0, like the rest of the crate.

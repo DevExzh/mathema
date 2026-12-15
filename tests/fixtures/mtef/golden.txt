@@ -13,10 +13,10 @@ synthetic-v3-size-typesize: R\scriptstyle 12\displaystyle = a\frac{b\scriptstyle
 synthetic-v4-embellishments: \dot{x}+ \ddot{\alpha}= \left\langle \bar{u}v \right\rangle
 synthetic-v4-hbar-root: E= \frac{\hbar}{2}\sqrt{\left( a\Omega \right)}x_{0}
 synthetic-v5-bare-space-codes: \int\nolimits {f\,(x)\;\mathbf{G}dx}= 1
-synthetic-v5-defined-styles: \textcolor{#008000}{\boldsymbol{a}_{\textstyle \boldsymbol{x}}\textbf{=}\mathbf{3}\boldsymbol{\mu}^{\mathbf{2}}\boldsymbol{+}\mathbf{\Omega}\boldsymbol{-}\mathbf{\sin}\boldsymbol{b}}
+synthetic-v5-defined-styles: \textcolor{#008000}{\boldsymbol{a}_{\textstyle \boldsymbol{x}}\,\textbf{=}\,\mathbf{3}\boldsymbol{\mu}^{\mathbf{2}}\left( \mathbf{\Omega}\boldsymbol{-}\mathbf{\sin}\,\boldsymbol{b} \right)/\hbar}
 synthetic-v5-fraktur: \mathfrak{L}(y,s)= 1
 synthetic-v5-line-ruler: S= \frac{\alpha}{\beta m}
-synthetic-v5-script: u= \mathcal{D}(v)
+synthetic-v5-script: u= \mathcal{D}(v),\quad v\sim w
 synthetic-v5-symbol-arrow-extension: p\scriptstyle i\displaystyle = E(Y\scriptstyle i\displaystyle ⏐Z\scriptstyle i\displaystyle )= e^{- \beta\scriptscriptstyle 0\scriptstyle + Z}
 upstream-v3-limit-sum-embellishment: A= \lim_{\begin{array}{c} n\rightarrow \infty \\ \Delta x_k\rightarrow 0 \end{array}}\sum\limits_{k= 1}^n {f({\tilde{x}}_k)\Delta x_k}
 upstream-v5-embellishments: \begin{array}{l} \widetilde{a+ b}+ \widehat{c+ d}+ \overgroup{d+ f}+ \overset{⃧}{e+ f}+ \overline{x+ y}+ \\ \overline{\overline{y+ t}}+ \underline{l+ m}+ \underline{\underline{k+ e}}+ \overrightarrow{kc+ 3}+ \overleftarrow{a+ b}+ \\ \overrightharpoon{y+ x}+ \overleftrightarrow{k- 4}+ \underrightarrow{c- d}+ \underleftarrow{d+ e}+ \underset{⇁}{e+ f}+ \\ \underleftrightarrow{c+ e}+ \cancel{d+ f}+ \xcancel{x+ z}+ \cancel{e+ x}+ \bcancel{y+ z} \\ \sqrt{2}+ \sqrt[3]{9}+ ⟌\overline{d+ 3}+ \overset{d+ 3}{⟌\overline{xy}} \end{array}

@@ -295,12 +295,13 @@ def v5_bare_space_codes():
 
 
 def v5_fraktur():
-    # 𝔏(y, s) = 1: the Euclid Fraktur L as MTCode U+F00B with font position L.
+    # 𝔏(y, s) = 1: the Euclid Fraktur L as MTCode U+F00B with font position
+    # L, and the opening parenthesis in the same font, which stays `(`.
     w = V5()
     mtef = w.header(1, 0, 5, 2) + v5_preamble() + w.size(FULL) + w.line(
         w.encoding_def(b"EuclidFraktur"), w.font_def(6, b"Euclid Fraktur"), w.font_style_def(5, 0),
         w.char(-1, 0xF00B, ord("L")),
-        w.char(2, ord("(")), w.char(3, ord("y")), w.char(2, ord(",")), w.char(3, ord("s")), w.char(2, ord(")")),
+        w.char(-1, ord("("), ord("(")), w.char(3, ord("y")), w.char(2, ord(",")), w.char(3, ord("s")), w.char(2, ord(")")),
         w.char(6, ord("="), 0x3D),
         w.char(8, ord("1")),
     ) + w.end()
@@ -308,7 +309,8 @@ def v5_fraktur():
 
 
 def v5_script():
-    # u = 𝒟(v): the Euclid Math One D as MTCode U+F103 with font position D.
+    # u = 𝒟(v), v ∼ w: the Euclid Math One D as MTCode U+F103 with font
+    # position D, an em space (Spacing style U+EF05) and an MT Extra ∼.
     w = V5()
     mtef = w.header(1, 0, 5, 2) + v5_preamble() + w.size(FULL) + w.line(
         w.char(3, ord("u")),
@@ -316,6 +318,8 @@ def v5_script():
         w.encoding_def(b"EuclidMath1"), w.font_def(6, b"Euclid Math One"), w.font_style_def(5, 2),
         w.char(-1, 0xF103, ord("D")),
         w.char(2, ord("(")), w.char(3, ord("v")), w.char(2, ord(")")),
+        w.char(2, ord(",")), w.char(FN_SPACE, 0xEF05),
+        w.char(3, ord("v")), w.char(FN_MTEXTRA, 0x223C, 0x3A), w.char(3, ord("w")),
     ) + w.end()
     return equation_native(mtef, 5)
 
@@ -345,10 +349,12 @@ def v5_symbol_arrow_extension():
 
 
 def v5_defined_styles():
-    # a_x = 3μ^2 + Ω − sin b in green, with the EQN_PREFS style table set to
-    # bold for text, functions, numbers, symbols and upper-case Greek and to
-    # bold italic for variables and lower-case Greek (MathType 4.0), and SIZE
-    # records with a 16-bit and an 8-bit delta in the script slots.
+    # a_x = 3μ^2 (Ω − sin b)/ħ in green, with the EQN_PREFS style table set
+    # to bold for text, functions, numbers, symbols, upper-case Greek and MT
+    # Extra and to bold italic for variables and lower-case Greek (MathType
+    # 4.0), SIZE records with a 16-bit and an 8-bit delta in the script slots,
+    # thin spaces (Spacing style U+EF02) around `=`, a parenthesis fence and
+    # an MT Extra ħ.
     w = V5()
     styles = [(1, 1), (1, 1), (1, 3), (2, 3), (2, 1), (2, 1), (1, 1), (1, 1), (3, 0), (1, 0), (4, 1), (0, None)]
     mtef = w.header(1, 0, 4, 0, key=b"DSMT4") + v5_preamble(styles) + w.size(FULL) + w.line(
@@ -357,16 +363,18 @@ def v5_defined_styles():
         w.size(SUB),
         w.tmpl(27, 0, w.size_record(1, 128), w.line(w.char(3, ord("x"))), w.size_record(1, 64), w.null_line()),
         w.size(FULL),
-        w.char(1, ord("=")),
+        w.char(FN_SPACE, 0xEF02), w.char(1, ord("=")), w.char(FN_SPACE, 0xEF02),
         w.char(8, ord("3")),
         w.char(4, 0x3BC, 0x6D),
         w.tmpl(28, 0, w.size_record(1, -32), w.null_line(), w.line(w.char(8, ord("2")))),
         w.size(FULL),
-        w.char(6, ord("+"), 0x2B),
-        w.char(5, 0x3A9, 0x57),
-        w.char(6, 0x2212, 0x2D),
-        w.char(2, ord("s")), w.char(2, ord("i")), w.char(2, ord("n")),
-        w.char(3, ord("b")),
+        w.tmpl(1, 3,
+               w.line(w.char(5, 0x3A9, 0x57), w.char(6, 0x2212, 0x2D),
+                      w.char(2, ord("s")), w.char(2, ord("i")), w.char(2, ord("n")),
+                      w.char(FN_SPACE, 0xEF02), w.char(3, ord("b"))),
+               w.char(FN_EXPAND, ord("(")), w.char(FN_EXPAND, ord(")"))),
+        w.char(2, ord("/")),
+        w.char(FN_MTEXTRA, 0x210F, 0x68),
     ) + w.end()
     return equation_native(mtef, 5)
 
@@ -406,6 +414,7 @@ def v2_mac_prime_integral():
                w.line(integrand),
                w.size(SUB), w.line(w.char(8, ord("0"))), w.line(w.char(3, ord("t"), auto=True)),
                w.size(SYM), w.char(6, 0xF2)),
+        w.size(FULL),
         w.char(2, ord(";")),
         w.char(FN_SPACE, 5), w.char(FN_SPACE, 5),
         w.char(3, ord("v"), auto=True),

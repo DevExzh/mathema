@@ -22,9 +22,8 @@ document properties name the National Park Service as the company. The
 document shows no third-party notice, and the object holds only `\geq`.
 
 The two synthetic files replace `govdocs-pptx-oleobject.bin` and
-`govdocs-ppt-ole1-equation.bin`. Those files held equations from conference
-presentations whose document properties name a national laboratory and a
-private company, so the review classed them as doubtful. The synthetic files
+`govdocs-ppt-ole1-equation.bin`. Those files held equations from talks whose
+document properties name a national laboratory and a private company, so the review classed them as doubtful. The synthetic files
 were written for this project and contain no document bytes. They keep the
 container shapes the tests need: an `Equation Native` stream, and an OLE 1
 buffer with leftovers after the equation. The review method and the facts
