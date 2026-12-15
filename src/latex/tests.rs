@@ -3884,7 +3884,7 @@ fn empheq_box_wraps_inner_align_in_boxed() {
     );
     // Inner aligned grid is preserved.
     assert!(
-        mathml.contains("<mtable>"),
+        mathml.contains("<mtable data-mathema-jot=\"true\">"),
         "expected mtable, got:\n{mathml}"
     );
     assert!(
@@ -3969,7 +3969,7 @@ fn empheq_without_options_renders_inner_unchanged() {
     );
     // Inner gather grid present.
     assert!(
-        mathml.contains("<mtable>"),
+        mathml.contains("<mtable data-mathema-jot=\"true\">"),
         "expected mtable, got:\n{mathml}"
     );
     assert!(mathml.contains(">x<"), "missing x in:\n{mathml}");
@@ -3986,7 +3986,7 @@ fn empheq_left_delimiter_wraps_in_fence() {
         "missing ⇒ delimiter in:\n{mathml}"
     );
     assert!(
-        mathml.contains("<mtable>"),
+        mathml.contains("<mtable data-mathema-jot=\"true\">"),
         "expected mtable, got:\n{mathml}"
     );
 }

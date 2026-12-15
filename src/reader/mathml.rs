@@ -2715,6 +2715,22 @@ impl<'a> MathmlCompactParser<'a> {
         {
             return Ok(self.flatten_ids(&children));
         }
+        // The writer puts a `\cfrac` in the display style it forces; the
+        // fraction already carries that style.
+        if let [only] = children[..]
+            && matches!(
+                *self.arena.node(only),
+                CompactNode::Fraction {
+                    kind: FractionKind::Continued,
+                    ..
+                }
+            )
+            && start.attributes().count() == 2
+            && get_attr(start, "displaystyle").is_some_and(|value| value.trim() == "true")
+            && get_attr(start, "scriptlevel").is_some_and(|value| value.trim() == "0")
+        {
+            return Ok(only);
+        }
 
         let mut scoped_children: SmallVec<[NodeId; 8]> = SmallVec::new();
         if let Some(scoped) = scoped
@@ -3856,12 +3872,13 @@ impl<'a> MathmlCompactParser<'a> {
             }
         };
         // A ruled `\genfrac` between delimiters this crate's writer marked.
-        let kind = if kind == FractionKind::Normal
-            && attrs.fraction.is_some_and(|value| value == "delimited")
-        {
-            FractionKind::Delimited
-        } else {
-            kind
+        let kind = match attrs.fraction.as_deref() {
+            Some("delimited") if kind == FractionKind::Normal => FractionKind::Delimited,
+            // `\cfrac`, written with its forced display style around it.
+            Some("continued") if kind == FractionKind::Normal && rule.is_none() => {
+                FractionKind::Continued
+            },
+            _ => kind,
         };
         let (num, den) = self.two_child_ids(children);
         Ok(self.arena.push_node(CompactNode::Fraction {
@@ -4573,7 +4590,8 @@ impl<'a> MathmlCompactParser<'a> {
             cells,
             num_cols,
             arraystretch_pct,
-            add_jot: false,
+            add_jot: get_attr(start, crate::writer::mathml::JOT_ATTR)
+                .is_some_and(|value| value.trim() == "true"),
             array_style: array_style.unwrap_or(false),
             col_seps,
             row_seps,

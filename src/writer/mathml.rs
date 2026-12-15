@@ -1108,6 +1108,12 @@ fn start_math_style_marker_fast(buf: &mut XmlBuffer, marker: u8) -> MathStyle {
     MathStyle::branch_from_switch(marker)
 }
 
+/// The round-trip marker of a table that adds `\jot` between its rows
+/// (`aligned`, `gathered`, `cases` and the like), so that it reads back with
+/// the same row spacing. The standard profile removes it with the other
+/// private attributes.
+pub(crate) const JOT_ATTR: &str = "data-mathema-jot";
+
 /// If every cell starts in the same style, a nested table can keep its
 /// inherited size. Aligned environments retain display layout at that size.
 fn inherited_table_marker(
@@ -2244,6 +2250,8 @@ fn write_fraction_node(w: &mut XmlWriter, node: &MathNode, display_style: MathSt
     }
     if *kind == FractionKind::Delimited {
         elem.push_attribute((FRACTION_ATTRIBUTE, "delimited"));
+    } else if *kind == FractionKind::Continued && thickness.is_none() {
+        elem.push_attribute((FRACTION_ATTRIBUTE, "continued"));
     }
     w.write_event(Event::Start(elem)).map_err(to_err)?;
     write_argument(w, num, style.fracnum())?;
@@ -2435,6 +2443,9 @@ fn write_array_node(w: &mut XmlWriter, node: &MathNode, display_style: MathStyle
         });
     if pct != 100 {
         table.push_attribute(("data-mathema-arraystretch", format!("{pct}%").as_str()));
+    }
+    if add_jot {
+        table.push_attribute((JOT_ATTR, "true"));
     }
     if promoted.is_some_and(|marker| MathStyle::branch_from_switch(marker).is_display()) {
         table.push_attribute(("displaystyle", "true"));
@@ -5202,10 +5213,11 @@ fn write_bare_node_fast(
                     "\">"
                 });
             } else {
-                buf.push_str(if delimited {
-                    "<mfrac data-mathema-fraction=\"delimited\">"
-                } else {
-                    "<mfrac>"
+                buf.push_str(match kind {
+                    FractionKind::Delimited => "<mfrac data-mathema-fraction=\"delimited\">",
+                    // `\cfrac`'s struts: the reader restores the kind.
+                    FractionKind::Continued => "<mfrac data-mathema-fraction=\"continued\">",
+                    _ => "<mfrac>",
                 });
             }
             write_argument_fast(buf, arena, num, style.fracnum());
@@ -5329,6 +5341,11 @@ fn write_bare_node_fast(
                 buf.push_str(" data-mathema-arraystretch=\"");
                 buf.push_str(&(arraystretch * 100.0).to_string());
                 buf.push_str("%\"");
+            }
+            if add_jot {
+                buf.push(' ');
+                buf.push_str(JOT_ATTR);
+                buf.push_str("=\"true\"");
             }
             if promoted.is_some_and(|marker| MathStyle::branch_from_switch(marker).is_display()) {
                 buf.push_str(" displaystyle=\"true\"");
@@ -7632,7 +7649,7 @@ mod tests {
         .to_mathml()
         .unwrap();
         assert!(
-            aligned.contains("<mtable displaystyle=\"true\">")
+            aligned.contains("<mtable data-mathema-jot=\"true\" displaystyle=\"true\">")
                 && aligned.contains("<mi>D</mi>")
                 && !aligned.contains("scriptlevel=\"0\""),
             "aligned table did not retain inherited script size: {aligned}"
