@@ -46,10 +46,10 @@ has a stable `code` and a `Read` or `Write` phase:
 | `target_loss` | Write | The destination writer dropped or approximated something |
 | `render_*` | Write | SVG, PNG or JPEG fallbacks: missing glyphs, paints and downscaling. See [Rendering](rendering.md) |
 
-Severity tells you how visible a change is. `Warning` means the output looks
-or reads differently. `Info` covers information that does not show by itself,
-such as a font size the destination has no command for, or private metadata
-the MathML Standard profile removes.
+Severity is a hint. `Warning` marks a change to what the formula shows or
+says. `Info` marks a change to typesetting or metadata, such as a font size
+the destination has no command for, or the private metadata that the MathML
+Standard profile removes. If fidelity matters, check both.
 
 ## What each format covers
 
@@ -76,7 +76,7 @@ breaking, and complex-script shaping.
   adds private `data-mathema-*` attributes and MathJax `data-*` metadata (TeX
   spacing classes, sizes, table provenance, operator names), so that Mathema
   or MathJax can read the document back as the same tree. Browsers ignore
-  these attributes, but a MathML 3 schema rejects them. With
+  these attributes, but the MathML 3 schema does not allow them. With
   `Config::function_intent` it also writes MathML 4 `intent`/`arg`
   applications for assistive technology.
 - **Standard** (`MathmlOptions::standard()`, `--mathml-profile standard`) is for
