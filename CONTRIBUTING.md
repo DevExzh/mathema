@@ -105,8 +105,10 @@ The public npm package is `@devexzh/mathema`. The workflow publishes it
 only through npm trusted publishing (OIDC); no npm token is stored in the
 repository. npm can register a trusted publisher only for a package that
 already exists, so an owner uploads the first version by hand (see First
-release by hand), then registers the publisher with npm 11.15.0 or later
-and two-factor authentication:
+release by hand). A new configuration expires unless it publishes within
+two days, so register the publisher shortly before pushing the next release
+tag (and re-create it if it lapsed), with npm 11.15.0 or later and
+two-factor authentication:
 
 ```sh
 npm trust github @devexzh/mathema --file crates-io.yml \
@@ -115,9 +117,8 @@ npm trust github @devexzh/mathema --file crates-io.yml \
 
 The same settings (repository, workflow filename `crates-io.yml`,
 environment `publish`, direct `npm publish` allowed) can be entered in the
-package settings on npmjs.com instead. A configuration expires unless it
-publishes within two days, and npm does not check it when saved, so a typo
-shows only as a failed publish. Afterwards, consider setting the package to
+package settings on npmjs.com instead. npm does not check the
+configuration when saved, so a typo shows only as a failed publish. Afterwards, consider setting the package to
 require two-factor authentication and disallow tokens. The npm job uses a
 GitHub-hosted runner and Node 24 (npm 11.5.1 or later), and uploads the
 verified tarball with `--access public --provenance`.
@@ -155,7 +156,8 @@ publish run once that passes.
 The tag push starts `crates-io.yml`. It checks the tag and main ancestry,
 verifies the extracted crates on Rust 1.88, and tests the scoped npm tarball.
 It publishes `mathema-fonts` and waits for indexing, publishes `mathema` with
-its exact font dependency, then publishes `@devexzh/mathema`. Meanwhile
+its exact font dependency, then publishes `@devexzh/mathema` (by hand the
+first time: see First release by hand). Meanwhile
 `release-binaries.yml` builds the CLI with fat LTO on native runners for
 Linux (glibc 2.35+), macOS (11+) and Windows, each on x86_64 and aarch64,
 runs every binary once and packages it with the licence notices
@@ -205,11 +207,14 @@ npm publish --access public --ignore-scripts npm-release/mathema.tgz
 ```
 
 A local upload carries no provenance; later versions published by the
-workflow do. Then register the trusted publishers as described in Registry
-setup. If the tag run's npm job failed before the package existed, rerun its
+workflow do. Register the crates.io trusted publishers afterwards, and the
+npm one shortly before the next release, as described in Registry setup.
+If the tag run's npm job failed before the package existed, rerun its
 failed jobs (`gh run rerun <tag-run-id> --failed`): the npm job then finds
-the version already published and skips it, and the release job attaches
-the binaries.
+the version already published and skips it, and the release job runs.
+A tag older than the binaries workflow (v0.1.0) attaches only a Linux
+archive that way; attach the six CLI builds with
+`gh workflow run release-binaries.yml -f tag=<tag>` from `main`.
 
 Manual dispatch uses the same tag guards. A dry run rehearses the pending
 uploads. A publishing retry rechecks each registry and skips versions it
