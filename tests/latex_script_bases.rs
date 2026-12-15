@@ -23,22 +23,26 @@ fn configs() -> [Config; 3] {
 }
 
 /// `nodes` written in each profile reads back strictly, and so does what is
-/// written for that.
-fn check(nodes: Vec<MathNode>) -> Result<(), String> {
+/// written for that. Returns how many of the attempted writes succeeded and
+/// were checked, and how many were attempted.
+fn check(nodes: Vec<MathNode>) -> Result<(usize, usize), String> {
     let mut normalized = MathExpr::new(nodes.clone(), DisplayStyle::default());
     normalize_expr(&mut normalized).unwrap();
+    let (mut checked, mut attempted) = (0, 0);
     for nodes in [nodes, normalized.into_nodes()] {
         let expr = MathExpr::new(nodes, DisplayStyle::default());
         for config in configs() {
+            attempted += 1;
             let Ok(latex) = LatexWriter::write(&expr, &config) else {
                 continue;
             };
+            checked += 1;
             let read = mathema::from_latex(&latex).map_err(|e| format!("{latex:?}: {e}"))?;
             let again = read.to_latex().map_err(|e| format!("{latex:?}: {e}"))?;
             mathema::from_latex(&again).map_err(|e| format!("{latex:?} => {again:?}: {e}"))?;
         }
     }
-    Ok(())
+    Ok((checked, attempted))
 }
 
 /// White space, possibly none.
@@ -148,17 +152,28 @@ fn node() -> impl Strategy<Value = MathNode> {
     })
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig::with_cases(4096))]
-
-    #[test]
-    fn blank_script_bases_make_no_double_script(
-        nodes in prop::collection::vec(node(), 1..5)
-    ) {
-        if let Err(failure) = check(nodes) {
-            prop_assert!(false, "{}", failure);
+/// A write the writer refuses checks nothing, so the run counts the writes it
+/// checked and fails if too few were: a writer that refused every tree would
+/// otherwise pass.
+#[test]
+fn blank_script_bases_make_no_double_script() {
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    let (checked, attempted) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    proptest!(ProptestConfig::with_cases(4096), |(nodes in prop::collection::vec(node(), 1..5))| {
+        match check(nodes) {
+            Ok((done, tried)) => {
+                checked.fetch_add(done, Relaxed);
+                attempted.fetch_add(tried, Relaxed);
+            },
+            Err(failure) => prop_assert!(false, "{}", failure),
         }
-    }
+    });
+    let (checked, attempted) = (checked.into_inner(), attempted.into_inner());
+    eprintln!("checked {checked} of {attempted} writes");
+    assert!(
+        checked * 10 >= attempted * 9,
+        "only {checked} of {attempted} writes succeeded and were checked"
+    );
 }
 
 /// The case proptest found (`any_characters_stay_characters`): an n-ary

@@ -198,17 +198,19 @@ fn arb_token() -> impl Strategy<Value = &'static str> {
     ])
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig::with_cases(2048))]
-
-    /// Joining tokens with line endings or blank lines reads as joining them
-    /// with spaces. A comment eats its line ending and the next line's
-    /// indent, as in TeX, so it joins them with nothing, or with a space
-    /// after a control word, whose letters it ends.
-    #[test]
-    fn line_endings_read_as_spaces(
+/// Joining tokens with line endings or blank lines reads as joining them
+/// with spaces. A comment eats its line ending and the next line's
+/// indent, as in TeX, so it joins them with nothing, or with a space
+/// after a control word, whose letters it ends. Two refusals are equal too,
+/// but say little, so the run fails unless enough inputs read.
+#[test]
+fn line_endings_read_as_spaces() {
+    use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+    const CASES: u32 = 2048;
+    let read = AtomicU32::new(0);
+    proptest!(ProptestConfig::with_cases(CASES), |(
         tokens in prop::collection::vec((arb_token(), arb_separator()), 1..10)
-    ) {
+    )| {
         let mut input = String::new();
         let mut spaced = String::new();
         for (token, separator) in tokens {
@@ -224,6 +226,14 @@ proptest! {
             }
         }
         // An error quotes the source, which differs.
-        prop_assert_eq!(raw(&input).ok(), raw(&spaced).ok(), "{:?}", input);
-    }
+        let parsed = raw(&input).ok();
+        if parsed.is_some() {
+            read.fetch_add(1, Relaxed);
+        }
+        prop_assert_eq!(parsed, raw(&spaced).ok(), "{:?}", input);
+    });
+    let read = read.into_inner();
+    eprintln!("{read} of {CASES} inputs read");
+    // About two thirds read.
+    assert!(read * 2 >= CASES, "only {read} of {CASES} inputs read");
 }

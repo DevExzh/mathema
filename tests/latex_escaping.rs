@@ -3416,23 +3416,36 @@ fn arb_latex() -> impl Strategy<Value = String> {
     })
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig::with_cases(2048))]
-
-    /// The heap writer is as stable as the compact one, on the normalized
-    /// expression of any source.
-    #[test]
-    fn heap_and_compact_are_stable(source in arb_latex()) {
+/// The heap writer is as stable as the compact one, on the normalized
+/// expression of any source. A source that does not read checks nothing, so
+/// the run counts the sources each half checked and fails if too few were.
+#[test]
+fn heap_and_compact_are_stable() {
+    use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+    const CASES: u32 = 2048;
+    let (normalized, converted) = (AtomicU32::new(0), AtomicU32::new(0));
+    proptest!(ProptestConfig::with_cases(CASES), |(source in arb_latex())| {
         if let Some([heap, compact]) = normalized_latex(&source) {
+            normalized.fetch_add(1, Relaxed);
             let [heap_again, _] = normalized_latex(&heap).expect("reads back");
             prop_assert_eq!(&heap_again, &heap, "heap: {}", source);
             let [_, compact_again] = normalized_latex(&compact).expect("reads back");
             prop_assert_eq!(&compact_again, &compact, "compact: {}", source);
         }
         if let Ok(once) = mathema::convert(&source, mathema::Format::LaTeX, mathema::Format::LaTeX) {
+            converted.fetch_add(1, Relaxed);
             let twice = mathema::convert(&once, mathema::Format::LaTeX, mathema::Format::LaTeX);
             prop_assert_eq!(twice.ok(), Some(once), "convert: {}", source);
         }
+    });
+    let (normalized, converted) = (normalized.into_inner(), converted.into_inner());
+    eprintln!("of {CASES} sources, {normalized} normalized and {converted} converted");
+    for (checked, what) in [(normalized, "normalized"), (converted, "converted")] {
+        // About 98% normalize and 91% convert.
+        assert!(
+            checked * 4 >= CASES * 3,
+            "only {checked} of {CASES} sources {what}"
+        );
     }
 }
 
