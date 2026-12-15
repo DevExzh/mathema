@@ -121,6 +121,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- [Feature support and fidelity](docs/fidelity.md) publishes the loss matrix:
+  for each construct family and each destination (LaTeX, MathML RoundTrip and
+  Standard, OMML, MTEF, UnicodeMath), whether it is kept, approximated,
+  dropped, rejected, lost on read or changed silently, and which diagnostic
+  reports it. `tests/fidelity_matrix.rs` checks every cell. The README, the
+  crate documentation and the new `convert_checked` example show the
+  diagnostics-returning API and state that a successful conversion is not
+  necessarily lossless. The rustdoc of `AstArena`'s indexing accessors,
+  `MathNode`/`MathExpr` derived traits and the layout and emit internals
+  states their trust preconditions.
 - The MathML reader finds embedded `<math>` elements in XML documents and
   fragments, including XHTML and SVG wrappers. It preserves surrounding text
   and reads multiple formulas in document order.
@@ -470,6 +480,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `MathmlProfile::Standard` never writes MathML 4 `intent`/`arg`
+  attributes, so its output stays valid MathML 3. With
+  `Config::function_intent` set, the Standard profile ignores the option and
+  reports a warning. The CLI rejects `--function-intent` with
+  `--mathml-profile standard`. The default `RoundTrip` profile still writes
+  intent applications. It is documented as the round-trip profile, not the
+  one for strict MathML 3 consumers.
 - A present limit of a large operator is kept even when it is empty, as
   TeX and KaTeX set it: `\sum_{}x` has an empty box under the sum, 7pt
   deeper than `\sum x` in display style (pdfTeX dp 12.50pt and 5.50pt),
