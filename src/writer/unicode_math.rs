@@ -951,6 +951,10 @@ fn unicode_math_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
         CompactNode::Underscript { under, movable_limits: true, .. } if !is_overunder_line(arena, *under) => Some(
             "UnicodeMath uses a subscript for a movable lower bound; placement depends on its base".into(),
         ),
+        CompactNode::UnderOver { under, over, movable_limits: true, .. }
+            if !is_overunder_line(arena, *under) || !is_overunder_line(arena, *over) => Some(
+            "UnicodeMath uses scripts for movable bounds; placement depends on its base".into(),
+        ),
         _ => None,
     }
 }

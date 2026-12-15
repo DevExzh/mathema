@@ -1,3 +1,17 @@
+//! Flat storage for layout boxes, produced by the layout engine.
+//!
+//! # Trust precondition
+//!
+//! This is a low-level, unstable interface, not a validation boundary. Box
+//! ids and child spans are trusted: an id or span that this arena did not
+//! hand out panics or names an unrelated box, and the emitters recurse
+//! through child links without checking for cycles or depth. Only lay out
+//! and emit graphs that [`layout`](super::layout) built. To render an
+//! application-built expression, use the checked entry points
+//! ([`prepare_render`](crate::prepare_render), the `render_to_svg_*` and
+//! `render_to_image_*` functions), which validate it first (see
+//! [Limits and resources](https://github.com/DevExzh/mathema/blob/main/docs/limits.md#application-built-asts)).
+
 // src/render/arena.rs
 
 use crate::ast::TextStyle;
@@ -289,18 +303,32 @@ impl LayoutArena {
     }
 
     /// Access a box by ID.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `id` was not allocated by this arena (see the
+    /// [module documentation](self)).
     #[inline]
     pub fn get(&self, id: LayoutBoxId) -> &ArenaLayoutBox {
         &self.boxes[id.index()]
     }
 
     /// Mutably access a box by ID.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `id` was not allocated by this arena.
     #[inline]
     pub fn get_mut(&mut self, id: LayoutBoxId) -> &mut ArenaLayoutBox {
         &mut self.boxes[id.index()]
     }
 
     /// Access children of a span.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `span` was not returned by this arena's
+    /// [`finish_children`](Self::finish_children).
     #[inline]
     pub fn children(&self, span: LayoutSpan) -> &[ArenaPositionedBox] {
         let start = span.start as usize;
@@ -309,6 +337,11 @@ impl LayoutArena {
     }
 
     /// Mutably access children of a span.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `span` was not returned by this arena's
+    /// [`finish_children`](Self::finish_children).
     #[inline]
     pub fn children_mut(&mut self, span: LayoutSpan) -> &mut [ArenaPositionedBox] {
         let start = span.start as usize;

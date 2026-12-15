@@ -2055,3 +2055,24 @@ fn convert_function_intent_requires_mathml_output() {
             "--function-intent requires --to mathml",
         ));
 }
+
+#[test]
+fn convert_function_intent_conflicts_with_the_standard_profile() {
+    mathema()
+        .args([
+            "convert",
+            "--from",
+            "latex",
+            "--to",
+            "mathml",
+            "--mathml-profile",
+            "standard",
+            "--function-intent",
+            r"\operatorname{foo} x",
+        ])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "conflicts with --mathml-profile standard",
+        ));
+}

@@ -1349,6 +1349,13 @@ impl Config {
     /// operators are. Writing marked MathML read back marks the same.
     /// Other formats and SVG are unchanged: OMML's `m:func` would read back
     /// as U+2061, and an SVG label is flat text.
+    ///
+    /// The output is MathML 4. The
+    /// [`MathmlProfile::Standard`](crate::MathmlProfile::Standard) profile
+    /// promises MathML 3, which has no `intent`, so it ignores this option
+    /// and reports an informational diagnostic; the default
+    /// [`MathmlProfile::RoundTrip`](crate::MathmlProfile::RoundTrip) profile
+    /// writes the applications.
     #[must_use]
     pub fn with_function_intent(mut self, function_intent: bool) -> Self {
         self.function_intent = function_intent;

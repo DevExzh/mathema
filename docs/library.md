@@ -57,6 +57,12 @@ for MathML.
 
 ## Diagnostics
 
+A successful conversion is not necessarily lossless. The
+[fidelity matrix](fidelity.md) lists, for each construct and destination,
+what is kept, approximated, dropped or rejected, and which diagnostic reports
+it. `examples/convert_checked.rs` (`cargo run --example convert_checked`)
+shows a policy that rejects output when a writer reports a visible loss.
+
 For editor diagnostics, `convert_with_diagnostic_records` returns the output
 and records with a stable `code`, a `Read` or `Write` phase, severity,
 message, and optional byte span. After parsing once, `diagnostics_for(target)`
@@ -67,5 +73,6 @@ decoded wire bytes for both binary and hex input.
 ## Related
 
 - [Limits and resources](limits.md) for untrusted input and services
+- [Feature support and fidelity](fidelity.md) for what each destination keeps
 - [Formats](formats.md) for per-format behaviour
 - [Rendering](rendering.md) for SVG, PNG and JPEG output

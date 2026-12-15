@@ -125,21 +125,42 @@ fn mathml_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
     }
 }
 
-/// The amount of MathML metadata emitted by the writer.
+/// The consumer a MathML document is written for.
 ///
-/// [`RoundTrip`](Self::RoundTrip) keeps Mathema and MathJax metadata used to
-/// recover TeX spacing classes, sizes, and table provenance. [`Standard`](Self::Standard)
-/// removes that private metadata and canonicalizes colors that are outside the
-/// MathML 3 color grammar, making the result suitable for schema-oriented
-/// consumers. Standard output can lose formatting details that round-trip
-/// output preserves.
+/// Successful MathML output is not necessarily lossless: both profiles report
+/// what they cannot keep as diagnostics (see the
+/// [fidelity matrix](https://github.com/DevExzh/mathema/blob/main/docs/fidelity.md)).
+///
+/// # Which profile to use
+///
+/// - [`RoundTrip`](Self::RoundTrip), the **default**, is *not* the
+///   strict-interoperability profile. It adds private `data-mathema-*`
+///   attributes and MathJax `data-*` metadata (TeX spacing classes, sizes,
+///   table provenance, operator names) so that Mathema, or MathJax, can read
+///   the document back as the same tree. Browsers and most MathML consumers
+///   ignore these attributes, but a MathML 3 schema rejects them. With
+///   [`Config::function_intent`](crate::Config::function_intent) it also
+///   writes MathML 4 `intent`/`arg` attributes.
+/// - [`Standard`](Self::Standard) is for schema-oriented MathML 3 consumers
+///   (validators, XSLT pipelines, document stores that check the MathML 3
+///   schema). It removes the private metadata, canonicalizes colors outside
+///   the MathML 3 color grammar (and drops unrecognized ones), and moves
+///   `scriptlevel` where MathML 3 allows it. It never writes MathML 4
+///   `intent`: `Config::function_intent` is ignored under this profile and a
+///   informational diagnostic says so. Each removal is reported as a diagnostic by
+///   [`MathmlWriter::write_with_options`] and
+///   [`ConvertResult::to_mathml_with_options_and_diagnostics`](crate::ConvertResult::to_mathml_with_options_and_diagnostics).
+///   Standard output read back by Mathema can lose details (spacing classes,
+///   table provenance) that round-trip output keeps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum MathmlProfile {
-    /// Preserve Mathema's private round-trip metadata (the default).
+    /// Keep Mathema's and MathJax's private round-trip metadata (the
+    /// default). Not intended for strict MathML 3 schema validation.
     #[default]
     RoundTrip,
-    /// Emit MathML 3 Presentation markup without private attributes.
+    /// Emit MathML 3 Presentation markup without private attributes or
+    /// MathML 4 `intent`.
     Standard,
 }
 
@@ -319,19 +340,32 @@ impl MathmlWriter {
     }
 }
 
+/// Reported when [`Config::function_intent`] meets [`MathmlProfile::Standard`].
+const STANDARD_IGNORES_INTENT: &str = "standard MathML profile writes MathML 3, which has no intent attribute; Config::function_intent was ignored";
+
 pub(crate) fn write_with_options_validated(
     expr: &CompactExpr,
     options: &MathmlOptions,
     function_intent: bool,
     limits: &OutputLimits,
 ) -> Result<(String, Vec<Diagnostic>)> {
-    let (output, mut diagnostics) = write_limited_with_diagnostics(expr, function_intent, limits)?;
     if options.profile == MathmlProfile::Standard {
+        // MathML 3 has no `intent` or `arg`: the standard profile promises
+        // output its schema accepts, so it writes no function applications.
+        let (output, mut diagnostics) = write_limited_with_diagnostics(expr, false, limits)?;
+        if function_intent {
+            // Metadata, like the private attributes the profile removes.
+            diagnostics.push(Diagnostic {
+                kind: DiagnosticKind::Info,
+                message: STANDARD_IGNORES_INTENT.into(),
+                span: None,
+            });
+        }
         let standardized = standardize_mathml(&output, limits)?;
         diagnostics.extend(standardized.diagnostics);
         return Ok((standardized.output, diagnostics));
     }
-    Ok((output, diagnostics))
+    write_limited_with_diagnostics(expr, function_intent, limits)
 }
 
 pub(crate) fn write_limited_with_diagnostics(
@@ -1073,6 +1107,12 @@ fn start_math_style_marker_fast(buf: &mut XmlBuffer, marker: u8) -> MathStyle {
     open_math_style_fast(buf, marker_attrs(marker));
     MathStyle::branch_from_switch(marker)
 }
+
+/// The round-trip marker of a table that adds `\jot` between its rows
+/// (`aligned`, `gathered`, `cases` and the like), so that it reads back with
+/// the same row spacing. The standard profile removes it with the other
+/// private attributes.
+pub(crate) const JOT_ATTR: &str = "data-mathema-jot";
 
 /// If every cell starts in the same style, a nested table can keep its
 /// inherited size. Aligned environments retain display layout at that size.
@@ -2210,6 +2250,8 @@ fn write_fraction_node(w: &mut XmlWriter, node: &MathNode, display_style: MathSt
     }
     if *kind == FractionKind::Delimited {
         elem.push_attribute((FRACTION_ATTRIBUTE, "delimited"));
+    } else if *kind == FractionKind::Continued && thickness.is_none() {
+        elem.push_attribute((FRACTION_ATTRIBUTE, "continued"));
     }
     w.write_event(Event::Start(elem)).map_err(to_err)?;
     write_argument(w, num, style.fracnum())?;
@@ -2401,6 +2443,9 @@ fn write_array_node(w: &mut XmlWriter, node: &MathNode, display_style: MathStyle
         });
     if pct != 100 {
         table.push_attribute(("data-mathema-arraystretch", format!("{pct}%").as_str()));
+    }
+    if add_jot {
+        table.push_attribute((JOT_ATTR, "true"));
     }
     if promoted.is_some_and(|marker| MathStyle::branch_from_switch(marker).is_display()) {
         table.push_attribute(("displaystyle", "true"));
@@ -4092,7 +4137,8 @@ where
 // `:function` is defined only for the head of an application (MathML 4
 // §5.3, "Applicability: intent function head"); on the name alone it means
 // nothing, so the `mrow` that holds both is what carries it. The reader
-// reads such an `mrow` back as its two children.
+// reads such an `mrow` back as its two children. The standard profile is
+// MathML 3 and writes none (`write_with_options_validated`).
 
 /// The `intent` of the `mrow` around a function and its argument.
 pub(crate) const FUNCTION_INTENT: &str = "$f:function($x)";
@@ -5167,10 +5213,11 @@ fn write_bare_node_fast(
                     "\">"
                 });
             } else {
-                buf.push_str(if delimited {
-                    "<mfrac data-mathema-fraction=\"delimited\">"
-                } else {
-                    "<mfrac>"
+                buf.push_str(match kind {
+                    FractionKind::Delimited => "<mfrac data-mathema-fraction=\"delimited\">",
+                    // `\cfrac`'s struts: the reader restores the kind.
+                    FractionKind::Continued => "<mfrac data-mathema-fraction=\"continued\">",
+                    _ => "<mfrac>",
                 });
             }
             write_argument_fast(buf, arena, num, style.fracnum());
@@ -5294,6 +5341,11 @@ fn write_bare_node_fast(
                 buf.push_str(" data-mathema-arraystretch=\"");
                 buf.push_str(&(arraystretch * 100.0).to_string());
                 buf.push_str("%\"");
+            }
+            if add_jot {
+                buf.push(' ');
+                buf.push_str(JOT_ATTR);
+                buf.push_str("=\"true\"");
             }
             if promoted.is_some_and(|marker| MathStyle::branch_from_switch(marker).is_display()) {
                 buf.push_str(" displaystyle=\"true\"");
@@ -7597,7 +7649,7 @@ mod tests {
         .to_mathml()
         .unwrap();
         assert!(
-            aligned.contains("<mtable displaystyle=\"true\">")
+            aligned.contains("<mtable data-mathema-jot=\"true\" displaystyle=\"true\">")
                 && aligned.contains("<mi>D</mi>")
                 && !aligned.contains("scriptlevel=\"0\""),
             "aligned table did not retain inherited script size: {aligned}"
@@ -8142,20 +8194,25 @@ mod function_intent_tests {
     }
 
     #[test]
-    fn standard_profile_keeps_the_intent() {
+    fn standard_profile_ignores_the_intent() {
         let parsed = crate::from_latex(r"\operatorname{foo} x").unwrap();
         let options = MathmlOptions::default().with_profile(MathmlProfile::Standard);
-        let (written, _) = MathmlWriter::write_with_options(
+        let (written, diagnostics) = MathmlWriter::write_with_options(
             &crate::ast::compact::CompactExpr::from_math_expr(&parsed.expr()).unwrap(),
             &intent(),
             &options,
         )
         .unwrap();
-        assert!(
-            written.contains(r#"<mrow intent="$f:function($x)"><mi arg="f""#),
-            "{written}"
-        );
+        assert!(!written.contains("intent="), "{written}");
+        assert!(!written.contains("arg="), "{written}");
         assert!(!written.contains("data-"), "{written}");
+        assert!(
+            diagnostics.iter().any(|diagnostic| {
+                diagnostic.kind == DiagnosticKind::Info
+                    && diagnostic.message == STANDARD_IGNORES_INTENT
+            }),
+            "{diagnostics:?}"
+        );
     }
 
     #[test]

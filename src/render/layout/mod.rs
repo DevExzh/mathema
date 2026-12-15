@@ -1,3 +1,16 @@
+//! Layout engine: converts an expression into positioned layout boxes,
+//! applying TeX's typesetting rules.
+//!
+//! # Trust precondition
+//!
+//! [`layout_expr`] and [`LayoutBuilder::layout`] check the expression's depth
+//! (and a compact expression's handles) before laying it out. The boxes they
+//! return, and the [`LayoutArena`](super::arena::LayoutArena) that holds
+//! them, are trusted by the emitters: see [`super::arena`] and
+//! [`super::emit`]. This module is a low-level, unstable interface; prefer
+//! [`prepare_render`](crate::prepare_render) and the `render_to_*`
+//! functions (see [Limits and resources](https://github.com/DevExzh/mathema/blob/main/docs/limits.md#application-built-asts)).
+
 use super::RenderOptions;
 use super::fonts_registry::{self, FontId};
 use super::glyph_fallback;

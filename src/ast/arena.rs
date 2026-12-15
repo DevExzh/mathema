@@ -567,9 +567,21 @@ impl AstArena {
         Ok(())
     }
 
-    // ── Safe accessors (bounds-checked) ────────────────────────────────
+    // ── Accessors (bounds-checked; handles trusted) ─────────────────────
 
     /// Return a shared reference to the node identified by `id`.
+    ///
+    /// # Trust precondition
+    ///
+    /// This is a low-level accessor for handles that came from this arena: a
+    /// reader's result, a value this arena returned, or an expression checked
+    /// with [`validate_compact_depth`](crate::ast::validate_compact_depth). It
+    /// does not validate the handle. An out-of-range handle panics, and an
+    /// in-range one copied from another arena silently names this arena's
+    /// entry. For unverified handles use [`Self::try_node`], and pass an
+    /// application-built expression to the checked readers, writers and
+    /// renderers, which validate it first (see
+    /// [Limits and resources](https://github.com/DevExzh/mathema/blob/main/docs/limits.md#application-built-asts)).
     ///
     /// # Panics
     ///
@@ -614,6 +626,18 @@ impl AstArena {
     /// What is written there can be another node altogether, so the node's
     /// typesetting attributes are removed; see [`attrs`](Self::attrs) and
     /// [`add_attrs`](Self::add_attrs) to keep them.
+    ///
+    /// # Trust precondition
+    ///
+    /// This is a low-level accessor for handles that came from this arena: a
+    /// reader's result, a value this arena returned, or an expression checked
+    /// with [`validate_compact_depth`](crate::ast::validate_compact_depth). It
+    /// does not validate the handle. An out-of-range handle panics, and an
+    /// in-range one copied from another arena silently names this arena's
+    /// entry. For unverified handles use [`Self::try_node_mut`], and pass an
+    /// application-built expression to the checked readers, writers and
+    /// renderers, which validate it first (see
+    /// [Limits and resources](https://github.com/DevExzh/mathema/blob/main/docs/limits.md#application-built-asts)).
     ///
     /// # Panics
     ///
@@ -1446,6 +1470,18 @@ impl AstArena {
 
     /// Return the slice of child `NodeId`s covered by `span`.
     ///
+    /// # Trust precondition
+    ///
+    /// This is a low-level accessor for spans that came from this arena: a
+    /// reader's result, a value this arena returned, or an expression checked
+    /// with [`validate_compact_depth`](crate::ast::validate_compact_depth). It
+    /// does not validate the handle. An out-of-range handle panics, and an
+    /// in-range one copied from another arena silently names this arena's
+    /// entry. For unverified handles use [`Self::try_children`], and pass an
+    /// application-built expression to the checked readers, writers and
+    /// renderers, which validate it first (see
+    /// [Limits and resources](https://github.com/DevExzh/mathema/blob/main/docs/limits.md#application-built-asts)).
+    ///
     /// # Panics
     ///
     /// Panics if `span` ends past [`children_count`](Self::children_count).
@@ -1470,6 +1506,18 @@ impl AstArena {
     }
 
     /// Return the interned string identified by `id`.
+    ///
+    /// # Trust precondition
+    ///
+    /// This is a low-level accessor for string handles that came from this arena: a
+    /// reader's result, a value this arena returned, or an expression checked
+    /// with [`validate_compact_depth`](crate::ast::validate_compact_depth). It
+    /// does not validate the handle. An out-of-range handle panics, and an
+    /// in-range one copied from another arena silently names this arena's
+    /// entry. For unverified handles use [`Self::try_str_val`], and pass an
+    /// application-built expression to the checked readers, writers and
+    /// renderers, which validate it first (see
+    /// [Limits and resources](https://github.com/DevExzh/mathema/blob/main/docs/limits.md#application-built-asts)).
     ///
     /// # Panics
     ///

@@ -41,6 +41,15 @@ pub use attrs::{ExprMeta, FontSize, NodeAttrs, TypeSize};
 pub use length::{LengthUnit, RuleThickness};
 
 /// A complete math expression with display mode.
+///
+/// # Depth (trust precondition)
+///
+/// A `MathExpr` drops its nodes with bounded recursion at any depth. Its
+/// derived `Clone`, `Debug` and `PartialEq` recurse into the nodes once per
+/// level, like [`MathNode`]'s, so an application-built tree deeper than the
+/// readers produce should be checked with [`validate_ast_depth`] before
+/// using them (see [Limits and resources](https://github.com/DevExzh/mathema/blob/main/docs/limits.md#heap-trees)). Writers and renderers
+/// check depth themselves.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
@@ -248,10 +257,14 @@ impl serde::Serialize for MathNode {
 math_node! {
 /// A node in the shared mathematical expression tree.
 ///
-/// # Depth
+/// # Depth (trust precondition)
 ///
-/// `Clone`, `Debug`, `PartialEq` and `Drop` recurse once per level of
-/// nesting. Every reader and serde deserialization produce trees at most
+/// The derived `Clone`, `Debug` and `PartialEq`, and `Drop`, are not checked
+/// entry points: they trust the tree to be shallow enough for the current
+/// thread's stack, and recurse once per level of nesting. The readers,
+/// writers, renderers and serde validate depth before they recurse; these
+/// trait implementations cannot (see
+/// [Limits and resources](https://github.com/DevExzh/mathema/blob/main/docs/limits.md#heap-trees)). Every reader and serde deserialization produce trees at most
 /// [`MAX_AST_DEPTH`] deep, which is safe for all of them on any thread with
 /// at least 64 KiB of stack. An application that builds a deeper tree must
 /// keep it within the depths measured below, or check it with
