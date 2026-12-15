@@ -2437,6 +2437,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   arrow in parentheses (`α┴(→̂)`), not only a bare arrow: the reader takes an
   arrow first after `┴` or `┬` as a stretchy accent, and an accent after it
   as that accent's (`α┴→̂` is `\hat{\overrightarrow{α}}`).
+- An OMML function name written in many runs (`m:fName` of one-letter
+  `m:r`) is read and written in linear time and memory. The reader
+  interned a new copy of the whole name for each run it joined, and the
+  writer rewrote the whole run for each letter node it added to a name.
+  65,535 one-letter runs (1.5 MB) took about 1.5 s and 4 GB to read,
+  normalize and write; they now take about 20 ms and 16 MB. The same name
+  in Greek letters used to fail with `LimitKind::ArenaSize`. Writing
+  `\operatorname{a\mathit{b}…}` of 64,000 letters as OMML took 1.9 s and
+  now takes 3 ms. Output is unchanged.
 
 ### Performance
 
