@@ -10,8 +10,8 @@
 // Without these, browsers degrade performance.now() to ~100us (Chrome)
 // or ~1ms (Firefox) resolution as a Spectre mitigation.
 
-import init, {
-  init as wasmInit,
+import wasmInit, {
+  init,
   convert,
   latex_to_mathml,
   MathemaConverter,
@@ -165,8 +165,8 @@ async function main() {
   const btn = document.getElementById('run');
 
   try {
-    await init();
-    wasmInit(); // Set up panic hook
+    await wasmInit();
+    init(); // Set up panic hook
     status.textContent = 'WASM module loaded. Ready to benchmark.';
     btn.disabled = false;
     btn.addEventListener('click', runBenchmarks);

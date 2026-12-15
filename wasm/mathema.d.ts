@@ -21,12 +21,31 @@ export interface SvgOutputLimits {
   display?: boolean;
 }
 
+/**
+ * MathML output profile.
+ *
+ * `"round-trip"` (the default) keeps Mathema and MathJax private metadata
+ * that recovers TeX spacing classes, sizes and table provenance when the
+ * MathML is read back. `"standard"` removes that metadata and canonicalizes
+ * colors outside the MathML 3 color grammar, for schema-oriented MathML 3
+ * consumers; it can lose formatting details that round-trip output keeps.
+ */
+export type MathmlProfile = "round-trip" | "standard";
+
+/** Options for `toMathml()` and the `"mathml"` target of `diagnosticsFor()`. */
+export interface MathmlOptions {
+  /** Null or omitted selects `"round-trip"`. */
+  profile?: MathmlProfile | null;
+}
+
 /** Top-level expression returned by toAst() */
 export interface MathExpr {
   nodes: MathNode[];
-  display: "Block" | "Inline";
+  display: DisplayStyle;
   meta?: ExprMeta;
 }
+
+export type DisplayStyle = "Block" | "Inline";
 
 /**
  * Discriminated union of the externally tagged `MathNode` enum.
@@ -183,6 +202,8 @@ export type SpaceBasis = "TextEm" | "MathMu" | "Physical";
 export interface NodeAttrs {
   size?: FontSize;
   glyph_size?: FontSize;
+  /** Present and true when the author made a non-fence operator stretchy. */
+  stretchy?: boolean;
 }
 
 /** Facts about an expression as a whole. */
@@ -209,21 +230,34 @@ export interface Span {
   end: number;
 }
 
-/** Diagnostic message from lenient parsing. */
+export type DiagnosticKind = "Warning" | "Info";
+
+/**
+ * Stable machine-readable diagnostic category. `render_downscaled` and
+ * `render_color_fallback` come from the raster renderer, which only custom
+ * `wasm,raster` builds include.
+ */
+export type DiagnosticCode =
+  | "reader_recovery"
+  | "reader_interpretation"
+  | "undefined_command"
+  | "target_loss"
+  | "render_missing_glyph"
+  | "render_color_fallback"
+  | "render_downscaled"
+  | "render_host_paint"
+  | "render_unrecognized_paint";
+
+/** Conversion phase, either `read` or `write`. */
+export type DiagnosticPhase = "read" | "write";
+
+/** A reader or writer diagnostic. */
 export interface Diagnostic {
-  kind: "Warning" | "Info";
+  kind: DiagnosticKind;
   message: string;
-  span?: Span;
+  /** Present on every record; undefined when the source range is unknown. */
+  span?: Span | undefined;
   /** Stable machine-readable category, e.g. `target_loss`. */
-  code:
-    | "reader_recovery"
-    | "reader_interpretation"
-    | "undefined_command"
-    | "target_loss"
-    | "render_missing_glyph"
-    | "render_color_fallback"
-    | "render_host_paint"
-    | "render_unrecognized_paint";
-  /** Conversion phase, either `read` or `write`. */
-  phase: "read" | "write";
+  code: DiagnosticCode;
+  phase: DiagnosticPhase;
 }

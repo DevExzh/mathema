@@ -1,17 +1,17 @@
-//! Zero-copy AST serialization for the JS/WASM boundary.
+//! AST serialization for the JS/WASM boundary.
 //!
-//! Uses `serde-wasm-bindgen` to construct JavaScript objects directly from
-//! the serde data model, avoiding JSON string intermediaries. This is
-//! faster than JSON round-tripping and produces native JS objects that
-//! can be traversed without parsing.
+//! `serde-wasm-bindgen` builds a new JavaScript object tree directly from the
+//! serde data model, avoiding a JSON string intermediate. Every value is
+//! still copied into the JavaScript heap; the saving is the JSON encoding
+//! and the `JSON.parse` on the other side.
 
 use wasm_bindgen::JsValue;
 
 /// Serialize any serde-compatible value to a `JsValue` using `serde-wasm-bindgen`.
 ///
-/// This constructs JS objects directly via the WASM/JS interface, avoiding:
-/// 1. JSON string serialization/deserialization overhead
-/// 2. Intermediate string allocation
+/// This builds the JS object tree directly through the WASM/JS interface,
+/// with no JSON string in between. It is a copy of the value, not a view of
+/// WebAssembly memory.
 ///
 /// The resulting `JsValue` is a native JS object tree matching the serde schema.
 /// For `MathExpr`, this produces:
