@@ -167,6 +167,41 @@ async function checkBindings(wasm) {
   painted.free();
   mathml.free();
 
+  // An author's stretch on an operator is a node attribute that
+  // `wasm/mathema.d.ts` declares; `type-smoke.ts` checks the same literal
+  // against that declaration.
+  const stretchyConverter = new wasm.MathemaConverter('mathml');
+  const stretchy = stretchyConverter.parse('<math><mo stretchy="true">(</mo></math>');
+  assert.deepEqual(stretchy.toAst(), {
+    nodes: [{ Attributed: { attrs: { stretchy: true }, content: { Symbol: ['Open', '('] } } }],
+    display: 'Block',
+  });
+  stretchy.free();
+  stretchyConverter.free();
+
+  // MathML profiles: round-trip by default, standard on request.
+  const profileConverter = new wasm.MathemaConverter('latex');
+  const matrix = profileConverter.parse('\\begin{matrix}a&b\\\\c&d\\end{matrix}');
+  const roundTrip = matrix.toMathml();
+  assert.match(roundTrip, /data-/);
+  for (const options of [undefined, null, {}, { profile: null }, { profile: 'round-trip' }]) {
+    assert.equal(matrix.toMathml(options), roundTrip);
+  }
+  const standard = matrix.toMathml({ profile: 'standard' });
+  assert.match(standard, /<mtable/);
+  assert.doesNotMatch(standard, /data-/);
+  for (const options of [{ profile: 'Standard' }, { profle: 'standard' }]) {
+    assert.throws(() => matrix.toMathml(options));
+  }
+  const privateLoss = (records) =>
+    records.some((record) => record.phase === 'write' && record.code === 'target_loss' && /private round-trip/.test(record.message));
+  assert.ok(privateLoss(matrix.diagnosticsFor('mathml', { profile: 'standard' })));
+  assert.ok(!privateLoss(matrix.diagnosticsFor('mathml')));
+  assert.ok(!privateLoss(matrix.diagnosticsFor('mathml', { profile: 'round-trip' })));
+  assert.throws(() => matrix.diagnosticsFor('omml', { profile: 'standard' }), /only to the mathml target/);
+  matrix.free();
+  profileConverter.free();
+
   const asyncParsed = await converter.parseAsync('x+1');
   if (!asyncParsed.toMathml().includes('<math')) {
     throw new Error('parseAsync() did not return a usable ParsedMath result');
@@ -175,7 +210,7 @@ async function checkBindings(wasm) {
   for (const value of [parsed, diagnostic, asyncParsed, fallback]) value.free();
   diagnosticConverter.free();
   converter.free();
-  console.log('WASM smoke passed: AST, structured diagnostics, Unicode spans, async parsing, SVG options, disposal');
+  console.log('WASM smoke passed: AST, node attributes, MathML profiles, structured diagnostics, Unicode spans, async parsing, SVG options, disposal');
 }
 
 await checkBindings(wasm);

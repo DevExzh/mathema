@@ -145,13 +145,18 @@ not move work off the WebAssembly thread. Use a Web Worker when parsing must
 not block the browser main thread.
 
 The repository's web CI runs `wasm/check-generated-types.mjs` against the
-wasm-pack declaration. That check reads the Rust `MathNode` and `MathExpr`
-models, verifies their serde-visible variants and fields, and checks the
-generated method signatures. `wasm/smoke.mjs` exercises the generated package.
-The same checks can be run locally with `node` after a build:
+wasm-pack declaration. That check reads the Rust types `mathema.d.ts` mirrors:
+the AST (`src/ast/mod.rs`, `attrs.rs`, `length.rs`), the diagnostic kinds,
+codes and phases (`src/error.rs`) and the binding's option objects
+(`src/wasm/converter.rs`). It fails when a field, variant, tuple arity or
+field type is missing, extra or different, and it checks the generated method
+signatures. `wasm/type-smoke.ts` type-checks sample values against the
+generated declaration, and `wasm/smoke.mjs` exercises the generated package.
+The same checks can be run locally after a build:
 
 ```bash
 node wasm/check-generated-types.mjs wasm/pkg/mathema.d.ts
+(cd web && bun install && bunx tsc -p ../wasm/tsconfig.json)
 node wasm/smoke.mjs wasm/pkg
 ```
 

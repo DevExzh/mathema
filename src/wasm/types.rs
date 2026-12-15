@@ -11,12 +11,17 @@
 //! - `MathNode::Superscript { base, sup }` -> `{ "Superscript": { "base": ..., "sup": ... } }`
 //! - `MathNode::Symbol(kind, text)` -> `{ "Symbol": ["Ordinary", "+"] }`
 //!
-//! `Option<T>` maps to `T | null` in JavaScript.
+//! `Option<T>` maps to `undefined` in JavaScript when it is empty, as a
+//! missing key where serde skips it and as a present key otherwise.
 //! `Box<T>` is transparent (serializes as `T`).
 //! `char` serializes as a single-character string.
 //!
 //! ## Keeping types in sync
 //!
-//! When modifying `MathNode` variants in `src/ast/mod.rs`:
+//! When changing a serde-visible type (the AST in `src/ast/`, diagnostic codes
+//! in `src/error.rs`, or the option objects in `converter.rs`):
 //! 1. Update `wasm/mathema.d.ts` to match
-//! 2. Run `cargo test --features wasm` to verify serde roundtrip
+//! 2. Build the package and run `node wasm/check-generated-types.mjs
+//!    wasm/pkg/mathema.d.ts`, which compares every declared field and
+//!    variant with the Rust source
+//! 3. Run `cargo test --features wasm` to verify serde roundtrip
