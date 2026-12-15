@@ -10,31 +10,30 @@
 //! cargo run --example convert_checked -- '\colorbox{yellow}{x}' '\frac{a}{b}'
 //! ```
 
-use mathema::{DiagnosticCode, DiagnosticKind, DiagnosticRecord, Format, MathmlOptions};
+use mathema::{ConvertResult, Diagnostic, DiagnosticCode, DiagnosticKind, MathmlOptions};
 
 /// The policy of this example: accept reader notes and informational writer
 /// notes, reject a writer warning (something visible was approximated or
 /// dropped) and any undefined command.
-fn acceptable(record: &DiagnosticRecord) -> bool {
-    match record.code {
-        DiagnosticCode::UndefinedCommand => false,
-        DiagnosticCode::TargetLoss => record.kind != DiagnosticKind::Warning,
-        _ => true,
-    }
+///
+/// Some real losses are reported at `Info` level, such as a font size the
+/// destination cannot write, and the private metadata the standard MathML
+/// profile removes. A caller that needs every construct
+/// preserved rejects writer notes of either kind.
+fn reader_acceptable(parsed: &ConvertResult) -> bool {
+    parsed
+        .diagnostic_records()
+        .iter()
+        .all(|record| record.code != DiagnosticCode::UndefinedCommand)
 }
 
-fn report(target: &str, records: &[DiagnosticRecord]) -> bool {
-    for record in records {
-        println!(
-            "  {target}: {} {} {:?}: {}",
-            record.phase.as_str(),
-            record.code.as_str(),
-            record.kind,
-            record.message
-        );
-    }
-    records.iter().all(acceptable)
+fn writer_acceptable(diagnostics: &[Diagnostic]) -> bool {
+    diagnostics
+        .iter()
+        .all(|diagnostic| diagnostic.kind != DiagnosticKind::Warning)
 }
+
+type Writer = fn(&ConvertResult) -> mathema::Result<(String, Vec<Diagnostic>)>;
 
 fn main() -> Result<(), mathema::Error> {
     let mut inputs: Vec<String> = std::env::args().skip(1).collect();
@@ -43,32 +42,46 @@ fn main() -> Result<(), mathema::Error> {
             .map(String::from)
             .to_vec();
     }
+    let targets: [(&str, Writer); 5] = [
+        ("mathml", ConvertResult::to_mathml_with_diagnostics),
+        // Schema-oriented MathML 3 for strict consumers.
+        ("mathml standard", |parsed| {
+            parsed.to_mathml_with_options_and_diagnostics(&MathmlOptions::standard())
+        }),
+        ("omml", ConvertResult::to_omml_with_diagnostics),
+        ("mtef", ConvertResult::to_mtef_with_diagnostics),
+        (
+            "unicodemath",
+            ConvertResult::to_unicode_math_with_diagnostics,
+        ),
+    ];
     for input in &inputs {
         println!("{input}");
-        // Parse once, then write each destination with its diagnostics.
+        // Parse once. The reader's records apply to every destination.
         let parsed = mathema::from_latex(input)?;
-        for target in [
-            Format::MathML,
-            Format::Omml,
-            Format::Mtef,
-            Format::UnicodeMath,
-        ] {
-            let records = parsed.diagnostics_for(target)?;
-            let verdict = if report(target.as_str(), &records) {
-                "accepted"
-            } else {
-                "rejected"
-            };
-            println!("  {}: {verdict}", target.as_str());
-        }
-        // Schema-oriented MathML 3 for strict consumers: the Standard profile.
-        let (_mathml, diagnostics) =
-            parsed.to_mathml_with_options_and_diagnostics(&MathmlOptions::standard())?;
-        for diagnostic in diagnostics {
+        for record in parsed.diagnostic_records() {
             println!(
-                "  mathml standard: write {:?}: {}",
-                diagnostic.kind, diagnostic.message
+                "  read {} {:?}: {}",
+                record.code.as_str(),
+                record.kind,
+                record.message
             );
+        }
+        let read_ok = reader_acceptable(&parsed);
+        // One conversion gives the output and its writer diagnostics.
+        for (target, write) in targets {
+            let (output, diagnostics) = write(&parsed)?;
+            for diagnostic in &diagnostics {
+                println!(
+                    "  {target}: write target_loss {:?}: {}",
+                    diagnostic.kind, diagnostic.message
+                );
+            }
+            if read_ok && writer_acceptable(&diagnostics) {
+                println!("  {target}: accepted ({} bytes)", output.len());
+            } else {
+                println!("  {target}: rejected");
+            }
         }
     }
     Ok(())

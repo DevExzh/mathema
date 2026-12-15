@@ -37,6 +37,8 @@ for record in &records {
     // `reader_interpretation` and `reader_recovery` come from the reader.
     eprintln!("{} {:?}: {}", record.code.as_str(), record.kind, record.message);
 }
+// Warnings mark visible losses. Some real losses (a dropped font size)
+// are `Info`, so a caller that needs every construct checks those too.
 let lossy = records
     .iter()
     .any(|r| r.code == DiagnosticCode::TargetLoss && r.kind == DiagnosticKind::Warning);

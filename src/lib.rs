@@ -48,7 +48,8 @@
 //!     let _ = (record.code.as_str(), record.phase.as_str(), &record.message);
 //! }
 //! // For example: quarantine output when a writer dropped or approximated
-//! // something visible.
+//! // something visible. Some real losses (a dropped font size) are
+//! // `Info`, so a caller that needs every construct checks those too.
 //! let lossy = records.iter().any(|record| {
 //!     record.phase == DiagnosticPhase::Write
 //!         && record.code == DiagnosticCode::TargetLoss
@@ -57,9 +58,9 @@
 //! assert!(lossy, "UnicodeMath dropped the box colour: {unicode_math}");
 //! ```
 //!
-//! The [fidelity matrix] lists, for each construct family and destination,
-//! what is kept, approximated, dropped or rejected, and is checked by the
-//! test suite.
+//! The [fidelity matrix] lists, for representative constructs and each
+//! destination, what is kept, approximated, dropped or rejected, and is
+//! checked by the test suite.
 //!
 //! **MathML profiles.** The default [`MathmlProfile::RoundTrip`] output keeps
 //! private metadata for Mathema and MathJax round trips. It is not the

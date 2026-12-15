@@ -122,10 +122,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - [Feature support and fidelity](docs/fidelity.md) publishes the loss matrix:
-  for each construct family and each destination (LaTeX, MathML RoundTrip and
+  for representative constructs and each destination (LaTeX, MathML RoundTrip and
   Standard, OMML, MTEF, UnicodeMath), whether it is kept, approximated,
   dropped, rejected, lost on read or changed silently, and which diagnostic
-  reports it. `tests/fidelity_matrix.rs` checks every cell. The README, the
+  reports it. `tests/fidelity_matrix.rs` checks every cell, reading each
+  kept output back to confirm it draws the same formula. The README, the
   crate documentation and the new `convert_checked` example show the
   diagnostics-returning API and state that a successful conversion is not
   necessarily lossless. The rustdoc of `AstArena`'s indexing accessors,
@@ -1540,6 +1541,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Losses that conversions used to make without a diagnostic are kept or
+  reported. RoundTrip MathML marks a table with `\jot` row spacing
+  (`aligned`, `gathered`, `cases`) with `data-mathema-jot` and a `\cfrac`
+  with `data-mathema-fraction="continued"`, so both read back unchanged. MTEF
+  reports row spacing it cannot write, and writes the limits of an inline
+  large operator beside it, where TeX sets them, instead of above and below.
+  OMML reports an `\operatorname` name that it writes as upright text, and
+  UnicodeMath reports movable limits on an `munderover` operator such as `∫`.
 - SVG and raster output keep the operand at the maximum accepted AST depth
   (128, counting the root as zero). Both layout engines used to replace
   nodes at that depth with empty space, so UnicodeMath with 128 pairs of
