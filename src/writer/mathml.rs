@@ -147,7 +147,7 @@ fn mathml_loss(arena: &AstArena, node: &CompactNode) -> Option<String> {
 ///   the MathML 3 color grammar (and drops unrecognized ones), and moves
 ///   `scriptlevel` where MathML 3 allows it. It never writes MathML 4
 ///   `intent`: `Config::function_intent` is ignored under this profile and a
-///   warning diagnostic says so. Each removal is reported as a diagnostic by
+///   informational diagnostic says so. Each removal is reported as a diagnostic by
 ///   [`MathmlWriter::write_with_options`] and
 ///   [`ConvertResult::to_mathml_with_options_and_diagnostics`](crate::ConvertResult::to_mathml_with_options_and_diagnostics).
 ///   Standard output read back by Mathema can lose details (spacing classes,
@@ -354,8 +354,9 @@ pub(crate) fn write_with_options_validated(
         // output its schema accepts, so it writes no function applications.
         let (output, mut diagnostics) = write_limited_with_diagnostics(expr, false, limits)?;
         if function_intent {
+            // Metadata, like the private attributes the profile removes.
             diagnostics.push(Diagnostic {
-                kind: DiagnosticKind::Warning,
+                kind: DiagnosticKind::Info,
                 message: STANDARD_IGNORES_INTENT.into(),
                 span: None,
             });
@@ -8190,7 +8191,7 @@ mod function_intent_tests {
         assert!(!written.contains("data-"), "{written}");
         assert!(
             diagnostics.iter().any(|diagnostic| {
-                diagnostic.kind == DiagnosticKind::Warning
+                diagnostic.kind == DiagnosticKind::Info
                     && diagnostic.message == STANDARD_IGNORES_INTENT
             }),
             "{diagnostics:?}"

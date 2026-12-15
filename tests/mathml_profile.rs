@@ -140,7 +140,7 @@ fn standard_profile_validates_box_style_colors() {
 }
 
 #[test]
-fn standard_profile_ignores_function_intent_with_a_warning() {
+fn standard_profile_ignores_function_intent_with_a_note() {
     let config = mathema::Config::default().with_function_intent(true);
     let source = r"\operatorname{foo} x";
     let result = mathema::from_latex_with(source, &config).unwrap();
@@ -157,7 +157,7 @@ fn standard_profile_ignores_function_intent_with_a_warning() {
     assert!(!standard.contains("arg="), "{standard}");
     assert!(
         diagnostics.iter().any(|diagnostic| {
-            diagnostic.kind == mathema::DiagnosticKind::Warning
+            diagnostic.kind == mathema::DiagnosticKind::Info
                 && diagnostic
                     .message
                     .contains("Config::function_intent was ignored")

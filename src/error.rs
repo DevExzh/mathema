@@ -1353,7 +1353,7 @@ impl Config {
     /// The output is MathML 4. The
     /// [`MathmlProfile::Standard`](crate::MathmlProfile::Standard) profile
     /// promises MathML 3, which has no `intent`, so it ignores this option
-    /// and reports a warning diagnostic; the default
+    /// and reports an informational diagnostic; the default
     /// [`MathmlProfile::RoundTrip`](crate::MathmlProfile::RoundTrip) profile
     /// writes the applications.
     #[must_use]

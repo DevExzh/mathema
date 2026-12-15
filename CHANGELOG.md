@@ -483,7 +483,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `MathmlProfile::Standard` never writes MathML 4 `intent`/`arg`
   attributes, so its output stays valid MathML 3. With
   `Config::function_intent` set, the Standard profile ignores the option and
-  reports a warning. The CLI rejects `--function-intent` with
+  reports an informational diagnostic. The CLI rejects `--function-intent` with
   `--mathml-profile standard`. The default `RoundTrip` profile still writes
   intent applications. It is documented as the round-trip profile, not the
   one for strict MathML 3 consumers.
