@@ -4,8 +4,8 @@ set -euo pipefail
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/mathema-package.XXXXXX")
 trap 'rm -rf -- "${scratch:?}"' EXIT
 cargo package --locked --list -p mathema >"$scratch/package.list"
-if grep '^tests/fixtures/' "$scratch/package.list" >&2; then
-    echo 'Test fixtures must stay out of the crate archive' >&2
+if grep -E '^(tests/fixtures|fuzz)/' "$scratch/package.list" >&2; then
+    echo 'Test fixtures and fuzzing seeds must stay out of the crate archive' >&2
     exit 1
 fi
 

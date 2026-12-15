@@ -71,8 +71,9 @@ fn fixtures_match_their_goldens() {
     }
 }
 
-/// The bold and italic of explicit fonts in MTEF 2 and 3, as the pictures of
-/// these equations draw them.
+/// The bold and italic of explicit fonts in MTEF 2 and 3: FONT style byte 1
+/// is bold and 2 italic, as the pictures stored with real equations draw them
+/// (docs/mtef-legacy.md).
 #[test]
 fn explicit_fonts_are_bold_and_italic_as_drawn() {
     let mathml = |name: &str| {
@@ -80,18 +81,18 @@ fn explicit_fonts_are_bold_and_italic_as_drawn() {
         from_mtef_bytes(&bytes).unwrap().to_mathml().unwrap()
     };
     let bold = |letter: char| format!(r#"<mstyle mathvariant="bold"><mi>{letter}</mi></mstyle>"#);
-    // Picture: bold Times "S", "a"; italic Arial "A priori".
-    let drawn = mathml("govdocs-v2-font-styles.bin");
+    // Style 1: bold Times "G", "k"; style 2: italic Arial "Two step".
+    let drawn = mathml("synthetic-v2-font-styles.bin");
     assert!(
-        drawn.contains(&bold('S')) && drawn.contains(&bold('a')),
+        drawn.contains(&bold('G')) && drawn.contains(&bold('k')),
         "{drawn}"
     );
     assert_eq!(drawn.matches("mathvariant").count(), 2, "{drawn}");
-    for letter in "Apriori".chars() {
+    for letter in "Twostep".chars() {
         assert!(drawn.contains(&format!("<mi>{letter}</mi>")), "{drawn}");
     }
-    // Picture: bold "Ψ", italic "K".
-    let drawn = mathml("govdocs-v3-font-styles.bin");
+    // Style 1: bold "Ψ"; style 2: italic "K".
+    let drawn = mathml("synthetic-v3-font-styles.bin");
     assert!(drawn.contains(&bold('Ψ')), "{drawn}");
     assert!(drawn.contains("<mi>K</mi>"), "{drawn}");
     assert_eq!(drawn.matches("mathvariant").count(), 1, "{drawn}");
@@ -217,7 +218,7 @@ fn matrix_bomb_in_a_real_equation_stays_small() {
 fn equation_native_buffer_slack_is_noted_not_refused() {
     // Equation Editor and MathType declare the whole buffer the equation was
     // written into; the bytes after the final END are leftovers.
-    for name in ["govdocs-v3-buffer-slack", "govdocs-v5-buffer-slack"] {
+    for name in ["synthetic-v3-buffer-slack", "govdocs-v5-buffer-slack"] {
         let bytes = std::fs::read(fixture_dir().join(format!("{name}.bin"))).unwrap();
         let result = from_mtef_bytes(&bytes).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert!(
@@ -230,17 +231,17 @@ fn equation_native_buffer_slack_is_noted_not_refused() {
         );
     }
     // The same bytes after bare MTEF data are still refused.
-    let bytes = std::fs::read(fixture_dir().join("govdocs-v3-buffer-slack.bin")).unwrap();
+    let bytes = std::fs::read(fixture_dir().join("synthetic-v3-buffer-slack.bin")).unwrap();
     assert!(from_mtef_bytes(&bytes[28..]).is_err());
 }
 
 #[test]
 fn mathtype_alphabets_and_spaces_decode_without_private_use_or_replacement_characters() {
     for name in [
-        "govdocs-v5-bare-space-codes",
-        "govdocs-v5-fraktur",
-        "govdocs-v5-script",
-        "govdocs-v5-symbol-arrow-extension",
+        "synthetic-v5-bare-space-codes",
+        "synthetic-v5-fraktur",
+        "synthetic-v5-script",
+        "synthetic-v5-symbol-arrow-extension",
     ] {
         let bytes = std::fs::read(fixture_dir().join(format!("{name}.bin"))).unwrap();
         let mathml = from_mtef_bytes(&bytes).unwrap().to_mathml().unwrap();

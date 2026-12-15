@@ -32,7 +32,8 @@ fn a_logical_size_is_used_only_while_it_matches_the_drawn_one() {
     );
 }
 
-/// What the preview pictures of these equations show is in the README.
+/// What the preview pictures of the `govdocs-*` equations show is in the
+/// README; `synthetic-v3-size-typesize` is built with the same records.
 #[test]
 fn mtef_sizes_are_those_of_the_preview_pictures() {
     let nodes = |name| from_mtef_bytes(&fixture(name)).unwrap().expr().into_nodes();
@@ -49,7 +50,7 @@ fn mtef_sizes_are_those_of_the_preview_pictures() {
         [sized(logical(TypeSize::Sub2), id("o"))]
     );
     assert_eq!(
-        nodes("govdocs-v3-size-typesize")[1],
+        nodes("synthetic-v3-size-typesize")[1],
         sized(logical(TypeSize::Sub), MathNode::Number("12".into()))
     );
 }
@@ -60,7 +61,7 @@ fn mtef_sizes_survive_every_format_that_has_them() {
         "govdocs-v3-size-points",
         "govdocs-v5-size-points",
         "govdocs-v5-size-delta",
-        "govdocs-v3-size-typesize",
+        "synthetic-v3-size-typesize",
         "govdocs-v5-size-typesize",
     ] {
         let read = from_mtef_bytes(&fixture(name)).unwrap();
@@ -105,9 +106,9 @@ fn nested_sizes_settle_after_one_rewrite() {
 #[test]
 fn mtef_sizes() {
     use typesetting::drawn::{near, sizes};
-    // The picture draws the digits at 0.58 of the text; the AST's
-    // subscript size is TeX's 0.7.
-    let read = from_mtef_bytes(&fixture("govdocs-v3-size-typesize")).unwrap();
+    // Pictures of real equations draw such digits at 0.58 of the text; the
+    // AST's subscript size is TeX's 0.7.
+    let read = from_mtef_bytes(&fixture("synthetic-v3-size-typesize")).unwrap();
     near(&sizes(&read, '1'), &[0.7, 0.7]);
 }
 

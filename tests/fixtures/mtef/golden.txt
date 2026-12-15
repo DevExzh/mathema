@@ -1,27 +1,29 @@
-govdocs-v2-font-styles: \mathbf{S}_{\mathbf{a}}= \text{ '}A\ priori\text{' covariance}
-govdocs-v3-buffer-slack: t= \frac{V_n}{15{Q}_p}
-govdocs-v3-font-styles: I(Z)= \int\nolimits {dtG(t)\left| K\mathbf{\Psi}(t;Z) \right|^{2}}
-govdocs-v3-script-before-slash: x_B= \Delta m_s/\Gamma= 30.03
 govdocs-v3-size-points: \footnotesize \uparrow
-govdocs-v3-size-typesize: F\scriptstyle 12\displaystyle = k\frac{q\scriptstyle 1\textstyle \cdot q\scriptstyle 2}{r\scriptstyle 2}
-govdocs-v5-bare-space-codes: \int\nolimits {residual\,.\;\mathbf{D}_i\,(x)\;dx}= 0
 govdocs-v5-buffer-slack: v(\hat{\theta})
-govdocs-v5-defined-styles: \textcolor{#008000}{\boldsymbol{I}_{\textstyle \boldsymbol{x}}\textbf{=}\mathbf{2}\boldsymbol{\pi}\left( \boldsymbol{M}\boldsymbol{+}\mathbf{\Delta}\boldsymbol{M}\,\boldsymbol{x} \right)^{\mathbf{2}}\boldsymbol{\rho}_{\boldsymbol{l}}\boldsymbol{\rho}_{\boldsymbol{r}}\boldsymbol{e}^{\mathbf{2}}\boldsymbol{V}/\hbar\,\,\textbf{=}\,\,\boldsymbol{I}_{\mathbf{0}}\boldsymbol{+}\boldsymbol{k}\,\boldsymbol{x}}
-govdocs-v5-fraktur: \mathfrak{B}(\mathbf{u}: x,t,\xi)= 0
-govdocs-v5-line-ruler: T= \frac{\varepsilon}{\kappa n}
-govdocs-v5-script: y= f(\theta)+ \varepsilon,\quad \varepsilon\sim \mathcal{N}(0,\sigma^{2})
 govdocs-v5-size-delta: \footnotesize H
 govdocs-v5-size-points: r
 govdocs-v5-size-typesize: \scriptscriptstyle o
-govdocs-v5-symbol-arrow-extension: P\scriptstyle i\displaystyle = E(Y\scriptstyle i\displaystyle \text{ = }1⏐X\scriptstyle i\displaystyle )= 1/(1+ e^{- (\beta\scriptscriptstyle 0\scriptstyle + \Sigma\beta jXij)})
+synthetic-v2-font-styles: \mathbf{G}_{\mathbf{k}}= \text{ '}Two\ step\text{' run}
+synthetic-v2-mac-prime-integral: u\propto \int\limits_{0}^t {\frac{d{t}^{\prime}}{g(t^{\prime})}};\quad \quad v= \frac{1}{2}
+synthetic-v2-mac-roman-underbraces: \underbrace{\tau_{1}}_{café\ time}\ <\ \underbrace{\tau_{2}}_{Fast\ run}
+synthetic-v3-buffer-slack: y= \frac{u_k}{4{w}_j}
+synthetic-v3-font-styles: W= \int\nolimits {\left| K\mathbf{\Psi} \right|^{2}dx}
+synthetic-v3-script-before-slash: y_A= \Delta t_k/\Theta= 12.5
+synthetic-v3-size-typesize: R\scriptstyle 12\displaystyle = a\frac{b\scriptstyle 1\textstyle + c\scriptstyle 2}{d\scriptstyle 3}
+synthetic-v4-embellishments: \dot{x}+ \ddot{\alpha}= \left\langle \bar{u}v \right\rangle
+synthetic-v4-hbar-root: E= \frac{\hbar}{2}\sqrt{\left( a\Omega \right)}x_{0}
+synthetic-v5-bare-space-codes: \int\nolimits {f\,(x)\;\mathbf{G}dx}= 1
+synthetic-v5-defined-styles: \textcolor{#008000}{\boldsymbol{a}_{\textstyle \boldsymbol{x}}\,\textbf{=}\,\mathbf{3}\boldsymbol{\mu}^{\mathbf{2}}\left( \mathbf{\Omega}\boldsymbol{-}\mathbf{\sin}\,\boldsymbol{b} \right)/\hbar}
+synthetic-v5-fraktur: \mathfrak{L}(y,s)= 1
+synthetic-v5-line-ruler: S= \frac{\alpha}{\beta m}
+synthetic-v5-script: u= \mathcal{D}(v),\quad v\sim w
+synthetic-v5-symbol-arrow-extension: p\scriptstyle i\displaystyle = E(Y\scriptstyle i\displaystyle ⏐Z\scriptstyle i\displaystyle )= e^{- \beta\scriptscriptstyle 0\scriptstyle + Z}
 upstream-v3-limit-sum-embellishment: A= \lim_{\begin{array}{c} n\rightarrow \infty \\ \Delta x_k\rightarrow 0 \end{array}}\sum\limits_{k= 1}^n {f({\tilde{x}}_k)\Delta x_k}
 upstream-v5-embellishments: \begin{array}{l} \widetilde{a+ b}+ \widehat{c+ d}+ \overgroup{d+ f}+ \overset{⃧}{e+ f}+ \overline{x+ y}+ \\ \overline{\overline{y+ t}}+ \underline{l+ m}+ \underline{\underline{k+ e}}+ \overrightarrow{kc+ 3}+ \overleftarrow{a+ b}+ \\ \overrightharpoon{y+ x}+ \overleftrightarrow{k- 4}+ \underrightarrow{c- d}+ \underleftarrow{d+ e}+ \underset{⇁}{e+ f}+ \\ \underleftrightarrow{c+ e}+ \cancel{d+ f}+ \xcancel{x+ z}+ \cancel{e+ x}+ \bcancel{y+ z} \\ \sqrt{2}+ \sqrt[3]{9}+ ⟌\overline{d+ 3}+ \overset{d+ 3}{⟌\overline{xy}} \end{array}
 upstream-v5-fences: \begin{array}{l} \left( a \right)+ \left[ b \right]+ \left\{ c \right\}+ \left\langle d \right\rangle+ \left| e \right|+ \left\| f \right\|+ \left\lfloor g \right\rfloor+ \\ \left\lceil h \right\rceil+ \left[ i \right)+ \left( j \right]+ \left| k \right\rangle+ \left\langle l \right|+ \left[ m \right[+ \left] n \right]+ \\ \left] o \right[+ \left. \mathopen{\llbracket}p\mathclose{\rrbracket} \right.+ \left( r \right.+ \left. s \right)+ \left[ t \right.+ \left. u \right]+ \left\{ v+\left. x \right\} \right.+ \\ \left\langle y \right.+ \left. z \right\rangle+ \left| a \right.+ \left. b \right|+ \left\| a \right.+ \left. b \right\|+ \left. \mathopen{\llbracket}a \right.+ \left. b\mathclose{\rrbracket} \right.+ \left\langle a \middle| b \right\rangle+ \\ \overbrace{a}^b+ \underbrace{b}_c+ \overbracket{a}^b+ \underbracket{a}_b \end{array}
 upstream-v5-integrals: \begin{array}{l} \int\nolimits {a+ \int\limits_c^a {b+}}\int\nolimits_c^a {b+}\int\nolimits {a+ \int\limits_b a} \\ \iint\nolimits {a+ \iint\limits_b {a+}}\iint\nolimits_b a \\ \iiint\nolimits {a+ \iiint\limits_b {a+}}\iiint\nolimits_b a \\ \oint\nolimits {a+}\oint\limits_b {a+}\oint\nolimits_b a \\ \oiint\nolimits {a+ \oiint\limits_b a}+ \oiint\nolimits_b a \\ \oiiint\nolimits {a+ \oiiint\limits_b a}+ \oiiint\nolimits_b a \\ \ointctrclockwise\nolimits {a+ \ointctrclockwise\limits_b {a+ \ointctrclockwise\nolimits_b a}}+ \varointclockwise\nolimits a \\ \varointclockwise\limits_b a+ \varointclockwise\nolimits_b a \end{array}
 upstream-v5-matrices: \begin{array}{lll} \begin{array}{l} d \\ g \\ b \\ a \\ b \\ c \end{array} & \begin{array}{l} d \\ b \\ d \\ a \\ b \\ c \end{array} & \begin{array}{l} c \\ b \\ d \\ d \\ b \\ e \end{array} \\ \begin{array}{l} a \\ b \end{array} & \begin{array}{l} c \\ d \end{array} & \begin{array}{l} e \\ f \end{array} \\ x & y & z \end{array}+ \begin{array}{lll} a+ b & d & 3e \\ v- 2 & r+ l & db+ 3 \\ x & x & s \end{array}+ \begin{array}{ccc} a+ b & c+ d & w \\ c+ 2 & e & e+ 3 \\ e & w & x \end{array}
 upstream-v5-sumop-limits: \begin{array}{l} \quad \quad \,\min_{w,b,\xi}\quad \;\frac{1}{2}w^Tw+ C\sum\limits_{i= 1}^l {\xi_i} \\ \text{subject}\;\text{to }\;\quad y_i(w^T\phi\left( x_i \right)+ b)\ \;\geq\;1- \xi_i \\ \quad \quad \quad \quad \quad \xi_i\geq 0,\quad \forall i \end{array}
-v2-mac-prime-integral: 1+ z= \frac{1}{a};\quad \quad d(z)\propto \int\limits_{0}^z {\frac{d{z}^{\prime}}{H(z^{\prime})}}
-v2-mac-roman-underbraces: \underbrace{\tau_A}_{Affvén\ transit\ time}\ <\ \ \ \underbrace{\tau_S}_{Sound\ transit\ time}\ \ \ \ < <\ \ \ \ \underbrace{\tau_{evol}}_{MHD\ evolution\ time}\ \ < <\ \ \ \ \underbrace{\tau_R}_{Resistive\ diffusion\ time}
 v2-win-matrix-slack: \frac{1}{8}\left[ \begin{array}{lll} 5 & - 3 & - 8 \\ - 3 & 5 & 0 \\ - 8 & 0 & 20 \end{array} \right]
 v2-win-mt-extra-slack: L_g= 0.2\ell\left( \ell n\frac{155\ell}{d} \right)
 v3-bars: \left| z_{1}+z_{2} \right|= 2
@@ -39,8 +41,6 @@ v3-govdocs-tilde: \tau\sim
 v3-over-arrow: \overrightarrow{AB}\cdot \overrightarrow{AC}= 2
 v3-pile: \begin{array}{l} \therefore \sin \alpha+ \cos \alpha= - \frac{4}{5}\sqrt{2},\cos \alpha- \sin \alpha= \frac{3}{5}\sqrt{2},\cos 2\alpha= - \frac{24}{25}, \\ \sin 2\alpha= (\sin \alpha+ \cos \alpha)^{2}- 1= \frac{7}{25} \end{array}
 v3-subscripts: \{\theta_{1},\theta_{2},...,\theta_n\}
-v4-embellishments: \ddot{\varphi}+ 3H\dot{\varphi}+ \frac{dV}{d\varphi}- N\lambda\left\langle \bar{\psi}\psi \right\rangle= 0
-v4-hbar-root: F> \frac{4}{\hbar}\sqrt{\left( 2m\Phi \right)}k_BT
 v5-bars-sqrt: \left| OP \right|= r= \sqrt{x^{2}+ y^{2}}
 v5-degrees-text: b= 14\text{，}A= 30\degree\text{，}B= 120\degree
 v5-explicit-font: \mathrm{cos}\angle\mathrm{A}CD= \frac{A{C}^{2}+ A{D}^{2}- C{D}^{2}}{2AC·AD}= \frac{11}{14}

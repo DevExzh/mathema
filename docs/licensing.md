@@ -13,8 +13,14 @@ mhchem parser. The math-class table comes from Unicode's MathClassEx revision
 
 ## Test fixtures
 
-Test fixtures under `tests/fixtures/` have their own provenance and licence
-notices. They are available in the source repository and excluded from the Rust crate archive.
+Test fixtures under `tests/fixtures/` and fuzzing seeds under `fuzz/seeds/`
+have their own provenance and licence notices. The licence expression above
+does not cover them. They are available in the source repository and excluded
+from the Rust crate archive. [Fixture provenance](../tests/fixtures/PROVENANCE.md)
+lists every file by source and terms: project files (Apache 2.0), MIT and
+BSD-2-Clause test-suite files, and a few equations from the govdocs1 corpus.
+Each govdocs1 file was reviewed against its source document, and doubtful ones
+were replaced by synthetic equations.
 
 ## MathML entities
 
