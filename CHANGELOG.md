@@ -121,6 +121,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- npm: `toMathml({ profile: "standard" })` writes schema-oriented MathML 3
+  without Mathema's private round-trip metadata, and
+  `diagnosticsFor("mathml", { profile: "standard" })` reports what that
+  profile drops. `toMathml()` with no argument still writes the round-trip
+  profile. `wasm/mathema.d.ts` declares `MathmlOptions` and `MathmlProfile`.
 - The MathML reader finds embedded `<math>` elements in XML documents and
   fragments, including XHTML and SVG wrappers. It preserves surrounding text
   and reads multiple formulas in document order.
@@ -1523,6 +1528,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- npm: the TypeScript declarations match what the package returns.
+  `NodeAttrs` declares `stretchy` (set by `<mo stretchy="true">`), and the
+  diagnostic code union includes `render_downscaled`. The kind, code and
+  phase unions are exported as `DiagnosticKind`, `DiagnosticCode` and
+  `DiagnosticPhase`, and `DisplayStyle` as a named type. `Diagnostic.span` is
+  declared `span?: Span | undefined`, since every record has the key, so the
+  types compile with `exactOptionalPropertyTypes`. CI now compares every
+  field and variant of the declared AST, attribute, diagnostic and option
+  types with the Rust source, and type-checks sample values against the
+  generated declaration.
+- WASM documentation: the rustdoc example initializes the module through the
+  generated glue (`await wasmInit()`, then `init()` for the panic hook)
+  instead of importing classes from the `.wasm` file, and the Node.js
+  example installs the panic hook. AST serialization is described as building
+  a JavaScript object tree without a JSON string intermediate, not as
+  zero-copy.
 - SVG and raster output keep the operand at the maximum accepted AST depth
   (128, counting the root as zero). Both layout engines used to replace
   nodes at that depth with empty space, so UnicodeMath with 128 pairs of

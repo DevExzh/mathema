@@ -46,7 +46,8 @@ const conv = new MathemaConverter('latex');
 // Supply integer limits. Null resets an individual field or the whole patch.
 conv.configure({ maxInputBytes: 65536, maxNodes: 10000, maxDepth: 48 });
 const result = conv.parse('\\frac{1}{2}');
-console.log(result.toMathml());
+console.log(result.toMathml()); // round-trip profile
+console.log(result.toMathml({ profile: 'standard' })); // schema-oriented MathML 3
 console.log(result.toOmml());
 console.log(result.toUnicodeMath());
 
@@ -54,7 +55,8 @@ console.log(result.toUnicodeMath());
 const boundedSvg = result.toSvgWithLimits({ maxBytes: 32768 });
 const boundedText = result.toSvgTextWithLimits({ maxBytes: 32768 });
 
-// AST inspection (zero-copy via serde-wasm-bindgen)
+// AST inspection. serde-wasm-bindgen builds the JS object tree directly,
+// without a JSON string in between.
 const ast = result.toAst();
 console.log(JSON.stringify(ast, null, 2));
 
@@ -91,12 +93,38 @@ default initializer.
 
 ```javascript
 import { readFile } from 'node:fs/promises';
-import init, { convert } from '@devexzh/mathema';
+import wasmInit, { init, convert } from '@devexzh/mathema';
 
 const bytes = await readFile(new URL(import.meta.resolve('@devexzh/mathema/mathema_bg.wasm')));
-await init({ module_or_path: bytes });
+await wasmInit({ module_or_path: bytes });
+init();
 console.log(convert('x^2', 'latex', 'mathml'));
 ```
+
+## MathML profiles
+
+`toMathml()` writes Presentation MathML in one of two profiles, as the Rust
+`MathmlProfile` does:
+
+- `"round-trip"`, the default, keeps Mathema and MathJax private metadata
+  (`data-*` attributes and similar) that recovers TeX spacing classes, sizes
+  and table provenance when Mathema reads the MathML back.
+- `"standard"` removes that metadata and canonicalizes colors outside the
+  MathML 3 color grammar, for schema-oriented MathML 3 consumers. It can lose
+  formatting details that round-trip output keeps.
+
+```javascript
+const roundTrip = result.toMathml(); // same as { profile: 'round-trip' }
+const standard = result.toMathml({ profile: 'standard' });
+// Write diagnostics for the chosen profile, such as dropped private metadata.
+const losses = result.diagnosticsFor('mathml', { profile: 'standard' });
+```
+
+Use `"standard"` when MathML goes to a validator or another product, and the
+default when Mathema reads it again. The package does not enable MathML 4
+function `intent`, so both profiles write MathML 3 markup. An options argument
+that is not an object, an unknown option or an unknown profile throws.
+`diagnosticsFor()` accepts the options only with the `"mathml"` target.
 
 ## Demo
 
@@ -119,13 +147,18 @@ not move work off the WebAssembly thread. Use a Web Worker when parsing must
 not block the browser main thread.
 
 The repository's web CI runs `wasm/check-generated-types.mjs` against the
-wasm-pack declaration. That check reads the Rust `MathNode` and `MathExpr`
-models, verifies their serde-visible variants and fields, and checks the
-generated method signatures. `wasm/smoke.mjs` exercises the generated package.
-The same checks can be run locally with `node` after a build:
+wasm-pack declaration. That check reads the Rust types `mathema.d.ts` mirrors:
+the AST (`src/ast/mod.rs`, `attrs.rs`, `length.rs`), the diagnostic kinds,
+codes and phases (`src/error.rs`) and the binding's option objects
+(`src/wasm/converter.rs`). It fails when a field, variant, tuple arity or
+field type is missing, extra or different, and it checks the generated method
+signatures. `wasm/type-smoke.ts` type-checks sample values against the
+generated declaration, and `wasm/smoke.mjs` exercises the generated package.
+The same checks can be run locally after a build:
 
 ```bash
 node wasm/check-generated-types.mjs wasm/pkg/mathema.d.ts
+(cd web && bun install && bunx tsc -p ../wasm/tsconfig.json)
 node wasm/smoke.mjs wasm/pkg
 ```
 
