@@ -1,12 +1,25 @@
 //! Checks the construct × destination loss matrix in `docs/fidelity.md`.
 //!
-//! Every row of the document's table is listed here with one representative
-//! input. The test reads the table, requires it to state exactly what
-//! [`ROWS`] states, and converts each input to every destination to check
-//! that state: a kept cell has no writer diagnostic, an approximated or
-//! dropped cell has the diagnostic quoted here, a rejected cell fails, and a
-//! silent cell has no diagnostic at all. A writer change that adds, removes
-//! or rewords a loss therefore fails here until the document is updated.
+//! Every row of the document's table is listed here with its representative
+//! input. The test reads the table and requires it to state exactly what
+//! [`ROWS`] states, row for row. It then converts each input to every
+//! destination, reads the output back with Mathema's reader for that format,
+//! and checks the cell against what happened:
+//!
+//! - **kept**: no writer diagnostic, and the read-back is the same formula.
+//!   With the `render` feature, the read-back renders to the same SVG as the
+//!   source (glyphs, positions and paints). The MathML RoundTrip column must
+//!   also read back as the same tree, and the Standard column must be the
+//!   RoundTrip document with only its private metadata removed.
+//! - **approx.**: the quoted writer diagnostic, and the read-back differs.
+//! - **dropped**: the quoted writer diagnostic, and a marker of the construct
+//!   that the source has is gone from the read-back (or from the output).
+//! - **rejected**: the conversion fails with the quoted error.
+//! - **read**: the quoted reader diagnostic and no writer diagnostic.
+//! - **silent**: no diagnostic at all.
+//!
+//! A writer change that adds, removes or rewords a loss, or that loses
+//! something new without saying so, fails here until the document is updated.
 
 use mathema::{
     Config, ConvertResult, DiagnosticCode, DiagnosticKind, DiagnosticPhase, MathmlOptions,
@@ -22,22 +35,18 @@ const COLUMNS: [&str; 6] = [
     "MTEF",
     "UnicodeMath",
 ];
+const LATEX: usize = 0;
+const ROUND_TRIP: usize = 1;
+const STANDARD: usize = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum State {
-    /// Written as read, with no writer diagnostic.
     Kept,
-    /// Written differently, with a diagnostic.
     Approx,
-    /// Left out, with a diagnostic.
     Dropped,
-    /// The conversion fails.
     Rejected,
-    /// Lost by the reader, before any writer, with a reader diagnostic.
     Read,
-    /// Lost or changed with no diagnostic.
     Silent,
-    /// The construct does not apply to this destination.
     NotApplicable,
 }
 
@@ -56,16 +65,30 @@ impl State {
     }
 }
 
-/// Where the diagnostic of a lossy cell comes from.
+/// What shows that a dropped construct is gone.
+#[derive(Clone, Copy, Debug)]
+enum Gone {
+    /// Text in the source's canonical form (RoundTrip MathML and LaTeX) that
+    /// the read-back's canonical form does not have.
+    Canonical(&'static str),
+    /// Text in the RoundTrip MathML output that this column's output does
+    /// not have (for metadata the reader does not keep in either case).
+    Output(&'static str),
+}
+
+/// What a cell is checked against.
 #[derive(Clone, Copy, Debug)]
 enum Evidence {
     /// A writer diagnostic whose message contains the text.
     Write(&'static str),
+    /// A writer diagnostic whose message contains the text, and a marker
+    /// that is gone.
+    WriteGone(&'static str, Gone),
     /// A reader record with this code whose message contains the text.
     Read(DiagnosticCode, &'static str),
     /// An error whose message contains the text.
     Error(&'static str),
-    /// Nothing to check.
+    /// Nothing beyond the state.
     None,
 }
 
@@ -95,10 +118,21 @@ const fn approx(message: &'static str) -> Cell {
     }
 }
 
-const fn dropped(message: &'static str) -> Cell {
+/// Dropped: the diagnostic, and `marker` gone from the read-back's canonical
+/// form.
+const fn dropped(message: &'static str, marker: &'static str) -> Cell {
     Cell {
         state: State::Dropped,
-        evidence: Evidence::Write(message),
+        evidence: Evidence::WriteGone(message, Gone::Canonical(marker)),
+    }
+}
+
+/// Dropped: the diagnostic, and `marker` of the RoundTrip output gone from
+/// this column's output.
+const fn dropped_output(message: &'static str, marker: &'static str) -> Cell {
+    Cell {
+        state: State::Dropped,
+        evidence: Evidence::WriteGone(message, Gone::Output(marker)),
     }
 }
 
@@ -152,58 +186,76 @@ const fn all(cell: Cell) -> [Cell; 6] {
     [cell; 6]
 }
 
+const STYLE_SWITCH: &str = "does not preserve math style or size switches";
+const ATOM_CLASS: &str = "does not preserve the math atom spacing class";
+const RAISEBOX: &str = "does not preserve the \\raisebox shift";
+const FROZEN_LIMITS: &str = "n-ary limits do not move with the style";
+
 #[rustfmt::skip]
 const ROWS: &[Row] = &[
     // ── Colour ──
     Row { construct: "Text colour", source: Source::Latex(r"\color{red}{x}"),
-        cells: [K, K, K, dropped("run color needs host run properties"), K, K] },
+        cells: [K, K, K, dropped("run color needs host run properties", "red"), K, K] },
     Row { construct: "Colour with partial alpha", source: Source::Latex(r"\textcolor{#ff000080}{x}"),
         cells: [K, K, approx("cannot represent partial alpha"), approx("does not preserve alpha"),
             approx("cannot represent color alpha"), K] },
     Row { construct: "Unrecognized colour value", source: Source::Latex(r"\color{not a color}x"),
-        cells: [K, dropped("unsupported mathcolor"), dropped("unsupported mathcolor"),
-            dropped("could not resolve the color value"), dropped("colour value could not be resolved"),
-            dropped("the color not a color was dropped")] },
+        cells: [K, dropped("unsupported mathcolor", "not a color"), dropped("unsupported mathcolor", "not a color"),
+            dropped("could not resolve the color value", "not a color"),
+            dropped("colour value could not be resolved", "not a color"),
+            dropped("the color not a color was dropped", "not a color")] },
     Row { construct: "Box background and border colour", source: Source::Latex(r"\colorbox{yellow}{x}"),
-        cells: [K, K, K, dropped("boxes have no background or border color"),
-            dropped("cannot represent box colours"), dropped("drops background/border color")] },
+        cells: [K, K, K, dropped("boxes have no background or border color", "yellow"),
+            dropped("cannot represent box colours", "yellow"), dropped("drops background/border color", "yellow")] },
     // ── Fonts and variants ──
-    Row { construct: "Math alphabets", source: Source::Latex(r"\mathfrak{A}+\mathbb{R}+\mathcal{C}+\mathsf{x}"),
+    Row { construct: "Math alphabets", source: Source::Latex(r"\mathfrak{A}+\mathbb{R}+\mathcal{C}"),
         cells: [K, K, K, K, approx("no equivalent of this math alphabet"), K] },
+    Row { construct: "Sans-serif alphabet", source: Source::Latex(r"\mathsf{x}"),
+        cells: [K, K, K, K, approx("no equivalent of this math alphabet"), SILENT] },
     Row { construct: "Upright identifier", source: Source::Latex(r"\mathrm{d}x"),
         cells: [K, K, K, K, K, approx("cannot represent an upright math alphabet")] },
     Row { construct: "Bold or italic text", source: Source::Latex(r"\text{\textbf{bold}}"),
-        cells: [K, K, K, dropped("bold or italic normal text needs host run properties"), K,
-            dropped("has no bold (\\textbf) text")] },
+        cells: [K, K, K, dropped("bold or italic normal text needs host run properties", "\\textbf"), K,
+            dropped("has no bold (\\textbf) text", "\\textbf")] },
+    Row { construct: "Mixed text styles", source: Source::Latex(r"\text{\textit{it}-\textbf{bf}}"),
+        cells: [K, K, K, dropped("bold or italic normal text needs host run properties", "\\textbf"),
+            approx("text has no font style of its own"), dropped("has no bold (\\textbf) text", "\\textbf")] },
     Row { construct: "Monospace text", source: Source::Latex(r"\texttt{code}"),
         cells: [K, K, K, approx("cannot carry the Monospace math style"),
-            approx("text has no font family"), dropped("has no monospace (\\texttt) text")] },
+            approx("text has no font family"), dropped("has no monospace (\\texttt) text", "\\texttt")] },
     Row { construct: "LaTeX size switch", source: Source::Latex(r"{\large x}"),
-        cells: [K, K, K, dropped("does not preserve math style or size switches"),
-            dropped("size switches are not written"), dropped("has no font sizes")] },
+        cells: [K, K, K, dropped(STYLE_SWITCH, "\\large"),
+            dropped("size switches are not written", "\\large"), dropped("has no font sizes", "\\large")] },
     Row { construct: "Absolute font size", source: Source::Mathml(r#"<math><mstyle mathsize="13pt"><mi>x</mi></mstyle></math>"#),
-        cells: [dropped("font sizes were dropped"), K, K, dropped("font sizes need host run properties"),
-            K, dropped("has no font sizes")] },
+        cells: [dropped("font sizes were dropped", "mathsize"), K, K,
+            dropped("font sizes need host run properties", "mathsize"), K, dropped("has no font sizes", "mathsize")] },
     // ── Math style ──
     Row { construct: "Math style switch", source: Source::Latex(r"\displaystyle\frac12"),
-        cells: [K, K, K, dropped("does not preserve math style or size switches"),
-            approx("their math style was applied to following content"), dropped("has no math style switch")] },
+        cells: [K, K, K, dropped(STYLE_SWITCH, "\\displaystyle"),
+            approx("their math style was applied to following content"), dropped("has no math style switch", "\\displaystyle")] },
     Row { construct: "Style choice", source: Source::Latex(r"\mathchoice{a}{b}{c}{d}"),
         cells: [K, approx("keeps only the applicable branch"), approx("keeps only the applicable branch"),
             approx("keeps only the applicable style branch"), approx("cannot represent a style choice"),
             approx("keeps only the branch of \\mathchoice")] },
+    Row { construct: "Inline mode", source: Source::Mathml(r#"<math display="inline"><mfrac><mi>a</mi><mi>b</mi></mfrac></math>"#),
+        cells: [SILENT, K, K, SILENT, K, K] },
+    Row { construct: "Display mode", source: Source::Mathml(r#"<math display="block"><mfrac><mi>a</mi><mi>b</mi></mfrac></math>"#),
+        cells: [K, K, K, K, K, SILENT] },
     // ── Environments ──
     Row { construct: "Array rules", source: Source::Latex(r"\begin{array}{cc}a&b\\\hline c&d\end{array}"),
-        cells: [K, K, K, dropped("does not preserve array row stretch or rules"), K, dropped("omits table rules")] },
-    Row { construct: "Mixed column alignment", source: Source::Latex(r"\begin{aligned}a&=b\\c&=d\end{aligned}"),
-        cells: [K, K, K, approx("does not preserve math style or size switches"),
-            approx("uses the first column's alignment"), approx("centers table columns")] },
+        cells: [K, K, K, dropped("does not preserve array row stretch or rules", "\\hline"), K,
+            dropped("omits table rules", "\\hline")] },
+    Row { construct: "Mixed column alignment", source: Source::Latex(r"\begin{array}{@{}rl@{}}a&=b\\c&=d\end{array}"),
+        cells: [K, K, K, K, approx("uses the first column's alignment"), approx("centers table columns")] },
+    Row { construct: "Row spacing", source: Source::Latex(r"\begin{gathered}a\\b\end{gathered}"),
+        cells: [K, K, dropped_output("removed 1 private round-trip attribute", "data-mathema-jot"),
+            dropped(STYLE_SWITCH, "gathered"), approx("MTEF has no row spacing"), approx("has no row spacing")] },
     Row { construct: "Script-style cells", source: Source::Latex(r"\begin{smallmatrix}a&b\\c&d\end{smallmatrix}"),
-        cells: [K, K, K, dropped("does not preserve math style or size switches"),
-            approx("their math style was applied to following content"), dropped("has no style for the cells")] },
+        cells: [K, K, K, dropped(STYLE_SWITCH, "smallmatrix"),
+            approx("their math style was applied to following content"), dropped("has no style for the cells", "smallmatrix")] },
     Row { construct: "Line break", source: Source::Latex(r"a\\b"),
-        cells: [K, K, K, dropped("does not preserve line breaks"), dropped("line break inside a line"),
-            dropped("has no line break outside an equation array")] },
+        cells: [K, K, K, dropped("does not preserve line breaks", "linebreak"), dropped("line break inside a line", "linebreak"),
+            dropped("has no line break outside an equation array", "linebreak")] },
     // ── Tags and labels ──
     Row { construct: "Equation tag", source: Source::Latex(r"x\tag{1}"),
         cells: all(read(INTERPRETATION, "\\tag equation metadata was dropped")) },
@@ -214,16 +266,20 @@ const ROWS: &[Row] = &[
     // ── N-ary operators and limits ──
     Row { construct: "N-ary limits", source: Source::Latex(r"\sum_{i=1}^n x_i+\int_a^b f+\int\limits_a^b g"),
         cells: [K, K, K, K, K, K] },
+    Row { construct: "Inline n-ary limits", source: Source::Mathml(r#"<math display="inline"><munderover><mo>∑</mo><mi>k</mi><mi>m</mi></munderover><mi>x</mi></math>"#),
+        cells: [K, K, K, K, K, K] },
     Row { construct: "Movable integral limits", source: Source::Mathml(r#"<math><munderover><mo movablelimits="true">∫</mo><mi>a</mi><mi>b</mi></munderover></math>"#),
-        cells: [K, K, K, approx("n-ary limits do not move with the style"),
-            approx("n-ary limits do not move with the style"), K] },
+        cells: [K, K, K, approx(FROZEN_LIMITS), approx(FROZEN_LIMITS),
+            approx("uses scripts for movable bounds")] },
     Row { construct: "Empty limit", source: Source::Latex(r"\sum_{}x"),
         cells: [K, K, K, K, K, K] },
     Row { construct: "Empty script beside an operator", source: Source::Latex(r"\max\nolimits_{}x"),
-        cells: [K, K, K, K, dropped("does not keep empty scripts"), K] },
+        cells: [K, K, K, K, dropped("does not keep empty scripts", "_{}"), K] },
     // ── Accents ──
     Row { construct: "Accents", source: Source::Latex(r"\hat{x}+\vec{v}+\bar{y}+\dot{z}"),
         cells: [K, K, K, K, K, K] },
+    Row { construct: "Other accents", source: Source::Latex(r"\check{x}+\acute{y}+\grave{z}"),
+        cells: [K, K, K, K, approx("no template for this accent"), K] },
     Row { construct: "Wide accent", source: Source::Latex(r"\widehat{xyz}"),
         cells: [K, K, K, approx("the wide-accent flag is not kept"), K, approx("has no wide accent")] },
     Row { construct: "Accent below", source: Source::Latex(r"\utilde{x}"),
@@ -242,59 +298,58 @@ const ROWS: &[Row] = &[
     Row { construct: "Binomial", source: Source::Latex(r"\binom{n}{k}"),
         cells: [K, K, K, K, approx("no fraction without a bar"), K] },
     Row { construct: "Sized delimiters", source: Source::Latex(r"\bigl(x\bigr)"),
-        cells: [K, K, K, dropped("does not preserve the \\scalebox factor"),
-            dropped("cannot represent scaling"), K] },
+        cells: [K, K, K, dropped("does not preserve the \\scalebox factor", "\\bigl"),
+            dropped("cannot represent scaling", "\\bigl"), K] },
     Row { construct: "Middle delimiter", source: Source::Latex(r"\left(x\middle/y\right)"),
         cells: [K, K, K, K, approx("middle delimiter outside a Dirac bracket"), K] },
     // ── Spacing and boxes ──
-    Row { construct: "Positive space", source: Source::Latex(r"a\,b\;c\quad d\hspace{3em}e"),
+    Row { construct: "Positive space", source: Source::Latex(r"a\,b\;c\quad d\qquad e"),
         cells: [K, K, K, K, K, K] },
+    Row { construct: "Other space widths", source: Source::Latex(r"a\ b\hspace{1cm}c\kern2pt d"),
+        cells: [K, K, K, approx("has no exact Unicode space"), approx("rounded to its spaces"),
+            approx("bounded approximation")] },
     Row { construct: "Negative space", source: Source::Latex(r"a\!b"),
-        cells: [K, K, K, dropped("cannot represent negative space"), dropped("has no negative space"),
+        cells: [K, K, K, dropped("cannot represent negative space", "\\!"), dropped("has no negative space", "\\!"),
             approx("bounded approximation")] },
     Row { construct: "Atom spacing class", source: Source::Latex(r"a\mathrel{x}b"),
-        cells: [K, dropped("does not preserve the math atom spacing class"),
-            dropped("does not preserve the math atom spacing class"),
-            dropped("does not preserve the math atom spacing class"),
-            dropped("does not keep math atom classes"),
-            dropped("does not preserve the math atom spacing class")] },
+        cells: [K, dropped(ATOM_CLASS, "\\mathrel"), dropped(ATOM_CLASS, "\\mathrel"), dropped(ATOM_CLASS, "\\mathrel"),
+            dropped("does not keep math atom classes", "\\mathrel"), dropped(ATOM_CLASS, "\\mathrel")] },
     Row { construct: "Raised box", source: Source::Latex(r"\raisebox{1em}{x}"),
-        cells: [K, dropped("does not preserve the \\raisebox shift"), dropped("does not preserve the \\raisebox shift"),
-            dropped("does not preserve the \\raisebox shift"), dropped("cannot represent a raised or lowered box"),
-            dropped("does not preserve the \\raisebox shift")] },
+        cells: [K, dropped(RAISEBOX, "\\raisebox"), dropped(RAISEBOX, "\\raisebox"), dropped(RAISEBOX, "\\raisebox"),
+            dropped("cannot represent a raised or lowered box", "\\raisebox"), dropped(RAISEBOX, "\\raisebox")] },
     Row { construct: "Phantom", source: Source::Latex(r"\phantom{x}y"),
-        cells: [K, K, K, K, dropped("cannot represent a phantom"), K] },
+        cells: [K, K, K, K, dropped("cannot represent a phantom", "\\phantom"), K] },
     Row { construct: "Rule", source: Source::Latex(r"\rule{1em}{1pt}"),
-        cells: [K, K, K, approx("written as a space"), dropped("cannot represent a rule"),
-            dropped("cannot represent a rule")] },
+        cells: [K, K, K, approx("written as a space"), dropped("cannot represent a rule", "\\rule"),
+            dropped("cannot represent a rule", "\\rule")] },
     Row { construct: "Horizontal strike", source: Source::Latex(r"\sout{x}"),
         cells: [approx("a horizontal strike has no cancel-package command"), K, K, K, K, K] },
     Row { construct: "Frame and diagonal strike", source: Source::Latex(r"\boxed{x}+\cancel{y}"),
         cells: [K, K, K, K, K, approx("its frame and padding are the reader's")] },
-    // ── Operator names and undefined commands ──
+    // ── Commands ──
     Row { construct: "Operator name", source: Source::Latex(r"\operatorname{foo} x"),
-        cells: [K, K, K, K, K, approx("no spelling of the operator name")] },
+        cells: [K, K, K, approx("no operator-name object"), K, approx("no spelling of the operator name")] },
     Row { construct: "Undefined command", source: Source::Latex(r"\foo{x}"),
-        cells: [approx_read(UNDEFINED, "undefined control sequence \\foo"),
-            approx_read(UNDEFINED, "undefined control sequence \\foo"),
-            approx_read(UNDEFINED, "undefined control sequence \\foo"),
+        cells: [approx_read(UNDEFINED, "undefined control sequence \\foo"), K, K,
             approx_read(UNDEFINED, "undefined control sequence \\foo"),
             approx("an undefined LaTeX command was written as plain text"),
             approx("loses its command identity")] },
-    // ── Intent ──
+    // ── Intent and metadata ──
     Row { construct: "Function intent", source: Source::LatexIntent(r"\operatorname{foo} x"),
-        cells: [NA, K, dropped("Config::function_intent was ignored"), NA, NA, NA] },
+        cells: [NA, K, dropped_output("Config::function_intent was ignored", "intent="), NA, NA, NA] },
     Row { construct: "MathML intent on input", source: Source::Mathml(r#"<math><mi intent="velocity">v</mi></math>"#),
         cells: all(SILENT) },
     Row { construct: "MathML round-trip metadata", source: Source::Latex(r"\begin{matrix}a&b\end{matrix}"),
-        cells: [NA, K, dropped("removed 1 private round-trip attribute"), NA, NA, NA] },
+        cells: [NA, K, dropped_output("removed 1 private round-trip attribute", "data-mathema"), NA, NA, NA] },
+    Row { construct: "Hyperlink", source: Source::Latex(r"\href{https://example.com}{x}"),
+        cells: all(read(INTERPRETATION, "\\href target URL was dropped")) },
     // ── Characters ──
     Row { construct: "Characters outside the BMP", source: Source::Latex(r"\Bbbk+😀"),
         cells: [K, K, K, K, rejected("cannot be written in MTEF, whose character values have 16 bits"), K] },
     // ── MathType ──
     Row { construct: "MathType nudge", source: Source::Mtef(NUDGED_MTEF),
         cells: all(read(INTERPRETATION, "MTEF positional nudge metadata was dropped")) },
-    // ── Content MathML and other reader-side losses ──
+    // ── MathML input ──
     Row { construct: "Content MathML", source: Source::Mathml(r"<math><apply><plus/><ci>a</ci><cn>2</cn></apply></math>"),
         cells: all(SILENT) },
     Row { construct: "Content MathML symbol", source: Source::Mathml(r#"<math><csymbol cd="foo">f</csymbol></math>"#),
@@ -303,15 +358,16 @@ const ROWS: &[Row] = &[
         cells: all(read(INTERPRETATION, "annotation was dropped")) },
     Row { construct: "MathML action", source: Source::Mathml(r#"<math><maction actiontype="toggle"><mi>x</mi><mi>y</mi></maction></math>"#),
         cells: all(read(INTERPRETATION, "maction alternate content and interactivity were dropped")) },
-    Row { construct: "Hyperlink", source: Source::Latex(r"\href{https://example.com}{x}"),
-        cells: all(read(INTERPRETATION, "\\href target URL was dropped")) },
 ];
 
+fn config(source: Source) -> Config {
+    Config::default().with_function_intent(matches!(source, Source::LatexIntent(_)))
+}
+
 fn parse(source: Source) -> ConvertResult {
-    let config = Config::default();
+    let config = config(source);
     match source {
-        Source::Latex(input) => from_latex_with(input, &config),
-        Source::LatexIntent(input) => from_latex_with(input, &config.with_function_intent(true)),
+        Source::Latex(input) | Source::LatexIntent(input) => from_latex_with(input, &config),
         Source::Mathml(input) => from_mathml_with(input, &config),
         Source::Mtef(bytes) => from_mtef_bytes_with(bytes, &config),
     }
@@ -320,7 +376,6 @@ fn parse(source: Source) -> ConvertResult {
 
 struct Record {
     phase: DiagnosticPhase,
-    kind: DiagnosticKind,
     code: DiagnosticCode,
     message: String,
 }
@@ -332,7 +387,6 @@ fn convert(result: &ConvertResult, column: usize) -> Result<(String, Vec<Record>
         .into_iter()
         .map(|record| Record {
             phase: record.phase,
-            kind: record.kind,
             code: record.code,
             message: record.message,
         })
@@ -349,97 +403,312 @@ fn convert(result: &ConvertResult, column: usize) -> Result<(String, Vec<Record>
     let (output, diagnostics) = written.map_err(|error| error.to_string())?;
     records.extend(diagnostics.into_iter().map(|diagnostic| Record {
         phase: DiagnosticPhase::Write,
-        kind: diagnostic.kind,
         code: DiagnosticCode::TargetLoss,
         message: diagnostic.message,
     }));
     Ok((output, records))
 }
 
-/// Whether a writer diagnostic says something was lost. The standard
-/// profile's note that it removed private metadata is the profile working
-/// as documented, and is checked by its own row.
-fn reports_loss(record: &Record, column: usize) -> bool {
-    record.phase == DiagnosticPhase::Write
-        && !(column == 2 && record.message.contains("private round-trip attribute"))
+/// Read a destination's output back with the reader for its format.
+fn read_back(column: usize, output: &str) -> Result<ConvertResult, String> {
+    let config = Config::default();
+    match column {
+        0 => mathema::from_latex_with(output, &config),
+        1 | 2 => mathema::from_mathml_with(output, &config),
+        3 => mathema::from_omml_with(output, &config),
+        4 => mathema::from_mtef_with(output, &config),
+        5 => mathema::from_unicode_math_with(output, &config),
+        _ => unreachable!(),
+    }
+    .map_err(|error| error.to_string())
 }
 
-fn check(row: &Row, column: usize, cell: Cell, result: &ConvertResult) {
-    let at = format!("{} → {}", row.construct, COLUMNS[column]);
-    let converted = convert(result, column);
-    if cell.state == State::Rejected {
-        let Evidence::Error(message) = cell.evidence else {
-            unreachable!()
-        };
-        match converted {
-            Err(error) => assert!(error.contains(message), "{at}: {error}"),
-            Ok(_) => panic!("{at}: converted, but the matrix says rejected"),
-        }
-        return;
+/// RoundTrip MathML without the display mode (the "Display mode" row checks
+/// that), then the LaTeX. MathML keeps what LaTeX spells as notation, and
+/// LaTeX keeps what MathML has no markup for, such as `\jot`.
+fn canonical(result: &ConvertResult) -> String {
+    let config = Config::default();
+    let mathml = result
+        .to_mathml_with(&config)
+        .unwrap()
+        .replace(r#" display="block""#, "")
+        .replace(r#" display="inline""#, "");
+    format!("{mathml}\n{}", result.to_latex_with(&config).unwrap())
+}
+
+fn is_block(result: &ConvertResult) -> bool {
+    result.expr().display == mathema::ast::DisplayStyle::Block
+}
+
+/// The standalone SVG of `result` in the display mode of the source, without
+/// the source metadata.
+#[cfg(feature = "render")]
+fn picture(result: &ConvertResult, block: bool) -> String {
+    let render = mathema::RenderOptions::default().with_display_mode(block);
+    let options = mathema::SvgOptions::new(render).with_source_metadata(false);
+    let svg = result.to_svg_with_svg_options(&options).unwrap();
+    // A named colour reads back from some formats as its RGB value, which
+    // paints the same.
+    [("red", "#ff0000"), ("yellow", "#ffff00")]
+        .iter()
+        .fold(svg, |svg, (name, rgb)| {
+            svg.replace(&format!("=\"{name}\""), &format!("=\"{rgb}\""))
+        })
+}
+
+/// Whether the read-back draws what the source draws.
+#[cfg(feature = "render")]
+fn same_picture(source: &ConvertResult, back: &ConvertResult) -> bool {
+    let block = is_block(source);
+    picture(source, block) == picture(back, block)
+}
+
+#[cfg(not(feature = "render"))]
+fn same_picture(_: &ConvertResult, _: &ConvertResult) -> bool {
+    true
+}
+
+/// The RoundTrip document with its private metadata removed, as the
+/// standard profile promises to write it.
+fn without_private_metadata(round_trip: &str) -> String {
+    let mut out = String::with_capacity(round_trip.len());
+    let mut rest = round_trip;
+    while let Some(at) = rest.find(" data-") {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
+        let end = after
+            .find('"')
+            .and_then(|open| after[open + 1..].find('"').map(|close| open + close + 2))
+            .expect("a quoted attribute value");
+        rest = &after[end..];
     }
-    let (output, records) = converted.unwrap_or_else(|error| panic!("{at}: {error}"));
+    out.push_str(rest);
+    out
+}
+
+/// Whether a writer diagnostic says something was lost. The standard
+/// profile's note that it removed private metadata is the profile working as
+/// documented: a kept Standard cell may carry it, and the "MathML round-trip
+/// metadata" row checks it.
+fn reports_loss(record: &Record, column: usize) -> bool {
+    record.phase == DiagnosticPhase::Write
+        && !(column == STANDARD && record.message.contains("private round-trip attribute"))
+}
+
+fn check(column: usize, cell: Cell, result: &ConvertResult) -> Result<(), String> {
+    let converted = convert(result, column);
+    if cell.state == State::NotApplicable {
+        return Ok(());
+    }
+    if let Evidence::Error(message) = cell.evidence {
+        return match converted {
+            Err(error) if error.contains(message) => Ok(()),
+            Err(error) => Err(format!("fails with {error}")),
+            Ok(_) => Err("converted, but the matrix says rejected".into()),
+        };
+    }
+    let (output, records) = converted?;
     let messages: Vec<_> = records
         .iter()
-        .map(|record| format!("{:?} {:?}: {}", record.phase, record.kind, record.message))
+        .map(|record| format!("{:?}: {}", record.phase, record.message))
         .collect();
-    match cell.state {
-        State::NotApplicable => {},
-        State::Kept => assert!(
-            !records.iter().any(|record| reports_loss(record, column)),
-            "{at}: the matrix says kept, but {messages:#?}"
-        ),
-        State::Silent => assert!(
-            records.is_empty(),
-            "{at}: the matrix says silent, but {messages:#?}"
-        ),
-        State::Approx | State::Dropped | State::Read => match cell.evidence {
-            Evidence::Write(message) => assert!(
-                records
-                    .iter()
-                    .any(|record| record.phase == DiagnosticPhase::Write
-                        && record.message.contains(message)),
-                "{at}: no writer diagnostic contains {message:?}: {messages:#?}"
-            ),
-            Evidence::Read(code, message) => {
-                assert!(
-                    records
-                        .iter()
-                        .any(|record| record.phase == DiagnosticPhase::Read
-                            && record.code == code
-                            && record.message.contains(message)),
-                    "{at}: no {code:?} reader record contains {message:?}: {messages:#?}"
-                );
-                if cell.state == State::Read {
-                    // Lost before writing: no writer can report it again.
-                    assert!(
-                        !records.iter().any(|record| reports_loss(record, column)),
-                        "{at}: {messages:#?}"
-                    );
-                }
-            },
-            Evidence::Error(_) | Evidence::None => unreachable!("{at}"),
+    let has_write = |message: &str| {
+        records.iter().any(|record| {
+            record.phase == DiagnosticPhase::Write && record.message.contains(message)
+        })
+    };
+    let lossy = records.iter().any(|record| reports_loss(record, column));
+    match (cell.state, cell.evidence) {
+        (State::Silent, _) => {
+            return if records.is_empty() {
+                Ok(())
+            } else {
+                Err(format!("the matrix says silent, but {messages:?}"))
+            };
         },
-        State::Rejected => unreachable!(),
+        (State::Read, Evidence::Read(code, message)) => {
+            let found = records.iter().any(|record| {
+                record.phase == DiagnosticPhase::Read
+                    && record.code == code
+                    && record.message.contains(message)
+            });
+            if !found {
+                return Err(format!(
+                    "no {code:?} reader record contains {message:?}: {messages:?}"
+                ));
+            }
+            // Lost before writing: no writer can report it again.
+            return if lossy {
+                Err(format!("a read loss with writer diagnostics: {messages:?}"))
+            } else {
+                Ok(())
+            };
+        },
+        (State::Kept, _) if lossy => {
+            return Err(format!("the matrix says kept, but {messages:?}"));
+        },
+        (
+            State::Approx | State::Dropped,
+            Evidence::Write(message) | Evidence::WriteGone(message, _),
+        ) if !has_write(message) => {
+            return Err(format!(
+                "no writer diagnostic contains {message:?}: {messages:?}"
+            ));
+        },
+        _ => {},
     }
-    let _ = output;
+    let back =
+        read_back(column, &output).map_err(|error| format!("does not read back: {error}"))?;
+    let (source_form, back_form) = (canonical(result), canonical(&back));
+    match (cell.state, cell.evidence) {
+        (State::Kept, _) => {
+            if column == STANDARD {
+                let (round_trip, _) = convert(result, ROUND_TRIP)?;
+                let expected = without_private_metadata(&round_trip);
+                if standard_form(&output) != standard_form(&expected) {
+                    return Err(format!(
+                        "Standard is not RoundTrip without its private metadata:\n  {output}\n  {expected}"
+                    ));
+                }
+                // What it removed, it reports (at Info level).
+                let noted = has_write("private round-trip attribute");
+                if (expected != round_trip) != noted {
+                    return Err(format!(
+                        "removed metadata and its note disagree: {messages:?}"
+                    ));
+                }
+                return Ok(());
+            }
+            if !same_picture(result, &back) {
+                return Err(format!("reads back drawn differently:\n  {back_form}"));
+            }
+            // Mathema's own formats read back as the same MathML tree.
+            let mathml = |form: &str| form.lines().next().unwrap_or_default().to_owned();
+            if (column == ROUND_TRIP || column == LATEX)
+                && mathml(&source_form) != mathml(&back_form)
+            {
+                return Err(format!(
+                    "reads back as another tree:\n  {source_form}\n  {back_form}"
+                ));
+            }
+            Ok(())
+        },
+        (State::Approx, Evidence::Read(code, message)) => {
+            if records.iter().any(|record| {
+                record.phase == DiagnosticPhase::Read
+                    && record.code == code
+                    && record.message.contains(message)
+            }) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "no {code:?} reader record contains {message:?}: {messages:?}"
+                ))
+            }
+        },
+        (State::Dropped, Evidence::WriteGone(_, Gone::Canonical(marker))) => {
+            if !source_form.contains(marker) {
+                Err(format!("the source has no {marker:?}:\n  {source_form}"))
+            } else if back_form.contains(marker) {
+                Err(format!("{marker:?} is still there:\n  {back_form}"))
+            } else {
+                Ok(())
+            }
+        },
+        (State::Dropped, Evidence::WriteGone(_, Gone::Output(marker))) => {
+            let (round_trip, _) = convert(result, ROUND_TRIP)?;
+            if !round_trip.contains(marker) {
+                Err(format!(
+                    "the RoundTrip output has no {marker:?}: {round_trip}"
+                ))
+            } else if output.contains(marker) {
+                Err(format!("{marker:?} is still in the output: {output}"))
+            } else {
+                Ok(())
+            }
+        },
+        (State::Dropped, _) => Err("a dropped cell needs a marker".into()),
+        _ => Ok(()),
+    }
+}
+
+/// The standard profile moves a table's `scriptlevel` into an `mstyle`
+/// around it, where MathML 3 allows it; undo that to compare.
+fn standard_form(mathml: &str) -> String {
+    let mut text = mathml.to_owned();
+    while let Some(at) = text.find(r#"<mstyle scriptlevel=""#) {
+        let level_end = at + r#"<mstyle scriptlevel=""#.len();
+        let close = level_end + text[level_end..].find('"').unwrap();
+        let level = text[level_end..close].to_owned();
+        let Some(table) = text[close..].strip_prefix("\"><mtable") else {
+            break;
+        };
+        let _ = table;
+        text.replace_range(at..close + 2, "");
+        let table_at = at + "<mtable".len();
+        text.insert_str(table_at, &format!(r#" scriptlevel="{level}""#));
+        if let Some(end) = text.find("</mtable></mstyle>") {
+            text.replace_range(end.."</mtable></mstyle>".len() + end, "</mtable>");
+        }
+    }
+    text
 }
 
 #[test]
 fn every_cell_of_the_matrix_holds() {
+    let mut failures = Vec::new();
     for row in ROWS {
         let result = parse(row.source);
         for (column, &cell) in row.cells.iter().enumerate() {
-            check(row, column, cell, &result);
+            if let Err(why) = check(column, cell, &result) {
+                failures.push(format!("{} → {}: {why}", row.construct, COLUMNS[column]));
+            }
         }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Whether each destination reads back inline (`[0]`) and display (`[1]`)
+/// math in the same mode. Only MathML says which it is; the other formats
+/// leave it to the host document.
+const DISPLAY_KEPT: [[bool; 6]; 2] = [
+    [false, true, true, false, true, true],
+    [true, true, true, true, true, false],
+];
+
+#[test]
+fn display_mode_is_kept_only_where_the_matrix_says() {
+    for (source, block) in [
+        (
+            r#"<math display="inline"><mfrac><mi>a</mi><mi>b</mi></mfrac></math>"#,
+            false,
+        ),
+        (
+            r#"<math display="block"><mfrac><mi>a</mi><mi>b</mi></mfrac></math>"#,
+            true,
+        ),
+    ] {
+        let result = from_mathml_with(source, &Config::default()).unwrap();
+        assert_eq!(is_block(&result), block);
+        // LaTeX and OMML read back as display math, UnicodeMath as inline;
+        // only MathML says which it is.
+        let kept: Vec<bool> = (0..6)
+            .map(|column| {
+                let (output, _) = convert(&result, column).unwrap();
+                is_block(&read_back(column, &output).unwrap()) == block
+            })
+            .collect();
+        let expected = DISPLAY_KEPT[usize::from(block)];
+        assert_eq!(kept, expected, "{source}");
     }
 }
 
 #[test]
 fn function_intent_is_written_only_by_the_round_trip_profile() {
     let result = parse(Source::LatexIntent(r"\operatorname{foo} x"));
-    let (round_trip, _) = convert(&result, 1).unwrap();
+    let (round_trip, _) = convert(&result, ROUND_TRIP).unwrap();
     assert!(round_trip.contains("intent="), "{round_trip}");
-    let (standard, _) = convert(&result, 2).unwrap();
+    let (standard, _) = convert(&result, STANDARD).unwrap();
     assert!(!standard.contains("intent="), "{standard}");
 }
 
@@ -449,13 +718,13 @@ fn silent_rows_change_the_output() {
     let result = parse(Source::Mathml(
         r#"<math><mi intent="velocity">v</mi></math>"#,
     ));
-    let (mathml, _) = convert(&result, 1).unwrap();
+    let (mathml, _) = convert(&result, ROUND_TRIP).unwrap();
     assert!(!mathml.contains("intent"), "{mathml}");
     // Content MathML is lowered to Presentation and never written back.
     let result = parse(Source::Mathml(
         r"<math><apply><plus/><ci>a</ci><cn>2</cn></apply></math>",
     ));
-    let (mathml, _) = convert(&result, 1).unwrap();
+    let (mathml, _) = convert(&result, ROUND_TRIP).unwrap();
     assert!(!mathml.contains("<apply>"), "{mathml}");
     assert!(mathml.contains("<mo>+</mo>"), "{mathml}");
 }
@@ -514,18 +783,29 @@ fn the_document_states_what_the_test_checks() {
             )
         })
         .collect();
-    for (row, (construct, states)) in expected.iter().enumerate() {
-        let found = document.iter().find(|(name, _)| name == construct);
-        let Some((_, written)) = found else {
-            panic!("docs/fidelity.md has no row {construct:?} (row {row} here)");
-        };
-        assert_eq!(written, states, "docs/fidelity.md row {construct:?}");
-    }
+    let mut seen = std::collections::HashSet::new();
     for (construct, _) in &document {
         assert!(
-            expected.iter().any(|(name, _)| name == construct),
-            "docs/fidelity.md row {construct:?} is not checked by tests/fidelity_matrix.rs"
+            seen.insert(construct),
+            "docs/fidelity.md has two rows {construct:?}"
         );
+    }
+    let mut names = std::collections::HashSet::new();
+    for row in ROWS {
+        assert!(
+            names.insert(row.construct),
+            "ROWS has two rows {:?}",
+            row.construct
+        );
+    }
+    let document_names: Vec<_> = document.iter().map(|(name, _)| name.as_str()).collect();
+    let expected_names: Vec<_> = expected.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(
+        document_names, expected_names,
+        "docs/fidelity.md and ROWS list different rows or orders"
+    );
+    for ((construct, written), (_, states)) in document.iter().zip(&expected) {
+        assert_eq!(written, states, "docs/fidelity.md row {construct:?}");
     }
 }
 
@@ -613,4 +893,17 @@ fn lenient_mtef_replaces_characters_outside_the_bmp() {
             .any(|d| d.message.contains("U+FFFD was written instead")),
         "{diagnostics:?}"
     );
+}
+
+/// A writer diagnostic that only notes metadata is `Info`; the matrix's
+/// lossy cells are reported at the severity their writer chose.
+#[test]
+fn ignored_intent_is_reported_as_information() {
+    let result = parse(Source::LatexIntent(r"\operatorname{foo} x"));
+    let (_, diagnostics) = result
+        .to_mathml_with_options_and_diagnostics(&MathmlOptions::standard())
+        .unwrap();
+    assert!(diagnostics.iter().any(|d| {
+        d.kind == DiagnosticKind::Info && d.message.contains("function_intent was ignored")
+    }));
 }
