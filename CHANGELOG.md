@@ -458,10 +458,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   templates for `Boxed`/`Cancel` nodes instead of silently dropping the box /
   cross-out. Reader coverage is now 35 of 38 selectors.
 - **Idempotent round-trip proptests for OMML and MTEF**, plus a `fuzz_omml_roundtrip`
-  target; the proptest AST generator now covers all 30 `MathNode` variants and
-  all 14 text styles, so the "writers never panic" properties exercise the full
-  AST. (UnicodeMath remains a deliberately lossy linear format and is not
+  target; the proptest AST generator builds every one of the 44 `MathNode`
+  variants and all 14 text styles, so the "writers never panic" properties
+  exercise the full AST. A test fails when a new variant has no generator arm
+  or recorded exclusion, and conditional properties fail when they check too
+  few cases. (UnicodeMath remains a deliberately lossy linear format and is not
   asserted idempotent — see the test note.)
+- **Release evidence gates.** Publishing requires a successful `ci.yml` run,
+  every job included, for exactly the tagged commit, and a dated
+  `CHANGELOG.md` heading for the version; `scripts/check_release.py` runs both
+  checks before tagging. Tests whose data is local (third-party corpora,
+  `MATHEMA_MTEF_CORPUS`) are ignored rather than passing without it, and
+  required data fails closed; `CONTRIBUTING.md` lists each class.
 - **`fuzz_cross_roundtrip`** converts LaTeX up to five times through MathML,
   OMML, MTEF and UnicodeMath and back, and MathML, OMML and MTEF through
   themselves. The output must settle by the third trip back to LaTeX and by
