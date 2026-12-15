@@ -186,9 +186,9 @@ fn arb_math_node() -> impl Strategy<Value = MathNode> {
         Just(MathNode::LineBreak),
         (-6..=12i32, arb_space_basis())
             .prop_map(|(n, basis)| MathNode::explicit_space(Rational::new(n, 4), basis)),
-        // 4 and 5 are MathML's display style at script sizes, which no
-        // writer spells; generate only the four TeX declarations.
-        (0u8..=3).prop_map(MathNode::StyleSwitch),
+        // 0-3 are the TeX declarations; 4 and 5 are MathML's display style
+        // at script sizes, which the MathML reader produces.
+        (0u8..=5).prop_map(MathNode::StyleSwitch),
         Just(MathNode::undefined_command("\\foo".to_string(), Vec::new())),
     ];
 
@@ -258,13 +258,9 @@ fn arb_math_node() -> impl Strategy<Value = MathNode> {
             // MathAtom
             1 => (arb_atom_type(), inner.clone())
                 .prop_map(|(atom_type, content)| MathNode::math_atom(atom_type, content)),
-            // Attributed: on a node of its own, not on a list, a declaration
-            // or a cell wrapper, whose attributes the compact form gives to
-            // what it holds (`AstArena::add_attrs`)
+            // Attributed: on a node of its own, not on a list or a declaration
             1 => (inner.clone(), 1..=40i32).prop_map(|(n, points)| match n {
                 MathNode::Row(_)
-                | MathNode::AlignedCell { .. }
-                | MathNode::SpannedCell { .. }
                 | MathNode::Attributed { .. }
                 | MathNode::SizeSwitch(_)
                 | MathNode::StyleSwitch(_)
@@ -312,9 +308,6 @@ fn arb_math_node() -> impl Strategy<Value = MathNode> {
                 prop::option::of((arb_column_align(), arb_span_boundaries(), arb_span_boundaries())),
             )
                 .prop_map(|((left, right), (a, b, c), (add_jot, array_style), (col_seps, row_seps, dashed_col, dashed_row), span)| {
-                    // A dashed bit without its rule is ignored, and the
-                    // compact form does not keep it.
-                    let (dashed_col, dashed_row) = (dashed_col & col_seps, dashed_row & row_seps);
                     let first_row = match span {
                         Some((alignment, l, r)) => vec![vec![MathNode::spanned_cell(alignment, 2, l, r, a)]],
                         None => vec![vec![a], vec![b.clone()]],
@@ -524,6 +517,117 @@ fn child_nodes(node: &MathNode) -> Vec<&MathNode> {
     }
 }
 
+/// The direct children of `node`, to change.
+fn child_nodes_mut(node: &mut MathNode) -> Vec<&mut MathNode> {
+    fn cells(rows: &mut [Vec<Vec<MathNode>>]) -> Vec<&mut MathNode> {
+        rows.iter_mut().flatten().flatten().collect()
+    }
+    match node {
+        MathNode::Row(nodes) | MathNode::Styled(_, nodes) => nodes.iter_mut().collect(),
+        MathNode::Fenced { content, .. } => content
+            .iter_mut()
+            .filter_map(|item| match item {
+                FencedItem::Element(node) => Some(node),
+                _ => None,
+            })
+            .collect(),
+        MathNode::Subscript { base, sub, .. } => vec![&mut **base, &mut **sub],
+        MathNode::Superscript { base, sup, .. } => vec![&mut **base, &mut **sup],
+        MathNode::SubSup { base, sub, sup, .. } => vec![&mut **base, &mut **sub, &mut **sup],
+        MathNode::PreScripts {
+            base,
+            pre_sub,
+            pre_sup,
+            ..
+        } => std::iter::once(&mut **base)
+            .chain(pre_sub.as_deref_mut())
+            .chain(pre_sup.as_deref_mut())
+            .collect(),
+        MathNode::Overscript { base, over, .. } => vec![&mut **base, &mut **over],
+        MathNode::Underscript { base, under, .. } => vec![&mut **base, &mut **under],
+        MathNode::UnderOver {
+            base, under, over, ..
+        } => vec![&mut **base, &mut **under, &mut **over],
+        MathNode::Fraction { num, den, .. } => vec![&mut **num, &mut **den],
+        MathNode::Sqrt(inner) | MathNode::Phantom(inner, _) => vec![&mut **inner],
+        MathNode::Root {
+            index, radicand, ..
+        } => vec![&mut **index, &mut **radicand],
+        MathNode::Nary { sub, sup, body, .. } => sub
+            .as_deref_mut()
+            .into_iter()
+            .chain(sup.as_deref_mut())
+            .chain(std::iter::once(&mut **body))
+            .collect(),
+        MathNode::Accent { base, .. } => vec![&mut **base],
+        MathNode::Array { rows, .. }
+        | MathNode::Matrix { rows, .. }
+        | MathNode::NativeArray { rows, .. } => cells(rows),
+        MathNode::Reflect { content, .. }
+        | MathNode::Boxed { content, .. }
+        | MathNode::Actuarial { content, .. }
+        | MathNode::Cancel { content, .. }
+        | MathNode::Scaled { content, .. }
+        | MathNode::RaiseBox { content, .. }
+        | MathNode::MathAtom { content, .. }
+        | MathNode::Color { content, .. }
+        | MathNode::StructuredOperator { content, .. }
+        | MathNode::AlignedCell { content, .. }
+        | MathNode::SpannedCell { content, .. }
+        | MathNode::Attributed { content, .. } => vec![&mut **content],
+        MathNode::MathChoice {
+            display,
+            text,
+            script,
+            script_script,
+            ..
+        } => vec![
+            &mut **display,
+            &mut **text,
+            &mut **script,
+            &mut **script_script,
+        ],
+        MathNode::UndefinedCommand { arguments, .. } => arguments.iter_mut().flatten().collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// `expr` without the two shapes whose heap form the compact representation
+/// does not keep: dashed-rule bits without a rule are cleared (they are
+/// ignored), and attributes on a cell wrapper are removed (`AstArena::add_attrs`
+/// gives them to what the cell holds, so they come back elsewhere). Only the
+/// identity property needs this; every other property sees both shapes.
+fn compact_canonical(mut expr: MathExpr) -> MathExpr {
+    fn canonical(node: &mut MathNode) {
+        if let MathNode::Attributed { content, .. } = node
+            && matches!(
+                **content,
+                MathNode::AlignedCell { .. } | MathNode::SpannedCell { .. }
+            )
+        {
+            *node = std::mem::replace(&mut **content, MathNode::LineBreak);
+        }
+        if let MathNode::NativeArray {
+            col_seps,
+            row_seps,
+            dashed_col_seps,
+            dashed_row_seps,
+            ..
+        } = node
+        {
+            *dashed_col_seps &= *col_seps;
+            *dashed_row_seps &= *row_seps;
+        }
+        for child in child_nodes_mut(node) {
+            canonical(child);
+        }
+    }
+    for root in &mut expr.nodes {
+        canonical(root);
+    }
+    expr
+}
+
 /// The variant names declared by `pub enum MathNode` in `src/ast/mod.rs`:
 /// the lines indented one level inside the enum that start with a capital.
 fn declared_variants() -> Vec<String> {
@@ -699,9 +803,10 @@ proptest! {
 
     /// `to_math_expr ∘ from_math_expr` is the identity on the heap AST,
     /// including the size declarations and line breaks that once collapsed
-    /// to an empty row and a zero space.
+    /// to an empty row and a zero space. It holds on the canonical form of
+    /// the generated tree (see [`compact_canonical`]).
     #[test]
-    fn heap_compact_heap_is_identity(expr in arb_math_expr()) {
+    fn heap_compact_heap_is_identity(expr in arb_math_expr().prop_map(compact_canonical)) {
         let compact = mathema::ast::compact::CompactExpr::from_math_expr(&expr).unwrap();
         prop_assert_eq!(compact.to_math_expr().unwrap(), expr);
     }
