@@ -25,15 +25,38 @@ const shared = await read(sharedPath);
 
 const errors = [];
 const fail = (message) => errors.push(message);
+// A source this script cannot parse is a failure with a message, not a trace.
+const abort = (error) => {
+  console.error(`declaration check could not parse its inputs: ${error?.message ?? error}`);
+  process.exit(1);
+};
+process.on('uncaughtException', abort);
+process.on('unhandledRejection', abort);
 
 // ---------------------------------------------------------------------------
 // Rust
 
-/** Remove comments, keeping string literals intact. */
+/**
+ * Remove comments, keeping string literals intact. Raw strings become plain
+ * strings and char literals become `'_'`, so later scans only meet plain
+ * strings and no quote or bracket inside a literal.
+ */
 function stripRustComments(text) {
   let out = '';
   for (let i = 0; i < text.length;) {
-    if (text[i] === '"') {
+    const raw = /^b?r(#*)"/.exec(text.slice(i, i + 260));
+    const char = /^b?'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]{1,6}\}|.)|[^\\'\n])'/u.exec(text.slice(i, i + 16));
+    const identifier = i > 0 && /[\w]/.test(text[i - 1]);
+    if (raw && !identifier) {
+      const close = `"${raw[1]}`;
+      const end = text.indexOf(close, i + raw[0].length);
+      if (end < 0) throw new Error('unterminated raw string');
+      out += JSON.stringify(text.slice(i + raw[0].length, end));
+      i = end + close.length;
+    } else if (char && !identifier) {
+      out += "'_'";
+      i += char[0].length;
+    } else if (text[i] === '"') {
       const end = scanString(text, i);
       out += text.slice(i, end);
       i = end;
@@ -106,6 +129,54 @@ function takeAttributes(text) {
   }
 }
 
+/** Index of the `#` that opens the attribute whose `]` is at `close`. */
+function attributeStart(code, close) {
+  let depth = 0;
+  for (let i = close; i >= 0; i--) {
+    const c = code[i];
+    if (c === '"') {
+      do i--; while (i >= 0 && !(code[i] === '"' && code[i - 1] !== '\\'));
+    } else if (c === ']') depth++;
+    else if (c === '[' && --depth === 0) return code[i - 1] === '#' ? i - 1 : -1;
+  }
+  return -1;
+}
+
+/** The `#[...]` attributes directly before `index`, however they are wrapped. */
+function precedingAttributes(code, index) {
+  const attributes = [];
+  for (let at = index; ;) {
+    let end = at;
+    while (end > 0 && /\s/.test(code[end - 1])) end--;
+    if (code[end - 1] !== ']') return attributes;
+    const start = attributeStart(code, end - 1);
+    if (start < 0) return attributes;
+    attributes.unshift(code.slice(start, end));
+    at = start;
+  }
+}
+
+// Serde keys this script models. Any other key (`tag`, `untagged`,
+// `flatten`, `serialize_with`, `into`, ...) can change the JavaScript shape,
+// so it fails the check until the script learns it.
+const containerSerdeKeys = new Set(['rename', 'rename_all', 'try_from', 'remote', 'deny_unknown_fields', 'default']);
+const memberSerdeKeys = new Set(['rename', 'skip', 'skip_serializing', 'skip_serializing_if', 'default', 'deserialize_with']);
+
+/** Serde keys used in attributes that are not in `allowed`. */
+function unsupportedSerdeKeys(attributes, allowed) {
+  const keys = [];
+  for (const attribute of attributes) {
+    for (const match of attribute.matchAll(/(?:^@|\b)serde\s*\(/g)) {
+      const open = match.index + match[0].length - 1;
+      for (const part of splitTopLevel(attribute.slice(open + 1, closing(attribute, open) - 1))) {
+        const key = part.split('=')[0].trim();
+        if (!allowed.has(key)) keys.push(key);
+      }
+    }
+  }
+  return keys;
+}
+
 function serdeOption(attributes, key) {
   for (const attribute of attributes) {
     if (!/\bserde\b|^@serde/.test(attribute)) continue;
@@ -153,20 +224,14 @@ function parseRustItems(text, file) {
     const end = closing(code, at);
     const body = code.slice(at + 1, end - 1);
     if (body.includes('$')) continue; // a macro_rules! template, not the type
-    // Container attributes are the `#[...]` lines directly above.
-    const before = code.slice(0, match.index).split('\n');
-    const attributes = [];
-    for (let line = before.length - 1; line >= 0; line--) {
-      const trimmed = before[line].trim();
-      if (!trimmed) continue;
-      if (!trimmed.startsWith('#[') && !trimmed.endsWith(')]') && !trimmed.endsWith(',') && !trimmed.endsWith('(')) break;
-      attributes.unshift(trimmed);
-    }
-    const container = attributes.join(' ');
-    const rule = serdeOption([container], 'rename_all');
+    const attributes = precedingAttributes(code, match.index);
+    const unsupported = unsupportedSerdeKeys(attributes, containerSerdeKeys).map((key) => `${name}: serde(${key})`);
+    const rule = serdeOption(attributes, 'rename_all');
     const members = [];
     for (const part of splitTopLevel(body)) {
       const { attributes: own, rest } = takeAttributes(part);
+      const memberName = /^(?:pub(?:\([^)]*\))?\s+)?(\w+)/.exec(rest)?.[1];
+      unsupported.push(...unsupportedSerdeKeys(own, memberSerdeKeys).map((key) => `${name}::${memberName}: serde(${key})`));
       if (serdeFlag(own, 'skip') || serdeFlag(own, 'skip_serializing')) continue;
       const rename = serdeOption(own, 'rename');
       if (kind === 'struct') {
@@ -183,14 +248,20 @@ function parseRustItems(text, file) {
         const shape = variant[2].trim();
         const member = { name: rename ?? renameAll(variant[1], rule), rust: variant[1] };
         if (shape.startsWith('(')) {
-          member.items = splitTopLevel(shape.slice(1, -1)).map((item) => parseRustType(takeAttributes(item).rest));
+          member.items = splitTopLevel(shape.slice(1, -1)).map((item) => {
+            const { attributes: itemAttributes, rest: itemRest } = takeAttributes(item);
+            unsupported.push(...unsupportedSerdeKeys(itemAttributes, memberSerdeKeys).map((key) => `${name}::${variant[1]}: serde(${key})`));
+            return parseRustType(itemRest);
+          });
         } else if (shape.startsWith('{')) {
-          member.fields = splitTopLevel(shape.slice(1, -1)).map((field) => {
+          member.fields = splitTopLevel(shape.slice(1, -1)).flatMap((field) => {
             const { attributes: fieldAttributes, rest: fieldRest } = takeAttributes(field);
             const parsed = /^([a-z_][A-Za-z0-9_]*)\s*:([\s\S]*)$/.exec(fieldRest);
             if (!parsed) throw new Error(`could not parse field of ${name}::${variant[1]} in ${file}: ${fieldRest}`);
+            unsupported.push(...unsupportedSerdeKeys(fieldAttributes, memberSerdeKeys).map((key) => `${name}::${variant[1]}.${parsed[1]}: serde(${key})`));
+            if (serdeFlag(fieldAttributes, 'skip') || serdeFlag(fieldAttributes, 'skip_serializing')) return [];
             return {
-              name: parsed[1],
+              name: serdeOption(fieldAttributes, 'rename') ?? parsed[1],
               type: parseRustType(parsed[2]),
               skipped: serdeOption(fieldAttributes, 'skip_serializing_if') !== undefined,
             };
@@ -201,7 +272,7 @@ function parseRustItems(text, file) {
         members.push(member);
       }
     }
-    if (!items.has(name)) items.set(name, { kind, name, members, file });
+    if (!items.has(name)) items.set(name, { kind, name, members, file, unsupported });
   }
   return items;
 }
@@ -297,9 +368,12 @@ function tsDeclaration(text, name) {
     } else if (/^["']/.test(token)) {
       at++;
       type = { k: 'literal', value: token.slice(1, -1) };
-    } else {
+    } else if (/^[A-Za-z_$]/.test(token ?? '')) {
       at++;
+      if (peek() === '<') throw new Error(`${name}: unsupported generic syntax ${token}<...>; write T[] or name a declared type`);
       type = { k: 'ref', name: token };
+    } else {
+      throw new Error(`${name}: unsupported TypeScript syntax at ${token ?? 'end of file'}`);
     }
     while (peek() === '[' && tokens[at + 1] === ']') {
       at += 2;
@@ -314,6 +388,7 @@ function tsDeclaration(text, name) {
       at++;
       members.push(primary());
     }
+    if (peek() === '&') throw new Error(`${name}: unsupported intersection type`);
     return members.length === 1 ? members[0] : { k: 'union', members };
   }
   if (match[1] === 'interface') return members();
@@ -354,25 +429,31 @@ function expectedTs(type) {
   return { k: 'ref', name: ts };
 }
 
-/** Remove `undefined`/`null` from a union, reporting whether any was there. */
+/** Remove `undefined` and `null` from a union, reporting which were there. */
 function withoutEmpty(type) {
-  if (type.k !== 'union') return { type, empty: type.k === 'ref' && ['undefined', 'null'].includes(type.name) };
-  const members = type.members.filter((m) => !(m.k === 'ref' && ['undefined', 'null'].includes(m.name)));
+  const all = type.k === 'union' ? type.members : [type];
+  const is = (member, name) => member.k === 'ref' && member.name === name;
+  const members = all.filter((m) => !is(m, 'undefined') && !is(m, 'null'));
   return {
     type: members.length === 1 ? members[0] : { k: 'union', members },
-    empty: members.length !== type.members.length,
+    undefined: all.some((m) => is(m, 'undefined')),
+    null: all.some((m) => is(m, 'null')),
   };
 }
 
 /**
- * Compare struct-like fields. A Rust `Option<T>` may be declared optional or
- * as `T | undefined`; a field serde skips when empty must be optional; other
- * fields must be required. A field whose Rust type is a unit-only enum may
+ * Compare struct-like fields. On an output type (`input` false), which
+ * serde-wasm-bindgen serializes, an empty `Option` is `undefined` and never
+ * `null`: a field serde skips when empty must be optional, and an `Option`
+ * it does not skip is a present key that must admit `undefined` (`x: T |
+ * undefined` or `x?: T | undefined`, which `exactOptionalPropertyTypes`
+ * needs). Other fields must be required. On an input type the caller may
+ * omit an `Option` or pass `undefined` or `null`. A field whose Rust type is a unit-only enum may
  * name the enum's declaration or spell its strings inline. `overrides` gives
  * `{ alias, values }` for a field whose Rust type is a plain string that holds
  * one of `values`; the declaration may name `alias` or spell them inline.
  */
-function compareFields(where, rustFields, tsType, overrides = {}) {
+function compareFields(where, rustFields, tsType, overrides = {}, { input = false } = {}) {
   if (tsType?.k !== 'object') {
     fail(`${where}: declared as ${tsType ? formatTs(tsType) : '(nothing)'}, expected an object`);
     return;
@@ -387,7 +468,8 @@ function compareFields(where, rustFields, tsType, overrides = {}) {
     }
     const isOption = field.type.name === 'Option';
     const inner = isOption ? field.type.args[0] : field.type;
-    const { type: got, empty } = withoutEmpty(ts.type);
+    const { type: got, undefined: hasUndefined, null: hasNull } = withoutEmpty(ts.type);
+    const empty = hasUndefined || hasNull;
     const override = overrides[field.name];
     const want = override ? { k: 'ref', name: override.alias } : expectedTs(inner);
     const strings = override?.values ?? unitVariants(want);
@@ -396,10 +478,16 @@ function compareFields(where, rustFields, tsType, overrides = {}) {
       if (!override) inlined.add(want.name);
     } else if (formatTs(got) !== formatTs(want)) {
       fail(`${where}.${field.name}: declared ${formatTs(ts.type)}, Rust serializes ${formatTs(want)}${isOption ? ' (optional)' : ''}`);
-    } else if (override && !tsDeclaration(shared, override.alias)) {
+    } else if (override && !isDeclared(override.alias)) {
       fail(`wasm/mathema.d.ts: missing declaration for ${override.alias}`);
     }
-    if (isOption && !ts.optional && !empty) fail(`${where}.${field.name}: Rust Option must be optional or include undefined`);
+    const at = `${where}.${field.name}`;
+    if (!input && hasNull) fail(`${at}: serde-wasm-bindgen writes an empty Option as undefined, never null`);
+    if (isOption && input && !ts.optional && !empty) fail(`${at}: an Option input must be optional or accept undefined`);
+    if (isOption && !input && field.skipped && !ts.optional) fail(`${at}: serde omits it when empty, so it must be optional`);
+    if (isOption && !input && !field.skipped && !hasUndefined) {
+      fail(`${at}: the key is always present and undefined when empty, so it must include | undefined`);
+    }
     if (!isOption && field.skipped && !ts.optional) fail(`${where}.${field.name}: serde omits it when empty, so it must be optional`);
     if (!isOption && !field.skipped && (ts.optional || empty)) fail(`${where}.${field.name}: Rust always serializes it, so it must be required`);
   }
@@ -456,15 +544,42 @@ function compareLiterals(where, values, tsType) {
   for (const value of declared) if (value !== undefined && !values.includes(value)) fail(`${where}: extra "${value}" not in Rust`);
 }
 
-function declaration(name) {
-  try {
-    const type = tsDeclaration(shared, name);
-    if (!type) fail(`wasm/mathema.d.ts: missing declaration for ${name}`);
-    return type;
-  } catch (error) {
-    fail(`wasm/mathema.d.ts: could not parse ${name}: ${error.message}`);
-    return undefined;
+const parsedDeclarations = new Map();
+/** Parse a declaration once, recording a parse error as a failure. */
+function parsed(text, label, name) {
+  const key = `${label}\0${name}`;
+  if (!parsedDeclarations.has(key)) {
+    let entry;
+    try {
+      entry = { type: tsDeclaration(text, name) };
+    } catch (error) {
+      fail(`${label}: could not parse ${name}: ${error.message}`);
+      entry = { error };
+    }
+    parsedDeclarations.set(key, entry);
   }
+  return parsedDeclarations.get(key);
+}
+const isDeclared = (name) => {
+  const entry = parsed(shared, 'wasm/mathema.d.ts', name);
+  return entry.type !== undefined || entry.error !== undefined;
+};
+function declaration(name) {
+  const entry = parsed(shared, 'wasm/mathema.d.ts', name);
+  if (!entry.type && !entry.error) fail(`wasm/mathema.d.ts: missing declaration for ${name}`);
+  return entry.type;
+}
+
+const reported = new Set();
+/** A parsed Rust item, failing once for each serde key it does not model. */
+function rustItem(items, name) {
+  const item = items.get(name);
+  if (!item) throw new Error(`could not find Rust type ${name}`);
+  if (!reported.has(item)) {
+    reported.add(item);
+    for (const key of item.unsupported) fail(`${item.file}: unsupported serde attribute ${key}`);
+  }
+  return item;
 }
 
 const checked = new Set();
@@ -475,6 +590,7 @@ function compareRustType(name, item = rust.get(name)) {
     fail(`no Rust declaration found for ${name}`);
     return;
   }
+  rustItem(rust, name);
   const type = declaration(name);
   if (!type) return;
   if (item.kind === 'struct') compareFields(name, item.members, type);
@@ -483,21 +599,20 @@ function compareRustType(name, item = rust.get(name)) {
 
 // The AST, starting from `toAst()`'s result and following every field type.
 compareRustType('MathExpr');
-const declared = (name) => tsDeclaration(shared, name) !== undefined;
 for (
   let pending;
-  (pending = [...referenced].filter((name) => !checked.has(name) && rust.has(name) && (declared(name) || !inlined.has(name)))).length;
+  (pending = [...referenced].filter((name) => !checked.has(name) && rust.has(name) && (isDeclared(name) || !inlined.has(name)))).length;
 ) {
   for (const name of pending) compareRustType(name);
 }
-for (const name of inlined) if (!declared(name)) checked.add(name);
+for (const name of inlined) if (!isDeclared(name)) checked.add(name);
 
 // Diagnostics: the binding's `WasmDiagnostic` spells three enums as strings.
-const kindVariants = errorItems.get('DiagnosticKind').members.map((member) => member.name);
+const kindVariants = rustItem(errorItems, 'DiagnosticKind').members.map((member) => member.name);
 const codeStrings = stringMethod(rustText.error, 'DiagnosticCode', 'as_str');
 const phaseStrings = stringMethod(rustText.error, 'DiagnosticPhase', 'as_str');
 for (const [type, strings] of [['DiagnosticCode', codeStrings], ['DiagnosticPhase', phaseStrings]]) {
-  const variants = errorItems.get(type).members.map((member) => member.rust);
+  const variants = rustItem(errorItems, type).members.map((member) => member.rust);
   const unmapped = variants.filter((variant) => !strings.has(variant));
   if (unmapped.length) fail(`${type}::as_str does not spell ${unmapped.join(', ')}`);
 }
@@ -512,33 +627,35 @@ const diagnosticStrings = {
 };
 for (const { alias, values } of Object.values(diagnosticStrings)) {
   checked.add(alias);
-  if (declared(alias)) compareLiterals(alias, values, declaration(alias));
+  if (isDeclared(alias)) compareLiterals(alias, values, declaration(alias));
 }
 checked.add('Diagnostic');
-compareFields('Diagnostic', converterItems.get('WasmDiagnostic').members, declaration('Diagnostic'), diagnosticStrings);
+compareFields('Diagnostic', rustItem(converterItems, 'WasmDiagnostic').members, declaration('Diagnostic'), diagnosticStrings);
 checked.add('Span');
-compareFields('Span', converterItems.get('WasmSpan').members, declaration('Span'));
-compareFields('Span (crate::Span)', errorItems.get('Span').members, declaration('Span'));
+compareFields('Span', rustItem(converterItems, 'WasmSpan').members, declaration('Span'));
+compareFields('Span (crate::Span)', rustItem(errorItems, 'Span').members, declaration('Span'));
 
 // Binding option objects.
 checked.add('ReaderLimits');
 compareFields(
   'ReaderLimits',
-  converterItems.get('ReaderLimit').members.map(({ name }) => ({
+  rustItem(converterItems, 'ReaderLimit').members.map(({ name }) => ({
     name,
     type: { name: 'Option', args: [{ name: 'u32', args: [] }] },
     skipped: true,
   })),
   declaration('ReaderLimits'),
+  {},
+  { input: true },
 );
 checked.add('SvgOutputLimits');
-compareFields('SvgOutputLimits', converterItems.get('SvgOutputLimits').members, declaration('SvgOutputLimits'));
+compareFields('SvgOutputLimits', rustItem(converterItems, 'SvgOutputLimits').members, declaration('SvgOutputLimits'), {}, { input: true });
 checked.add('MathmlOptions');
-const bindingProfile = converterItems.get('MathmlOutputProfile');
+const bindingProfile = rustItem(converterItems, 'MathmlOutputProfile');
 const profileStrings = bindingProfile.members.map((member) => member.name);
 compareFields(
   'MathmlOptions',
-  converterItems.get('MathmlOption').members.map(({ name }) => ({
+  rustItem(converterItems, 'MathmlOption').members.map(({ name }) => ({
     name,
     type: { name: 'Option', args: [{ name: 'MathmlOutputProfile', args: [] }] },
     skipped: true,
@@ -547,10 +664,11 @@ compareFields(
   {
     profile: { alias: 'MathmlProfile', values: profileStrings },
   },
+  { input: true },
 );
 checked.add('MathmlProfile');
-if (declared('MathmlProfile')) compareLiterals('MathmlProfile', profileStrings, declaration('MathmlProfile'));
-const nativeProfiles = mathmlItems.get('MathmlProfile').members.map((member) => member.name).sort();
+if (isDeclared('MathmlProfile')) compareLiterals('MathmlProfile', profileStrings, declaration('MathmlProfile'));
+const nativeProfiles = rustItem(mathmlItems, 'MathmlProfile').members.map((member) => member.name).sort();
 const bindingProfiles = bindingProfile.members.map((member) => member.rust).sort();
 if (nativeProfiles.join() !== bindingProfiles.join()) {
   fail(`the binding's MathML profiles (${bindingProfiles.join(', ')}) differ from crate::MathmlProfile (${nativeProfiles.join(', ')})`);
@@ -569,14 +687,9 @@ for (const name of referenced) {
 
 // wasm-bindgen re-indents the embedded section, so compare parsed shapes.
 for (const [, name] of shared.matchAll(/export\s+(?:interface|type)\s+(\w+)/g)) {
-  let embedded;
-  try {
-    embedded = tsDeclaration(generated, name);
-  } catch (error) {
-    fail(`generated declaration: could not parse ${name}: ${error.message}`);
-    continue;
-  }
-  const own = tsDeclaration(shared, name);
+  const { type: embedded, error } = parsed(generated, 'generated declaration', name);
+  const own = parsed(shared, 'wasm/mathema.d.ts', name).type;
+  if (error || !own) continue;
   if (!embedded) fail(`generated declaration does not embed ${name} from wasm/mathema.d.ts`);
   else if (formatTs(embedded) !== formatTs(own)) fail(`generated ${name} differs from wasm/mathema.d.ts`);
 }

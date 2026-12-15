@@ -255,7 +255,8 @@ export type DiagnosticPhase = "read" | "write";
 export interface Diagnostic {
   kind: DiagnosticKind;
   message: string;
-  span?: Span;
+  /** Present on every record; undefined when the source range is unknown. */
+  span?: Span | undefined;
   /** Stable machine-readable category, e.g. `target_loss`. */
   code: DiagnosticCode;
   phase: DiagnosticPhase;

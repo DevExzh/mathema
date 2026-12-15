@@ -1532,7 +1532,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `NodeAttrs` declares `stretchy` (set by `<mo stretchy="true">`), and the
   diagnostic code union includes `render_downscaled`. The kind, code and
   phase unions are exported as `DiagnosticKind`, `DiagnosticCode` and
-  `DiagnosticPhase`, and `DisplayStyle` as a named type. CI now compares every
+  `DiagnosticPhase`, and `DisplayStyle` as a named type. `Diagnostic.span` is
+  declared `span?: Span | undefined`, since every record has the key, so the
+  types compile with `exactOptionalPropertyTypes`. CI now compares every
   field and variant of the declared AST, attribute, diagnostic and option
   types with the Rust source, and type-checks sample values against the
   generated declaration.

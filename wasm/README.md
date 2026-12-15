@@ -122,9 +122,9 @@ const losses = result.diagnosticsFor('mathml', { profile: 'standard' });
 
 Use `"standard"` when MathML goes to a validator or another product, and the
 default when Mathema reads it again. The package does not enable MathML 4
-function `intent`, so both profiles write MathML 3 markup. An unknown option
-or profile throws. `diagnosticsFor()` accepts the options only with the
-`"mathml"` target.
+function `intent`, so both profiles write MathML 3 markup. An options argument
+that is not an object, an unknown option or an unknown profile throws.
+`diagnosticsFor()` accepts the options only with the `"mathml"` target.
 
 ## Demo
 

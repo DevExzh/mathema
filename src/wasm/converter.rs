@@ -128,10 +128,37 @@ enum MathmlOutputProfile {
     Standard,
 }
 
-type MathmlOutputOptions = std::collections::BTreeMap<MathmlOption, Option<MathmlOutputProfile>>;
+/// A [`MathmlOption`] read from an object key, whose error names the key as
+/// an option rather than a serde variant.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct MathmlOptionKey(MathmlOption);
+
+impl<'de> ::serde::Deserialize<'de> for MathmlOptionKey {
+    fn deserialize<D: ::serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use ::serde::de::{Error as _, IntoDeserializer as _};
+        let key = String::deserialize(deserializer)?;
+        let key: ::serde::de::value::StrDeserializer<'_, ::serde::de::value::Error> =
+            key.as_str().into_deserializer();
+        <MathmlOption as ::serde::Deserialize>::deserialize(key)
+            .map(Self)
+            .map_err(|error| {
+                D::Error::custom(
+                    error
+                        .to_string()
+                        .replacen("unknown variant", "unknown option", 1),
+                )
+            })
+    }
+}
+
+type MathmlOutputOptions = std::collections::BTreeMap<MathmlOptionKey, Option<MathmlOutputProfile>>;
 
 fn native_mathml_options(options: &MathmlOutputOptions) -> crate::MathmlOptions {
-    let profile = match options.get(&MathmlOption::Profile).copied().flatten() {
+    let profile = match options
+        .get(&MathmlOptionKey(MathmlOption::Profile))
+        .copied()
+        .flatten()
+    {
         None | Some(MathmlOutputProfile::RoundTrip) => crate::MathmlProfile::RoundTrip,
         Some(MathmlOutputProfile::Standard) => crate::MathmlProfile::Standard,
     };
@@ -143,7 +170,11 @@ fn mathml_options(
 ) -> Result<Option<crate::MathmlOptions>, JsValue> {
     options
         .map(|options| {
-            super::serde::from_js_value::<MathmlOutputOptions>(options.into())
+            let options: JsValue = options.into();
+            if !options.is_object() || js_sys::Array::is_array(&options) {
+                return Err(super::js_string("MathML options must be an object"));
+            }
+            super::serde::from_js_value::<MathmlOutputOptions>(options)
                 .map(|options| native_mathml_options(&options))
         })
         .transpose()
@@ -722,6 +753,11 @@ mod tests {
                 .unwrap()
         );
         assert!(!written.contains("data-"), "{written}");
+        let unknown = serde_json::from_str::<MathmlOutputOptions>(r#"{"profle":"standard"}"#)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(unknown.starts_with("unknown option `profle`"), "{unknown}");
         for json in [r#"{"profile":"Standard"}"#, r#"{"profle":"standard"}"#] {
             assert!(
                 serde_json::from_str::<MathmlOutputOptions>(json).is_err(),

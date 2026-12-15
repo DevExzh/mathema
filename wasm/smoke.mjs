@@ -190,8 +190,11 @@ async function checkBindings(wasm) {
   const standard = matrix.toMathml({ profile: 'standard' });
   assert.match(standard, /<mtable/);
   assert.doesNotMatch(standard, /data-/);
-  for (const options of [{ profile: 'Standard' }, { profle: 'standard' }]) {
-    assert.throws(() => matrix.toMathml(options));
+  assert.throws(() => matrix.toMathml({ profile: 'Standard' }), /unknown variant `Standard`/);
+  assert.throws(() => matrix.toMathml({ profle: 'standard' }), /unknown option `profle`/);
+  for (const options of ['standard', [], ['standard'], 5, true]) {
+    assert.throws(() => matrix.toMathml(options), /MathML options must be an object/);
+    assert.throws(() => matrix.diagnosticsFor('mathml', options), /MathML options must be an object/);
   }
   const privateLoss = (records) =>
     records.some((record) => record.phase === 'write' && record.code === 'target_loss' && /private round-trip/.test(record.message));
