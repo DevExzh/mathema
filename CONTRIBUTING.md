@@ -148,8 +148,10 @@ Linux (glibc 2.35+), macOS (11+) and Windows, each on x86_64 and aarch64,
 runs every binary once and packages it with the licence notices
 (`scripts/package_release.sh`). After the registry jobs succeed, the
 archives (`.tar.gz`, `.zip` for Windows), one `.sha256` file each and a
-combined `SHA256SUMS` are attached to the GitHub Release. To attach them to
-an existing release, run the binaries workflow on its own:
+combined `SHA256SUMS` are attached to the GitHub Release. The release is
+created only when all six builds pass; the registries are not held back by
+them. If a build fails, or to attach the binaries to an existing release,
+run the binaries workflow on its own from `main` (not `--ref` the tag):
 
 ```sh
 gh workflow run release-binaries.yml -f tag=v0.1.0

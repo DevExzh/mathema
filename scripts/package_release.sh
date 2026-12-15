@@ -10,8 +10,9 @@
 # gets a `<archive>.sha256` file in `sha256sum` format. The binary is run
 # once, so TARGET must be runnable on the host.
 set -euo pipefail
-out=$(realpath -m "${1:?usage: package_release.sh OUTPUT_DIRECTORY [TARGET]}")
-mkdir -p "$out"
+# Not `realpath -m`: macOS ships the BSD realpath, which lacks it.
+mkdir -p -- "${1:?usage: package_release.sh OUTPUT_DIRECTORY [TARGET]}"
+out=$(cd -- "$1" && pwd)
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/mathema-release.XXXXXX")
 trap 'rm -rf -- "${scratch:?}"' EXIT
 host=$(rustc -vV | sed -n 's/^host: //p')

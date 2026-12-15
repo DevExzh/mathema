@@ -46,7 +46,7 @@ jobs:
         shell: bash
     env:
       RELEASE_TAG: ${{ inputs.tag }}
-      # macOS binaries run on the oldest release Rust still supports.
+      # The macOS binaries run on macOS 11 and later.
       MACOSX_DEPLOYMENT_TARGET: '11.0'
     steps:
       - name: Check the tag name
@@ -89,6 +89,11 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    # Shared with crates-io.yml's github-release job, so two runs never
+    # create or upload to the same release at once.
+    concurrency:
+      group: release-assets-${{ inputs.tag }}
+      cancel-in-progress: false
     env:
       RELEASE_TAG: ${{ inputs.tag }}
       GH_TOKEN: ${{ github.token }}
