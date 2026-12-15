@@ -76,8 +76,14 @@ fuzz_latex`). A crash or slow input found by fuzzing becomes a fixture under
 
 ## Publishing a release
 
-The `Publish Mathema` workflow (`.github/workflows/crates-io.yml`) verifies
-the tagged commit, its ancestry on `main`, and each crate's version before
+The `Publish Mathema` workflow (`.github/workflows/crates-io.yml`) first
+requires a successful run of the full CI workflow (`ci.yml`) for exactly the
+tagged commit: a run started by a push or by `workflow_dispatch` (a pull
+request run tests a merge commit instead), with every job successful,
+including Miri, fuzz smoke, external compatibility and the renderer
+goldens. It waits up to two hours for a run still in progress, and fails
+when there is none. It then verifies the tagged commit, its ancestry on
+`main`, each crate's version and the dated changelog heading before
 packaging. Set registry secrets and trusted publishers for the GitHub
 environment named `publish`. Verification uses public registry lookups.
 HTTP 200 skips an existing version, 404 schedules an upload, and other
@@ -108,15 +114,26 @@ support. It uploads the verified tarball with `--access public --provenance`.
 
 The first release includes the W3C-generated MathML entities, their licence,
 the Latin Modern notices and the scoped npm package. When preparing the tag,
-replace `Unreleased` on the `[0.1.0]` changelog heading with the release date.
-Land that release commit on `main`, check it out locally and confirm its SHA
-before tagging it.
+replace `Unreleased` on the `[0.1.0]` changelog heading with the release date
+(`## [0.1.0] - YYYY-MM-DD`); the workflow refuses a heading that says
+`Unreleased` or has no date. Land that release commit on `main`, check it out
+locally, confirm its SHA, and run the workflow's own checks before tagging
+it. `versions` checks the crate, macro crate and web app versions, the exact
+`mathema-fonts` dependency and the changelog heading; `ci` checks that
+`ci.yml` passed for the commit (it needs the GitHub CLI, signed in).
 
 ```sh
 git show -s --oneline HEAD
+scripts/check_release.py versions
+scripts/check_release.py ci --commit "$(git rev-parse HEAD)"
 git tag -a v0.1.0 -m "Mathema 0.1.0" HEAD
 git push origin refs/tags/v0.1.0
 ```
+
+If the commit has no CI run of its own (it was pushed together with later
+commits), the publish run fails at the CI gate. Start CI on the tag with
+`gh workflow run ci.yml --ref v0.1.0` and, once it passes, rerun the failed
+publish run with `gh run rerun <run-id>`.
 
 The tag push starts `crates-io.yml`. It checks the tag and main ancestry,
 verifies the extracted crates on Rust 1.88, and tests the scoped npm tarball.

@@ -28,8 +28,41 @@ env:
   NODE_OPTIONS: --no-deprecation
 
 jobs:
+  # The tag push does not start ci.yml, and this workflow runs only part of
+  # it. Publishing therefore requires a successful ci.yml run (every job,
+  # Miri, fuzz smoke, external compatibility and renderer goldens included)
+  # for exactly the tagged commit. A queued or running run is waited for.
+  ci-gate:
+    name: Require full CI for the tagged commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 130
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      commit: ${{ steps.commit.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve the tagged commit
+        id: commit
+        run: |
+          commit=$(git rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}")
+          test "$(git rev-parse HEAD)" = "$commit"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      - name: Check that ci.yml passed for the tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          COMMIT: ${{ steps.commit.outputs.commit }}
+        run: python3 scripts/check_release.py ci --commit "$COMMIT" --wait 120
+
   verify:
     name: Verify the tagged source and packages
+    needs: ci-gate
     runs-on: ubuntu-latest
     outputs:
       commit: ${{ steps.tag.outputs.commit }}
@@ -41,30 +74,23 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Verify the tag, main ancestry and package versions
+      - name: Verify the tag, main ancestry, package versions and changelog date
         id: tag
         env:
           REAL_DISPATCH: ${{ github.event_name == 'workflow_dispatch' && !inputs.dry_run }}
+          CI_COMMIT: ${{ needs.ci-gate.outputs.commit }}
         run: |
           commit=$(git rev-parse HEAD)
           test "$(git rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}")" = "$commit"
+          test "$CI_COMMIT" = "$commit" || {
+            echo "::error::CI was checked for $CI_COMMIT, not the tagged $commit"
+            exit 1
+          }
           git merge-base --is-ancestor "$commit" refs/remotes/origin/main || {
             echo "::error::The release commit must be on main"
             exit 1
           }
-          python3 - <<'PYTHON'
-          import json, os, pathlib, tomllib
-          tag = os.environ["RELEASE_TAG"]
-          def check(package, name):
-              if package["name"] != name or f"v{package['version']}" != tag:
-                  raise SystemExit(f"{name}: expected {tag}, got {package['name']} {package['version']}")
-          root = tomllib.loads(pathlib.Path("Cargo.toml").read_text())
-          check(root["package"], "mathema")
-          check(tomllib.loads(pathlib.Path("crates/mathema-fonts/Cargo.toml").read_text())["package"], "mathema-fonts")
-          check(json.loads(pathlib.Path("web/package.json").read_text()), "mathema-web")
-          if root["dependencies"]["mathema-fonts"]["version"] != "=" + tag[1:]:
-              raise SystemExit("mathema must depend on the exact tagged mathema-fonts version")
-          PYTHON
+          python3 scripts/check_release.py versions --tag "$RELEASE_TAG"
           if [[ "$REAL_DISPATCH" == true && ("$GITHUB_REF" != "refs/tags/$RELEASE_TAG" || "$(git rev-parse "$GITHUB_SHA^{commit}")" != "$commit") ]]; then
             echo "::error::Select the release tag as the workflow ref for npm provenance"
             exit 1
