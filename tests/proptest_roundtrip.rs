@@ -133,9 +133,41 @@ fn arb_atom_type() -> impl Strategy<Value = MathAtomType> {
     ]
 }
 
-/// Generate a MathNode tree with bounded depth using prop_recursive. Covers all
-/// 30 `MathNode` variants so the "writers never panic" properties exercise the
-/// full AST, not just a subset.
+fn arb_space_basis() -> impl Strategy<Value = SpaceBasis> {
+    prop_oneof![
+        Just(SpaceBasis::TextEm),
+        Just(SpaceBasis::MathMu),
+        Just(SpaceBasis::Physical),
+    ]
+}
+
+fn arb_column_align() -> impl Strategy<Value = ColumnAlign> {
+    prop_oneof![
+        Just(ColumnAlign::Left),
+        Just(ColumnAlign::Center),
+        Just(ColumnAlign::Right),
+    ]
+}
+
+fn arb_operator_name_form() -> impl Strategy<Value = OperatorNameForm> {
+    prop_oneof![
+        Just(OperatorNameForm::Unstarred),
+        arb_limit_style().prop_map(OperatorNameForm::Starred),
+    ]
+}
+
+fn arb_span_boundaries() -> impl Strategy<Value = Vec<SpanBoundary>> {
+    prop::collection::vec(
+        prop_oneof![Just(SpanBoundary::SuppressGlue), Just(SpanBoundary::Rule)],
+        0..=2,
+    )
+}
+
+/// Generate a `MathNode` tree with bounded depth using `prop_recursive`. It
+/// builds every `MathNode` variant except those in [`EXCLUDED_VARIANTS`]
+/// (none at present), so the "writers never panic" properties exercise the
+/// full AST. [`generator_covers_every_variant`] fails when a variant is added
+/// to the AST without an arm here or an exclusion entry.
 fn arb_math_node() -> impl Strategy<Value = MathNode> {
     let leaf = prop_oneof![
         arb_number().prop_map(MathNode::Number),
@@ -152,6 +184,12 @@ fn arb_math_node() -> impl Strategy<Value = MathNode> {
         )),
         (0u8..=9).prop_map(MathNode::SizeSwitch),
         Just(MathNode::LineBreak),
+        (-6..=12i32, arb_space_basis())
+            .prop_map(|(n, basis)| MathNode::explicit_space(Rational::new(n, 4), basis)),
+        // 4 and 5 are MathML's display style at script sizes, which no
+        // writer spells; generate only the four TeX declarations.
+        (0u8..=3).prop_map(MathNode::StyleSwitch),
+        Just(MathNode::undefined_command("\\foo".to_string(), Vec::new())),
     ];
 
     // depth=3, desired_size=24, expected_branch_size=3
@@ -220,16 +258,82 @@ fn arb_math_node() -> impl Strategy<Value = MathNode> {
             // MathAtom
             1 => (arb_atom_type(), inner.clone())
                 .prop_map(|(atom_type, content)| MathNode::math_atom(atom_type, content)),
-            // Attributed: on a node of its own, not on a list or a declaration
+            // Attributed: on a node of its own, not on a list, a declaration
+            // or a cell wrapper, whose attributes the compact form gives to
+            // what it holds (`AstArena::add_attrs`)
             1 => (inner.clone(), 1..=40i32).prop_map(|(n, points)| match n {
                 MathNode::Row(_)
+                | MathNode::AlignedCell { .. }
+                | MathNode::SpannedCell { .. }
                 | MathNode::Attributed { .. }
                 | MathNode::SizeSwitch(_)
+                | MathNode::StyleSwitch(_)
                 | MathNode::LineBreak => n,
                 n => MathNode::attributed(NodeAttrs::with_size(FontSize::Points(Rational::new(points, 1))), n),
             }),
             // Array (single cell, keeps the generator bounded)
             1 => inner.clone().prop_map(|n| MathNode::array(vec![ColumnAlign::Center], vec![vec![vec![n]]], None, false)),
+            // Reflect
+            1 => (inner.clone(), any::<bool>())
+                .prop_map(|(content, text_mode)| MathNode::reflect(content, text_mode)),
+            // Actuarial
+            1 => (inner.clone(), any::<bool>())
+                .prop_map(|(content, text_mode)| MathNode::actuarial(content, text_mode)),
+            // Color
+            1 => (prop::sample::select(vec!["red", "#00ff00"]), inner.clone())
+                .prop_map(|(color, content)| MathNode::color(color.to_string(), content)),
+            // Matrix (two cells in one row)
+            1 => (
+                prop_oneof![Just(MatrixKind::Matrix), Just(MatrixKind::SmallMatrix)],
+                arb_column_align(),
+                inner.clone(),
+                inner.clone(),
+            )
+                .prop_map(|(kind, alignment, a, b)| MathNode::matrix(kind, alignment, vec![vec![vec![a], vec![b]]])),
+            // StructuredOperator
+            1 => (inner.clone(), arb_operator_name_form())
+                .prop_map(|(content, form)| MathNode::structured_operator(content, form)),
+            // AlignedCell, as the sole node of an array cell (its documented
+            // place) or loose in a row
+            1 => (arb_column_align(), inner.clone(), any::<bool>()).prop_map(|(alignment, content, in_cell)| {
+                let cell = MathNode::aligned_cell(alignment, content);
+                if in_cell {
+                    MathNode::array(vec![ColumnAlign::Center], vec![vec![vec![cell]]], None, false)
+                } else {
+                    cell
+                }
+            }),
+            // NativeArray, two columns whose first cell may be a SpannedCell
+            1 => (
+                (arb_column_align(), arb_column_align()),
+                (inner.clone(), inner.clone(), inner.clone()),
+                (any::<bool>(), any::<bool>()),
+                (0u32..4, 0u32..4, 0u32..4, 0u32..4),
+                prop::option::of((arb_column_align(), arb_span_boundaries(), arb_span_boundaries())),
+            )
+                .prop_map(|((left, right), (a, b, c), (add_jot, array_style), (col_seps, row_seps, dashed_col, dashed_row), span)| {
+                    // A dashed bit without its rule is ignored, and the
+                    // compact form does not keep it.
+                    let (dashed_col, dashed_row) = (dashed_col & col_seps, dashed_row & row_seps);
+                    let first_row = match span {
+                        Some((alignment, l, r)) => vec![vec![MathNode::spanned_cell(alignment, 2, l, r, a)]],
+                        None => vec![vec![a], vec![b.clone()]],
+                    };
+                    MathNode::native_array(
+                        vec![left, right],
+                        vec![first_row, vec![vec![b], vec![c]]],
+                        None,
+                        add_jot,
+                        array_style,
+                        col_seps,
+                        row_seps,
+                        dashed_col,
+                        dashed_row,
+                    )
+                }),
+            // UndefinedCommand with brace-group arguments
+            1 => prop::collection::vec(prop::collection::vec(inner.clone(), 0..=2), 1..=2)
+                .prop_map(|arguments| MathNode::undefined_command("\\foo".to_string(), arguments)),
         ]
     })
 }
@@ -238,9 +342,274 @@ fn arb_math_expr() -> impl Strategy<Value = MathExpr> {
     prop::collection::vec(arb_math_node(), 1..=3).prop_map(MathExpr::inline)
 }
 
+// =========================================================================
+// Variant inventory: the generator must keep up with the AST
+// =========================================================================
+
+/// `MathNode` variants that [`arb_math_node`] deliberately never builds, each
+/// with the reason. Add a variant here only when generating it would be
+/// meaningless; a variant that breaks a property is a bug to fix instead.
+const EXCLUDED_VARIANTS: &[(&str, &str)] = &[];
+
+/// The name of `node`'s variant. `MathNode` is `#[non_exhaustive]`, so this
+/// crate needs a wildcard arm; [`generator_covers_every_variant`] compares
+/// the names here with the variants declared in `src/ast/mod.rs`, so a new
+/// variant fails that test until it gets an arm here and in the generator
+/// (or an [`EXCLUDED_VARIANTS`] entry).
+fn variant_name(node: &MathNode) -> &'static str {
+    match node {
+        MathNode::Number(_) => "Number",
+        MathNode::Identifier(_) => "Identifier",
+        MathNode::Operator(_) => "Operator",
+        MathNode::Symbol(..) => "Symbol",
+        MathNode::Text(..) => "Text",
+        MathNode::Space(_) => "Space",
+        MathNode::ExplicitSpace { .. } => "ExplicitSpace",
+        MathNode::Row(_) => "Row",
+        MathNode::Fenced { .. } => "Fenced",
+        MathNode::Subscript { .. } => "Subscript",
+        MathNode::Superscript { .. } => "Superscript",
+        MathNode::SubSup { .. } => "SubSup",
+        MathNode::PreScripts { .. } => "PreScripts",
+        MathNode::Overscript { .. } => "Overscript",
+        MathNode::Underscript { .. } => "Underscript",
+        MathNode::UnderOver { .. } => "UnderOver",
+        MathNode::Fraction { .. } => "Fraction",
+        MathNode::Sqrt(_) => "Sqrt",
+        MathNode::Root { .. } => "Root",
+        MathNode::Nary { .. } => "Nary",
+        MathNode::Accent { .. } => "Accent",
+        MathNode::Array { .. } => "Array",
+        MathNode::Phantom(..) => "Phantom",
+        MathNode::Reflect { .. } => "Reflect",
+        MathNode::Rule { .. } => "Rule",
+        MathNode::Boxed { .. } => "Boxed",
+        MathNode::Actuarial { .. } => "Actuarial",
+        MathNode::Cancel { .. } => "Cancel",
+        MathNode::Scaled { .. } => "Scaled",
+        MathNode::RaiseBox { .. } => "RaiseBox",
+        MathNode::Styled(..) => "Styled",
+        MathNode::MathChoice { .. } => "MathChoice",
+        MathNode::StyleSwitch(_) => "StyleSwitch",
+        MathNode::MathAtom { .. } => "MathAtom",
+        MathNode::Color { .. } => "Color",
+        MathNode::Matrix { .. } => "Matrix",
+        MathNode::StructuredOperator { .. } => "StructuredOperator",
+        MathNode::AlignedCell { .. } => "AlignedCell",
+        MathNode::NativeArray { .. } => "NativeArray",
+        MathNode::SpannedCell { .. } => "SpannedCell",
+        MathNode::UndefinedCommand { .. } => "UndefinedCommand",
+        MathNode::SizeSwitch(_) => "SizeSwitch",
+        MathNode::LineBreak => "LineBreak",
+        MathNode::Attributed { .. } => "Attributed",
+        _ => "<a variant variant_name does not know>",
+    }
+}
+
+/// Every variant name `variant_name` can return for a known variant.
+const NAMED_VARIANTS: &[&str] = &[
+    "Number",
+    "Identifier",
+    "Operator",
+    "Symbol",
+    "Text",
+    "Space",
+    "ExplicitSpace",
+    "Row",
+    "Fenced",
+    "Subscript",
+    "Superscript",
+    "SubSup",
+    "PreScripts",
+    "Overscript",
+    "Underscript",
+    "UnderOver",
+    "Fraction",
+    "Sqrt",
+    "Root",
+    "Nary",
+    "Accent",
+    "Array",
+    "Phantom",
+    "Reflect",
+    "Rule",
+    "Boxed",
+    "Actuarial",
+    "Cancel",
+    "Scaled",
+    "RaiseBox",
+    "Styled",
+    "MathChoice",
+    "StyleSwitch",
+    "MathAtom",
+    "Color",
+    "Matrix",
+    "StructuredOperator",
+    "AlignedCell",
+    "NativeArray",
+    "SpannedCell",
+    "UndefinedCommand",
+    "SizeSwitch",
+    "LineBreak",
+    "Attributed",
+];
+
+/// The direct children of `node`.
+fn child_nodes(node: &MathNode) -> Vec<&MathNode> {
+    fn cells(rows: &[Vec<Vec<MathNode>>]) -> Vec<&MathNode> {
+        rows.iter().flatten().flatten().collect()
+    }
+    match node {
+        MathNode::Row(nodes) | MathNode::Styled(_, nodes) => nodes.iter().collect(),
+        MathNode::Fenced { content, .. } => content
+            .iter()
+            .filter_map(|item| match item {
+                FencedItem::Element(node) => Some(node),
+                _ => None,
+            })
+            .collect(),
+        MathNode::Subscript { base, sub, .. } => vec![&**base, &**sub],
+        MathNode::Superscript { base, sup, .. } => vec![&**base, &**sup],
+        MathNode::SubSup { base, sub, sup, .. } => vec![&**base, &**sub, &**sup],
+        MathNode::PreScripts {
+            base,
+            pre_sub,
+            pre_sup,
+            ..
+        } => std::iter::once(&**base)
+            .chain(pre_sub.as_deref())
+            .chain(pre_sup.as_deref())
+            .collect(),
+        MathNode::Overscript { base, over, .. } => vec![&**base, &**over],
+        MathNode::Underscript { base, under, .. } => vec![&**base, &**under],
+        MathNode::UnderOver {
+            base, under, over, ..
+        } => vec![&**base, &**under, &**over],
+        MathNode::Fraction { num, den, .. } => vec![&**num, &**den],
+        MathNode::Sqrt(inner) | MathNode::Phantom(inner, _) => vec![&**inner],
+        MathNode::Root {
+            index, radicand, ..
+        } => vec![&**index, &**radicand],
+        MathNode::Nary { sub, sup, body, .. } => sub
+            .as_deref()
+            .into_iter()
+            .chain(sup.as_deref())
+            .chain(std::iter::once(&**body))
+            .collect(),
+        MathNode::Accent { base, .. } => vec![&**base],
+        MathNode::Array { rows, .. }
+        | MathNode::Matrix { rows, .. }
+        | MathNode::NativeArray { rows, .. } => cells(rows),
+        MathNode::Reflect { content, .. }
+        | MathNode::Boxed { content, .. }
+        | MathNode::Actuarial { content, .. }
+        | MathNode::Cancel { content, .. }
+        | MathNode::Scaled { content, .. }
+        | MathNode::RaiseBox { content, .. }
+        | MathNode::MathAtom { content, .. }
+        | MathNode::Color { content, .. }
+        | MathNode::StructuredOperator { content, .. }
+        | MathNode::AlignedCell { content, .. }
+        | MathNode::SpannedCell { content, .. }
+        | MathNode::Attributed { content, .. } => vec![&**content],
+        MathNode::MathChoice {
+            display,
+            text,
+            script,
+            script_script,
+            ..
+        } => vec![&**display, &**text, &**script, &**script_script],
+        MathNode::UndefinedCommand { arguments, .. } => arguments.iter().flatten().collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The variant names declared by `pub enum MathNode` in `src/ast/mod.rs`:
+/// the lines indented one level inside the enum that start with a capital.
+fn declared_variants() -> Vec<String> {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/ast/mod.rs");
+    let source = std::fs::read_to_string(path).expect("src/ast/mod.rs is readable");
+    let body = source
+        .split_once("\npub enum MathNode {\n")
+        .expect("src/ast/mod.rs declares `pub enum MathNode`")
+        .1;
+    let mut variants = Vec::new();
+    for line in body.lines() {
+        if line == "}" {
+            return variants;
+        }
+        let Some(rest) = line.strip_prefix("    ") else {
+            continue;
+        };
+        if rest.starts_with(|c: char| c.is_ascii_uppercase()) {
+            let name: String = rest
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric())
+                .collect();
+            variants.push(name);
+        }
+    }
+    panic!("`pub enum MathNode` in src/ast/mod.rs has no closing brace");
+}
+
+/// Every declared variant is either generated or excluded with a reason, and
+/// the generator really builds each one it claims.
+#[test]
+fn generator_covers_every_variant() {
+    use proptest::strategy::ValueTree;
+    use proptest::test_runner::{Config as RunnerConfig, TestRng, TestRunner};
+    use std::collections::BTreeSet;
+
+    let declared: BTreeSet<String> = declared_variants().into_iter().collect();
+    assert!(
+        declared.len() >= 44,
+        "parsed only {} MathNode variants: {declared:?}",
+        declared.len()
+    );
+    let named: BTreeSet<String> = NAMED_VARIANTS.iter().map(|s| s.to_string()).collect();
+    assert_eq!(
+        declared, named,
+        "MathNode's variants changed: update variant_name, NAMED_VARIANTS, \
+         child_nodes and arb_math_node (or EXCLUDED_VARIANTS)"
+    );
+    let excluded: BTreeSet<String> = EXCLUDED_VARIANTS
+        .iter()
+        .map(|(name, reason)| {
+            assert!(!reason.is_empty(), "{name} is excluded without a reason");
+            assert!(
+                declared.contains(*name),
+                "{name} is excluded but not declared"
+            );
+            name.to_string()
+        })
+        .collect();
+
+    let mut runner = TestRunner::new_with_rng(
+        RunnerConfig::default(),
+        TestRng::deterministic_rng(proptest::test_runner::RngAlgorithm::ChaCha),
+    );
+    let strategy = arb_math_node();
+    let mut seen = BTreeSet::new();
+    for _ in 0..4000 {
+        let tree = strategy.new_tree(&mut runner).unwrap().current();
+        let mut stack = vec![&tree];
+        while let Some(node) = stack.pop() {
+            seen.insert(variant_name(node).to_string());
+            stack.extend(child_nodes(node));
+        }
+    }
+    for name in &declared {
+        if excluded.contains(name) {
+            assert!(!seen.contains(name), "{name} is excluded but generated");
+        } else {
+            assert!(seen.contains(name), "arb_math_node never generated {name}");
+        }
+    }
+}
+
 /// A conservative subset of `MathNode` whose constructs round-trip cleanly
-/// through *every* text writer/reader pair. The full `arb_math_node` covers all
-/// 30 variants for the "never panics" properties, but several variants are
+/// through *every* text writer/reader pair. The full `arb_math_node` covers
+/// every variant for the "never panics" properties, but several variants are
 /// intentionally lossy in one or more formats (e.g. `Rule`, `MathChoice`,
 /// `RaiseBox`) and so are excluded from the idempotence properties.
 fn arb_roundtrip_node() -> impl Strategy<Value = MathNode> {
@@ -287,6 +656,38 @@ fn arb_roundtrip_node() -> impl Strategy<Value = MathNode> {
 
 fn arb_roundtrip_expr() -> impl Strategy<Value = MathExpr> {
     prop::collection::vec(arb_roundtrip_node(), 1..=3).prop_map(MathExpr::inline)
+}
+
+// =========================================================================
+// Conditional properties must check enough cases
+// =========================================================================
+
+/// The value of `result`, or a rejection of the case when a step the property
+/// needs fails. Proptest then draws another case, and fails the test once a
+/// block has rejected more than its `max_global_rejects`, so every property
+/// below asserts on exactly its configured number of cases and cannot pass
+/// vacuously because, say, the writer refuses every generated tree.
+fn needed<T, E>(result: Result<T, E>, step: &'static str) -> Result<T, TestCaseError> {
+    result.map_err(|_| TestCaseError::reject(step))
+}
+
+/// Rejections allowed in a block whose cases are drawn from
+/// [`arb_roundtrip_expr`]. Every writer and reader step succeeds on this
+/// subset, so a rejection is a finding in itself.
+const MAX_ROUNDTRIP_REJECTS: u32 = 0;
+
+/// Rejections allowed in a block whose cases come from the full
+/// [`arb_math_expr`]. No step has refused a generated tree (40 seeds when this
+/// was set); raise it, with the reason, only for a refusal that is correct.
+const MAX_FULL_AST_REJECTS: u32 = 0;
+
+/// `cases` checked cases, allowing `max_rejects` rejected ones.
+fn checked_cases(cases: u32, max_rejects: u32) -> ProptestConfig {
+    ProptestConfig {
+        cases,
+        max_global_rejects: max_rejects,
+        ..ProptestConfig::default()
+    }
 }
 
 // =========================================================================
@@ -400,7 +801,7 @@ fn arb_declaration_latex() -> impl Strategy<Value = String> {
 // =========================================================================
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(200))]
+    #![proptest_config(checked_cases(200, MAX_FULL_AST_REJECTS))]
 
     #[test]
     fn latex_write_never_panics(expr in arb_math_expr()) {
@@ -412,10 +813,9 @@ proptest! {
     #[test]
     fn latex_script_arguments_are_one_tex_token(expr in arb_math_expr()) {
         let config = Config::default();
-        if let Ok(latex) = LatexWriter::write(&expr, &config) {
-            let checked = common::check_script_args(&latex);
-            prop_assert!(checked.is_ok(), "{:?}", checked);
-        }
+        let latex = needed(LatexWriter::write(&expr, &config), "LaTeX write")?;
+        let checked = common::check_script_args(&latex);
+        prop_assert!(checked.is_ok(), "{:?}", checked);
     }
 
     #[test]
@@ -442,33 +842,29 @@ proptest! {
 // =========================================================================
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(100))]
+    #![proptest_config(checked_cases(100, MAX_ROUNDTRIP_REJECTS))]
 
     #[test]
     fn latex_roundtrip_idempotent(expr in arb_roundtrip_expr()) {
         let config = Config::default();
-        if let Ok(latex1) = LatexWriter::write(&expr, &config)
-            && let Ok(parsed) = LatexReader::parse(&latex1, &config)
-            && let Ok(latex2) = LatexWriter::write(&parsed.expr, &config)
-        {
-            // Second parse should produce the same output
-            let reparsed = LatexReader::parse(&latex2, &config).unwrap();
-            let latex3 = LatexWriter::write(&reparsed.expr, &config).unwrap();
-            assert_eq!(latex2, latex3, "LaTeX not idempotent:\n  first:  {latex2}\n  second: {latex3}");
-        }
+        let latex1 = needed(LatexWriter::write(&expr, &config), "LaTeX write")?;
+        let parsed = needed(LatexReader::parse(&latex1, &config), "LaTeX read")?;
+        let latex2 = needed(LatexWriter::write(&parsed.expr, &config), "LaTeX rewrite")?;
+        // Second parse should produce the same output
+        let reparsed = LatexReader::parse(&latex2, &config).unwrap();
+        let latex3 = LatexWriter::write(&reparsed.expr, &config).unwrap();
+        prop_assert_eq!(&latex2, &latex3, "LaTeX not idempotent:\n  first:  {}\n  second: {}", latex2, latex3);
     }
 
     #[test]
     fn mathml_roundtrip_idempotent(expr in arb_roundtrip_expr()) {
         let config = Config::default();
-        if let Ok(mathml1) = MathmlWriter::write(&expr, &config)
-            && let Ok(parsed) = MathmlReader::parse(&mathml1, &config)
-            && let Ok(mathml2) = MathmlWriter::write(&parsed.expr, &config)
-        {
-            let reparsed = MathmlReader::parse(&mathml2, &config).unwrap();
-            let mathml3 = MathmlWriter::write(&reparsed.expr, &config).unwrap();
-            assert_eq!(mathml2, mathml3, "MathML not idempotent:\n  first:  {mathml2}\n  second: {mathml3}");
-        }
+        let mathml1 = needed(MathmlWriter::write(&expr, &config), "MathML write")?;
+        let parsed = needed(MathmlReader::parse(&mathml1, &config), "MathML read")?;
+        let mathml2 = needed(MathmlWriter::write(&parsed.expr, &config), "MathML rewrite")?;
+        let reparsed = MathmlReader::parse(&mathml2, &config).unwrap();
+        let mathml3 = MathmlWriter::write(&reparsed.expr, &config).unwrap();
+        prop_assert_eq!(&mathml2, &mathml3, "MathML not idempotent:\n  first:  {}\n  second: {}", mathml2, mathml3);
     }
 
     /// OMML: write→parse→write must be stable (idempotent), even though OMML
@@ -476,14 +872,12 @@ proptest! {
     #[test]
     fn omml_roundtrip_idempotent(expr in arb_roundtrip_expr()) {
         let config = Config::default();
-        if let Ok(omml1) = OmmlWriter::write(&expr, &config)
-            && let Ok(parsed) = OmmlReader::parse(&omml1, &config)
-            && let Ok(omml2) = OmmlWriter::write(&parsed.expr, &config)
-            && let Ok(reparsed) = OmmlReader::parse(&omml2, &config)
-        {
-            let omml3 = OmmlWriter::write(&reparsed.expr, &config).unwrap();
-            assert_eq!(omml2, omml3, "OMML not idempotent:\n  first:  {omml2}\n  second: {omml3}");
-        }
+        let omml1 = needed(OmmlWriter::write(&expr, &config), "OMML write")?;
+        let parsed = needed(OmmlReader::parse(&omml1, &config), "OMML read")?;
+        let omml2 = needed(OmmlWriter::write(&parsed.expr, &config), "OMML rewrite")?;
+        let reparsed = needed(OmmlReader::parse(&omml2, &config), "OMML reread")?;
+        let omml3 = OmmlWriter::write(&reparsed.expr, &config).unwrap();
+        prop_assert_eq!(&omml2, &omml3, "OMML not idempotent:\n  first:  {}\n  second: {}", omml2, omml3);
     }
 
     /// MTEF: the writer emits hex, the reader parses it; write→parse→write must
@@ -491,14 +885,12 @@ proptest! {
     #[test]
     fn mtef_roundtrip_idempotent(expr in arb_roundtrip_expr()) {
         let config = Config::default();
-        if let Ok(mtef1) = MtefWriter::write(&expr, &config)
-            && let Ok(parsed) = MtefReader::parse(&mtef1, &config)
-            && let Ok(mtef2) = MtefWriter::write(&parsed.expr, &config)
-            && let Ok(reparsed) = MtefReader::parse(&mtef2, &config)
-        {
-            let mtef3 = MtefWriter::write(&reparsed.expr, &config).unwrap();
-            assert_eq!(mtef2, mtef3, "MTEF not idempotent:\n  first:  {mtef2}\n  second: {mtef3}");
-        }
+        let mtef1 = needed(MtefWriter::write(&expr, &config), "MTEF write")?;
+        let parsed = needed(MtefReader::parse(&mtef1, &config), "MTEF read")?;
+        let mtef2 = needed(MtefWriter::write(&parsed.expr, &config), "MTEF rewrite")?;
+        let reparsed = needed(MtefReader::parse(&mtef2, &config), "MTEF reread")?;
+        let mtef3 = MtefWriter::write(&reparsed.expr, &config).unwrap();
+        prop_assert_eq!(&mtef2, &mtef3, "MTEF not idempotent:\n  first:  {}\n  second: {}", mtef2, mtef3);
     }
 
     /// MTEF writer output must always be readable, in Strict mode too, the
@@ -514,18 +906,17 @@ proptest! {
             !matches!(written, Err(mathema::Error::MtefWrite { .. })),
             "writer output does not read back: {written:?}"
         );
-        if let Ok(hex) = written {
-            let parsed = MtefReader::parse(&hex, &lenient);
-            prop_assert!(parsed.is_ok(), "lenient read failed: {parsed:?}\n  mtef: {hex}");
-            let strict = MtefReader::parse(&hex, &config);
-            prop_assert!(strict.is_ok(), "strict read failed: {strict:?}\n  mtef: {hex}");
-            let bytes: Vec<u8> = (0..hex.len())
-                .step_by(2)
-                .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
-                .collect();
-            let _ = mathema::from_mtef_bytes_with(&bytes, &lenient);
-            let _ = mathema::from_mtef_bytes(&bytes);
-        }
+        let hex = needed(written, "MTEF write")?;
+        let parsed = MtefReader::parse(&hex, &lenient);
+        prop_assert!(parsed.is_ok(), "lenient read failed: {parsed:?}\n  mtef: {hex}");
+        let strict = MtefReader::parse(&hex, &config);
+        prop_assert!(strict.is_ok(), "strict read failed: {strict:?}\n  mtef: {hex}");
+        let bytes: Vec<u8> = (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect();
+        let _ = mathema::from_mtef_bytes_with(&bytes, &lenient);
+        let _ = mathema::from_mtef_bytes(&bytes);
     }
 
     // NOTE: there is intentionally no `unicode_math_roundtrip_idempotent` here.
@@ -534,7 +925,7 @@ proptest! {
     // genuinely ambiguous and the format is not write→parse→write idempotent
     // (confirmed empirically by proptest). This matches the assessment, which
     // classifies UnicodeMath write support as lossy. `unicode_math_write_never_panics`
-    // still exercises the full 30-variant AST, and `reader::unicode_math` unit
+    // still exercises every AST variant, and `reader::unicode_math` unit
     // tests cover specific parse behaviors (incl. parenthesized-argument absorption).
 }
 
@@ -543,36 +934,30 @@ proptest! {
 // =========================================================================
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(100))]
+    #![proptest_config(checked_cases(100, MAX_FULL_AST_REJECTS))]
 
     #[test]
     fn cross_format_latex_mathml_no_panic(expr in arb_math_expr()) {
         let config = Config::default();
-        if let Ok(latex) = LatexWriter::write(&expr, &config)
-            && let Ok(parsed) = LatexReader::parse(&latex, &config)
-        {
-            let _ = MathmlWriter::write(&parsed.expr, &config);
-        }
+        let latex = needed(LatexWriter::write(&expr, &config), "LaTeX write")?;
+        let parsed = needed(LatexReader::parse(&latex, &config), "LaTeX read")?;
+        let _ = MathmlWriter::write(&parsed.expr, &config);
     }
 
     #[test]
     fn cross_format_latex_omml_no_panic(expr in arb_math_expr()) {
         let config = Config::default();
-        if let Ok(latex) = LatexWriter::write(&expr, &config)
-            && let Ok(parsed) = LatexReader::parse(&latex, &config)
-        {
-            let _ = OmmlWriter::write(&parsed.expr, &config);
-        }
+        let latex = needed(LatexWriter::write(&expr, &config), "LaTeX write")?;
+        let parsed = needed(LatexReader::parse(&latex, &config), "LaTeX read")?;
+        let _ = OmmlWriter::write(&parsed.expr, &config);
     }
 
     #[test]
     fn cross_format_latex_unicode_no_panic(expr in arb_math_expr()) {
         let config = Config::default();
-        if let Ok(latex) = LatexWriter::write(&expr, &config)
-            && let Ok(parsed) = LatexReader::parse(&latex, &config)
-        {
-            let _ = UnicodeMathWriter::write(&parsed.expr, &config);
-        }
+        let latex = needed(LatexWriter::write(&expr, &config), "LaTeX write")?;
+        let parsed = needed(LatexReader::parse(&latex, &config), "LaTeX read")?;
+        let _ = UnicodeMathWriter::write(&parsed.expr, &config);
     }
 }
 
@@ -603,7 +988,7 @@ fn arb_latex_fragment() -> impl Strategy<Value = String> {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(200))]
+    #![proptest_config(checked_cases(200, 0))]
 
     #[test]
     fn latex_parse_never_panics(input in arb_latex_fragment()) {
@@ -614,11 +999,11 @@ proptest! {
     #[test]
     fn latex_fragment_roundtrip(input in arb_latex_fragment()) {
         let config = Config::default();
-        if let Ok(parsed) = LatexReader::parse(&input, &config) {
-            let output = LatexWriter::write(&parsed.expr, &config).unwrap();
-            let reparsed = LatexReader::parse(&output, &config).unwrap();
-            assert_eq!(parsed.expr, reparsed.expr,
-                "Round-trip failed: {input} → {output}");
-        }
+        // Every fragment is valid LaTeX, so none may be rejected.
+        let parsed = needed(LatexReader::parse(&input, &config), "LaTeX read")?;
+        let output = LatexWriter::write(&parsed.expr, &config).unwrap();
+        let reparsed = LatexReader::parse(&output, &config).unwrap();
+        prop_assert_eq!(&parsed.expr, &reparsed.expr,
+            "Round-trip failed: {} → {}", input, output);
     }
 }
