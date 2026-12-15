@@ -1912,6 +1912,7 @@ impl<'i> Parser<'i> {
         }
         self.arena.ensure_node_budget(1)?;
         let mut ids = Ids::new();
+        let strings = self.arena.string_count();
         if props.nor {
             let sid = self.arena.push_str(text);
             ids.push(
@@ -1928,7 +1929,7 @@ impl<'i> Parser<'i> {
             )?;
         }
         if self.in_name && host.color.is_none() {
-            self.join_name(host.size, &mut ids, out)?;
+            self.join_name(host.size, strings, &mut ids, out)?;
         }
         match host.size {
             Some(size) => {
@@ -2066,8 +2067,15 @@ impl<'i> Parser<'i> {
 
     /// Join the letters that start the run read into `ids`, in size `size`, to
     /// those that end `out`: the name of a function may be in several runs
-    /// (`er` and `f`).
-    fn join_name(&mut self, size: Option<u32>, ids: &mut Ids, out: &mut Ids) -> Result<()> {
+    /// (`er` and `f`). The run was read after the first `strings` interned
+    /// strings.
+    fn join_name(
+        &mut self,
+        size: Option<u32>,
+        strings: usize,
+        ids: &mut Ids,
+        out: &mut Ids,
+    ) -> Result<()> {
         let (Some(&last), Some(&first)) = (out.last(), ids.first()) else {
             return Ok(());
         };
@@ -2079,6 +2087,26 @@ impl<'i> Parser<'i> {
             return Ok(());
         };
         if style != same || last_size != size {
+            return Ok(());
+        }
+        // A name in many runs grows by a run at a time. Where the letters
+        // before are the last string interned before the run, and the run
+        // interns only its letters, the two strings are joined in place
+        // instead of copying the whole name again for each run. `letters`
+        // would intern the same text: it changes letters only of a word in
+        // italic, and two nonempty strings never make a lone Greek capital.
+        if style != Some(TextStyle::Italic)
+            && after.index() == strings
+            && self.arena.string_count() == strings + 1
+            && !self.arena.str_val(before).is_empty()
+            && !self.arena.str_val(after).is_empty()
+            && let Some(sid) = self.arena.join_last_strings(before)
+        {
+            self.arena.ensure_node_budget(1)?;
+            let is_operator = crate::unicode::symbols::is_operator_command(self.arena.str_val(sid));
+            let joined = self.letter_node(sid, style, is_operator)?;
+            out.pop();
+            ids[0] = joined;
             return Ok(());
         }
         let text = format!(
@@ -2125,35 +2153,52 @@ impl<'i> Parser<'i> {
         let sid = self.arena.push_str(text);
         let is_operator =
             text.chars().count() > 1 && crate::unicode::symbols::is_operator_command(text);
-        out.push(match style {
+        // Italic, which is Word's default ([MS-OI29500] 2.1.1705): a run
+        // has no word to keep together, each letter is a variable. The name
+        // of a function is one, whatever its style.
+        let split = match style {
+            None => !is_operator,
+            Some(TextStyle::Italic) => true,
+            _ => false,
+        };
+        if split && !self.in_name {
+            let mut letter = [0u8; 4];
+            for c in text.chars() {
+                self.arena.check_limits()?;
+                let sid = self.arena.push_str(c.encode_utf8(&mut letter));
+                out.push(self.arena.push_node(CompactNode::Identifier(sid)));
+            }
+            return Ok(());
+        }
+        let id = self.letter_node(sid, style, is_operator)?;
+        out.push(id);
+        Ok(())
+    }
+
+    /// The node of letters interned as `sid` that are one word in `style`.
+    fn letter_node(
+        &mut self,
+        sid: crate::ast::compact::StrId,
+        style: Option<TextStyle>,
+        is_operator: bool,
+    ) -> Result<NodeId> {
+        Ok(match style {
             None | Some(TextStyle::Normal) if is_operator => {
-                let limits = if crate::unicode::symbols::operator_has_limits(text) {
-                    LimitStyle::Default
-                } else {
-                    LimitStyle::SubSup
-                };
+                let limits =
+                    if crate::unicode::symbols::operator_has_limits(self.arena.str_val(sid)) {
+                        LimitStyle::Default
+                    } else {
+                        LimitStyle::SubSup
+                    };
                 self.arena
                     .push_node(CompactNode::Operator { name: sid, limits })
-            },
-            // Italic, which is Word's default ([MS-OI29500] 2.1.1705): a run
-            // has no word to keep together, each letter is a variable. The name
-            // of a function is one, whatever its style.
-            None | Some(TextStyle::Italic) if !self.in_name => {
-                let mut letter = [0u8; 4];
-                for c in text.chars() {
-                    self.arena.check_limits()?;
-                    let sid = self.arena.push_str(c.encode_utf8(&mut letter));
-                    out.push(self.arena.push_node(CompactNode::Identifier(sid)));
-                }
-                return Ok(());
             },
             None | Some(TextStyle::Italic) => self.arena.push_node(CompactNode::Identifier(sid)),
             Some(st) => {
                 let ident = self.arena.push_node(CompactNode::Identifier(sid));
                 self.styled(st, ident)?
             },
-        });
-        Ok(())
+        })
     }
 
     // ── Math objects ────────────────────────────────────────────────────

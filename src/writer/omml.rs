@@ -494,6 +494,7 @@ struct NameRun {
     sty: Option<&'static str>,
     scr: Option<&'static str>,
     size: Option<u32>,
+    host: Host,
 }
 
 impl<'a> Emitter<'a> {
@@ -1241,7 +1242,9 @@ impl<'a> Emitter<'a> {
     }
 
     /// Write letters of a name of a function, in one run with those before
-    /// them as the reader joins them.
+    /// them as the reader joins them. A run of letters ends in its text and
+    /// `</m:t></m:r>`, where more letters can be added without writing the
+    /// run again.
     fn name_letters(
         &mut self,
         text: &str,
@@ -1249,10 +1252,11 @@ impl<'a> Emitter<'a> {
         (mut sty, scr): (Option<&'static str>, Option<&'static str>),
         host: Host,
     ) {
-        let mut text = text.to_owned();
-        let mut start = self.buf.logical_len();
+        const END: &str = "</m:t></m:r>";
+        debug_assert!(!text.is_empty() && text.chars().all(char::is_alphabetic));
+        let start = self.buf.logical_len();
         let size = self.run_size;
-        if let Some(last) = self.name_run.take()
+        if let Some(mut last) = self.name_run.take()
             && last.end == start
             && last.size == size
             && (plain && last.plain || (last.sty, last.scr) == (sty, scr))
@@ -1260,19 +1264,36 @@ impl<'a> Emitter<'a> {
             if plain && last.plain {
                 sty = Some("p");
             }
-            text.insert_str(0, &last.text);
-            start = last.start;
-            self.buf.truncate(start);
+            last.text.push_str(text);
+            if (last.sty, last.scr, last.host) == (sty, scr, host) {
+                // The run starts as it did: the letters go at the end of its
+                // text, which is all that changes. Letters need no escape.
+                debug_assert!(self.buf[..last.end].ends_with(END));
+                self.buf.truncate(last.end.saturating_sub(END.len()));
+                self.buf.push_str(text);
+                self.buf.push_str(END);
+            } else {
+                self.buf.truncate(last.start);
+                self.run(&last.text, sty, scr, false, host);
+            }
+            last.end = self.buf.logical_len();
+            last.plain = plain;
+            last.sty = sty;
+            last.scr = scr;
+            last.host = host;
+            self.name_run = Some(last);
+            return;
         }
-        self.run(&text, sty, scr, false, host);
+        self.run(text, sty, scr, false, host);
         self.name_run = Some(NameRun {
             start,
             end: self.buf.logical_len(),
-            text,
+            text: text.to_owned(),
             plain,
             sty,
             scr,
             size,
+            host,
         });
     }
 
@@ -2342,7 +2363,7 @@ fn matrix_column_alignments(
 }
 
 /// Host-side run formatting for one run.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct Host {
     bold: bool,
     italic: bool,
