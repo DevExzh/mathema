@@ -142,8 +142,19 @@ publish run once that passes.
 The tag push starts `crates-io.yml`. It checks the tag and main ancestry,
 verifies the extracted crates on Rust 1.88, and tests the scoped npm tarball.
 It publishes `mathema-fonts` and waits for indexing, publishes `mathema` with
-its exact font dependency, then publishes `@devexzh/mathema`. It attaches
-the native archive to the GitHub Release after the registry jobs succeed.
+its exact font dependency, then publishes `@devexzh/mathema`. Meanwhile
+`release-binaries.yml` builds the CLI with fat LTO on native runners for
+Linux (glibc 2.35+), macOS (11+) and Windows, each on x86_64 and aarch64,
+runs every binary once and packages it with the licence notices
+(`scripts/package_release.sh`). After the registry jobs succeed, the
+archives (`.tar.gz`, `.zip` for Windows), one `.sha256` file each and a
+combined `SHA256SUMS` are attached to the GitHub Release. To attach them to
+an existing release, run the binaries workflow on its own:
+
+```sh
+gh workflow run release-binaries.yml -f tag=v0.1.0
+sha256sum --check --ignore-missing SHA256SUMS   # after downloading
+```
 
 ### First release by hand
 

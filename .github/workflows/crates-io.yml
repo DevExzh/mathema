@@ -155,17 +155,6 @@ jobs:
           path: ${{ runner.temp }}/mathema.tgz
           if-no-files-found: error
 
-      - name: Build and verify the native release archive
-        if: github.event_name == 'push'
-        run: scripts/package_release.sh "$RUNNER_TEMP/release"
-      - name: Save the native archive
-        if: github.event_name == 'push'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: mathema-native
-          path: ${{ runner.temp }}/release/*.tar.gz
-          if-no-files-found: error
-
   publish-crates:
     needs: verify
     if: github.event_name == 'push' || !inputs.dry_run
@@ -241,10 +230,18 @@ jobs:
           fi
           npm publish --provenance --access public --ignore-scripts "$RUNNER_TEMP/npm-release/mathema.tgz"
 
+  binaries:
+    needs: verify
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/release-binaries.yml
+    with:
+      tag: ${{ inputs.tag || github.ref_name }}
+
   github-release:
-    needs: [verify, publish-crates, publish-npm]
+    needs: [verify, binaries, publish-crates, publish-npm]
     if: >-
-      !cancelled() && github.event_name == 'push' && needs.publish-crates.result == 'success' &&
+      !cancelled() && github.event_name == 'push' && needs.binaries.result == 'success' &&
+      needs.publish-crates.result == 'success' &&
       (needs.verify.outputs.publish_npm != 'true' || needs.publish-npm.result == 'success')
     runs-on: ubuntu-latest
     permissions:
@@ -252,18 +249,18 @@ jobs:
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: mathema-native
+          pattern: mathema-cli-*
+          merge-multiple: true
           path: ${{ runner.temp }}/release
-      - name: Attach the native binary to the existing tag
+      - name: Attach the CLI archives and their SHA-256 digests to the release
+        working-directory: ${{ runner.temp }}/release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          archives=("$RUNNER_TEMP"/release/*.tar.gz)
-          if assets=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name'); then
-            if ! grep -Fxq "$(basename "${archives[0]}")" <<< "$assets"; then
-              gh release upload "$RELEASE_TAG" "${archives[@]}"
-            fi
-          else
-            gh release create "$RELEASE_TAG" "${archives[@]}" --verify-tag --generate-notes
-          fi
+          sha256sum --check --strict -- *.sha256
+          sha256sum -- *.tar.gz *.zip > SHA256SUMS
+          cat SHA256SUMS
+          gh release view "$RELEASE_TAG" > /dev/null ||
+            gh release create "$RELEASE_TAG" --verify-tag --generate-notes
+          gh release upload "$RELEASE_TAG" --clobber *.tar.gz *.zip *.sha256 SHA256SUMS
