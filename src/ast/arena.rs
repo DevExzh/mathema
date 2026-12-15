@@ -441,6 +441,9 @@ impl AstArena {
     /// Join `id`, the string interned before the last, to the last, without
     /// copying either: the last then holds both and `id` is empty. Returns
     /// the last string, or none where `id` is not the one before it.
+    ///
+    /// The caller must own both strings: no other node or list may refer to
+    /// either, since one changes and the other is emptied in place.
     pub(crate) fn join_last_strings(&mut self, id: StrId) -> Option<StrId> {
         let count = self.str_starts.len() - 1;
         if count < 2 || id.index() != count - 2 {

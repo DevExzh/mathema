@@ -1268,6 +1268,7 @@ impl<'a> Emitter<'a> {
             if (last.sty, last.scr, last.host) == (sty, scr, host) {
                 // The run starts as it did: the letters go at the end of its
                 // text, which is all that changes. Letters need no escape.
+                debug_assert!(self.buf[..last.end].ends_with(END));
                 self.buf.truncate(last.end.saturating_sub(END.len()));
                 self.buf.push_str(text);
                 self.buf.push_str(END);
