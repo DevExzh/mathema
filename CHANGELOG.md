@@ -5,6 +5,15 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Office equations: read and write an MTEF leading decimal point (`.008`) as
+  Equation Editor stores it, write it as its own OMML run, write unstyled Greek
+  capitals to OMML without `m:sty` (Word sets them upright), and keep `m:sty="i"`
+  for an explicitly italic one.
+
 ## [0.1.0] - 2026-12-15
 
 ### API changes

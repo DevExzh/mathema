@@ -940,9 +940,12 @@ impl<'a> Emitter<'a> {
             other => other,
         };
         let (sty, scr) = match (kind, style) {
-            // TeX's Greek capitals are upright.
-            (Leaf::Identifier, None) if fmt.style.is_none() && is_lone_greek_capital(text) => {
-                (Some("p"), None)
+            // Word draws a Greek capital upright unless the run says italic
+            // (the reader follows it), so only an explicit italic needs a style.
+            (Leaf::Identifier, None)
+                if fmt.style == Some(TextStyle::Italic) && is_lone_greek_capital(text) =>
+            {
+                (Some("i"), None)
             },
             (Leaf::Identifier, None) => {
                 let mut chars = text.chars();
