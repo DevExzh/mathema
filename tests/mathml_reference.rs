@@ -273,11 +273,16 @@ fn greek_capitals_are_upright_from_tex_and_omml_and_italic_from_mathml() {
         let read = mathema::from_mtef(&mtef).unwrap();
         assert_eq!(read.to_latex().unwrap(), back);
     }
-    let omml = convert(r"\Gamma x", LaTeX, Omml).unwrap();
-    assert!(
-        omml.contains(r#"<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>Γ</m:t></m:r><m:r><m:t>x"#),
-        "{omml}"
-    );
+    for (latex, properties, back) in [
+        (r"\Gamma", "", r"\Gamma"),
+        ("Γ", "", r"\Gamma"),
+        (r"\mathrm{\Gamma}", upright, r"\Gamma"),
+        (r"\mathit{\Gamma}", italic, r"\varGamma"),
+    ] {
+        let omml = convert(latex, LaTeX, Omml).unwrap();
+        assert_eq!(omml, run(properties, "Γ"), "{latex}");
+        assert_eq!(convert(&omml, Omml, LaTeX).unwrap(), back);
+    }
     #[cfg(feature = "render")]
     assert_eq!(
         from_latex(r"\mathit{\Gamma}").unwrap().drawing(),

@@ -940,9 +940,12 @@ impl<'a> Emitter<'a> {
             other => other,
         };
         let (sty, scr) = match (kind, style) {
-            // TeX's Greek capitals are upright.
-            (Leaf::Identifier, None) if fmt.style.is_none() && is_lone_greek_capital(text) => {
-                (Some("p"), None)
+            // Word draws a Greek capital upright unless the run says italic
+            // (the reader follows it), so only an explicit italic needs a style.
+            (Leaf::Identifier, None)
+                if fmt.style == Some(TextStyle::Italic) && is_lone_greek_capital(text) =>
+            {
+                (Some("i"), None)
             },
             (Leaf::Identifier, None) => {
                 let mut chars = text.chars();
@@ -970,6 +973,17 @@ impl<'a> Emitter<'a> {
             color: fmt.color,
             ..Host::default()
         };
+        // Equation Editor stores a leading decimal point apart from its
+        // digits, and a number read from OMML starts at a digit, so the point
+        // gets its own run, as OMML converted from MTEF has it.
+        if kind == Leaf::Number
+            && fmt.style.is_none()
+            && let Some(digits) = text.strip_prefix('.')
+            && digits.starts_with(|c: char| c.is_ascii_digit())
+        {
+            self.run(".", sty, scr, false, host);
+            return self.run(digits, sty, scr, false, host);
+        }
         if self.in_name
             && kind == Leaf::Identifier
             && fmt.color.is_none()
