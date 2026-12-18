@@ -970,6 +970,17 @@ impl<'a> Emitter<'a> {
             color: fmt.color,
             ..Host::default()
         };
+        // Equation Editor stores a leading decimal point apart from its
+        // digits, and a number read from OMML starts at a digit, so the point
+        // gets its own run, as OMML converted from MTEF has it.
+        if kind == Leaf::Number
+            && fmt.style.is_none()
+            && let Some(digits) = text.strip_prefix('.')
+            && digits.starts_with(|c: char| c.is_ascii_digit())
+        {
+            self.run(".", sty, scr, false, host);
+            return self.run(digits, sty, scr, false, host);
+        }
         if self.in_name
             && kind == Leaf::Identifier
             && fmt.color.is_none()

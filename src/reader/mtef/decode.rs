@@ -2504,7 +2504,26 @@ impl<'a> Decoder<'a> {
         self.mark_primes(items.make_contiguous());
         while let Some(item) = items.pop_front() {
             match item {
-                Item::Glyph(glyph) => {
+                Item::Glyph(mut glyph) => {
+                    // Equation Editor also uses Function punctuation for the
+                    // point of a number with no integer part. A point left
+                    // after a number failed that run's style or decimal check.
+                    if glyph.ch == '.'
+                        && matches!(glyph.typeface, chars::FN_FUNCTION | chars::FN_SYMBOL)
+                        && glyph.embells.is_empty()
+                        && !out.last().is_some_and(|&id| {
+                            matches!(self.arena.node(id), CompactNode::Number(_))
+                        })
+                        && let Some(Item::Glyph(next)) = items.front()
+                        && next.typeface == chars::FN_NUMBER
+                        && next.ch.is_ascii_digit()
+                        && next.embells.is_empty()
+                        && next.color == glyph.color
+                        && self.same_size(next, glyph.size)
+                        && leaf_style(next) == leaf_style(&glyph)
+                    {
+                        glyph.typeface = chars::FN_NUMBER;
+                    }
                     let class = classify(&glyph);
                     if chars::is_private_use(glyph.ch)
                         && !matches!(class, Class::Space(_) | Class::Marker)

@@ -13,6 +13,14 @@ mod omml_schema;
 use omml_schema::{check_schema, dialects};
 
 #[test]
+fn leading_decimal_point_has_its_own_run() {
+    let omml = from_latex("0.25+.008").unwrap().to_omml().unwrap();
+    assert!(omml.contains("<m:t>0.25</m:t>"));
+    assert!(omml.contains("<m:t>.</m:t></m:r><m:r><m:t>008</m:t>"));
+    assert_eq!(from_omml(&omml).unwrap().to_omml().unwrap(), omml);
+}
+
+#[test]
 fn group_characters_keep_their_wide_brackets() {
     for (chr, pos, latex) in [
         ("⎴", "top", r"\overbracket{x}"),

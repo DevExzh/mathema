@@ -1564,7 +1564,7 @@ impl<'a> Encoder<'a> {
 
     fn leaf(&mut self, size: Size, kind: Leaf, sid: StrId) -> Result<()> {
         let arena = self.arena;
-        let text = arena.str_val(sid);
+        let mut text = arena.str_val(sid);
         // The Vector-Matrix face can group digits with adjacent letters,
         // but cannot carry the decimal point. Keep a decimal in one font
         // even inside a larger bold expression or under a script.
@@ -1575,8 +1575,19 @@ impl<'a> Encoder<'a> {
             return self.bold_number(size, text);
         }
         if kind == Leaf::Number {
-            let joins = self.run_before() == Some(Run::Number(FN_NUMBER));
+            let before = self.run_before();
+            let joins = before == Some(Run::Number(FN_NUMBER));
             self.decimal = text.contains('.') || joins && self.decimal;
+            // Equation Editor writes a leading point as Function punctuation,
+            // followed by Number characters for the fractional digits.
+            if !matches!(before, Some(Run::Number(_)))
+                && self.style.is_none()
+                && let Some(digits) = text.strip_prefix('.')
+                && digits.starts_with(|c: char| c.is_ascii_digit())
+            {
+                self.first_glyph(size, chars::symbol_glyph('.'), None, false)?;
+                text = digits;
+            }
         }
         let mut first = true;
         for ch in text.chars() {

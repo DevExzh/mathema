@@ -305,6 +305,26 @@ const MTEF5_ONLY: &[&str] = &[
 ];
 
 #[test]
+fn leading_decimals_use_function_punctuation_and_number_digits() {
+    for (version, records) in [
+        (MtefVersion::V3, &[2, 130, b'.', 0, 2, 136, b'0', 0][..]),
+        (
+            MtefVersion::V5,
+            &[2, 0, 130, b'.', 0, 2, 0, 136, b'0', 0][..],
+        ),
+    ] {
+        let options = MtefWriteOptions::new(version);
+        let equation = from_latex(".008+.25+0.25").unwrap();
+        let bytes = equation.to_mtef_bytes(&options).unwrap();
+        assert!(bytes.windows(records.len()).any(|w| w == records));
+        let back = from_mtef_bytes(&bytes).unwrap();
+        assert_eq!(back.to_latex().unwrap(), ".008+ .25+ 0.25");
+        assert_eq!(back.to_mathml().unwrap(), equation.to_mathml().unwrap());
+        assert_eq!(back.to_mtef_bytes(&options).unwrap(), bytes);
+    }
+}
+
+#[test]
 fn latex_round_trips_through_mtef5() {
     for latex in BOTH.iter().chain(MTEF5_ONLY) {
         assert_round_trip(latex, MtefVersion::V5);
