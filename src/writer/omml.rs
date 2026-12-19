@@ -22,7 +22,8 @@ use crate::ast::style::MathStyle;
 use crate::ast::*;
 use crate::error::{Config, Diagnostic, DiagnosticKind, Result};
 use crate::reader::omml::{
-    FUNCTION_APPLICATION, MATH_SPACES, OmmlJustification, OmmlParagraph, argument_style, cell_style,
+    BMOD, EMPTY_ARGUMENT, FUNCTION_APPLICATION, MATH_SPACES, OmmlJustification, OmmlParagraph,
+    argument_style, cell_style,
 };
 use crate::unicode::fonts::is_lone_greek_capital;
 use crate::writer::Writer as MathWriter;
@@ -59,6 +60,45 @@ pub enum OmmlRunProperties {
     DrawingMl,
 }
 
+/// Whether an `m:box` is written only to keep a TeX atom class: `{}`, `{+}`,
+/// `\mathord{…}`, `\mathop{…}`.
+///
+/// The box lets OMML be read back as the same formula, but Word shows an
+/// empty box as a dotted placeholder, and sets no operator spacing around the
+/// content of another.
+/// Without the box, Word spaces the content by its own rules, and reading
+/// the OMML back gives it the class it has there.
+///
+/// ```
+/// use mathema::{OmmlAtomBoxes, OmmlOptions, OmmlRunProperties};
+/// let result = mathema::from_latex("{}+x").unwrap();
+/// assert!(result.to_omml().unwrap().contains("<m:box>"));
+///
+/// let word = OmmlOptions::default().with_run_properties(OmmlRunProperties::WordprocessingMl);
+/// assert!(!result.to_omml_with_options(&word).unwrap().0.contains("<m:box>"));
+///
+/// let plain = OmmlOptions::default().with_atom_boxes(OmmlAtomBoxes::Omit);
+/// assert!(!result.to_omml_with_options(&plain).unwrap().0.contains("<m:box>"));
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum OmmlAtomBoxes {
+    /// [`Keep`](Self::Keep) in pure OMML, [`Omit`](Self::Omit) in the
+    /// WordprocessingML and DrawingML dialects, which are written for Office
+    /// to show.
+    #[default]
+    Auto,
+    /// Write the boxes, so that the OMML reads back with the same classes.
+    Keep,
+    /// Leave the boxes out, and write nothing for an empty `{}`, for output
+    /// that looks right in Word. An argument that would hold nothing
+    /// (`\sum_i` with no body, `\frac{}{2}`) holds a zero-width space
+    /// (U+200B), as Word draws a dotted box in an empty one; the reader takes
+    /// it for an empty argument. A function whose name or argument is empty
+    /// still holds a box, which OMML needs to keep its parts apart.
+    Omit,
+}
+
 /// Options for [`OmmlWriter::write_with_options`].
 ///
 /// ```
@@ -85,9 +125,27 @@ pub struct OmmlOptions {
     /// Justification written as `m:oMathParaPr/m:jc` when
     /// [`display_block`](Self::display_block) is set.
     pub justification: Option<OmmlJustification>,
+    /// Whether boxes keep TeX atom classes (default:
+    /// [`OmmlAtomBoxes::Auto`], which leaves them out for a host dialect).
+    pub atom_boxes: OmmlAtomBoxes,
 }
 
 impl OmmlOptions {
+    /// Builder: choose whether boxes keep TeX atom classes.
+    #[must_use]
+    pub fn with_atom_boxes(mut self, atom_boxes: OmmlAtomBoxes) -> Self {
+        self.atom_boxes = atom_boxes;
+        self
+    }
+
+    fn keeps_atom_boxes(&self) -> bool {
+        match self.atom_boxes {
+            OmmlAtomBoxes::Auto => self.run_properties == OmmlRunProperties::None,
+            OmmlAtomBoxes::Keep => true,
+            OmmlAtomBoxes::Omit => false,
+        }
+    }
+
     /// Builder: set the host run-property dialect.
     #[must_use]
     pub fn with_run_properties(mut self, run_properties: OmmlRunProperties) -> Self {
@@ -183,7 +241,7 @@ impl OmmlWriter {
         let prepared = super::prepare_leading_scripts(expr, config)?;
         let mut e = Emitter::diagnostics(
             &prepared.arena,
-            OmmlOptions::default().run_properties,
+            &OmmlOptions::default(),
             MathStyle::from(prepared.display),
             limits,
         );
@@ -248,7 +306,7 @@ impl OmmlWriter {
         let expr = &*vertical;
         let mut e = Emitter::new(
             &expr.arena,
-            options.run_properties,
+            options,
             MathStyle::from(expr.display),
             limits.clone(),
         );
@@ -304,12 +362,7 @@ impl OmmlWriter {
             .map(super::arrowvert_as_double_bar)
             .collect();
         let empty = AstArena::new();
-        let mut e = Emitter::new(
-            &empty,
-            options.run_properties,
-            MathStyle::Text,
-            config.output_limits(),
-        );
+        let mut e = Emitter::new(&empty, options, MathStyle::Text, config.output_limits());
         e.open_root("m:oMathPara");
         e.paragraph_props(paragraph.justification.or(options.justification));
         for eq in &equations {
@@ -451,6 +504,8 @@ struct Emitter<'a> {
     /// half points from this canonical unit.
     run_size: Option<u32>,
     style: MathStyle,
+    /// Whether a box keeps an atom class ([`OmmlAtomBoxes`]).
+    atom_boxes: bool,
     /// Whether the equation has sizes.
     sized: bool,
     /// Set when `node` is called for the node itself, its size applied.
@@ -477,7 +532,7 @@ struct Emitter<'a> {
     followed: bool,
     /// The two above of each argument element being written: one starts
     /// alone in its container, and they come back when it is closed.
-    beside: Vec<(bool, bool)>,
+    beside: Vec<(bool, bool, usize)>,
     /// Whether the next argument element opened keeps `followed`: the
     /// reader looks through a leading-script base and an n-ary body for an
     /// operator whose body is empty.
@@ -500,7 +555,7 @@ struct NameRun {
 impl<'a> Emitter<'a> {
     fn new(
         arena: &'a AstArena,
-        host: OmmlRunProperties,
+        options: &OmmlOptions,
         style: MathStyle,
         limits: OutputLimits,
     ) -> Self {
@@ -510,7 +565,8 @@ impl<'a> Emitter<'a> {
         Self {
             buf: OutputBuffer::new(capacity, limits),
             arena,
-            host,
+            host: options.run_properties,
+            atom_boxes: options.keeps_atom_boxes(),
             base_pt: f64::from(crate::ast::attrs::DEFAULT_BASE_SIZE_PT),
             run_size: None,
             style,
@@ -532,14 +588,15 @@ impl<'a> Emitter<'a> {
 
     fn diagnostics(
         arena: &'a AstArena,
-        host: OmmlRunProperties,
+        options: &OmmlOptions,
         style: MathStyle,
         limits: &OutputLimits,
     ) -> Self {
         Self {
             buf: OutputBuffer::counting(limits),
             arena,
-            host,
+            host: options.run_properties,
+            atom_boxes: options.keeps_atom_boxes(),
             base_pt: f64::from(crate::ast::attrs::DEFAULT_BASE_SIZE_PT),
             run_size: None,
             style,
@@ -611,20 +668,46 @@ impl<'a> Emitter<'a> {
         self.buf.push_str(tag);
         self.buf.push('>');
         if is_argument_element(tag) {
-            self.beside.push((self.preceded, self.followed));
+            let start = self.buf.logical_len();
+            self.beside.push((self.preceded, self.followed, start));
             self.preceded = false;
             self.followed &= std::mem::take(&mut self.through);
         }
     }
 
     fn close(&mut self, tag: &str) {
+        if is_argument_element(tag)
+            && let Some((preceded, followed, start)) = self.beside.pop()
+        {
+            (self.preceded, self.followed) = (preceded, followed);
+            // Office draws a dotted box in an argument that holds nothing.
+            if !self.atom_boxes && self.buf.logical_len() == start {
+                self.run(EMPTY_ARGUMENT, None, None, false, Host::default());
+            }
+        }
+        self.close_empty(tag);
+    }
+
+    /// The end tag alone: of an argument that may hold nothing.
+    fn close_empty(&mut self, tag: &str) {
         self.buf.push_str("</");
         self.buf.push_str(tag);
         self.buf.push('>');
-        if is_argument_element(tag)
-            && let Some(beside) = self.beside.pop()
-        {
-            (self.preceded, self.followed) = beside;
+    }
+
+    /// The scripts of an n-ary operator. One it does not have is hidden, and
+    /// stays empty.
+    fn nary_scripts(&mut self, sub: NodeId, sup: NodeId, fmt: Fmt) {
+        let style = self.style;
+        for (tag, id, style) in [("m:sub", sub, style.sub()), ("m:sup", sup, style.sup())] {
+            if id.is_some() {
+                self.with_style(style, |e| e.arg(tag, id, fmt));
+            } else {
+                self.buf.push('<');
+                self.buf.push_str(tag);
+                self.buf.push('>');
+                self.close_empty(tag);
+            }
         }
     }
 
@@ -940,12 +1023,11 @@ impl<'a> Emitter<'a> {
             other => other,
         };
         let (sty, scr) = match (kind, style) {
-            // Word draws a Greek capital upright unless the run says italic
-            // (the reader follows it), so only an explicit italic needs a style.
-            (Leaf::Identifier, None)
-                if fmt.style == Some(TextStyle::Italic) && is_lone_greek_capital(text) =>
-            {
-                (Some("i"), None)
+            // TeX's Greek capitals are upright. Word's default is italic for
+            // every letter ([MS-OI29500] 2.1.1705), while our reader takes an
+            // unstyled capital as upright, so both styles are written.
+            (Leaf::Identifier, None) if is_lone_greek_capital(text) => {
+                (Some(if fmt.style.is_none() { "p" } else { "i" }), None)
             },
             (Leaf::Identifier, None) => {
                 let mut chars = text.chars();
@@ -973,17 +1055,6 @@ impl<'a> Emitter<'a> {
             color: fmt.color,
             ..Host::default()
         };
-        // Equation Editor stores a leading decimal point apart from its
-        // digits, and a number read from OMML starts at a digit, so the point
-        // gets its own run, as OMML converted from MTEF has it.
-        if kind == Leaf::Number
-            && fmt.style.is_none()
-            && let Some(digits) = text.strip_prefix('.')
-            && digits.starts_with(|c: char| c.is_ascii_digit())
-        {
-            self.run(".", sty, scr, false, host);
-            return self.run(digits, sty, scr, false, host);
-        }
         if self.in_name
             && kind == Leaf::Identifier
             && fmt.color.is_none()
@@ -1311,6 +1382,25 @@ impl<'a> Emitter<'a> {
         });
     }
 
+    /// Whether a box is written for an atom's class. One left out is
+    /// reported, as a note: it was asked for, and the content is all there.
+    fn keeps_class(&mut self) -> bool {
+        if !self.atom_boxes {
+            self.report_once(
+                DiagnosticKind::Info,
+                "atom classes were written without m:box, for Word's own spacing (OmmlAtomBoxes)"
+                    .into(),
+            );
+        }
+        self.atom_boxes
+    }
+
+    /// Whether the content of a binary atom is the name of `\bmod`.
+    fn is_mod(&self, id: NodeId) -> bool {
+        matches!(*self.arena.node(id), CompactNode::Operator { name, limits: LimitStyle::SubSup }
+            if self.arena.str_val(name) == "mod")
+    }
+
     fn is_apply(&self, id: NodeId) -> bool {
         matches!(*self.arena.node(id), CompactNode::Symbol(_, sid)
             if self.arena.str_val(sid) == FUNCTION_APPLICATION)
@@ -1352,7 +1442,7 @@ impl<'a> Emitter<'a> {
         let followed = self.followed;
         self.through = true;
         self.arg("m:e", body, fmt);
-        if followed && self.buf.logical_len() - start == "<m:e></m:e>".len() {
+        if followed && self.atom_boxes && self.buf.logical_len() - start == "<m:e></m:e>".len() {
             self.buf.truncate(start);
             self.open("m:e");
             self.open("m:box");
@@ -1444,7 +1534,7 @@ impl<'a> Emitter<'a> {
         }
         if !crate::ast::normalize::is_limit_base(self.arena, base) {
             for script in [&mut sub, &mut sup] {
-                if script.is_some() && writes_nothing(self.arena, *script) {
+                if script.is_some() && writes_nothing(self.arena, *script, self.atom_boxes) {
                     *script = NodeId::NONE;
                     self.loss("an empty script beside an ordinary base was dropped");
                 }
@@ -1590,11 +1680,15 @@ impl<'a> Emitter<'a> {
             {
                 // A plain run would read back with the glyph's operator class
                 // (`\dag` as `\dagger`); a box keeps it ordinary.
-                self.open("m:box");
-                self.open("m:e");
-                self.leaf(sid, Leaf::Symbol, fmt);
-                self.close("m:e");
-                self.close("m:box");
+                if self.keeps_class() {
+                    self.open("m:box");
+                    self.open("m:e");
+                    self.leaf(sid, Leaf::Symbol, fmt);
+                    self.close("m:e");
+                    self.close("m:box");
+                } else {
+                    self.leaf(sid, Leaf::Symbol, fmt);
+                }
             },
             CompactNode::Symbol(_, sid) => self.leaf(sid, Leaf::Symbol, fmt),
             CompactNode::Text(style, sid) => self.text_node(style, sid, fmt),
@@ -1615,7 +1709,8 @@ impl<'a> Emitter<'a> {
             // ordinary atom, which a box keeps. One application is a group
             // as `m:func` already.
             CompactNode::Row(span)
-                if id != self.box_group
+                if self.atom_boxes
+                    && id != self.box_group
                     && !self.is_application(span)
                     && (matches!(self.arena.children(span), &[only]
                     if !crate::ast::normalize::is_ordinary(self.arena, only, 0))
@@ -1767,8 +1862,7 @@ impl<'a> Emitter<'a> {
                 }
                 self.control(id);
                 self.close("m:naryPr");
-                self.with_style(style.sub(), |e| e.arg("m:sub", sub, fmt));
-                self.with_style(style.sup(), |e| e.arg("m:sup", sup, fmt));
+                self.nary_scripts(sub, sup, fmt);
                 self.with_style(style, |e| e.body(body, fmt));
                 self.close("m:nary");
             },
@@ -1969,6 +2063,29 @@ impl<'a> Emitter<'a> {
                 let branch = self.style.choose(display, text, script, script_script);
                 self.node(branch, fmt);
             },
+            CompactNode::MathAtom {
+                atom_type: MathAtomType::Bin,
+                content,
+            } if self.is_mod(content) => {
+                // Word gives a name no spacing of a binary operator: write
+                // TeX's own.
+                let (sty, scr) = decompose_style(fmt.style.unwrap_or(TextStyle::Normal));
+                let host = Host {
+                    color: fmt.color,
+                    ..Host::default()
+                };
+                self.run(BMOD, Some(sty), scr, false, host);
+            },
+            CompactNode::MathAtom {
+                atom_type: MathAtomType::Ord | MathAtomType::Op,
+                content,
+            } if !self.atom_boxes => {
+                if !crate::ast::normalize::is_empty_ordinary(self.arena, id) {
+                    self.keeps_class();
+                }
+                let content = crate::ast::atoms::ungroup_brace_label(self.arena, content);
+                self.node(content, fmt);
+            },
             CompactNode::MathAtom { atom_type, content } => match atom_type {
                 MathAtomType::Ord => {
                     self.open("m:box");
@@ -2085,8 +2202,7 @@ impl<'a> Emitter<'a> {
             self.on("m:supHide");
         }
         self.close("m:naryPr");
-        self.with_style(style.sub(), |e| e.arg("m:sub", sub, fmt));
-        self.with_style(style.sup(), |e| e.arg("m:sup", sup, fmt));
+        self.nary_scripts(sub, sup, fmt);
         self.with_style(style, |e| e.body(NodeId::NONE, fmt));
         self.close("m:nary");
     }
@@ -2238,7 +2354,8 @@ impl<'a> Emitter<'a> {
             // m:eqArr: one m:e per row, cells joined by `&` alignment points.
             self.open("m:eqArr");
             if cell_ids.is_empty() {
-                self.buf.push_str("<m:e></m:e>");
+                self.open("m:e");
+                self.close("m:e");
             }
             for row in cell_ids.chunks(ncols) {
                 // Every cell is written, empty ones too, so a trailing `&`
@@ -2302,7 +2419,10 @@ impl<'a> Emitter<'a> {
         }
         if cell_ids.is_empty() {
             // CT_M needs one m:mr, and CT_MR one m:e.
-            self.buf.push_str("<m:mr><m:e></m:e></m:mr>");
+            self.open("m:mr");
+            self.open("m:e");
+            self.close("m:e");
+            self.close("m:mr");
         }
         for row in cell_ids.chunks(ncols) {
             self.open("m:mr");
@@ -2315,7 +2435,8 @@ impl<'a> Emitter<'a> {
                 self.with_style(MathStyle::Text, |e| e.cell(cell, fmt));
             }
             for _ in row.len()..ncols {
-                self.buf.push_str("<m:e></m:e>");
+                self.open("m:e");
+                self.close("m:e");
             }
             self.close("m:mr");
         }
@@ -2452,8 +2573,9 @@ fn ordinary_operator_glyph(text: &str) -> bool {
 
 /// Whether `id` writes nothing in OMML: rows of empty text, zero-width glue,
 /// style switches and line breaks (which a script cannot hold), in colors.
-/// A phantom or a group writes an element (`m:phant`, `m:box`).
-fn writes_nothing(arena: &AstArena, id: NodeId) -> bool {
+/// A phantom writes an element (`m:phant`), and so does a group where
+/// `boxes` are written.
+fn writes_nothing(arena: &AstArena, id: NodeId, boxes: bool) -> bool {
     // Rows nest as deep as the source's groups: walk them without recursion.
     let mut pending = vec![id];
     while let Some(id) = pending.pop() {
@@ -2462,6 +2584,10 @@ fn writes_nothing(arena: &AstArena, id: NodeId) -> bool {
                 pending.extend_from_slice(arena.children(span));
             },
             CompactNode::Color { content, .. } => pending.push(content),
+            CompactNode::MathAtom {
+                atom_type: MathAtomType::Ord | MathAtomType::Op,
+                content,
+            } if !boxes => pending.push(content),
             CompactNode::Space(width) if width.num == 0 => {},
             CompactNode::Text(_, text) if arena.str_val(text).is_empty() => {},
             CompactNode::StyleSwitch(_) | CompactNode::Newline => {},

@@ -6,7 +6,7 @@ use crate::ast::*;
 use crate::error::{Config, Diagnostic, DiagnosticKind, LatexProfile, Result, TypesettingPolicy};
 use crate::unicode::fonts::style_to_latex_font;
 use crate::unicode::symbols::{
-    UNNAMED_NARY, display_limits_integral, is_latex_nary, latex_to_unicode, mapped_symbol_kind,
+    UNNAMED_NARY, display_limits_integral, is_latex_nary, latex_to_unicode, literal_glyph_kind,
     nary_op_to_latex, unicode_to_latex,
 };
 use crate::writer::Writer;
@@ -1092,7 +1092,7 @@ fn write_postscript_base(buf: &mut LatexBuffer, arena: &AstArena, base: NodeId) 
             op, sub, sup, body, ..
         } if !is_latex_nary(op) && is_empty_body(arena, body) && sub.is_none() && sup.is_none() => {
             buf.push_str("{\\mathord{");
-            write_mathop_glyph(buf, op, mapped_symbol_kind(op));
+            write_mathop_glyph(buf, op, literal_glyph_kind(op));
             buf.push_str("}}");
         },
         // A font command is one atom already: `\mathbf{F}_{x}`.
@@ -3794,7 +3794,7 @@ fn write_operator_name_list(buf: &mut LatexBuffer, name: &str) {
         let letters = rest
             .find(|ch: char| {
                 !ch.is_alphabetic()
-                    || !matches!(mapped_symbol_kind(ch), None | Some(SymbolKind::Alphabetic))
+                    || !matches!(literal_glyph_kind(ch), None | Some(SymbolKind::Alphabetic))
             })
             .unwrap_or(rest.len());
         let (run, after) = rest.split_at(if letters > 0 { letters } else { ch.len_utf8() });
@@ -3852,7 +3852,7 @@ fn write_symbol_text(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) {
         && let Some(ch) = single_char(s)
         && nary_op_to_latex(ch).is_none()
     {
-        write_mathop_glyph(buf, ch, mapped_symbol_kind(ch));
+        write_mathop_glyph(buf, ch, literal_glyph_kind(ch));
         return;
     }
     if kind == SymbolKind::Ordinary && buf.in_operator_name {
@@ -4065,6 +4065,17 @@ fn write_symbol_spelling(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) {
         buf.push('}');
         return;
     }
+    // An ordinary sign that the reader classes by a command other than the
+    // canonical one (`≎`, `\Bumpeq`).
+    if kind == SymbolKind::Ordinary
+        && canonical_command.is_none()
+        && let Some((cmd, _)) = crate::unicode::symbols::ordinary_class_atom(ch)
+    {
+        buf.push_str("\\mathord{");
+        buf.command(cmd);
+        buf.push('}');
+        return;
+    }
     // Many core commands (`\boxdot`) have no canonical reverse entry; any
     // command with the same glyph and class reparses identically.
     let command =
@@ -4222,7 +4233,7 @@ fn write_compound_symbol(buf: &mut LatexBuffer, kind: SymbolKind, s: &str) {
                 .any(|ch| {
                     ch.is_ascii()
                         || is_combining_mark(ch)
-                        || mapped_symbol_kind(ch).is_some_and(|kind| {
+                        || literal_glyph_kind(ch).is_some_and(|kind| {
                             !matches!(kind, SymbolKind::Ordinary | SymbolKind::Alphabetic)
                         })
                 })
@@ -4837,7 +4848,7 @@ fn writes_as_nested_middle(delim: &str) -> bool {
 fn write_literal_delimiter(buf: &mut LatexBuffer, delim: &str, wrapper: &str) {
     buf.push_str(wrapper);
     match single_char(delim) {
-        Some(ch) => write_literal_glyph(buf, ch, mapped_symbol_kind(ch)),
+        Some(ch) => write_literal_glyph(buf, ch, literal_glyph_kind(ch)),
         None => delim.chars().for_each(|ch| {
             write_char(buf, ch, Place::Delimiter);
         }),

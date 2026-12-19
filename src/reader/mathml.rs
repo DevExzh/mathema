@@ -8695,6 +8695,8 @@ mod tests {
             ("⋒", SymbolKind::BinaryOp, r"a\Cap b"),
             ("↑", SymbolKind::Relation, r"a\uparrow b"),
             ("⟦", SymbolKind::Open, r"a\llbracket b"),
+            // Named only by a command that is not canonical for the glyph.
+            ("⊛", SymbolKind::BinaryOp, r"a\circledast b"),
         ] {
             let xml = format!("<math><mi>a</mi><mo>{glyph}</mo><mi>b</mi></math>");
             assert_eq!(
@@ -8705,7 +8707,7 @@ mod tests {
             assert_eq!(crate::from_mathml(&xml).unwrap().to_latex().unwrap(), latex);
         }
         // Alphabetic table entries and unmapped glyphs stay ordinary.
-        for glyph in ["α", "⊛⊛", "@"] {
+        for glyph in ["α", "⌘⌘", "@"] {
             let xml = format!("<math><mo>{glyph}</mo></math>");
             assert!(
                 matches!(parse_one(&xml), MathNode::Symbol(SymbolKind::Ordinary, _)),

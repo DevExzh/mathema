@@ -43,6 +43,19 @@ bold or italic normal text with a writer diagnostic. Use the `word` or
 formula goes into a Word or PowerPoint document. See the
 [library guide](library.md#converting) for an example.
 
+TeX gives every atom a class that decides the space around it: `{+}` is an
+ordinary atom, and `{}` an empty one. Pure OMML keeps such a class in an
+`m:box`, so that it reads back as the same formula. Word shows an empty box as
+a dotted placeholder and sets no operator spacing around the content of
+another, so the `word` and `drawing` dialects leave these boxes out and Word
+applies its own spacing. `OmmlOptions::with_atom_boxes`
+(`--omml-atom-boxes keep|omit` in the CLI) chooses for any dialect.
+
+Word shows the same placeholder in any argument that holds nothing, such as
+the numerator of `\frac{}{2}` or the body of a lone `\sum_i`. Output without
+the boxes puts a zero-width space (U+200B) there, and the OMML reader takes an
+argument that holds only that for an empty one.
+
 ## Empty limits
 
 TeX sets a present limit even when it is empty. In display style the empty

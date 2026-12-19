@@ -274,8 +274,8 @@ fn greek_capitals_are_upright_from_tex_and_omml_and_italic_from_mathml() {
         assert_eq!(read.to_latex().unwrap(), back);
     }
     for (latex, properties, back) in [
-        (r"\Gamma", "", r"\Gamma"),
-        ("Γ", "", r"\Gamma"),
+        (r"\Gamma", upright, r"\Gamma"),
+        ("Γ", upright, r"\Gamma"),
         (r"\mathrm{\Gamma}", upright, r"\Gamma"),
         (r"\mathit{\Gamma}", italic, r"\varGamma"),
     ] {

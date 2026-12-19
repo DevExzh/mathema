@@ -585,6 +585,42 @@ fn omml_dialect_applies_to_batch_conversion() {
 }
 
 #[test]
+fn omml_atom_boxes_choose_the_boxes_of_any_dialect() {
+    for (arguments, boxed) in [
+        (&[][..], true),
+        (&["--omml-dialect", "word"], false),
+        (&["--omml-atom-boxes", "omit"], false),
+        (
+            &["--omml-dialect", "word", "--omml-atom-boxes", "keep"],
+            true,
+        ),
+    ] {
+        let output = mathema()
+            .args(["convert", "-f", "latex", "-t", "omml"])
+            .args(arguments)
+            .arg("a{+}b")
+            .output()
+            .unwrap();
+        let omml = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(omml.contains("<m:box>"), boxed, "{arguments:?}: {omml}");
+    }
+    let wrong = mathema()
+        .args([
+            "convert",
+            "-f",
+            "latex",
+            "-t",
+            "mathml",
+            "--omml-atom-boxes",
+            "omit",
+            "x",
+        ])
+        .output()
+        .unwrap();
+    assert!(!wrong.status.success());
+}
+
+#[test]
 fn omml_dialect_rejects_non_omml_targets() {
     mathema()
         .args([

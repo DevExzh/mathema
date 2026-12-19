@@ -6,18 +6,139 @@ use mathema::ast::{MathNode, TextStyle};
 use mathema::reader::Reader;
 use mathema::reader::omml::OmmlReader;
 use mathema::writer::omml::OmmlWriter;
-use mathema::{Config, OmmlJustification, OmmlOptions, OmmlRunProperties, from_latex, from_omml};
+use mathema::{
+    Config, OmmlAtomBoxes, OmmlJustification, OmmlOptions, OmmlRunProperties, from_latex, from_omml,
+};
 
 #[path = "support/omml_schema.rs"]
 mod omml_schema;
 use omml_schema::{check_schema, dialects};
 
 #[test]
-fn leading_decimal_point_has_its_own_run() {
+fn leading_decimal_is_one_number() {
     let omml = from_latex("0.25+.008").unwrap().to_omml().unwrap();
     assert!(omml.contains("<m:t>0.25</m:t>"));
-    assert!(omml.contains("<m:t>.</m:t></m:r><m:r><m:t>008</m:t>"));
-    assert_eq!(from_omml(&omml).unwrap().to_omml().unwrap(), omml);
+    assert!(omml.contains("<m:t>.008</m:t>"));
+    let back = from_omml(&omml).unwrap();
+    assert_eq!(back.to_latex().unwrap(), "0.25+ .008");
+    assert_eq!(back.to_omml().unwrap(), omml);
+    let bold = from_latex(r"\mathbf{.5}").unwrap().to_omml().unwrap();
+    assert_eq!(
+        from_omml(&bold).unwrap().to_latex().unwrap(),
+        r"\mathbf{.5}"
+    );
+}
+
+/// Issue #29: Word draws the content of an `m:box` smaller and an empty one as
+/// a gap, so the dialects written for Office have none for a TeX atom class.
+#[test]
+fn office_dialects_write_no_box_for_an_atom_class() {
+    let word = OmmlOptions::default().with_run_properties(OmmlRunProperties::WordprocessingMl);
+    let drawing = OmmlOptions::default().with_run_properties(OmmlRunProperties::DrawingMl);
+    let omit = OmmlOptions::default().with_atom_boxes(OmmlAtomBoxes::Omit);
+    let keep = word.with_atom_boxes(OmmlAtomBoxes::Keep);
+    for latex in [
+        "{}+x",
+        r"\ce{2H2 + O2 -> 2H2O}",
+        r"x \mod a",
+        r"a={\textstyle\sum_i} x_i",
+        "a{+}b",
+        "1{,}000",
+        r"\dag",
+        r"\mathop{x}",
+        r"\sum{}+x",
+        r"a{{}^{2}+}b",
+    ] {
+        let parsed = from_latex(latex).unwrap();
+        for options in [&word, &drawing, &omit] {
+            let (omml, diagnostics) = parsed.to_omml_with_options(options).unwrap();
+            assert!(!omml.contains("<m:box>"), "{latex}: {omml}");
+            check_schema(&omml);
+            assert!(
+                diagnostics.iter().all(
+                    |d| !d.message.contains("m:box") || d.kind == mathema::DiagnosticKind::Info
+                ),
+                "{latex}: {diagnostics:?}"
+            );
+            from_omml(&omml).unwrap();
+        }
+        assert!(parsed.to_omml().unwrap().contains("<m:box>"), "{latex}");
+        let (omml, _) = parsed.to_omml_with_options(&keep).unwrap();
+        assert!(omml.contains("<m:box>"), "{latex}");
+    }
+    // An atom class left out is noted; an empty `{}` loses nothing to see.
+    let notes = |latex: &str| {
+        let parsed = from_latex(latex).unwrap();
+        parsed.to_omml_with_options(&omit).unwrap().1.len()
+    };
+    assert_eq!((notes("a{+}b"), notes("{}+x"), notes("x")), (1, 0, 0));
+    // An empty function name needs its box in any dialect.
+    let parsed = from_latex("a{}\u{2061}x").unwrap();
+    let (omml, _) = parsed.to_omml_with_options(&omit).unwrap();
+    check_schema(&omml);
+    assert_eq!(
+        from_omml(&omml).unwrap().to_omml().unwrap(),
+        parsed.to_omml().unwrap()
+    );
+}
+
+/// Word draws a dotted box in an argument that holds nothing.
+#[test]
+fn office_dialects_leave_no_argument_empty() {
+    let word = OmmlOptions::default().with_run_properties(OmmlRunProperties::WordprocessingMl);
+    for (latex, back) in [
+        (r"\sum_i", r"\sum_i"),
+        (r"\int", r"\int"),
+        (r"\frac{}{2}", r"\frac{}{2}"),
+        (r"\sqrt{}", r"\sqrt{}"),
+        (r"{}^2x", r"{}^{2}x"),
+        (r"\left(\right)", r"\left(\right)"),
+        (
+            r"\begin{array}{cc}a&\\&b\end{array}",
+            r"\begin{array}{cc}a&\\&b\end{array}",
+        ),
+    ] {
+        let parsed = from_latex(latex).unwrap();
+        let (omml, _) = parsed.to_omml_with_options(&word).unwrap();
+        check_schema(&omml);
+        for tag in ["e", "num", "den", "lim"] {
+            assert!(!omml.contains(&format!("<m:{tag}></m:{tag}>")), "{omml}");
+        }
+        assert!(omml.contains("<m:t>\u{200B}</m:t>"), "{omml}");
+        let read = from_omml(&omml).unwrap().to_latex().unwrap();
+        assert_eq!(
+            from_latex(&read).unwrap().to_mathml().unwrap(),
+            from_latex(back).unwrap().to_mathml().unwrap(),
+            "{omml}: {read}"
+        );
+        assert!(!parsed.to_omml().unwrap().contains('\u{200B}'), "{latex}");
+    }
+    // A limit the operator does not have is hidden, and stays empty.
+    let (omml, _) = from_latex(r"\int x")
+        .unwrap()
+        .to_omml_with_options(&word)
+        .unwrap();
+    assert!(!omml.contains('\u{200B}'), "{omml}");
+}
+
+#[test]
+fn bmod_has_its_spaces_and_reads_back() {
+    for (latex, back) in [
+        (r"a\bmod b", r"a\bmod b"),
+        (r"x_{a\bmod b}", r"x_{a\bmod b}"),
+        (r"a\;\operatorname{mod}\;b", r"a\;\operatorname{mod}\;b"),
+    ] {
+        let omml = from_latex(latex).unwrap().to_omml().unwrap();
+        assert_eq!(
+            from_omml(&omml).unwrap().to_latex().unwrap(),
+            back,
+            "{omml}"
+        );
+        assert_eq!(
+            omml.contains("<m:t>\u{2005}mod\u{2005}</m:t>"),
+            latex.contains("bmod")
+        );
+    }
 }
 
 #[test]
@@ -232,7 +353,11 @@ fn empty_base_subscript_after_a_named_operator_keeps_its_base() {
         assert!(latex.ends_with(r"{}_{x}"), "{latex}");
         for options in dialects() {
             let (written, diagnostics) = parsed.to_omml_with_options(&options).unwrap();
-            assert!(written.contains("<m:sSub><m:e></m:e>"), "{written}");
+            let base = match options.run_properties {
+                OmmlRunProperties::None => "<m:sSub><m:e></m:e>",
+                _ => "<m:sSub><m:e><m:r><m:t>\u{200B}</m:t></m:r></m:e>",
+            };
+            assert!(written.contains(base), "{written}");
             assert!(diagnostics.is_empty(), "{operator}: {diagnostics:?}");
             assert_eq!(from_omml(&written).unwrap().to_mathml().unwrap(), mathml);
         }

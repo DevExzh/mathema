@@ -48,6 +48,30 @@ enum OmmlDialect {
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
+enum OmmlAtomBoxesArg {
+    /// Write boxes, so that the OMML reads back the same.
+    Keep,
+    /// Leave boxes out, for output that looks right in Word.
+    Omit,
+}
+
+/// The OMML options given on the command line, if any.
+fn omml_options(
+    dialect: Option<OmmlDialect>,
+    atom_boxes: Option<OmmlAtomBoxesArg>,
+) -> Option<mathema::OmmlOptions> {
+    if dialect.is_none() && atom_boxes.is_none() {
+        return None;
+    }
+    let options = dialect.unwrap_or(OmmlDialect::Pure).options();
+    Some(match atom_boxes {
+        None => options,
+        Some(OmmlAtomBoxesArg::Keep) => options.with_atom_boxes(mathema::OmmlAtomBoxes::Keep),
+        Some(OmmlAtomBoxesArg::Omit) => options.with_atom_boxes(mathema::OmmlAtomBoxes::Omit),
+    })
+}
+
+#[derive(Clone, Copy, Debug, ValueEnum)]
 enum LatexOutputProfile {
     /// Historical KaTeX-oriented fragment spelling.
     Katex,
@@ -164,6 +188,11 @@ pub struct ConvertArgs {
     /// Select the OMML host dialect: pure, word, or drawing.
     #[arg(long, value_enum)]
     omml_dialect: Option<OmmlDialect>,
+
+    /// Whether m:box keeps TeX atom classes in OMML. Word draws such boxes
+    /// badly, so the word and drawing dialects omit them by default.
+    #[arg(long, value_enum)]
+    omml_atom_boxes: Option<OmmlAtomBoxesArg>,
 
     /// Select the emitted LaTeX consumer profile.
     #[arg(long, value_enum)]
@@ -450,6 +479,11 @@ fn run_convert(args: ConvertArgs) -> Result<(), CliError> {
     let inputs = resolve_inputs(args.input, args.inline)?;
     validate_mtef_binary(args.mtef_binary, args.from, &inputs)?;
     validate_omml_dialect(args.omml_dialect, args.to)?;
+    if args.omml_atom_boxes.is_some() && args.to != Format::Omml {
+        return Err(CliError::Unsupported(
+            "--omml-atom-boxes requires --to omml".into(),
+        ));
+    }
     validate_mathml_profile(args.mathml_profile, args.to)?;
     if args.function_intent && args.to != Format::MathML {
         return Err(CliError::Unsupported(
@@ -477,7 +511,7 @@ fn run_convert(args: ConvertArgs) -> Result<(), CliError> {
                 to: args.to,
                 include_info: args.diagnostics,
                 mtef_binary: args.mtef_binary,
-                omml_dialect: args.omml_dialect,
+                omml_options: omml_options(args.omml_dialect, args.omml_atom_boxes),
                 mathml_profile: args.mathml_profile,
                 #[cfg(feature = "render")]
                 svg_mode: args.svg_mode,
@@ -499,7 +533,7 @@ fn run_convert(args: ConvertArgs) -> Result<(), CliError> {
             &config,
             &source_name,
             ConversionOutputOptions {
-                omml_dialect: args.omml_dialect,
+                omml_options: omml_options(args.omml_dialect, args.omml_atom_boxes),
                 mathml_profile: args.mathml_profile,
                 #[cfg(feature = "render")]
                 svg_mode: args.svg_mode,
@@ -517,7 +551,7 @@ fn run_convert(args: ConvertArgs) -> Result<(), CliError> {
             &config,
             &source_name,
             ConversionOutputOptions {
-                omml_dialect: args.omml_dialect,
+                omml_options: omml_options(args.omml_dialect, args.omml_atom_boxes),
                 mathml_profile: args.mathml_profile,
                 #[cfg(feature = "render")]
                 svg_mode: args.svg_mode,
@@ -958,10 +992,9 @@ fn convert_text_input(
         diagnostics.extend(writer_diagnostics);
         return Ok((output, diagnostics));
     }
-    if let Some(dialect) = output_options.omml_dialect {
+    if let Some(options) = output_options.omml_options {
         let parsed = parse_input_result(input, from, config, source_name)?;
         let mut diagnostics = parsed.diagnostics().to_vec();
-        let options = dialect.options();
         let (output, writer_diagnostics) = parsed
             .to_omml_with_options(&options)
             .map_err(|e| CliError::from_mathema(e, input, source_name))?;
@@ -1021,9 +1054,9 @@ fn convert_binary_input(
                 .to_mathml_with_diagnostics()
                 .map_err(|e| CliError::from_mathema(e, "", source_name))?,
         },
-        Format::Omml => match output_options.omml_dialect {
-            Some(dialect) => parsed
-                .to_omml_with_options(&dialect.options())
+        Format::Omml => match output_options.omml_options {
+            Some(options) => parsed
+                .to_omml_with_options(&options)
                 .map_err(|e| CliError::from_mathema(e, "", source_name))?,
             None => parsed
                 .to_omml_with_diagnostics()
@@ -1603,7 +1636,7 @@ struct ConvertOptions {
     to: Format,
     include_info: bool,
     mtef_binary: bool,
-    omml_dialect: Option<OmmlDialect>,
+    omml_options: Option<mathema::OmmlOptions>,
     mathml_profile: Option<MathmlProfileArg>,
     #[cfg(feature = "render")]
     svg_mode: SvgMode,
@@ -1613,7 +1646,7 @@ struct ConvertOptions {
 
 #[derive(Clone, Copy)]
 struct ConversionOutputOptions {
-    omml_dialect: Option<OmmlDialect>,
+    omml_options: Option<mathema::OmmlOptions>,
     mathml_profile: Option<MathmlProfileArg>,
     #[cfg(feature = "render")]
     svg_mode: SvgMode,
@@ -1633,7 +1666,7 @@ impl ConversionOutputOptions {
 impl ConvertOptions {
     fn output_options(self) -> ConversionOutputOptions {
         ConversionOutputOptions {
-            omml_dialect: self.omml_dialect,
+            omml_options: self.omml_options,
             mathml_profile: self.mathml_profile,
             #[cfg(feature = "render")]
             svg_mode: self.svg_mode,

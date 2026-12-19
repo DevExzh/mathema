@@ -672,6 +672,57 @@ mod tests {
         assert!(matches!(&nodes[2], MathNode::Operator(_)));
     }
 
+    /// A typed relation, binary operator or punctuation sign has the class of
+    /// its command (issue #29: `∽` was ordinary and `\\backsim` a relation).
+    #[test]
+    fn typed_signs_have_the_class_of_their_command() {
+        use crate::unicode::symbols::{all_commands, literal_glyph_kind};
+        let mut checked = 0;
+        for (name, glyph, kind) in all_commands() {
+            let mut chars = glyph.chars();
+            let (Some(ch), None) = (chars.next(), chars.next()) else {
+                continue;
+            };
+            if ch.is_ascii() || literal_glyph_kind(ch) != Some(kind) {
+                continue;
+            }
+            if matches!(
+                kind,
+                SymbolKind::Relation | SymbolKind::BinaryOp | SymbolKind::Punctuation
+            ) {
+                assert_eq!(
+                    parse_one(&glyph),
+                    MathNode::Symbol(kind, glyph.clone()),
+                    "{name}"
+                );
+                for format in [
+                    crate::Format::MathML,
+                    crate::Format::LaTeX,
+                    crate::Format::Omml,
+                ] {
+                    let there = crate::convert(&glyph, crate::Format::LaTeX, format).unwrap();
+                    let back = crate::convert(&there, format, crate::Format::LaTeX).unwrap();
+                    assert_eq!(
+                        parse_one(&back),
+                        MathNode::Symbol(kind, glyph.clone()),
+                        "{name}: {there}"
+                    );
+                    let ordinary = format!(r"a\mathord{{{glyph}}}b");
+                    let once = crate::convert(&ordinary, crate::Format::LaTeX, format).unwrap();
+                    let back = crate::convert(&once, format, crate::Format::LaTeX).unwrap();
+                    // Ordinary still: the sign, or its command in an atom.
+                    assert_ne!(
+                        parse(&back)[1],
+                        MathNode::Symbol(kind, glyph.clone()),
+                        "{name}: {once}: {back}"
+                    );
+                }
+                checked += 1;
+            }
+        }
+        assert!(checked > 300, "{checked}");
+    }
+
     #[test]
     fn bmod() {
         let node = parse_one("\\bmod");

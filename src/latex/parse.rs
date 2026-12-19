@@ -4878,7 +4878,7 @@ impl LatexCompactParser {
                 // Letterlike symbols such as ℜ and ℑ have named ordinary
                 // atoms. Use the same class for their literals and commands,
                 // leaving unmapped Unicode letters as identifiers.
-                let kind = crate::unicode::symbols::mapped_symbol_kind(ch);
+                let kind = crate::unicode::symbols::literal_glyph_kind(ch);
                 let node = match kind {
                     None | Some(SymbolKind::Alphabetic) if ch.is_alphabetic() => {
                         CompactNode::Identifier(sid)

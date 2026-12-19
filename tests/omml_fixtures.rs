@@ -6,7 +6,7 @@ use mathema::reader::Reader;
 use mathema::reader::omml::OmmlReader;
 use mathema::writer::omml::OmmlWriter;
 use mathema::{
-    Config, DiagnosticKind, OmmlJustification, OmmlOptions, OmmlParagraph, OmmlRunProperties,
+    Config, OmmlAtomBoxes, OmmlJustification, OmmlOptions, OmmlParagraph, OmmlRunProperties,
 };
 
 #[path = "support/omml_schema.rs"]
@@ -45,6 +45,8 @@ fn drop_expected_colors(nodes: &mut [MathNode]) {
 /// Read, write, read again and write again: the AST and the markup must be
 /// stable after the first pass, and every output must be schema-shaped.
 fn round_trip(name: &str, options: &OmmlOptions) -> (OmmlParagraph, String) {
+    // Word's own boxes are read as atoms: keep them in each dialect.
+    let options = &options.with_atom_boxes(OmmlAtomBoxes::Keep);
     let config = Config::default();
     let source = fixture(name);
     let first = OmmlReader::parse_paragraph(&source, &config).unwrap();
@@ -217,14 +219,10 @@ fn plurimath_word_equations_round_trip() {
     for options in dialects() {
         let (para, out) = round_trip("plurimath_047_nary_eqarr.omml", &options);
         // The equation array under the sum stays an equation array; the
-        // hidden upper limit (a zero-width space) is dropped with a note.
+        // hidden upper limit (a zero-width space) is an empty one.
         assert!(out.contains("<m:sub><m:eqArr>"), "{out}");
         assert!(out.contains(r#"<m:supHide m:val="1"/>"#));
-        assert!(
-            para.diagnostics
-                .iter()
-                .any(|d| d.kind == DiagnosticKind::Info && d.message.contains("hidden"))
-        );
+        assert!(para.diagnostics.is_empty(), "{:?}", para.diagnostics);
 
         let (_, out) = round_trip("plurimath_066_delimited_eqarr.omml", &options);
         // Only begChr is given, so endChr keeps its default ")".

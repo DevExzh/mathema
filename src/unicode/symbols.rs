@@ -969,6 +969,28 @@ pub(crate) fn mapped_symbol_kind(ch: char) -> Option<SymbolKind> {
     UNICODE_TO_LATEX.get(&ch).map(|&(_, kind)| kind)
 }
 
+/// The class the LaTeX reader gives a literal non-ASCII glyph, and so the one
+/// the LaTeX writer may leave unsaid: that of its command. A glyph with no
+/// canonical command takes the class of any other command or package symbol
+/// that spells it as a relation, binary operator or punctuation, so that a
+/// typed `∽` is `\backsim` (as in KaTeX and unicode-math).
+#[inline]
+pub(crate) fn literal_glyph_kind(ch: char) -> Option<SymbolKind> {
+    mapped_symbol_kind(ch).or_else(|| {
+        // Typed, `•` and `·` are text signs, not `\textbullet` and
+        // `\centerdot`: they stay ordinary.
+        if ch.is_ascii() || ch.is_alphabetic() || matches!(ch, '\u{2022}' | '\u{B7}') {
+            return None;
+        }
+        other_glyph_classes().get(&ch).copied().filter(|kind| {
+            matches!(
+                kind,
+                SymbolKind::Relation | SymbolKind::BinaryOp | SymbolKind::Punctuation
+            )
+        })
+    })
+}
+
 /// The atom class a lone non-ASCII operator glyph (MathML `<mo>`, an OMML
 /// math-run symbol, a UnicodeMath operator) takes from the symbol table, when
 /// that class is an operator class. Ordinary and alphabetic entries return
@@ -986,8 +1008,9 @@ pub(crate) fn operator_glyph_kind(ch: char) -> Option<SymbolKind> {
             Some(kind).filter(|kind| !matches!(kind, SymbolKind::Ordinary | SymbolKind::Alphabetic))
         },
         // A sign only a package names (mathtools' `\coloneqq`, ≔) has its
-        // class there.
-        None => crate::latex::packages::package_symbol_kind(ch),
+        // class there, and one that only another command names (`≲`) has the
+        // class it has typed in LaTeX.
+        None => crate::latex::packages::package_symbol_kind(ch).or_else(|| literal_glyph_kind(ch)),
     }
 }
 
@@ -1238,7 +1261,14 @@ impl std::hash::Hasher for GlyphClassHasher {
 /// fence. A literal large-operator glyph from `\char` stays a character
 /// token instead, since the command would change its size.
 pub(crate) fn ordinary_class_atom(ch: char) -> Option<(&'static str, SymbolKind)> {
-    let (command, kind) = unicode_to_latex_entry(ch)?;
+    let (command, kind) = unicode_to_latex_entry(ch).or_else(|| {
+        // A sign only another command names (`\Bumpeq`).
+        let kind = literal_glyph_kind(ch)?;
+        let command = command_for_class(ch, kind).or_else(|| {
+            crate::latex::packages::package_command_for_symbol(ch.encode_utf8(&mut [0; 4]), kind)
+        })?;
+        Some((command, kind))
+    })?;
     match kind {
         SymbolKind::Ordinary | SymbolKind::Alphabetic => None,
         // A large operator's command would read the next element as its
@@ -1278,7 +1308,7 @@ pub(crate) fn is_tex_delimiter(ch: char) -> bool {
 /// Look up the math symbol kind for a Unicode character.
 #[inline]
 pub fn symbol_kind(ch: char) -> SymbolKind {
-    mapped_symbol_kind(ch).unwrap_or(SymbolKind::Ordinary)
+    literal_glyph_kind(ch).unwrap_or(SymbolKind::Ordinary)
 }
 
 /// Look up a symbol by LaTeX command name.

@@ -1677,6 +1677,12 @@ impl<'i> Parser<'i> {
                 self.math_element(child, name, &mut out)?;
             }
         }
+        if let &[only] = out.as_slice()
+            && let CompactNode::Symbol(_, text) = *self.arena.node(only)
+            && self.arena.str_val(text) == EMPTY_ARGUMENT
+        {
+            out.clear();
+        }
         Ok(out)
     }
 
@@ -1983,6 +1989,20 @@ impl<'i> Parser<'i> {
             }));
             return Ok(());
         }
+        // The writer's `\bmod`: the name between its two 5mu spaces, in one
+        // upright run.
+        if text == BMOD && text_style == Some(TextStyle::Normal) {
+            let name = self.arena.push_str("mod");
+            let content = self.arena.push_node(CompactNode::Operator {
+                name,
+                limits: LimitStyle::SubSup,
+            });
+            out.push(self.arena.push_node(CompactNode::MathAtom {
+                atom_type: MathAtomType::Bin,
+                content,
+            }));
+            return Ok(());
+        }
         let chars: Vec<(char, char, Option<TextStyle>)> = text
             .chars()
             .map(
@@ -2014,7 +2034,13 @@ impl<'i> Parser<'i> {
                     self.arena
                         .push_node(CompactNode::Text(TextStyle::Normal, sid)),
                 );
-            } else if base.is_ascii_digit() {
+            } else if base.is_ascii_digit()
+                || base == '.'
+                    && chars
+                        .get(i + 1)
+                        .is_some_and(|&(_, next, st)| next.is_ascii_digit() && st == cstyle)
+            {
+                // A number may start with its point (`.5`), as in TeX.
                 buf.clear();
                 while i < chars.len() {
                     let (_, b, st) = chars[i];
@@ -3492,6 +3518,13 @@ fn unstyled_greek(c: char) -> Option<(char, TextStyle)> {
     };
     base.is_alphabetic().then_some((base, style))
 }
+
+/// What the writer puts in an argument that holds nothing where Office would
+/// draw a dotted box in it: a zero-width space.
+pub(crate) const EMPTY_ARGUMENT: &str = "\u{200B}";
+
+/// `\bmod` in one run: TeX sets 5mu on each side of the name.
+pub(crate) const BMOD: &str = "\u{2005}mod\u{2005}";
 
 /// Widths, in em, of the Unicode spaces used for math spacing; the same
 /// table drives the writer, so explicit spaces round-trip.

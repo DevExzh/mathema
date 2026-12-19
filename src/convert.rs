@@ -1079,7 +1079,19 @@ impl ConvertResult {
             options,
         )?;
         Ok(match losses {
-            TargetLosses::Before(losses) => (written.0, losses),
+            TargetLosses::Before(mut losses) => {
+                // The losses are those of the default options; these may add
+                // the note of an atom box left out.
+                if options.atom_boxes != crate::writer::omml::OmmlAtomBoxes::Auto {
+                    losses.extend(
+                        written
+                            .1
+                            .into_iter()
+                            .filter(|note| note.kind == crate::error::DiagnosticKind::Info),
+                    );
+                }
+                (written.0, losses)
+            },
             TargetLosses::Lowered | TargetLosses::Written => written,
         })
     }

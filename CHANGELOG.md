@@ -9,10 +9,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Office equations: read and write an MTEF leading decimal point (`.008`) as
-  Equation Editor stores it, write it as its own OMML run, write unstyled Greek
-  capitals to OMML without `m:sty` (Word sets them upright), and keep `m:sty="i"`
-  for an explicitly italic one.
+- OMML for Word and PowerPoint (`OmmlRunProperties::WordprocessingMl` and
+  `DrawingMl`) no longer wraps atoms in `m:box` only to keep their TeX class,
+  and writes nothing for an empty `{}`. Word showed the empty ones as
+  placeholders (`\ce{2H2 + O2}`) and set no space around an operator in one
+  (`a{+}b`). An argument that
+  would hold nothing (the body of `{\sum_i}`, above the arrow of `\ce{A -> B}`)
+  holds U+200B there, as Word draws a dotted box in an empty one; the OMML
+  reader takes it for an empty argument. Pure OMML still
+  writes them, to read back the same; `OmmlOptions::with_atom_boxes` and the
+  CLI's `--omml-atom-boxes` choose either for any dialect (#29).
+- OMML output writes `\bmod` with TeX's 5mu on each side, and reads it back as
+  `\bmod` (#29).
+- A relation or binary operator typed as a character in LaTeX (`∽`, `≲`, `≜`,
+  `≔`, `⊞` and about 110 others) has the class of its command, not that of an
+  ordinary symbol (#29).
+- Read and write an MTEF leading decimal point (`.008`) as Equation Editor
+  stores it, and read `.008` in an OMML run as one number.
+- OMML output writes `m:sty="i"` for an explicitly italic Greek capital
+  (`\mathit{\Gamma}`), which read back upright.
+
+### Added
+
+- `OmmlAtomBoxes` and `OmmlOptions::atom_boxes`.
 
 ## [0.1.0] - 2026-12-15
 

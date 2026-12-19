@@ -25,6 +25,9 @@ cat equation.bin | mathema convert -f mtef --mtef-binary -t mathml
 mathema convert -f latex -t unicodemath "\\colorbox{red}{x}"
 # Select the host dialect when writing OMML (`pure`, `word`, or `drawing`)
 mathema convert -f latex -t omml --omml-dialect word "\\color{red}{x}"
+# Leave out the boxes that keep TeX atom classes, which Word draws badly
+# (the default of the `word` and `drawing` dialects)
+mathema convert -f latex -t omml --omml-atom-boxes omit "{}+x"
 # Add informational diagnostics too (and recover where possible)
 mathema convert --lenient --diagnostics -f latex -t unicodemath "\\colorbox{red}{x}"
 # Discard every color of the input

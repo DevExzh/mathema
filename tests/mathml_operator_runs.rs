@@ -79,9 +79,9 @@ fn glyph_runs_are_one_operator_of_their_commands() {
         // TeX would space the relation from the binary operator made
         // ordinary after it: each glyph is braced, an ordinary atom.
         ("=+", r"a\mathrel{{=}{+}} b"),
-        // `⇈` has no canonical command, only `\upuparrows`; MathML's
-        // dictionary does not list it, so the run is ordinary.
-        ("⇈⇈", r"a\mathord{\upuparrows\upuparrows}b"),
+        // `⇈` has no canonical command, only `\upuparrows`, whose class the
+        // run has.
+        ("⇈⇈", r"a\mathrel{\upuparrows\upuparrows} b"),
     ] {
         assert_stable(&math(&format!("<mo>{mo}</mo>")), latex);
     }
