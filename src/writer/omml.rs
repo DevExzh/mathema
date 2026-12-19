@@ -1353,7 +1353,12 @@ impl<'a> Emitter<'a> {
             if (last.sty, last.scr, last.host) == (sty, scr, host) {
                 // The run starts as it did: the letters go at the end of its
                 // text, which is all that changes. Letters need no escape.
-                debug_assert!(self.buf[..last.end].ends_with(END));
+                // A pass that only reports has no text.
+                debug_assert!(
+                    self.buf
+                        .get(..last.end)
+                        .is_none_or(|text| text.ends_with(END))
+                );
                 self.buf.truncate(last.end.saturating_sub(END.len()));
                 self.buf.push_str(text);
                 self.buf.push_str(END);
@@ -1393,6 +1398,18 @@ impl<'a> Emitter<'a> {
             );
         }
         self.atom_boxes
+    }
+
+    /// Whether a group is an ordinary atom only as a group: what it holds, or
+    /// has at an end, would have another class beside it, or another body.
+    fn is_class_group(&self, id: NodeId, span: NodeSpan) -> bool {
+        let children = self.arena.children(span);
+        id != self.box_group
+            && !self.is_application(span)
+            && (matches!(children, &[only]
+                if !crate::ast::normalize::is_ordinary(self.arena, only, 0))
+                || crate::ast::normalize::group_edges_keep_class(self.arena, children)
+                || id != self.application_head && ends_with_operator_without_body(self.arena, span))
     }
 
     /// Whether the content of a binary atom is the name of `\bmod`.
@@ -1442,6 +1459,11 @@ impl<'a> Emitter<'a> {
         let followed = self.followed;
         self.through = true;
         self.arg("m:e", body, fmt);
+        if followed && !self.atom_boxes && body.is_some() && writes_nothing(self.arena, body, false)
+        {
+            // The reader gives the operator what follows.
+            self.keeps_class();
+        }
         if followed && self.atom_boxes && self.buf.logical_len() - start == "<m:e></m:e>".len() {
             self.buf.truncate(start);
             self.open("m:e");
@@ -1708,19 +1730,7 @@ impl<'a> Emitter<'a> {
             // A group around one atom of another class (`{{}^{2}+}`) is an
             // ordinary atom, which a box keeps. One application is a group
             // as `m:func` already.
-            CompactNode::Row(span)
-                if self.atom_boxes
-                    && id != self.box_group
-                    && !self.is_application(span)
-                    && (matches!(self.arena.children(span), &[only]
-                    if !crate::ast::normalize::is_ordinary(self.arena, only, 0))
-                        || crate::ast::normalize::group_edges_keep_class(
-                            self.arena,
-                            self.arena.children(span),
-                        )
-                        || id != self.application_head
-                            && ends_with_operator_without_body(self.arena, span)) =>
-            {
+            CompactNode::Row(span) if self.is_class_group(id, span) && self.keeps_class() => {
                 self.open("m:box");
                 self.open("m:e");
                 self.children(span, fmt);

@@ -8706,6 +8706,14 @@ mod tests {
             );
             assert_eq!(crate::from_mathml(&xml).unwrap().to_latex().unwrap(), latex);
         }
+        // A sign that is an identifier is ordinary, also through LaTeX.
+        assert_eq!(
+            crate::from_mathml("<math><mi>a</mi><mi>≲</mi><mi>b</mi></math>")
+                .unwrap()
+                .to_latex()
+                .unwrap(),
+            r"a\mathord{\lesssim}b"
+        );
         // Alphabetic table entries and unmapped glyphs stay ordinary.
         for glyph in ["α", "⌘⌘", "@"] {
             let xml = format!("<math><mo>{glyph}</mo></math>");

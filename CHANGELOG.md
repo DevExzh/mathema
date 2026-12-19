@@ -23,7 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `\bmod` (#29).
 - A relation or binary operator typed as a character in LaTeX (`∽`, `≲`, `≜`,
   `≔`, `⊞` and about 110 others) has the class of its command, not that of an
-  ordinary symbol (#29).
+  ordinary symbol (#29). MathML `<mo>`, OMML runs and UnicodeMath read those
+  signs the same way.
 - Read and write an MTEF leading decimal point (`.008`) as Equation Editor
   stores it, and read `.008` in an OMML run as one number.
 - OMML output writes `m:sty="i"` for an explicitly italic Greek capital

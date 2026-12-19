@@ -1678,12 +1678,29 @@ impl<'i> Parser<'i> {
             }
         }
         if let &[only] = out.as_slice()
-            && let CompactNode::Symbol(_, text) = *self.arena.node(only)
-            && self.arena.str_val(text) == EMPTY_ARGUMENT
+            && self.is_empty_argument(only)
         {
             out.clear();
         }
         Ok(out)
+    }
+
+    /// Whether a run is the one that fills an empty argument, in whatever
+    /// color or style the host has given it since.
+    fn is_empty_argument(&self, mut id: NodeId) -> bool {
+        loop {
+            match *self.arena.node(id) {
+                CompactNode::Color { content, .. } => id = content,
+                CompactNode::Styled(_, span) => match *self.arena.children(span) {
+                    [only] => id = only,
+                    _ => return false,
+                },
+                CompactNode::Symbol(_, text) | CompactNode::Text(_, text) => {
+                    return self.arena.str_val(text) == EMPTY_ARGUMENT;
+                },
+                _ => return false,
+            }
+        }
     }
 
     fn arg_id(&mut self, name: &'static str) -> Result<NodeId> {
@@ -1990,17 +2007,24 @@ impl<'i> Parser<'i> {
             return Ok(());
         }
         // The writer's `\bmod`: the name between its two 5mu spaces, in one
-        // upright run.
-        if text == BMOD && text_style == Some(TextStyle::Normal) {
+        // run of the style it is in.
+        if text == BMOD
+            && let Some(style) = text_style
+        {
             let name = self.arena.push_str("mod");
             let content = self.arena.push_node(CompactNode::Operator {
                 name,
                 limits: LimitStyle::SubSup,
             });
-            out.push(self.arena.push_node(CompactNode::MathAtom {
+            let mut id = self.arena.push_node(CompactNode::MathAtom {
                 atom_type: MathAtomType::Bin,
                 content,
-            }));
+            });
+            if style != TextStyle::Normal {
+                let span = self.arena.push_children(&[id])?;
+                id = self.arena.push_node(CompactNode::Styled(style, span));
+            }
+            out.push(id);
             return Ok(());
         }
         let chars: Vec<(char, char, Option<TextStyle>)> = text

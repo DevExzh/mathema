@@ -29,8 +29,9 @@ fn leading_decimal_is_one_number() {
     );
 }
 
-/// Issue #29: Word draws the content of an `m:box` smaller and an empty one as
-/// a gap, so the dialects written for Office have none for a TeX atom class.
+/// Issue #29: Word shows an empty `m:box` as a placeholder and sets no space
+/// around an operator in one, so the dialects written for Office have none for
+/// a TeX atom class.
 #[test]
 fn office_dialects_write_no_box_for_an_atom_class() {
     let word = OmmlOptions::default().with_run_properties(OmmlRunProperties::WordprocessingMl);
@@ -48,18 +49,22 @@ fn office_dialects_write_no_box_for_an_atom_class() {
         r"\mathop{x}",
         r"\sum{}+x",
         r"a{{}^{2}+}b",
+        r"{=\sum_i }x",
+        r"\sqrt{-\sum }",
     ] {
         let parsed = from_latex(latex).unwrap();
         for options in [&word, &drawing, &omit] {
             let (omml, diagnostics) = parsed.to_omml_with_options(options).unwrap();
             assert!(!omml.contains("<m:box>"), "{latex}: {omml}");
             check_schema(&omml);
-            assert!(
-                diagnostics.iter().all(
-                    |d| !d.message.contains("m:box") || d.kind == mathema::DiagnosticKind::Info
-                ),
-                "{latex}: {diagnostics:?}"
-            );
+            // These leave out empty atoms only.
+            let noted = !["{}+x", r"\ce{2H2 + O2 -> 2H2O}"].contains(&latex);
+            let notes = diagnostics
+                .iter()
+                .filter(|d| d.message.contains("m:box"))
+                .inspect(|d| assert_eq!(d.kind, mathema::DiagnosticKind::Info))
+                .count();
+            assert_eq!(notes, usize::from(noted), "{latex}: {diagnostics:?}");
             from_omml(&omml).unwrap();
         }
         assert!(parsed.to_omml().unwrap().contains("<m:box>"), "{latex}");
@@ -79,6 +84,42 @@ fn office_dialects_write_no_box_for_an_atom_class() {
     assert_eq!(
         from_omml(&omml).unwrap().to_omml().unwrap(),
         parsed.to_omml().unwrap()
+    );
+}
+
+/// A fill that the user has colored or made bold still fills nothing.
+#[test]
+fn a_restyled_fill_is_an_empty_argument() {
+    for run in [
+        r#"<m:r><w:rPr><w:color w:val="FF0000"/></w:rPr><m:t>@</m:t></m:r>"#,
+        r#"<m:r><m:rPr><m:sty m:val="bi"/></m:rPr><m:t>@</m:t></m:r>"#,
+        r"<m:r><m:rPr><m:nor/></m:rPr><m:t>@</m:t></m:r>",
+    ] {
+        let omml = format!(
+            r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><m:f><m:num>{}</m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f></m:oMath>"#,
+            run.replace('@', "\u{200B}")
+        );
+        let latex = from_omml(&omml).unwrap().to_latex().unwrap();
+        assert_eq!(latex, r"\frac{}{2}", "{omml}");
+    }
+}
+
+/// Losses of the output without boxes are reported by any dialect.
+#[test]
+fn omitting_boxes_reports_what_it_drops() {
+    let omit = OmmlOptions::default().with_atom_boxes(OmmlAtomBoxes::Omit);
+    let parsed = from_latex(r"\textcolor{red}{a}x^{{}}").unwrap();
+    let (_, diagnostics) = parsed.to_omml_with_options(&omit).unwrap();
+    let count = |part: &str| {
+        diagnostics
+            .iter()
+            .filter(|d| d.message.contains(part))
+            .count()
+    };
+    assert_eq!(
+        (count("empty script"), count("color")),
+        (1, 1),
+        "{diagnostics:?}"
     );
 }
 
@@ -127,6 +168,10 @@ fn bmod_has_its_spaces_and_reads_back() {
         (r"a\bmod b", r"a\bmod b"),
         (r"x_{a\bmod b}", r"x_{a\bmod b}"),
         (r"a\;\operatorname{mod}\;b", r"a\;\operatorname{mod}\;b"),
+        (r"\mathbf{\bmod}", r"\mathbf{\bmod}"),
+        (r"\mathit{\bmod}", r"\mathit{\bmod}"),
+        (r"\mathsf{\bmod}", r"\mathsf{\bmod}"),
+        (r"\boldsymbol{\bmod}", r"\boldsymbol{\bmod}"),
     ] {
         let omml = from_latex(latex).unwrap().to_omml().unwrap();
         assert_eq!(

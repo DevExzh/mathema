@@ -3460,6 +3460,16 @@ fn write_identifier(buf: &mut LatexBuffer, arena: &AstArena, sid: compact::StrId
     if write_leaf_with_math_spaces(buf, s, MathLeafKind::Identifier) {
         return;
     }
+    // A sign that is an identifier (`<mi>≲</mi>`) is an ordinary symbol, not
+    // the relation it is when typed.
+    if !buf.in_operator_name
+        && let Some(ch) = single_char(s)
+        && unicode_to_latex(ch).is_none()
+        && crate::unicode::symbols::ordinary_class_atom(ch).is_some()
+    {
+        write_symbol_text(buf, SymbolKind::Ordinary, s);
+        return;
+    }
     write_identifier_text(buf, s);
 }
 
