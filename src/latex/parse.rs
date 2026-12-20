@@ -5521,8 +5521,8 @@ impl LatexCompactParser {
             "raise" | "lower" => self.parse_raise(input, name),
             "smallint" => self.parse_smallint(input),
             "dotsx" => Ok((input, self.parse_definition(r"\ldots\,"))),
-            // The height and depth of LaTeX's strut at 10pt.
-            "strut" => Ok((input, self.parse_definition(r"\rule[-3pt]{0pt}{10pt}"))),
+            // 0.7 and 0.3 of LaTeX's `\baselineskip` at 10pt, which is 12pt.
+            "strut" => Ok((input, self.parse_definition(r"\rule[-3.6pt]{0pt}{12pt}"))),
             "leftroot" | "uproot" => self.parse_move_root(input, name),
             "framebox" => self.parse_boxed(plain::skip_box_options(input)),
             "makebox" => self.parse_hbox_argument(plain::skip_box_options(input)),

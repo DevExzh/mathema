@@ -602,6 +602,9 @@ struct Parser<'i> {
     /// sign: it is the color of the object, and what is inside it and has
     /// another, or none, has its own.
     color: Option<[u8; 3]>,
+    /// The nodes of runs with no color in an object that has one, which are
+    /// black: those of the arguments being read, in order.
+    uncolored: Vec<NodeId>,
     /// The `w:sz` of the `m:ctrlPr` read last.
     sign_size: Option<u32>,
     /// Whether the name of a function is being read.
@@ -708,6 +711,7 @@ impl<'i> Parser<'i> {
         Self {
             sizes: RunSizes::default(),
             color: None,
+            uncolored: Vec::new(),
             sign_size: None,
             in_name: false,
             style: config.display.into(),
@@ -1727,6 +1731,7 @@ impl<'i> Parser<'i> {
     fn arg_content(&mut self, name: &'static str) -> Result<Ids> {
         let mut out = Ids::new();
         let mut seen_pr = false;
+        let uncolored = self.uncolored.len();
         while let Some(child) = self.next_child(name)? {
             if child.is_math("argPr") {
                 if self.once_props(&mut seen_pr, "argPr", name)? {
@@ -1743,7 +1748,36 @@ impl<'i> Parser<'i> {
         {
             out.clear();
         }
+        if self.uncolored.len() > uncolored {
+            self.blacken(&mut out, uncolored)?;
+        }
         Ok(out)
+    }
+
+    /// Make the nodes of `out` that are in `uncolored` from `start` on black,
+    /// those beside each other as one.
+    fn blacken(&mut self, out: &mut Ids, start: usize) -> Result<()> {
+        let uncolored = self.uncolored.split_off(start);
+        let mut next = uncolored.iter().copied().peekable();
+        let mut colored = Ids::new();
+        let mut black = Ids::new();
+        for id in std::mem::take(out) {
+            if next.next_if_eq(&id).is_some() {
+                black.push(id);
+                continue;
+            }
+            if !black.is_empty() {
+                let content = self.group(&std::mem::take(&mut black))?;
+                colored.push(self.colored(BLACK, content));
+            }
+            colored.push(id);
+        }
+        if !black.is_empty() {
+            let content = self.group(&black)?;
+            colored.push(self.colored(BLACK, content));
+        }
+        *out = colored;
+        Ok(())
     }
 
     /// Whether a run is the one that fills an empty argument, in whatever
@@ -1995,13 +2029,12 @@ impl<'i> Parser<'i> {
             return Ok(());
         }
         // The color that the run does not have from what it is in.
-        let color = match (host.color, self.color) {
-            (own, outer) if own == outer => None,
-            // What is not seen has no color.
-            (None, Some(_)) if text.chars().all(is_invisible_char) => None,
-            (None, Some(_)) => Some(BLACK),
-            (own, _) => own,
-        };
+        let color = host.color.filter(|_| host.color != self.color);
+        // A run without a color is black, and is made so with those beside it
+        // at the end of the argument: they may be parts of one name or number.
+        let uncolored = host.color.is_none()
+            && self.color.is_some_and(|outer| outer != BLACK)
+            && !text.chars().all(is_invisible_char);
         self.arena.ensure_node_budget(1)?;
         let mut ids = Ids::new();
         let strings = self.arena.string_count();
@@ -2020,8 +2053,16 @@ impl<'i> Parser<'i> {
                 &mut ids,
             )?;
         }
-        if self.in_name && color.is_none() {
+        let last = out.last().copied();
+        let last_uncolored = last.is_some() && self.uncolored.last().copied() == last;
+        if self.in_name && color.is_none() && uncolored == last_uncolored {
             self.join_name(host.size, strings, &mut ids, out)?;
+            if uncolored && out.last().copied() != last {
+                self.uncolored.pop();
+            }
+        }
+        if uncolored {
+            self.uncolored.extend_from_slice(&ids);
         }
         match host.size {
             Some(size) => {
@@ -2916,14 +2957,12 @@ impl<'i> Parser<'i> {
             && chr.starts_with(crate::unicode::symbols::is_mark_below);
         // A group bracket stretches over its base, unlike a line segment.
         let bracket = matches!((chr.as_str(), top), ("⎴", true) | ("⎵", false));
-        // An arrow that is no mark of an over- or underscript is an accent, as
-        // the writer has it for Word (`\Overrightarrow`).
-        let mut glyphs = chr.chars();
-        let arrow = glyphs.next().is_some_and(|ch| {
-            matches!(ch, '→' | '←')
-                || matches!(ch, '\u{2190}'..='\u{21FF}')
-                    && !crate::unicode::symbols::is_accent_glyph(ch)
-        }) && glyphs.next().is_none();
+        // The arrows that LaTeX has an accent command for.
+        let arrow = match chr.as_str() {
+            "→" | "←" | "↔" => true,
+            "⇒" | "⇀" | "↼" => top,
+            _ => false,
+        };
         if bracket || mark || arrow {
             return Ok(self.arena.push_node(CompactNode::Accent {
                 base,
@@ -3624,7 +3663,6 @@ pub(crate) fn cell_style(style: MathStyle) -> MathStyle {
     }
 }
 
-/// `ST_HexColor` RGB value (`RRGGBB`).
 /// Word's automatic color on a page.
 const BLACK: [u8; 3] = [0; 3];
 
@@ -3649,6 +3687,7 @@ fn is_invisible_char(c: char) -> bool {
     c.is_whitespace() || matches!(c, '\u{200B}' | '\u{2061}'..='\u{2064}' | '&')
 }
 
+/// `ST_HexColor` RGB value (`RRGGBB`).
 fn parse_hex_color(hex: &str) -> Option<[u8; 3]> {
     if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;

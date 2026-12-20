@@ -279,3 +279,102 @@ fn operators_take_operands_within_bounds() {
         assert!(omml.len() < 400 * latex.len(), "{}", omml.len());
     }
 }
+
+/// The text of `omml` in order, without what only spaces or fills it.
+fn shown(omml: &str) -> String {
+    omml.split("<m:t")
+        .skip(1)
+        .filter_map(|rest| rest.split_once('>')?.1.split("</m:t>").next())
+        .flat_map(str::chars)
+        .filter(|c| !c.is_whitespace() && !matches!(c, '\u{200B}' | '\u{2061}'))
+        .collect()
+}
+
+/// How far the operand of an operator goes, which the space after it shows:
+/// `[x]` is an `m:func` or an `m:nary`, with its argument after `|`.
+#[test]
+fn operands_end_where_tex_sets_space() {
+    let [pure, word, drawing] = dialects();
+    let outline = |omml: &str| {
+        let mut out = String::new();
+        for tag in omml.split('<').skip(1) {
+            let (tag, text) = tag.split_once('>').unwrap();
+            match tag.split(' ').next().unwrap() {
+                "m:func" | "m:nary" => out.push('['),
+                "/m:func" | "/m:nary" => out.push(']'),
+                "/m:fName" | "/m:sup" => out.push('|'),
+                "m:box" => out.push('{'),
+                "/m:box" => out.push('}'),
+                "m:chr" => out.push_str(tag.split('"').nth(1).unwrap()),
+                "m:t" => out.push_str(text),
+                _ => {},
+            }
+        }
+        out
+    };
+    for (latex, expected) in [
+        (r"\int f(x)\,dx", "[∫|f(x)\u{2009}dx]"),
+        (r"\int f(x)+g", "[∫|f(x)]+g"),
+        (r"\sum_i a_i b_i = c", "[∑i|aibi]=c"),
+        (r"\sin x=y", "[sin|x]=y"),
+        (r"\sin x,y", "[sin|x],y"),
+        (r"\sin x\cos y", "[sin|x][cos|y]"),
+        (r"\log\sin x", "[log|[sin|x]]"),
+        (r"\sin(x+y)z-w", "[sin|(x+y)z]−w"),
+        (r"(\sin x)y", "([sin|x])y"),
+        (r"\sin -x", "[sin|−x]"),
+        // The sum in the limit does not take the operand of the outer one.
+        (r"\sum_{\sum_i} a b", "[∑[∑i|\u{200B}]|ab]"),
+        (r"\mathop{x_{\sin}} a b", "[xsin|ab]"),
+        (r"\sum :b", "[∑|\u{200B}]{:}b"),
+        (r"\sum = b", "[∑|=b]"),
+        (r"\sin \quad x", "sin\u{2003}x"),
+        (r"a\sin", "a\u{2009}sin"),
+        (r"a, \mathrel{R} b", "a,\u{2009}{R}b"),
+    ] {
+        let parsed = from_latex(latex).unwrap();
+        for options in [&word, &drawing] {
+            let (omml, _) = parsed.to_omml_with_options(options).unwrap();
+            check_schema(&omml);
+            assert_eq!(outline(&omml), expected, "{latex}: {omml}");
+            let plain = parsed.to_omml_with_options(&pure).unwrap().0;
+            assert_eq!(shown(&omml), shown(&plain), "{latex}");
+        }
+    }
+}
+
+/// Word splits names and numbers into runs, and gives every object an
+/// `m:ctrlPr`: they are one name and one number in a colored object too.
+#[test]
+fn runs_in_a_colored_object_are_joined() {
+    for (color, latex) in [
+        ("000000", r"\textcolor{#000000}{\frac{\sin{}x}{123}}"),
+        (
+            "FF0000",
+            r"\textcolor{#FF0000}{\frac{\textcolor{#000000}{\sin}{}\textcolor{#000000}{x}}{\textcolor{#000000}{123}}}",
+        ),
+    ] {
+        let upright =
+            |t: &str| format!(r#"<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>{t}</m:t></m:r>"#);
+        let omml = format!(
+            r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><m:f><m:fPr><m:ctrlPr><w:rPr><w:color w:val="{color}"/></w:rPr></m:ctrlPr></m:fPr><m:num><m:func><m:fName>{}{}</m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func></m:num><m:den><m:r><m:t>12</m:t></m:r><m:r><m:t>3</m:t></m:r></m:den></m:f></m:oMath>"#,
+            upright("si"),
+            upright("n")
+        );
+        assert_eq!(from_omml(&omml).unwrap().to_latex().unwrap(), latex);
+    }
+}
+
+/// An arrow with no accent command is written as a command in LaTeX.
+#[test]
+fn group_arrows_have_commands_in_latex() {
+    for arrow in ["⇒", "⇐", "⇔", "⇌", "↑", "↦", "↼", "⇀", "→", "↔"] {
+        for pos in ["top", "bot"] {
+            let omml = format!(
+                r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:groupChr><m:groupChrPr><m:chr m:val="{arrow}"/><m:pos m:val="{pos}"/></m:groupChrPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:groupChr></m:oMath>"#
+            );
+            let latex = from_omml(&omml).unwrap().to_latex().unwrap();
+            assert!(latex.is_ascii(), "{arrow} {pos}: {latex}");
+        }
+    }
+}

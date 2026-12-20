@@ -34,15 +34,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `\mathbin` or `\mathrel`, and the relation `:`, is in an `m:box` with
   `m:opEmu`; and the body of a sum or an integral holds all its factors, so
   that `\int f(x)\,dx` has no gap after `f`. Reading such output back gives
-  function applications that the source did not have.
+  function applications that the source did not have, and `\mathbin` for
+  `\mathrel`.
 - Those dialects color what OMML draws itself (fraction bars, radicals,
   fences, accents, large operators, braces, frames) through `m:ctrlPr`, and
   the OMML reader reads that color (#30).
 - Bold and italic inside `\textsf` and `\texttt` are kept in those dialects
   (#30).
 - `\overbrace` and other characters over a group keep their base on the line in
-  Word (`m:vertJc`).
-- `\mathsfup`, `\mathbfsfup` and `\mathbfsfit` are sans-serif.
+  Word. Every OMML dialect writes the `m:vertJc` that this needs.
+- `\overrightarrow` and the other arrows over a base are not drawn through it in
+  Word.
+- `\mathsfup`, `\mathbfsfup` and `\mathbfsfit` are sans-serif, and LaTeX output keeps
+  the weight and slant of sans-serif math letters (`\mathbf{\mathsf{x}}`), with a
+  warning that LaTeX has no such font.
 - `\textcolor{red}{b}` inside `\text` colors its argument. It printed the name
   of the color.
 

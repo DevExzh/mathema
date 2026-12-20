@@ -3192,11 +3192,28 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
         },
 
         CompactNode::Styled(style, span) => {
-            let cmd = style_to_latex_font(style);
-            buf.command(cmd);
+            // LaTeX has one sans-serif math font. The font around it keeps what
+            // else the letters are for a reader that combines the two.
+            let around = match style {
+                TextStyle::SansSerifBold => Some("mathbf"),
+                TextStyle::SansSerifItalic => Some("mathit"),
+                TextStyle::SansSerifBoldItalic => Some("boldsymbol"),
+                _ => None,
+            };
+            if let Some(around) = around {
+                buf.report.add(|| {
+                    "LaTeX has no bold or italic sans-serif math letters; they may be shown upright and medium".to_owned()
+                });
+                buf.command(around);
+                buf.push('{');
+            }
+            buf.command(style_to_latex_font(style));
             buf.push('{');
             write_nodes(buf, arena, span);
             buf.push('}');
+            if around.is_some() {
+                buf.push('}');
+            }
         },
 
         CompactNode::Color { color, content } => {

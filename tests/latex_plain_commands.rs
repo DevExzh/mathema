@@ -43,6 +43,8 @@ fn commands_are_read_as_the_constructs_they_are() {
         (r"{\mit x}", r"{\it x}"),
         (r"\blueD{x}", r"\textcolor{#11accd}{x}"),
         (r"\framebox[1em][l]{x}\makebox{y}", r"\fbox{x}\mbox{y}"),
+        (r"\text{\textcolor{red}{}}", r"\text{}"),
+        (r"\mbox{a\textcolor{red}{}}", r"\mbox{a}"),
         (
             r"\text{a\textcolor{red}{b}}",
             r"\text{a}\textcolor{red}{\text{b}}",
@@ -95,5 +97,25 @@ fn malformed_plain_commands_are_errors() {
         r"\raise x",
     ] {
         assert!(from_latex(source).is_err(), "{source}");
+    }
+}
+
+/// Sans-serif letters of math keep their weight and slant in LaTeX, which has
+/// no command for them.
+#[test]
+fn sans_serif_weight_and_slant_are_written() {
+    for (source, written) in [
+        (r"\mathsfup{x}", r"\mathsf{x}"),
+        (r"\mathbfsfup{x}", r"\mathbf{\mathsf{x}}"),
+        (r"\mathsfit{x}", r"\mathit{\mathsf{x}}"),
+        (r"\mathbfsfit{x}", r"\boldsymbol{\mathsf{x}}"),
+    ] {
+        let (out, diagnostics) = from_latex(source)
+            .unwrap()
+            .to_latex_with_diagnostics()
+            .unwrap();
+        assert_eq!(out, written);
+        assert_eq!(latex(&out), out);
+        assert_eq!(diagnostics.len(), usize::from(source != r"\mathsfup{x}"));
     }
 }

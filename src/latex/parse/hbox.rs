@@ -208,11 +208,16 @@ impl LatexCompactParser {
                 let mut content = SmallVec::new();
                 self.hbox_runs(inner, style, box_syntax, &mut content)?;
                 self.merge_hbox_text(&mut content);
-                if !content.is_empty() {
+                // An empty one is text still, with nothing in it.
+                let content = if content.is_empty() {
+                    let sid = self.arena.push_str("");
+                    self.arena.push_node(CompactNode::Text(style, sid))
+                } else {
                     let content = self.flatten_single(&content);
                     let color = self.arena.push_str(&color);
-                    nodes.push(self.arena.push_node(CompactNode::Color { color, content }));
-                }
+                    self.arena.push_node(CompactNode::Color { color, content })
+                };
+                nodes.push(content);
                 self.ensure_node_budget(remaining)?;
                 rest = remaining;
                 literal = rest;

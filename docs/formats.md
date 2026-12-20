@@ -57,8 +57,8 @@ does instead:
 | `\mathbin{\mathrm{mod}}`, `\mathrel{R}`, the relation `:` | `m:box` with `m:opEmu`, Word's operator emulation |
 | `{+}`, `{}` | the content alone |
 
-Reading that back gives function applications and groups which the source did
-not have. `OmmlOptions::with_atom_boxes` (`--omml-atom-boxes keep|omit` in the
+Reading that back gives function applications, groups and thin spaces which the
+source did not have, and `\mathbin` for `\mathrel`. `OmmlOptions::with_atom_boxes` (`--omml-atom-boxes keep|omit` in the
 CLI) chooses for any dialect. The spacing was measured in Word 2024; other
 versions and PowerPoint are not checked.
 
