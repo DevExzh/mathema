@@ -534,6 +534,9 @@ struct Emitter<'a> {
     /// without the objects that Office needs and the colors of their signs:
     /// each is a level more for a reader.
     crowded: bool,
+    /// Whether an operator that Office does not space has a box that makes it.
+    /// It is a level more, too, also in the signs that LaTeX has.
+    operator_boxes: bool,
     /// Whether the equation has sizes.
     sized: bool,
     /// Set when `node` is called for the node itself, its size applied.
@@ -606,6 +609,7 @@ impl<'a> Emitter<'a> {
             operands: 0,
             large_signs: false,
             crowded: false,
+            operator_boxes: false,
             base_pt: f64::from(crate::ast::attrs::DEFAULT_BASE_SIZE_PT),
             run_size: None,
             style,
@@ -642,6 +646,7 @@ impl<'a> Emitter<'a> {
             operands: 0,
             large_signs: false,
             crowded: false,
+            operator_boxes: false,
             base_pt: f64::from(crate::ast::attrs::DEFAULT_BASE_SIZE_PT),
             run_size: None,
             style,
@@ -914,6 +919,7 @@ impl<'a> Emitter<'a> {
             signs.after(&expr.arena, expr.arena.children(expr.roots), false, 0, 0);
         }
         self.crowded = deep || signs.typed && signs.crowded;
+        self.operator_boxes = !deep && !signs.crowded;
         let shallow = !self.atom_boxes && !deep;
         self.operands = if shallow && !self.crowded {
             MAX_OPERANDS
@@ -1696,22 +1702,24 @@ impl<'a> Emitter<'a> {
     /// Whether `id` is a relation that has its space from an `m:box`, which
     /// Word leaves out after punctuation and at the start of an argument.
     fn is_boxed_relation(&self, id: NodeId) -> bool {
-        match *self.arena.node(id) {
-            CompactNode::Symbol(SymbolKind::Relation, sid) => {
-                UNSPACED_BY_OFFICE.contains(&self.arena.str_val(sid))
-            },
-            CompactNode::MathAtom {
-                atom_type: MathAtomType::Rel,
-                content,
-            } => !self.spaced_by_office(content),
-            _ => false,
-        }
+        self.operator_boxes
+            && match *self.arena.node(id) {
+                CompactNode::Symbol(SymbolKind::Relation, sid) => {
+                    UNSPACED_BY_OFFICE.contains(&self.arena.str_val(sid))
+                },
+                CompactNode::MathAtom {
+                    atom_type: MathAtomType::Rel,
+                    content,
+                } => !self.spaced_by_office(content),
+                _ => false,
+            }
     }
 
     /// Whether a name stands alone after an atom, where TeX sets a thin space
     /// and Office none (`2\sin`).
     fn is_lone_operator(&self, id: NodeId) -> bool {
-        !matches!(self.style, MathStyle::Script | MathStyle::ScriptScript)
+        !self.crowded
+            && !matches!(self.style, MathStyle::Script | MathStyle::ScriptScript)
             && self.operator_head(id) == Some(Head::Name)
     }
 
@@ -2328,6 +2336,7 @@ impl<'a> Emitter<'a> {
             },
             CompactNode::Symbol(SymbolKind::BinaryOp | SymbolKind::Relation, sid)
                 if !self.atom_boxes
+                    && self.operator_boxes
                     && id != self.sole_sign
                     && UNSPACED_BY_OFFICE.contains(&self.arena.str_val(sid)) =>
             {
@@ -2787,7 +2796,7 @@ impl<'a> Emitter<'a> {
                 atom_type: MathAtomType::Bin | MathAtomType::Rel,
                 content,
             } if !self.atom_boxes && !writes_nothing(self.arena, content, false) => {
-                if self.spaced_by_office(content) {
+                if self.spaced_by_office(content) || !self.operator_boxes {
                     self.keeps_class();
                     self.node(content, fmt);
                 } else {
@@ -3342,40 +3351,111 @@ impl Signs {
                 SymbolKind::BinaryOp | SymbolKind::Relation | SymbolKind::Punctuation,
                 _,
             ) => outer,
-            CompactNode::Row(span) => {
-                self.after(arena, arena.children(span), weighted, outer, signs)
+            // A character that is no large sign here (`\char`∑`) is read as one.
+            CompactNode::Symbol(_, text)
+            | CompactNode::Identifier(text)
+            | CompactNode::Text(_, text)
+                if crate::ast::normalize::large_operator_char(arena.str_val(text)).is_some() =>
+            {
+                self.typed = true;
+                self.crowded |= signs >= MAX_SIGNS;
+                signs + 1
             },
+            // A group is an atom of the operand: what ends one in it does not
+            // end those that the group is in.
+            CompactNode::Row(span) => self
+                .after(arena, arena.children(span), weighted, signs, signs)
+                .max(signs),
             CompactNode::Styled(style, span) => {
                 let weighted = !matches!(style, TextStyle::Normal | TextStyle::Italic);
-                self.after(arena, arena.children(span), weighted, outer, signs)
+                self.after(arena, arena.children(span), weighted, signs, signs)
+                    .max(signs)
             },
-            CompactNode::Color { content, .. } => {
-                self.after_node(arena, content, weighted, outer, signs)
+            CompactNode::Color { content, .. } => self
+                .after_node(arena, content, weighted, signs, signs)
+                .max(signs),
+            CompactNode::Number(_)
+            | CompactNode::Identifier(_)
+            | CompactNode::Operator { .. }
+            | CompactNode::Symbol(..)
+            | CompactNode::Text(..)
+            | CompactNode::Space(_)
+            | CompactNode::Newline
+            | CompactNode::ColAlign(_)
+            | CompactNode::Rule { .. }
+            | CompactNode::StyleSwitch(_)
+            | CompactNode::SizeScale(_) => signs,
+            CompactNode::Middle(_) => outer,
+            // Lists: what follows the object is not in the signs of its list.
+            CompactNode::Fenced { content, .. } => {
+                self.after(arena, arena.children(content), weighted, signs, signs);
+                signs
             },
-            _ => {
-                let scripted = matches!(
-                    node,
-                    CompactNode::Subscript { .. }
-                        | CompactNode::Superscript { .. }
-                        | CompactNode::SubSup { .. }
-                        | CompactNode::Underscript { .. }
-                        | CompactNode::Overscript { .. }
-                        | CompactNode::UnderOver { .. }
-                );
-                let within = signs + usize::from(matches!(node, CompactNode::Nary { .. }));
-                self.crowded |= within > MAX_SIGNS;
-                let mut after = within;
-                crate::ast::for_each_compact_child(arena, node, |child| {
-                    let end = self.after_node(arena, child, weighted, within, within);
-                    // The signs of a base are around what follows it. Those of
-                    // a script are not, but counting them does no harm.
-                    if scripted {
-                        after = after.max(end);
-                    }
-                });
-                after
+            // The cells of an aligned row are one list in the output.
+            CompactNode::Array {
+                cells, num_cols, ..
+            } => {
+                for row in arena.children(cells).chunks(usize::from(num_cols).max(1)) {
+                    self.after(arena, row, weighted, signs, signs);
+                }
+                signs
             },
+            // It is written as its name and its arguments, without an object.
+            CompactNode::UndefinedCommand { arguments, .. } => {
+                self.after(arena, arena.children(arguments), weighted, signs, signs)
+            },
+            // Objects with arguments of their own.
+            CompactNode::Fraction { .. }
+            | CompactNode::Sqrt(_)
+            | CompactNode::Root { .. }
+            | CompactNode::Accent { .. } => {
+                self.within(arena, node, weighted, signs);
+                signs
+            },
+            CompactNode::Nary { .. } => {
+                // What follows is in its body, too.
+                self.crowded |= signs >= MAX_SIGNS;
+                self.within(arena, node, weighted, signs + 1)
+            },
+            // The signs of a base, or of content that may be written without
+            // an object, are around what follows. Those of a script are not,
+            // but counting them does no harm.
+            CompactNode::Subscript { .. }
+            | CompactNode::Superscript { .. }
+            | CompactNode::SubSup { .. }
+            | CompactNode::PreScripts { .. }
+            | CompactNode::Overscript { .. }
+            | CompactNode::Underscript { .. }
+            | CompactNode::UnderOver { .. }
+            | CompactNode::AlignedCell { .. }
+            | CompactNode::SpannedCell { .. }
+            | CompactNode::StructuredOperator { .. }
+            | CompactNode::MathAtom { .. }
+            | CompactNode::MathChoice { .. }
+            | CompactNode::Phantom(..)
+            | CompactNode::Reflect { .. }
+            | CompactNode::Boxed { .. }
+            | CompactNode::Actuarial { .. }
+            | CompactNode::Cancel { .. }
+            | CompactNode::Scaled { .. }
+            | CompactNode::RaiseBox { .. } => self.within(arena, node, weighted, signs),
         }
+    }
+
+    /// Go through each child of a node, which are all in `signs`. Returns the
+    /// most signs that one of them leaves around what follows it.
+    fn within(
+        &mut self,
+        arena: &AstArena,
+        node: &CompactNode,
+        weighted: bool,
+        signs: usize,
+    ) -> usize {
+        let mut most = signs;
+        crate::ast::for_each_compact_child(arena, node, |child| {
+            most = most.max(self.after_node(arena, child, weighted, signs, signs));
+        });
+        most
     }
 }
 

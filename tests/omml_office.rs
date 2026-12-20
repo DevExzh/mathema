@@ -591,6 +591,14 @@ fn deep_chains_of_signs_read_back() {
             "</msqrt>",
         ),
         ("", SUM, "<mrow><mo>(</mo><mo>+</mo>", "<mo>)</mo></mrow>"),
+        ("<mfenced><mrow>", SUM, "", "</mrow></mfenced>"),
+        ("<mfenced>", SUM, "", "</mfenced>"),
+        (
+            "<mtable><mtr><mtd>",
+            SUM,
+            "</mtd><mtd>",
+            "</mtd></mtr></mtable>",
+        ),
     ];
     let word = &dialects()[1];
     std::thread::scope(|scope| {
@@ -661,6 +669,65 @@ fn deep_colored_signs_read_back() {
     }
 }
 
+/// The signs of every list are in one another, and the box of an operator is
+/// a level, too.
+#[test]
+fn deep_fences_and_boxes_read_back() {
+    let omit = OmmlOptions::default().with_atom_boxes(OmmlAtomBoxes::Omit);
+    for options in dialects()[1..].iter().chain([&omit]) {
+        let check = |case: &str, parsed: mathema::ConvertResult| {
+            let (omml, _) = parsed.to_omml_with_options(options).unwrap();
+            let read = from_omml(&omml).unwrap_or_else(|error| panic!("{case}: {error}"));
+            assert!(read.to_latex().is_ok(), "{case}");
+            assert!(read.to_mathml().is_ok(), "{case}");
+            assert!(read.to_omml_with_options(options).is_ok(), "{case}");
+        };
+        for (signs, depth) in [(8, 15), (24, 6), (60, 4)] {
+            let mathml = format!(
+                r#"<math xmlns="http://www.w3.org/1998/Math/MathML">{}<mi>x</mi>{}</math>"#,
+                format!("<mfenced><mrow>{}", "<mo>∑</mo>".repeat(signs)).repeat(depth),
+                "</mrow></mfenced>".repeat(depth)
+            );
+            check(
+                &format!("{signs} in {depth} fences"),
+                mathema::from_mathml(&mathml).unwrap(),
+            );
+        }
+        let chain = format!(
+            "<mi>a</mi><mo>+</mo>{}<mi>sin</mi><mrow>",
+            "<mo>∑</mo>".repeat(4)
+        );
+        let mathml = format!(
+            r#"<math xmlns="http://www.w3.org/1998/Math/MathML">{}<mi>x</mi>{}</math>"#,
+            chain.repeat(36),
+            "</mrow>".repeat(36)
+        );
+        check(
+            "a sum in each argument",
+            mathema::from_mathml(&mathml).unwrap(),
+        );
+        let level = format!(
+            r#"<m:nary><m:naryPr><m:chr m:val="∑"/></m:naryPr><m:sub/><m:sup/><m:e>{}</m:e></m:nary><m:rad><m:deg/><m:e>"#,
+            "<m:r><m:t>∑</m:t></m:r>".repeat(4)
+        );
+        let omml = format!(
+            r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">{}<m:r><m:t>x</m:t></m:r>{}</m:oMath>"#,
+            level.repeat(20),
+            "</m:e></m:rad>".repeat(20)
+        );
+        check("signs in the body of a sum", from_omml(&omml).unwrap());
+        for (open, depth) in [
+            (r"\sum\sum\sum\mathrel{", 28),
+            (r"\sin\sum\sum\sum\mathrel{", 22),
+            (r"\sum\sum\sum\sum\sum\sum\sum\sum\mathrel{", 14),
+            (r"\char`∑ \char`∑ \char`∑ \char`∑ \mathbin{", 28),
+        ] {
+            let latex = format!("{}x{}", open.repeat(depth), "}".repeat(depth));
+            check(&format!("{depth} of {open}"), from_latex(&latex).unwrap());
+        }
+    }
+}
+
 /// The colors of drawn parts do not depend on the boxes of atoms.
 #[test]
 fn atom_boxes_keep_colors() {
@@ -693,12 +760,41 @@ fn crowded_formulas_have_no_colored_parts() {
                 .unwrap();
             check_schema(&omml);
             assert_eq!(omml.contains("<m:ctrlPr>"), colored, "{omml}");
+            assert!(!omml.contains("<m:fPr></m:fPr>"), "{omml}");
             let lost = diagnostics
                 .iter()
                 .any(|d| d.message.contains("OMML output colors text runs only"));
             assert_eq!(lost, !colored, "{omml}");
             assert!(omml.contains(r#"<w:color w:val="FF0000"/>"#), "{omml}");
         }
+    }
+    // The color of a frame alone is lost with a warning, too.
+    for (depth, lost) in [(1, false), (66, true)] {
+        let latex = format!(
+            r"{}\fcolorbox{{red}}{{white}}{{$a$}}{}",
+            r"\sqrt{".repeat(depth),
+            "}".repeat(depth)
+        );
+        let (omml, diagnostics) = from_latex(&latex)
+            .unwrap()
+            .to_omml_with_options(word)
+            .unwrap();
+        assert_eq!(omml.contains("FF0000"), !lost, "{omml}");
+        let warned = diagnostics
+            .iter()
+            .any(|d| d.message.contains("no background or border color"));
+        assert_eq!(warned, lost, "{diagnostics:?}");
+    }
+    // A name after an atom has no thin space of its own.
+    for (signs, spaces) in [("", 1), (chain.as_str(), 0)] {
+        let mathml = format!(
+            r#"<math xmlns="http://www.w3.org/1998/Math/MathML">{signs}<mi>a</mi><mi>sin</mi></math>"#
+        );
+        let (omml, _) = mathema::from_mathml(&mathml)
+            .unwrap()
+            .to_omml_with_options(word)
+            .unwrap();
+        assert_eq!(omml.matches('\u{2009}').count(), spaces, "{omml}");
     }
     // LaTeX has its signs with their operands, which are no chain of symbols.
     let latex = format!(r"\sin x + {} x", r"\sum ".repeat(26));

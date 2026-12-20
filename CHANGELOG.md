@@ -48,8 +48,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is large in Word (`m:nary`). It was a run, which Word shows small. The signs
   stay runs in a formula that has a font size, a bold sign, more than 32
   levels or more than 24 signs in one another. With that many, or
-  more than 64 levels, it is written as before: without `m:func` and the colors
-  of drawn parts, so that it can be read.
+  more than 64 levels, it is written as before, so that it can be read:
+  without `m:func`, `m:opEmu` and the colors of drawn parts.
 - The OMML reader joins the parts of a function's name that Word split into runs
   when they have a color, too.
 - `\overrightarrow` and the other arrows over a base are not drawn through it in
