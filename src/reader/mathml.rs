@@ -3041,7 +3041,7 @@ impl<'a> MathmlCompactParser<'a> {
     ) -> NodeId {
         let class = crate::unicode::operators::mo_class(text);
         let mut kind = class.kind;
-        let name = text.trim();
+        let name = crate::unicode::operators::trim_operator(text);
         // Multi-letter operator tokens and explicitly named operators
         // are distinct from ordinary identifiers in <mi>.
         let mark_fences = self.fence_depth == Some(self.depth);
@@ -4993,7 +4993,7 @@ impl<'a> MathmlCompactParser<'a> {
                 Some(self.make_script_pair(base, sub, sup))
             },
             CompactNode::Symbol(SymbolKind::LargeOp, sid) => {
-                let text = self.arena.str_val(sid).trim();
+                let text = crate::unicode::operators::trim_operator(self.arena.str_val(sid));
                 let op = text.chars().next()?;
                 if text.len() != op.len_utf8() {
                     return None;

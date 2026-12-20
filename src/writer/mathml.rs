@@ -3784,7 +3784,7 @@ fn is_identifier_function(name: &str, limits: LimitStyle, scripted: bool, plain:
     let mut chars = name.chars();
     let readable = match (chars.next(), chars.next()) {
         (Some(first), None) => plain && has_math_italic(first) && !is_lone_greek_capital(name),
-        (Some(_), Some(_)) => name.trim() == name,
+        (Some(_), Some(_)) => crate::unicode::operators::trim_operator(name) == name,
         (None, _) => false,
     };
     limits && readable
@@ -3851,6 +3851,11 @@ enum Beside {
 }
 
 fn beside_symbol(kind: SymbolKind, text: &str) -> Beside {
+    let kind = if xml_chars::has_non_xml_char(text) {
+        read_back_kind(kind, text)
+    } else {
+        kind
+    };
     match kind {
         SymbolKind::Ordinary | SymbolKind::Alphabetic | SymbolKind::Fence => Beside::Operand,
         SymbolKind::Close => Beside::Close,
@@ -4279,11 +4284,12 @@ fn is_known_function_name(name: &str) -> bool {
     // The longest name has 13 letters.
     let mut key = [0u8; 16];
     let mut len = 0;
-    for ch in name.chars().filter(|ch| !ch.is_whitespace()) {
+    let is_part = |ch: &char| !crate::unicode::operators::is_written_space(*ch);
+    for ch in name.chars().filter(is_part) {
         if !ch.is_ascii() {
             let letters = || {
                 name.chars()
-                    .filter(|ch| !ch.is_whitespace())
+                    .filter(is_part)
                     .map(|ch| ch.to_ascii_lowercase())
             };
             return NAMES.iter().any(|known| letters().eq(known.chars()));
@@ -4379,8 +4385,22 @@ fn applied_identifier(text: &str) -> Applied {
     }
 }
 
-fn applied_symbol(kind: SymbolKind) -> Applied {
+/// The class the `<mo>` of a symbol reads back with. A binary operator,
+/// relation or punctuation whose text no marker can give that class
+/// (`<mo separator="true">(</mo>`) has the class of its text.
+fn read_back_kind(kind: SymbolKind, text: &str) -> SymbolKind {
     match kind {
+        SymbolKind::BinaryOp | SymbolKind::Relation | SymbolKind::Punctuation
+            if symbol_marker(kind, text).is_none() =>
+        {
+            crate::unicode::operators::mo_class(text).kind
+        },
+        _ => kind,
+    }
+}
+
+fn applied_symbol(kind: SymbolKind, text: &str) -> Applied {
+    match read_back_kind(kind, text) {
         SymbolKind::Alphabetic => Applied::Operand,
         SymbolKind::Close => Applied::Close,
         SymbolKind::BinaryOp | SymbolKind::Relation | SymbolKind::Punctuation => Applied::Ends,
@@ -4433,7 +4453,7 @@ pub(crate) fn applied_fast(arena: &AstArena, id: NodeId) -> Applied {
         CompactNode::Fenced { open, close, .. } => {
             applied_fence(arena.str_val(open), arena.str_val(close))
         },
-        CompactNode::Symbol(kind, _) => applied_symbol(kind),
+        CompactNode::Symbol(kind, text) => applied_symbol(kind, arena.str_val(text)),
         CompactNode::MathAtom { atom_type, content } => {
             let written_as_content = match *arena.node(content) {
                 CompactNode::Operator { name, limits } => {
@@ -4512,7 +4532,7 @@ fn applied_heap(node: &MathNode) -> Applied {
         MathNode::StyleSwitch(_) | MathNode::SizeSwitch(_) => Applied::Switch,
         MathNode::Row(children) if children.is_empty() => Applied::Switch,
         MathNode::Fenced { open, close, .. } => applied_fence(open, close),
-        MathNode::Symbol(kind, _) => applied_symbol(*kind),
+        MathNode::Symbol(kind, text) => applied_symbol(*kind, text),
         MathNode::MathAtom { atom_type, content } => {
             let written_as_content = match &**content {
                 MathNode::Operator(attr) => {
@@ -4869,7 +4889,7 @@ where
 }
 
 fn single_operator_char(text: &str) -> Option<char> {
-    let text = text.trim();
+    let text = crate::unicode::operators::trim_operator(text);
     let ch = text.chars().next()?;
     (text.len() == ch.len_utf8()).then_some(ch)
 }

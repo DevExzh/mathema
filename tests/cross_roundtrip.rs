@@ -450,3 +450,62 @@ fn size_limit_before_settling_is_no_growth() {
     assert_eq!(settled_at(&trace.outputs), Some(3), "{trace:?}");
     assert!(fault(route, &trace).is_none());
 }
+
+/// An operator is of one class on every read, so it and the function beside
+/// it are marked the same every time: where XML cannot carry its text, and
+/// where its class is not that of its text.
+#[test]
+fn functions_beside_operators_of_any_text_are_marked_alike() {
+    const PARTS: [&str; 12] = [
+        "\u{B}", "\u{C}", "\u{1}", "+", "&gt;", "(", ")", ",", "\u{222B}", "\u{2248}", "\u{22D2}",
+        " ",
+    ];
+    // Plain MathML of the first and the last two settles at once.
+    const ATTRIBUTES: [&str; 7] = [
+        "",
+        " separator=\"true\"",
+        " largeop=\"true\"",
+        " data-mjx-texclass=\"REL\"",
+        " data-mjx-texclass=\"ORD\"",
+        " data-mjx-texclass=\"OP\"",
+        " data-mathema-operator=\"name\"",
+    ];
+    let plain = mathema::Config::default().with_strictness(mathema::Strictness::Lenient);
+    let intent = plain.with_function_intent(true);
+    let write = |source: &str, config: &mathema::Config| {
+        let read = mathema::from_mathml_with(source, config).unwrap();
+        read.to_mathml().unwrap()
+    };
+    let function =
+        "<mi style=\"margin-inline-end:0.1667em\" data-mathema-operator=\"name\">foo</mi>";
+    let (mut marked, mut unsettled) = (0, Vec::new());
+    for len in 0..=2_u32 {
+        for mut code in 0..PARTS.len().pow(len) {
+            let mut text = String::new();
+            for _ in 0..len {
+                text.push_str(PARTS[code % PARTS.len()]);
+                code /= PARTS.len();
+            }
+            for (at, attribute) in ATTRIBUTES.iter().enumerate() {
+                let operator = format!("<mo{attribute}>{text}</mo>");
+                for source in [
+                    format!("<math><mrow>{function}<mi>x</mi>{operator}</mrow></math>"),
+                    format!("<math><mrow>{operator}{function}<mi>x</mi></mrow></math>"),
+                ] {
+                    let once = write(&source, &plain);
+                    let settles = write(&once, &plain) == once;
+                    let first = write(&source, &intent);
+                    let second = write(&first, &intent);
+                    marked += usize::from(first.contains("intent="));
+                    let must_settle = matches!(at, 0 | 5..);
+                    if must_settle && !settles || settles && second != first {
+                        unsettled.push((source, settles, first, second));
+                    }
+                }
+            }
+        }
+    }
+    assert!(marked > 100, "{marked}");
+    let few = &unsettled[..unsettled.len().min(8)];
+    assert!(unsettled.is_empty(), "{}: {few:#?}", unsettled.len());
+}

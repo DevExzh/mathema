@@ -64,6 +64,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to OMML as an empty one, as it is read back, unless `m:box` elements for atom
   classes are omitted. Numbers or texts after a U+2061 that is itself the
   argument of one before it join at once instead of when they are read back.
+- MathML: an operator whose text holds a character XML cannot carry is classed
+  by what is written for it, with U+FFFD for that character. A vertical tab or
+  form feed was taken for a space, and the operator got another class or class
+  marker when it was read back.
+- MathML: with `Config::function_intent`, a function beside an operator whose
+  class MathML cannot give its text (`<mo separator="true">(</mo>`) is marked as
+  an application exactly where it is when that MathML is read back.
 - `\overrightarrow` and the other arrows over a base are not drawn through it in
   Word.
 - `\mathsfup`, `\mathbfsfup` and `\mathbfsfit` are sans-serif, and LaTeX output keeps

@@ -3,6 +3,9 @@
 //! Spacing values are multiples of 1/18 em, matching the MathML specification:
 //!   0 = 0em, 3 = thinmathspace (3/18em), 4 = mediummathspace, 5 = thickmathspace
 
+use std::borrow::Cow;
+
+use crate::writer::xml_chars;
 use phf::phf_map;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -388,6 +391,28 @@ pub(crate) struct MoClass {
     pub kind: crate::ast::SymbolKind,
 }
 
+/// `text` of an `<mo>` as the MathML writer writes it: with U+FFFD for each
+/// character XML cannot carry. What class an operator has is judged by this,
+/// so that it is the same when the operator is read back.
+fn as_written(text: &str) -> Cow<'_, str> {
+    if xml_chars::has_non_xml_char(text) {
+        Cow::Owned(xml_chars::replace_non_xml_chars(text.into()))
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
+/// Whether `ch` is a space in MathML. U+000B and U+000C are none, as they are
+/// [written](as_written) as U+FFFD.
+pub(crate) fn is_written_space(ch: char) -> bool {
+    ch.is_whitespace() && xml_chars::is_xml_char(ch)
+}
+
+/// `text` of an `<mo>` without the [spaces](is_written_space) around it.
+pub(crate) fn trim_operator(text: &str) -> &str {
+    text.trim_matches(is_written_space)
+}
+
 /// Resolve the default class of `<mo>` text. A lone glyph outside the operator
 /// list takes its operator class from the symbol table (`≨` is a relation, `⋒`
 /// a binary operator), so `<mo>` keeps operator spacing in TeX output. A
@@ -396,6 +421,7 @@ pub(crate) struct MoClass {
 /// operator) is that relation again.
 pub(crate) fn mo_class(text: &str) -> MoClass {
     use crate::ast::SymbolKind;
+    let text = &*as_written(text);
     let listed = listed_mo_kind(text);
     // A listed glyph, the common case, is shorter than any compound: trim
     // only past it.
@@ -494,6 +520,7 @@ pub(crate) fn mo_texclass_overrides(
     marked: crate::ast::SymbolKind,
 ) -> bool {
     use crate::ast::SymbolKind;
+    let text = as_written(text);
     let text = text.trim();
     if single_char(text).is_none() {
         return class.kind == SymbolKind::Relation && is_compound_relation(text)
@@ -529,6 +556,7 @@ pub(crate) fn has_operator_name_spaces(lspace: Option<&str>, rspace: Option<&str
 /// package composes (`≈∶` as `∶≈`) is ordinary whichever glyph comes first,
 /// unless that glyph makes it a bracket or fence.
 pub(crate) fn mo_zero_spacing_is_ordinary(text: &str, class: MoClass) -> bool {
+    let text = as_written(text);
     let text = text.trim();
     if class.listed.is_none() {
         return true;
@@ -575,6 +603,7 @@ pub(crate) fn texclass_kind(name: &str) -> Option<crate::ast::SymbolKind> {
 /// (`≈≈` and `..` as binary operators), not by the first glyph the list has.
 pub(crate) fn mo_texclass_marker(text: &str, kind: crate::ast::SymbolKind) -> Option<&'static str> {
     let marker = texclass_name(kind)?;
+    let text = &*as_written(text);
     let class = mo_class(text);
     let unmarked = class.kind == kind && !is_glyph_run(text);
     if unmarked || !mo_texclass_overrides(text, class, kind) {
@@ -735,6 +764,57 @@ fn listed_mo_kind(text: &str) -> Option<crate::ast::SymbolKind> {
 
 #[cfg(test)]
 mod tests {
+    /// The class of every text of up to four characters, and what changes or
+    /// marks it, are those of what the MathML writer writes for it.
+    #[test]
+    fn an_operator_keeps_its_class_where_xml_cannot_carry_its_text() {
+        use crate::ast::SymbolKind;
+        const CHARS: [char; 14] = [
+            '\u{B}', '\u{C}', '\u{1}', '\u{FFFF}', ' ', '\u{A0}', '+', '>', '(', '|', ',', 'i',
+            '\u{222B}', '\u{2248}',
+        ];
+        for len in 1..=4_u32 {
+            for mut code in 0..CHARS.len().pow(len) {
+                let text: String = (0..len)
+                    .map(|_| {
+                        let ch = CHARS[code % CHARS.len()];
+                        code /= CHARS.len();
+                        ch
+                    })
+                    .collect();
+                let written = crate::writer::xml_chars::replace_non_xml_chars(text.clone());
+                let class = mo_class(&text);
+                assert_eq!(class, mo_class(&written), "{text:?}");
+                assert_eq!(
+                    mo_zero_spacing_is_ordinary(&text, class),
+                    mo_zero_spacing_is_ordinary(&written, class),
+                    "{text:?}"
+                );
+                for kind in [
+                    SymbolKind::Ordinary,
+                    SymbolKind::BinaryOp,
+                    SymbolKind::Relation,
+                    SymbolKind::Open,
+                    SymbolKind::Close,
+                    SymbolKind::Punctuation,
+                    SymbolKind::LargeOp,
+                    SymbolKind::Fence,
+                ] {
+                    assert_eq!(
+                        mo_texclass_overrides(&text, class, kind),
+                        mo_texclass_overrides(&written, class, kind),
+                        "{text:?} {kind:?}"
+                    );
+                    assert_eq!(
+                        mo_texclass_marker(&text, kind),
+                        mo_texclass_marker(&written, kind),
+                        "{text:?} {kind:?}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn compound_relations_are_the_packages_relations_of_several_glyphs() {
         use crate::ast::SymbolKind;
