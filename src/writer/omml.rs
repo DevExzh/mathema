@@ -525,6 +525,9 @@ struct Emitter<'a> {
     /// before (`\log\sin x`): none where their objects could make the output
     /// too deep to read.
     operands: u8,
+    /// Whether a large sign that is a symbol alone is an `m:nary`, which is
+    /// what makes it large in Office. In a deep expression it stays a run.
+    large_signs: bool,
     /// Whether the equation has sizes.
     sized: bool,
     /// Set when `node` is called for the node itself, its size applied.
@@ -595,6 +598,7 @@ impl<'a> Emitter<'a> {
             host: options.run_properties,
             atom_boxes: options.keeps_atom_boxes(),
             operands: 0,
+            large_signs: false,
             base_pt: f64::from(crate::ast::attrs::DEFAULT_BASE_SIZE_PT),
             run_size: None,
             style,
@@ -629,6 +633,7 @@ impl<'a> Emitter<'a> {
             host: options.run_properties,
             atom_boxes: options.keeps_atom_boxes(),
             operands: 0,
+            large_signs: false,
             base_pt: f64::from(crate::ast::attrs::DEFAULT_BASE_SIZE_PT),
             run_size: None,
             style,
@@ -895,6 +900,7 @@ impl<'a> Emitter<'a> {
         let shallow = !self.atom_boxes
             && crate::ast::validate_read_depth(&expr.arena, expr.roots, MAX_OPERAND_DEPTH).is_ok();
         self.operands = if shallow { MAX_OPERANDS } else { 0 };
+        self.large_signs = shallow;
         if expr.meta.is_none() && !expr.arena.has_sizes() {
             self.sized = false;
             self.run_size = None;
@@ -1317,21 +1323,6 @@ impl<'a> Emitter<'a> {
             }
             let Some(&(last_apply, last_arg)) = chain.last() else {
                 self.preceded = preceded || written;
-                if !self.atom_boxes
-                    && let Some(dots) = ids.get(i..i + 3)
-                    && crate::ast::normalize::is_idotsint_ids(arena, dots)
-                {
-                    let end = self.operand_end(ids, i + 2);
-                    self.followed = followed || end < ids.len();
-                    let operands = self.operands;
-                    self.operands = operands.saturating_sub(1);
-                    let none = (NodeId::NONE, NodeId::NONE);
-                    self.dots_integral_nary(dots, none, &ids[i + 3..end], fmt);
-                    self.operands = operands;
-                    (spaced, punctuated, written) = (true, false, true);
-                    i = end;
-                    continue;
-                }
                 let end = if self.atom_boxes {
                     i + 1
                 } else {
@@ -1419,6 +1410,7 @@ impl<'a> Emitter<'a> {
         let arena = self.arena;
         if matches!(*arena.node(id), CompactNode::Nary { .. })
             || movable_integral(arena, id).is_some()
+            || self.large_sign(id).is_some()
             || self.dots_integral(id).is_some()
         {
             return Some(Head::Nary);
@@ -1429,6 +1421,8 @@ impl<'a> Emitter<'a> {
         let mut at = id;
         loop {
             at = match *arena.node(at) {
+                // An `m:nary` in a color or a style has its space already.
+                CompactNode::Symbol(..) if self.large_sign(at).is_some() => return None,
                 CompactNode::Operator { .. }
                 | CompactNode::StructuredOperator { .. }
                 | CompactNode::Symbol(..)
@@ -1452,10 +1446,41 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// The n-ary operator, without a body, that Office gets for a large sign
+    /// which is a symbol, and for its scripts: readers of other formats than
+    /// LaTeX have such signs, and those of a run are small.
+    fn large_sign(&self, id: NodeId) -> Option<CompactNode> {
+        if !self.large_signs {
+            return None;
+        }
+        let none = NodeId::NONE;
+        let (base, sub, sup, limits) = match *self.arena.node(id) {
+            CompactNode::Symbol(..) => (id, none, none, LimitStyle::Default),
+            CompactNode::Subscript { base, sub } => (base, sub, none, LimitStyle::SubSup),
+            CompactNode::Superscript { base, sup } => (base, none, sup, LimitStyle::SubSup),
+            CompactNode::SubSup { base, sub, sup } => (base, sub, sup, LimitStyle::SubSup),
+            _ => return None,
+        };
+        let CompactNode::Symbol(SymbolKind::LargeOp, sid) = *self.arena.node(base) else {
+            return None;
+        };
+        // The size of a sign with scripts is not that of the scripts.
+        if base != id && self.arena.attrs(base).is_some() {
+            return None;
+        }
+        Some(CompactNode::Nary {
+            op: crate::ast::normalize::large_operator_char(self.arena.str_val(sid))?,
+            sub,
+            sup,
+            body: none,
+            limits,
+        })
+    }
+
     /// The signs and the scripts of an `\idotsint`, which Office gets as two
     /// integrals.
     fn dots_integral(&self, id: NodeId) -> Option<(&'a [NodeId], NodeId, NodeId)> {
-        if self.atom_boxes {
+        if !self.large_signs {
             return None;
         }
         let (base, sub, sup) = match *self.arena.node(id) {
@@ -2137,7 +2162,9 @@ impl<'a> Emitter<'a> {
         // MathML reads a scriptless sum as a symbol. As an application
         // head it has the same empty body as the LaTeX reader's sum.
         let mut node = *self.arena.node(id);
-        if id == self.application_head
+        if let Some(sign) = self.large_sign(id) {
+            node = sign;
+        } else if id == self.application_head
             && let CompactNode::Symbol(SymbolKind::LargeOp, sid) = node
             && let Some(op) = crate::ast::normalize::large_operator_char(self.arena.str_val(sid))
         {

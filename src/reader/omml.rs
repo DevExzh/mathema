@@ -2906,9 +2906,38 @@ impl<'i> Parser<'i> {
             }));
         }
         self.close_trailing_operator(name);
+        self.small_integral(name);
         let apply = self.symbol(SymbolKind::Ordinary, FUNCTION_APPLICATION);
         let span = checked_span(&mut self.arena, &[name, apply, arg])?;
         Ok(self.arena.push_node(CompactNode::Row(span)))
+    }
+
+    /// An integral sign in a run, as the name of a function, is the writer's
+    /// `\smallint`: a large one would be an `m:nary`.
+    fn small_integral(&mut self, mut name: NodeId) {
+        loop {
+            name = match *self.arena.node(name) {
+                CompactNode::Color { content, .. } => content,
+                CompactNode::Subscript { base, .. }
+                | CompactNode::Superscript { base, .. }
+                | CompactNode::SubSup { base, .. }
+                | CompactNode::Underscript { base, .. }
+                | CompactNode::Overscript { base, .. }
+                | CompactNode::UnderOver { base, .. } => base,
+                CompactNode::Symbol(SymbolKind::LargeOp, sid) if self.arena.str_val(sid) == "∫" =>
+                {
+                    let content = self
+                        .arena
+                        .push_node(CompactNode::Symbol(SymbolKind::Ordinary, sid));
+                    *self.arena.node_mut_in_place(name) = CompactNode::MathAtom {
+                        atom_type: MathAtomType::Op,
+                        content,
+                    };
+                    return;
+                },
+                _ => return,
+            }
+        }
     }
 
     /// Give the n-ary operator a function's name ends with, when its `m:e`

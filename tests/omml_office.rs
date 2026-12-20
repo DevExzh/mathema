@@ -444,3 +444,136 @@ fn an_operand_in_a_name_is_no_name() {
         "{omml}"
     );
 }
+
+/// A large sign is large in Word wherever it is: in a run it would be small,
+/// and one beside an `m:nary` another size.
+#[test]
+fn every_large_sign_is_an_nary() {
+    let math = |content: &str| {
+        format!(
+            r#"<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">{content}</math>"#
+        )
+    };
+    let int = "<mo>∫</mo>";
+    for content in [
+        format!("<mrow>{int}{int}</mrow><mi>b</mi>"),
+        format!("<mrow>{int}{int}{int}</mrow><mi>b</mi>"),
+        format!("<munder><mrow>{int}{int}</mrow><mi>D</mi></munder><mi>f</mi>"),
+        format!("<msub><mrow>{int}{int}</mrow><mi>D</mi></msub><mi>f</mi>"),
+        format!("<mrow>{int}<mo>…</mo>{int}</mrow><mi>b</mi>"),
+        format!("{int}<mo>⋯</mo>{int}<mi>b</mi>"),
+        "<mi>b</mi><mo>∑</mo><mo>=</mo><mi>b</mi><mo>∑</mo><mi>b</mi>".to_owned(),
+        format!("<mfrac><mrow>{int}<mi>b</mi></mrow>{int}</mfrac>"),
+        format!(r#"<mstyle mathcolor="red">{int}</mstyle><mi>b</mi>"#),
+        format!("<msubsup>{int}<mn>0</mn><mn>1</mn></msubsup>"),
+    ] {
+        let parsed = mathema::from_mathml(&math(&content)).unwrap();
+        let signs = content.matches(['∫', '∑']).count();
+        for options in &dialects()[1..] {
+            let (omml, _) = parsed.to_omml_with_options(options).unwrap();
+            check_schema(&omml);
+            assert_eq!(omml.matches("<m:nary>").count(), signs, "{content}: {omml}");
+            assert!(
+                !omml.contains("<m:t>∫") && !omml.contains("<m:t>∑"),
+                "{omml}"
+            );
+        }
+    }
+    // As scripts of the sign, not of a box around it.
+    let omml = format!(
+        r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:sSub><m:e><m:r><m:t>∑</m:t></m:r></m:e><m:sub><m:r><m:t>i</m:t></m:r></m:sub></m:sSub><m:r><m:t>{}</m:t></m:r></m:oMath>"#,
+        "b=c"
+    );
+    let (word, _) = from_omml(&omml)
+        .unwrap()
+        .to_omml_with_options(&dialects()[1])
+        .unwrap();
+    assert!(word.contains(r#"<m:limLoc m:val="subSup"/>"#), "{word}");
+    assert!(!word.contains("<m:sSub>"), "{word}");
+}
+
+/// What is written reads back as deep as pure OMML does.
+#[test]
+fn deep_operators_read_back() {
+    for (before, after) in [
+        (r"\idotsint_{", "}"),
+        (r"\idotsint\sqrt{", "}"),
+        (r"\int_{", "}"),
+    ] {
+        for depth in [10, 30, 43, 44, 60, 61, 62, 63, 64, 65, 66, 100, 125] {
+            let latex = format!("{}x{}", before.repeat(depth), after.repeat(depth));
+            let Ok(parsed) = from_latex(&latex) else {
+                continue;
+            };
+            let [pure, word, drawing] = dialects();
+            let reads = |options: &mathema::OmmlOptions| {
+                parsed
+                    .to_omml_with_options(options)
+                    .is_ok_and(|(omml, _)| from_omml(&omml).is_ok())
+            };
+            if reads(&pure) {
+                assert!(reads(&word) && reads(&drawing), "{before} {depth}");
+            }
+        }
+    }
+}
+
+#[test]
+fn dots_integrals_have_one_operand_and_one_color() {
+    let word = |latex: &str| {
+        let parsed = from_latex(latex).unwrap();
+        parsed.to_omml_with_options(&dialects()[1]).unwrap().0
+    };
+    for latex in [r"\idotsint\int x", r"\idotsint_{\int} x"] {
+        assert_eq!(word(latex).matches("<m:t>x</m:t>").count(), 1, "{latex}");
+    }
+    let red = word(r"\textcolor{red}{\idotsint x}");
+    assert_eq!(red.matches("<m:nary>").count(), 2, "{red}");
+    assert_eq!(
+        red.matches(r#"<w:color w:val="FF0000"/>"#).count(),
+        4,
+        "{red}"
+    );
+}
+
+/// Parts of a name in different sizes are not one name.
+#[test]
+fn name_parts_of_different_sizes_stay_apart() {
+    let part = |t: &str, size: u32| {
+        format!(
+            r#"<m:r><m:rPr><m:sty m:val="p"/></m:rPr><w:rPr><w:color w:val="FF0000"/><w:sz w:val="{size}"/></w:rPr><m:t>{t}</m:t></m:r>"#
+        )
+    };
+    let read = |first: u32, second: u32| {
+        let omml = format!(
+            r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><m:func><m:fName>{}{}</m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func></m:oMath>"#,
+            part("si", first),
+            part("n", second)
+        );
+        from_omml(&omml).unwrap().to_latex().unwrap()
+    };
+    assert!(read(20, 20).contains(r"\sin"), "{}", read(20, 20));
+    assert!(!read(40, 20).contains(r"\sin"), "{}", read(40, 20));
+}
+
+/// `\smallint` stays small when Word's OMML is read and written again.
+#[test]
+fn a_small_integral_stays_small() {
+    for latex in [
+        r"\smallint x",
+        r"\smallint_a^b x",
+        r"\textcolor{red}{\smallint x}",
+    ] {
+        for options in &dialects()[1..] {
+            let (omml, _) = from_latex(latex)
+                .unwrap()
+                .to_omml_with_options(options)
+                .unwrap();
+            assert!(!omml.contains("m:nary"), "{latex}: {omml}");
+            let read = from_omml(&omml).unwrap();
+            assert!(read.to_latex().unwrap().contains(r"\smallint"), "{latex}");
+            let (again, _) = read.to_omml_with_options(options).unwrap();
+            assert_eq!(again, omml, "{latex}");
+        }
+    }
+}

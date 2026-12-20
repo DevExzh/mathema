@@ -47,10 +47,14 @@ impl Generator {
         format!("<m:r>{style}[r{place}]<m:t>{text}</m:t></m:r>")
     }
 
-    /// `text` in one run, or in two.
+    /// `text` in one run, in two, or in one for each character.
     fn split(&mut self, text: &str, upright: bool) -> String {
         let place = self.place();
-        match self.below(3) {
+        match self.below(4) {
+            3 => text
+                .chars()
+                .map(|c| self.run(c.encode_utf8(&mut [0; 4]), upright, place))
+                .collect(),
             0 if text.len() > 1 => {
                 let (a, b) = text.split_at(1 + self.below(text.len() as u64 - 1) as usize);
                 self.run(a, upright, place) + &self.run(b, upright, place)
