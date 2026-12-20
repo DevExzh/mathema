@@ -378,3 +378,61 @@ fn group_arrows_have_commands_in_latex() {
         }
     }
 }
+
+/// An equation array in a colored brace keeps its columns, in however many
+/// runs its rows are.
+#[test]
+fn alignment_points_in_a_colored_object_are_kept() {
+    let run = |t: &str| format!("<m:r><m:t>{t}</m:t></m:r>");
+    let read = |rows: [&[&str]; 2], color: &str| {
+        let rows: String = rows
+            .iter()
+            .map(|runs| {
+                format!(
+                    "<m:e>{}</m:e>",
+                    runs.iter().map(|t| run(t)).collect::<String>()
+                )
+            })
+            .collect();
+        let omml = format!(
+            r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><m:d><m:dPr><m:begChr m:val="{{"/><m:endChr m:val=""/>{color}</m:dPr><m:e><m:eqArr>{rows}</m:eqArr></m:e></m:d></m:oMath>"#
+        );
+        from_omml(&omml).unwrap().to_latex().unwrap()
+    };
+    let red = r#"<m:ctrlPr><w:rPr><w:color w:val="FF0000"/></w:rPr></m:ctrlPr>"#;
+    let plain = read([&["a&amp;=b"], &["c&amp;=d"]], "");
+    for rows in [
+        [&["a&amp;=b"][..], &["c&amp;=d"][..]],
+        [&["a", "&amp;=b"], &["c", "&amp;", "=d"]],
+    ] {
+        let colored = read(rows, red);
+        assert!(!colored.contains(r"\&"), "{colored}");
+        // The same formula, but for the colors.
+        let config = mathema::Config::default().with_ignore_color(true);
+        let without = mathema::from_latex_with(&colored, &config).unwrap();
+        let expected = from_latex(&plain).unwrap().to_mathml().unwrap();
+        assert_eq!(without.to_mathml().unwrap(), expected, "{colored}");
+    }
+}
+
+/// Parts of a name in different colors are not one name.
+#[test]
+fn name_parts_of_different_colors_stay_apart() {
+    let omml = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><m:f><m:fPr><m:ctrlPr><w:rPr><w:color w:val="FF0000"/></w:rPr></m:ctrlPr></m:fPr><m:num><m:func><m:fName><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>si</m:t></m:r><m:r><m:rPr><m:sty m:val="p"/></m:rPr><w:rPr><w:color w:val="FF0000"/></w:rPr><m:t>n</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f></m:oMath>"#;
+    let latex = from_omml(omml).unwrap().to_latex().unwrap();
+    assert!(
+        latex.contains(r"\textcolor{#000000}{\mathrm{si}}\mathrm{n}"),
+        "{latex}"
+    );
+}
+
+/// The argument of a function in the name of another is no name.
+#[test]
+fn an_operand_in_a_name_is_no_name() {
+    let parsed = from_latex(r"\mathop{\sin x y}z").unwrap();
+    let (omml, _) = parsed.to_omml_with_options(&dialects()[1]).unwrap();
+    assert!(
+        omml.contains("<m:r><m:t>x</m:t></m:r><m:r><m:t>y</m:t></m:r>"),
+        "{omml}"
+    );
+}

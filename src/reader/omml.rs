@@ -1762,7 +1762,8 @@ impl<'i> Parser<'i> {
         let mut colored = Ids::new();
         let mut black = Ids::new();
         for id in std::mem::take(out) {
-            if next.next_if_eq(&id).is_some() {
+            // `&` is a place in an equation array, and splits its row.
+            if next.next_if_eq(&id).is_some() && !self.is_alignment_mark(id) {
                 black.push(id);
                 continue;
             }
