@@ -1,5 +1,5 @@
 # Control words and environments of KaTeX and MathJax that Mathema does not
-# define, and why. tests/latex_vocabulary.rs keeps the list complete.
+# define, and why. tests/latex_commands_fixtures.rs keeps the list complete.
 H: an accent of text, which KaTeX and MathJax reject in math too
 Rule: MathJax only; `\rule` and `\hspace` are defined
 Space: MathJax only; `\rule` and `\hspace` are defined
