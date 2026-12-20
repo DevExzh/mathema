@@ -906,11 +906,7 @@ impl<'a> Emitter<'a> {
         if expr.meta.is_none() && !expr.arena.has_sizes() {
             self.large_signs = shallow
                 && crate::ast::validate_read_depth(&expr.arena, expr.roots, MAX_SIGN_DEPTH).is_ok()
-                && !expr
-                    .arena
-                    .children(expr.roots)
-                    .iter()
-                    .any(|&id| has_weighted_sign(&expr.arena, id, false));
+                && signs_after(&expr.arena, expr.arena.children(expr.roots), false, 0).is_some();
             self.sized = false;
             self.run_size = None;
             return;
@@ -3268,18 +3264,68 @@ const MAX_OPERANDS: u8 = 24;
 /// `\idotsint\sqrt{…}` are three levels of the output for each of its own.
 const MAX_SIGN_DEPTH: usize = 32;
 
-/// Whether a large sign that is a symbol is in a font that shows on it. The
-/// expression is at most [`MAX_SIGN_DEPTH`] deep.
-fn has_weighted_sign(arena: &AstArena, id: NodeId, weighted: bool) -> bool {
+/// How many large signs may follow one another in an expression, and in what
+/// it has within them, for its signs to be objects. One without an operand
+/// reads back with the next atom as its body, which nests it.
+const MAX_SIGNS: usize = 24;
+
+/// The large signs that the atom after a list would be in, as it has `signs`
+/// before it. None if they are too many, or if one that is a symbol is in a
+/// font that shows on it. The expression is at most [`MAX_SIGN_DEPTH`] deep.
+fn signs_after(
+    arena: &AstArena,
+    ids: &[NodeId],
+    weighted: bool,
+    mut signs: usize,
+) -> Option<usize> {
+    for &id in ids {
+        signs = signs_after_node(arena, id, weighted, signs)?;
+    }
+    Some(signs)
+}
+
+fn signs_after_node(arena: &AstArena, id: NodeId, weighted: bool, signs: usize) -> Option<usize> {
     let node = arena.node(id);
-    let weighted = match *node {
-        CompactNode::Symbol(SymbolKind::LargeOp, _) => return weighted,
-        CompactNode::Styled(style, _) => !matches!(style, TextStyle::Normal | TextStyle::Italic),
-        _ => weighted,
-    };
-    crate::ast::compact_children(arena, node)
-        .into_iter()
-        .any(|child| has_weighted_sign(arena, child, weighted))
+    match *node {
+        CompactNode::Symbol(SymbolKind::LargeOp, _) => {
+            (!weighted && signs < MAX_SIGNS).then_some(signs + 1)
+        },
+        // It ends the operand.
+        CompactNode::Symbol(
+            SymbolKind::BinaryOp | SymbolKind::Relation | SymbolKind::Punctuation,
+            _,
+        ) => Some(0),
+        CompactNode::Row(span) => signs_after(arena, arena.children(span), weighted, signs),
+        CompactNode::Styled(style, span) => {
+            let weighted = !matches!(style, TextStyle::Normal | TextStyle::Italic);
+            signs_after(arena, arena.children(span), weighted, signs)
+        },
+        CompactNode::Color { content, .. } => signs_after_node(arena, content, weighted, signs),
+        _ => {
+            // The base is the first child, and a script is in no sign of it.
+            let scripted = matches!(
+                node,
+                CompactNode::Subscript { .. }
+                    | CompactNode::Superscript { .. }
+                    | CompactNode::SubSup { .. }
+                    | CompactNode::Underscript { .. }
+                    | CompactNode::Overscript { .. }
+                    | CompactNode::UnderOver { .. }
+            );
+            let within = signs + usize::from(matches!(node, CompactNode::Nary { .. }));
+            let mut after = within;
+            for (index, child) in crate::ast::compact_children(arena, node)
+                .into_iter()
+                .enumerate()
+            {
+                let end = signs_after_node(arena, child, weighted, within)?;
+                if scripted && index == 0 {
+                    after = end;
+                }
+            }
+            Some(after)
+        },
+    }
 }
 
 /// An operator that takes the atoms after it ([`Emitter::operator_head`]).

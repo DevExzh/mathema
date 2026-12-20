@@ -525,12 +525,58 @@ fn deep_operators_read_back() {
             let parsed = from_latex(&latex).unwrap();
             for options in &dialects()[1..] {
                 let (omml, _) = parsed.to_omml_with_options(options).unwrap();
-                if let Err(error) = from_omml(&omml) {
-                    panic!("{before} {depth}: {error}");
-                }
+                from_omml(&omml)
+                    .and_then(|read| read.to_latex())
+                    .unwrap_or_else(|error| panic!("{before} {depth}: {error}"));
             }
         }
     }
+}
+
+/// Signs without an operand read back in one another: a chain of them in each
+/// level is as deep as it is long.
+#[test]
+fn deep_chains_of_signs_read_back() {
+    for sign in ["<mo>∑</mo>", r#"<mo mathcolor="red">∑</mo>"#] {
+        for signs in [1, 2, 4, 6, 7, 8, 12, 23, 24, 25, 30] {
+            for depth in 1..=33 {
+                let mathml = format!(
+                    r#"<math xmlns="http://www.w3.org/1998/Math/MathML">{}<mi>x</mi>{}</math>"#,
+                    format!("{}<msqrt>", sign.repeat(signs)).repeat(depth),
+                    "</msqrt>".repeat(depth)
+                );
+                let parsed = mathema::from_mathml(&mathml).unwrap();
+                let main = from_omml(&parsed.to_omml().unwrap())
+                    .and_then(|read| read.to_omml())
+                    .is_ok();
+                let (omml, _) = parsed.to_omml_with_options(&dialects()[1]).unwrap();
+                let word = from_omml(&omml)
+                    .and_then(|read| read.to_omml_with_options(&dialects()[1]))
+                    .map(drop);
+                assert!(word.is_ok() || !main, "{sign} {signs} {depth}: {word:?}");
+            }
+        }
+    }
+    // A sum of many sums is no chain.
+    let sums = ["<mo>∑</mo><mi>a</mi>"; 60].join("<mo>+</mo>");
+    let mathml = format!(r#"<math xmlns="http://www.w3.org/1998/Math/MathML">{sums}</math>"#);
+    let (omml, _) = mathema::from_mathml(&mathml)
+        .unwrap()
+        .to_omml_with_options(&dialects()[1])
+        .unwrap();
+    assert_eq!(omml.matches("<m:nary>").count(), 60);
+}
+
+/// U+2061 that starts a row applies what is before it, which takes no operand.
+#[test]
+fn a_row_that_starts_with_apply_is_no_operand() {
+    let mathml = r#"<math xmlns="http://www.w3.org/1998/Math/MathML"><mo>⨀</mo><mrow><mo>&#x2061;</mo><mi>g</mi><mo>⨌</mo></mrow></math>"#;
+    let (omml, _) = mathema::from_mathml(mathml)
+        .unwrap()
+        .to_omml_with_options(&dialects()[1])
+        .unwrap();
+    check_schema(&omml);
+    assert!(!omml.contains('\u{2061}'), "{omml}");
 }
 
 /// A sign with a size or a weight keeps it, and gives it to nothing else.
