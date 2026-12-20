@@ -2655,7 +2655,14 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                 if is_joining_mark(accent) {
                     write_char_code(buf, accent, " ");
                 } else {
-                    write_char(buf, accent, Place::Accent);
+                    match (position, accent) {
+                        // As the script that this is read back as is written.
+                        (AccentPosition::Below, '\u{21C1}') => buf.push_str("\\rightharpoondown"),
+                        (AccentPosition::Below, '\u{21BD}') => buf.push_str("\\leftharpoondown"),
+                        _ => {
+                            write_char(buf, accent, Place::Accent);
+                        },
+                    }
                 }
                 buf.push_str("}{");
                 write_accent_base_content(buf, arena, base);

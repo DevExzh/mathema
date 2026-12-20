@@ -109,8 +109,9 @@ fn drawn(expr: &CompactExpr) -> Option<Vec<char>> {
         .filter(|&ch| {
             let text = !inside_tag && ch != '<';
             inside_tag = ch == '<' || inside_tag && ch != '>';
-            // (Invisible operators draw nothing.)
-            text && !ch.is_whitespace() && !('\u{2061}'..='\u{2064}').contains(&ch)
+            // (Invisible operators draw nothing, nor does U+200B, which is also
+            // what an empty argument is written as, and then read as none.)
+            text && !ch.is_whitespace() && !matches!(ch, '\u{200B}' | '\u{2061}'..='\u{2064}')
         })
         .collect();
     characters.sort_unstable();

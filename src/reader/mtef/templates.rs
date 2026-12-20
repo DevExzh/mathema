@@ -67,6 +67,17 @@ pub(super) enum Desc {
     Box { sides: u16 },
 }
 
+/// The arrow that the accent template for a combining arrow below gives, so
+/// that the mark reads the same as a limit.
+fn arrow_below(mark: char) -> char {
+    match mark {
+        '\u{034D}' => '\u{2194}',
+        '\u{20EC}' => '\u{21C1}',
+        '\u{20ED}' => '\u{21BD}',
+        _ => mark,
+    }
+}
+
 impl Desc {
     /// The number of slots the class defines.
     fn slot_count(self, v5: bool) -> usize {
@@ -557,7 +568,7 @@ impl Decoder<'_> {
             (Some(slot), None) => {
                 let mark = self.single_char(slot)?;
                 (line_segment && mark == '⎵' || crate::unicode::symbols::is_mark_below(mark))
-                    .then_some((slot, mark, AccentPosition::Below))
+                    .then_some((slot, arrow_below(mark), AccentPosition::Below))
             },
             _ => None,
         }

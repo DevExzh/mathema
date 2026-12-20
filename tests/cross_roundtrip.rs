@@ -184,6 +184,10 @@ const SHAPES: &[&str] = &[
     r"\overbracket[1pt]{x}",
     r"\underbracket[1pt][2pt]{x+y}_n",
     r"\overbracket[\]]{_i}\underbracket[1pt]{{}^2\mathord{}}_0^1",
+    // A mark alone below an arrow: MathML's `munderover` has it as a script,
+    // and the `munder` written for that was read as an accent
+    // (fuzz_cross_roundtrip 8581f95f).
+    "\\begin{CD}é @>α> \u{301}\\end{CD}\n",
     // Refused by strict reading, read leniently.
     r"\frac{a",
     "",
@@ -194,6 +198,76 @@ fn shapes_settle() {
     for shape in SHAPES {
         if let Err(what) = check_all(shape, Config::default()) {
             panic!("{what}");
+        }
+    }
+}
+
+/// Every mark that MathML may read as an accent, as a label and as a limit.
+#[test]
+fn marks_as_scripts_settle() {
+    let marks = ('\u{300}'..='\u{36f}')
+        .chain('\u{20d0}'..='\u{20ff}')
+        .chain("¯ˉ‾⎴⎵⏜⏝⏞⏟→←↔".chars())
+        .map(String::from)
+        .chain([r"\_", r"\char94 "].map(String::from));
+    let mut faults = Vec::new();
+    for mark in marks {
+        for shape in [
+            r"\xrightarrow[M]{a}",
+            r"\xrightarrow[a]{M}",
+            r"\xrightarrow[M]{M}",
+            r"\xrightarrow{M}",
+            r"\mathop{x}\limits_M^a",
+            r"\mathop{x}\limits_a^M",
+            r"\sum\limits_M^M",
+            r"\lim\limits_M^a",
+            r"\overset{M}{\underset{M}{x}}",
+        ] {
+            let input = shape.replace('M', &mark);
+            if let Err(what) = check_all(&input, Config::default()) {
+                faults.push(format!("{shape} {mark:?}: {what}"));
+            }
+        }
+    }
+    assert!(
+        faults.is_empty(),
+        "{} faults:\n{}",
+        faults.len(),
+        faults[..faults.len().min(12)].join("\n")
+    );
+}
+
+/// MathML with a mark in a `munderover` reads as before it was written: the
+/// mark stays a script, which stretches where an accent would not.
+#[test]
+fn marks_of_a_munderover_stay_scripts() {
+    for mark in [
+        '\u{301}', '\u{332}', '^', '_', '¯', '⎴', '⎵', '⏜', '⏝', '⏞', '⏟', '‾', '∘', '→',
+    ] {
+        for attributes in [
+            r#"accent="true""#,
+            r#"accentunder="true""#,
+            r#"accent="true" accentunder="true""#,
+        ] {
+            for (under, over) in [
+                (format!("<mo>{mark}</mo>"), "<mi>n</mi>".to_owned()),
+                ("<mi>n</mi>".to_owned(), format!("<mo>{mark}</mo>")),
+                (format!("<mo>{mark}</mo>"), format!("<mo>{mark}</mo>")),
+            ] {
+                let input = format!(
+                    "<math><munderover {attributes}><mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow>{under}{over}</munderover></math>"
+                );
+                let read = mathema::from_mathml(&input).unwrap();
+                let written = read.to_mathml().unwrap();
+                let again = mathema::from_mathml(&written).unwrap();
+                assert_eq!(again.to_mathml().unwrap(), written, "{input}");
+                assert_eq!(
+                    again.to_latex().unwrap(),
+                    read.to_latex().unwrap(),
+                    "{input}"
+                );
+                assert!(!written.contains(r#"stretchy="false""#), "{written}");
+            }
         }
     }
 }

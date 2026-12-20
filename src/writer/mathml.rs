@@ -12,6 +12,7 @@ use crate::ast::arena::{AstArena, RuleDashes};
 use crate::ast::compact::{CompactExpr, CompactNode, NodeId, NodeSpan, StrId};
 use crate::ast::*;
 use crate::error::{Config, Diagnostic, DiagnosticKind, Result};
+use crate::reader::mathml::SCRIPT_MARK;
 use crate::reader::mathml::has_math_italic;
 use crate::unicode::fonts::is_lone_greek_capital;
 use crate::unicode::operators::{
@@ -6124,6 +6125,8 @@ fn write_scripts(
             lower.and_then(|node| mathml_script_decoration(node, AccentPosition::Below))
         {
             elem.push_attribute(("data-mathema-accent-decoration", name));
+        } else if upper.or(lower).is_some_and(is_mathml_accent_glyph) {
+            elem.push_attribute(("data-mathema-accent-decoration", SCRIPT_MARK));
         }
     }
     if place.stacked {
@@ -6219,6 +6222,13 @@ fn write_scripts_fast(
         } else if let Some(name) = decoration(lower, AccentPosition::Below) {
             buf.push_str(" data-mathema-accent-decoration=\"");
             buf.push_str(name);
+            buf.push('"');
+        } else if [upper, lower]
+            .iter()
+            .any(|&id| id.is_some() && is_mathml_accent_glyph_fast(arena, id))
+        {
+            buf.push_str(" data-mathema-accent-decoration=\"");
+            buf.push_str(SCRIPT_MARK);
             buf.push('"');
         }
     }

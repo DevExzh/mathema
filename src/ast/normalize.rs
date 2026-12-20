@@ -123,9 +123,10 @@ fn applies_to_next_math(node: &MathNode) -> bool {
 }
 
 /// Whether the nodes at `at` and `at + 1` of a list of `len` nodes stay apart
-/// because one of them is a part of a function application, `applies(i)`
-/// telling whether node `i` is U+2061: U+2061 just before the first makes it
-/// an argument, and U+2061 just after the second makes that a name. Neither
+/// because one of them is a part of a function application, `role(i)` telling
+/// what node `i` is: U+2061 just before the first makes it an argument, unless
+/// that U+2061 is the argument of one before it (`x⁡⁡1`, see [`arguments`]),
+/// and U+2061 just after the second makes that a name. Neither
 /// joins a neighbour, so `\text{ab}\text{cd}⁡x` keeps the name `cd` (as
 /// MathML `<mi>S</mi><mi>I</mi><mo>⁡</mo>` has `I`), `12 3⁡x` the name `3`
 /// and `f⁡\text{a}\text{b}` the argument `a`. Every merge of texts, numbers
@@ -134,8 +135,51 @@ fn applies_to_next_math(node: &MathNode) -> bool {
 /// them. LaTeX and MTEF have no application (U+2061 is written `{}` or
 /// dropped), so there the parts join as their neighbours would: what is
 /// written reads back the same.
-pub(crate) fn parts_application(len: usize, at: usize, applies: impl Fn(usize) -> bool) -> bool {
-    at.checked_sub(1).is_some_and(&applies) || at + 2 < len && applies(at + 2)
+fn parts_application(len: usize, at: usize, role: impl Fn(usize) -> Role) -> bool {
+    let applies = |i: usize| role(i) == Role::Application;
+    if applies(at) || at + 2 < len && applies(at + 2) {
+        return true;
+    }
+    if at == 0 || role(at) == Role::Nothing || !applies(at - 1) {
+        return false;
+    }
+    // Where it is open whether there is a name before the applications, the
+    // nodes stay apart.
+    let (mut applications, mut named) = (0_usize, false);
+    for i in (0..at).rev() {
+        match role(i) {
+            Role::Nothing => {},
+            Role::Application => applications += 1,
+            before => {
+                named = before == Role::Other;
+                break;
+            },
+        }
+    }
+    applications % 2 == 1 || !named
+}
+
+/// The [`role`] of a node for [`parts_application`]. `{}` and what fills an
+/// empty OMML argument read back as each other and as an empty group, so none
+/// of them is surely a name.
+fn role_beside(arena: &AstArena, id: NodeId) -> Role {
+    match *arena.node(id) {
+        CompactNode::Symbol(_, text) if arena.str_val(text) == "\u{200B}" => Role::Empty,
+        _ if is_empty_ordinary(arena, id) => Role::Empty,
+        _ => role(arena, id),
+    }
+}
+
+/// Heap form of [`role_beside`].
+fn role_beside_math(node: &MathNode) -> Role {
+    match node {
+        MathNode::Symbol(_, text) if text == "\u{200B}" => Role::Empty,
+        MathNode::MathAtom {
+            atom_type: MathAtomType::Ord,
+            content,
+        } if matches!(&**content, MathNode::Row(nodes) if nodes.is_empty()) => Role::Empty,
+        node => role_math(node),
+    }
 }
 
 /// For each node of a heap list but the last, whether it and the next stay
@@ -144,7 +188,7 @@ fn parted_applications_math(nodes: &[MathNode], rules: Rules) -> Vec<bool> {
     (0..nodes.len().saturating_sub(1))
         .map(|at| {
             rules.keeps_arguments
-                && parts_application(nodes.len(), at, |i| applies_to_next_math(&nodes[i]))
+                && parts_application(nodes.len(), at, |i| role_beside_math(&nodes[i]))
         })
         .collect()
 }
@@ -1630,7 +1674,7 @@ fn normalize_in_name(arena: &mut AstArena, ids: &[NodeId], depth: usize, rules: 
 const OPENING_PASSES: usize = 4;
 
 /// What a node is to the applications of a list.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Role {
     Application,
     /// A middle delimiter is neither a name nor an argument.
@@ -2141,7 +2185,7 @@ pub(crate) fn joins_next(arena: &AstArena, list: &[NodeId], at: usize) -> bool {
     let (Some(&node), Some(&after)) = (list.get(at), list.get(at + 1)) else {
         return false;
     };
-    if parts_application(list.len(), at, |i| applies_to_next(arena, list[i])) {
+    if parts_application(list.len(), at, |i| role_beside(arena, list[i])) {
         return false;
     }
     // As `merge_runs` joins them: alike attributes, and numbers of ASCII
@@ -2218,7 +2262,7 @@ fn merge_runs(
             .flatten();
         while end < ids.len() {
             // Not into the name or the argument of a function.
-            if parts && parts_application(ids.len(), end - 1, |j| applies_to_next(arena, ids[j])) {
+            if parts && parts_application(ids.len(), end - 1, |j| role_beside(arena, ids[j])) {
                 break;
             }
             let Some((next_kind, next_sid)) = key(arena, *arena.node(ids[end])) else {
@@ -3668,6 +3712,88 @@ mod tests {
                 compact.to_math_expr().unwrap().nodes,
                 expected,
                 "compact {input:?}"
+            );
+        }
+    }
+
+    /// In every list of up to seven nodes of all kinds, no two join where the
+    /// U+2061 just beside makes one a name or an argument, and those after a
+    /// U+2061 join only if it is the argument of one before it. (An argument
+    /// after a style switch has no U+2061 just beside it, and joins.)
+    #[test]
+    fn nodes_join_only_where_neither_is_a_part_of_an_application() {
+        const ROLES: [Role; 5] = [
+            Role::Application,
+            Role::Middle,
+            Role::Empty,
+            Role::Nothing,
+            Role::Other,
+        ];
+        for len in 2..=7_u32 {
+            for mut code in 0..ROLES.len().pow(len) {
+                let roles: Vec<Role> = (0..len)
+                    .map(|_| {
+                        let role = ROLES[code % ROLES.len()];
+                        code /= ROLES.len();
+                        role
+                    })
+                    .collect();
+                let arguments = arguments(roles.iter().copied());
+                for at in 0..roles.len() - 1 {
+                    let applies = |i: usize| roles.get(i) == Some(&Role::Application);
+                    if roles[at] != Role::Other
+                        || roles[at + 1] != Role::Other
+                        || parts_application(roles.len(), at, |i| roles[i])
+                    {
+                        continue;
+                    }
+                    assert!(!applies(at + 2), "{roles:?} at {at}");
+                    if at > 0 && applies(at - 1) {
+                        assert!(!arguments[at], "{roles:?} at {at}");
+                        let before = roles[..at - 1].iter().rev();
+                        let before = before.copied().find(|&role| role != Role::Nothing);
+                        assert_eq!(before, Some(Role::Application), "{roles:?} at {at}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// The compact and the heap form join the same nodes, past a style switch
+    /// between the applications and beside empty names.
+    #[test]
+    fn numbers_join_after_an_application_that_is_an_argument() {
+        let number = |text: &str| MathNode::Number(text.into());
+        let apply = || MathNode::Symbol(SymbolKind::Ordinary, "\u{2061}".into());
+        let x = || MathNode::Identifier("x".into());
+        let switch = || MathNode::StyleSwitch(1);
+        let empty = || MathNode::MathAtom {
+            atom_type: MathAtomType::Ord,
+            content: Box::new(MathNode::Row(Vec::new())),
+        };
+        for (before, joined) in [
+            (vec![x(), apply()], false),
+            (vec![x(), apply(), apply()], true),
+            (vec![x(), apply(), apply(), apply()], false),
+            (vec![x(), apply(), switch(), apply()], true),
+            (vec![x(), apply(), switch(), apply(), apply()], false),
+            (vec![apply(), apply()], false),
+            (vec![empty(), apply(), apply()], false),
+            (vec![x(), apply(), empty(), apply(), apply()], false),
+        ] {
+            let mut nodes = before.clone();
+            nodes.extend([number("1"), number("2")]);
+            let mut heap = nodes.clone();
+            normalize_nodes_depth(&mut heap, 0);
+            assert_eq!(heap.contains(&number("12")), joined, "heap: {before:?}");
+            let expr = MathExpr::new(nodes, DisplayStyle::Block);
+            let mut compact = CompactExpr::from_math_expr(&expr).unwrap();
+            normalize_compact_expr(&mut compact).unwrap();
+            let compact = compact.to_math_expr().unwrap();
+            assert_eq!(
+                compact.nodes.contains(&number("12")),
+                joined,
+                "compact: {before:?}"
             );
         }
     }

@@ -52,6 +52,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   without `m:func`, `m:opEmu` and the colors of drawn parts.
 - The OMML reader joins the parts of a function's name that Word split into runs
   when they have a color, too.
+- A mark alone as a label of `\xrightarrow[…]{…}` or of a `CD` arrow, such as
+  U+0301, is still a label when MathML is read back (RoundTrip MathML says so in
+  `data-mathema-accent-decoration="script"`). It became an accent on the second
+  round trip. U+034D, U+20EC and U+20ED below a base changed on each trip
+  through MTEF, and LaTeX has `\rightharpoondown` and `\leftharpoondown` for
+  the harpoons below a base instead of the characters.
+  MathML of the Standard profile has no such attribute, and reports in its
+  Info diagnostic that it was removed.
+- A U+200B that is the name or the argument of a function application is written
+  to OMML as an empty one, as it is read back, unless `m:box` elements for atom
+  classes are omitted. Numbers or texts after a U+2061 that is itself the
+  argument of one before it join at once instead of when they are read back.
 - `\overrightarrow` and the other arrows over a base are not drawn through it in
   Word.
 - `\mathsfup`, `\mathbfsfup` and `\mathbfsfit` are sans-serif, and LaTeX output keeps

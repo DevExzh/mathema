@@ -1744,7 +1744,7 @@ impl<'i> Parser<'i> {
             }
         }
         if let &[only] = out.as_slice()
-            && self.is_empty_argument(only)
+            && is_empty_argument(&self.arena, only)
         {
             out.clear();
         }
@@ -1781,24 +1781,6 @@ impl<'i> Parser<'i> {
         }
         *out = colored;
         Ok(())
-    }
-
-    /// Whether a run is the one that fills an empty argument, in whatever
-    /// color or style the host has given it since.
-    fn is_empty_argument(&self, mut id: NodeId) -> bool {
-        loop {
-            match *self.arena.node(id) {
-                CompactNode::Color { content, .. } => id = content,
-                CompactNode::Styled(_, span) => match *self.arena.children(span) {
-                    [only] => id = only,
-                    _ => return false,
-                },
-                CompactNode::Symbol(_, text) | CompactNode::Text(_, text) => {
-                    return self.arena.str_val(text) == EMPTY_ARGUMENT;
-                },
-                _ => return false,
-            }
-        }
     }
 
     fn arg_id(&mut self, name: &'static str) -> Result<NodeId> {
@@ -3753,6 +3735,24 @@ fn unstyled_greek(c: char) -> Option<(char, TextStyle)> {
 /// What the writer puts in an argument that holds nothing where Office would
 /// draw a dotted box in it: a zero-width space.
 pub(crate) const EMPTY_ARGUMENT: &str = "\u{200B}";
+
+/// Whether a run is the one that fills an empty argument, in whatever color or
+/// style the host has given it since.
+pub(crate) fn is_empty_argument(arena: &AstArena, mut id: NodeId) -> bool {
+    loop {
+        match *arena.node(id) {
+            CompactNode::Color { content, .. } => id = content,
+            CompactNode::Styled(_, span) => match *arena.children(span) {
+                [only] => id = only,
+                _ => return false,
+            },
+            CompactNode::Symbol(_, text) | CompactNode::Text(_, text) => {
+                return arena.str_val(text) == EMPTY_ARGUMENT;
+            },
+            _ => return false,
+        }
+    }
+}
 
 /// `\bmod` in one run: TeX sets 5mu on each side of the name.
 pub(crate) const BMOD: &str = "\u{2005}mod\u{2005}";

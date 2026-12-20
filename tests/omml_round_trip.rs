@@ -714,3 +714,62 @@ fn nested_colors_are_dropped() {
     let omml = convert(latex, Format::LaTeX, Format::Omml).unwrap();
     assert!(omml.contains(">abc<"), "{omml}");
 }
+
+/// Every short text of function applications, and of U+200B, which is what an
+/// empty argument is written as, is written the same once it is read back.
+#[test]
+fn short_texts_of_applications_settle_at_once() {
+    const ALPHABET: [char; 7] = ['\u{200B}', '\u{2061}', 't', '∫', '+', '1', '('];
+    const OPEN: &str =
+        r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">"#;
+    let run = |text: &str| format!("<m:r><m:t>{text}</m:t></m:r>");
+    let convert =
+        |omml: &str| mathema::convert(omml, mathema::Format::Omml, mathema::Format::Omml).unwrap();
+    let mut texts = vec![String::new()];
+    let mut from = 0;
+    for _ in 0..4 {
+        let to = texts.len();
+        for at in from..to {
+            for ch in ALPHABET {
+                texts.push(format!("{}{ch}", texts[at]));
+            }
+        }
+        from = to;
+    }
+    // An application that is an argument applies nothing to what follows.
+    texts.extend(
+        [
+            "+\u{2061}\u{2061}11",
+            "∫\u{2061}\u{2061}11",
+            "+\u{2061}\u{2061}\u{2061}11",
+        ]
+        .map(String::from),
+    );
+    for text in &texts {
+        let apart: String = text.chars().map(|ch| run(&ch.to_string())).collect();
+        for body in [run(text), apart] {
+            let inside = format!("{}<m:d><m:e>{body}</m:e></m:d>{}", run("a"), run("b"));
+            for body in [&body, &inside] {
+                let first = convert(&format!("{OPEN}{body}</m:oMath>"));
+                assert_eq!(convert(&first), first, "{text:?} in {body}");
+            }
+        }
+    }
+}
+
+/// A style switch between applications does not hide which of them applies
+/// what: the argument stays `1`.
+#[test]
+fn a_style_switch_between_applications_keeps_the_argument() {
+    let read = mathema::from_latex(
+        "\\begin{matrix}x\u{2061}\\textstyle \u{2061}\u{2061}1{2}\\end{matrix}",
+    )
+    .unwrap();
+    let omml = read.to_omml().unwrap();
+    assert!(
+        omml.contains("<m:t>1</m:t>") && !omml.contains("<m:t>12</m:t>"),
+        "{omml}"
+    );
+    let mathml = read.to_mathml().unwrap();
+    assert!(mathml.contains("<mn>1</mn><mn>2</mn>"), "{mathml}");
+}

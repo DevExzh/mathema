@@ -4849,9 +4849,8 @@ impl<'a> MathmlCompactParser<'a> {
         };
         let glyph = self.arena.str_val(sid);
         let mut ch = single_accent_char(glyph)?;
-        if let Some(name) = crate::unicode::symbols::fixed_script_decoration(glyph, position)
-            && decoration == Some(name)
-        {
+        let fixed = crate::unicode::symbols::fixed_script_decoration(glyph, position);
+        if decoration.is_some_and(|name| name == SCRIPT_MARK || fixed == Some(name)) {
             return Some(self.arena.push_node(match position {
                 AccentPosition::Above => CompactNode::Overscript {
                     base,
@@ -6327,6 +6326,10 @@ fn classify_mo(text: &str) -> SymbolKind {
     crate::unicode::operators::mo_class(text).kind
 }
 
+/// The `data-mathema-accent-decoration` of a script that is a mark alone, which
+/// would be read as an accent without it.
+pub(crate) const SCRIPT_MARK: &str = "script";
+
 fn single_accent_char(s: &str) -> Option<char> {
     let mut chars = s.chars();
     let ch = chars.next()?;
@@ -7401,7 +7404,15 @@ mod tests {
     fn munderover_preserves_both_accent_attributes() {
         let input = "<math><munderover accent=\"true\" accentunder=\"true\"><mo>∫</mo><mo>_</mo><mo>¯</mo></munderover></math>";
         let output = crate::convert(input, crate::Format::MathML, crate::Format::MathML).unwrap();
-        assert!(output.contains("<mover accent=\"true\"><munder accentunder=\"true\">"));
+        // Both marks stay the scripts that they are in a `munderover`.
+        assert!(
+            output.contains(concat!(
+                r#"<mover data-mathema-accent-decoration="script" accent="true">"#,
+                r#"<munder data-mathema-accent-decoration="script" accentunder="true">"#,
+                "<mo>∫</mo><mo>_</mo></munder><mo>¯</mo></mover>"
+            )),
+            "{output}"
+        );
     }
 
     #[test]

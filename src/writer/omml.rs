@@ -24,7 +24,7 @@ use crate::ast::*;
 use crate::error::{Config, Diagnostic, DiagnosticKind, Result};
 use crate::reader::omml::{
     BMOD, EMPTY_ARGUMENT, FUNCTION_APPLICATION, MATH_SPACES, OmmlJustification, OmmlParagraph,
-    argument_style, cell_style,
+    argument_style, cell_style, is_empty_argument,
 };
 use crate::unicode::fonts::is_lone_greek_capital;
 use crate::writer::Writer as MathWriter;
@@ -1309,6 +1309,10 @@ impl<'a> Emitter<'a> {
             }
             at
         };
+        // Whether a node is what fills an empty argument, which the reader
+        // takes for none: it is written as none, or would be only later.
+        let atom_boxes = self.atom_boxes;
+        let fills_empty = |id: NodeId| atom_boxes && is_empty_argument(arena, id);
         // Whether a node other than a switch is written before `i`.
         let mut written = false;
         // Whether Office sets an operator's space after what is before `i`.
@@ -1340,7 +1344,8 @@ impl<'a> Emitter<'a> {
             // operator, just as it does for a sum with limits.
             if apply + 1 < ids.len()
                 && self.is_apply(ids[apply + 1])
-                && crate::ast::normalize::is_empty_ordinary(arena, ids[apply])
+                && (crate::ast::normalize::is_empty_ordinary(arena, ids[apply])
+                    || fills_empty(ids[apply]))
                 && crate::writer::latex::is_bare_large_op(arena, ids[i])
                 && (followed || past_switches(apply + 2) < ids.len())
             {
@@ -1395,7 +1400,10 @@ impl<'a> Emitter<'a> {
             }
             let in_name = self.in_name;
             self.in_name |= funcs > 0;
-            let head = name.map_or(NodeId::NONE, |name| ids[name]);
+            let head = name
+                .map(|name| ids[name])
+                .filter(|&head| funcs == 0 || !fills_empty(head))
+                .unwrap_or(NodeId::NONE);
             let outer = self.application_head;
             if funcs > 0 {
                 self.application_head = head;
@@ -1413,7 +1421,8 @@ impl<'a> Emitter<'a> {
                 let in_name = std::mem::replace(&mut self.in_name, false);
                 if let Some(arg) = arg {
                     self.switches(&ids[apply + 1..arg]);
-                    self.operand(ids[arg], fmt);
+                    let empty = fills_empty(ids[arg]);
+                    self.operand(if empty { NodeId::NONE } else { ids[arg] }, fmt);
                     at = arg;
                 } else {
                     self.operand(NodeId::NONE, fmt);
