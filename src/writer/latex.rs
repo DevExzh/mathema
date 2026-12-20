@@ -5359,6 +5359,12 @@ fn holds_middle(arena: &AstArena, id: NodeId) -> bool {
 /// limits) while a bare `\hat{x}` is an ordinary accent atom, so dropping
 /// the wrapper around an accent would change the class on the next read.
 fn write_math_atom_op(buf: &mut LatexBuffer, arena: &AstArena, content: NodeId) {
+    if matches!(*arena.node(content), CompactNode::Symbol(SymbolKind::Ordinary, sid)
+        if arena.str_val(sid) == "\u{222B}")
+    {
+        buf.push_str("\\smallint");
+        return;
+    }
     buf.push_str("\\mathop{");
     let start = buf.len();
     write_atom_content(buf, arena, content);

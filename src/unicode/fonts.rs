@@ -407,15 +407,17 @@ fn monospace_offset(ch: char) -> Option<u32> {
 #[inline]
 pub fn latex_font_to_style(command: &str) -> Option<TextStyle> {
     match command {
-        "mathrm" | "textrm" | "text" | "mathup" | "mathsfup" => Some(TextStyle::Normal),
-        "mathbf" | "textbf" | "mathbfup" | "mathbfsfup" => Some(TextStyle::Bold),
+        "mathrm" | "textrm" | "text" | "mathup" => Some(TextStyle::Normal),
+        "mathbf" | "textbf" | "mathbfup" => Some(TextStyle::Bold),
         "mathit" | "textit" | "mathnormal" => Some(TextStyle::Italic),
         // amsbsy/bm: `\boldsymbol`, `\bm` and `\pmb` bold the symbol while
         // preserving the math-italic shape of letters/Greek → bold-italic
         // (distinct from `\mathbf`, which is bold-upright).
-        "mathbfit" | "mathbfsfit" | "boldsymbol" | "bm" | "pmb" => Some(TextStyle::BoldItalic),
+        "mathbfit" | "boldsymbol" | "bm" | "pmb" => Some(TextStyle::BoldItalic),
         "mathtt" | "texttt" => Some(TextStyle::Monospace),
-        "mathsf" | "textsf" => Some(TextStyle::SansSerif),
+        "mathsf" | "textsf" | "mathsfup" => Some(TextStyle::SansSerif),
+        "mathbfsfup" => Some(TextStyle::SansSerifBold),
+        "mathbfsfit" => Some(TextStyle::SansSerifBoldItalic),
         "mathsfit" => Some(TextStyle::SansSerifItalic),
         "mathbb" => Some(TextStyle::DoubleStruck),
         "mathcal" | "mathscr" => Some(TextStyle::Script),

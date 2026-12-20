@@ -291,7 +291,9 @@ fn an_operator_sign_has_its_own_size() {
         2,
         "{omml}"
     );
-    assert_eq!(signs(&from_omml(&omml).unwrap().expr().nodes), 2);
+    // The accent is in the body of the sum, as Word needs it.
+    let back = from_omml(&omml).unwrap().to_mathml().unwrap();
+    assert_eq!(back.matches(r#"mathsize="18pt""#).count(), 2, "{back}");
     for version in [MtefVersion::V3, MtefVersion::V5] {
         let bytes = read.to_mtef_bytes(&MtefWriteOptions::new(version)).unwrap();
         // The sign of a big operator is 1.5 times its text: 27 pt.

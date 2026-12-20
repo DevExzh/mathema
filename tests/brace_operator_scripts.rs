@@ -328,7 +328,7 @@ fn other_formats_write_the_katex_spelling() {
             Format::Omml,
             "<m:oMath xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\">\
              <m:r><m:t>a</m:t></m:r><m:sSub><m:e><m:groupChr><m:groupChrPr><m:chr m:val=\"\u{23DE}\"/>\
-             <m:pos m:val=\"top\"/></m:groupChrPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:groupChr></m:e>\
+             <m:pos m:val=\"top\"/><m:vertJc m:val=\"bot\"/></m:groupChrPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:groupChr></m:e>\
              <m:sub><m:r><m:t>o</m:t></m:r></m:sub></m:sSub><m:r><m:t>b</m:t></m:r></m:oMath>",
             r"a\mathop{\overbrace{x}}\nolimits_ob",
         ),

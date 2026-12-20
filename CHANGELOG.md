@@ -29,10 +29,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stores it, and read `.008` in an OMML run as one number.
 - OMML output writes `m:sty="i"` for an explicitly italic Greek capital
   (`\mathit{\Gamma}`), which read back upright.
+- OMML for Word and PowerPoint has TeX's space around every kind of atom
+  (#30). An operator (`\sin x`, `\mathop{\delta} x`) is an `m:func`; a word in
+  `\mathbin` or `\mathrel`, and the relation `:`, is in an `m:box` with
+  `m:opEmu`; and the body of a sum or an integral holds all its factors, so
+  that `\int f(x)\,dx` has no gap after `f`. Reading such output back gives
+  function applications that the source did not have.
+- Those dialects color what OMML draws itself (fraction bars, radicals,
+  fences, accents, large operators, braces, frames) through `m:ctrlPr`, and
+  the OMML reader reads that color (#30).
+- Bold and italic inside `\textsf` and `\texttt` are kept in those dialects
+  (#30).
+- `\overbrace` and other characters over a group keep their base on the line in
+  Word (`m:vertJc`).
+- `\mathsfup`, `\mathbfsfup` and `\mathbfsfit` are sans-serif.
+- `\textcolor{red}{b}` inside `\text` colors its argument. It printed the name
+  of the color.
 
 ### Added
 
 - `OmmlAtomBoxes` and `OmmlOptions::atom_boxes`.
+- LaTeX environments `subarray` (#30), `darray`, `eqnarray`, `displaymath`,
+  `math`, `xalignat` and `xxalignat`.
+- LaTeX commands that KaTeX or MathJax define and Mathema did not: `\smallint`
+  (#30), plain TeX's `\matrix`, `\pmatrix`, `\cases`, `\eqalign`,
+  `\displaylines`, `\root…\of`, `\buildrel…\over`, `\raise` and `\lower`,
+  `\skew`, `\stackbin`, `\overunderset`, `\overparen`, `\underparen`, `\strut`,
+  `\mit`, `\framebox`, `\makebox`, the `\sym…` fonts of unicode-math, KaTeX's
+  named shades (`\blueA`) and a few more. The ones still undefined are listed
+  with a reason in `tests/fixtures/vocabulary/unsupported.txt`.
 
 ## [0.1.0] - 2026-12-15
 

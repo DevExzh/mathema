@@ -196,8 +196,8 @@ fn text_symbols_are_kept_in_text() {
         (r"\text{a\textbraceleft b}", r"\text{a\{b}"),
         (r"\text{a\textbraceright b}", r"\text{a\}b}"),
         (r"\text{a\textunderscore b}", r"\text{a\_b}"),
-        // KaTeX's `\ldots\,` (pdfLaTeX cannot spell it in text) and `∥` (not
-        // allowed in text by strict KaTeX): as before.
+        // KaTeX's `\ldots\,` (pdfLaTeX cannot spell it in text; defined in math
+        // only) and `∥` (not allowed in text by strict KaTeX): as before.
         (r"\text{a\dotsx b}", r"\text{ab}"),
         (r"\text{a\textbardbl b}", r"\text{ab}"),
         (r"\text{a\textcircled{x} b}", r"\text{ax b}"),

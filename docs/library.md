@@ -26,7 +26,7 @@ let omml   = result.to_omml().unwrap(); // pure OMML: no host colour or font siz
 let umath  = result.to_unicode_math().unwrap();
 
 // OMML for Word keeps colour, size and bold/italic text in `w:rPr`, and
-// leaves out the `m:box` around TeX atoms that Word draws badly
+// writes operators in the form that Word spaces as TeX does
 // (`OmmlRunProperties::DrawingMl` does the same for PowerPoint)
 let word = mathema::OmmlOptions::default()
     .with_run_properties(mathema::OmmlRunProperties::WordprocessingMl);

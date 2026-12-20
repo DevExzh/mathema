@@ -598,6 +598,12 @@ impl SizedRuns {
 
 struct Parser<'i> {
     sizes: RunSizes,
+    /// The color of what is being read, which an object's `m:ctrlPr` gives its
+    /// sign: it is the color of the object, and what is inside it and has
+    /// another, or none, has its own.
+    color: Option<[u8; 3]>,
+    /// The `w:sz` of the `m:ctrlPr` read last.
+    sign_size: Option<u32>,
     /// Whether the name of a function is being read.
     in_name: bool,
     /// The math style of what is being read.
@@ -701,6 +707,8 @@ impl<'i> Parser<'i> {
         cfg.check_comments = true;
         Self {
             sizes: RunSizes::default(),
+            color: None,
+            sign_size: None,
             in_name: false,
             style: config.display.into(),
             reader,
@@ -1064,7 +1072,11 @@ impl<'i> Parser<'i> {
                     continue;
                 }
                 if child.local() == "ctrlPr" {
-                    self.skip()?;
+                    let (size, color) = self.control()?;
+                    self.sign_size = size;
+                    if color.is_some() && has_sign(name) {
+                        self.color = color;
+                    }
                     continue;
                 }
                 if dropped.contains(&child.local()) {
@@ -1077,27 +1089,76 @@ impl<'i> Parser<'i> {
         Ok(())
     }
 
-    /// The `w:sz` of an `m:ctrlPr`, the formatting of an object's own sign.
-    /// Word writes one into every object; what else it says is not kept.
-    fn control_size(&mut self) -> Result<Option<u32>> {
-        let mut size = None;
+    /// The size and the color of an `m:ctrlPr`, the formatting of an object's
+    /// own sign. Word writes one into every object; what else it says is not
+    /// kept.
+    fn control(&mut self) -> Result<(Option<u32>, Option<[u8; 3]>)> {
+        let (mut size, mut color) = (None, None);
         while let Some(child) = self.next_child("m:ctrlPr")? {
-            if child.ns != Ns::Wml || child.local() != "rPr" {
-                self.skip()?;
-                continue;
-            }
-            while let Some(child) = self.next_child("w:rPr")? {
-                if child.ns == Ns::Wml && child.local() == "sz" {
-                    size = self
-                        .attr(&child, "val")?
-                        .as_deref()
-                        .and_then(half_points)
-                        .map(|size| u32::from(size) * 50);
-                }
-                self.skip()?;
+            match (child.ns, child.local()) {
+                (Ns::Wml, "rPr") => {
+                    while let Some(child) = self.next_child("w:rPr")? {
+                        if child.ns == Ns::Wml && child.local() == "sz" {
+                            size = self
+                                .attr(&child, "val")?
+                                .as_deref()
+                                .and_then(half_points)
+                                .map(|size| u32::from(size) * 50);
+                        } else if child.ns == Ns::Wml && child.local() == "color" {
+                            color = self
+                                .attr(&child, "val")?
+                                .as_deref()
+                                .and_then(parse_hex_color);
+                        }
+                        self.skip()?;
+                    }
+                },
+                (Ns::Dml, "rPr") => {
+                    while let Some(child) = self.next_child("a:rPr")? {
+                        if child.ns != Ns::Dml || child.local() != "solidFill" {
+                            self.skip()?;
+                            continue;
+                        }
+                        while let Some(child) = self.next_child("a:solidFill")? {
+                            let key = match (child.ns, child.local()) {
+                                (Ns::Dml, "srgbClr") => "val",
+                                (Ns::Dml, "sysClr") => "lastClr",
+                                _ => {
+                                    self.skip()?;
+                                    continue;
+                                },
+                            };
+                            color = self.attr(&child, key)?.as_deref().and_then(parse_hex_color);
+                            self.skip()?;
+                        }
+                    }
+                },
+                _ => self.skip()?,
             }
         }
-        Ok(size)
+        Ok((size, color))
+    }
+
+    /// Read an object that has a sign of its own, in the color of its
+    /// `m:ctrlPr`. The properties come before the arguments, so that what is
+    /// in those knows the color. A sign without a color in an object with one
+    /// is black, as Word's automatic color is on a page.
+    fn signed(&mut self, object: impl FnOnce(&mut Self) -> Result<NodeId>) -> Result<NodeId> {
+        let outer = self.color;
+        self.color = outer.map(|_| BLACK);
+        self.sign_size = None;
+        let id = object(self);
+        let own = std::mem::replace(&mut self.color, outer);
+        let id = id?;
+        Ok(match own {
+            Some(color) if own != outer => self.colored(color, id),
+            _ => id,
+        })
+    }
+
+    fn colored(&mut self, [r, g, b]: [u8; 3], content: NodeId) -> NodeId {
+        let color = self.arena.push_str(&format!("#{r:02X}{g:02X}{b:02X}"));
+        self.arena.push_node(CompactNode::Color { color, content })
     }
 
     /// Store `id` into an argument slot, refusing duplicates.
@@ -1589,21 +1650,21 @@ impl<'i> Parser<'i> {
             Ns::Math => {
                 let id = match el.local() {
                     "r" => return self.run(out),
-                    "acc" => self.accent()?,
-                    "bar" => self.bar()?,
+                    "acc" => self.signed(Self::accent)?,
+                    "bar" => self.signed(Self::bar)?,
                     "box" => self.boxed()?,
-                    "borderBox" => self.border_box()?,
-                    "d" => self.delimiter()?,
+                    "borderBox" => self.signed(Self::border_box)?,
+                    "d" => self.signed(Self::delimiter)?,
                     "eqArr" => self.eq_array()?,
-                    "f" => self.fraction()?,
+                    "f" => self.signed(Self::fraction)?,
                     "func" => self.func()?,
-                    "groupChr" => self.group_chr()?,
+                    "groupChr" => self.signed(Self::group_chr)?,
                     "limLow" => self.limit(false)?,
                     "limUpp" => self.limit(true)?,
                     "m" => self.matrix()?,
-                    "nary" => self.nary()?,
+                    "nary" => self.signed(Self::nary)?,
                     "phant" => self.phantom()?,
-                    "rad" => self.radical()?,
+                    "rad" => self.signed(Self::radical)?,
                     "sPre" => self.pre_scripts()?,
                     "sSub" => self.scripts("m:sSub", "sSubPr", false, true)?,
                     "sSup" => self.scripts("m:sSup", "sSupPr", true, false)?,
@@ -1933,6 +1994,14 @@ impl<'i> Parser<'i> {
         if text.is_empty() {
             return Ok(());
         }
+        // The color that the run does not have from what it is in.
+        let color = match (host.color, self.color) {
+            (own, outer) if own == outer => None,
+            // What is not seen has no color.
+            (None, Some(_)) if text.chars().all(is_invisible_char) => None,
+            (None, Some(_)) => Some(BLACK),
+            (own, _) => own,
+        };
         self.arena.ensure_node_budget(1)?;
         let mut ids = Ids::new();
         let strings = self.arena.string_count();
@@ -1951,7 +2020,7 @@ impl<'i> Parser<'i> {
                 &mut ids,
             )?;
         }
-        if self.in_name && host.color.is_none() {
+        if self.in_name && color.is_none() {
             self.join_name(host.size, strings, &mut ids, out)?;
         }
         match host.size {
@@ -1965,7 +2034,7 @@ impl<'i> Parser<'i> {
             },
             None => self.sizes.unsized_runs = true,
         }
-        match host.color {
+        match color {
             // One wrapper per token, matching the writer's one run per token.
             Some([r, g, b]) => {
                 let color = self.arena.push_str(&format!("#{r:02X}{g:02X}{b:02X}"));
@@ -2264,13 +2333,13 @@ impl<'i> Parser<'i> {
                 (Ns::Math, "accPr") => {
                     if self.once_props(&mut seen_pr, "accPr", "m:acc")? {
                         self.props("m:accPr", &[], |p, c| {
-                            match c.local() {
-                                "chr" => chr = p.char_val(c)?,
-                                "ctrlPr" => mark = p.control_size()?,
-                                _ => return Ok(false),
+                            if c.local() != "chr" {
+                                return Ok(false);
                             }
+                            chr = p.char_val(c)?;
                             Ok(true)
                         })?;
+                        mark = self.sign_size.take();
                     }
                 },
                 (Ns::Math, "e") => {
@@ -2357,9 +2426,10 @@ impl<'i> Parser<'i> {
     }
 
     /// `m:box` (§22.1.2.13): a grouped object, read as an ordinary atom, or
-    /// as an operator atom when `m:opEmu` is on.
+    /// as an operator atom when `m:opEmu` is on. One at which a line can break
+    /// is a binary operator, or the sign that the writer has in it.
     fn boxed(&mut self) -> Result<NodeId> {
-        let mut op_emu = false;
+        let (mut op_emu, mut breaks) = (false, false);
         let mut content = None;
         let mut seen_pr = false;
         while let Some(c) = self.next_child("m:box")? {
@@ -2370,14 +2440,13 @@ impl<'i> Parser<'i> {
                             match c.local() {
                                 "opEmu" => op_emu = p.on_off(c)?,
                                 // On by default; turning it off cannot be kept.
-                                "noBreak" => {
-                                    if !p.on_off(c)? {
-                                        p.info("<m:noBreak m:val=\"off\"> in <m:boxPr> has no equivalent in the AST".into());
-                                    }
-                                },
+                                "noBreak" => breaks = !p.on_off(c)?,
                                 "diff" | "aln" => {
                                     if p.on_off(c)? {
-                                        p.info(format!("<m:{}> in <m:boxPr> has no equivalent in the AST", c.local()));
+                                        p.info(format!(
+                                            "<m:{}> in <m:boxPr> has no equivalent in the AST",
+                                            c.local()
+                                        ));
                                     }
                                 },
                                 _ => return Ok(false),
@@ -2394,6 +2463,18 @@ impl<'i> Parser<'i> {
             }
         }
         let content = self.or_empty(content);
+        if breaks && !op_emu {
+            self.info("<m:noBreak m:val=\"off\"> in <m:boxPr> has no equivalent in the AST".into());
+        }
+        if breaks && op_emu {
+            if let Some(sign) = self.boxed_sign(content) {
+                return Ok(sign);
+            }
+            return Ok(self.arena.push_node(CompactNode::MathAtom {
+                atom_type: MathAtomType::Bin,
+                content,
+            }));
+        }
         // The writer boxes an ordinary operator glyph (`\dag`, `\mathord{\lneqq}`)
         // so it does not read back with its symbol-table class.
         if !op_emu && let Some(symbol) = self.boxed_operator_glyph(content) {
@@ -2407,6 +2488,27 @@ impl<'i> Parser<'i> {
         Ok(self
             .arena
             .push_node(CompactNode::MathAtom { atom_type, content }))
+    }
+
+    /// The relation or binary operator that Word only spaces as one in a box.
+    fn boxed_sign(&mut self, content: NodeId) -> Option<NodeId> {
+        let mut id = content;
+        if let CompactNode::Row(span) = *self.arena.node(id) {
+            let &[only] = self.arena.children(span) else {
+                return None;
+            };
+            id = only;
+        }
+        let (CompactNode::Symbol(_, sid) | CompactNode::Identifier(sid)) = *self.arena.node(id)
+        else {
+            return None;
+        };
+        let kind = match self.arena.str_val(sid) {
+            ":" => SymbolKind::Relation,
+            "\u{29B5}" | "\u{25EF}" => SymbolKind::BinaryOp,
+            _ => return None,
+        };
+        Some(self.arena.push_node(CompactNode::Symbol(kind, sid)))
     }
 
     /// The ordinary symbol a box holding only one table-classed operator glyph
@@ -2781,14 +2883,23 @@ impl<'i> Parser<'i> {
             match (c.ns, c.local()) {
                 (Ns::Math, "groupChrPr") => {
                     if self.once_props(&mut seen_pr, "groupChrPr", "m:groupChr")? {
-                        self.props("m:groupChrPr", &["vertJc"], |p, c| {
+                        let mut above = None;
+                        self.props("m:groupChrPr", &[], |p, c| {
                             match c.local() {
+                                "vertJc" => above = Some(p.top_bot(c, true)?),
                                 "chr" => chr = p.char_val(c)?.unwrap_or_default(),
                                 "pos" => top = p.top_bot(c, false)?,
                                 _ => return Ok(false),
                             }
                             Ok(true)
                         })?;
+                        // The base is on the line, where the tree has it.
+                        if above.is_some_and(|above| above == top) {
+                            self.info(
+                                "a group character on the line (<m:vertJc>) is not represented"
+                                    .into(),
+                            );
+                        }
                     }
                 },
                 (Ns::Math, "e") => {
@@ -2805,7 +2916,15 @@ impl<'i> Parser<'i> {
             && chr.starts_with(crate::unicode::symbols::is_mark_below);
         // A group bracket stretches over its base, unlike a line segment.
         let bracket = matches!((chr.as_str(), top), ("⎴", true) | ("⎵", false));
-        if bracket || mark || matches!(chr.as_str(), "→" | "←") {
+        // An arrow that is no mark of an over- or underscript is an accent, as
+        // the writer has it for Word (`\Overrightarrow`).
+        let mut glyphs = chr.chars();
+        let arrow = glyphs.next().is_some_and(|ch| {
+            matches!(ch, '→' | '←')
+                || matches!(ch, '\u{2190}'..='\u{21FF}')
+                    && !crate::unicode::symbols::is_accent_glyph(ch)
+        }) && glyphs.next().is_none();
+        if bracket || mark || arrow {
             return Ok(self.arena.push_node(CompactNode::Accent {
                 base,
                 accent: chr.chars().next().unwrap_or('→'),
@@ -3135,13 +3254,13 @@ impl<'i> Parser<'i> {
                                         p.info("growing n-ary operators (<m:grow>) are not represented".into());
                                     }
                                 },
-                                "ctrlPr" => sign = p.control_size()?,
                                 "subHide" => sub_hide = p.on_off(c)?,
                                 "supHide" => sup_hide = p.on_off(c)?,
                                 _ => return Ok(false),
                             }
                             Ok(true)
                         })?;
+                        sign = self.sign_size.take();
                     }
                 },
                 (Ns::Math, "sub") => {
@@ -3506,6 +3625,30 @@ pub(crate) fn cell_style(style: MathStyle) -> MathStyle {
 }
 
 /// `ST_HexColor` RGB value (`RRGGBB`).
+/// Word's automatic color on a page.
+const BLACK: [u8; 3] = [0; 3];
+
+/// Whether an object with these properties paints a sign of its own with its
+/// `m:ctrlPr`.
+fn has_sign(props: &str) -> bool {
+    matches!(
+        props,
+        "m:accPr"
+            | "m:barPr"
+            | "m:borderBoxPr"
+            | "m:dPr"
+            | "m:fPr"
+            | "m:groupChrPr"
+            | "m:naryPr"
+            | "m:radPr"
+    )
+}
+
+/// Spaces, invisible operators and alignment points: nothing a color shows on.
+fn is_invisible_char(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '\u{200B}' | '\u{2061}'..='\u{2064}' | '&')
+}
+
 fn parse_hex_color(hex: &str) -> Option<[u8; 3]> {
     if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;

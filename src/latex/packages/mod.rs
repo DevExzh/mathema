@@ -70,6 +70,7 @@ pub mod mathtools;
 pub(crate) use mathtools::smallmatrix_fences;
 pub mod physics;
 pub mod textcomp;
+pub mod unicode_math;
 pub mod units;
 pub mod upgreek;
 
@@ -90,6 +91,7 @@ const PACKAGE_MACROS: &[&[(&str, u8, &str)]] = &[
     mathtools::MACROS,
     physics::MACROS,
     textcomp::MACROS,
+    unicode_math::MACROS,
     units::MACROS,
     upgreek::MACROS,
 ];
@@ -111,6 +113,7 @@ pub(crate) const PACKAGE_SYMBOLS: &[&[(&str, &str, SymbolClass)]] = &[
     mathtools::SYMBOLS,
     physics::SYMBOLS,
     textcomp::SYMBOLS,
+    unicode_math::SYMBOLS,
     units::SYMBOLS,
     upgreek::SYMBOLS,
 ];
@@ -137,6 +140,7 @@ const WRITER_PACKAGE_SYMBOLS: &[&[(&str, &str, SymbolClass)]] = &[
     katex::SYMBOLS,
     mathtools::SYMBOLS,
     physics::SYMBOLS,
+    unicode_math::SYMBOLS,
     units::SYMBOLS,
     upgreek::SYMBOLS,
 ];

@@ -1782,11 +1782,14 @@ fn parser_environment_kind(name: &str) -> Option<bool> {
     match name {
         "matrix" | "pmatrix" | "bmatrix" | "Bmatrix" | "vmatrix" | "Vmatrix" | "smallmatrix"
         | "smallmatrix*" | "matrix*" | "pmatrix*" | "bmatrix*" | "Bmatrix*" | "vmatrix*"
-        | "Vmatrix*" | "array" | "cases" | "dcases" | "dcases*" | "rcases" | "rcases*"
-        | "numcases" | "subnumcases" => Some(true),
+        | "Vmatrix*" | "array" | "darray" | "subarray" | "cases" | "dcases" | "dcases*"
+        | "rcases" | "rcases*" | "numcases" | "subnumcases" => Some(true),
         "aligned" | "alignedat" | "gathered" | "split" | "multlined" | "gather" | "gather*"
         | "align" | "align*" | "equation" | "equation*" | "multline" | "multline*" | "flalign"
-        | "flalign*" | "CD" | "prooftree" | "xymatrix" => Some(false),
+        | "flalign*" | "alignat" | "alignat*" | "xalignat" | "xalignat*" | "xxalignat"
+        | "eqnarray" | "eqnarray*" | "displaymath" | "math" | "CD" | "prooftree" | "xymatrix" => {
+            Some(false)
+        },
         _ => None,
     }
 }

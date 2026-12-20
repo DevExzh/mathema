@@ -3052,6 +3052,21 @@ impl<'a> MathmlCompactParser<'a> {
             kind = SymbolKind::LargeOp;
         }
         self.sized_operator |= attrs.has_size;
+        // `\smallint`: the writer's is in the group of its class.
+        if attrs.smallop && name == "∫" {
+            let sid = self.arena.push_str(name);
+            let sign = self
+                .arena
+                .push_node(CompactNode::Symbol(SymbolKind::Ordinary, sid));
+            return if attrs.symbol_kind == Some(SymbolKind::Ordinary) {
+                sign
+            } else {
+                self.arena.push_node(CompactNode::MathAtom {
+                    atom_type: MathAtomType::Op,
+                    content: sign,
+                })
+            };
+        }
         if attrs.separator {
             let sid = self.arena.push_str(name);
             let id = self
@@ -5420,6 +5435,8 @@ struct OperatorAttributes {
     movable_limits: Option<bool>,
     /// `largeop="true"`, which makes an unlisted glyph a large operator.
     largeop: bool,
+    /// `largeop="false"`, the size of `\smallint`.
+    smallop: bool,
     has_size: bool,
     symbol_kind: Option<SymbolKind>,
     named_operator: bool,
@@ -5699,9 +5716,9 @@ fn operator_attributes(
                 result.constrained = true;
             },
             "largeop" => {
-                result.largeop = fence_attr_value(&attr.value)
-                    .trim()
-                    .eq_ignore_ascii_case("true");
+                let value = fence_attr_value(&attr.value);
+                result.largeop = value.trim().eq_ignore_ascii_case("true");
+                result.smallop = value.trim().eq_ignore_ascii_case("false");
             },
             "movablelimits" => {
                 if result.movable_limits.is_none() {

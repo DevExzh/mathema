@@ -248,12 +248,16 @@ fn convert_result_surfaces_writer_diagnostics() {
 fn omml_reports_structure_colors_it_drops() {
     use mathema::{OmmlOptions, OmmlRunProperties};
     let result = mathema::from_latex(r"\textcolor{red}{\left\{ \right.}").unwrap();
-    for host in [OmmlRunProperties::None, OmmlRunProperties::WordprocessingMl] {
+    for host in [
+        OmmlRunProperties::None,
+        OmmlRunProperties::WordprocessingMl,
+        OmmlRunProperties::DrawingMl,
+    ] {
         let options = OmmlOptions::default().with_run_properties(host);
-        let (_, diagnostics) = result.to_omml_with_options(&options).unwrap();
-        assert!(
-            diagnostics.iter().any(|d| d.message.contains("color")),
-            "{host:?}: {diagnostics:?}"
-        );
+        let (omml, diagnostics) = result.to_omml_with_options(&options).unwrap();
+        let drops = diagnostics.iter().any(|d| d.message.contains("color"));
+        // The host dialects color the fence through `m:ctrlPr` (#30).
+        assert_eq!(drops, host == OmmlRunProperties::None, "{diagnostics:?}");
+        assert_eq!(omml.contains("m:ctrlPr"), !drops, "{omml}");
     }
 }

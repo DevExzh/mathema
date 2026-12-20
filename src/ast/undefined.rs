@@ -139,7 +139,7 @@ mod tests {
 
     #[test]
     fn control_word_shapes() {
-        for word in [r"\foo", r"\smallint", r"\A"] {
+        for word in [r"\foo", r"\quux", r"\A"] {
             assert!(is_control_word(word), "{word}");
         }
         for other in [

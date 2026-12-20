@@ -47,9 +47,25 @@ TeX gives every atom a class that decides the space around it: `{+}` is an
 ordinary atom, and `{}` an empty one. Pure OMML keeps such a class in an
 `m:box`, so that it reads back as the same formula. Word shows an empty box as
 a dotted placeholder and sets no operator spacing around the content of
-another, so the `word` and `drawing` dialects leave these boxes out and Word
-applies its own spacing. `OmmlOptions::with_atom_boxes`
-(`--omml-atom-boxes keep|omit` in the CLI) chooses for any dialect.
+another, so the `word` and `drawing` dialects write what Word spaces as TeX
+does instead:
+
+| LaTeX | OMML for Word |
+|---|---|
+| `\sin x`, `\lim_{n} a`, `\mathop{\delta} x` | `m:func` with the operator as its name |
+| `\int f(x)\,dx`, `\sum_i a_i b_i` | `m:nary` with all the factors in its body, not only the first |
+| `\mathbin{\mathrm{mod}}`, `\mathrel{R}`, the relation `:` | `m:box` with `m:opEmu`, Word's operator emulation |
+| `{+}`, `{}` | the content alone |
+
+Reading that back gives function applications and groups which the source did
+not have. `OmmlOptions::with_atom_boxes` (`--omml-atom-boxes keep|omit` in the
+CLI) chooses for any dialect. The spacing was measured in Word 2024; other
+versions and PowerPoint are not checked.
+
+The two dialects also give a fraction bar, radical, fence, accent, large
+operator, brace and frame the colour of `\textcolor`, in `m:ctrlPr`. Bold and
+italic text keeps its weight and slant in any text font, but `\textsf` and
+`\texttt` text has the font of the document, with a writer diagnostic.
 
 Word shows the same placeholder in any argument that holds nothing, such as
 the numerator of `\frac{}{2}` or the body of a lone `\sum_i`. Output without

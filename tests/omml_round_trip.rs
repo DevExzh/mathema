@@ -192,8 +192,13 @@ fn group_characters_keep_their_wide_brackets() {
         ("⎴", "top", r"\overbracket{x}"),
         ("⎵", "bot", r"\underbracket{x}"),
     ] {
+        // The base of a character over it stays on the line (#30).
+        let align = match pos {
+            "top" => r#"<m:vertJc m:val="bot"/>"#,
+            _ => "",
+        };
         let input = format!(
-            r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:groupChr><m:groupChrPr><m:chr m:val="{chr}"/><m:pos m:val="{pos}"/></m:groupChrPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:groupChr></m:oMath>"#
+            r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:groupChr><m:groupChrPr><m:chr m:val="{chr}"/><m:pos m:val="{pos}"/>{align}</m:groupChrPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:groupChr></m:oMath>"#
         );
         let parsed = from_omml(&input).unwrap();
         assert_eq!(parsed.to_latex().unwrap(), latex);
@@ -404,7 +409,10 @@ fn empty_base_subscript_after_a_named_operator_keeps_its_base() {
             };
             assert!(written.contains(base), "{written}");
             assert!(diagnostics.is_empty(), "{operator}: {diagnostics:?}");
-            assert_eq!(from_omml(&written).unwrap().to_mathml().unwrap(), mathml);
+            // Word has the operator's space from an `m:func`, which reads back
+            // as a function application.
+            let back = from_omml(&written).unwrap().to_mathml().unwrap();
+            assert_eq!(back.replace("<mo>\u{2061}</mo>", ""), mathml);
         }
     }
 }

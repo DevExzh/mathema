@@ -4,6 +4,7 @@ mod dimension;
 mod hbox;
 mod infix;
 mod place;
+mod plain;
 mod text_accent;
 
 use nom::IResult;
@@ -246,6 +247,11 @@ fn starts_declaration(input: &str) -> bool {
             | "LARGE"
             | "huge"
             | "Huge"
+            | "HUGE"
+            | "Small"
+            | "SMALL"
+            | "Tiny"
+            | "sixptsize"
             | "displaystyle"
             | "textstyle"
             | "scriptstyle"
@@ -1341,7 +1347,7 @@ fn strip_control_word<'a>(input: &'a str, name: &str) -> Option<&'a str> {
 fn legacy_font_style(name: &str) -> Option<TextStyle> {
     Some(match name {
         "rm" => TextStyle::Normal,
-        "it" => TextStyle::Italic,
+        "it" | "mit" => TextStyle::Italic,
         "bf" => TextStyle::Bold,
         "sf" => TextStyle::SansSerif,
         "tt" => TextStyle::Monospace,
@@ -2058,6 +2064,17 @@ impl RowRules {
 
     fn has_cline(self) -> bool {
         self.cline != 0 || self.cline_unreadable
+    }
+}
+
+/// The color of a command that is one (`\blue{x}`, KaTeX's `\blueA{x}`).
+fn color_shorthand(name: &str) -> Option<&str> {
+    match name {
+        "blue" | "red" | "green" | "orange" | "purple" | "cyan" | "magenta" | "yellow"
+        | "black" | "white" | "gray" | "brown" | "lime" | "olive" | "pink" | "teal" | "violet" => {
+            Some(name)
+        },
+        _ => crate::latex::packages::katex::shade(name),
     }
 }
 
@@ -5495,6 +5512,21 @@ impl LatexCompactParser {
             // --- Substack ---
             "substack" => self.parse_substack(input),
 
+            // --- Plain TeX's tables, roots, stacks and boxes ---
+            "matrix" | "pmatrix" | "array" | "cases" | "displaylines" | "eqalign" => {
+                self.parse_plain_table(input, name)
+            },
+            "root" => self.parse_plain_root(input),
+            "buildrel" => self.parse_buildrel(input),
+            "raise" | "lower" => self.parse_raise(input, name),
+            "smallint" => self.parse_smallint(input),
+            "dotsx" => Ok((input, self.parse_definition(r"\ldots\,"))),
+            // The height and depth of LaTeX's strut at 10pt.
+            "strut" => Ok((input, self.parse_definition(r"\rule[-3pt]{0pt}{10pt}"))),
+            "leftroot" | "uproot" => self.parse_move_root(input, name),
+            "framebox" => self.parse_boxed(plain::skip_box_options(input)),
+            "makebox" => self.parse_hbox_argument(plain::skip_box_options(input)),
+
             // --- Sized delimiters ---
             "big" | "Big" | "bigg" | "Bigg" | "bigl" | "bigr" | "Bigl" | "Bigr" | "biggl"
             | "biggr" | "Biggl" | "Biggr" | "bigm" | "Bigm" | "biggm" | "Biggm" => {
@@ -5523,9 +5555,9 @@ impl LatexCompactParser {
             "fcolorbox" => self.parse_fcolorbox(input),
 
             // --- Color shorthand commands ---
-            "blue" | "red" | "green" | "orange" | "purple" | "cyan" | "magenta" | "yellow"
-            | "black" | "white" | "gray" | "brown" | "lime" | "olive" | "pink" | "teal"
-            | "violet" => self.parse_color_shorthand(input, name),
+            name if color_shorthand(name).is_some() => {
+                self.parse_color_shorthand(input, color_shorthand(name).unwrap_or(name))
+            },
 
             // --- Generalized fraction ---
             "genfrac" => self.parse_genfrac(input),
@@ -5582,7 +5614,9 @@ impl LatexCompactParser {
             "vcenter" => self.parse_required_group(input),
 
             // --- Old-style font switches (TeX declarations) ---
-            "rm" | "it" | "bf" | "sf" | "tt" | "cal" => self.parse_old_font_switch(input, name),
+            "rm" | "it" | "mit" | "bf" | "sf" | "tt" | "cal" => {
+                self.parse_old_font_switch(input, name)
+            },
 
             "overwithdelims" | "atopwithdelims" | "abovewithdelims" => {
                 self.parse_infix_command(input, name)
@@ -5874,20 +5908,27 @@ impl LatexCompactParser {
                 self.warn_dropped_equation_metadata(name);
                 Some(self.arena.push_node(CompactNode::Row(NodeSpan::EMPTY)))
             },
-            "nobreak" | "allowbreak" | "goodbreak" | "limits" | "nolimits" | "displaylimits" => {
+            "hfil" | "hfill" | "hfilll" => {
+                self.warn_with_code(
+                    format!("\\{name} was dropped; a formula has no space to fill"),
+                    DiagnosticCode::ReaderInterpretation,
+                );
                 Some(self.arena.push_node(CompactNode::Row(NodeSpan::EMPTY)))
             },
+            "nobreak" | "allowbreak" | "goodbreak" | "badbreak" | "limits" | "nolimits"
+            | "displaylimits" => Some(self.arena.push_node(CompactNode::Row(NodeSpan::EMPTY))),
             // Font sizing commands — emit SizeScale nodes for the layout engine
-            "Huge" => Some(self.arena.push_node(CompactNode::SizeScale(9))),
+            // MathJax's `\HUGE` and the like have the nearest size there is.
+            "Huge" | "HUGE" => Some(self.arena.push_node(CompactNode::SizeScale(9))),
             "huge" => Some(self.arena.push_node(CompactNode::SizeScale(8))),
             "LARGE" => Some(self.arena.push_node(CompactNode::SizeScale(7))),
             "Large" => Some(self.arena.push_node(CompactNode::SizeScale(6))),
             "large" => Some(self.arena.push_node(CompactNode::SizeScale(5))),
             "normalsize" => Some(self.arena.push_node(CompactNode::SizeScale(4))),
             "small" => Some(self.arena.push_node(CompactNode::SizeScale(3))),
-            "footnotesize" => Some(self.arena.push_node(CompactNode::SizeScale(2))),
-            "scriptsize" => Some(self.arena.push_node(CompactNode::SizeScale(1))),
-            "tiny" => Some(self.arena.push_node(CompactNode::SizeScale(0))),
+            "footnotesize" | "Small" => Some(self.arena.push_node(CompactNode::SizeScale(2))),
+            "scriptsize" | "SMALL" => Some(self.arena.push_node(CompactNode::SizeScale(1))),
+            "tiny" | "Tiny" | "sixptsize" => Some(self.arena.push_node(CompactNode::SizeScale(0))),
             // Mod operator
             "bmod" => {
                 let content = self.mod_operator();
@@ -9349,7 +9390,10 @@ impl LatexCompactParser {
             take_while1(|c: char| c.is_ascii_alphanumeric() || c == '*')(input)?;
         let (input, _) = char('}')(input)?;
         // These build no table of their own.
-        if matches!(env_name, "equation" | "equation*" | "CD") {
+        if matches!(
+            env_name,
+            "equation" | "equation*" | "displaymath" | "math" | "CD"
+        ) {
             return self.parse_environment_body(input, env_name);
         }
         // A table and its cell are two levels of the expression, whose depth
@@ -9369,7 +9413,8 @@ impl LatexCompactParser {
         env_name: &str,
     ) -> IResult<&'a str, NodeId> {
         match env_name {
-            "array" => self.parse_array_env(input, env_name),
+            "array" | "darray" | "subarray" => self.parse_array_env(input, env_name),
+            "eqnarray" | "eqnarray*" => self.parse_eqnarray_env(input, env_name),
             "matrix" | "pmatrix" | "bmatrix" | "vmatrix" | "Bmatrix" | "Vmatrix" | "matrix*"
             | "pmatrix*" | "bmatrix*" | "vmatrix*" | "Bmatrix*" | "Vmatrix*" => {
                 self.parse_matrix_env(input, env_name, MatrixKind::Matrix)
@@ -9392,10 +9437,14 @@ impl LatexCompactParser {
             "aligned" | "align" | "align*" | "flalign" | "flalign*" => {
                 self.parse_align_env(input, env_name)
             },
-            "alignedat" | "alignat" | "alignat*" => self.parse_alignedat_env(input, env_name),
+            "alignedat" | "alignat" | "alignat*" | "xalignat" | "xalignat*" | "xxalignat" => {
+                self.parse_alignedat_env(input, env_name)
+            },
             "gathered" => self.parse_gather_env(input, env_name),
             "gather" | "gather*" => self.parse_gather_env(input, env_name),
-            "equation" | "equation*" => self.parse_equation_env(input, env_name),
+            "equation" | "equation*" | "displaymath" | "math" => {
+                self.parse_equation_env(input, env_name)
+            },
             "multline" | "multline*" => self.parse_multline_env(input, env_name),
             // mathtools `multlined`: paragraph-style multline. Skip optional
             // `[pos]` / `[width]` brackets, then lay out like `multline`.
@@ -9500,6 +9549,17 @@ impl LatexCompactParser {
         // Apply `\rowcolors` alternating rows and `\columncolor` backgrounds.
         self.apply_table_colors(&mut rows, &col_bg);
 
+        match env_name {
+            // Cells in script style and close rows, as `\substack` has.
+            "subarray" => {
+                self.apply_table_cell_style(&mut rows, 2);
+                let id = self.build_array_with_spacing(&columns.0, rows, 50, false, 0, 0, false);
+                return Ok((input, id));
+            },
+            "darray" => self.apply_table_cell_style(&mut rows, 0),
+            _ => {},
+        }
+
         Ok((
             input,
             self.build_array_with_seps_rows(
@@ -9574,7 +9634,7 @@ impl LatexCompactParser {
             (input, ColumnAlign::Center)
         };
 
-        let (input, mut rows) = self.parse_table_body(input)?;
+        let (input, rows) = self.parse_table_body(input)?;
         let (input, _) = ws(input)?;
         let (input, _) = tag("\\end")(input)?;
         let (input, _) = ws(input)?;
@@ -9582,6 +9642,20 @@ impl LatexCompactParser {
         let (input, _) = tag(env_name)(input)?;
         let (input, _) = char('}')(input)?;
 
+        Ok((
+            input,
+            self.finish_matrix(rows, env_name, align, environment),
+        ))
+    }
+
+    /// Build a matrix of `rows` with the fences of its environment.
+    fn finish_matrix(
+        &mut self,
+        mut rows: Vec<Vec<SmallVec<[NodeId; 8]>>>,
+        env_name: &str,
+        align: ColumnAlign,
+        environment: MatrixKind,
+    ) -> NodeId {
         let base = env_name.strip_suffix('*').unwrap_or(env_name);
         let (open_s, close_s) = match base {
             "pmatrix" => ("(", ")"),
@@ -9594,10 +9668,7 @@ impl LatexCompactParser {
 
         // mathtools repeats the optional alignment for every matrix column.
         let Some(width) = self.table_stride(&rows, 0) else {
-            return Ok((
-                input,
-                self.arena.push_node(CompactNode::Row(NodeSpan::EMPTY)),
-            ));
+            return self.arena.push_node(CompactNode::Row(NodeSpan::EMPTY));
         };
         let columns: SmallVec<[ColumnAlign; 4]> = smallvec::smallvec![align; usize::from(width)];
         let array_id = match environment {
@@ -9610,19 +9681,16 @@ impl LatexCompactParser {
         self.arena.mark_array_environment(array_id, environment);
 
         if open_s.is_empty() {
-            Ok((input, array_id))
+            array_id
         } else {
             let open = self.arena.push_str(open_s);
             let close = self.arena.push_str(close_s);
             let content = self.arena.push_children_deferred(&[array_id]);
-            Ok((
-                input,
-                self.arena.push_node(CompactNode::Fenced {
-                    open,
-                    close,
-                    content,
-                }),
-            ))
+            self.arena.push_node(CompactNode::Fenced {
+                open,
+                close,
+                content,
+            })
         }
     }
 
@@ -10409,6 +10477,11 @@ impl LatexCompactParser {
         let (input, _) = tag(env_name)(input)?;
         let (input, _) = char('}')(input)?;
 
+        Ok((input, self.finish_cases(rows, env_name)))
+    }
+
+    /// Build the rows of `cases` or `dcases` after their brace.
+    fn finish_cases(&mut self, rows: Vec<Vec<SmallVec<[NodeId; 8]>>>, env_name: &str) -> NodeId {
         let array_id = self.build_array_with_spacing(
             &[ColumnAlign::Left, ColumnAlign::Left],
             rows,
@@ -10427,14 +10500,11 @@ impl LatexCompactParser {
         let open = self.arena.push_str("{");
         let close = self.arena.push_str("");
         let content = self.arena.push_children_deferred(&[array_id]);
-        Ok((
-            input,
-            self.arena.push_node(CompactNode::Fenced {
-                open,
-                close,
-                content,
-            }),
-        ))
+        self.arena.push_node(CompactNode::Fenced {
+            open,
+            close,
+            content,
+        })
     }
 
     fn parse_rcases_env<'a>(&mut self, input: &'a str, env_name: &str) -> IResult<&'a str, NodeId> {
@@ -10742,7 +10812,7 @@ impl LatexCompactParser {
     }
 
     fn parse_align_env<'a>(&mut self, input: &'a str, env_name: &str) -> IResult<&'a str, NodeId> {
-        let (input, mut rows) = self.parse_table_body(input)?;
+        let (input, rows) = self.parse_table_body(input)?;
         let (input, _) = ws(input)?;
         let (input, _) = tag("\\end")(input)?;
         let (input, _) = ws(input)?;
@@ -10750,13 +10820,14 @@ impl LatexCompactParser {
         let (input, _) = tag(env_name)(input)?;
         let (input, _) = char('}')(input)?;
 
+        Ok((input, self.finish_align(rows)))
+    }
+
+    fn finish_align(&mut self, mut rows: Vec<Vec<SmallVec<[NodeId; 8]>>>) -> NodeId {
         // Aligned environments use repeating rl alignment pairs.
         // Compute the actual column count and repeat the pattern.
         let Some(width) = self.table_stride(&rows, 2) else {
-            return Ok((
-                input,
-                self.arena.push_node(CompactNode::Row(NodeSpan::EMPTY)),
-            ));
+            return self.arena.push_node(CompactNode::Row(NodeSpan::EMPTY));
         };
         let max_row_len = usize::from(width);
         let base_pattern = [ColumnAlign::Right, ColumnAlign::Left];
@@ -10768,6 +10839,25 @@ impl LatexCompactParser {
             .collect();
 
         self.apply_table_cell_style(&mut rows, 0);
+        self.build_array_with_spacing(&columns, rows, 100, true, 0, 0, false)
+    }
+
+    /// LaTeX's `eqnarray`: an `rcl` array of display formulas, with the space
+    /// of an array beside the middle column.
+    fn parse_eqnarray_env<'a>(
+        &mut self,
+        input: &'a str,
+        env_name: &str,
+    ) -> IResult<&'a str, NodeId> {
+        let (input, mut rows) = self.parse_table_body(input)?;
+        let (input, _) = ws(input)?;
+        let (input, _) = tag("\\end")(input)?;
+        let (input, _) = ws(input)?;
+        let (input, _) = char('{')(input)?;
+        let (input, _) = tag(env_name)(input)?;
+        let (input, _) = char('}')(input)?;
+        self.apply_table_cell_style(&mut rows, 0);
+        let columns = [ColumnAlign::Right, ColumnAlign::Center, ColumnAlign::Left];
         Ok((
             input,
             self.build_array_with_spacing(&columns, rows, 100, true, 0, 0, false),
@@ -10946,7 +11036,9 @@ impl LatexCompactParser {
                     // preceding row. Do not materialize a parser-only empty
                     // row. Besides avoiding a phantom row, this keeps the
                     // final real row within the per-row child budget.
-                    if strip_control_word(after_sep.trim_start(), "end").is_some() {
+                    // So does one at the end of a plain TeX table's group.
+                    let after = after_sep.trim_start();
+                    if after.is_empty() || strip_control_word(after, "end").is_some() {
                         rest = after_sep;
                         break;
                     }

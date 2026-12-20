@@ -238,11 +238,12 @@ Notes:
    and DrawingML dialects (`OmmlOptions::with_run_properties`, or
    `--omml-dialect word|drawing` in the CLI) keep text colour, absolute font
    sizes and bold or italic normal text in host run properties. Use one of
-   them when the formula goes into a Word or PowerPoint document. They leave
-   out the boxes with which pure OMML keeps ordinary and operator atoms
-   (`{+}`, `\mathop{x}`), with an Info note, because Word draws them badly
+   them when the formula goes into a Word or PowerPoint document. They also
+   keep the colour of the bars, fences, operators and frames that OMML draws.
+   In place of the boxes with which pure OMML keeps atom classes (`{+}`,
+   `\mathop{x}`), they write what Word spaces as TeX does, with an Info note
    ([Formats](formats.md#omml)). LaTeX size
-   switches, box colours and the other OMML losses apply to every dialect.
+   switches, box backgrounds and the other OMML losses apply to every dialect.
 2. **MTEF 3** (`MtefWriteOptions::new(MtefVersion::V3)`) loses more than
    MTEF 5. It has no colours, no box template, no strike over more than one
    character and no limit bits, so it drops these with diagnostics. See

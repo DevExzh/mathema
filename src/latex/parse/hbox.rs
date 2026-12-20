@@ -194,6 +194,30 @@ impl LatexCompactParser {
             let name = token.strip_prefix('\\');
             let nested_style =
                 name.and_then(|name| text_style(name).map(|s| nested_text_style(style, name, s)));
+            let colored = match name {
+                Some("textcolor") => self.parse_color_arg(after).ok(),
+                Some(name) if after.starts_with('{') => {
+                    super::color_shorthand(name).map(|color| (after, color.to_owned()))
+                },
+                _ => None,
+            };
+            if let Some((body, color)) = colored
+                && let Ok((remaining, inner)) = argument(body)
+            {
+                self.push_hbox_text(&literal[..literal.len() - rest.len()], style, nodes);
+                let mut content = SmallVec::new();
+                self.hbox_runs(inner, style, box_syntax, &mut content)?;
+                self.merge_hbox_text(&mut content);
+                if !content.is_empty() {
+                    let content = self.flatten_single(&content);
+                    let color = self.arena.push_str(&color);
+                    nodes.push(self.arena.push_node(CompactNode::Color { color, content }));
+                }
+                self.ensure_node_budget(remaining)?;
+                rest = remaining;
+                literal = rest;
+                continue;
+            }
             let nested_box = matches!(
                 token,
                 r"\reflectbox" | r"\verb" | r"\LaTeX" | r"\TeX" | r"\KaTeX" | r"\textellipsis"

@@ -1,0 +1,35 @@
+# Control words and environments of KaTeX and MathJax that Mathema does not
+# define, and why. tests/latex_vocabulary.rs keeps the list complete.
+H: an accent of text, which KaTeX and MathJax reject in math too
+Rule: MathJax only; `\rule` and `\hspace` are defined
+Space: MathJax only; `\rule` and `\hspace` are defined
+accent: a TeX primitive that takes the code of a glyph in a font
+break: MathJax only; lines of a formula are broken with `\\`
+breakAlign: MathJax only; lines of a formula are broken with `\\`
+c: an accent of text, which KaTeX and MathJax reject in math too
+eqalignno: plain TeX tables with equation numbers; use `align`
+largeop: a MathJax internal that sets an attribute of MathML
+leqalignno: plain TeX tables with equation numbers; use `align`
+mathvariant: a MathJax internal that sets an attribute of MathML
+mmlToken: a MathJax internal that sets an attribute of MathML
+movablelimits: a MathJax internal that sets an attribute of MathML
+moveleft: moves a box that is in a vertical list
+moveright: moves a box that is in a vertical list
+movesupsub: a MathJax internal that sets an attribute of MathML
+newcolumntype: defines a letter of a column specification
+nonscript: a TeX primitive about the glue after it
+notChar: a MathJax internal; `\not` is defined
+oldstyle: old-style digits are not in the fonts
+parbox: a box of lines of text
+r: an accent of text, which KaTeX and MathJax reject in math too
+sub: a MathJax internal of its `\substack`
+symmetric: a MathJax internal that sets an attribute of MathML
+texClass: a MathJax internal that sets an attribute of MathML
+textcircled: a circle around any content has no node in the tree
+tmspace: a LaTeX internal; `\,`, `\:` and `\;` are defined
+u: an accent of text, which KaTeX and MathJax reject in math too
+v: an accent of text, which KaTeX and MathJax reject in math too
+variantForm: a MathJax internal that sets an attribute of MathML
+vbox: a box of lines of text
+vtop: a box of lines of text
+{indentalign}: MathJax only, for indenting broken lines

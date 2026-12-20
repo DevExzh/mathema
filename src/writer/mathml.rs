@@ -2915,6 +2915,9 @@ fn rule_element(width: Rational, height: Rational, lift: Rational) -> String {
 /// with another operator class. ASCII glyphs whose default class already
 /// matches remain unmarked (`:` and `!` keep their natural spellings).
 pub(crate) fn symbol_marker(kind: SymbolKind, text: &str) -> Option<&'static str> {
+    if is_small_integral(kind, text) {
+        return Some("ORD");
+    }
     if is_directional_bar(kind, text) {
         return crate::unicode::operators::texclass_name(kind);
     }
@@ -2922,6 +2925,11 @@ pub(crate) fn symbol_marker(kind: SymbolKind, text: &str) -> Option<&'static str
         return Some("ORD");
     }
     crate::unicode::operators::mo_texclass_marker(text, kind)
+}
+
+/// `\smallint`'s sign, which MathML's operator dictionary would enlarge.
+fn is_small_integral(kind: SymbolKind, text: &str) -> bool {
+    kind == SymbolKind::Ordinary && text == "∫"
 }
 
 /// The symbol class a `\mathord`/`\mathbin`/`\mathrel`/`\mathpunct` atom
@@ -2942,6 +2950,10 @@ fn atom_symbol_kind(atom: MathAtomType) -> Option<SymbolKind> {
 /// and `None` when no marker can carry the class (listed fences), so the
 /// caller keeps writing the content as before.
 fn atom_marker(kind: SymbolKind, text: &str) -> Option<Option<&'static str>> {
+    // `\mathord{\int}` has the large sign.
+    if is_small_integral(kind, text) {
+        return None;
+    }
     match symbol_marker(kind, text) {
         Some(marker) => Some(Some(marker)),
         None if crate::unicode::operators::mo_class(text).kind == kind => Some(None),
@@ -2971,6 +2983,7 @@ fn symbol_attributes(
             SymbolKind::LargeOp if !is_large_operator(text) => attribute("largeop", "true"),
             SymbolKind::Fence => attribute("fence", "true"),
             SymbolKind::Ordinary if bar => attribute("fence", "false"),
+            SymbolKind::Ordinary if is_small_integral(kind, text) => attribute("largeop", "false"),
             _ => {},
         }
     }
