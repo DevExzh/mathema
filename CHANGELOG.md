@@ -43,6 +43,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (#30).
 - `\overbrace` and other characters over a group keep their base on the line in
   Word. Every OMML dialect writes the `m:vertJc` that this needs.
+- `\idotsint` has two large integral signs in Word, as `\int\cdots\int` has.
+- The OMML reader joins the parts of a function's name that Word split into runs
+  when they have a color, too.
 - `\overrightarrow` and the other arrows over a base are not drawn through it in
   Word.
 - `\mathsfup`, `\mathbfsfup` and `\mathbfsfit` are sans-serif, and LaTeX output keeps

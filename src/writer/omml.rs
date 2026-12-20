@@ -1317,6 +1317,21 @@ impl<'a> Emitter<'a> {
             }
             let Some(&(last_apply, last_arg)) = chain.last() else {
                 self.preceded = preceded || written;
+                if !self.atom_boxes
+                    && let Some(dots) = ids.get(i..i + 3)
+                    && crate::ast::normalize::is_idotsint_ids(arena, dots)
+                {
+                    let end = self.operand_end(ids, i + 2);
+                    self.followed = followed || end < ids.len();
+                    let operands = self.operands;
+                    self.operands = operands.saturating_sub(1);
+                    let none = (NodeId::NONE, NodeId::NONE);
+                    self.dots_integral_nary(dots, none, &ids[i + 3..end], fmt);
+                    self.operands = operands;
+                    (spaced, punctuated, written) = (true, false, true);
+                    i = end;
+                    continue;
+                }
                 let end = if self.atom_boxes {
                     i + 1
                 } else {
@@ -1404,6 +1419,7 @@ impl<'a> Emitter<'a> {
         let arena = self.arena;
         if matches!(*arena.node(id), CompactNode::Nary { .. })
             || movable_integral(arena, id).is_some()
+            || self.dots_integral(id).is_some()
         {
             return Some(Head::Nary);
         }
@@ -1433,6 +1449,57 @@ impl<'a> Emitter<'a> {
                 // A brace over or under its content, which Office spaces.
                 _ => return None,
             };
+        }
+    }
+
+    /// The signs and the scripts of an `\idotsint`, which Office gets as two
+    /// integrals.
+    fn dots_integral(&self, id: NodeId) -> Option<(&'a [NodeId], NodeId, NodeId)> {
+        if self.atom_boxes {
+            return None;
+        }
+        let (base, sub, sup) = match *self.arena.node(id) {
+            CompactNode::Row(_) => (id, NodeId::NONE, NodeId::NONE),
+            CompactNode::Subscript { base, sub } => (base, sub, NodeId::NONE),
+            CompactNode::Superscript { base, sup } => (base, NodeId::NONE, sup),
+            CompactNode::SubSup { base, sub, sup } => (base, sub, sup),
+            _ => return None,
+        };
+        let CompactNode::Row(span) = *self.arena.node(base) else {
+            return None;
+        };
+        let signs = self.arena.children(span);
+        crate::ast::normalize::is_idotsint_ids(self.arena, signs).then_some((signs, sub, sup))
+    }
+
+    /// Write `signs`, an `\idotsint`, as `\int\cdots\int`, with its scripts on
+    /// the last sign and `operand` in its body: a sign in a run is a small one.
+    fn dots_integral_nary(
+        &mut self,
+        signs: &[NodeId],
+        (sub, sup): (NodeId, NodeId),
+        operand: &[NodeId],
+        fmt: Fmt,
+    ) {
+        let style = self.style;
+        for (sign, sub, sup, body) in [
+            (signs[0], NodeId::NONE, NodeId::NONE, &signs[1..2]),
+            (signs[2], sub, sup, operand),
+        ] {
+            self.open("m:nary");
+            self.open("m:naryPr");
+            self.val("m:chr", "\u{222B}");
+            if sub.is_none() {
+                self.on("m:subHide");
+            }
+            if sup.is_none() {
+                self.on("m:supHide");
+            }
+            self.control(sign, fmt.color);
+            self.close("m:naryPr");
+            self.nary_scripts(sub, sup, fmt);
+            self.with_style(style, |e| e.body(NodeId::NONE, body, fmt));
+            self.close("m:nary");
         }
     }
 
@@ -2106,6 +2173,10 @@ impl<'a> Emitter<'a> {
         }
         if let Some((op, sub, sup)) = movable_integral(self.arena, id) {
             return self.movable_integral_nary(op, sub, sup, fmt);
+        }
+        if let Some((signs, sub, sup)) = self.dots_integral(id) {
+            let operand = std::mem::take(&mut self.operand);
+            return self.dots_integral_nary(signs, (sub, sup), &operand, fmt);
         }
         if let CompactNode::Operator { name, .. } = node
             && !crate::unicode::symbols::is_operator_command(self.arena.str_val(name))

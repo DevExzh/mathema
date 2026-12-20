@@ -360,7 +360,7 @@ pub fn structure(mathml: &str) -> String {
                 let row = matches!(inner_name.as_str(), "mrow" | "mstyle");
                 let splices = matches!(
                     name,
-                    "math" | "mrow" | "msqrt" | "mstyle" | "mtd" | "mphantom"
+                    "math" | "mrow" | "msqrt" | "mstyle" | "mtd" | "mphantom" | "menclose"
                 );
                 if row && (splices || inner.len() == 1) {
                     children.extend(inner);
@@ -372,7 +372,7 @@ pub fn structure(mathml: &str) -> String {
         // `.5` may be a number, or a point and a number.
         if matches!(
             name,
-            "math" | "mrow" | "msqrt" | "mstyle" | "mtd" | "mphantom"
+            "math" | "mrow" | "msqrt" | "mstyle" | "mtd" | "mphantom" | "menclose"
         ) {
             let digits = |child: &str| match child {
                 "mo(.)" | "mi(.)" => Some(".".to_owned()),

@@ -2038,6 +2038,19 @@ impl<'i> Parser<'i> {
             && !text.chars().all(is_invisible_char);
         self.arena.ensure_node_budget(1)?;
         let mut ids = Ids::new();
+        let last = out.last().copied();
+        // The color of the run before is interned once, and before its
+        // letters: `join_name` needs them to be the last string.
+        let color = color.map(|[r, g, b]| {
+            let color = format!("#{r:02X}{g:02X}{b:02X}");
+            match last.map(|last| *self.arena.node(last)) {
+                Some(CompactNode::Color {
+                    color: before,
+                    content,
+                }) if self.arena.str_val(before) == color => (before, Some(content)),
+                _ => (self.arena.push_str(&color), None),
+            }
+        });
         let strings = self.arena.string_count();
         if props.nor {
             let sid = self.arena.push_str(text);
@@ -2054,12 +2067,22 @@ impl<'i> Parser<'i> {
                 &mut ids,
             )?;
         }
-        let last = out.last().copied();
         let last_uncolored = last.is_some() && self.uncolored.last().copied() == last;
         if self.in_name && color.is_none() && uncolored == last_uncolored {
             self.join_name(host.size, strings, &mut ids, out)?;
             if uncolored && out.last().copied() != last {
                 self.uncolored.pop();
+            }
+        }
+        if let Some((_, Some(content))) = color
+            && self.in_name
+        {
+            // A part of a name in the color of the part before it.
+            let mut before = Ids::new();
+            before.push(content);
+            self.join_name(host.size, strings, &mut ids, &mut before)?;
+            if before.is_empty() {
+                out.pop();
             }
         }
         if uncolored {
@@ -2078,8 +2101,7 @@ impl<'i> Parser<'i> {
         }
         match color {
             // One wrapper per token, matching the writer's one run per token.
-            Some([r, g, b]) => {
-                let color = self.arena.push_str(&format!("#{r:02X}{g:02X}{b:02X}"));
+            Some((color, _)) => {
                 for content in ids {
                     self.arena.check_limits()?;
                     out.push(self.arena.push_node(CompactNode::Color { color, content }));
