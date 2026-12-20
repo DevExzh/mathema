@@ -100,7 +100,10 @@ fn every_sign_and_run_is_colored() {
             let read = from_omml(&omml).unwrap();
             assert!(read.diagnostics().is_empty(), "{latex}: {omml}");
             let (again, _) = read.to_omml_with_options(options).unwrap();
-            assert_eq!(again, omml, "{latex}");
+            // A run in OMML does not say that its sign is a small one.
+            if !latex.contains("smallint") {
+                assert_eq!(again, omml, "{latex}");
+            }
         }
     }
 }
@@ -508,30 +511,73 @@ fn every_large_sign_is_an_nary() {
     assert!(!word.contains("<m:sSub>"), "{word}");
 }
 
-/// What is written reads back as deep as pure OMML does.
+/// What is written reads back at every depth where signs in runs do.
 #[test]
 fn deep_operators_read_back() {
-    for (before, after) in [
-        (r"\idotsint_{", "}"),
-        (r"\idotsint\sqrt{", "}"),
-        (r"\int_{", "}"),
+    for (before, after, deepest) in [
+        (r"\idotsint_{", "}", 126),
+        (r"\idotsint\sqrt{", "}", 64),
+        (r"\idotsint\frac{a}{", "}", 64),
+        (r"\int_{", "}", 126),
     ] {
-        for depth in [10, 30, 43, 44, 60, 61, 62, 63, 64, 65, 66, 100, 125] {
+        for depth in 1..=deepest {
             let latex = format!("{}x{}", before.repeat(depth), after.repeat(depth));
-            let Ok(parsed) = from_latex(&latex) else {
-                continue;
-            };
-            let [pure, word, drawing] = dialects();
-            let reads = |options: &mathema::OmmlOptions| {
-                parsed
-                    .to_omml_with_options(options)
-                    .is_ok_and(|(omml, _)| from_omml(&omml).is_ok())
-            };
-            if reads(&pure) {
-                assert!(reads(&word) && reads(&drawing), "{before} {depth}");
+            let parsed = from_latex(&latex).unwrap();
+            for options in &dialects()[1..] {
+                let (omml, _) = parsed.to_omml_with_options(options).unwrap();
+                if let Err(error) = from_omml(&omml) {
+                    panic!("{before} {depth}: {error}");
+                }
             }
         }
     }
+}
+
+/// A sign with a size or a weight keeps it, and gives it to nothing else.
+#[test]
+fn sizes_and_weights_of_signs_are_their_own() {
+    let word = |content: &str| {
+        let mathml = format!(
+            r#"<math xmlns="http://www.w3.org/1998/Math/MathML" display="block">{content}</math>"#
+        );
+        let parsed = mathema::from_mathml(&mathml).unwrap();
+        let (omml, _) = parsed.to_omml_with_options(&dialects()[1]).unwrap();
+        check_schema(&omml);
+        omml
+    };
+    let size = r#"<w:sz w:val="36"/>"#;
+    for (content, sized) in [
+        (r#"<mo mathsize="18pt">∫</mo><mi>b</mi><mi>c</mi>"#, 1),
+        (
+            // The sign, its script and what fills its empty body.
+            r#"<msub mathsize="18pt"><mo>∑</mo><mi>i</mi></msub><mi>b</mi>"#,
+            3,
+        ),
+        (
+            r#"<mrow mathsize="18pt"><mo>∫</mo><mo>⋯</mo><mo>∫</mo></mrow><mi>b</mi>"#,
+            3,
+        ),
+    ] {
+        let omml = word(content);
+        assert_eq!(omml.matches(size).count(), sized, "{content}: {omml}");
+        let last = omml.rsplit("<m:r>").next().unwrap();
+        assert!(!last.contains(size), "{content}: {omml}");
+    }
+    // Italic and upright do not show on a sign, and signs have one size.
+    let italic =
+        word(r#"<mstyle mathvariant="italic"><mo>∑</mo><mi>a</mi></mstyle><mo>∫</mo><mi>b</mi>"#);
+    assert_eq!(italic.matches("<m:nary>").count(), 2, "{italic}");
+    for content in [
+        r#"<mstyle mathvariant="bold"><mo>∑</mo><mi>a</mi></mstyle><mo>∫</mo><mi>b</mi>"#,
+        r#"<mo mathsize="18pt">∑</mo><mi>a</mi><mo>∫</mo><mi>b</mi>"#,
+    ] {
+        assert!(!word(content).contains("m:nary"), "{content}");
+    }
+    let bold = word(r#"<mstyle mathvariant="bold"><mo>∑</mo></mstyle><mi>b</mi>"#);
+    assert!(
+        bold.contains(r#"<m:sty m:val="b"/></m:rPr><m:t>∑"#),
+        "{bold}"
+    );
 }
 
 #[test]
@@ -572,24 +618,83 @@ fn name_parts_of_different_sizes_stay_apart() {
     assert!(!read(40, 20).contains(r"\sin"), "{}", read(40, 20));
 }
 
-/// `\smallint` stays small when Word's OMML is read and written again.
+/// The scripts of a sign in a run are kept, and the operand is in its body.
 #[test]
-fn a_small_integral_stays_small() {
-    for latex in [
-        r"\smallint x",
-        r"\smallint_a^b x",
-        r"\textcolor{red}{\smallint x}",
+fn large_signs_keep_their_scripts_and_operand() {
+    let read = |content: &str| {
+        let omml = format!(
+            r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">{content}</m:oMath>"#
+        );
+        let parsed = from_omml(&omml).unwrap();
+        parsed.to_omml_with_options(&dialects()[1]).unwrap().0
+    };
+    let run = |t: &str| format!("<m:r><m:t>{t}</m:t></m:r>");
+    let sup = read(&format!(
+        "<m:sSup><m:e>{}</m:e><m:sup>{}</m:sup></m:sSup>{}",
+        run("∑"),
+        run("j"),
+        run("b")
+    ));
+    assert!(
+        sup.contains(&format!(
+            "<m:sup>{}</m:sup><m:e>{}</m:e>",
+            run("j"),
+            run("b")
+        )),
+        "{sup}"
+    );
+    let bare = read(&(run("∑") + &run("b")));
+    assert!(
+        bare.contains(&format!("<m:e>{}</m:e></m:nary>", run("b"))),
+        "{bare}"
+    );
+    // One in a color of its own does not color the operand.
+    let parsed = mathema::from_mathml(
+        r#"<math><mstyle mathcolor="red"><mo>∑</mo></mstyle><mi>b</mi></math>"#,
+    )
+    .unwrap();
+    let (colored, _) = parsed.to_omml_with_options(&dialects()[1]).unwrap();
+    assert!(!colored.contains("m:func"), "{colored}");
+    assert!(
+        colored.ends_with(&format!("</m:nary>{}</m:oMath>", run("b"))),
+        "{colored}"
+    );
+}
+
+/// What is a group of large signs, which has its scripts on the last one.
+#[test]
+fn groups_of_large_signs() {
+    let word = |base: &str| {
+        let mathml = format!(
+            r#"<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><msub><mrow>{base}</mrow><mi>V</mi></msub><mi>f</mi></math>"#
+        );
+        let parsed = mathema::from_mathml(&mathml).unwrap();
+        let (omml, _) = parsed.to_omml_with_options(&dialects()[1]).unwrap();
+        check_schema(&omml);
+        assert_eq!(omml.matches("<m:t>V</m:t>").count(), 1, "{omml}");
+        assert_eq!(omml.matches("<m:t>f</m:t>").count(), 1, "{omml}");
+        omml
+    };
+    for base in [
+        "<mo>∑</mo><mo>∑</mo>",
+        "<mo>∫</mo><mo>…</mo><mo>∫</mo>",
+        "<mo>∫</mo><mo>⋯</mo><mo>∫</mo>",
+        "<mo>∑</mo><mo>∫</mo>",
     ] {
-        for options in &dialects()[1..] {
-            let (omml, _) = from_latex(latex)
-                .unwrap()
-                .to_omml_with_options(options)
-                .unwrap();
-            assert!(!omml.contains("m:nary"), "{latex}: {omml}");
-            let read = from_omml(&omml).unwrap();
-            assert!(read.to_latex().unwrap().contains(r"\smallint"), "{latex}");
-            let (again, _) = read.to_omml_with_options(options).unwrap();
-            assert_eq!(again, omml, "{latex}");
-        }
+        let omml = word(base);
+        assert!(!omml.contains("<m:sSub>"), "{base}: {omml}");
+        assert_eq!(
+            omml.matches(r#"<m:limLoc m:val="subSup"/>"#).count(),
+            1,
+            "{base}: {omml}"
+        );
+    }
+    for base in [
+        "<mo>⋯</mo><mo>∫</mo>",
+        r#"<mo>∫</mo><mo mathsize="18pt">∫</mo>"#,
+        "<mi>a</mi><mo>∫</mo>",
+    ] {
+        let omml = word(base);
+        assert!(omml.contains("<m:sSub>"), "{base}: {omml}");
     }
 }

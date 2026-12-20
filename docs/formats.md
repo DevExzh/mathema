@@ -58,9 +58,10 @@ does instead:
 | `{+}`, `{}` | the content alone |
 
 Reading that back gives function applications, groups and thin spaces which the
-source did not have, and `\mathbin` for `\mathrel`. `OmmlOptions::with_atom_boxes` (`--omml-atom-boxes keep|omit` in the
-CLI) chooses for any dialect. The spacing was measured in Word 2024; other
-versions and PowerPoint are not checked.
+source did not have, `\mathbin` for `\mathrel` and `\int` for `\smallint`.
+`OmmlOptions::with_atom_boxes` (`--omml-atom-boxes keep|omit` in the CLI)
+chooses for any dialect. The spacing was measured in Word 2024; other versions
+and PowerPoint are not checked.
 
 The two dialects also give a fraction bar, radical, fence, accent, large
 operator, brace and frame the colour of `\textcolor`, in `m:ctrlPr`. Bold and

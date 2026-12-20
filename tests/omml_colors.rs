@@ -281,3 +281,18 @@ fn color_changes_no_formula() {
         }
     }
 }
+
+/// An `&` that is no alignment point has its color, too, alone or not.
+#[test]
+fn a_literal_ampersand_is_black() {
+    for text in ["&amp;", "a&amp;b"] {
+        let template = format!(
+            "<m:d><m:dPr><m:ctrlPr>[c0]</m:ctrlPr></m:dPr><m:e><m:r>[r1]<m:t>{text}</m:t></m:r></m:e></m:d>"
+        );
+        let latex = from_omml(&paint(&template, &[Some("FF0000"), None]))
+            .unwrap()
+            .to_latex()
+            .unwrap();
+        assert!(latex.contains(r"\textcolor{#000000}{\&}"), "{latex}");
+    }
+}

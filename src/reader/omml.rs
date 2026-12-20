@@ -1762,8 +1762,10 @@ impl<'i> Parser<'i> {
         let mut colored = Ids::new();
         let mut black = Ids::new();
         for id in std::mem::take(out) {
+            let uncolored = next.next_if_eq(&id).is_some();
             // `&` is a place in an equation array, and splits its row.
-            if next.next_if_eq(&id).is_some() && !self.is_alignment_mark(id) {
+            let mark = uncolored && self.is_alignment_mark(id);
+            if uncolored && !mark {
                 black.push(id);
                 continue;
             }
@@ -1771,7 +1773,7 @@ impl<'i> Parser<'i> {
                 let content = self.group(&std::mem::take(&mut black))?;
                 colored.push(self.colored(BLACK, content));
             }
-            colored.push(id);
+            colored.push(if mark { self.colored(BLACK, id) } else { id });
         }
         if !black.is_empty() {
             let content = self.group(&black)?;
@@ -2906,38 +2908,9 @@ impl<'i> Parser<'i> {
             }));
         }
         self.close_trailing_operator(name);
-        self.small_integral(name);
         let apply = self.symbol(SymbolKind::Ordinary, FUNCTION_APPLICATION);
         let span = checked_span(&mut self.arena, &[name, apply, arg])?;
         Ok(self.arena.push_node(CompactNode::Row(span)))
-    }
-
-    /// An integral sign in a run, as the name of a function, is the writer's
-    /// `\smallint`: a large one would be an `m:nary`.
-    fn small_integral(&mut self, mut name: NodeId) {
-        loop {
-            name = match *self.arena.node(name) {
-                CompactNode::Color { content, .. } => content,
-                CompactNode::Subscript { base, .. }
-                | CompactNode::Superscript { base, .. }
-                | CompactNode::SubSup { base, .. }
-                | CompactNode::Underscript { base, .. }
-                | CompactNode::Overscript { base, .. }
-                | CompactNode::UnderOver { base, .. } => base,
-                CompactNode::Symbol(SymbolKind::LargeOp, sid) if self.arena.str_val(sid) == "∫" =>
-                {
-                    let content = self
-                        .arena
-                        .push_node(CompactNode::Symbol(SymbolKind::Ordinary, sid));
-                    *self.arena.node_mut_in_place(name) = CompactNode::MathAtom {
-                        atom_type: MathAtomType::Op,
-                        content,
-                    };
-                    return;
-                },
-                _ => return,
-            }
-        }
     }
 
     /// Give the n-ary operator a function's name ends with, when its `m:e`
@@ -3736,7 +3709,7 @@ fn has_sign(props: &str) -> bool {
 
 /// Spaces, invisible operators and alignment points: nothing a color shows on.
 fn is_invisible_char(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '\u{200B}' | '\u{2061}'..='\u{2064}' | '&')
+    c.is_whitespace() || matches!(c, '\u{200B}' | '\u{2061}'..='\u{2064}')
 }
 
 /// `ST_HexColor` RGB value (`RRGGBB`).

@@ -526,7 +526,9 @@ struct Emitter<'a> {
     /// too deep to read.
     operands: u8,
     /// Whether a large sign that is a symbol alone is an `m:nary`, which is
-    /// what makes it large in Office. In a deep expression it stays a run.
+    /// what makes it large in Office. All of an expression are, or none: they
+    /// stay runs, which can have a size and a weight, where one of them may
+    /// have either, and in a deep expression.
     large_signs: bool,
     /// Whether the equation has sizes.
     sized: bool,
@@ -900,8 +902,15 @@ impl<'a> Emitter<'a> {
         let shallow = !self.atom_boxes
             && crate::ast::validate_read_depth(&expr.arena, expr.roots, MAX_OPERAND_DEPTH).is_ok();
         self.operands = if shallow { MAX_OPERANDS } else { 0 };
-        self.large_signs = shallow;
+        self.large_signs = false;
         if expr.meta.is_none() && !expr.arena.has_sizes() {
+            self.large_signs = shallow
+                && crate::ast::validate_read_depth(&expr.arena, expr.roots, MAX_SIGN_DEPTH).is_ok()
+                && !expr
+                    .arena
+                    .children(expr.roots)
+                    .iter()
+                    .any(|&id| has_weighted_sign(&expr.arena, id, false));
             self.sized = false;
             self.run_size = None;
             return;
@@ -1421,8 +1430,13 @@ impl<'a> Emitter<'a> {
         let mut at = id;
         loop {
             at = match *arena.node(at) {
-                // An `m:nary` in a color or a style has its space already.
-                CompactNode::Symbol(..) if self.large_sign(at).is_some() => return None,
+                // A large sign is an `m:nary`, which has its space already, or a
+                // run that an `m:func` would enlarge.
+                CompactNode::Symbol(SymbolKind::LargeOp, sid)
+                    if crate::ast::normalize::large_operator_char(arena.str_val(sid)).is_some() =>
+                {
+                    return None;
+                },
                 CompactNode::Operator { .. }
                 | CompactNode::StructuredOperator { .. }
                 | CompactNode::Symbol(..)
@@ -1565,6 +1579,10 @@ impl<'a> Emitter<'a> {
         let Some(head) = self.operator_head(ids[at]) else {
             return none;
         };
+        // The body of an n-ary operator has its size.
+        if head == Head::Nary && self.sized && arena.attrs(ids[at]).is_some() {
+            return none;
+        }
         // Whether the next atom is the first of the operand, and how many
         // parentheses are open.
         let (mut first, mut open) = (true, 0usize);
@@ -1592,7 +1610,11 @@ impl<'a> Emitter<'a> {
         let mut end = none;
         for (j, &id) in ids.iter().enumerate().skip(none).take(REACH) {
             // The name or the sign of an application is none of ours.
-            if self.is_apply(id) || ids.get(j + 1).is_some_and(|&next| self.is_apply(next)) {
+            if self.starts_with_apply(id)
+                || ids
+                    .get(j + 1)
+                    .is_some_and(|&next| self.starts_with_apply(next))
+            {
                 break;
             }
             match *arena.node(id) {
@@ -1947,6 +1969,22 @@ impl<'a> Emitter<'a> {
     fn is_mod(&self, id: NodeId) -> bool {
         matches!(*self.arena.node(id), CompactNode::Operator { name, limits: LimitStyle::SubSup }
             if self.arena.str_val(name) == "mod")
+    }
+
+    /// Whether U+2061 is the first in `id`, which applies what is before it.
+    fn starts_with_apply(&self, mut id: NodeId) -> bool {
+        loop {
+            id = match *self.arena.node(id) {
+                CompactNode::Row(span) | CompactNode::Styled(_, span) => {
+                    match self.arena.children(span).first() {
+                        Some(&first) => first,
+                        None => return false,
+                    }
+                },
+                CompactNode::Color { content, .. } => content,
+                _ => return self.is_apply(id),
+            };
+        }
     }
 
     fn is_apply(&self, id: NodeId) -> bool {
@@ -2659,13 +2697,15 @@ impl<'a> Emitter<'a> {
                 self.loss("OMML output does not preserve the \\raisebox shift");
                 self.node(content, fmt);
             },
-            CompactNode::Styled(style, span) => self.children(
-                span,
-                Fmt {
-                    style: Some(style),
-                    ..fmt
-                },
-            ),
+            CompactNode::Styled(style, span) => {
+                self.children(
+                    span,
+                    Fmt {
+                        style: Some(style),
+                        ..fmt
+                    },
+                );
+            },
             CompactNode::Color { color, content } => {
                 let paint = crate::css_colors::paint::concrete(self.arena.str_val(color));
                 if paint.is_some_and(|c| c.alpha == 0) {
@@ -3223,6 +3263,24 @@ fn movable_integral(arena: &AstArena, id: NodeId) -> Option<(char, NodeId, NodeI
 /// stay readable.
 const MAX_OPERAND_DEPTH: usize = 64;
 const MAX_OPERANDS: u8 = 24;
+
+/// How deep an expression may be for its large signs to be objects. Those of
+/// `\idotsint\sqrt{…}` are three levels of the output for each of its own.
+const MAX_SIGN_DEPTH: usize = 32;
+
+/// Whether a large sign that is a symbol is in a font that shows on it. The
+/// expression is at most [`MAX_SIGN_DEPTH`] deep.
+fn has_weighted_sign(arena: &AstArena, id: NodeId, weighted: bool) -> bool {
+    let node = arena.node(id);
+    let weighted = match *node {
+        CompactNode::Symbol(SymbolKind::LargeOp, _) => return weighted,
+        CompactNode::Styled(style, _) => !matches!(style, TextStyle::Normal | TextStyle::Italic),
+        _ => weighted,
+    };
+    crate::ast::compact_children(arena, node)
+        .into_iter()
+        .any(|child| has_weighted_sign(arena, child, weighted))
+}
 
 /// An operator that takes the atoms after it ([`Emitter::operator_head`]).
 #[derive(Clone, Copy, PartialEq, Eq)]
