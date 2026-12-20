@@ -479,6 +479,22 @@ fn every_large_sign_is_an_nary() {
             );
         }
     }
+    // The scripts of a group are beside its last sign, with the operand in it.
+    for (content, sub) in [
+        (
+            format!("<msub><mrow>{int}{int}</mrow><mi>D</mi></msub><mi>f</mi>"),
+            "D",
+        ),
+        (format!("<mrow>{int}{int}</mrow><mi>f</mi>"), ""),
+    ] {
+        let parsed = mathema::from_mathml(&math(&content)).unwrap();
+        let (omml, _) = parsed.to_omml_with_options(&dialects()[1]).unwrap();
+        let last = omml.rsplit("<m:nary>").next().unwrap();
+        let (scripts, body) = last.split_once("<m:e>").unwrap();
+        assert!(!omml.contains("<m:sSub>"), "{omml}");
+        assert_eq!(scripts.contains("<m:t>D</m:t>"), sub == "D", "{omml}");
+        assert!(body.starts_with("<m:r><m:t>f</m:t></m:r></m:e>"), "{omml}");
+    }
     // As scripts of the sign, not of a box around it.
     let omml = format!(
         r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:sSub><m:e><m:r><m:t>∑</m:t></m:r></m:e><m:sub><m:r><m:t>i</m:t></m:r></m:sub></m:sSub><m:r><m:t>{}</m:t></m:r></m:oMath>"#,

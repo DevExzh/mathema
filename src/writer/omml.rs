@@ -1411,7 +1411,7 @@ impl<'a> Emitter<'a> {
         if matches!(*arena.node(id), CompactNode::Nary { .. })
             || movable_integral(arena, id).is_some()
             || self.large_sign(id).is_some()
-            || self.dots_integral(id).is_some()
+            || self.large_signs_of(id).is_some()
         {
             return Some(Head::Nary);
         }
@@ -1477,9 +1477,9 @@ impl<'a> Emitter<'a> {
         })
     }
 
-    /// The signs and the scripts of an `\idotsint`, which Office gets as two
-    /// integrals.
-    fn dots_integral(&self, id: NodeId) -> Option<(&'a [NodeId], NodeId, NodeId)> {
+    /// The signs and the scripts of a group of large signs, as `\idotsint` and
+    /// the `∫∫` that MathML has in a row, with dots between them or not.
+    fn large_signs_of(&self, id: NodeId) -> Option<(&'a [NodeId], NodeId, NodeId)> {
         if !self.large_signs {
             return None;
         }
@@ -1494,38 +1494,58 @@ impl<'a> Emitter<'a> {
             return None;
         };
         let signs = self.arena.children(span);
-        crate::ast::normalize::is_idotsint_ids(self.arena, signs).then_some((signs, sub, sup))
+        let large = |id| {
+            matches!(*self.arena.node(id), CompactNode::Symbol(..))
+                && self.large_sign(id).is_some()
+                && self.arena.attrs(id).is_none()
+        };
+        let dots = |id| {
+            matches!(*self.arena.node(id), CompactNode::Symbol(_, sid)
+                if matches!(self.arena.str_val(sid), "\u{22EF}" | "\u{2026}"))
+        };
+        let (&last, before) = signs.split_last()?;
+        (large(last)
+            && before.first().is_some_and(|&first| large(first))
+            && before.iter().all(|&id| large(id) || dots(id)))
+        .then_some((signs, sub, sup))
     }
 
-    /// Write `signs`, an `\idotsint`, as `\int\cdots\int`, with its scripts on
-    /// the last sign and `operand` in its body: a sign in a run is a small one.
-    fn dots_integral_nary(
+    /// Write a group of large signs with its scripts on the last one, which
+    /// they are beside, and `operand` in the body of that one.
+    fn group_of_signs(
         &mut self,
         signs: &[NodeId],
         (sub, sup): (NodeId, NodeId),
         operand: &[NodeId],
         fmt: Fmt,
     ) {
+        let Some((&last, before)) = signs.split_last() else {
+            return;
+        };
         let style = self.style;
-        for (sign, sub, sup, body) in [
-            (signs[0], NodeId::NONE, NodeId::NONE, &signs[1..2]),
-            (signs[2], sub, sup, operand),
-        ] {
-            self.open("m:nary");
-            self.open("m:naryPr");
-            self.val("m:chr", "\u{222B}");
-            if sub.is_none() {
-                self.on("m:subHide");
-            }
-            if sup.is_none() {
-                self.on("m:supHide");
-            }
-            self.control(sign, fmt.color);
-            self.close("m:naryPr");
-            self.nary_scripts(sub, sup, fmt);
-            self.with_style(style, |e| e.body(NodeId::NONE, body, fmt));
-            self.close("m:nary");
+        let followed = std::mem::replace(&mut self.followed, true);
+        self.seq(before, fmt);
+        self.followed = followed;
+        let Some(CompactNode::Nary { op, .. }) = self.large_sign(last) else {
+            return;
+        };
+        self.open("m:nary");
+        self.open("m:naryPr");
+        self.val("m:chr", op.encode_utf8(&mut [0; 4]));
+        if sub.is_some() || sup.is_some() {
+            self.val("m:limLoc", "subSup");
         }
+        if sub.is_none() {
+            self.on("m:subHide");
+        }
+        if sup.is_none() {
+            self.on("m:supHide");
+        }
+        self.control(last, fmt.color);
+        self.close("m:naryPr");
+        self.nary_scripts(sub, sup, fmt);
+        self.with_style(style, |e| e.body(NodeId::NONE, operand, fmt));
+        self.close("m:nary");
     }
 
     /// Where the operand of the operator `ids[at]` ends, as Office needs it:
@@ -2201,9 +2221,9 @@ impl<'a> Emitter<'a> {
         if let Some((op, sub, sup)) = movable_integral(self.arena, id) {
             return self.movable_integral_nary(op, sub, sup, fmt);
         }
-        if let Some((signs, sub, sup)) = self.dots_integral(id) {
+        if let Some((signs, sub, sup)) = self.large_signs_of(id) {
             let operand = std::mem::take(&mut self.operand);
-            return self.dots_integral_nary(signs, (sub, sup), &operand, fmt);
+            return self.group_of_signs(signs, (sub, sup), &operand, fmt);
         }
         if let CompactNode::Operator { name, .. } = node
             && !crate::unicode::symbols::is_operator_command(self.arena.str_val(name))
