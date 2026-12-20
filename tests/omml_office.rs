@@ -2,7 +2,7 @@
 //! holds for every construct, not only for the ones that were reported. The
 //! spacing has its own test, `omml_office_spacing.rs`.
 
-use mathema::{OmmlOptions, OmmlRunProperties, from_latex, from_omml};
+use mathema::{OmmlAtomBoxes, OmmlOptions, OmmlRunProperties, from_latex, from_omml};
 
 #[path = "support/omml_schema.rs"]
 mod omml_schema;
@@ -624,6 +624,89 @@ fn deep_chains_of_signs_read_back() {
             });
         }
     });
+}
+
+/// The colors of drawn parts are levels of what is read, too. A formula that is
+/// too deep for them, or has too many signs in one another, has none of them.
+#[test]
+fn deep_colored_signs_read_back() {
+    let keep = dialects()[1].with_atom_boxes(OmmlAtomBoxes::Keep);
+    for options in dialects()[1..].iter().chain([&keep]) {
+        for (signs, after, depth) in [
+            (8, "<msqrt>", 16),
+            (8, "<msqrt>", 22),
+            (8, "<msqrt>", 33),
+            (3, "<msqrt>", 33),
+            (8, "<msqrt><mi>a</mi><mo>+</mo>", 17),
+        ] {
+            let open = format!(
+                r#"<mstyle mathcolor="red">{}{after}"#,
+                "<mo>∑</mo>".repeat(signs)
+            );
+            let mathml = format!(
+                r#"<math xmlns="http://www.w3.org/1998/Math/MathML">{}<mi>x</mi>{}</math>"#,
+                open.repeat(depth),
+                "</msqrt></mstyle>".repeat(depth)
+            );
+            let (omml, _) = mathema::from_mathml(&mathml)
+                .unwrap()
+                .to_omml_with_options(options)
+                .unwrap();
+            let read = from_omml(&omml).unwrap();
+            let case = format!("{signs} of {after} in {depth} levels");
+            assert!(read.to_latex().is_ok(), "{case}");
+            assert!(read.to_mathml().is_ok(), "{case}");
+            assert!(read.to_omml_with_options(options).is_ok(), "{case}");
+        }
+    }
+}
+
+/// The colors of drawn parts do not depend on the boxes of atoms.
+#[test]
+fn atom_boxes_keep_colors() {
+    let keep = dialects()[1].with_atom_boxes(OmmlAtomBoxes::Keep);
+    let (omml, _) = from_latex(r"\textcolor{red}{\frac{a}{b}}")
+        .unwrap()
+        .to_omml_with_options(&keep)
+        .unwrap();
+    assert!(omml.contains("<m:ctrlPr>"), "{omml}");
+}
+
+/// What is written of a formula with too many signs in one another.
+#[test]
+fn crowded_formulas_have_no_colored_parts() {
+    let word = &dialects()[1];
+    let chain = "<mo>∑</mo>".repeat(26);
+    for part in [
+        "<mfrac><mi>a</mi><mi>b</mi></mfrac>",
+        "<msqrt><mi>a</mi></msqrt>",
+        r#"<mrow><mo fence="true">(</mo><mi>a</mi><mo fence="true">)</mo></mrow>"#,
+        r#"<menclose notation="box"><mi>a</mi></menclose>"#,
+    ] {
+        for (signs, colored) in [("", true), (chain.as_str(), false)] {
+            let mathml = format!(
+                r#"<math xmlns="http://www.w3.org/1998/Math/MathML">{signs}<mstyle mathcolor="red">{part}</mstyle></math>"#
+            );
+            let (omml, diagnostics) = mathema::from_mathml(&mathml)
+                .unwrap()
+                .to_omml_with_options(word)
+                .unwrap();
+            check_schema(&omml);
+            assert_eq!(omml.contains("<m:ctrlPr>"), colored, "{omml}");
+            let lost = diagnostics
+                .iter()
+                .any(|d| d.message.contains("OMML output colors text runs only"));
+            assert_eq!(lost, !colored, "{omml}");
+            assert!(omml.contains(r#"<w:color w:val="FF0000"/>"#), "{omml}");
+        }
+    }
+    // LaTeX has its signs with their operands, which are no chain of symbols.
+    let latex = format!(r"\sin x + {} x", r"\sum ".repeat(26));
+    let (omml, _) = from_latex(&latex)
+        .unwrap()
+        .to_omml_with_options(word)
+        .unwrap();
+    assert!(omml.contains("<m:func>"), "{omml}");
 }
 
 /// Signs are large up to 24 in one another, whatever has them; what ends an

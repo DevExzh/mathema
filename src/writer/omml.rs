@@ -905,13 +905,16 @@ impl<'a> Emitter<'a> {
     /// Start an equation. The size of ordinary text
     /// is written too, if it is known and the host has one.
     fn start(&mut self, expr: &CompactExpr) {
-        let shallow = !self.atom_boxes
-            && crate::ast::validate_read_depth(&expr.arena, expr.roots, MAX_OPERAND_DEPTH).is_ok();
+        // The plain dialect has neither operands nor colors.
+        let plain = self.atom_boxes && self.host == OmmlRunProperties::None;
+        let deep = plain
+            || crate::ast::validate_read_depth(&expr.arena, expr.roots, MAX_OPERAND_DEPTH).is_err();
         let mut signs = Signs::default();
-        if shallow {
+        if !deep {
             signs.after(&expr.arena, expr.arena.children(expr.roots), false, 0, 0);
         }
-        self.crowded = signs.typed && signs.crowded;
+        self.crowded = deep || signs.typed && signs.crowded;
+        let shallow = !self.atom_boxes && !deep;
         self.operands = if shallow && !self.crowded {
             MAX_OPERANDS
         } else {
@@ -2667,7 +2670,7 @@ impl<'a> Emitter<'a> {
                 // A visible box around a cancellation is one m:borderBox.
                 let (strikes, inner) = self.strike_chain(content);
                 self.open("m:borderBox");
-                let paint = paint.or(fmt.color).filter(|_| !self.crowded);
+                let paint = paint.or(fmt.color);
                 if strikes != [false; 4] {
                     self.open("m:borderBoxPr");
                     self.strike_props(strikes);
