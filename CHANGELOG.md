@@ -47,7 +47,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A large operator that MathML or OMML input has as a sign alone (`<mo>∑</mo>`)
   is large in Word (`m:nary`). It was a run, which Word shows small. The signs
   stay runs in a formula that has a font size, a bold sign, more than 32
-  levels or more than 24 signs in one another.
+  levels or more than 24 signs in one another. With that many, it is written as
+  before: without `m:func` and the colors of drawn parts, so that it can be read.
 - The OMML reader joins the parts of a function's name that Word split into runs
   when they have a color, too.
 - `\overrightarrow` and the other arrows over a base are not drawn through it in

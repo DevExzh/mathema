@@ -533,38 +533,154 @@ fn deep_operators_read_back() {
     }
 }
 
-/// Signs without an operand read back in one another: a chain of them in each
-/// level is as deep as it is long.
+/// Signs without an operand read back in one another, so that a chain of them
+/// in each level is as deep as it is long. What the plain dialect writes can be
+/// read and written again, and so can what is written for Word.
 #[test]
 fn deep_chains_of_signs_read_back() {
-    for sign in ["<mo>∑</mo>", r#"<mo mathcolor="red">∑</mo>"#] {
-        for signs in [1, 2, 4, 6, 7, 8, 12, 23, 24, 25, 30] {
-            for depth in 1..=33 {
-                let mathml = format!(
-                    r#"<math xmlns="http://www.w3.org/1998/Math/MathML">{}<mi>x</mi>{}</math>"#,
-                    format!("{}<msqrt>", sign.repeat(signs)).repeat(depth),
-                    "</msqrt>".repeat(depth)
-                );
-                let parsed = mathema::from_mathml(&mathml).unwrap();
-                let main = from_omml(&parsed.to_omml().unwrap())
-                    .and_then(|read| read.to_omml())
-                    .is_ok();
-                let (omml, _) = parsed.to_omml_with_options(&dialects()[1]).unwrap();
-                let word = from_omml(&omml)
-                    .and_then(|read| read.to_omml_with_options(&dialects()[1]))
-                    .map(drop);
-                assert!(word.is_ok() || !main, "{sign} {signs} {depth}: {word:?}");
-            }
+    const SUM: &str = "<mo>∑</mo>";
+    const RED: &str = r#"<mo mathcolor="red">∑</mo>"#;
+    // What is before the signs of a level, the sign, what is after them, and
+    // the end of the level.
+    let levels = [
+        ("", SUM, "<msqrt>", "</msqrt>"),
+        ("", RED, "<msqrt>", "</msqrt>"),
+        ("", SUM, "<msqrt><mo>+</mo>", "</msqrt>"),
+        ("", SUM, "<msqrt><mi>a</mi><mo>=</mo>", "</msqrt>"),
+        ("", SUM, "<mi>sin</mi><msqrt>", "</msqrt>"),
+        (
+            "",
+            SUM,
+            "<mfrac><mi>a</mi><mrow><mi>b</mi><mo>,</mo>",
+            "</mrow></mfrac>",
+        ),
+        (
+            "",
+            SUM,
+            "<msup><mi>a</mi><mrow><mo>+</mo>",
+            "</mrow></msup>",
+        ),
+        (
+            "<mi>a</mi><mo>+</mo>",
+            SUM,
+            "<msub><mi>a</mi><mrow>",
+            "</mrow></msub>",
+        ),
+        (
+            r#"<mstyle mathcolor="red">"#,
+            SUM,
+            "<msqrt>",
+            "</msqrt></mstyle>",
+        ),
+        (
+            r#"<mstyle mathcolor="red">"#,
+            SUM,
+            "</mstyle><msqrt>",
+            "</msqrt>",
+        ),
+        (
+            "",
+            "<msub><mo>∑</mo><mi>i</mi></msub>",
+            "<msqrt>",
+            "</msqrt>",
+        ),
+        (
+            "",
+            "<mo>∑</mo><munder><mo>∑</mo><mi>i</mi></munder>",
+            "<msqrt>",
+            "</msqrt>",
+        ),
+        ("", SUM, "<mrow><mo>(</mo><mo>+</mo>", "<mo>)</mo></mrow>"),
+    ];
+    let word = &dialects()[1];
+    std::thread::scope(|scope| {
+        for (before, sign, after, end) in levels {
+            scope.spawn(move || {
+                for signs in [1, 2, 3, 6, 8, 12, 16, 24, 30] {
+                    for depth in (1..=33).step_by(if signs < 6 { 4 } else { 1 }) {
+                        let open = format!("{before}{}{after}", sign.repeat(signs));
+                        let mathml = format!(
+                            r#"<math xmlns="http://www.w3.org/1998/Math/MathML">{}<mi>x</mi>{}</math>"#,
+                            open.repeat(depth),
+                            end.repeat(depth)
+                        );
+                        // The reader has a limit, too.
+                        let Ok(parsed) = mathema::from_mathml(&mathml) else { continue };
+                        let plain = parsed.to_omml().and_then(|omml| from_omml(&omml));
+                        let office = parsed
+                            .to_omml_with_options(word)
+                            .and_then(|(omml, _)| from_omml(&omml));
+                        let case = format!("{signs} of {open:.60} in {depth} levels");
+                        let Ok(plain) = plain else { continue };
+                        let office = office.unwrap_or_else(|error| panic!("{case}: {error}"));
+                        assert!(office.to_latex().is_ok() || plain.to_latex().is_err(), "{case}");
+                        assert!(office.to_mathml().is_ok() || plain.to_mathml().is_err(), "{case}");
+                        assert!(
+                            office.to_omml_with_options(word).is_ok() || plain.to_omml().is_err(),
+                            "{case}"
+                        );
+                    }
+                }
+            });
         }
-    }
-    // A sum of many sums is no chain.
-    let sums = ["<mo>∑</mo><mi>a</mi>"; 60].join("<mo>+</mo>");
-    let mathml = format!(r#"<math xmlns="http://www.w3.org/1998/Math/MathML">{sums}</math>"#);
-    let (omml, _) = mathema::from_mathml(&mathml)
-        .unwrap()
-        .to_omml_with_options(&dialects()[1])
-        .unwrap();
-    assert_eq!(omml.matches("<m:nary>").count(), 60);
+    });
+}
+
+/// Signs are large up to 24 in one another, whatever has them; what ends an
+/// operand ends the count in its own list only.
+#[test]
+fn signs_in_one_another_are_counted() {
+    let large = |content: &str| {
+        let mathml =
+            format!(r#"<math xmlns="http://www.w3.org/1998/Math/MathML">{content}</math>"#);
+        let parsed = mathema::from_mathml(&mathml).unwrap();
+        let (omml, _) = parsed.to_omml_with_options(&dialects()[1]).unwrap();
+        check_schema(&omml);
+        omml.matches("<m:nary>").count()
+    };
+    let sums = |count: usize| "<mo>∑</mo>".repeat(count);
+    let joined = |by: &str| ["<mo>∑</mo><mi>a</mi>"; 60].join(by);
+    assert_eq!(large(&format!("{}<mi>a</mi>", sums(24))), 24);
+    assert_eq!(large(&format!("{}<mi>a</mi>", sums(25))), 0);
+    assert_eq!(large(&joined("<mo>+</mo>")), 60);
+    assert_eq!(large(&joined("<mo>=</mo>")), 60);
+    assert_eq!(large(&joined("<mo>,</mo>")), 60);
+    let inner = format!("<msqrt><mi>b</mi><mo>+</mo>{}<mi>a</mi></msqrt>", sums(12));
+    assert_eq!(large(&format!("{}{inner}", sums(12))), 24);
+    assert_eq!(large(&format!("{}{inner}", sums(13))), 0);
+    let red = format!(r#"<mstyle mathcolor="red">{}</mstyle>"#, sums(13));
+    assert_eq!(large(&format!("{red}{inner}")), 0);
+    // An `m:nary` that the input has counts, too.
+    let nary = r#"<m:nary><m:naryPr><m:chr m:val="∑"/></m:naryPr><m:sub/><m:sup/><m:e>"#;
+    let nested = |count: usize| {
+        let omml = format!(
+            r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">{}<m:rad><m:deg/><m:e><m:r><m:t>∑</m:t></m:r><m:r><m:t>a</m:t></m:r></m:e></m:rad>{}</m:oMath>"#,
+            nary.repeat(count),
+            "</m:e></m:nary>".repeat(count)
+        );
+        let (omml, _) = from_omml(&omml)
+            .unwrap()
+            .to_omml_with_options(&dialects()[1])
+            .unwrap();
+        omml.matches("<m:nary>").count()
+    };
+    assert_eq!(nested(23), 24);
+    assert_eq!(nested(24), 24);
+    // So does a sign that is the base of a script.
+    let scripted = |count: usize| {
+        let sign = "<m:sSub><m:e><m:r><m:t>∑</m:t></m:r></m:e><m:sub><m:r><m:t>i</m:t></m:r></m:sub></m:sSub>";
+        let omml = format!(
+            r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">{}<m:r><m:t>a</m:t></m:r></m:oMath>"#,
+            sign.repeat(count)
+        );
+        let (omml, _) = from_omml(&omml)
+            .unwrap()
+            .to_omml_with_options(&dialects()[1])
+            .unwrap();
+        omml.matches("<m:nary>").count()
+    };
+    assert_eq!(scripted(24), 24);
+    assert_eq!(scripted(25), 0);
 }
 
 /// U+2061 that starts a row applies what is before it, which takes no operand.

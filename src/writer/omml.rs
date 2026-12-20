@@ -530,6 +530,10 @@ struct Emitter<'a> {
     /// stay runs, which can have a size and a weight, where one of them may
     /// have either, and in a deep expression.
     large_signs: bool,
+    /// Whether so many signs are in one another that the expression is written
+    /// without the objects that Office needs and the colors of their signs:
+    /// each is a level more for a reader.
+    crowded: bool,
     /// Whether the equation has sizes.
     sized: bool,
     /// Set when `node` is called for the node itself, its size applied.
@@ -601,6 +605,7 @@ impl<'a> Emitter<'a> {
             atom_boxes: options.keeps_atom_boxes(),
             operands: 0,
             large_signs: false,
+            crowded: false,
             base_pt: f64::from(crate::ast::attrs::DEFAULT_BASE_SIZE_PT),
             run_size: None,
             style,
@@ -636,6 +641,7 @@ impl<'a> Emitter<'a> {
             atom_boxes: options.keeps_atom_boxes(),
             operands: 0,
             large_signs: false,
+            crowded: false,
             base_pt: f64::from(crate::ast::attrs::DEFAULT_BASE_SIZE_PT),
             run_size: None,
             style,
@@ -901,12 +907,23 @@ impl<'a> Emitter<'a> {
     fn start(&mut self, expr: &CompactExpr) {
         let shallow = !self.atom_boxes
             && crate::ast::validate_read_depth(&expr.arena, expr.roots, MAX_OPERAND_DEPTH).is_ok();
-        self.operands = if shallow { MAX_OPERANDS } else { 0 };
+        let mut signs = Signs::default();
+        if shallow {
+            signs.after(&expr.arena, expr.arena.children(expr.roots), false, 0, 0);
+        }
+        self.crowded = signs.typed && signs.crowded;
+        self.operands = if shallow && !self.crowded {
+            MAX_OPERANDS
+        } else {
+            0
+        };
         self.large_signs = false;
         if expr.meta.is_none() && !expr.arena.has_sizes() {
             self.large_signs = shallow
-                && crate::ast::validate_read_depth(&expr.arena, expr.roots, MAX_SIGN_DEPTH).is_ok()
-                && signs_after(&expr.arena, expr.arena.children(expr.roots), false, 0).is_some();
+                && signs.typed
+                && !signs.crowded
+                && !signs.weighted
+                && crate::ast::validate_read_depth(&expr.arena, expr.roots, MAX_SIGN_DEPTH).is_ok();
             self.sized = false;
             self.run_size = None;
             return;
@@ -968,7 +985,7 @@ impl<'a> Emitter<'a> {
 
     /// `<tag>` with the color of the object's sign alone, if it has one.
     fn sign_color_in(&mut self, tag: &str, color: Option<[u8; 3]>) {
-        if color.is_some() && self.host != OmmlRunProperties::None {
+        if color.is_some() && self.host != OmmlRunProperties::None && !self.crowded {
             self.open(tag);
             self.sign_color(color);
             self.close(tag);
@@ -978,6 +995,7 @@ impl<'a> Emitter<'a> {
     /// `m:ctrlPr`, the last of an object's properties. Word and PowerPoint
     /// paint the object's sign with it: the operator, the bar, the fences.
     fn sign_props(&mut self, color: Option<[u8; 3]>, size: Option<u32>) {
+        let color = color.filter(|_| !self.crowded);
         if color.is_none() && size.is_none() {
             return;
         }
@@ -2231,7 +2249,7 @@ impl<'a> Emitter<'a> {
             };
         }
         if fmt.color.is_some()
-            && self.host == OmmlRunProperties::None
+            && (self.host == OmmlRunProperties::None || self.crowded)
             && matches!(
                 node,
                 CompactNode::Fenced { .. }
@@ -2632,7 +2650,9 @@ impl<'a> Emitter<'a> {
                 let background = !self.arena.str_val(bg_color).is_empty();
                 let border = !self.arena.str_val(border_color).is_empty();
                 let paint = crate::css_colors::paint::concrete(self.arena.str_val(border_color))
-                    .filter(|c| c.alpha == 255 && self.host != OmmlRunProperties::None)
+                    .filter(|c| {
+                        c.alpha == 255 && self.host != OmmlRunProperties::None && !self.crowded
+                    })
                     .map(|c| c.rgb());
                 if background || border && paint.is_none() {
                     self.loss(if paint.is_some() {
@@ -2647,7 +2667,7 @@ impl<'a> Emitter<'a> {
                 // A visible box around a cancellation is one m:borderBox.
                 let (strikes, inner) = self.strike_chain(content);
                 self.open("m:borderBox");
-                let paint = paint.or(fmt.color);
+                let paint = paint.or(fmt.color).filter(|_| !self.crowded);
                 if strikes != [false; 4] {
                     self.open("m:borderBoxPr");
                     self.strike_props(strikes);
@@ -2840,7 +2860,9 @@ impl<'a> Emitter<'a> {
         self.open("m:d");
         // CT_DPr: begChr, sepChr, endChr. Defaults: "(", "|", ")".
         let sep = separator.filter(|&s| s != "|");
-        let color = fmt.color.filter(|_| self.host != OmmlRunProperties::None);
+        let color = fmt
+            .color
+            .filter(|_| self.host != OmmlRunProperties::None && !self.crowded);
         if open != "(" || close != ")" || sep.is_some() || color.is_some() {
             self.open("m:dPr");
             if open != "(" {
@@ -3264,67 +3286,93 @@ const MAX_OPERANDS: u8 = 24;
 /// `\idotsint\sqrt{…}` are three levels of the output for each of its own.
 const MAX_SIGN_DEPTH: usize = 32;
 
-/// How many large signs may follow one another in an expression, and in what
-/// it has within them, for its signs to be objects. One without an operand
-/// reads back with the next atom as its body, which nests it.
+/// How many large signs may be in one another, in the output or as it is read:
+/// a sign without an operand reads back with the next atom as its body.
 const MAX_SIGNS: usize = 24;
 
-/// The large signs that the atom after a list would be in, as it has `signs`
-/// before it. None if they are too many, or if one that is a symbol is in a
-/// font that shows on it. The expression is at most [`MAX_SIGN_DEPTH`] deep.
-fn signs_after(
-    arena: &AstArena,
-    ids: &[NodeId],
+/// What the large signs of an expression are like, which is at most
+/// [`MAX_OPERAND_DEPTH`] deep.
+#[derive(Default)]
+struct Signs {
+    /// Whether one is a symbol, as readers of other formats than LaTeX have.
+    typed: bool,
+    /// Whether such a one is in a font that shows on it.
     weighted: bool,
-    mut signs: usize,
-) -> Option<usize> {
-    for &id in ids {
-        signs = signs_after_node(arena, id, weighted, signs)?;
-    }
-    Some(signs)
+    /// Whether more than [`MAX_SIGNS`] are in one another.
+    crowded: bool,
 }
 
-fn signs_after_node(arena: &AstArena, id: NodeId, weighted: bool, signs: usize) -> Option<usize> {
-    let node = arena.node(id);
-    match *node {
-        CompactNode::Symbol(SymbolKind::LargeOp, _) => {
-            (!weighted && signs < MAX_SIGNS).then_some(signs + 1)
-        },
-        // It ends the operand.
-        CompactNode::Symbol(
-            SymbolKind::BinaryOp | SymbolKind::Relation | SymbolKind::Punctuation,
-            _,
-        ) => Some(0),
-        CompactNode::Row(span) => signs_after(arena, arena.children(span), weighted, signs),
-        CompactNode::Styled(style, span) => {
-            let weighted = !matches!(style, TextStyle::Normal | TextStyle::Italic);
-            signs_after(arena, arena.children(span), weighted, signs)
-        },
-        CompactNode::Color { content, .. } => signs_after_node(arena, content, weighted, signs),
-        _ => {
-            // The base is the first child, and a script is in no sign of it.
-            let scripted = matches!(
-                node,
-                CompactNode::Subscript { .. }
-                    | CompactNode::Superscript { .. }
-                    | CompactNode::SubSup { .. }
-                    | CompactNode::Underscript { .. }
-                    | CompactNode::Overscript { .. }
-                    | CompactNode::UnderOver { .. }
-            );
-            let within = signs + usize::from(matches!(node, CompactNode::Nary { .. }));
-            let mut after = within;
-            for (index, child) in crate::ast::compact_children(arena, node)
-                .into_iter()
-                .enumerate()
-            {
-                let end = signs_after_node(arena, child, weighted, within)?;
-                if scripted && index == 0 {
-                    after = end;
-                }
-            }
-            Some(after)
-        },
+impl Signs {
+    /// Go through a list that is in `outer` signs, with `signs` around what is
+    /// first in it. Returns how many are around what follows it.
+    fn after(
+        &mut self,
+        arena: &AstArena,
+        ids: &[NodeId],
+        weighted: bool,
+        outer: usize,
+        signs: usize,
+    ) -> usize {
+        ids.iter().fold(signs, |signs, &id| {
+            self.after_node(arena, id, weighted, outer, signs)
+        })
+    }
+
+    fn after_node(
+        &mut self,
+        arena: &AstArena,
+        id: NodeId,
+        weighted: bool,
+        outer: usize,
+        signs: usize,
+    ) -> usize {
+        let node = arena.node(id);
+        match *node {
+            CompactNode::Symbol(SymbolKind::LargeOp, _) => {
+                self.typed = true;
+                self.weighted |= weighted;
+                self.crowded |= signs >= MAX_SIGNS;
+                signs + 1
+            },
+            // It ends the operand, but not those that the list is in.
+            CompactNode::Symbol(
+                SymbolKind::BinaryOp | SymbolKind::Relation | SymbolKind::Punctuation,
+                _,
+            ) => outer,
+            CompactNode::Row(span) => {
+                self.after(arena, arena.children(span), weighted, outer, signs)
+            },
+            CompactNode::Styled(style, span) => {
+                let weighted = !matches!(style, TextStyle::Normal | TextStyle::Italic);
+                self.after(arena, arena.children(span), weighted, outer, signs)
+            },
+            CompactNode::Color { content, .. } => {
+                self.after_node(arena, content, weighted, outer, signs)
+            },
+            _ => {
+                let scripted = matches!(
+                    node,
+                    CompactNode::Subscript { .. }
+                        | CompactNode::Superscript { .. }
+                        | CompactNode::SubSup { .. }
+                        | CompactNode::Underscript { .. }
+                        | CompactNode::Overscript { .. }
+                        | CompactNode::UnderOver { .. }
+                );
+                let within = signs + usize::from(matches!(node, CompactNode::Nary { .. }));
+                self.crowded |= within > MAX_SIGNS;
+                let mut after = within;
+                crate::ast::for_each_compact_child(arena, node, |child| {
+                    let end = self.after_node(arena, child, weighted, within, within);
+                    // The signs of a base are around what follows it. Those of
+                    // a script are not, but counting them does no harm.
+                    if scripted {
+                        after = after.max(end);
+                    }
+                });
+                after
+            },
+        }
     }
 }
 
