@@ -1489,6 +1489,7 @@ impl<'i> Parser<'i> {
             self.begin_equation(false, doc);
             let mut ids = Ids::new();
             self.math_content("m:oMath", &mut ids)?;
+            self.drop_operator_spaces(&mut ids);
             if let Some(eq) = doc.equations.last_mut() {
                 eq.ids = ids;
             }
@@ -1568,6 +1569,7 @@ impl<'i> Parser<'i> {
                 self.begin_equation(false, doc);
                 let mut ids = Ids::new();
                 self.math_content("m:oMath", &mut ids)?;
+                self.drop_operator_spaces(&mut ids);
                 if let Some(eq) = doc.equations.last_mut() {
                     eq.ids = ids;
                 }
@@ -1747,6 +1749,7 @@ impl<'i> Parser<'i> {
                 self.math_element(child, name, &mut out)?;
             }
         }
+        self.drop_operator_spaces(&mut out);
         self.placeholder =
             matches!(out.as_slice(), &[only] if is_empty_argument(&self.arena, only));
         if self.placeholder {
@@ -1756,6 +1759,44 @@ impl<'i> Parser<'i> {
             self.blacken(&mut out, uncolored)?;
         }
         Ok(out)
+    }
+
+    /// Drop the space beside a sign that Word spaces as no operator but that
+    /// reads back as one (U+25EF, U+29B5): the OMML writer writes TeX's space
+    /// beside it for Word, and TeX sets that space itself.
+    fn drop_operator_spaces(&self, out: &mut Ids) {
+        let arena = &self.arena;
+        let sign = |mut id: NodeId| loop {
+            id = match *arena.node(id) {
+                CompactNode::Symbol(SymbolKind::BinaryOp | SymbolKind::Relation, sid) => {
+                    return matches!(arena.str_val(sid), "\u{25EF}" | "\u{29B5}");
+                },
+                CompactNode::Color { content, .. } => content,
+                CompactNode::Styled(_, span) => match *arena.children(span) {
+                    [only] => only,
+                    _ => return false,
+                },
+                _ => return false,
+            };
+        };
+        let written = |id: NodeId| {
+            matches!(*arena.node(id), CompactNode::Space(w)
+                if w == Rational::new(4, 18) || w == Rational::new(5, 18) || w == Rational::new(1, 18))
+        };
+        if !out.iter().any(|&id| sign(id)) {
+            return;
+        }
+        let keep: Vec<bool> = (0..out.len())
+            .map(|i| {
+                !written(out[i])
+                    || !(i > 0 && sign(out[i - 1]) || i + 1 < out.len() && sign(out[i + 1]))
+            })
+            .collect();
+        let mut at = 0;
+        out.retain(|_| {
+            at += 1;
+            keep[at - 1]
+        });
     }
 
     /// Make the nodes of `out` that are in `uncolored` from `start` on black,

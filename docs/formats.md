@@ -65,10 +65,11 @@ Word 2019 draws the content of an `m:box` with `m:opEmu` and the base of an
 from the sign, so the dialects write none of these. Reading that back gives
 function applications, groups, spaces and U+2236 which the source did not
 have, and `\int` for `\smallint`; a bracket over a base reads back as
-`\overlinesegment`.
+`\overlinesegment`, and an explicit empty limit (`\int_{}`) as none.
 `OmmlOptions::with_atom_boxes` (`--omml-atom-boxes keep|omit` in the CLI)
-chooses for any dialect. The spacing was measured in Word 2024; Word 2019 was
-checked by the reporter of #30, and PowerPoint is not checked.
+chooses for any dialect. The spacing was measured in Word 2024. The reporter of
+#30 found what Word 2019 draws smaller in earlier output; PowerPoint is not
+checked.
 
 The two dialects also give a fraction bar, radical, fence, accent, large
 operator, brace and frame the colour of `\textcolor`, in `m:ctrlPr`. Bold and

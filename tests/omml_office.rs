@@ -211,7 +211,10 @@ fn operators_read_back_with_their_space() {
         (r"a\mathbin{x}b", r"a\:x\:b"),
         (r"a\mathrel{R}b", r"a\;R\;b"),
         (r"a:b", r"a\vcentcolon b"),
-        (r"a\bigcirc b", r"a\:\bigcirc\:b"),
+        // The circle reads back as an operator, without the space written
+        // beside it.
+        (r"a\bigcirc b", r"a\bigcirc b"),
+        (r"a\mathrel{\bigcirc} b", r"a\bigcirc b"),
         (
             r"a\textcolor{red}{:}b",
             r"a\textcolor{#FF0000}{\vcentcolon}b",
@@ -1130,6 +1133,41 @@ fn word_2019_draws_every_part_at_its_size() {
                 (run.to_owned() + "\u{2236}</m:t>").ends_with(sign) || run.contains(sign),
                 "{latex}: {omml}"
             );
+        }
+        // A sign Word spaces as no operator, in a class atom, inside an
+        // argument and after a binary operator that TeX takes for an ordinary
+        // atom (#30 review).
+        let m = run("\u{205F}");
+        let t = run("\u{2005}");
+        for (latex, expected) in [
+            (
+                r"a \mathrel{\bigcirc} b",
+                format!("{t}{}{t}", run("\u{25EF}")),
+            ),
+            (
+                r"a \mathbin{\bigcirc} b",
+                format!("{m}{}{m}", run("\u{25EF}")),
+            ),
+            (r"a \mathbin{:} b", format!("{m}{}{m}", run(":"))),
+            (
+                r"a \bigcirc \mathrel{R} b",
+                format!("{}{t}{}{t}", run("\u{25EF}"), run("R")),
+            ),
+        ] {
+            let omml = omml(latex);
+            assert!(omml.contains(&expected), "{latex}: {omml}");
+        }
+        for latex in [
+            r"x^{\int \mathrel{R}} y",
+            r"\frac{\int\mathrel{R}}{2} y",
+            r"\sqrt{\int\mathrel{R}} y",
+        ] {
+            let omml = omml(latex);
+            assert!(
+                omml.ends_with(&(run("y") + "</m:oMath>")),
+                "{latex}: {omml}"
+            );
+            assert!(!omml.contains(&(t.clone() + &run("y"))), "{latex}: {omml}");
         }
         // A bracket over its base is an accent; an arrow stays a group
         // character, which Word draws through the base of an accent.

@@ -742,6 +742,9 @@ impl<'a> Emitter<'a> {
             && let Some((preceded, followed, start)) = self.beside.pop()
         {
             (self.preceded, self.followed) = (preceded, followed);
+            // A relation after an n-ary operator ends the argument, which the
+            // row does not space after.
+            self.trailing = None;
             // Office draws a dotted box in an argument that holds nothing.
             if !self.atom_boxes && self.buf.logical_len() == start {
                 self.run(EMPTY_ARGUMENT, None, None, false, Host::default());
@@ -1409,14 +1412,17 @@ impl<'a> Emitter<'a> {
                     self.trailing = None;
                 } else if let Some(class) = emulated {
                     let next = self.next_atom(ids, end);
+                    let demoted = self.is_demoted(class, before, next);
                     let (left, right) = self.emulated_spaces(class, before, next);
                     self.math_space(left);
                     self.node(ids[i], fmt);
                     self.math_space(right);
+                    // TeX takes a binary operator it does not space for an
+                    // ordinary atom.
                     before = Some(Before {
-                        atom: class,
+                        atom: if demoted { AtomType::Ord } else { class },
                         gap: 0,
-                        spaced: true,
+                        spaced: !demoted,
                     });
                 } else {
                     let lone = !self.atom_boxes && self.is_lone_operator(ids[i]);
@@ -1806,7 +1812,7 @@ impl<'a> Emitter<'a> {
                 CompactNode::MathAtom { atom_type, content }
                     if matches!(atom_type, MathAtomType::Bin | MathAtomType::Rel)
                         && !writes_nothing(arena, content, false)
-                        && !self.spaced_by_office(content)
+                        && self.needs_spacing(content)
                         && !(atom_type == MathAtomType::Rel && self.is_colon(content))
                         && !(atom_type == MathAtomType::Bin && self.is_mod(content)) =>
                 {
@@ -1846,11 +1852,24 @@ impl<'a> Emitter<'a> {
                 content,
             } => {
                 !writes_nothing(self.arena, content, false)
-                    && !self.spaced_by_office(content)
+                    && self.needs_spacing(content)
                     && self.is_colon(content)
             },
             _ => false,
         }
+    }
+
+    /// Whether the content of a class atom needs the space of its class
+    /// written: Office does not space it by its sign, or the sign is one
+    /// Office spaces as no operator (`\mathrel{\bigcirc}`, `\mathbin{:}`).
+    fn needs_spacing(&self, content: NodeId) -> bool {
+        if !self.spaced_by_office(content) {
+            return true;
+        }
+        let sign = self.sign_in(content);
+        sign.is_some()
+            && matches!(*self.arena.node(sign), CompactNode::Symbol(_, sid)
+                if UNSPACED_BY_OFFICE.contains(&self.arena.str_val(sid)))
     }
 
     /// Whether `id` holds a colon alone, which a relation writes as U+2236
@@ -1909,15 +1928,11 @@ impl<'a> Emitter<'a> {
         before: Option<Before>,
         next: Option<(NodeId, u32)>,
     ) -> (u32, u32) {
-        use AtomType::{Bin, Close, Op, Open, Ord, Punct, Rel};
+        use AtomType::{Bin, Ord};
         let style = self.style;
         let next_atom =
             next.map(|(id, _)| crate::ast::atoms::classify_node_c_in(self.arena, id, style));
-        let prev = before.map(|b| b.atom);
-        if class == Bin
-            && (matches!(prev, None | Some(Bin | Op | Rel | Open | Punct))
-                || matches!(next_atom, None | Some(Rel | Close | Punct)))
-        {
+        if self.is_demoted(class, before, next) {
             return (0, 0);
         }
         let script = matches!(
@@ -1953,6 +1968,24 @@ impl<'a> Emitter<'a> {
             _ => 0,
         };
         (left, right)
+    }
+
+    /// Whether TeX takes a binary operator for an ordinary atom between the
+    /// atoms beside it.
+    fn is_demoted(
+        &self,
+        class: AtomType,
+        before: Option<Before>,
+        next: Option<(NodeId, u32)>,
+    ) -> bool {
+        use AtomType::{Bin, Close, Op, Open, Punct, Rel};
+        let next_atom =
+            next.map(|(id, _)| crate::ast::atoms::classify_node_c_in(self.arena, id, self.style));
+        class == Bin
+            && (matches!(
+                before.map(|b| b.atom),
+                None | Some(Bin | Op | Rel | Open | Punct)
+            ) || matches!(next_atom, None | Some(Rel | Close | Punct)))
     }
 
     /// The first atom of `ids` from `at` on, with the space Word sets before
@@ -3120,7 +3153,7 @@ impl<'a> Emitter<'a> {
                 atom_type: atom_type @ (MathAtomType::Bin | MathAtomType::Rel),
                 content,
             } if !self.atom_boxes && !writes_nothing(self.arena, content, false) => {
-                if self.spaced_by_office(content) || !self.operator_boxes {
+                if !self.needs_spacing(content) || !self.operator_boxes {
                     self.keeps_class();
                     self.node(content, fmt);
                 } else {
@@ -3149,13 +3182,11 @@ impl<'a> Emitter<'a> {
             },
             // A rule of no width (`\\strut`) only makes room above and below:
             // an invisible parenthesis of no width makes about that of a line.
-            CompactNode::Rule { width, height, .. } if width.num == 0 => {
-                if height.num == 0 {
-                    self.loss(
-                        "OMML cannot represent a rule (\\rule/\\hline); one of no size was dropped",
-                    );
-                    return;
-                }
+            CompactNode::Rule {
+                width,
+                height,
+                lift,
+            } if width.num == 0 && (height.num > 0 || lift.num < 0) => {
                 self.loss("OMML cannot represent a rule (\\rule/\\hline); one of no width (\\strut) was written as an invisible parenthesis of no width");
                 self.open("m:phant");
                 self.open("m:phantPr");
@@ -3808,9 +3839,6 @@ enum Head {
     Name,
 }
 
-/// Relations and binary operators that Word sets like ordinary characters or
-/// punctuation. Every other one of the symbol table was measured in Word 2024
-/// to have the space of its class.
 /// A thin space in mu, which Word sets after punctuation, an `m:func` and an
 /// `m:nary`.
 const THIN_MU: u32 = 3;
@@ -3826,6 +3854,9 @@ struct Before {
     spaced: bool,
 }
 
+/// Relations and binary operators that Word sets like ordinary characters or
+/// punctuation. Every other one of the symbol table was measured in Word 2024
+/// to have the space of its class.
 const UNSPACED_BY_OFFICE: [&str; 3] = [":", "\u{29B5}", "\u{25EF}"];
 
 /// The mark with which Word puts an arrow over a base, as wide as it. Word
