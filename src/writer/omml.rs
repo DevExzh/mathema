@@ -561,6 +561,9 @@ struct Emitter<'a> {
     /// The sign of an operator that nothing follows, which Office must not
     /// take for a relation or a binary operator.
     text_sign: NodeId,
+    /// The class of an operator Office does not space that the node written
+    /// last ends with, which the row writes the space after.
+    trailing: Option<AtomType>,
     /// The atoms after an n-ary operator that Office needs in its body.
     operand: smallvec::SmallVec<[NodeId; 8]>,
     /// Whether something is before what is being written in its OMML
@@ -624,6 +627,7 @@ impl<'a> Emitter<'a> {
             application_head: NodeId::NONE,
             sole_sign: NodeId::NONE,
             text_sign: NodeId::NONE,
+            trailing: None,
             operand: smallvec::SmallVec::new(),
             preceded: false,
             followed: false,
@@ -661,6 +665,7 @@ impl<'a> Emitter<'a> {
             application_head: NodeId::NONE,
             sole_sign: NodeId::NONE,
             text_sign: NodeId::NONE,
+            trailing: None,
             operand: smallvec::SmallVec::new(),
             preceded: false,
             followed: false,
@@ -748,13 +753,32 @@ impl<'a> Emitter<'a> {
         self.buf.push('>');
     }
 
-    /// The scripts of an n-ary operator. One it does not have is hidden, and
-    /// stays empty.
+    /// Hide the limits an n-ary operator does not have. Word for Windows 2019
+    /// sets the body of one with a hidden limit apart from the sign, so the
+    /// Word dialects write U+200B in the limit instead, which the reader
+    /// reads as none.
+    fn hide_limits(&mut self, sub: NodeId, sup: NodeId) {
+        if !self.atom_boxes {
+            return;
+        }
+        if sub.is_none() {
+            self.on("m:subHide");
+        }
+        if sup.is_none() {
+            self.on("m:supHide");
+        }
+    }
+
+    /// The scripts of an n-ary operator. One it does not have is hidden and
+    /// stays empty, or holds U+200B in the Word dialects.
     fn nary_scripts(&mut self, sub: NodeId, sup: NodeId, fmt: Fmt) {
         let style = self.style;
         for (tag, id, style) in [("m:sub", sub, style.sub()), ("m:sup", sup, style.sup())] {
             if id.is_some() {
                 self.with_style(style, |e| e.arg(tag, id, fmt));
+            } else if !self.atom_boxes {
+                self.open(tag);
+                self.close(tag);
             } else {
                 self.buf.push('<');
                 self.buf.push_str(tag);
@@ -1317,8 +1341,9 @@ impl<'a> Emitter<'a> {
         let mut written = false;
         // Whether Office sets an operator's space after what is before `i`.
         let mut spaced = true;
-        // Whether punctuation is before `i`.
-        let mut punctuated = false;
+        // The atom before `i`, for the space of an operator Office does not
+        // space.
+        let mut before: Option<Before> = None;
         let mut i = 0;
         while i < ids.len() {
             if let CompactNode::StyleSwitch(value) = *arena.node(ids[i]) {
@@ -1366,27 +1391,74 @@ impl<'a> Emitter<'a> {
                     self.operand_end(ids, i)
                 };
                 self.followed = followed || end < ids.len();
+                let emulated = self.emulated_class(ids[i]);
                 if end > i + 1 {
                     self.applied(ids[i], &ids[i + 1..end], fmt);
+                    let last = ids[end - 1];
+                    before = Some(Before {
+                        atom: crate::ast::atoms::classify_node_c_in(arena, last, self.style),
+                        gap: THIN_MU,
+                        spaced: false,
+                    });
+                    self.trailing = None;
+                } else if let Some(class) = emulated {
+                    let next = self.next_atom(ids, end);
+                    let (left, right) = self.emulated_spaces(class, before, next);
+                    self.math_space(left);
+                    self.node(ids[i], fmt);
+                    self.math_space(right);
+                    before = Some(Before {
+                        atom: class,
+                        gap: 0,
+                        spaced: true,
+                    });
                 } else {
                     let lone = !self.atom_boxes && self.is_lone_operator(ids[i]);
-                    if lone && !spaced
-                        || punctuated && !self.atom_boxes && self.is_boxed_relation(ids[i])
-                    {
+                    if lone && !spaced {
                         self.run("\u{2009}", None, None, false, Host::default());
                     }
                     if lone {
                         self.text_sign = self.sign_in(ids[i]);
                     }
                     self.node(ids[i], fmt);
+                    // A relation that was the body of an n-ary operator,
+                    // written after it.
+                    if let Some(class) = self.trailing.take() {
+                        let next = self.next_atom(ids, end);
+                        let (_, right) = self.emulated_spaces(class, before, next);
+                        self.math_space(right);
+                        before = Some(Before {
+                            atom: class,
+                            gap: 0,
+                            spaced: true,
+                        });
+                    } else if !self.atom_boxes && !self.is_glue(ids[i]) {
+                        let atom = crate::ast::atoms::classify_node_c_in(arena, ids[i], self.style);
+                        let gap = if atom == AtomType::Punct
+                            || self.operator_head(ids[i]) == Some(Head::Nary)
+                        {
+                            THIN_MU
+                        } else {
+                            0
+                        };
+                        before = Some(Before {
+                            atom,
+                            gap,
+                            spaced: self.office_spaced(ids[i]),
+                        });
+                    }
                 }
                 spaced = end > i + 1 || self.spaces_what_follows(ids[i]);
-                punctuated = !self.atom_boxes && self.atom(ids[i]) == AtomType::Punct;
                 written = true;
                 i = end;
                 continue;
             };
-            (spaced, punctuated) = (true, false);
+            spaced = true;
+            before = Some(Before {
+                atom: AtomType::Ord,
+                gap: THIN_MU,
+                spaced: false,
+            });
             // A last U+2061 that applies nothing and ends the container.
             let trailing = last_arg.is_none() && !followed;
             let funcs = chain.len() - usize::from(trailing);
@@ -1581,12 +1653,7 @@ impl<'a> Emitter<'a> {
         if sub.is_some() || sup.is_some() {
             self.val("m:limLoc", "subSup");
         }
-        if sub.is_none() {
-            self.on("m:subHide");
-        }
-        if sup.is_none() {
-            self.on("m:supHide");
-        }
+        self.hide_limits(sub, sup);
         self.control(last, fmt.color);
         self.close("m:naryPr");
         self.nary_scripts(sub, sup, fmt);
@@ -1630,7 +1697,7 @@ impl<'a> Emitter<'a> {
                 && movable_integral(arena, body).is_none()
                 && !writes_nothing(arena, body, false)
             {
-                if self.is_boxed_relation(body) {
+                if self.is_boxed_relation(body) || self.is_ratio(body) {
                     return none;
                 }
                 first = self.operator_head(body).is_some();
@@ -1708,20 +1775,211 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    /// Whether `id` is a relation that has its space from an `m:box`, which
-    /// Word leaves out after punctuation and at the start of an argument.
+    /// Whether `id` is a relation that has its space written beside it,
+    /// which it has only in a row.
     fn is_boxed_relation(&self, id: NodeId) -> bool {
-        self.operator_boxes
-            && match *self.arena.node(id) {
-                CompactNode::Symbol(SymbolKind::Relation, sid) => {
-                    UNSPACED_BY_OFFICE.contains(&self.arena.str_val(sid))
+        self.emulated_class(id) == Some(AtomType::Rel)
+    }
+
+    /// The class of a binary operator or a relation that Office does not
+    /// space, whose space TeX sets beside it is written as space characters.
+    /// Word for Windows 2019 draws the content of an `m:box` with `m:opEmu`,
+    /// which would space it, smaller. Scripts on it change nothing.
+    fn emulated_class(&self, id: NodeId) -> Option<AtomType> {
+        if self.atom_boxes || !self.operator_boxes {
+            return None;
+        }
+        let arena = self.arena;
+        let mut at = id;
+        loop {
+            at = match *arena.node(at) {
+                CompactNode::Color { content, .. } => content,
+                CompactNode::Subscript { base, .. }
+                | CompactNode::Superscript { base, .. }
+                | CompactNode::SubSup { base, .. } => base,
+                CompactNode::MathAtom { atom_type, content }
+                    if matches!(atom_type, MathAtomType::Bin | MathAtomType::Rel)
+                        && !writes_nothing(arena, content, false)
+                        && !self.spaced_by_office(content)
+                        && !(atom_type == MathAtomType::Rel && self.is_colon(content))
+                        && !(atom_type == MathAtomType::Bin && self.is_mod(content)) =>
+                {
+                    return Some(if atom_type == MathAtomType::Bin {
+                        AtomType::Bin
+                    } else {
+                        AtomType::Rel
+                    });
                 },
-                CompactNode::MathAtom {
-                    atom_type: MathAtomType::Rel,
-                    content,
-                } => !self.spaced_by_office(content),
-                _ => false,
+                CompactNode::Symbol(kind @ (SymbolKind::BinaryOp | SymbolKind::Relation), sid)
+                    if at != self.sole_sign
+                        && UNSPACED_BY_OFFICE.contains(&arena.str_val(sid))
+                        && !(kind == SymbolKind::Relation && self.is_colon(at)) =>
+                {
+                    return Some(if kind == SymbolKind::BinaryOp {
+                        AtomType::Bin
+                    } else {
+                        AtomType::Rel
+                    });
+                },
+                _ => return None,
+            };
+        }
+    }
+
+    /// Whether `id` is a relation that is a colon, written as U+2236 RATIO.
+    fn is_ratio(&self, id: NodeId) -> bool {
+        if self.atom_boxes || !self.operator_boxes {
+            return false;
+        }
+        match *self.arena.node(id) {
+            CompactNode::Symbol(SymbolKind::Relation, _) => {
+                id != self.sole_sign && self.is_colon(id)
+            },
+            CompactNode::MathAtom {
+                atom_type: MathAtomType::Rel,
+                content,
+            } => {
+                !writes_nothing(self.arena, content, false)
+                    && !self.spaced_by_office(content)
+                    && self.is_colon(content)
+            },
+            _ => false,
+        }
+    }
+
+    /// Whether `id` holds a colon alone, which a relation writes as U+2236
+    /// RATIO: Word spaces a colon as punctuation, and U+2236 as a relation.
+    fn is_colon(&self, id: NodeId) -> bool {
+        let sign = self.sign_in(id);
+        sign.is_some()
+            && matches!(*self.arena.node(sign), CompactNode::Symbol(_, sid) if self.arena.str_val(sid) == ":")
+    }
+
+    /// Whether `id` takes no part in TeX's spacing of the atoms beside it.
+    fn is_glue(&self, id: NodeId) -> bool {
+        matches!(
+            *self.arena.node(id),
+            CompactNode::Space(_)
+                | CompactNode::StyleSwitch(_)
+                | CompactNode::SizeScale(_)
+                | CompactNode::ColAlign(_)
+        )
+    }
+
+    /// Whether Office sets the space of an operator beside `id` on its own.
+    fn office_spaced(&self, id: NodeId) -> bool {
+        self.emulated_class(id).is_none() && (self.spaced_by_office(id) || self.writes_ratio(id))
+    }
+
+    /// Whether `id` is a colon written as U+2236 RATIO, in groups, colors and
+    /// scripts.
+    fn writes_ratio(&self, mut id: NodeId) -> bool {
+        loop {
+            if self.is_ratio(id) {
+                return true;
             }
+            id = match *self.arena.node(id) {
+                CompactNode::Color { content, .. } => content,
+                CompactNode::Row(span) | CompactNode::Styled(_, span) => {
+                    match *self.arena.children(span) {
+                        [only] => only,
+                        _ => return false,
+                    }
+                },
+                CompactNode::Subscript { base, .. }
+                | CompactNode::Superscript { base, .. }
+                | CompactNode::SubSup { base, .. } => base,
+                _ => return false,
+            };
+        }
+    }
+
+    /// The space in mu TeX sets before and after an operator of `class` that
+    /// Office does not space, less what Office sets beside it. A binary
+    /// operator that TeX takes for an ordinary atom has none.
+    fn emulated_spaces(
+        &self,
+        class: AtomType,
+        before: Option<Before>,
+        next: Option<(NodeId, u32)>,
+    ) -> (u32, u32) {
+        use AtomType::{Bin, Close, Op, Open, Ord, Punct, Rel};
+        let style = self.style;
+        let next_atom =
+            next.map(|(id, _)| crate::ast::atoms::classify_node_c_in(self.arena, id, style));
+        let prev = before.map(|b| b.atom);
+        if class == Bin
+            && (matches!(prev, None | Some(Bin | Op | Rel | Open | Punct))
+                || matches!(next_atom, None | Some(Rel | Close | Punct)))
+        {
+            return (0, 0);
+        }
+        let script = matches!(
+            style,
+            MathStyle::Script
+                | MathStyle::ScriptCramped
+                | MathStyle::ScriptScript
+                | MathStyle::ScriptScriptCramped
+        );
+        let mu = |left: AtomType, right: AtomType| -> u32 {
+            let entry = crate::ast::atoms::SPACING_TABLE[left as usize][right as usize];
+            if entry < 0 && script {
+                return 0;
+            }
+            match entry.unsigned_abs() {
+                1 => THIN_MU,
+                2 => 4,
+                3 => 5,
+                _ => 0,
+            }
+        };
+        let left = match before {
+            Some(b) if !b.spaced => {
+                let atom = if b.atom == Bin { Ord } else { b.atom };
+                mu(atom, class).saturating_sub(b.gap)
+            },
+            _ => 0,
+        };
+        let right = match (next, next_atom) {
+            (Some((id, gap)), Some(atom)) if !self.office_spaced(id) => {
+                mu(class, if atom == Bin { Ord } else { atom }).saturating_sub(gap)
+            },
+            _ => 0,
+        };
+        (left, right)
+    }
+
+    /// The first atom of `ids` from `at` on, with the space Word sets before
+    /// it: a thin one before an `m:func` or an `m:nary`.
+    fn next_atom(&self, ids: &[NodeId], at: usize) -> Option<(NodeId, u32)> {
+        let at = at + ids.get(at..)?.iter().position(|&id| !self.is_glue(id))?;
+        let id = ids[at];
+        let gap = match self.operator_head(id) {
+            Some(Head::Nary) => THIN_MU,
+            Some(_) if self.operand_end(ids, at) > at + 1 => THIN_MU,
+            _ => 0,
+        };
+        Some((id, gap))
+    }
+
+    /// A space of `mu` mu as the nearest Unicode space: one TeX sets beside
+    /// an operator, less what Office sets, which may be none exactly.
+    fn math_space(&mut self, mu: u32) {
+        if mu == 0 {
+            return;
+        }
+        let (c, _, _) = MATH_SPACES
+            .iter()
+            .copied()
+            .min_by_key(|&(_, n, d)| (i64::from(n) * 18 / i64::from(d) - i64::from(mu)).abs())
+            .expect("table is not empty");
+        self.run(
+            c.encode_utf8(&mut [0; 4]),
+            None,
+            None,
+            false,
+            Host::default(),
+        );
     }
 
     /// Whether a name stands alone after an atom, where TeX sets a thin space
@@ -1813,21 +2071,31 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    /// Write `id` in an `m:box` that makes Office space it as an operator.
-    fn operator_box(&mut self, id: NodeId, content: impl FnOnce(&mut Self)) {
+    /// Write an operator Office does not space, without the `m:box` that
+    /// would space it: the row it is in writes its space beside it. A colon
+    /// that is a relation is U+2236 RATIO, which Office spaces.
+    fn operator_box(
+        &mut self,
+        id: NodeId,
+        relation: bool,
+        fmt: Fmt,
+        content: impl FnOnce(&mut Self),
+    ) {
         self.sole_sign = self.sign_in(id);
         self.keeps_class();
-        self.open("m:box");
-        self.open("m:boxPr");
-        self.on("m:opEmu");
-        // TeX breaks a line at such an operator, but not at a `\mathop`, which
-        // pure OMML writes as a box without this.
-        self.val("m:noBreak", "0");
-        self.close("m:boxPr");
-        self.open("m:e");
-        content(self);
-        self.close("m:e");
-        self.close("m:box");
+        if relation && self.is_colon(id) {
+            self.report_once(
+                DiagnosticKind::Info,
+                "a colon that is a relation was written as U+2236 RATIO, which Word spaces as one (OmmlAtomBoxes)".into(),
+            );
+            let host = Host {
+                color: fmt.color,
+                ..Host::default()
+            };
+            self.run("\u{2236}", None, None, false, host);
+        } else {
+            content(self);
+        }
     }
 
     /// Whether Office spaces `id` as a relation or a binary operator by the
@@ -2310,6 +2578,17 @@ impl<'a> Emitter<'a> {
         match node {
             CompactNode::Number(sid) => self.leaf(sid, Leaf::Number, fmt),
             CompactNode::Identifier(sid) => self.leaf(sid, Leaf::Identifier, fmt),
+            // An empty name of an `m:func` holds U+200B, as an empty argument
+            // does: Word draws a placeholder for an empty run.
+            CompactNode::Operator { name, .. }
+                if !self.atom_boxes && self.in_name && self.arena.str_val(name).is_empty() =>
+            {
+                let host = Host {
+                    color: fmt.color,
+                    ..Host::default()
+                };
+                self.run(EMPTY_ARGUMENT, Some("p"), None, false, host);
+            },
             CompactNode::Operator { name, .. } => self.leaf(name, Leaf::Operator, fmt),
             // It is in the m:func that has its argument.
             CompactNode::StructuredOperator { content, .. }
@@ -2349,7 +2628,11 @@ impl<'a> Emitter<'a> {
                     && id != self.sole_sign
                     && UNSPACED_BY_OFFICE.contains(&self.arena.str_val(sid)) =>
             {
-                self.operator_box(id, |e| e.leaf(sid, Leaf::Symbol, fmt));
+                let relation = matches!(
+                    *self.arena.node(id),
+                    CompactNode::Symbol(SymbolKind::Relation, _)
+                );
+                self.operator_box(id, relation, fmt, |e| e.leaf(sid, Leaf::Symbol, fmt));
             },
             CompactNode::Symbol(kind, sid)
                 if id == self.text_sign && {
@@ -2521,18 +2804,15 @@ impl<'a> Emitter<'a> {
                     LimitStyle::SubSup => self.val("m:limLoc", "subSup"),
                     LimitStyle::Default => {},
                 }
-                if sub.is_none() {
-                    self.on("m:subHide");
-                }
-                if sup.is_none() {
-                    self.on("m:supHide");
-                }
+                self.hide_limits(sub, sup);
                 self.control(id, fmt.color);
                 self.close("m:naryPr");
                 self.nary_scripts(sub, sup, fmt);
                 // Word sets no space between the sign and a box, so a relation
                 // that needs one goes after the operator.
-                let after = !self.atom_boxes && body.is_some() && self.is_boxed_relation(body);
+                let ratio = body.is_some() && self.is_ratio(body);
+                let after =
+                    !self.atom_boxes && body.is_some() && (ratio || self.is_boxed_relation(body));
                 let (body, after) = if after {
                     (NodeId::NONE, body)
                 } else {
@@ -2540,8 +2820,28 @@ impl<'a> Emitter<'a> {
                 };
                 self.with_style(style, |e| e.body(body, &operand, fmt));
                 self.close("m:nary");
-                if after.is_some() {
+                if ratio {
+                    // Word spaces it.
                     self.with_style(style, |e| e.node(after, fmt));
+                } else if after.is_some() {
+                    // TeX's space after the operator, less Word's after an
+                    // `m:nary`; the row writes the space after it.
+                    self.with_style(style, |e| {
+                        let mu = if matches!(
+                            e.style,
+                            MathStyle::Script
+                                | MathStyle::ScriptCramped
+                                | MathStyle::ScriptScript
+                                | MathStyle::ScriptScriptCramped
+                        ) {
+                            0
+                        } else {
+                            5 - THIN_MU
+                        };
+                        e.math_space(mu);
+                        e.node(after, fmt);
+                    });
+                    self.trailing = Some(AtomType::Rel);
                 }
             },
             CompactNode::Accent {
@@ -2554,8 +2854,15 @@ impl<'a> Emitter<'a> {
                 let chr = accent.encode_utf8(&mut tmp);
                 // A group character preserves both the side and the stretch
                 // of a bracket. An m:acc would read back as a line segment.
+                // Word for Windows 2019 draws the base of a group character
+                // smaller, so the Word dialects write a bracket over it as an
+                // accent.
+                if !self.atom_boxes && wide && accent == '⎴' && position == AccentPosition::Above
+                {
+                    self.loss("Word draws the base of a group character smaller; a bracket over it was written as an accent, which reads back as a line segment");
+                }
                 let bracket_pos = match (wide, accent, position) {
-                    (true, '⎴', AccentPosition::Above) => Some("top"),
+                    (true, '⎴', AccentPosition::Above) if self.atom_boxes => Some("top"),
                     (true, '⎵', AccentPosition::Below) => Some("bot"),
                     _ => None,
                 };
@@ -2802,14 +3109,15 @@ impl<'a> Emitter<'a> {
                 self.node(content, fmt);
             },
             CompactNode::MathAtom {
-                atom_type: MathAtomType::Bin | MathAtomType::Rel,
+                atom_type: atom_type @ (MathAtomType::Bin | MathAtomType::Rel),
                 content,
             } if !self.atom_boxes && !writes_nothing(self.arena, content, false) => {
                 if self.spaced_by_office(content) || !self.operator_boxes {
                     self.keeps_class();
                     self.node(content, fmt);
                 } else {
-                    self.operator_box(content, |e| e.node(content, fmt));
+                    let relation = atom_type == MathAtomType::Rel;
+                    self.operator_box(content, relation, fmt, |e| e.node(content, fmt));
                 }
             },
             CompactNode::MathAtom { atom_type, content } => match atom_type {
@@ -2830,6 +3138,26 @@ impl<'a> Emitter<'a> {
                     self.loss("OMML output does not preserve the math atom spacing class");
                     self.node(content, fmt);
                 },
+            },
+            // A rule of no width (`\\strut`) only makes room above and below:
+            // an invisible parenthesis of no width makes about that of a line.
+            CompactNode::Rule { width, height, .. } if width.num == 0 => {
+                if height.num == 0 {
+                    self.loss(
+                        "OMML cannot represent a rule (\\rule/\\hline); one of no size was dropped",
+                    );
+                    return;
+                }
+                self.loss("OMML cannot represent a rule (\\rule/\\hline); one of no width (\\strut) was written as an invisible parenthesis of no width");
+                self.open("m:phant");
+                self.open("m:phantPr");
+                self.val("m:show", "0");
+                self.on("m:zeroWid");
+                self.close("m:phantPr");
+                self.open("m:e");
+                self.run("(", None, None, false, Host::default());
+                self.close("m:e");
+                self.close("m:phant");
             },
             CompactNode::Rule { .. } => {
                 self.loss("OMML cannot represent a rule (\\rule/\\hline); written as a space");
@@ -2926,12 +3254,7 @@ impl<'a> Emitter<'a> {
                 "subSup"
             },
         );
-        if sub.is_none() {
-            self.on("m:subHide");
-        }
-        if sup.is_none() {
-            self.on("m:supHide");
-        }
+        self.hide_limits(sub, sup);
         self.sign_color(fmt.color);
         self.close("m:naryPr");
         self.nary_scripts(sub, sup, fmt);
@@ -3480,6 +3803,21 @@ enum Head {
 /// Relations and binary operators that Word sets like ordinary characters or
 /// punctuation. Every other one of the symbol table was measured in Word 2024
 /// to have the space of its class.
+/// A thin space in mu, which Word sets after punctuation, an `m:func` and an
+/// `m:nary`.
+const THIN_MU: u32 = 3;
+
+/// The atom before an operator in a row, for the space TeX sets after it.
+#[derive(Clone, Copy)]
+struct Before {
+    atom: AtomType,
+    /// The space in mu that Word sets after it.
+    gap: u32,
+    /// Whether the space beside the operator is set already: Office sets
+    /// it, or the atom is such an operator and wrote it.
+    spaced: bool,
+}
+
 const UNSPACED_BY_OFFICE: [&str; 3] = [":", "\u{29B5}", "\u{25EF}"];
 
 /// The mark with which Word puts an arrow over a base, as wide as it. Word
@@ -3495,9 +3833,12 @@ fn office_accent(accent: char) -> char {
     }
 }
 
-/// An arrow or a bracket, which Word puts over a base only as an `m:groupChr`.
+/// An arrow, which Word puts over a base only as an `m:groupChr`: it draws
+/// one in an `m:acc` through the base. A bracket stays an `m:acc`, which Word
+/// for Windows 2019 draws at full size, as it does not the base of an
+/// `m:groupChr`.
 fn is_group_character(ch: char) -> bool {
-    matches!(ch, '\u{2190}'..='\u{21FF}' | '\u{23B4}' | '\u{23DC}'..='\u{23E1}' | '\u{27F0}'..='\u{27FF}')
+    matches!(ch, '\u{2190}'..='\u{21FF}' | '\u{27F0}'..='\u{27FF}')
 }
 
 /// Whether Office sets space around a sign as around an operator.

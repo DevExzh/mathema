@@ -132,7 +132,7 @@ fn a_sign_has_its_own_color() {
     assert_eq!(latex, r"\textcolor{#FF0000}{\sqrt{\textcolor{#000000}{x}}}");
 }
 
-/// Word draws a character that is no mark through the base of an `m:acc`, and
+/// Word draws an arrow that is no mark through the base of an `m:acc`, and
 /// puts the base under an `m:groupChr` at the top unless it is told not to.
 #[test]
 fn marks_are_over_their_base() {
@@ -158,9 +158,17 @@ fn marks_are_over_their_base() {
             let (omml, _) = parsed.to_omml_with_options(options).unwrap();
             check_schema(&omml);
             if let Some(rest) = omml.split(r#"<m:accPr><m:chr m:val=""#).nth(1) {
+                // A bracket stays an accent: Word for Windows 2019 draws the
+                // base of a group character smaller (#30).
                 let mark = rest.chars().next().unwrap();
                 assert!(
-                    matches!(mark, '\u{300}'..='\u{36F}' | '\u{20D0}'..='\u{20FF}'),
+                    matches!(
+                        mark,
+                        '\u{300}'..='\u{36F}'
+                            | '\u{20D0}'..='\u{20FF}'
+                            | '\u{23B4}'
+                            | '\u{23DC}'..='\u{23E1}'
+                    ),
                     "{latex}: {omml}"
                 );
             } else {
@@ -194,16 +202,20 @@ fn text_keeps_its_weight_and_slant() {
     }
 }
 
-/// Operators read back with their class, and a sign as itself.
+/// Operators Word does not space read back with their space, and a colon
+/// that is a relation as U+2236 RATIO, which Word spaces.
 #[test]
-fn operators_read_back_as_operators() {
+fn operators_read_back_with_their_space() {
     let word = dialects()[1];
     for (latex, back) in [
-        (r"a\mathbin{x}b", r"a\mathbin{x}b"),
-        (r"a\mathrel{R}b", r"a\mathbin{R}b"),
-        (r"a:b", r"a:b"),
-        (r"a\bigcirc b", r"a\bigcirc b"),
-        (r"a\textcolor{red}{:}b", r"a\textcolor{#FF0000}{:}b"),
+        (r"a\mathbin{x}b", r"a\:x\:b"),
+        (r"a\mathrel{R}b", r"a\;R\;b"),
+        (r"a:b", r"a\vcentcolon b"),
+        (r"a\bigcirc b", r"a\:\bigcirc\:b"),
+        (
+            r"a\textcolor{red}{:}b",
+            r"a\textcolor{#FF0000}{\vcentcolon}b",
+        ),
         (r"\sin x", "\\sin\u{2061}x"),
     ] {
         let parsed = from_latex(latex).unwrap();
@@ -223,12 +235,11 @@ fn operators_read_back_as_operators() {
 #[test]
 fn reported_formulas() {
     let word = OmmlOptions::default().with_run_properties(OmmlRunProperties::WordprocessingMl);
-    let emulated = |content: &str| {
-        format!(
-            r#"<m:box><m:boxPr><m:opEmu m:val="1"/><m:noBreak m:val="0"/></m:boxPr><m:e>{content}</m:e></m:box>"#
-        )
-    };
     let run = |text: &str| format!("<m:r><m:t>{text}</m:t></m:r>");
+    // Word for Windows 2019 draws the content of an `m:box` with `m:opEmu`
+    // smaller (#30), so an operator Word does not space has TeX's space
+    // written beside it.
+    let emulated = |content: &str| format!("{}{content}{}", run("\u{205F}"), run("\u{205F}"));
     let upright: String = ["m", "o", "d"]
         .map(|c| format!(r#"<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>{c}</m:t></m:r>"#))
         .concat();
@@ -239,7 +250,7 @@ fn reported_formulas() {
         ),
         (
             r"f\mathrel{\mathop{:}}=g",
-            emulated(&run(":")) + &run("=") + &run("g"),
+            run("f") + &run("\u{2236}") + &run("=") + &run("g"),
         ),
         (
             r"c\mathop{\delta}e",
@@ -259,6 +270,7 @@ fn reported_formulas() {
         let (omml, _) = parsed.to_omml_with_options(&word).unwrap();
         check_schema(&omml);
         assert!(omml.contains(&expected), "{latex}: {omml}");
+        assert!(!omml.contains("m:opEmu"), "{latex}: {omml}");
     }
 }
 
@@ -290,11 +302,14 @@ fn shown(omml: &str) -> String {
         .filter_map(|rest| rest.split_once('>')?.1.split("</m:t>").next())
         .flat_map(str::chars)
         .filter(|c| !c.is_whitespace() && !matches!(c, '\u{200B}' | '\u{2061}'))
+        // A colon that is a relation is U+2236 RATIO for Word.
+        .map(|c| if c == '\u{2236}' { ':' } else { c })
         .collect()
 }
 
 /// How far the operand of an operator goes, which the space after it shows:
-/// `[x]` is an `m:func` or an `m:nary`, with its argument after `|`.
+/// `[x]` is an `m:func` or an `m:nary`, with its argument after `|`. A limit
+/// an n-ary operator does not have holds U+200B.
 #[test]
 fn operands_end_where_tex_sets_space() {
     let [pure, word, drawing] = dialects();
@@ -316,9 +331,9 @@ fn operands_end_where_tex_sets_space() {
         out
     };
     for (latex, expected) in [
-        (r"\int f(x)\,dx", "[∫|f(x)\u{2009}dx]"),
-        (r"\int f(x)+g", "[∫|f(x)]+g"),
-        (r"\sum_i a_i b_i = c", "[∑i|aibi]=c"),
+        (r"\int f(x)\,dx", "[∫\u{200B}\u{200B}|f(x)\u{2009}dx]"),
+        (r"\int f(x)+g", "[∫\u{200B}\u{200B}|f(x)]+g"),
+        (r"\sum_i a_i b_i = c", "[∑i\u{200B}|aibi]=c"),
         (r"\sin x=y", "[sin|x]=y"),
         (r"\sin x,y", "[sin|x],y"),
         (r"\sin x\cos y", "[sin|x][cos|y]"),
@@ -327,19 +342,34 @@ fn operands_end_where_tex_sets_space() {
         (r"(\sin x)y", "([sin|x])y"),
         (r"\sin -x", "[sin|−x]"),
         // The sum in the limit does not take the operand of the outer one.
-        (r"\sum_{\sum_i} a b", "[∑[∑i|\u{200B}]|ab]"),
+        (r"\sum_{\sum_i} a b", "[∑[∑i\u{200B}|\u{200B}]\u{200B}|ab]"),
         (r"\mathop{x_{\sin}} a b", "[xsin|ab]"),
-        (r"\sum :b", "[∑|\u{200B}]{:}b"),
-        (r"\sum = b", "[∑|=b]"),
+        (r"\sum :b", "[∑\u{200B}\u{200B}|\u{200B}]\u{2236}b"),
+        (r"\sum = b", "[∑\u{200B}\u{200B}|=b]"),
         (r"\sin \quad x", "sin\u{2003}x"),
         // `\idotsint` is `\int\cdots\int`, with signs of one size.
-        (r"\idotsint x\,dx = 1", "[∫|⋯][∫|x\u{2009}dx]=1"),
-        (r"a+\idotsint", "a+[∫|⋯][∫|\u{200B}]"),
-        (r"\idotsint_V f(x)", "[∫|⋯][∫V|f(x)]"),
-        (r"\int\idotsint x", "[∫|[∫|⋯][∫|x]]"),
-        (r"\frac{\idotsint_a^b f}{2}", "[∫|⋯][∫ab|f]2"),
+        (
+            r"\idotsint x\,dx = 1",
+            "[∫\u{200B}\u{200B}|⋯][∫\u{200B}\u{200B}|x\u{2009}dx]=1",
+        ),
+        (
+            r"a+\idotsint",
+            "a+[∫\u{200B}\u{200B}|⋯][∫\u{200B}\u{200B}|\u{200B}]",
+        ),
+        (
+            r"\idotsint_V f(x)",
+            "[∫\u{200B}\u{200B}|⋯][∫V\u{200B}|f(x)]",
+        ),
+        (
+            r"\int\idotsint x",
+            "[∫\u{200B}\u{200B}|[∫\u{200B}\u{200B}|⋯][∫\u{200B}\u{200B}|x]]",
+        ),
+        (
+            r"\frac{\idotsint_a^b f}{2}",
+            "[∫\u{200B}\u{200B}|⋯][∫ab|f]2",
+        ),
         (r"a\sin", "a\u{2009}sin"),
-        (r"a, \mathrel{R} b", "a,\u{2009}{R}b"),
+        (r"a, \mathrel{R} b", "a,R\u{2005}b"),
     ] {
         let parsed = from_latex(latex).unwrap();
         for options in [&word, &drawing] {
@@ -890,9 +920,9 @@ fn sizes_and_weights_of_signs_are_their_own() {
     for (content, sized) in [
         (r#"<mo mathsize="18pt">∫</mo><mi>b</mi><mi>c</mi>"#, 1),
         (
-            // The sign, its script and what fills its empty body.
+            // The sign, its script, and what fills its empty limit and body.
             r#"<msub mathsize="18pt"><mo>∑</mo><mi>i</mi></msub><mi>b</mi>"#,
-            3,
+            4,
         ),
         (
             r#"<mrow mathsize="18pt"><mo>∫</mo><mo>⋯</mo><mo>∫</mo></mrow><mi>b</mi>"#,
@@ -1038,4 +1068,101 @@ fn groups_of_large_signs() {
         let omml = word(base);
         assert!(omml.contains("<m:sSub>"), "{base}: {omml}");
     }
+}
+
+/// Word for Windows 2019 (#30) draws the content of an `m:box` with
+/// `m:opEmu` and the base of an `m:groupChr` smaller, sets the body of an
+/// n-ary operator with a hidden limit apart from the sign, and draws a
+/// placeholder for an empty name of a function. None of these is written for
+/// Word, and what is written reads back as what was meant.
+#[test]
+fn word_2019_draws_every_part_at_its_size() {
+    let run = |text: &str| format!("<m:r><m:t>{text}</m:t></m:r>");
+    for options in &dialects()[1..] {
+        let omml = |latex: &str| {
+            let parsed = from_latex(latex).unwrap();
+            let (omml, _) = parsed.to_omml_with_options(options).unwrap();
+            check_schema(&omml);
+            omml
+        };
+        // An operator Word does not space, beside every kind of atom.
+        for latex in [
+            r"(a \cdot b) \mathbin{\mathrm{mod}} 257",
+            r"a \bigcirc b",
+            r"A \mathrel{\mathop{:}}= B",
+            r"a \mathrel{\text{is}} b",
+            r"a, \mathrel{R} (b)",
+            r"\sum \mathrel{R} b",
+            r"x^{a \mathbin{x} b}",
+            r"\sin x \mathbin{\mathrm{mod}} \log y",
+        ] {
+            let omml = omml(latex);
+            assert!(!omml.contains("m:opEmu"), "{latex}: {omml}");
+        }
+        assert!(
+            omml(r"a \bigcirc b").contains(&format!(
+                "{}{}{}",
+                run("\u{205F}"),
+                run("\u{25EF}"),
+                run("\u{205F}")
+            )),
+            "{}",
+            omml(r"a \bigcirc b")
+        );
+        assert!(omml(r"A \mathrel{\mathop{:}}= B").contains(&(run("\u{2236}") + &run("="))));
+        // A bracket over its base is an accent; an arrow stays a group
+        // character, which Word draws through the base of an accent.
+        for latex in [
+            r"\overgroup{AB}",
+            r"\overlinesegment{AB}",
+            r"\overbracket{AB}",
+        ] {
+            let omml = omml(latex);
+            assert!(
+                omml.contains("<m:acc>") && !omml.contains("groupChr"),
+                "{latex}: {omml}"
+            );
+        }
+        assert!(omml(r"\Overrightarrow{AB}").contains("<m:groupChr>"));
+        // An empty name of a function.
+        let empty = omml(r"a + \operatorname{}x");
+        assert!(
+            empty.contains("<m:fName><m:r><m:rPr><m:sty m:val=\"p\"/></m:rPr><m:t>\u{200B}</m:t></m:r></m:fName>"),
+            "{empty}"
+        );
+        assert!(!empty.contains("<m:t></m:t>"), "{empty}");
+        // Limits an n-ary operator does not have; its operand is its body.
+        for (latex, back) in [
+            (r"\int f(x)\,dx", r"\int {f(x)\,dx}"),
+            (r"\int_V f\,dV", r"\int_V {f\,dV}"),
+            (r"\sum^n a", r"\sum^n a"),
+            // OMML has no style switch.
+            (r"\displaystyle\int x", r"\int x"),
+        ] {
+            let omml = omml(latex);
+            assert!(!omml.contains("Hide"), "{latex}: {omml}");
+            let read = from_omml(&omml).unwrap();
+            assert_eq!(
+                read.to_mathml().unwrap(),
+                from_latex(back).unwrap().to_mathml().unwrap(),
+                "{latex}: {omml}"
+            );
+        }
+        // A rule of no width is a phantom of no width, not a space.
+        let strut = omml(r"a\strut b");
+        assert!(!strut.contains('\u{A0}'), "{strut}");
+        assert!(
+            strut.contains(r#"<m:phantPr><m:show m:val="0"/><m:zeroWid m:val="1"/></m:phantPr>"#),
+            "{strut}"
+        );
+    }
+    // Pure OMML keeps its boxes and hidden limits.
+    let pure = from_latex(r"a\mathop{x}b\int x")
+        .unwrap()
+        .to_omml()
+        .unwrap();
+    assert!(
+        pure.contains("<m:box>") && pure.contains("m:subHide"),
+        "{pure}"
+    );
 }

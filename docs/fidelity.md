@@ -242,7 +242,10 @@ Notes:
    keep the colour of the bars, fences, operators and frames that OMML draws.
    In place of the boxes with which pure OMML keeps atom classes (`{+}`,
    `\mathop{x}`), they write what Word spaces as TeX does, with an Info note
-   ([Formats](formats.md#omml)). LaTeX size
+   ([Formats](formats.md#omml)): an operator Word does not space has TeX's
+   space written beside it, a colon that is a relation is U+2236 RATIO, and a
+   limit an n-ary operator does not have holds U+200B. Only a relation next
+   to one Word spaces (`=\mathrel{R}`) has a space that TeX does not set. LaTeX size
    switches, box backgrounds and the other OMML losses apply to every dialect.
 2. **MTEF 3** (`MtefWriteOptions::new(MtefVersion::V3)`) loses more than
    MTEF 5. It has no colours, no box template, no strike over more than one

@@ -54,14 +54,21 @@ does instead:
 |---|---|
 | `\sin x`, `\lim_{n} a`, `\mathop{\delta} x` | `m:func` with the operator as its name |
 | `\int f(x)\,dx`, `\sum_i a_i b_i` | `m:nary` with all the factors in its body, not only the first |
-| `\mathbin{\mathrm{mod}}`, `\mathrel{R}`, the relation `:` | `m:box` with `m:opEmu`, Word's operator emulation |
+| `\mathbin{\mathrm{mod}}`, `\mathrel{R}`, `\bigcirc` | the content, with TeX's space beside it written as space characters |
+| the relation `:`, `\mathrel{\mathop{:}}` | U+2236 RATIO, which Word spaces as a relation |
+| `\int f`, `\sum^n` (a limit missing) | U+200B in the missing limit, read back as none |
+| `\overgroup`, `\overbracket` (a bracket over a base) | `m:acc`; an arrow over a base is an `m:groupChr` |
 | `{+}`, `{}` | the content alone |
 
-Reading that back gives function applications, groups and thin spaces which the
-source did not have, `\mathbin` for `\mathrel` and `\int` for `\smallint`.
+Word 2019 draws the content of an `m:box` with `m:opEmu` and the base of an
+`m:groupChr` smaller, and sets the body of an `m:nary` with a hidden limit apart
+from the sign, so the dialects write none of these. Reading that back gives
+function applications, groups, spaces and U+2236 which the source did not
+have, and `\int` for `\smallint`; a bracket over a base reads back as
+`\overlinesegment`.
 `OmmlOptions::with_atom_boxes` (`--omml-atom-boxes keep|omit` in the CLI)
-chooses for any dialect. The spacing was measured in Word 2024; other versions
-and PowerPoint are not checked.
+chooses for any dialect. The spacing was measured in Word 2024; Word 2019 was
+checked by the reporter of #30, and PowerPoint is not checked.
 
 The two dialects also give a fraction bar, radical, fence, accent, large
 operator, brace and frame the colour of `\textcolor`, in `m:ctrlPr`. Bold and

@@ -154,12 +154,23 @@ fn office_dialects_leave_no_argument_empty() {
         );
         assert!(!parsed.to_omml().unwrap().contains('\u{200B}'), "{latex}");
     }
-    // A limit the operator does not have is hidden, and stays empty.
-    let (omml, _) = from_latex(r"\int x")
-        .unwrap()
-        .to_omml_with_options(&word)
-        .unwrap();
-    assert!(!omml.contains('\u{200B}'), "{omml}");
+    // A limit the operator does not have holds U+200B, which reads back as
+    // none: Word for Windows 2019 sets the body of an operator with a hidden
+    // limit apart from it (#30).
+    let parsed = from_latex(r"\int x").unwrap();
+    let (omml, _) = parsed.to_omml_with_options(&word).unwrap();
+    assert!(!omml.contains("Hide"), "{omml}");
+    assert!(
+        omml.contains("<m:sub><m:r><m:t>\u{200B}</m:t></m:r></m:sub>"),
+        "{omml}"
+    );
+    let read = from_omml(&omml).unwrap();
+    assert_eq!(
+        read.to_latex().unwrap(),
+        parsed.to_latex().unwrap(),
+        "{omml}"
+    );
+    assert!(parsed.to_omml().unwrap().contains("m:subHide"));
 }
 
 #[test]

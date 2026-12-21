@@ -615,7 +615,6 @@ pub(crate) fn classify_node_c_depth(
     }
 }
 
-#[cfg(feature = "render")]
 /// TeXBook spacing table values in mu (1 mu = 1/18 em).
 /// 0 = no space, 1 = thin space (3mu), 2 = medium space (4mu), 3 = thick space (5mu).
 /// Negative values indicate spacing only in display/text styles.

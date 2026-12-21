@@ -78,6 +78,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   warning that LaTeX has no such font.
 - `\textcolor{red}{b}` inside `\text` colors its argument. It printed the name
   of the color.
+- OMML for Word and PowerPoint draws every part at its size in Word 2019
+  (#30). A word or sign in `\mathbin` or `\mathrel` that Word does not space
+  (`\mathbin{\mathrm{mod}}`, `\bigcirc`) is no longer in an `m:box` with
+  `m:opEmu`, which Word 2019 draws smaller: TeX's space beside it is written
+  as space characters. A colon that is a relation (`:`, `\mathrel{\mathop{:}}`)
+  is U+2236 RATIO, which Word spaces as one. A bracket over a base
+  (`\overgroup`, `\overlinesegment`, `\overbracket`) is an `m:acc` again, as
+  Word 2019 draws the base of an `m:groupChr` smaller; arrows stay group
+  characters. A limit that an integral or a sum does not have holds U+200B,
+  which the OMML reader reads as none, as Word 2019 set the body of one with a
+  hidden limit apart from the sign. An empty `\operatorname{}` holds U+200B
+  instead of an empty run, which Word showed as a placeholder. Pure OMML is
+  unchanged.
+- OMML output writes a rule of no width (`\strut`) as an invisible
+  parenthesis of no width, not as a space.
 
 ### Added
 

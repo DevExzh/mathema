@@ -609,6 +609,9 @@ struct Parser<'i> {
     sign_size: Option<u32>,
     /// Whether the name of a function is being read.
     in_name: bool,
+    /// Whether the last argument read held only U+200B, the empty argument
+    /// that keeps Office from drawing a placeholder.
+    placeholder: bool,
     /// The math style of what is being read.
     style: MathStyle,
     reader: NsReader<&'i [u8]>,
@@ -714,6 +717,7 @@ impl<'i> Parser<'i> {
             uncolored: Vec::new(),
             sign_size: None,
             in_name: false,
+            placeholder: false,
             style: config.display.into(),
             reader,
             source: input,
@@ -1743,9 +1747,9 @@ impl<'i> Parser<'i> {
                 self.math_element(child, name, &mut out)?;
             }
         }
-        if let &[only] = out.as_slice()
-            && is_empty_argument(&self.arena, only)
-        {
+        self.placeholder =
+            matches!(out.as_slice(), &[only] if is_empty_argument(&self.arena, only));
+        if self.placeholder {
             out.clear();
         }
         if self.uncolored.len() > uncolored {
@@ -3275,6 +3279,7 @@ impl<'i> Parser<'i> {
         let mut sign = None;
         let mut limits = LimitStyle::Default;
         let (mut sub_hide, mut sup_hide) = (false, false);
+        let (mut sub_blank, mut sup_blank) = (false, false);
         let (mut sub, mut sup, mut body) = (None, None, None);
         let mut seen_pr = false;
         while let Some(c) = self.next_child("m:nary")? {
@@ -3309,12 +3314,16 @@ impl<'i> Parser<'i> {
                         sign = self.sign_size.take();
                     }
                 },
+                // A limit that holds only U+200B is none: Word for Windows
+                // 2019 sets a hidden one apart from the body.
                 (Ns::Math, "sub") => {
                     let id = self.arg_id("m:sub")?;
+                    sub_blank = self.placeholder;
                     self.set_once(&mut sub, id, "sub", "m:nary")?;
                 },
                 (Ns::Math, "sup") => {
                     let id = self.arg_id("m:sup")?;
+                    sup_blank = self.placeholder;
                     self.set_once(&mut sup, id, "sup", "m:nary")?;
                 },
                 (Ns::Math, "e") => {
@@ -3325,8 +3334,8 @@ impl<'i> Parser<'i> {
             }
         }
         let body = self.or_empty(body);
-        let sub = self.nary_limit_slot(sub, sub_hide, "lower");
-        let sup = self.nary_limit_slot(sup, sup_hide, "upper");
+        let sub = self.nary_limit_slot(sub, sub_hide || sub_blank, "lower");
+        let sup = self.nary_limit_slot(sup, sup_hide || sup_blank, "upper");
         let Some(op) = op else {
             // The AST's n-ary node needs an operator character. Lenient mode
             // keeps the limits as scripts on an empty base before the body.

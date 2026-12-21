@@ -140,13 +140,16 @@ fn parts(omml: &str) -> Vec<Part> {
                         continue;
                     }
                     parts.push(match ch {
-                        '\u{2009}' => Part::Space,
+                        // The spaces TeX sets between atoms.
+                        '\u{2009}' | '\u{205F}' | '\u{2005}' | '\u{2004}' => Part::Space,
+                        // What tops up a space Word sets, as after a function.
+                        '\u{200A}' => continue,
                         _ if upright => Part::Text(Ord, 1),
                         '(' => Part::Text(Open, 1),
                         ')' => Part::Text(Close, 1),
                         ',' | ':' => Part::Text(Punct, 1),
                         '+' | '⋅' => Part::Text(Bin, 1),
-                        '=' | '→' => Part::Text(Rel, 1),
+                        '=' | '→' | '\u{2236}' => Part::Text(Rel, 1),
                         _ => Part::Text(Ord, 1),
                     });
                 }
@@ -171,7 +174,8 @@ fn parts(omml: &str) -> Vec<Part> {
     }
 }
 
-/// After how many characters Word sets space.
+/// After how many characters Word sets space; twice where a space is written
+/// beside one Word sets itself.
 fn gaps(omml: &str) -> Vec<usize> {
     let parts = parts(omml);
     let mut gaps = Vec::new();
@@ -187,18 +191,18 @@ fn gaps(omml: &str) -> Vec<usize> {
             let object = between
                 .iter()
                 .any(|part| matches!(part, Part::Edge | Part::Argument));
-            let spaced = between.contains(&Part::Space)
-                || match (left, class) {
-                    // Word sets none between a comma and a box.
-                    (Punct, right) => right != Bin,
-                    // A function next to a delimiter is close to it.
-                    (_, Close | Punct) | (Open, _) => false,
-                    (_, Open) => operator(left),
-                    _ if object => true,
-                    // Operators beside each other are.
-                    (left, right) => operator(left) != operator(right),
-                };
-            if spaced {
+            let written = between.contains(&Part::Space);
+            let own = match (left, class) {
+                // Word sets none between a comma and a box.
+                (Punct, right) => right != Bin,
+                // A function next to a delimiter is close to it.
+                (_, Close | Punct) | (Open, _) => false,
+                (_, Open) => operator(left),
+                _ if object => true,
+                // Operators beside each other are.
+                (left, right) => operator(left) != operator(right),
+            };
+            for _ in 0..u8::from(written) + u8::from(own) {
                 gaps.push(seen);
             }
         }
@@ -207,6 +211,18 @@ fn gaps(omml: &str) -> Vec<usize> {
         left = Some(class);
     }
     gaps
+}
+
+/// Relations of which Word spaces one and not the other.
+fn word_spaces_relations(left: &str, right: &str) -> bool {
+    const SPACED: [&str; 4] = ["=", ":", r"\to", r"\mathrel{\mathop{:}}"];
+    const UNSPACED: [&str; 3] = [
+        r"\mathrel{R}",
+        r"\mathrel{\text{is}}",
+        r"\mathrel{\overline{=}}",
+    ];
+    SPACED.contains(&left) && UNSPACED.contains(&right)
+        || UNSPACED.contains(&left) && SPACED.contains(&right)
 }
 
 /// The OMML of the Word dialect, which that of PowerPoint has the structure of.
@@ -234,10 +250,17 @@ fn every_pair_of_atoms_has_the_space_of_tex() {
             let omml = word(&latex);
             let gaps = gaps(&omml);
             let mut check = |at, expected: bool, what: &str| {
-                if gaps.contains(&at) != expected {
-                    wrong.push(format!("{latex}: {what}, expected {expected}: {omml}"));
+                let count = gaps.iter().filter(|&&gap| gap == at).count();
+                if count != usize::from(expected) {
+                    wrong.push(format!(
+                        "{latex}: {what}, {count} spaces, expected {expected}: {omml}"
+                    ));
                 }
             };
+            // Word sets space between a relation it spaces and one it does
+            // not, which only an `m:box` with `m:opEmu` would keep close, and
+            // Word for Windows 2019 draws the content of that smaller.
+            let expected = expected || word_spaces_relations(left, right);
             check(1 + left_len, expected, "between");
             if let Some(before) = tex(Ord, left_class) {
                 check(1, before, "before");
