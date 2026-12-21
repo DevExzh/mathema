@@ -309,54 +309,54 @@ jobs:
             libxml2-utils texlive-latex-recommended unzip
       # The schemas are fixed files checked by SHA-256 below, so a cached copy
       # is the same file; it keeps an outage of their hosts from failing CI.
+      # The key names the sums: change it with them.
       - name: Restore external schemas
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: schemas
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/schemas
           key: external-schemas-921cba0e-bd25da11-61960fb3
-      - name: Download MathML 3 schema
+      - name: Download external schemas
         env:
           MATHML_XSD_URL: https://www.w3.org/Math/XMLSchema/mathml3-xsd.zip
           MATHML_XSD_SHA256: 921cba0eaf1ec3c2756849425d0ca4c7b2d5f549eda7dd1e0d7f1351ba173a8d
-        run: |
-          mkdir -p "$RUNNER_TEMP/schemas"
-          zip="$RUNNER_TEMP/schemas/mathml3-xsd.zip"
-          [[ -f $zip ]] || curl --fail --location --connect-timeout 30 \
-            --retry 5 --retry-all-errors --retry-delay 10 "$MATHML_XSD_URL" \
-            --output "$zip"
-          printf '%s  %s\n' "$MATHML_XSD_SHA256" "$zip" | sha256sum --check
-          unzip -q "$zip" -d "$RUNNER_TEMP/mathml3"
-      - name: Download ECMA-376 Transitional schemas
-        env:
           ECMA_XSD_URL: https://ecma-international.org/wp-content/uploads/ECMA-376-4_5th_edition_december_2016.zip
           ECMA_XSD_SHA256: bd25da1109f73762356596918bf5ff8b74a1331642dba5f1c1d1dfc6bed34ecd
           ECMA_INNER_SHA256: d34187520749998af306faf1b730e568b0ca6d88ad24638a407c0a9bb4ca04fc
-        run: |
-          mkdir -p "$RUNNER_TEMP/schemas"
-          zip="$RUNNER_TEMP/schemas/ecma376-part4.zip"
-          [[ -f $zip ]] || curl --fail --location --connect-timeout 30 \
-            --retry 5 --retry-all-errors --retry-delay 10 "$ECMA_XSD_URL" \
-            --output "$zip"
-          printf '%s  %s\n' "$ECMA_XSD_SHA256" "$zip" | sha256sum --check
-          unzip -q "$zip" -d "$RUNNER_TEMP/ecma376"
-          unzip -p "$zip" \
-            OfficeOpenXML-XMLSchema-Transitional.zip \
-            >"$RUNNER_TEMP/ecma-transitional.zip"
-          printf '%s  %s\n' "$ECMA_INNER_SHA256" \
-            "$RUNNER_TEMP/ecma-transitional.zip" | sha256sum --check
-          unzip -q "$RUNNER_TEMP/ecma-transitional.zip" \
-            -d "$RUNNER_TEMP/ecma-transitional"
-      - name: Download W3C XML namespace schema
-        env:
           XML_XSD_URL: https://www.w3.org/2001/xml.xsd
           XML_XSD_SHA256: 61960fb3131e38022caad5360e2f33a3382578ab3c80cd58bd74320ede61b20c
         run: |
-          mkdir -p "$RUNNER_TEMP/schemas"
-          xsd="$RUNNER_TEMP/schemas/xml.xsd"
-          [[ -f $xsd ]] || curl --fail --location --connect-timeout 30 \
-            --retry 5 --retry-all-errors --retry-delay 10 "$XML_XSD_URL" \
-            --output "$xsd"
-          printf '%s  %s\n' "$XML_XSD_SHA256" "$xsd" | sha256sum --check
+          dir="$RUNNER_TEMP/schemas"
+          mkdir -p "$dir"
+          check() { printf '%s  %s\n' "$2" "$1" | sha256sum --check --quiet; }
+          # fetch FILE URL SHA256: keep a cached FILE that has the sum, and
+          # download it again otherwise.
+          fetch() {
+            if [[ -f $1 ]] && ! check "$1" "$3"; then
+              echo "cached $1 does not have its sum; downloading it again"
+              rm -f -- "$1"
+            fi
+            [[ -f $1 ]] || curl --fail --location --connect-timeout 30 \
+              --retry 5 --retry-all-errors --retry-delay 10 "$2" --output "$1"
+            check "$1" "$3"
+          }
+          fetch "$dir/mathml3-xsd.zip" "$MATHML_XSD_URL" "$MATHML_XSD_SHA256"
+          fetch "$dir/ecma376-part4.zip" "$ECMA_XSD_URL" "$ECMA_XSD_SHA256"
+          fetch "$dir/xml.xsd" "$XML_XSD_URL" "$XML_XSD_SHA256"
+          unzip -q "$dir/mathml3-xsd.zip" -d "$RUNNER_TEMP/mathml3"
+          unzip -p "$dir/ecma376-part4.zip" \
+            OfficeOpenXML-XMLSchema-Transitional.zip \
+            >"$RUNNER_TEMP/ecma-transitional.zip"
+          check "$RUNNER_TEMP/ecma-transitional.zip" "$ECMA_INNER_SHA256"
+          unzip -q "$RUNNER_TEMP/ecma-transitional.zip" \
+            -d "$RUNNER_TEMP/ecma-transitional"
+      # Saved as soon as the files are checked, whatever the tests do.
+      - name: Save external schemas
+        if: steps.schemas.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/schemas
+          key: external-schemas-921cba0e-bd25da11-61960fb3
       - name: Run external compatibility subset
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}/mathema-target
