@@ -1413,7 +1413,17 @@ impl<'a> Emitter<'a> {
                 } else if let Some(class) = emulated {
                     let next = self.next_atom(ids, end);
                     let demoted = self.is_demoted(class, before, next);
-                    let (left, right) = self.emulated_spaces(class, before, next);
+                    let (mut left, mut right) = self.emulated_spaces(class, before, next);
+                    // A space the source has beside the operator stands for
+                    // its own: it reads back as that space, so writing the
+                    // operator's too would add it again each time.
+                    let space = |id: NodeId| matches!(*self.arena.node(id), CompactNode::Space(_));
+                    if i > 0 && space(ids[i - 1]) {
+                        left = 0;
+                    }
+                    if i + 1 < ids.len() && space(ids[i + 1]) {
+                        right = 0;
+                    }
                     self.math_space(left);
                     self.node(ids[i], fmt);
                     self.math_space(right);

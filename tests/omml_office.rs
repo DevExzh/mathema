@@ -1234,6 +1234,7 @@ fn spaces_beside_a_circle_are_kept() {
     for options in dialects() {
         for (latex, back) in [
             (r"a\;\bigcirc b", r"a\;\bigcirc b"),
+            (r"a\;\bigcirc b", r"a\;\bigcirc\:b"),
             (r"a\:\bigcirc\: b", r"a\:\bigcirc\:b"),
         ] {
             let (omml, _) = from_latex(latex)
@@ -1241,11 +1242,28 @@ fn spaces_beside_a_circle_are_kept() {
                 .to_omml_with_options(&options)
                 .unwrap();
             let read = from_omml(&omml).unwrap().to_latex().unwrap();
-            if options == OmmlOptions::default() {
-                assert_eq!(read, back, "{latex}: {omml}");
-            } else {
-                // Word gets the space TeX sets beside the operator as well.
-                assert!(read.contains(&back[..3]), "{latex}: {read}");
+            // The space stands for the operator's own, so Word gets no
+            // other beside it; on the side without one Word gets TeX's.
+            let pure = options == OmmlOptions::default();
+            if latex == r"a\;\bigcirc b" && pure != (back == latex) {
+                continue;
+            }
+            assert_eq!(read, back, "{options:?} {latex}: {omml}");
+        }
+        for latex in [r"a\bigcirc b", r"a\mathrel{\bigcirc}b"] {
+            let mut omml = from_latex(latex)
+                .unwrap()
+                .to_omml_with_options(&options)
+                .unwrap()
+                .0;
+            for _ in 0..2 {
+                let again = from_omml(&omml)
+                    .unwrap()
+                    .to_omml_with_options(&options)
+                    .unwrap()
+                    .0;
+                assert_eq!(again, omml, "{options:?} {latex}");
+                omml = again;
             }
         }
         for latex in [r"(\bigcirc\;b)", r"\bigcirc\:b"] {
