@@ -564,6 +564,8 @@ struct Emitter<'a> {
     /// The class of an operator Office does not space that the node written
     /// last ends with, which the row writes the space after.
     trailing: Option<AtomType>,
+    /// The colon of a relation, written as U+2236 RATIO.
+    ratio_sign: NodeId,
     /// The atoms after an n-ary operator that Office needs in its body.
     operand: smallvec::SmallVec<[NodeId; 8]>,
     /// Whether something is before what is being written in its OMML
@@ -628,6 +630,7 @@ impl<'a> Emitter<'a> {
             sole_sign: NodeId::NONE,
             text_sign: NodeId::NONE,
             trailing: None,
+            ratio_sign: NodeId::NONE,
             operand: smallvec::SmallVec::new(),
             preceded: false,
             followed: false,
@@ -666,6 +669,7 @@ impl<'a> Emitter<'a> {
             sole_sign: NodeId::NONE,
             text_sign: NodeId::NONE,
             trailing: None,
+            ratio_sign: NodeId::NONE,
             operand: smallvec::SmallVec::new(),
             preceded: false,
             followed: false,
@@ -1159,8 +1163,10 @@ impl<'a> Emitter<'a> {
     }
 
     fn leaf(&mut self, sid: StrId, kind: Leaf, fmt: Fmt) {
-        let arena = self.arena;
-        let text = arena.str_val(sid);
+        self.leaf_text(self.arena.str_val(sid), kind, fmt);
+    }
+
+    fn leaf_text(&mut self, text: &str, kind: Leaf, fmt: Fmt) {
         let style = match fmt.style {
             Some(TextStyle::Italic) if kind != Leaf::Operator => None,
             other => other,
@@ -2074,13 +2080,7 @@ impl<'a> Emitter<'a> {
     /// Write an operator Office does not space, without the `m:box` that
     /// would space it: the row it is in writes its space beside it. A colon
     /// that is a relation is U+2236 RATIO, which Office spaces.
-    fn operator_box(
-        &mut self,
-        id: NodeId,
-        relation: bool,
-        fmt: Fmt,
-        content: impl FnOnce(&mut Self),
-    ) {
+    fn operator_box(&mut self, id: NodeId, relation: bool, content: impl FnOnce(&mut Self)) {
         self.sole_sign = self.sign_in(id);
         self.keeps_class();
         if relation && self.is_colon(id) {
@@ -2088,11 +2088,10 @@ impl<'a> Emitter<'a> {
                 DiagnosticKind::Info,
                 "a colon that is a relation was written as U+2236 RATIO, which Word spaces as one (OmmlAtomBoxes)".into(),
             );
-            let host = Host {
-                color: fmt.color,
-                ..Host::default()
-            };
-            self.run("\u{2236}", None, None, false, host);
+            let sign = self.sign_in(id);
+            let outer = std::mem::replace(&mut self.ratio_sign, sign);
+            content(self);
+            self.ratio_sign = outer;
         } else {
             content(self);
         }
@@ -2607,6 +2606,9 @@ impl<'a> Emitter<'a> {
                 self.close("m:e");
                 self.close("m:func");
             },
+            CompactNode::Symbol(..) if id == self.ratio_sign => {
+                self.leaf_text("\u{2236}", Leaf::Symbol, fmt);
+            },
             CompactNode::Symbol(SymbolKind::Ordinary, sid)
                 if ordinary_operator_glyph(self.arena.str_val(sid)) =>
             {
@@ -2632,7 +2634,13 @@ impl<'a> Emitter<'a> {
                     *self.arena.node(id),
                     CompactNode::Symbol(SymbolKind::Relation, _)
                 );
-                self.operator_box(id, relation, fmt, |e| e.leaf(sid, Leaf::Symbol, fmt));
+                self.operator_box(id, relation, |e| {
+                    if e.ratio_sign == id {
+                        e.leaf_text("\u{2236}", Leaf::Symbol, fmt);
+                    } else {
+                        e.leaf(sid, Leaf::Symbol, fmt);
+                    }
+                });
             },
             CompactNode::Symbol(kind, sid)
                 if id == self.text_sign && {
@@ -3117,7 +3125,7 @@ impl<'a> Emitter<'a> {
                     self.node(content, fmt);
                 } else {
                     let relation = atom_type == MathAtomType::Rel;
-                    self.operator_box(content, relation, fmt, |e| e.node(content, fmt));
+                    self.operator_box(content, relation, |e| e.node(content, fmt));
                 }
             },
             CompactNode::MathAtom { atom_type, content } => match atom_type {

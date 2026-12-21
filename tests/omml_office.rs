@@ -1110,6 +1110,27 @@ fn word_2019_draws_every_part_at_its_size() {
             omml(r"a \bigcirc b")
         );
         assert!(omml(r"A \mathrel{\mathop{:}}= B").contains(&(run("\u{2236}") + &run("="))));
+        // The colon keeps its style and color.
+        for (latex, sign) in [
+            (
+                r"{\bf a:b}",
+                "<m:rPr><m:sty m:val=\"b\"/></m:rPr><m:t>\u{2236}</m:t>",
+            ),
+            (
+                r"\mathtt{a:b}",
+                "<m:rPr><m:scr m:val=\"monospace\"/><m:sty m:val=\"p\"/></m:rPr><m:t>\u{2236}</m:t>",
+            ),
+            (r"a \mathrel{\textcolor{red}{:}}= b", "\"FF0000\"/>"),
+        ] {
+            let omml = omml(latex);
+            // The run of U+2236 has the properties.
+            let run = omml.split("\u{2236}</m:t>").next().unwrap();
+            let run = run.rsplit("<m:r>").next().unwrap();
+            assert!(
+                (run.to_owned() + "\u{2236}</m:t>").ends_with(sign) || run.contains(sign),
+                "{latex}: {omml}"
+            );
+        }
         // A bracket over its base is an accent; an arrow stays a group
         // character, which Word draws through the base of an accent.
         for latex in [
