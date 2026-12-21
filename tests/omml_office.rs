@@ -211,10 +211,10 @@ fn operators_read_back_with_their_space() {
         (r"a\mathbin{x}b", r"a\:x\:b"),
         (r"a\mathrel{R}b", r"a\;R\;b"),
         (r"a:b", r"a\vcentcolon b"),
-        // The circle reads back as an operator, without the space written
-        // beside it.
-        (r"a\bigcirc b", r"a\bigcirc b"),
-        (r"a\mathrel{\bigcirc} b", r"a\bigcirc b"),
+        // The circle reads back as an operator with the space written
+        // beside it, which the reader cannot tell from one the source has.
+        (r"a\bigcirc b", r"a\:\bigcirc\:b"),
+        (r"a\mathrel{\bigcirc} b", r"a\;\bigcirc\;b"),
         (
             r"a\textcolor{red}{:}b",
             r"a\textcolor{#FF0000}{\vcentcolon}b",
@@ -1224,4 +1224,37 @@ fn word_2019_draws_every_part_at_its_size() {
         pure.contains("<m:box>") && pure.contains("m:subHide"),
         "{pure}"
     );
+}
+
+/// A space the source has beside a sign Word spaces as no operator is kept
+/// in every dialect: the reader cannot tell it from one the writer adds for
+/// Word, so it keeps them all (#30 review).
+#[test]
+fn spaces_beside_a_circle_are_kept() {
+    for options in dialects() {
+        for (latex, back) in [
+            (r"a\;\bigcirc b", r"a\;\bigcirc b"),
+            (r"a\:\bigcirc\: b", r"a\:\bigcirc\:b"),
+        ] {
+            let (omml, _) = from_latex(latex)
+                .unwrap()
+                .to_omml_with_options(&options)
+                .unwrap();
+            let read = from_omml(&omml).unwrap().to_latex().unwrap();
+            if options == OmmlOptions::default() {
+                assert_eq!(read, back, "{latex}: {omml}");
+            } else {
+                // Word gets the space TeX sets beside the operator as well.
+                assert!(read.contains(&back[..3]), "{latex}: {read}");
+            }
+        }
+        for latex in [r"(\bigcirc\;b)", r"\bigcirc\:b"] {
+            let (omml, _) = from_latex(latex)
+                .unwrap()
+                .to_omml_with_options(&options)
+                .unwrap();
+            let read = from_omml(&omml).unwrap().to_latex().unwrap();
+            assert_eq!(read, latex, "{options:?} {latex}: {omml}");
+        }
+    }
 }
