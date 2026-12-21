@@ -1236,6 +1236,8 @@ fn spaces_beside_a_circle_are_kept() {
             (r"a\;\bigcirc b", r"a\;\bigcirc b"),
             (r"a\;\bigcirc b", r"a\;\bigcirc\:b"),
             (r"a\:\bigcirc\: b", r"a\:\bigcirc\:b"),
+            // A thin space is less than the operator's own: Word gets the rest.
+            (r"a\bigcirc\,b", r"a\:\bigcirc\mkern1mu \,b"),
         ] {
             let (omml, _) = from_latex(latex)
                 .unwrap()
@@ -1245,17 +1247,34 @@ fn spaces_beside_a_circle_are_kept() {
             // The space stands for the operator's own, so Word gets no
             // other beside it; on the side without one Word gets TeX's.
             let pure = options == OmmlOptions::default();
-            if latex == r"a\;\bigcirc b" && pure != (back == latex) {
+            if (latex == r"a\;\bigcirc b" && pure != (back == latex))
+                || (latex == r"a\bigcirc\,b" && pure)
+            {
                 continue;
             }
             assert_eq!(read, back, "{options:?} {latex}: {omml}");
         }
-        for latex in [r"a\bigcirc b", r"a\mathrel{\bigcirc}b"] {
+        for latex in [
+            r"a\bigcirc b",
+            r"a\mathrel{\bigcirc}b",
+            r"a\bigcirc\,b",
+            r"a\mathbin{\mathrm{mod}}b",
+            // A relation after an integral reads back as the integral's
+            // operand, which is written in it from then on.
+            r"\int\mathrel{R} y",
+        ] {
             let mut omml = from_latex(latex)
                 .unwrap()
                 .to_omml_with_options(&options)
                 .unwrap()
                 .0;
+            if latex.starts_with(r"\int") {
+                omml = from_omml(&omml)
+                    .unwrap()
+                    .to_omml_with_options(&options)
+                    .unwrap()
+                    .0;
+            }
             for _ in 0..2 {
                 let again = from_omml(&omml)
                     .unwrap()

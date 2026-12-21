@@ -1415,15 +1415,11 @@ impl<'a> Emitter<'a> {
                     let demoted = self.is_demoted(class, before, next);
                     let (mut left, mut right) = self.emulated_spaces(class, before, next);
                     // A space the source has beside the operator stands for
-                    // its own: it reads back as that space, so writing the
-                    // operator's too would add it again each time.
-                    let space = |id: NodeId| matches!(*self.arena.node(id), CompactNode::Space(_));
-                    if i > 0 && space(ids[i - 1]) {
-                        left = 0;
-                    }
-                    if i + 1 < ids.len() && space(ids[i + 1]) {
-                        right = 0;
-                    }
+                    // as much of its own: it reads back as that space, so
+                    // writing all of the operator's too would add it again
+                    // each time.
+                    left = left.saturating_sub(self.spaces_in_mu(ids[..i].iter().rev()));
+                    right = right.saturating_sub(self.spaces_in_mu(ids[i + 1..].iter()));
                     self.math_space(left);
                     self.node(ids[i], fmt);
                     self.math_space(right);
@@ -1978,6 +1974,19 @@ impl<'a> Emitter<'a> {
             _ => 0,
         };
         (left, right)
+    }
+
+    /// The width in mu of the spaces at the start of `ids`, none counted
+    /// below zero.
+    fn spaces_in_mu<'n>(&self, ids: impl Iterator<Item = &'n NodeId>) -> u32 {
+        let mut em = 0.0;
+        for &id in ids {
+            match *self.arena.node(id) {
+                CompactNode::Space(width) => em += width.as_f64(),
+                _ => break,
+            }
+        }
+        (em * 18.0).round().max(0.0) as u32
     }
 
     /// Whether TeX takes a binary operator for an ordinary atom between the
