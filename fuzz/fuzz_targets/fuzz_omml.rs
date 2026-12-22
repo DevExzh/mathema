@@ -26,7 +26,8 @@ fuzz_target!(|data: &[u8]| {
                 if let Ok((omml, _)) = written {
                     // The reader takes what the writer writes without boxes.
                     match OmmlReader::parse_compact(&omml, &config) {
-                        Ok(_) | Err(Error::LimitExceeded { .. }) => {},
+                        Ok(_) | Err(Error::LimitExceeded { .. } | Error::InputTooLarge { .. }) => {
+                        },
                         Err(error) => panic!("{error}: {omml}"),
                     }
                 }

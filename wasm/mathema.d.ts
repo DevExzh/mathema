@@ -173,7 +173,7 @@ export type TextStyle =
   | "DoubleStruck" | "Script" | "BoldScript" | "Fraktur" | "BoldFraktur";
 
 /** Fraction spelling. Continued is LaTeX `\cfrac`, including its display-style strut. */
-export type FractionKind = "Normal" | "Display" | "Continued" | "Inline" | "NoBar" | "Skewed" | "Delimited";
+export type FractionKind = "Normal" | "Display" | "Continued" | "Inline" | "Linear" | "NoBar" | "Skewed" | "Delimited";
 export type RuleThickness =
   | { Length: { value: Rational; unit: LengthUnit } }
   | { Css: { value: Rational; unit: LengthUnit } }

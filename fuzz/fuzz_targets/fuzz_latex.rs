@@ -26,7 +26,7 @@ fuzz_target!(|data: &[u8]| {
                 OmmlOptions::default().with_run_properties(OmmlRunProperties::WordprocessingMl);
             if let Ok((omml, _)) = OmmlWriter::write_with_options(&parsed.expr, &config, &word) {
                 match OmmlReader::parse_compact(&omml, &config) {
-                    Ok(_) | Err(Error::LimitExceeded { .. }) => {},
+                    Ok(_) | Err(Error::LimitExceeded { .. } | Error::InputTooLarge { .. }) => {},
                     Err(error) => panic!("{error}: {omml}"),
                 }
             }
