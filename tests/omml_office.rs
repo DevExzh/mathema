@@ -1175,6 +1175,7 @@ fn word_2019_draws_every_part_at_its_size() {
             r"\overgroup{AB}",
             r"\overlinesegment{AB}",
             r"\overbracket{AB}",
+            r"\overbrace{AB}^{n}",
         ] {
             let omml = omml(latex);
             assert!(
@@ -1207,13 +1208,10 @@ fn word_2019_draws_every_part_at_its_size() {
                 "{latex}: {omml}"
             );
         }
-        // A rule of no width is a phantom of no width, not a space.
-        let strut = omml(r"a\strut b");
-        assert!(!strut.contains('\u{A0}'), "{strut}");
-        assert!(
-            strut.contains(r#"<m:phantPr><m:show m:val="0"/><m:zeroWid m:val="1"/></m:phantPr>"#),
-            "{strut}"
-        );
+        // A rule of no width is nothing: Word for Windows 2019 draws what a
+        // hidden phantom of no width holds.
+        assert_eq!(omml(r"a\strut b"), omml("ab"));
+        assert!(omml(r"\frac{\strut}{b}").contains(&format!("<m:num>{}</m:num>", run("\u{200B}"))));
     }
     // Pure OMML keeps its boxes and hidden limits.
     let pure = from_latex(r"a\mathop{x}b\int x")
@@ -1293,5 +1291,202 @@ fn spaces_beside_a_circle_are_kept() {
             let read = from_omml(&omml).unwrap().to_latex().unwrap();
             assert_eq!(read, latex, "{options:?} {latex}: {omml}");
         }
+    }
+}
+
+/// What the author of #30 saw in Word for Windows 2019 on 2026-12-22, for both
+/// Office dialects. The spaces were measured in PDFs of Word 2024.
+#[test]
+fn numbers_fractions_and_frames_are_as_in_tex() {
+    let run = |t: &str| format!("<m:r><m:t>{t}</m:t></m:r>");
+    let text = |t: &str| format!("<m:r><m:rPr><m:nor/></m:rPr><m:t>{t}</m:t></m:r>");
+    let z = run("\u{200B}");
+    for (options, font) in dialects()[1..].iter().zip([
+        r#"<w:rPr><w:rFonts w:ascii="Cambria Math" w:hAnsi="Cambria Math"/></w:rPr>"#,
+        r#"<a:rPr><a:latin typeface="Cambria Math"/></a:rPr>"#,
+    ]) {
+        // Normal text in the font of mathematics.
+        let math = |t: &str| text(t).replace("</m:rPr>", &format!("</m:rPr>{font}"));
+        let omml = |latex: &str| {
+            let (omml, _) = from_latex(latex)
+                .unwrap()
+                .to_omml_with_options(options)
+                .unwrap();
+            check_schema(&omml);
+            let from = omml.find('>').unwrap() + 1;
+            omml[from..omml.len() - "</m:oMath>".len()].to_owned()
+        };
+        let list = |parts: &[&str]| parts.iter().map(|part| run(part)).collect::<String>();
+        for (latex, expected) in [
+            // A comma in a number: Word sets no space in normal text.
+            (r"0{,}5", run("0") + &math(",") + &run("5")),
+            (
+                r"1{,}000{,}000",
+                run("1") + &math(",") + &run("000") + &math(",") + &run("000"),
+            ),
+            // A list: U+200B makes Word set the space.
+            (r"\{0,1\}", list(&["{", "0", ",", "\u{200B}", "1", "}"])),
+            (
+                r"[1, 2, 3]",
+                list(&["[", "1", ",", "\u{200B}", "2", ",", "\u{200B}", "3", "]"]),
+            ),
+            (r"(x),1", list(&["(", "x", ")", ",", "\u{200B}", "1"])),
+            (r"\ldots,9", list(&["\u{2026}", ",", "\u{200B}", "9"])),
+            (r"x{,}y", run("x") + &math(",") + &run("y")),
+            (
+                r"1{,}5,2",
+                run("1") + &math(",") + &list(&["5", ",", "\u{200B}", "2"]),
+            ),
+            // Word sets it already, or TeX sets none.
+            (r"(x,y)", list(&["(", "x", ",", "y", ")"])),
+            (r"x,1", list(&["x", ",", "1"])),
+            (r"1,x", list(&["1", ",", "x"])),
+            (r"1,\,2", list(&["1", ",", "\u{2009}", "2"])),
+            // Before a text Word never sets it.
+            (r"x,\text{if}", list(&["x", ","]) + &z + &text("if")),
+            (r"x\colon\text{if}", list(&["x", ":"]) + &z + &text("if")),
+            // A point that starts a number is no punctuation mark.
+            (r".5", math(".5")),
+            (r"x,.5", list(&["x", ","]) + &z + &math(".5")),
+        ] {
+            assert_eq!(omml(latex), expected, "{latex}");
+        }
+        assert!(omml("x_{1,2}").contains(&format!("<m:sub>{}</m:sub>", list(&["1", ",", "2"]))));
+        assert!(omml("x^{.5}").contains(&format!("<m:sup>{}</m:sup>", run(".5"))));
+        // Read back, a list is a list and a number is a number.
+        for latex in [
+            r"\{0,1\}",
+            r"[1,2,3]",
+            r"0{,}5",
+            r"1{,}000{,}000",
+            r"0{,}5^2",
+            r"x{,}y",
+            r"\textcolor{#FF0000}{x}\textcolor{#FF0000}{\mathord{,}}y",
+            r"x,\text{if}",
+            r".5",
+            r"x,.5",
+            r"x\text{,}y",
+            r"\text{.5}",
+        ] {
+            let (written, _) = from_latex(latex)
+                .unwrap()
+                .to_omml_with_options(options)
+                .unwrap();
+            let read = from_omml(&written).unwrap();
+            assert_eq!(
+                read.to_latex().unwrap(),
+                from_latex(latex).unwrap().to_latex().unwrap()
+            );
+            assert_eq!(read.to_omml_with_options(options).unwrap().0, written);
+        }
+        // `\tfrac` is a fraction with a bar, not `1/2` on the line.
+        let fraction = format!(
+            "<m:f><m:num>{}</m:num><m:den>{}</m:den></m:f>",
+            run("1"),
+            run("2")
+        );
+        assert_eq!(omml(r"\tfrac{1}{2}"), fraction);
+        // What is in it is spaced as in any other.
+        for parts in [
+            "{0,1}{2}",
+            "{.5}{x{,}y}",
+            r"{x,\text{if}}{2}",
+            r"{a\bigcirc b}{c}",
+        ] {
+            assert_eq!(
+                omml(&format!(r"\tfrac{parts}")),
+                omml(&format!(r"\frac{parts}")),
+            );
+        }
+        // Digits with a comma that Word has in one run stay as typed.
+        let typed = format!(
+            r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">{}</m:oMath>"#,
+            run("{0,1}")
+        );
+        assert_eq!(from_omml(&typed).unwrap().to_latex().unwrap(), r"\{0,1\}");
+        // A linear fraction of OMML stays one.
+        let linear = format!(
+            r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">{}</m:oMath>"#,
+            fraction.replace("<m:num>", r#"<m:fPr><m:type m:val="lin"/></m:fPr><m:num>"#)
+        );
+        let read = from_omml(&linear).unwrap();
+        assert_eq!(read.to_latex().unwrap(), r"\tfrac{1}{2}");
+        assert!(
+            read.to_omml_with_options(options)
+                .unwrap()
+                .0
+                .contains(r#"<m:type m:val="lin"/>"#)
+        );
+        // Every switch of a frame is written.
+        for (latex, switches) in [
+            (r"\boxed{x}", "00000000"),
+            (r"\cancel{x}", "11110010"),
+            (r"\boxed{\cancel{x}}", "00000010"),
+        ] {
+            let frame: String = [
+                "hideTop",
+                "hideBot",
+                "hideLeft",
+                "hideRight",
+                "strikeH",
+                "strikeV",
+                "strikeBLTR",
+                "strikeTLBR",
+            ]
+            .iter()
+            .zip(switches.chars())
+            .map(|(name, on)| format!(r#"<m:{name} m:val="{on}"/>"#))
+            .collect();
+            assert!(
+                omml(latex).contains(&format!("<m:borderBoxPr>{frame}</m:borderBoxPr>")),
+                "{latex}: {}",
+                omml(latex)
+            );
+        }
+        // So is every one of a phantom, a root and a mark below.
+        for (latex, properties) in [
+            (
+                r"\vphantom{x}",
+                r#"<m:show m:val="0"/><m:zeroWid m:val="1"/><m:zeroAsc m:val="0"/><m:zeroDesc m:val="0"/><m:transp m:val="0"/></m:phantPr>"#,
+            ),
+            (
+                r"\sqrt[3]{x}",
+                r#"<m:radPr><m:degHide m:val="0"/></m:radPr>"#,
+            ),
+            (
+                r"\underbrace{x}_{n}",
+                r#"<m:pos m:val="bot"/><m:vertJc m:val="top"/></m:groupChrPr>"#,
+            ),
+        ] {
+            assert!(omml(latex).contains(properties), "{latex}: {}", omml(latex));
+        }
+        // A bracket below is as wide as its base.
+        for latex in [r"\underlinesegment{AB}", r"\underbracket{AB}"] {
+            assert!(
+                omml(latex)
+                    .contains("<m:groupChrPr><m:chr m:val=\"\u{23B5}\"/><m:pos m:val=\"bot\"/>"),
+                "{latex}"
+            );
+        }
+    }
+    // Pure OMML keeps what tells the atoms apart.
+    let pure = |latex: &str| from_latex(latex).unwrap().to_omml().unwrap();
+    assert!(pure(r"\tfrac{1}{2}").contains(r#"<m:type m:val="lin"/>"#));
+    assert!(pure("0,1").contains(&(run("0") + &run(",") + &run("1"))));
+    assert!(pure(r"\boxed{x}").contains("<m:borderBox><m:e>"));
+}
+
+/// Word draws these three marks of an `m:acc` below the base.
+#[test]
+fn an_accent_that_is_below_its_base_is_read_as_one() {
+    for (mark, latex) in [
+        ('\u{23DF}', r"\underbrace{x}"),
+        ('\u{23B5}', r"\underlinesegment{x}"),
+        ('\u{23DD}', r"\undergroup{x}"),
+    ] {
+        let omml = format!(
+            r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:acc><m:accPr><m:chr m:val="{mark}"/></m:accPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc></m:oMath>"#
+        );
+        assert_eq!(from_omml(&omml).unwrap().to_latex().unwrap(), latex);
     }
 }

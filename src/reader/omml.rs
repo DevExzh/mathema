@@ -391,7 +391,12 @@ struct HostRunProps {
     /// A host run size in hundredths of a point. Word's `w:sz` is converted
     /// from half points and DrawingML's `a:rPr@sz` is already in this unit.
     size: Option<u32>,
+    /// The name of the property that sets the font to [`MATH_FONT`].
+    math_font: Option<String>,
 }
+
+/// The font that Office sets mathematics in.
+pub(crate) const MATH_FONT: &str = "Cambria Math";
 
 impl HostRunProps {
     fn text_style(&self) -> TextStyle {
@@ -1947,10 +1952,16 @@ impl<'i> Parser<'i> {
                         },
                     };
                 },
-                _ => {
+                local => {
+                    let math_font = local == "rFonts"
+                        && self.attr(&child, "ascii")?.as_deref() == Some(MATH_FONT);
                     let name = child.qname().to_owned();
                     self.skip()?;
-                    self.drop_host_property(&format!("<{name}>"));
+                    if math_font {
+                        host.math_font = Some(name);
+                    } else {
+                        self.drop_host_property(&format!("<{name}>"));
+                    }
                 },
             }
         }
@@ -1999,9 +2010,16 @@ impl<'i> Parser<'i> {
                     }
                 }
             } else {
+                let math_font = child.ns == Ns::Dml
+                    && child.local() == "latin"
+                    && self.attr(&child, "typeface")?.as_deref() == Some(MATH_FONT);
                 let name = child.qname().to_owned();
                 self.skip()?;
-                self.drop_host_property(&format!("<{name}>"));
+                if math_font {
+                    host.math_font = Some(name);
+                } else {
+                    self.drop_host_property(&format!("<{name}>"));
+                }
             }
         }
         Ok(())
@@ -2014,6 +2032,18 @@ impl<'i> Parser<'i> {
         host: &HostRunProps,
         out: &mut Ids,
     ) -> Result<()> {
+        // Normal text in the font of mathematics is the writer's comma that is
+        // no punctuation mark (`{,}`) or its number that starts with its point.
+        // Word would space both in a math run.
+        let math = props.nor
+            && host.math_font.is_some()
+            && host.text_style() == TextStyle::Normal
+            && (text == "," || is_point_number(text));
+        if let Some(name) = &host.math_font
+            && !math
+        {
+            self.drop_host_property(&format!("<{name}>"));
+        }
         if text.is_empty() {
             return Ok(());
         }
@@ -2042,10 +2072,17 @@ impl<'i> Parser<'i> {
         let strings = self.arena.string_count();
         if props.nor {
             let sid = self.arena.push_str(text);
-            ids.push(
-                self.arena
-                    .push_node(CompactNode::Text(host.text_style(), sid)),
-            );
+            let node = match text {
+                _ if !math => CompactNode::Text(host.text_style(), sid),
+                "," => CompactNode::MathAtom {
+                    atom_type: MathAtomType::Ord,
+                    content: self
+                        .arena
+                        .push_node(CompactNode::Symbol(SymbolKind::Punctuation, sid)),
+                },
+                _ => CompactNode::Number(sid),
+            };
+            ids.push(self.arena.push_node(node));
         } else {
             let style = props.style();
             self.tokenize(
@@ -2054,6 +2091,20 @@ impl<'i> Parser<'i> {
                 host.math_style(style),
                 &mut ids,
             )?;
+        }
+        // After a comma or a colon, the writer's U+200B only makes Word set the
+        // space of a punctuation mark.
+        let mut before = last;
+        ids.retain(|id| {
+            let mark = is_empty_argument(&self.arena, *id)
+                && before.is_some_and(|before| is_comma_or_colon(&self.arena, before));
+            if !mark {
+                before = Some(*id);
+            }
+            !mark
+        });
+        if ids.is_empty() {
+            return Ok(());
         }
         let last_uncolored = last.is_some() && self.uncolored.last().copied() == last;
         if self.in_name && color.is_none() && uncolored == last_uncolored {
@@ -2407,7 +2458,12 @@ impl<'i> Parser<'i> {
                 let id = self.arena.push_node(CompactNode::Accent {
                     base,
                     accent,
-                    position: AccentPosition::Above,
+                    // Word draws these three below the base.
+                    position: if matches!(accent, '\u{23B5}' | '\u{23DD}' | '\u{23DF}') {
+                        AccentPosition::Below
+                    } else {
+                        AccentPosition::Above
+                    },
                     wide: false,
                 });
                 if let Some(size) = mark {
@@ -2808,7 +2864,7 @@ impl<'i> Parser<'i> {
                                 Some("bar") => FractionKind::Normal,
                                 Some("noBar") => FractionKind::NoBar,
                                 Some("skw") => FractionKind::Skewed,
-                                Some("lin") => FractionKind::Inline,
+                                Some("lin") => FractionKind::Linear,
                                 Some(other) => p.bad_value(c, other, FractionKind::Normal)?,
                                 None => p
                                     .recover("<m:type> requires a val attribute".into())
@@ -3418,7 +3474,15 @@ impl<'i> Parser<'i> {
             match (c.ns, c.local()) {
                 (Ns::Math, "phantPr") => {
                     if self.once_props(&mut seen_pr, "phantPr", "m:phant")? {
-                        self.props("m:phantPr", &["transp"], |p, c| {
+                        self.props("m:phantPr", &[], |p, c| {
+                            if c.local() == "transp" {
+                                let name = c.qname().to_owned();
+                                // Off is the default.
+                                if p.on_off(c)? {
+                                    p.info(format!("<{name}> in <m:phantPr> has no equivalent in the AST and was dropped"));
+                                }
+                                return Ok(true);
+                            }
                             let slot = match c.local() {
                                 "show" => &mut flags[0],
                                 "zeroWid" => &mut flags[1],
@@ -3761,6 +3825,20 @@ pub(crate) fn is_empty_argument(arena: &AstArena, mut id: NodeId) -> bool {
             _ => return false,
         }
     }
+}
+
+/// Whether a number starts with its decimal point (`.5`).
+pub(crate) fn is_point_number(text: &str) -> bool {
+    text.strip_prefix('.')
+        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Whether a node is a comma or a colon, in whatever color.
+fn is_comma_or_colon(arena: &AstArena, mut id: NodeId) -> bool {
+    while let CompactNode::Color { content, .. } = *arena.node(id) {
+        id = content;
+    }
+    matches!(*arena.node(id), CompactNode::Symbol(_, text) if matches!(arena.str_val(text), "," | ":"))
 }
 
 /// `\bmod` in one run: TeX sets 5mu on each side of the name.

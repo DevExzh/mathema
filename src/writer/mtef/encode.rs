@@ -2980,8 +2980,8 @@ impl<'a> Encoder<'a> {
             (true, FractionKind::Skewed) => (11, 0x2, size),
             (false, FractionKind::Skewed) => (41, 0, size),
             // tvFR_SMALL / tvPFRACT: subscript-size slots.
-            (true, FractionKind::Inline) => (11, 0x1, size.script()),
-            (false, FractionKind::Inline) => (14, 1, size.script()),
+            (true, FractionKind::Inline | FractionKind::Linear) => (11, 0x1, size.script()),
+            (false, FractionKind::Inline | FractionKind::Linear) => (14, 1, size.script()),
             (true, _) => (11, 0, size),
             (false, _) => (14, 0, size),
         };

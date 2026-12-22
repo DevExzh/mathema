@@ -160,7 +160,10 @@ fn infix_fraction_in_pu_and_ce_reads_as_katex() {
 #[test]
 fn ce_never_writes_a_double_script() {
     for (input, expected) in [
-        (r"\ce{H2_{(aq)}}", r"{\mathrm{H}}_{2}{\vphantom{X}}_{(aq)}"),
+        (
+            r"\ce{H2_{(aq)}}",
+            r"{\mathrm{H}}_{2}{\vphantom{X}}_{(\mathrm{aq})}",
+        ),
         (
             r"\ce{C_6H_6_2}",
             r"{\mathrm{C}}_{6}{\mathrm{H}}_{6}{\vphantom{X}}_{2}",

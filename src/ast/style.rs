@@ -37,7 +37,7 @@ impl super::FractionKind {
     pub(crate) fn forced_style(self) -> Option<MathStyle> {
         match self {
             Self::Display | Self::Continued => Some(MathStyle::Display),
-            Self::Inline => Some(MathStyle::Text),
+            Self::Inline | Self::Linear => Some(MathStyle::Text),
             _ => None,
         }
     }

@@ -23,8 +23,8 @@ use crate::ast::style::MathStyle;
 use crate::ast::*;
 use crate::error::{Config, Diagnostic, DiagnosticKind, Result};
 use crate::reader::omml::{
-    BMOD, EMPTY_ARGUMENT, FUNCTION_APPLICATION, MATH_SPACES, OmmlJustification, OmmlParagraph,
-    argument_style, cell_style, is_empty_argument,
+    BMOD, EMPTY_ARGUMENT, FUNCTION_APPLICATION, MATH_FONT, MATH_SPACES, OmmlJustification,
+    OmmlParagraph, argument_style, cell_style, is_empty_argument, is_point_number,
 };
 use crate::unicode::fonts::is_lone_greek_capital;
 use crate::writer::Writer as MathWriter;
@@ -581,6 +581,20 @@ struct Emitter<'a> {
     /// reader looks through a leading-script base and an n-ary body for an
     /// operator whose body is empty.
     through: bool,
+    /// The comma or colon that was the last run written.
+    mark: Option<Mark>,
+    /// Where the last letter, normal text or object written ends.
+    word_end: usize,
+}
+
+/// A run of a comma or a colon.
+struct Mark {
+    end: usize,
+    /// Whether Word can take it for a decimal comma: no letter and no object
+    /// is before it.
+    decimal: bool,
+    /// Whether TeX sets a space after it, and Word should.
+    punctuation: bool,
 }
 
 /// Letters of a name of a function, as written in one run.
@@ -636,6 +650,8 @@ impl<'a> Emitter<'a> {
             followed: false,
             beside: Vec::new(),
             through: false,
+            mark: None,
+            word_end: usize::MAX,
         }
     }
 
@@ -675,6 +691,8 @@ impl<'a> Emitter<'a> {
             followed: false,
             beside: Vec::new(),
             through: false,
+            mark: None,
+            word_end: usize::MAX,
         }
     }
 
@@ -751,6 +769,9 @@ impl<'a> Emitter<'a> {
             }
         }
         self.close_empty(tag);
+        if tag != "m:r" {
+            self.word_end = self.buf.logical_len();
+        }
     }
 
     /// The end tag alone: of an argument that may hold nothing.
@@ -817,6 +838,14 @@ impl<'a> Emitter<'a> {
         self.val(tag, "1");
     }
 
+    /// A switch that is off by default. Word for Windows 2019 can take one that
+    /// is not written for one that is on, so the Word dialects write each.
+    fn switch(&mut self, tag: &str, on: bool) {
+        if on || !self.atom_boxes {
+            self.val(tag, if on { "1" } else { "0" });
+        }
+    }
+
     /// Escape the run text after `run` has removed illegal XML characters.
     fn text(&mut self, s: &str) {
         fn entity(c: char) -> Option<&'static str> {
@@ -878,6 +907,48 @@ impl<'a> Emitter<'a> {
     /// `<m:r>` with math properties `(scr, sty)` or `nor`, host properties
     /// and text.
     fn run(&mut self, text: &str, sty: Option<&str>, scr: Option<&str>, nor: bool, host: Host) {
+        let start = self.buf.logical_len();
+        // Word leaves out the space after a comma or a colon before normal
+        // text, and after a comma before a digit that no letter or object is
+        // on the other side of, where it takes the comma for a decimal one.
+        // U+200B after the mark brings the space back; U+2009 would come on
+        // top of it.
+        if let Some(mark) = self.mark.take()
+            && mark.punctuation
+            && mark.end == start
+            && if nor {
+                text.chars().any(is_xml_char)
+            } else {
+                mark.decimal
+                    && scr.is_none()
+                    && matches!(sty, None | Some("p"))
+                    && text.starts_with(char::is_numeric)
+            }
+        {
+            self.write_run(EMPTY_ARGUMENT, None, None, false, Host::default());
+        }
+        self.write_run(text, sty, scr, nor, host);
+        let end = self.buf.logical_len();
+        if !nor && matches!(text, "," | ":") {
+            self.mark = Some(Mark {
+                end,
+                decimal: text == "," && self.word_end != start,
+                punctuation: false,
+            });
+        }
+        if nor || text.ends_with(char::is_alphabetic) {
+            self.word_end = end;
+        }
+    }
+
+    fn write_run(
+        &mut self,
+        text: &str,
+        sty: Option<&str>,
+        scr: Option<&str>,
+        nor: bool,
+        host: Host,
+    ) {
         // Most unstyled runs are a single identifier, numeral or operator.
         if !nor
             && sty.is_none()
@@ -1101,7 +1172,7 @@ impl<'a> Emitter<'a> {
     }
 
     fn host_props(&mut self, host: Host) {
-        if !host.bold && !host.italic && host.color.is_none() && self.run_size.is_none() {
+        if host == Host::default() && self.run_size.is_none() {
             return;
         }
         match self.host {
@@ -1123,9 +1194,14 @@ impl<'a> Emitter<'a> {
                 }
             },
             OmmlRunProperties::WordprocessingMl => {
-                // CT_RPr child order: b, i, ..., color sz
+                // CT_RPr child order: rFonts, b, i, ..., color sz
                 // (ECMA-376 §17.3.2.28).
                 self.open("w:rPr");
+                if host.math_font {
+                    self.buf.push_str(&format!(
+                        "<w:rFonts w:ascii=\"{MATH_FONT}\" w:hAnsi=\"{MATH_FONT}\"/>"
+                    ));
+                }
                 if host.bold {
                     self.buf.push_str("<w:b/>");
                 }
@@ -1155,12 +1231,22 @@ impl<'a> Emitter<'a> {
                 if let Some(size) = self.run_size {
                     self.buf.push_str(&format!(" sz=\"{size}\""));
                 }
-                match host.color {
-                    Some([r, g, b]) => self.buf.push_str(&format!(
-                        "><a:solidFill><a:srgbClr val=\"{r:02X}{g:02X}{b:02X}\"/></a:solidFill></a:rPr>"
-                    )),
-                    None => self.buf.push_str("/>"),
+                if host.color.is_none() && !host.math_font {
+                    self.buf.push_str("/>");
+                    return;
                 }
+                self.buf.push('>');
+                // The fill is before the font (ECMA-376 §21.1.2.3.9).
+                if let Some([r, g, b]) = host.color {
+                    self.buf.push_str(&format!(
+                        "<a:solidFill><a:srgbClr val=\"{r:02X}{g:02X}{b:02X}\"/></a:solidFill>"
+                    ));
+                }
+                if host.math_font {
+                    self.buf
+                        .push_str(&format!("<a:latin typeface=\"{MATH_FONT}\"/>"));
+                }
+                self.buf.push_str("</a:rPr>");
             },
         }
     }
@@ -1271,6 +1357,7 @@ impl<'a> Emitter<'a> {
                 bold,
                 italic,
                 color: fmt.color,
+                math_font: false,
             },
         );
     }
@@ -1466,6 +1553,14 @@ impl<'a> Emitter<'a> {
                         });
                     }
                 }
+                if end == i + 1
+                    && !self.atom_boxes
+                    && !self.is_script()
+                    && self.is_punctuation(ids[i])
+                    && let Some(mark) = &mut self.mark
+                {
+                    mark.punctuation = mark.end == self.buf.logical_len();
+                }
                 spaced = end > i + 1 || self.spaces_what_follows(ids[i]);
                 written = true;
                 i = end;
@@ -1533,6 +1628,59 @@ impl<'a> Emitter<'a> {
         }
         (self.preceded, self.followed) = (preceded, followed);
         self.style = previous_style;
+    }
+
+    /// Whether the style is that of a script, where TeX and Word set no space
+    /// beside a relation, a binary operator or a punctuation mark.
+    fn is_script(&self) -> bool {
+        matches!(
+            self.style,
+            MathStyle::Script
+                | MathStyle::ScriptCramped
+                | MathStyle::ScriptScript
+                | MathStyle::ScriptScriptCramped
+        )
+    }
+
+    /// Whether `id` is a comma that TeX takes for an ordinary atom (`{,}`).
+    fn is_ordinary_comma(&self, mut id: NodeId) -> bool {
+        let mut grouped = false;
+        loop {
+            id = match *self.arena.node(id) {
+                CompactNode::Symbol(kind, sid) => {
+                    return (grouped || kind == SymbolKind::Ordinary)
+                        && self.arena.str_val(sid) == ",";
+                },
+                CompactNode::MathAtom {
+                    atom_type: MathAtomType::Ord,
+                    content,
+                } => {
+                    grouped = true;
+                    content
+                },
+                CompactNode::Row(span) => match *self.arena.children(span) {
+                    [only] => {
+                        grouped = true;
+                        only
+                    },
+                    _ => return false,
+                },
+                _ => return false,
+            };
+        }
+    }
+
+    /// Whether `id` is a comma or a colon that TeX sets a space after.
+    fn is_punctuation(&self, id: NodeId) -> bool {
+        let sign = self.sign_in(id);
+        sign.is_some()
+            && matches!(*self.arena.node(sign), CompactNode::Symbol(kind, sid)
+            if match self.arena.str_val(sid) {
+                "," => crate::ast::atoms::classify_node_c_in(self.arena, id, self.style)
+                    == AtomType::Punct,
+                ":" => kind == SymbolKind::Punctuation,
+                _ => false,
+            })
     }
 
     /// What kind of operator a node is that takes the atoms after it, as
@@ -2627,7 +2775,27 @@ impl<'a> Emitter<'a> {
             );
         }
         match node {
-            CompactNode::Number(sid) => self.leaf(sid, Leaf::Number, fmt),
+            CompactNode::Number(sid) => {
+                let text = self.arena.str_val(sid);
+                if !self.atom_boxes
+                    && self.host != OmmlRunProperties::None
+                    && !self.is_script()
+                    && matches!(fmt.style, None | Some(TextStyle::Normal))
+                    && is_point_number(text)
+                {
+                    // Word takes a point that starts a formula, or that is
+                    // after a letter, for a punctuation mark, except in
+                    // normal text.
+                    let host = Host {
+                        color: fmt.color,
+                        math_font: true,
+                        ..Host::default()
+                    };
+                    self.run(text, None, None, true, host);
+                } else {
+                    self.leaf(sid, Leaf::Number, fmt);
+                }
+            },
             CompactNode::Identifier(sid) => self.leaf(sid, Leaf::Identifier, fmt),
             // An empty name of an `m:func` holds U+200B, as an empty argument
             // does: Word draws a placeholder for an empty run.
@@ -2793,7 +2961,12 @@ impl<'a> Emitter<'a> {
                 den,
                 thickness,
             } => {
-                let style = kind.forced_style().unwrap_or(self.style);
+                // The Word dialects write a `\tfrac` as any other fraction.
+                let forced = match kind {
+                    FractionKind::Inline if !self.atom_boxes => None,
+                    _ => kind.forced_style(),
+                };
+                let style = forced.unwrap_or(self.style);
                 let (kind, loss) = crate::ast::length::without_thickness(kind, thickness);
                 if let Some(loss) = loss {
                     self.loss(format!("OMML {loss}"));
@@ -2807,7 +2980,13 @@ impl<'a> Emitter<'a> {
                     },
                     FractionKind::NoBar => Some("noBar"),
                     FractionKind::Skewed => Some("skw"),
-                    FractionKind::Inline => Some("lin"),
+                    // Office draws `lin` as `1/2` on the line, where TeX sets
+                    // a small stacked fraction.
+                    FractionKind::Inline if !self.atom_boxes => {
+                        self.loss("Office has no text-style fraction (\\tfrac); written as a bar fraction in the style around it");
+                        None
+                    },
+                    FractionKind::Inline | FractionKind::Linear => Some("lin"),
                 };
                 if let Some(ty) = ty {
                     self.open("m:fPr");
@@ -2819,7 +2998,7 @@ impl<'a> Emitter<'a> {
                 }
                 let host = self.host_style;
                 if !matches!(kind, FractionKind::Display | FractionKind::Continued)
-                    && let Some(style) = kind.forced_style()
+                    && let Some(style) = forced
                 {
                     self.host_style = style;
                 }
@@ -2840,7 +3019,14 @@ impl<'a> Emitter<'a> {
             },
             CompactNode::Root { index, radicand } => {
                 self.open("m:rad");
-                self.sign_color_in("m:radPr", fmt.color);
+                if self.atom_boxes {
+                    self.sign_color_in("m:radPr", fmt.color);
+                } else {
+                    self.open("m:radPr");
+                    self.switch("m:degHide", false);
+                    self.sign_color(fmt.color);
+                    self.close("m:radPr");
+                }
                 self.with_style(MathStyle::ScriptScript, |e| e.arg("m:deg", index, fmt));
                 self.with_style(self.style.cramped(), |e| e.arg("m:e", radicand, fmt));
                 self.close("m:rad");
@@ -2937,7 +3123,13 @@ impl<'a> Emitter<'a> {
                         "OMML accents stretch on their own; the wide-accent flag is not kept",
                     );
                 }
-                if position == AccentPosition::Below && accent == '\u{23B5}' {
+                if !self.atom_boxes && position == AccentPosition::Below && accent == '\u{23B5}' {
+                    self.loss("Word has no line segment below a base; it was written as a bracket, which is as wide as the base");
+                    if self.has_size(id) {
+                        self.loss("OMML group characters have no font size; that of a below accent was dropped");
+                    }
+                    self.group_chr(chr, "bot", base, fmt);
+                } else if position == AccentPosition::Below && accent == '\u{23B5}' {
                     // A group character ⎵ below is a bracket.
                     self.loss(
                         "OMML accents sit above the base; a below accent was written as a limit",
@@ -2969,13 +3161,7 @@ impl<'a> Emitter<'a> {
                             "an arrow over its base was written as Word's own accent, which reads back as one (OmmlAtomBoxes)".into(),
                         );
                     }
-                    self.open("m:acc");
-                    self.open("m:accPr");
-                    self.val("m:chr", chr);
-                    self.control(id, fmt.color);
-                    self.close("m:accPr");
-                    self.arg("m:e", base, fmt);
-                    self.close("m:acc");
+                    self.accent(id, chr, base, fmt);
                 }
             },
             CompactNode::Array {
@@ -3005,17 +3191,18 @@ impl<'a> Emitter<'a> {
                 // m:show defaults to on; write it only to hide the content.
                 self.open("m:phant");
                 self.open("m:phantPr");
-                if !show {
-                    self.val("m:show", "0");
+                if !show || !self.atom_boxes {
+                    self.val("m:show", if show { "1" } else { "0" });
                 }
-                if zero_wid {
-                    self.on("m:zeroWid");
+                for (tag, on) in [
+                    ("m:zeroWid", zero_wid),
+                    ("m:zeroAsc", zero_asc),
+                    ("m:zeroDesc", zero_desc),
+                ] {
+                    self.switch(tag, on);
                 }
-                if zero_asc {
-                    self.on("m:zeroAsc");
-                }
-                if zero_desc {
-                    self.on("m:zeroDesc");
+                if !self.atom_boxes {
+                    self.val("m:transp", "0");
                 }
                 self.close("m:phantPr");
                 self.arg("m:e", content, fmt);
@@ -3055,41 +3242,20 @@ impl<'a> Emitter<'a> {
                 // A visible box around a cancellation is one m:borderBox.
                 let (strikes, inner) = self.strike_chain(content);
                 self.open("m:borderBox");
-                let paint = paint.or(fmt.color);
-                if strikes != [false; 4] {
-                    self.open("m:borderBoxPr");
-                    self.strike_props(strikes);
-                    self.sign_color(paint);
-                    self.close("m:borderBoxPr");
-                } else {
-                    self.sign_color_in("m:borderBoxPr", paint);
-                }
+                self.box_props([false; 4], strikes, paint.or(fmt.color));
                 self.arg("m:e", inner, fmt);
                 self.close("m:borderBox");
             },
             CompactNode::Actuarial { content, .. } => {
                 self.open("m:borderBox");
-                self.open("m:borderBoxPr");
-                self.on("m:hideBot");
-                self.on("m:hideLeft");
-                self.sign_color(fmt.color);
-                self.close("m:borderBoxPr");
+                self.box_props([false, true, true, false], [false; 4], fmt.color);
                 self.arg("m:e", content, fmt);
                 self.close("m:borderBox");
             },
             CompactNode::Cancel { .. } => {
                 let (strikes, inner) = self.strike_chain(id);
-                // CT_BorderBoxPr: hideTop, hideBot, hideLeft, hideRight,
-                // strikeH, strikeV, strikeBLTR, strikeTLBR.
                 self.open("m:borderBox");
-                self.open("m:borderBoxPr");
-                self.on("m:hideTop");
-                self.on("m:hideBot");
-                self.on("m:hideLeft");
-                self.on("m:hideRight");
-                self.strike_props(strikes);
-                self.sign_color(fmt.color);
-                self.close("m:borderBoxPr");
+                self.box_props([true; 4], strikes, fmt.color);
                 self.arg("m:e", inner, fmt);
                 self.close("m:borderBox");
             },
@@ -3157,6 +3323,26 @@ impl<'a> Emitter<'a> {
                 };
                 self.run(BMOD, Some(sty), scr, false, host);
             },
+            // Word takes a comma in a math run for punctuation, but not in
+            // normal text. The reader takes one alone in such a run for an
+            // ordinary comma.
+            CompactNode::MathAtom {
+                atom_type: MathAtomType::Ord,
+                ..
+            } if !self.atom_boxes
+                && self.host != OmmlRunProperties::None
+                && !self.is_script()
+                && !self.in_name
+                && matches!(fmt.style, None | Some(TextStyle::Normal))
+                && self.is_ordinary_comma(id) =>
+            {
+                let host = Host {
+                    color: fmt.color,
+                    math_font: true,
+                    ..Host::default()
+                };
+                self.run(",", None, None, true, host);
+            },
             CompactNode::MathAtom {
                 atom_type: MathAtomType::Ord | MathAtomType::Op,
                 content,
@@ -3199,13 +3385,13 @@ impl<'a> Emitter<'a> {
                     self.node(content, fmt);
                 },
             },
+            // Word for Windows 2019 draws the parenthesis of the form below.
+            CompactNode::Rule { .. } if !self.atom_boxes && is_strut(self.arena, id) => {
+                self.loss("OMML cannot represent a rule (\\rule/\\hline); one of no width (\\strut) was dropped, with the height it sets");
+            },
             // A rule of no width (`\\strut`) only makes room above and below:
             // an invisible parenthesis of no width makes about that of a line.
-            CompactNode::Rule {
-                width,
-                height,
-                lift,
-            } if width.num == 0 && (height.num > 0 || lift.num < 0) => {
+            CompactNode::Rule { .. } if is_strut(self.arena, id) => {
                 self.loss("OMML cannot represent a rule (\\rule/\\hline); one of no width (\\strut) was written as an invisible parenthesis of no width");
                 self.open("m:phant");
                 self.open("m:phantPr");
@@ -3320,6 +3506,17 @@ impl<'a> Emitter<'a> {
         self.close("m:nary");
     }
 
+    /// `chr`, the mark of the node `id`, over `base`.
+    fn accent(&mut self, id: NodeId, chr: &str, base: NodeId, fmt: Fmt) {
+        self.open("m:acc");
+        self.open("m:accPr");
+        self.val("m:chr", chr);
+        self.control(id, fmt.color);
+        self.close("m:accPr");
+        self.arg("m:e", base, fmt);
+        self.close("m:acc");
+    }
+
     fn group_chr(&mut self, chr: &str, pos: &str, base: NodeId, fmt: Fmt) {
         // CT_GroupChrPr: chr, pos, vertJc.
         self.open("m:groupChr");
@@ -3329,6 +3526,9 @@ impl<'a> Emitter<'a> {
         if pos == "top" {
             // Keep the base on the baseline, not the character over it.
             self.val("m:vertJc", "bot");
+        } else if !self.atom_boxes {
+            // The default, which Word for Windows 2019 may not know.
+            self.val("m:vertJc", "top");
         }
         self.sign_color(fmt.color);
         self.close("m:groupChrPr");
@@ -3393,7 +3593,15 @@ impl<'a> Emitter<'a> {
                         .next()
                         .is_some_and(crate::unicode::symbols::is_accent_glyph) =>
             {
-                self.with_style(style, |e| e.group_chr(chr, pos, base, fmt));
+                self.with_style(style, |e| {
+                    // The base of a group character is smaller in Word for
+                    // Windows 2019, and that of an accent is not.
+                    if top && !e.atom_boxes && !chr.chars().next().is_some_and(is_group_character) {
+                        e.accent(script, chr, base, fmt);
+                    } else {
+                        e.group_chr(chr, pos, base, fmt);
+                    }
+                });
             },
             _ => {
                 if !movable && !bracket {
@@ -3430,16 +3638,31 @@ impl<'a> Emitter<'a> {
         (strikes, id)
     }
 
-    fn strike_props(&mut self, strikes: [bool; 4]) {
-        for (on, tag) in
-            strikes
-                .into_iter()
-                .zip(["m:strikeH", "m:strikeV", "m:strikeBLTR", "m:strikeTLBR"])
-        {
-            if on {
-                self.on(tag);
-            }
+    /// The properties of an `m:borderBox`: the sides it hides (top, bottom,
+    /// left, right) and its strikes. Word for Windows 2019 takes a switch that
+    /// is not written for one that is on, so the Word dialects write them all.
+    fn box_props(&mut self, hidden: [bool; 4], strikes: [bool; 4], paint: Option<[u8; 3]>) {
+        // CT_BorderBoxPr: hideTop, hideBot, hideLeft, hideRight, strikeH,
+        // strikeV, strikeBLTR, strikeTLBR, ctrlPr.
+        const TAGS: [&str; 8] = [
+            "m:hideTop",
+            "m:hideBot",
+            "m:hideLeft",
+            "m:hideRight",
+            "m:strikeH",
+            "m:strikeV",
+            "m:strikeBLTR",
+            "m:strikeTLBR",
+        ];
+        if self.atom_boxes && hidden == [false; 4] && strikes == [false; 4] {
+            return self.sign_color_in("m:borderBoxPr", paint);
         }
+        self.open("m:borderBoxPr");
+        for (tag, on) in TAGS.into_iter().zip(hidden.into_iter().chain(strikes)) {
+            self.switch(tag, on);
+        }
+        self.sign_color(paint);
+        self.close("m:borderBoxPr");
     }
 
     fn array(
@@ -3632,6 +3855,9 @@ struct Host {
     bold: bool,
     italic: bool,
     color: Option<[u8; 3]>,
+    /// The font of mathematics, for normal text that stands for a part of it.
+    /// Without it Word takes the font of the paragraph.
+    math_font: bool,
 }
 
 /// Whether a group ends with an n-ary operator without a body
@@ -3943,10 +4169,17 @@ fn writes_nothing(arena: &AstArena, id: NodeId, boxes: bool) -> bool {
             CompactNode::Space(width) if width.num == 0 => {},
             CompactNode::Text(_, text) if arena.str_val(text).is_empty() => {},
             CompactNode::StyleSwitch(_) | CompactNode::Newline => {},
+            CompactNode::Rule { .. } if !boxes && is_strut(arena, id) => {},
             _ => return false,
         }
     }
     true
+}
+
+/// Whether `id` is a rule of no width that has a height (`\\strut`).
+fn is_strut(arena: &AstArena, id: NodeId) -> bool {
+    matches!(*arena.node(id), CompactNode::Rule { width, height, lift }
+        if width.num == 0 && (height.num > 0 || lift.num < 0))
 }
 
 #[cfg(test)]

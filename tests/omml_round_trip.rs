@@ -58,7 +58,9 @@ fn office_dialects_write_no_box_for_an_atom_class() {
             assert!(!omml.contains("<m:box>"), "{latex}: {omml}");
             check_schema(&omml);
             // These leave out empty atoms only.
-            let noted = !["{}+x", r"\ce{2H2 + O2 -> 2H2O}"].contains(&latex);
+            // Those for Office keep the comma, as normal text.
+            let kept = latex == "1{,}000" && !std::ptr::eq(options, &omit);
+            let noted = !kept && !["{}+x", r"\ce{2H2 + O2 -> 2H2O}"].contains(&latex);
             let notes = diagnostics
                 .iter()
                 .filter(|d| d.message.contains("m:box"))

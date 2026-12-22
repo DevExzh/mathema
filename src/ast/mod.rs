@@ -781,6 +781,9 @@ pub enum FractionKind {
     Continued,
     /// `\tfrac`: forced text (inline) sizing.
     Inline,
+    /// A fraction on one line, `1/2` (OMML's `lin`). Formats without one, LaTeX
+    /// among them, take it for [`Inline`](Self::Inline).
+    Linear,
     /// `\binom`-style fraction with no fraction bar.
     NoBar,
     /// `\sfrac`-style skewed (diagonal) fraction.

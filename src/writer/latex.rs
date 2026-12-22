@@ -2468,7 +2468,7 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
             // infix `\above`, it cannot capture the rest of its row.
             let style = match kind {
                 FractionKind::Display => "0",
-                FractionKind::Inline => "1",
+                FractionKind::Inline | FractionKind::Linear => "1",
                 FractionKind::Continued => {
                     buf.report.add(|| {
                         "LaTeX has no continued fraction with a rule thickness; written as a display \\genfrac without the \\cfrac strut".to_owned()
@@ -2495,7 +2495,7 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                 FractionKind::Normal | FractionKind::Delimited => "\\frac{",
                 FractionKind::Display => "\\dfrac{",
                 FractionKind::Continued => "\\cfrac{",
-                FractionKind::Inline => "\\tfrac{",
+                FractionKind::Inline | FractionKind::Linear => "\\tfrac{",
                 FractionKind::NoBar => "\\genfrac{}{}{0pt}{}{",
                 FractionKind::Skewed => "\\frac{",
             };

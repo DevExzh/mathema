@@ -2707,7 +2707,7 @@ fn fraction_loss(kind: FractionKind) -> Option<String> {
     let what = match kind {
         FractionKind::Display => "display-style fraction (\\dfrac)",
         FractionKind::Continued => "continued fraction (\\cfrac)",
-        FractionKind::Inline => "text-style fraction (\\tfrac)",
+        FractionKind::Inline | FractionKind::Linear => "text-style fraction (\\tfrac)",
         _ => return None,
     };
     Some(format!(

@@ -93,10 +93,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unchanged.
 - OMML output writes a rule of no width (`\strut`) as an invisible
   parenthesis of no width, not as a space.
+  OMML for Word and PowerPoint writes nothing for it, as Word 2019 drew the
+  parenthesis (#30).
+- OMML for Word and PowerPoint sets lists and numbers as TeX does (#30). A comma
+  of a list that Word took for a decimal comma (`\{0,1\}`) or that is before a
+  text (`x,\text{if}`) has U+200B after it, with which Word sets its space;
+  the OMML reader drops it. A comma that is no punctuation mark (`0{,}5`) and a
+  number that starts with its point (`.5`) are normal text in Cambria Math, in
+  which Word sets no space after them, and are read back as what they were.
+  Commas in bold and in scripts are written as before.
+- In those dialects `\tfrac` is a fraction with a bar, not `1/2` on the line, and
+  `\overbrace` is an `m:acc`, whose base Word 2019 draws at full size.
+  `\underlinesegment` is a bracket as wide as its base. A frame, a strike, a
+  phantom, a root and a group character write every switch of their properties:
+  Word 2019 drew four strikes for a `\boxed` without them (#30).
+- `\ce` reads the label of an arrow as chemistry (`->[H2O]`), or as math or text
+  after `M` or `T`, and takes only brackets right after the arrow for labels, as
+  mhchem does (#30). `<-->`, `→`, `⟶` and `⇌` are arrows. Letters in a script
+  are upright (`Fe^{III}`, `X_{(aq)}`), except single variables (`X^{n+}`).
+  `~` is a space (`->[50~K]`), not a bond.
+- The OMML reader takes `⏟`, `⎵` and `⏝` in an `m:acc` for marks below the base,
+  where Word draws them.
 
 ### Added
 
 - `OmmlAtomBoxes` and `OmmlOptions::atom_boxes`.
+- `FractionKind::Linear`, a fraction on one line (`lin` in OMML), which was read
+  as `FractionKind::Inline` (`\tfrac`). Only OMML output tells them apart.
 - LaTeX environments `subarray` (#30), `darray`, `eqnarray`, `displaymath`,
   `math`, `xalignat` and `xxalignat`.
 - LaTeX commands that KaTeX or MathJax define and Mathema did not: `\smallint`

@@ -22,7 +22,8 @@
 //! * Element / group counts become subscripts: `H2O` → `H₂O`, `Ca(OH)2`.
 //! * Charges become superscripts: `SO4^2-`, `Na+`, `Cl-`, `Fe^3+`.
 //! * Reaction arrows with optional `[above]` / `[above][below]` labels:
-//!   `->`, `<-`, `<=>`, `<=>>`, `<<=>`, `<->`, `=>`.
+//!   `->`, `<-`, `<=>`, `<=>>`, `<<=>`, `<->`, `<-->`, `=>`. A label is a
+//!   `\ce` body itself, or math after `M` and text after `T` (`->T[heat]`).
 //! * `+` between species is a spaced operator; leading numbers are
 //!   stoichiometric coefficients (`2 H2O`, `1/2 O2`).
 //! * States `(s) (l) (g) (aq)` render upright.
@@ -43,7 +44,7 @@ pub fn ce_to_latex(body: &str) -> String {
     translate(body, 0)
 }
 
-/// How deeply `\ce`, `\frac`, `\overset` and `\underset` arguments are
+/// How deeply `\ce`, `\frac`, `\overset`, `\underset` and label arguments are
 /// read as `\ce` bodies. mhchem recurses without a bound; past this depth
 /// the command is copied as it is, so adversarial input cannot exhaust the
 /// stack.
@@ -240,7 +241,6 @@ impl Translator {
             '-' => self.minus(),
             '=' => self.bond("="),
             '#' => self.bond("\\equiv "),
-            '~' => self.bond("-"), // mhchem single bond variant
             '^' => self.caret(),
             '_' => self.underscore(),
             '\'' => self.primes(),
@@ -261,7 +261,7 @@ impl Translator {
                 // characters, like `°` or `/`, are mhchem's `else2`/`others`,
                 // after which a number is an amount (state `3`).
                 let element =
-                    (other.is_ascii() && !matches!(other, '/' | '|')) || is_greek_char(other);
+                    (other.is_ascii() && !matches!(other, '/' | '|' | '~')) || is_greek_char(other);
                 self.last = if element { Kind::Atom } else { Kind::Command };
                 self.had_space = false;
                 self.i += 1;
@@ -545,12 +545,14 @@ impl Translator {
         self.out.push_str("\\sideset{");
         if let Some(s) = &sub {
             self.out.push_str("_{");
-            self.out.push_str(s);
+            self.out
+                .push_str(upright_letters(s).as_deref().unwrap_or(s));
             self.out.push('}');
         }
         if let Some(s) = &sup {
             self.out.push_str("^{");
-            self.out.push_str(s);
+            self.out
+                .push_str(upright_letters(s).as_deref().unwrap_or(s));
             self.out.push('}');
         }
         self.out.push_str("}{}");
@@ -618,6 +620,7 @@ impl Translator {
             Script::Sup
         };
         self.begin_script(kind);
+        let body = self.out.len();
         if kind == Script::BracedSup {
             self.i += 1;
             self.copy_braced();
@@ -636,9 +639,19 @@ impl Translator {
                 self.out.extend(&self.chars[start..self.i]);
             }
         }
+        self.upright_script(body);
         self.end_script(kind);
         self.last = Kind::Atom;
         self.had_space = false;
+    }
+
+    /// Set the letters of the script argument written from `start` on
+    /// upright, unless it is a formula of variables.
+    fn upright_script(&mut self, start: usize) {
+        if let Some(text) = upright_letters(&self.out[start..]) {
+            self.out.truncate(start);
+            self.out.push_str(&text);
+        }
     }
 
     /// A run of primes, a superscript on the current base. TeX reads `'`
@@ -698,6 +711,7 @@ impl Translator {
             return;
         }
         self.begin_script(Script::Sub);
+        let body = self.out.len();
         match self.peek(0) {
             Some('{') => {
                 self.i += 1;
@@ -720,6 +734,7 @@ impl Translator {
                 }
             },
         }
+        self.upright_script(body);
         self.end_script(Script::Sub);
         self.last = Kind::Atom;
         self.had_space = false;
@@ -1000,10 +1015,14 @@ impl Translator {
             ("<=>>", "\\xrightleftharpoons"),
             ("<<=>", "\\xrightleftharpoons"),
             ("<=>", "\\xrightleftharpoons"),
+            ("<-->", "\\xrightleftarrows"),
             ("<->", "\\xleftrightarrow"),
             ("->", "\\xrightarrow"),
             ("<-", "\\xleftarrow"),
             ("=>", "\\xRightarrow"),
+            ("\u{2192}", "\\xrightarrow"),
+            ("\u{27F6}", "\\xrightarrow"),
+            ("\u{21CC}", "\\xrightleftharpoons"),
         ];
         for (tok, cmd) in candidates {
             if self.matches_at(tok) {
@@ -1025,66 +1044,61 @@ impl Translator {
     }
 
     fn emit_arrow(&mut self, cmd: &str) {
-        // Optional `[above]` then optional `[below]` labels.
-        let above = self.read_optional_bracket();
-        let below = self.read_optional_bracket();
+        // mhchem's states `r`, `rt`, `rd` and `rdt`: the labels are the
+        // brackets right after the arrow. One after a space is the next
+        // species (`->[I-] [HgI4]^2-`).
+        let above = self.read_label();
+        let below = above.is_some().then(|| self.read_label()).flatten();
 
         if !self.out.is_empty() {
             self.out.push_str("\\;");
         }
         self.out.push_str(cmd);
-        match below {
-            Some(b) => {
-                self.out.push('[');
-                self.out.push_str(&b);
-                self.out.push(']');
-                self.out.push('{');
-                self.out.push_str(&above.unwrap_or_default());
-                self.out.push('}');
-            },
-            None => {
-                self.out.push('{');
-                self.out.push_str(&above.unwrap_or_default());
-                self.out.push('}');
-            },
+        if let Some(below) = below {
+            // In braces, so that no `]` in it ends the argument.
+            self.out.push_str("[{");
+            self.out.push_str(&below);
+            self.out.push_str("}]");
         }
-        self.out.push_str("\\;");
+        self.out.push('{');
+        self.out.push_str(&above.unwrap_or_default());
+        self.out.push_str("}\\;");
         self.last = Kind::Op;
         self.had_space = false;
     }
 
-    /// Read an optional `[ ... ]` label (raw, brace/bracket-balanced) right at
-    /// the current position, skipping intervening whitespace.
-    fn read_optional_bracket(&mut self) -> Option<String> {
-        let mut j = self.i;
-        while j < self.chars.len() && self.chars[j].is_whitespace() {
-            j += 1;
-        }
-        if self.chars.get(j) != Some(&'[') {
+    /// Read a `[...]` label of an arrow at the current position, as
+    /// LaTeX. It is a `\ce` body, unless a letter before the bracket makes it
+    /// math (`M[...]`) or text (`T[...]`); `C[...]` is `\ce` too.
+    fn read_label(&mut self) -> Option<String> {
+        let kind = self
+            .peek(0)
+            .filter(|c| matches!(c, 'C' | 'M' | 'T') && self.peek(1) == Some('['));
+        let open = self.i + usize::from(kind.is_some());
+        if self.chars.get(open) != Some(&'[') {
             return None;
         }
-        j += 1;
-        let start = j;
-        let mut depth = 1usize;
-        while j < self.chars.len() {
-            match self.chars[j] {
-                '[' => depth += 1,
-                ']' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        break;
-                    }
-                },
+        // The label ends at the first `]` outside braces.
+        let mut braces = 0usize;
+        let mut end = open + 1;
+        loop {
+            match *self.chars.get(end)? {
+                ']' if braces == 0 => break,
+                '\\' => end += 1,
+                '{' => braces += 1,
+                '}' => braces = braces.checked_sub(1)?,
                 _ => {},
             }
-            j += 1;
+            end += 1;
         }
-        if j >= self.chars.len() {
-            return None; // unbalanced: leave input untouched
-        }
-        let label: String = self.chars[start..j].iter().collect();
-        self.i = j + 1; // consume through ']'
-        Some(label)
+        let label: String = self.chars[open + 1..end].iter().collect();
+        self.i = end + 1;
+        Some(match kind {
+            Some('M') => label,
+            Some('T') => format!("\\text{{{label}}}"),
+            _ if self.depth >= MAX_DEPTH => label,
+            _ => translate(&label, self.depth + 1),
+        })
     }
 }
 
@@ -1095,6 +1109,46 @@ fn is_control_symbol(c: char) -> bool {
         c,
         ',' | ';' | ':' | ' ' | '!' | '>' | '_' | '&' | '{' | '}' | '%' | '#' | '$' | '|' | '\\'
     )
+}
+
+/// A script argument with its letters set upright, as mhchem sets them
+/// (`Hg^{II}`, `H2_{(aq)}`), or `None` when they stay as they are: single
+/// lowercase letters between numbers and signs are variables (`X^{2n+}`),
+/// and an argument with commands or groups is TeX already.
+fn upright_letters(text: &str) -> Option<String> {
+    if text.contains(['\\', '$', '{', '}']) || !text.contains(|c: char| c.is_ascii_alphabetic()) {
+        return None;
+    }
+    // `(g)` is a state of aggregation.
+    let state = text.starts_with('(')
+        && text.ends_with(')')
+        && text[1..text.len() - 1]
+            .bytes()
+            .all(|b| b.is_ascii_lowercase());
+    let variables = text.chars().all(|c| {
+        c.is_ascii_lowercase()
+            || c.is_ascii_digit()
+            || matches!(c, ' ' | '+' | '-' | ',' | '.' | '(' | ')')
+    }) && !text
+        .as_bytes()
+        .windows(2)
+        .any(|pair| pair.iter().all(u8::is_ascii_lowercase));
+    if variables && !state {
+        return None;
+    }
+    let mut out = String::with_capacity(text.len() + 9);
+    let mut upright = false;
+    for c in text.chars() {
+        if c.is_ascii_alphabetic() != upright {
+            out.push_str(if upright { "}" } else { "\\mathrm{" });
+            upright = !upright;
+        }
+        out.push(c);
+    }
+    if upright {
+        out.push('}');
+    }
+    Some(out)
 }
 
 /// The Greek letters (`α`–`ω`, `Α`–`Ω`) mhchem reads as element letters.
@@ -1159,6 +1213,7 @@ fn push_escaped_char(out: &mut String, c: char) {
 
 #[cfg(test)]
 mod tests {
+    use super::ce_to_latex;
     use crate::convert::from_latex;
 
     fn mathml(latex: &str) -> String {
@@ -1226,6 +1281,72 @@ mod tests {
         );
         // Gas up-arrow marker.
         assert!(ml.contains('\u{2191}'), "expected ↑ in {ml}");
+    }
+
+    #[test]
+    fn arrow_labels_are_chemistry() {
+        let mathrm = |s: &str| format!("\\mathrm{{{s}}}");
+        let (a, b) = (mathrm("A"), mathrm("B"));
+        let water = r"\mathrm{H}_{2}\mathrm{O}";
+        for (body, arrow) in [
+            ("->[H2O]", format!(r"\xrightarrow{{{water}}}")),
+            ("->[I-]", r"\xrightarrow{\mathrm{I}^{-}}".into()),
+            (
+                "->[H2O][H+]",
+                format!(r"\xrightarrow[{{\mathrm{{H}}^{{+}}}}]{{{water}}}"),
+            ),
+            ("->C[H2O]", format!(r"\xrightarrow{{{water}}}")),
+            ("->T[H2O]M[x_1]", r"\xrightarrow[{x_1}]{\text{H2O}}".into()),
+            ("->[{a]b}]", r"\xrightarrow{\mathrm{a}]\mathrm{b}}".into()),
+            ("->[50~K]", r"\xrightarrow{50~\mathrm{K}}".into()),
+            ("<-->", r"\xrightleftarrows{}".into()),
+            ("\u{2192}", r"\xrightarrow{}".into()),
+            ("\u{21CC}[H2O]", format!(r"\xrightleftharpoons{{{water}}}")),
+        ] {
+            assert_eq!(
+                ce_to_latex(&format!("A {body} B")),
+                format!(r"{a}\;{arrow}\;{b}"),
+                "{body}"
+            );
+        }
+        assert_eq!(ce_to_latex("A~2"), r"\mathrm{A}~2");
+        // An arrow followed by an element that starts with one of the letters.
+        assert_eq!(
+            ce_to_latex("A ->Cu"),
+            r"\mathrm{A}\;\xrightarrow{}\;\mathrm{Cu}"
+        );
+    }
+
+    #[test]
+    fn a_bracket_after_a_space_is_no_arrow_label() {
+        assert_eq!(
+            ce_to_latex("HgI2 ->[I-] [Hg^{II}I4]^2-"),
+            concat!(
+                r"\mathrm{HgI}_{2}\;\xrightarrow{\mathrm{I}^{-}}\;",
+                r"[\mathrm{Hg}^{\mathrm{II}}\mathrm{I}_{4}]^{2-}"
+            )
+        );
+        assert_eq!(
+            ce_to_latex("A -> [B]"),
+            r"\mathrm{A}\;\xrightarrow{}\;[\mathrm{B}]"
+        );
+    }
+
+    #[test]
+    fn letters_in_scripts_are_upright_unless_variables() {
+        for (body, tex) in [
+            ("Fe^{III}", r"\mathrm{Fe}^{\mathrm{III}}"),
+            ("Fe^{+II}", r"\mathrm{Fe}^{+\mathrm{II}}"),
+            ("Fe^V", r"\mathrm{Fe}^{\mathrm{V}}"),
+            ("X_{(aq)}", r"\mathrm{X}_{(\mathrm{aq})}"),
+            ("X_{(g)}", r"\mathrm{X}_{(\mathrm{g})}"),
+            ("^{II}X", r"\sideset{^{\mathrm{II}}}{}\mathrm{X}"),
+            ("X^{2n+}", r"\mathrm{X}^{2n+}"),
+            ("X_n", r"\mathrm{X}_{n}"),
+            ("X^{\\pm0}", r"\mathrm{X}^{\pm0}"),
+        ] {
+            assert_eq!(ce_to_latex(body), tex, "{body}");
+        }
     }
 
     #[test]
