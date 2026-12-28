@@ -8,7 +8,6 @@
 /// Arena-backed storage for the compact AST representation.
 pub mod arena;
 pub(crate) mod atoms;
-/// Typesetting attributes of nodes and expressions.
 pub mod attrs;
 /// Compact, `Copy`-able arena-indexed AST node representation.
 pub mod compact;
@@ -30,9 +29,7 @@ mod serde_limits;
 pub mod style;
 mod uncolor;
 pub(crate) use uncolor::apply as apply_ignore_color;
-/// Undefined LaTeX control sequences kept in the AST.
 pub mod undefined;
-/// Traversal helpers for walking the AST.
 pub mod visit;
 
 use std::fmt;

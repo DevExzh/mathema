@@ -154,6 +154,37 @@ impl OutputLimits {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OutputFailure {
+    Bytes(usize),
+    Cancelled,
+    Work(usize),
+}
+
+impl OutputFailure {
+    pub(crate) fn into_error(self) -> crate::Error {
+        match self {
+            Self::Bytes(limit) => crate::Error::OutputLimit { limit },
+            Self::Cancelled => crate::Error::RequestCancelled,
+            Self::Work(limit) => crate::Error::LimitExceeded {
+                kind: crate::error::LimitKind::Work,
+                limit,
+            },
+        }
+    }
+
+    pub(crate) fn from_error(error: crate::Error) -> Self {
+        match error {
+            crate::Error::RequestCancelled => Self::Cancelled,
+            crate::Error::LimitExceeded {
+                kind: crate::error::LimitKind::Work,
+                limit,
+            } => Self::Work(limit),
+            _ => unreachable!("request checkpoints only return cancellation or work errors"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::OutputLimits;
@@ -196,36 +227,5 @@ mod tests {
         }
 
         each_distinct_flag_cancels();
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum OutputFailure {
-    Bytes(usize),
-    Cancelled,
-    Work(usize),
-}
-
-impl OutputFailure {
-    pub(crate) fn into_error(self) -> crate::Error {
-        match self {
-            Self::Bytes(limit) => crate::Error::OutputLimit { limit },
-            Self::Cancelled => crate::Error::RequestCancelled,
-            Self::Work(limit) => crate::Error::LimitExceeded {
-                kind: crate::error::LimitKind::Work,
-                limit,
-            },
-        }
-    }
-
-    pub(crate) fn from_error(error: crate::Error) -> Self {
-        match error {
-            crate::Error::RequestCancelled => Self::Cancelled,
-            crate::Error::LimitExceeded {
-                kind: crate::error::LimitKind::Work,
-                limit,
-            } => Self::Work(limit),
-            _ => unreachable!("request checkpoints only return cancellation or work errors"),
-        }
     }
 }

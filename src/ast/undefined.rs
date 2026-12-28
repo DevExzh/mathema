@@ -9,7 +9,7 @@
 //! The MathML writer uses MathJax's
 //! `<merror><mtext>\foo</mtext><mrow>a</mrow></merror>`, which the MathML
 //! reader reads back; the renderer shows the name upright in
-//! [`UNDEFINED_COMMAND_COLOR`](crate::ast::undefined::UNDEFINED_COMMAND_COLOR); OMML, UnicodeMath and MTEF write it as text.
+//! [`UNDEFINED_COMMAND_COLOR`]; OMML, UnicodeMath and MTEF write it as text.
 //!
 //! # LaTeX output and safety
 //!
