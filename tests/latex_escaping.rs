@@ -3915,6 +3915,18 @@ fn kept_groups_are_written_as_a_fixed_point_with_colors() {
     }
 }
 
+/// The time this thread has run, without the time it waited for a processor:
+/// other work on the machine made a test of the clock fail. The clock where the
+/// system does not tell.
+fn thread_time() -> std::time::Duration {
+    static START: std::sync::LazyLock<std::time::Instant> =
+        std::sync::LazyLock::new(std::time::Instant::now);
+    std::fs::read_to_string("/proc/thread-self/schedstat")
+        .ok()
+        .and_then(|stat| stat.split(' ').next()?.parse().ok())
+        .map_or_else(|| START.elapsed(), std::time::Duration::from_nanos)
+}
+
 /// A group that opens lets the kept groups near it be decided again: over a
 /// long run of groups that open or stay, in turn or in a chain, that stays
 /// linear.
@@ -3926,11 +3938,16 @@ fn deciding_runs_of_groups_is_linear() {
             let time = |n: usize| {
                 // A chain: the last group opens first.
                 let source = format!(r"{}{{)d}}", unit.repeat(n));
-                let start = std::time::Instant::now();
-                mathema::convert(&source, LaTeX, to).unwrap();
-                start.elapsed()
+                // The least of a few runs: what else runs only adds to it.
+                (0..3)
+                    .map(|_| {
+                        let start = thread_time();
+                        mathema::convert(&source, LaTeX, to).unwrap();
+                        thread_time() - start
+                    })
+                    .min()
+                    .unwrap()
             };
-            time(200);
             let (small, large) = (time(500), time(2_000));
             assert!(
                 large < 8 * small + std::time::Duration::from_millis(50),
