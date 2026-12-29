@@ -1800,3 +1800,31 @@ fn columns_are_apart_as_in_tex() {
     assert!(omml.contains("<m:count m:val=\"1\"/>"), "{omml}");
     assert_eq!(omml.matches("<m:e>").count(), 3, "{omml}");
 }
+
+/// The space of a long arrow and its length are the same each time it is
+/// written, beside a large operator and with labels on both sides, too.
+#[test]
+fn long_arrows_settle_at_once() {
+    let word = OmmlOptions::default().with_run_properties(OmmlRunProperties::WordprocessingMl);
+    for source in [
+        r"\int \xrightarrow{abcd}",
+        r"\int_a^b \xrightarrow{abcd} x",
+        r"\sum\xrightarrow{abcd}x",
+        r"\xrightarrow{abcd}\sum x",
+        r"a\xrightarrow[k]{abcdef}b",
+        r"a\xrightarrow[abcdef]{k}b",
+        r"\ce{A ->[heating][x] B}",
+    ] {
+        let write = |parsed: &mathema::ConvertResult| parsed.to_omml_with_options(&word).unwrap().0;
+        let first = write(&from_latex(source).unwrap());
+        assert!(first.contains('⎯'), "{source}: {first}");
+        let back = from_omml(&first).unwrap();
+        assert_eq!(write(&back), first, "{source}");
+        let latex = back.to_latex().unwrap();
+        assert_eq!(
+            write(&from_latex(&latex).unwrap()),
+            first,
+            "{source}: {latex}"
+        );
+    }
+}

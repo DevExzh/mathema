@@ -570,6 +570,8 @@ struct Emitter<'a> {
     /// A binary operator after a bar that opens, which TeX takes for a sign.
     /// Office takes the bar for no bracket and spaces what follows it.
     tight_sign: NodeId,
+    /// The label of an arrow on the other side, when the labels are nested.
+    outer_label: NodeId,
     /// The background of the box being written, which Word shades its runs in.
     shade: Option<[u8; 3]>,
     /// The colon of a relation, written as U+2236 RATIO.
@@ -652,6 +654,7 @@ impl<'a> Emitter<'a> {
             sole_sign: NodeId::NONE,
             text_sign: NodeId::NONE,
             tight_sign: NodeId::NONE,
+            outer_label: NodeId::NONE,
             shade: None,
             trailing: None,
             ratio_sign: NodeId::NONE,
@@ -695,6 +698,7 @@ impl<'a> Emitter<'a> {
             sole_sign: NodeId::NONE,
             text_sign: NodeId::NONE,
             tight_sign: NodeId::NONE,
+            outer_label: NodeId::NONE,
             shade: None,
             trailing: None,
             ratio_sign: NodeId::NONE,
@@ -1645,6 +1649,14 @@ impl<'a> Emitter<'a> {
                     // each time.
                     left = left.saturating_sub(self.spaces_in_mu(ids[..i].iter().rev()));
                     right = right.saturating_sub(self.spaces_in_mu(ids[i + 1..].iter()));
+                    // Beside a large operator, whose own space is almost all
+                    // of it, a long arrow has none added: the reader gives the
+                    // rest to the operator, as its body, and it would be added
+                    // again each time.
+                    if left.max(right) > 0 && self.long_arrow(ids[i]).is_some() {
+                        left = if left <= 2 { 0 } else { left };
+                        right = if right <= 2 { 0 } else { right };
+                    }
                     self.math_space(left);
                     self.node(ids[i], fmt);
                     self.math_space(right);
@@ -1672,7 +1684,8 @@ impl<'a> Emitter<'a> {
                     if let Some(class) = self.trailing.take() {
                         let next = self.next_atom(ids, end);
                         let (_, right) = self.emulated_spaces(class, before, next);
-                        self.math_space(right);
+                        // Less the source's own, as above.
+                        self.math_space(right.saturating_sub(self.spaces_in_mu(ids[end..].iter())));
                         before = Some(Before {
                             atom: class,
                             gap: 0,
@@ -2181,26 +2194,7 @@ impl<'a> Emitter<'a> {
                     });
                 },
                 // A long arrow is normal text.
-                CompactNode::Overscript {
-                    base,
-                    over: label,
-                    movable_limits: false,
-                }
-                | CompactNode::Underscript {
-                    base,
-                    under: label,
-                    movable_limits: false,
-                } if self.stretched_arrow(base, &[label]).is_some() => {
-                    return Some(AtomType::Rel);
-                },
-                CompactNode::UnderOver {
-                    base,
-                    under,
-                    over,
-                    movable_limits: false,
-                } if self.stretched_arrow(base, &[under, over]).is_some() => {
-                    return Some(AtomType::Rel);
-                },
+                _ if self.long_arrow(at).is_some() => return Some(AtomType::Rel),
                 _ => return None,
             };
         }
@@ -3305,7 +3299,9 @@ impl<'a> Emitter<'a> {
                                 | MathStyle::ScriptCramped
                                 | MathStyle::ScriptScript
                                 | MathStyle::ScriptScriptCramped
-                        ) {
+                        ) || e.long_arrow(after).is_some()
+                        {
+                            // (The row adds none beside a long arrow, either.)
                             0
                         } else {
                             5 - THIN_MU
@@ -3871,9 +3867,58 @@ impl<'a> Emitter<'a> {
         self.close(tag);
     }
 
+    /// The long arrow with labels that `id` is written as, if it is one. Labels
+    /// on both sides can be nested: OMML and `\overset` have them so.
+    fn long_arrow(&self, id: NodeId) -> Option<String> {
+        let label = |id| match *self.arena.node(id) {
+            CompactNode::Overscript {
+                base,
+                over: label,
+                movable_limits: false,
+            }
+            | CompactNode::Underscript {
+                base,
+                under: label,
+                movable_limits: false,
+            } => Some((base, label)),
+            _ => None,
+        };
+        if let CompactNode::UnderOver {
+            base,
+            under,
+            over,
+            movable_limits: false,
+        } = *self.arena.node(id)
+        {
+            return self.stretched_arrow(base, &[under, over]);
+        }
+        let (base, outer) = label(id)?;
+        match label(base) {
+            Some((base, inner)) => self.stretched_arrow(base, &[inner, outer]),
+            None => self.stretched_arrow(base, &[outer]),
+        }
+    }
+
     fn over_under(&mut self, base: NodeId, script: NodeId, movable: bool, top: bool, fmt: Fmt) {
         let style = self.style;
-        if !movable && let Some(arrow) = self.stretched_arrow(base, &[script]) {
+        let outer_label = std::mem::replace(&mut self.outer_label, NodeId::NONE);
+        if !movable
+            && matches!(
+                *self.arena.node(base),
+                CompactNode::Overscript {
+                    movable_limits: false,
+                    ..
+                } | CompactNode::Underscript {
+                    movable_limits: false,
+                    ..
+                }
+            )
+        {
+            self.outer_label = script;
+        }
+        let labels = [script, outer_label];
+        let labels = &labels[..1 + usize::from(outer_label.is_some())];
+        if !movable && let Some(arrow) = self.stretched_arrow(base, labels) {
             let (tag, inner) = if top {
                 ("m:limUpp", style.sup())
             } else {

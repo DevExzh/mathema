@@ -36,6 +36,7 @@ fn mathematics_in_a_text_box_is_read() {
         (r"\fbox{x^2}", r"\boxed{x^2}"),
         (r"\fbox{\frac{a}{b}}", r"\boxed{\frac{a}{b}}"),
         (r"\fbox{a\!b}", r"\boxed{a\!b}"),
+        (r"\fbox{a\quad b}", r"\boxed{a\quad b}"),
         (r"\fbox{\|x\|}", r"\boxed{\|x\|}"),
         (r"\colorbox{red}{\alpha_1}", r"\colorbox{red}{$\alpha_1$}"),
     ] {

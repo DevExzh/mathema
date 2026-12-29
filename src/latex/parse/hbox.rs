@@ -116,8 +116,6 @@ fn is_text_command(name: &str) -> bool {
                 | "\""
                 | "^"
                 | "~"
-                | "quad"
-                | "qquad"
                 | "dots"
                 | "ldots"
                 | "textellipsis"
