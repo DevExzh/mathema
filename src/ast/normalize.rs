@@ -3935,7 +3935,7 @@ mod tests {
             r"\color{red} x",
             r"\textcolor{blue}{x} + y",
             r"{\color{red}}x",
-            r"\colorbox{yellow}{x}",
+            r"\colorbox{yellow}{$x$}",
             r"\newcommand{\hl}[1]{{\color{red}#1}} \hl{x} y",
             r"\def\big{\displaystyle} \big x",
             r"\ce{H2O ->[\color{red} heat] H2 + O2}",

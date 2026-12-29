@@ -18,7 +18,7 @@ that also returns diagnostics:
 use mathema::{DiagnosticCode, DiagnosticKind, Format};
 
 let (umath, records) = mathema::convert_with_diagnostic_records(
-    r"\colorbox{yellow}{x}",
+    r"\colorbox{yellow}{$x$}",
     Format::LaTeX,
     Format::UnicodeMath,
 )
@@ -159,7 +159,7 @@ updated.
 | Text colour | `\color{red}{x}` | kept | kept | kept | dropped¹ | kept² | kept |
 | Colour with partial alpha | `\textcolor{#ff000080}{x}` | kept³ | kept | approx. | approx. | approx. | kept |
 | Unrecognized colour value | `\color{not a color}x` | kept⁴ | dropped | dropped | dropped | dropped | dropped |
-| Box background and border colour | `\colorbox{yellow}{x}` | kept | kept | kept | dropped | dropped | dropped |
+| Box background and border colour | `\colorbox{yellow}{$x$}` | kept | kept | kept | dropped | dropped | dropped |
 | **Fonts and variants** | | | | | | | |
 | Math alphabets | `\mathfrak{A}+\mathbb{R}+\mathcal{C}` | kept | kept | kept | kept | approx. | kept |
 | Sans-serif alphabet | `\mathsf{x}` | kept | kept | kept | kept | approx. | silent⁵ |
@@ -208,7 +208,7 @@ updated.
 | Other space widths | `a\ b\hspace{1cm}c\kern2pt d` | kept | kept | kept | approx. | approx. | approx. |
 | Negative space | `a\!b` | kept | kept | kept | dropped | dropped | approx. |
 | Atom spacing class | `a\mathrel{x}b` | kept | dropped | dropped | dropped | dropped | dropped |
-| Raised box | `\raisebox{1em}{x}` | kept | dropped | dropped | dropped | dropped | dropped |
+| Raised box | `\raisebox{1em}{$x$}` | kept | dropped | dropped | dropped | dropped | dropped |
 | Phantom | `\phantom{x}y` | kept | kept | kept | kept | dropped | kept |
 | Rule | `\rule{1em}{1pt}` | kept | kept | kept | approx. | dropped | dropped |
 | Horizontal strike | `\sout{x}` | approx. | kept | kept | kept | kept² | kept |
@@ -246,7 +246,9 @@ Notes:
    space written beside it, a colon that is a relation is U+2236 RATIO, and a
    limit an n-ary operator does not have holds U+200B. Only a relation next
    to one Word spaces (`=\mathrel{R}`) has a space that TeX does not set. LaTeX size
-   switches, box backgrounds and the other OMML losses apply to every dialect.
+   switches and the other OMML losses apply to every dialect. An opaque box
+   background is shading in WordprocessingML, which reads back without it, and
+   `\texttt` is in Consolas and reads back.
 2. **MTEF 3** (`MtefWriteOptions::new(MtefVersion::V3)`) loses more than
    MTEF 5. It has no colours, no box template, no strike over more than one
    character and no limit bits, so it drops these with diagnostics. See

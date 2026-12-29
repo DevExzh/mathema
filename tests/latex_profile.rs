@@ -107,7 +107,7 @@ fn portable_unfilled_frame_preserves_inherited_ink_on_reread() {
         "url(#missing)",
         "#fg0",
     ] {
-        let source = format!(r"\textcolor{{blue}}{{\fcolorbox{{red}}{{{fill}}}{{x}}}}");
+        let source = format!(r"\textcolor{{blue}}{{\fcolorbox{{red}}{{{fill}}}{{$x$}}}}");
         let parsed = from_latex_with(&source, &pdf).unwrap();
         let (latex, losses) = parsed.to_latex_with_diagnostics().unwrap();
         assert!(!losses.is_empty(), "{source}");

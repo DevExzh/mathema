@@ -89,13 +89,13 @@ fn latex_colors_are_removed() {
         (r"\textcolor{blue}{\frac{a}{b}}", r"\frac{a}{b}"),
         (r"{\color{red} a \over b}", r"\frac{a}{b}"),
         // `\colorbox` keeps its padding, as LaTeX's monochrome option does.
-        (r"\colorbox{red}{x}", r"\colorbox{transparent}{$x$}"),
+        (r"\colorbox{red}{$x$}", r"\colorbox{transparent}{$x$}"),
         (
-            r"\begin{array}{c}\colorbox{red}{x}\end{array}",
+            r"\begin{array}{c}\colorbox{red}{$x$}\end{array}",
             r"\begin{array}{c} \colorbox{transparent}{$x$} \end{array}",
         ),
         // `\fcolorbox` keeps its frame.
-        (r"\fcolorbox{blue}{red}{x}", r"\boxed{x}"),
+        (r"\fcolorbox{blue}{red}{$x$}", r"\boxed{x}"),
         // colortbl's backgrounds take no space.
         (
             r"\begin{array}{cc}\cellcolor{red}x & y\\\rowcolor{blue} z & w\end{array}",
@@ -116,7 +116,7 @@ fn latex_colors_are_removed() {
     // pdfLaTeX has no transparent color: an `\fbox` without a rule is as
     // large.
     let config = ignoring().with_latex_profile(mathema::LatexProfile::PdfLaTeX);
-    let result = from_latex_with(r"\colorbox{red}{x}", &config).unwrap();
+    let result = from_latex_with(r"\colorbox{red}{$x$}", &config).unwrap();
     assert_eq!(
         result.to_latex().unwrap(),
         r"{\setlength{\fboxrule}{0pt}\fbox{\ensuremath{x}}}"
@@ -157,11 +157,11 @@ fn assert_same_extent(what: &str, colored: [f64; 3], plain: [f64; 3]) {
 fn rendering_keeps_the_box_geometry() {
     let latex = |input: &str, config: &Config| extent(&from_latex_with(input, config).unwrap());
     for input in [
-        r"a+\colorbox{red}{x}+b",
-        r"a+\colorbox{red}{x}",
-        r"a+\fcolorbox{blue}{red}{x}+b",
+        r"a+\colorbox{red}{$x$}+b",
+        r"a+\colorbox{red}{$x$}",
+        r"a+\fcolorbox{blue}{red}{$x$}+b",
         r"a+\textcolor{red}{x}+b",
-        r"\begin{array}{c}\colorbox{red}{x}\end{array}",
+        r"\begin{array}{c}\colorbox{red}{$x$}\end{array}",
     ] {
         assert_same_extent(
             input,
@@ -181,7 +181,7 @@ fn rendering_keeps_the_box_geometry() {
         assert_same_extent(input, plain, framed);
     }
     // MathML's padded background is `\colorbox`, and so is its geometry.
-    let colorbox = latex(r"a\colorbox{red}{x}", &Config::default());
+    let colorbox = latex(r"a\colorbox{red}{$x$}", &Config::default());
     for input in [
         r#"<math><mi>a</mi><mpadded style="padding: 0.3em" mathbackground="red"><mi>x</mi></mpadded></math>"#,
         r#"<math><mi>a</mi><mpadded style="padding: 0.3em" mathbackground="rgb(255 0 0 / 50%)"><mi>x</mi></mpadded></math>"#,
@@ -221,9 +221,9 @@ fn rendering_keeps_the_box_geometry() {
     // `\cellcolor{red}x` 15.715pt with or without color.
     for (config, cell_padding) in [(Config::default(), 0.1), (ignoring(), 0.0)] {
         let x = latex("x", &config);
-        let boxed = latex(r"\colorbox{red}{x}", &config);
+        let boxed = latex(r"\colorbox{red}{$x$}", &config);
         assert_same_extent("colorbox", boxed, [x[0] + 0.6, x[1] + 0.3, x[2] + 0.3]);
-        let in_cell = latex(r"\begin{array}{c}\colorbox{red}{x}\end{array}", &config);
+        let in_cell = latex(r"\begin{array}{c}\colorbox{red}{$x$}\end{array}", &config);
         let cell = latex(r"\begin{array}{c}\cellcolor{red}x\end{array}", &config);
         assert!(
             (in_cell[0] - cell[0] - 0.6 + 2.0 * cell_padding).abs() < 1e-9,
@@ -603,7 +603,7 @@ fn unicode_math_is_unchanged() {
 /// removed (OMML without host properties would otherwise warn).
 #[test]
 fn convert_applies_it_without_diagnostics() {
-    let input = r"\textcolor{red}{x}+\colorbox{blue}{y}";
+    let input = r"\textcolor{red}{x}+\colorbox{blue}{$y$}";
     let (_, diagnostics) =
         convert_with_config_and_diagnostics(input, Format::LaTeX, Format::Omml, &Config::default())
             .unwrap();
@@ -659,7 +659,7 @@ fn readers_apply_it_directly() {
             "{what}: {plain}"
         );
     };
-    let latex = r"\textcolor{red}{x}+\colorbox{blue}{y}";
+    let latex = r"\textcolor{red}{x}+\colorbox{blue}{$y$}";
     let read = |config: &Config| latex_of(&LatexReader::parse_compact(latex, config).unwrap().expr);
     check("LaTeX compact", read(&Config::default()), read(&ignoring()));
     let read = |config: &Config| {
@@ -828,7 +828,7 @@ fn mathml_keeps_every_box_shape() {
         );
     }
     // `\colorbox` without its color stays unframed padding everywhere.
-    let result = from_latex_with(r"\colorbox{yellow}{x}", &ignoring()).unwrap();
+    let result = from_latex_with(r"\colorbox{yellow}{$x$}", &ignoring()).unwrap();
     for options in [MathmlOptions::default(), standard] {
         let xml = result.to_mathml_with_options(&options).unwrap();
         assert!(

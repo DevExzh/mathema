@@ -42,8 +42,8 @@ pub const LATEX: &[&str] = &[
     r"{\large a{\small b}}",
     r"\textcolor{red}{x}+y",
     r"a\textcolor{$}{b+}c",
-    r"\colorbox{yellow}{x}",
-    r"\fcolorbox{red}{blue}{x}",
+    r"\colorbox{yellow}{$x$}",
+    r"\fcolorbox{red}{blue}{$x$}",
     r"\color{red}x+y",
     r"\begin{array}{cc}\cellcolor{red}x & y\end{array}",
     // Structures.

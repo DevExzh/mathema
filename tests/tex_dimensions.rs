@@ -20,7 +20,7 @@ const CONTEXTS: [&str; 12] = [
     r"a\hspace{#}x",
     r"a\rule{#}{1pt}x",
     r"a\rule[#]{1pt}{1pt}x",
-    r"a\raisebox{#}{a}x",
+    r"a\raisebox{#}{$a$}x",
     r"\genfrac(){#}{0}{a}{b}",
     r"{a \above # b}",
     r"\begin{aligned}a\\[#]b\end{aligned}",
@@ -191,7 +191,7 @@ fn widths_near_the_limit_are_written_in_points() {
         r"a\hspace{16383.99999pt}x",
         r"a\rule{16383.99999pt}{1pt}x",
         r"a\rule[-16383.99pt]{1pt}{1pt}x",
-        r"a\raisebox{16383.99999pt}{a}x",
+        r"a\raisebox{16383.99999pt}{$a$}x",
         r"\begin{aligned}a\\[16383.99999pt]b\end{aligned}",
     ] {
         let first = strict(input, Format::LaTeX);

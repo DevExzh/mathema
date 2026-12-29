@@ -58,8 +58,8 @@ fn office_dialects_write_no_box_for_an_atom_class() {
             assert!(!omml.contains("<m:box>"), "{latex}: {omml}");
             check_schema(&omml);
             // These leave out empty atoms only.
-            // Those for Office keep the comma, as normal text.
-            let kept = latex == "1{,}000" && !std::ptr::eq(options, &omit);
+            // Those for Office keep the comma and the plus, as normal text.
+            let kept = ["1{,}000", "a{+}b"].contains(&latex) && !std::ptr::eq(options, &omit);
             let noted = !kept && !["{}+x", r"\ce{2H2 + O2 -> 2H2O}"].contains(&latex);
             let notes = diagnostics
                 .iter()
@@ -509,11 +509,11 @@ fn latex_corpus_output_is_schema_shaped() {
         r"\mathbb{R} \mathcal{L} \mathfrak{g} \mathbf{v} \mathrm{d}x \mathsf{A} \mathtt{c}",
         r"\text{if } x > 0 \textbf{ and } y",
         r"\phantom{x} \vphantom{y} \hphantom{z} \smash{w}",
-        r"\boxed{E = mc^2} \cancel{x} \xcancel{z} \fcolorbox{red}{blue}{q}",
+        r"\boxed{E = mc^2} \cancel{x} \xcancel{z} \fcolorbox{red}{blue}{$q$}",
         r"\textcolor{red}{x} + \color{blue} y",
         r"{}_{6}^{14}C \quad a \, b \; c \! d",
         r"\mathop{lim} \mathord{x} \mathrel{R} \mathchoice{D}{T}{S}{SS}",
-        r"\scalebox{2}{x} \raisebox{1pt}{y} \rule{1em}{2pt}",
+        r"\scalebox{2}{x} \raisebox{1pt}{$y$} \rule{1em}{2pt}",
         r"\begin{array}{|l|r|} \hline 1 & 2 \\ \end{array}",
     ];
     let config = Config::default();

@@ -239,7 +239,7 @@ fn convert_reports_warnings_by_default_on_stderr() {
             "latex",
             "--to",
             "unicodemath",
-            r"\colorbox{red}{x}",
+            r"\colorbox{red}{$x$}",
         ])
         .assert()
         .success()
@@ -276,7 +276,7 @@ fn convert_diagnostics_stay_on_stderr() {
             "latex",
             "--to",
             "unicodemath",
-            r"\colorbox{red}{x}",
+            r"\colorbox{red}{$x$}",
         ])
         .assert()
         .success()
@@ -1973,7 +1973,7 @@ fn convert_ignore_color_discards_colors() {
             "--to",
             "mathml",
             "--ignore-color",
-            r"\color{red}{x}+\colorbox{blue}{y}",
+            r"\color{red}{x}+\colorbox{blue}{$y$}",
         ])
         .assert()
         .success()

@@ -131,8 +131,8 @@ fn leading_scripts_have_one_serialization_across_public_routes() {
 #[test]
 fn builder_and_one_shot_preserve_box_colors_through_mathml() {
     for (source, background, border) in [
-        (r"\colorbox{red}{x}", "red", None),
-        (r"\fcolorbox{blue}{red}{x}", "red", Some("blue")),
+        (r"\colorbox{red}{$x$}", "red", None),
+        (r"\fcolorbox{blue}{red}{$x$}", "red", Some("blue")),
     ] {
         let builder = from_latex(source).unwrap();
         let built_mathml = builder.to_mathml().unwrap();

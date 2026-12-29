@@ -1619,8 +1619,8 @@ fn round_fourteen_literal_prefixes_before_quoted_text_are_quoted() {
     for (input, written, reread) in [
         (
             r"\mathrm{■\rm\text{x}}",
-            r#""■""x""#,
-            "<mtext>■</mtext><mtext>x</mtext>",
+            r#"\■"x""#,
+            "<mi>■</mi><mtext>x</mtext>",
         ),
         (
             r"\mathrm{║☃\rm\text{x}}",
@@ -1629,8 +1629,8 @@ fn round_fourteen_literal_prefixes_before_quoted_text_are_quoted() {
         ),
         (
             r"■\mathrm{☃\rm\text{ln}}",
-            r#""■☃""ln""#,
-            "<mtext>■☃</mtext><mtext>ln</mtext>",
+            r#"\■"☃""ln""#,
+            "<mi>■</mi><mtext>☃</mtext><mtext>ln</mtext>",
         ),
         (
             r"█\mathrm{☃\rm\text{ln}}",

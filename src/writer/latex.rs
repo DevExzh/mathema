@@ -3194,7 +3194,7 @@ fn write_node_entered(buf: &mut LatexBuffer, arena: &AstArena, id: NodeId) {
                 buf.push(']');
             }
             buf.push('{');
-            write_wrapped_content(buf, arena, content);
+            write_hbox_content(buf, arena, content);
             buf.push('}');
         },
 
@@ -8106,14 +8106,14 @@ mod tests {
 
     #[test]
     fn colorbox_roundtrip() {
-        assert_eq!(roundtrip("\\colorbox{teal}{B}"), r"\colorbox{teal}{$B$}");
+        assert_eq!(roundtrip("\\colorbox{teal}{$B$}"), r"\colorbox{teal}{$B$}");
         assert_eq!(
-            roundtrip("\\colorbox{#ff0000}{B}"),
+            roundtrip("\\colorbox{#ff0000}{$B$}"),
             r"\colorbox{#ff0000}{$B$}"
         );
-        assert_eq!(roundtrip(r"\colorbox{#f00}{B}"), r"\colorbox{#f00}{$B$}");
+        assert_eq!(roundtrip(r"\colorbox{#f00}{$B$}"), r"\colorbox{#f00}{$B$}");
         assert_eq!(
-            portable_roundtrip(r"\colorbox{#ff0000}{B}"),
+            portable_roundtrip(r"\colorbox{#ff0000}{$B$}"),
             r"\colorbox[HTML]{ff0000}{\ensuremath{B}}"
         );
     }
@@ -8121,16 +8121,16 @@ mod tests {
     #[test]
     fn fcolorbox_roundtrip() {
         assert_eq!(
-            roundtrip("\\fcolorbox{blue}{red}{C}"),
+            roundtrip("\\fcolorbox{blue}{red}{$C$}"),
             r"\fcolorbox{blue}{red}{$C$}"
         );
         for (input, expected) in [
             (
-                r"\fcolorbox{red}{#ff0000}{C}",
+                r"\fcolorbox{red}{#ff0000}{$C$}",
                 r"\fcolorbox{red}{#ff0000}{$C$}",
             ),
             (
-                r"\fcolorbox{#ff0000}{red}{C}",
+                r"\fcolorbox{#ff0000}{red}{$C$}",
                 r"\fcolorbox{#ff0000}{red}{$C$}",
             ),
         ] {
@@ -8139,7 +8139,7 @@ mod tests {
             assert_eq!(roundtrip(&first), first, "{input}");
         }
         assert_eq!(
-            portable_roundtrip(r"\fcolorbox{red}{#ff0000}{C}"),
+            portable_roundtrip(r"\fcolorbox{red}{#ff0000}{$C$}"),
             r"\fcolorbox{red}[HTML]{ff0000}{\ensuremath{C}}"
         );
     }

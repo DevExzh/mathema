@@ -1412,7 +1412,7 @@ mod tests {
 
     #[test]
     fn raisebox_retains_shift_in_heap_ast() {
-        let nodes = parse(r"a\raisebox{1em}{b}");
+        let nodes = parse(r"a\raisebox{1em}{$b$}");
         assert_eq!(nodes.len(), 2);
         assert!(matches!(nodes[0], MathNode::Identifier(ref s) if s == "a"));
         match &nodes[1] {
@@ -1433,7 +1433,7 @@ mod tests {
 
     #[test]
     fn raisebox_optional_extents_do_not_leak_into_content() {
-        let nodes = parse(r"\raisebox{1em}[2em][3em]{b}");
+        let nodes = parse(r"\raisebox{1em}[2em][3em]{$b$}");
         assert_eq!(nodes.len(), 1);
         match &nodes[0] {
             MathNode::RaiseBox {

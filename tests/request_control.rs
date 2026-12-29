@@ -989,7 +989,7 @@ fn raster_work_boundaries_match_each_prepared_route() {
         r"\left( \frac{\partial^2 u}{\partial x^2} \right)",
         r"\text{hello world, a long text run of many characters}",
         r"\overbrace{a+b+c}^{3} \underbrace{x+y}_{2}",
-        r"\color{red}{x} + \colorbox{yellow}{y}",
+        r"\color{red}{x} + \colorbox{yellow}{$y$}",
         r"\widehat{abc} \widetilde{xyz} \overrightarrow{AB}",
         r"\begin{cases} x & x>0 \\ -x & \text{otherwise} \end{cases}",
         r"\ce{H2O + CO2 -> H2CO3}",

@@ -2011,12 +2011,15 @@ fn latex_color_profiles_preserve_names_and_transparent_frames() {
     );
     for (input, katex) in [
         (r"\textcolor{transparent}{x}", r"\textcolor{transparent}{x}"),
-        (r"\colorbox{transparent}{x}", r"\colorbox{transparent}{$x$}"),
         (
-            r"\fcolorbox{red}{transparent}{x}",
+            r"\colorbox{transparent}{$x$}",
+            r"\colorbox{transparent}{$x$}",
+        ),
+        (
+            r"\fcolorbox{red}{transparent}{$x$}",
             r"\fcolorbox{red}{transparent}{$x$}",
         ),
-        (r"\colorbox{#ff00}{x}", r"\colorbox{#ff00}{$x$}"),
+        (r"\colorbox{#ff00}{$x$}", r"\colorbox{#ff00}{$x$}"),
         (r"\textcolor{#12345680}{x}", r"\textcolor{#12345680}{x}"),
     ] {
         let (output, ds) = mathema::convert_with_diagnostics(input, LaTeX, LaTeX).unwrap();
@@ -2106,9 +2109,9 @@ fn transparent_fill_keeps_an_implicit_frame() {
 #[test]
 fn zero_alpha_preserves_content_and_inherited_office_ink() {
     for (tex, expected) in [
-        (r"\colorbox{transparent}{x}", "x"),
-        (r"\fcolorbox{red}{#ff00}{x}", r"\boxed{x}"),
-        (r"\fcolorbox{#ff00}{#ff00}{x}", "x"),
+        (r"\colorbox{transparent}{$x$}", "x"),
+        (r"\fcolorbox{red}{#ff00}{$x$}", r"\boxed{x}"),
+        (r"\fcolorbox{#ff00}{#ff00}{$x$}", "x"),
     ] {
         for target in [Omml, mathema::Format::Mtef, UnicodeMath] {
             let (output, ds) = mathema::convert_with_diagnostics(tex, LaTeX, target).unwrap();

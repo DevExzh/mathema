@@ -21,7 +21,7 @@ use crate::error::{
     Error, ParseResult, Result, Span, Strictness,
 };
 use crate::unicode::decode_script_scalar;
-use crate::unicode::fonts::latex_font_to_style;
+use crate::unicode::fonts::{is_lone_greek_capital, latex_font_to_style};
 use crate::unicode::symbols::{
     UNNAMED_NARY, is_operator_command, latex_to_unicode, lookup_command, operator_has_limits,
 };
@@ -2961,6 +2961,8 @@ pub(crate) struct LatexCompactParser {
     /// How many `\sideset` groups are being read. amsmath sets each in a
     /// box, where a line break has no line to end.
     sideset_depth: u32,
+    /// Whether a letter is in `\boldsymbol`, whose Greek capitals are upright.
+    boldsymbol: bool,
     /// How many table cells are being read, at any depth.
     table_cells: u32,
     /// Recovery policy for the current parser buffer. Generated rewrites use
@@ -3070,6 +3072,7 @@ impl LatexCompactParser {
             in_left_right: false,
             fence_list: false,
             sideset_depth: 0,
+            boldsymbol: false,
             table_cells: 0,
             recovery_context: RecoveryContext::UserSource,
             color_at_middle: None,
@@ -5419,7 +5422,8 @@ impl LatexCompactParser {
             "prescript" => self.parse_prescript(input),
             "smash" => self.parse_smash(input),
             "tag" => self.parse_tag(input),
-            "boxed" | "fbox" => self.parse_boxed(input),
+            "boxed" => self.parse_boxed(input),
+            "fbox" => self.parse_fbox(input),
             "reflectbox" | "mathreflectbox" => self.parse_reflect(input, name == "reflectbox"),
             "cancel" => self.parse_cancel(input, StrokeKind::Forward),
             "bcancel" => self.parse_cancel(input, StrokeKind::Backward),
@@ -5524,7 +5528,7 @@ impl LatexCompactParser {
             // 0.7 and 0.3 of LaTeX's `\baselineskip` at 10pt, which is 12pt.
             "strut" => Ok((input, self.parse_definition(r"\rule[-3.6pt]{0pt}{12pt}"))),
             "leftroot" | "uproot" => self.parse_move_root(input, name),
-            "framebox" => self.parse_boxed(plain::skip_box_options(input)),
+            "framebox" => self.parse_fbox(plain::skip_box_options(input)),
             "makebox" => self.parse_hbox_argument(plain::skip_box_options(input)),
 
             // --- Sized delimiters ---
@@ -5670,8 +5674,34 @@ impl LatexCompactParser {
             // (which appear as LargeOp kind) and all other symbols/Greek letters.
             // Named operators (sin, cos, etc.) are not in that map, so we fall
             // through to `is_operator_command` only when the first lookup misses.
-            _ => self.parse_command_symbol(input, name),
+            _ => {
+                let (rest, id) = self.parse_command_symbol(input, name)?;
+                Ok((rest, self.bold_capital(id)))
+            },
         }
+    }
+
+    /// In `\boldsymbol`, a Greek capital is bold and upright, as TeX's
+    /// capitals are. Other letters are bold italic.
+    fn bold_capital(&mut self, id: NodeId) -> NodeId {
+        if self.boldsymbol
+            && let CompactNode::Identifier(sid) = *self.arena.node(id)
+            && is_lone_greek_capital(self.arena.str_val(sid))
+        {
+            let span = self.arena.push_children_deferred(&[id]);
+            return self
+                .arena
+                .push_node(CompactNode::Styled(TextStyle::Bold, span));
+        }
+        id
+    }
+
+    /// Whether `id` is a letter that [`Self::bold_capital`] styled.
+    fn is_bold_capital(&self, id: NodeId) -> bool {
+        matches!(*self.arena.node(id), CompactNode::Styled(TextStyle::Bold, span)
+            if matches!(*self.arena.children(span), [only]
+                if matches!(*self.arena.node(only), CompactNode::Identifier(sid)
+                    if is_lone_greek_capital(self.arena.str_val(sid)))))
     }
 
     /// `\delimiter` and a code this reader knows (see [`delimiter_code`])
@@ -7167,7 +7197,17 @@ impl LatexCompactParser {
     fn parse_math_font<'a>(&mut self, input: &'a str, cmd_name: &str) -> IResult<&'a str, NodeId> {
         let style = latex_font_to_style(cmd_name).unwrap_or(TextStyle::Normal);
         let previous_arrays = self.arrays_built;
-        let (input, content_id) = self.parse_required_group(input)?;
+        let outer = std::mem::replace(
+            &mut self.boldsymbol,
+            matches!(cmd_name, "boldsymbol" | "bm"),
+        );
+        let content = self.parse_required_group(input);
+        self.boldsymbol = outer;
+        let (input, content_id) = content?;
+        // The capital alone has its style already.
+        if matches!(cmd_name, "boldsymbol" | "bm") && self.is_bold_capital(content_id) {
+            return Ok((input, content_id));
+        }
         if self.arrays_built != previous_arrays {
             return Ok((input, self.font_argument_with_table(style, content_id)));
         }
@@ -9086,7 +9126,7 @@ impl LatexCompactParser {
         } else {
             (rest, None)
         };
-        let (rest, content) = self.parse_required_group(rest)?;
+        let (rest, content) = self.parse_box_text(rest)?;
         Ok((
             rest,
             self.arena.push_node(CompactNode::RaiseBox {

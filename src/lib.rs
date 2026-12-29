@@ -39,7 +39,7 @@
 //! use mathema::{DiagnosticCode, DiagnosticKind, DiagnosticPhase, Format};
 //!
 //! let (unicode_math, records) = mathema::convert_with_diagnostic_records(
-//!     r"\colorbox{yellow}{x}",
+//!     r"\colorbox{yellow}{$x$}",
 //!     Format::LaTeX,
 //!     Format::UnicodeMath,
 //! ).unwrap();

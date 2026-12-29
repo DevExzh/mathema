@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- OMML for Word is closer to what pdfLaTeX draws. `\bullet` has its size,
+  `\bigstar` has a glyph, `\nabla`, `\sharp`, `\checkmark` and others are
+  upright, an operator that is an ordinary atom (`a{+}b`, a bond of `\ce`) and
+  the sign of `\lvert -x\rvert` have no space around them, the arrows of
+  `\xrightarrow` and `\ce` are as long as their labels, the equations of a row
+  of `aligned` are apart, `rcases` with one column has no gap before its brace,
+  `\texttt` is monospaced, and `\colorbox` has its background.
+- The content of `\fbox`, `\framebox`, `\colorbox`, `\fcolorbox` and
+  `\raisebox` is text, as in LaTeX: `\fbox{ab}` was mathematics. Content that
+  LaTeX does not take in text, such as `\fbox{x^2}`, is still read as
+  mathematics.
+- `\boldsymbol{\Gamma}` and `\bm{\Gamma}` are upright in every format.
+- `\blacksquare` is U+25A0, and `\heartsuit` and `\diamondsuit` are the hollow
+  U+2661 and U+2662, as in TeX. The characters used before are still written as
+  these commands.
 - OMML for Word and PowerPoint (`OmmlRunProperties::WordprocessingMl` and
   `DrawingMl`) no longer wraps atoms in `m:box` only to keep their TeX class,
   and writes nothing for an empty `{}`. Word showed the empty ones as

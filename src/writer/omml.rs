@@ -23,13 +23,16 @@ use crate::ast::style::MathStyle;
 use crate::ast::*;
 use crate::error::{Config, Diagnostic, DiagnosticKind, Result};
 use crate::reader::omml::{
-    BMOD, EMPTY_ARGUMENT, FUNCTION_APPLICATION, MATH_FONT, MATH_SPACES, OmmlJustification,
-    OmmlParagraph, argument_style, cell_style, is_empty_argument, is_point_number,
+    BMOD, EMPTY_ARGUMENT, EQUATION_GAP, FUNCTION_APPLICATION, MATH_FONT, MATH_SPACES,
+    MONOSPACE_FONT, OmmlJustification, OmmlParagraph, argument_style, cell_style,
+    is_empty_argument, is_point_number,
 };
 use crate::unicode::fonts::is_lone_greek_capital;
 use crate::writer::Writer as MathWriter;
 use crate::writer::buffer::OutputBuffer;
 use crate::writer::limits::OutputLimits;
+
+pub(crate) mod arrows;
 
 const MATH_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/math";
 const WML_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -261,7 +264,7 @@ impl OmmlWriter {
         );
         e.open_root("m:oMath");
         e.start(&prepared);
-        e.seq(prepared.arena.children(prepared.roots), Fmt::default());
+        e.roots(&prepared);
         e.buf.push_str("</m:oMath>");
         let diagnostics = e.diags;
         e.buf.finish()?;
@@ -333,7 +336,7 @@ impl OmmlWriter {
             e.open_root("m:oMath");
         }
         e.start(expr);
-        e.seq(expr.arena.children(expr.roots), Fmt::default());
+        e.roots(expr);
         e.buf.push_str("</m:oMath>");
         if options.display_block {
             e.buf.push_str("</m:oMathPara>");
@@ -386,7 +389,7 @@ impl OmmlWriter {
             e.host_style = MathStyle::Display;
             e.buf.push_str("<m:oMath>");
             e.start(eq);
-            e.seq(eq.arena.children(eq.roots), Fmt::default());
+            e.roots(eq);
             e.buf.push_str("</m:oMath>");
         }
         if equations.is_empty() {
@@ -564,6 +567,11 @@ struct Emitter<'a> {
     /// The class of an operator Office does not space that the node written
     /// last ends with, which the row writes the space after.
     trailing: Option<AtomType>,
+    /// A binary operator after a bar that opens, which TeX takes for a sign.
+    /// Office takes the bar for no bracket and spaces what follows it.
+    tight_sign: NodeId,
+    /// The background of the box being written, which Word shades its runs in.
+    shade: Option<[u8; 3]>,
     /// The colon of a relation, written as U+2236 RATIO.
     ratio_sign: NodeId,
     /// The atoms after an n-ary operator that Office needs in its body.
@@ -643,6 +651,8 @@ impl<'a> Emitter<'a> {
             application_head: NodeId::NONE,
             sole_sign: NodeId::NONE,
             text_sign: NodeId::NONE,
+            tight_sign: NodeId::NONE,
+            shade: None,
             trailing: None,
             ratio_sign: NodeId::NONE,
             operand: smallvec::SmallVec::new(),
@@ -684,6 +694,8 @@ impl<'a> Emitter<'a> {
             application_head: NodeId::NONE,
             sole_sign: NodeId::NONE,
             text_sign: NodeId::NONE,
+            tight_sign: NodeId::NONE,
+            shade: None,
             trailing: None,
             ratio_sign: NodeId::NONE,
             operand: smallvec::SmallVec::new(),
@@ -957,6 +969,7 @@ impl<'a> Emitter<'a> {
             && !host.bold
             && !host.italic
             && host.color.is_none()
+            && self.shade.is_none()
             && text
                 .chars()
                 .all(|c| c > ' ' && !matches!(c, '<' | '>' | '&' | '\u{FFFE}' | '\u{FFFF}'))
@@ -1069,9 +1082,75 @@ impl<'a> Emitter<'a> {
         });
     }
 
+    /// The background Word shades the content of a box in, for an opaque color.
+    fn shade_of(&self, bg_color: StrId) -> Option<[u8; 3]> {
+        if self.atom_boxes || self.host != OmmlRunProperties::WordprocessingMl {
+            return None;
+        }
+        crate::css_colors::paint::concrete(self.arena.str_val(bg_color))
+            .filter(|c| c.alpha == 255)
+            .map(|c| c.rgb())
+    }
+
+    /// The nodes of a formula. Word gives all of a formula the background of
+    /// its first run, so one that starts with a shaded box and goes on after it
+    /// starts with an empty run.
+    fn roots(&mut self, expr: &'a CompactExpr) {
+        let arena = &expr.arena;
+        let roots = arena.children(expr.roots);
+        let mut at = roots.first().copied();
+        let mut alone = roots.len() == 1;
+        let mut shaded = false;
+        while let Some(id) = at {
+            at = match *arena.node(id) {
+                CompactNode::Row(span) | CompactNode::Styled(_, span) => {
+                    alone &= span.len() == 1;
+                    arena.children(span).first().copied()
+                },
+                CompactNode::Color { content, .. } | CompactNode::MathAtom { content, .. } => {
+                    Some(content)
+                },
+                CompactNode::Subscript { base, .. }
+                | CompactNode::Superscript { base, .. }
+                | CompactNode::SubSup { base, .. } => {
+                    alone = false;
+                    Some(base)
+                },
+                CompactNode::Boxed {
+                    content, bg_color, ..
+                } if !shaded && self.shade_of(bg_color).is_some() => {
+                    shaded = true;
+                    if alone {
+                        break;
+                    }
+                    Some(content)
+                },
+                // The empty run would make a sign that has no operand before
+                // it a binary operator.
+                CompactNode::Symbol(SymbolKind::BinaryOp, _) if shaded => {
+                    if self.writes_signs_as_text() {
+                        self.tight_sign = id;
+                    }
+                    None
+                },
+                _ => None,
+            };
+        }
+        if shaded && !alone {
+            self.buf
+                .push_str(&format!("<m:r><m:t>{EMPTY_ARGUMENT}</m:t></m:r>"));
+        }
+        self.seq(roots, Fmt::default());
+    }
+
+    /// Whether an object's own sign has a color or is on a background.
+    fn paints(&self, color: Option<[u8; 3]>) -> bool {
+        color.is_some() || self.shade.is_some()
+    }
+
     /// The properties of an object's own sign: its color, and its size.
     fn control(&mut self, id: NodeId, color: Option<[u8; 3]>) {
-        if color.is_some() || self.run_size.is_some() || self.sized {
+        if self.paints(color) || self.run_size.is_some() || self.sized {
             self.control_props(id, color);
         }
     }
@@ -1089,14 +1168,14 @@ impl<'a> Emitter<'a> {
 
     /// The properties of an object that only its color is written of.
     fn sign_color(&mut self, color: Option<[u8; 3]>) {
-        if color.is_some() {
+        if self.paints(color) {
             self.sign_props(color, None);
         }
     }
 
     /// `<tag>` with the color of the object's sign alone, if it has one.
     fn sign_color_in(&mut self, tag: &str, color: Option<[u8; 3]>) {
-        if color.is_some() && self.host != OmmlRunProperties::None && !self.crowded {
+        if self.paints(color) && self.host != OmmlRunProperties::None && !self.crowded {
             self.open(tag);
             self.sign_color(color);
             self.close(tag);
@@ -1107,7 +1186,8 @@ impl<'a> Emitter<'a> {
     /// paint the object's sign with it: the operator, the bar, the fences.
     fn sign_props(&mut self, color: Option<[u8; 3]>, size: Option<u32>) {
         let color = color.filter(|_| !self.crowded);
-        if color.is_none() && size.is_none() {
+        let shade = self.shade.filter(|_| !self.crowded);
+        if color.is_none() && size.is_none() && shade.is_none() {
             return;
         }
         match self.host {
@@ -1124,6 +1204,7 @@ impl<'a> Emitter<'a> {
                         Self::word_half_points(size).min(u32::from(u16::MAX))
                     ));
                 }
+                self.shading(shade);
                 self.buf.push_str("</w:rPr></m:ctrlPr>");
             },
             OmmlRunProperties::DrawingMl => {
@@ -1133,6 +1214,15 @@ impl<'a> Emitter<'a> {
                     ));
                 }
             },
+        }
+    }
+
+    /// `w:shd`, the background of a run or an object's sign.
+    fn shading(&mut self, shade: Option<[u8; 3]>) {
+        if let Some([r, g, b]) = shade {
+            self.buf.push_str(&format!(
+                "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{r:02X}{g:02X}{b:02X}\"/>"
+            ));
         }
     }
 
@@ -1172,7 +1262,7 @@ impl<'a> Emitter<'a> {
     }
 
     fn host_props(&mut self, host: Host) {
-        if host == Host::default() && self.run_size.is_none() {
+        if host == Host::default() && self.run_size.is_none() && self.shade.is_none() {
             return;
         }
         match self.host {
@@ -1194,12 +1284,16 @@ impl<'a> Emitter<'a> {
                 }
             },
             OmmlRunProperties::WordprocessingMl => {
-                // CT_RPr child order: rFonts, b, i, ..., color sz
+                // CT_RPr child order: rFonts, b, i, ..., color, sz, ..., shd
                 // (ECMA-376 §17.3.2.28).
                 self.open("w:rPr");
                 if host.math_font {
                     self.buf.push_str(&format!(
                         "<w:rFonts w:ascii=\"{MATH_FONT}\" w:hAnsi=\"{MATH_FONT}\"/>"
+                    ));
+                } else if host.monospace {
+                    self.buf.push_str(&format!(
+                        "<w:rFonts w:ascii=\"{MONOSPACE_FONT}\" w:hAnsi=\"{MONOSPACE_FONT}\"/>"
                     ));
                 }
                 if host.bold {
@@ -1218,6 +1312,7 @@ impl<'a> Emitter<'a> {
                         Self::word_half_points(size).min(u32::from(u16::MAX))
                     ));
                 }
+                self.shading(self.shade);
                 self.close("w:rPr");
             },
             OmmlRunProperties::DrawingMl => {
@@ -1231,7 +1326,7 @@ impl<'a> Emitter<'a> {
                 if let Some(size) = self.run_size {
                     self.buf.push_str(&format!(" sz=\"{size}\""));
                 }
-                if host.color.is_none() && !host.math_font {
+                if host.color.is_none() && !host.math_font && !host.monospace {
                     self.buf.push_str("/>");
                     return;
                 }
@@ -1245,6 +1340,9 @@ impl<'a> Emitter<'a> {
                 if host.math_font {
                     self.buf
                         .push_str(&format!("<a:latin typeface=\"{MATH_FONT}\"/>"));
+                } else if host.monospace {
+                    self.buf
+                        .push_str(&format!("<a:latin typeface=\"{MONOSPACE_FONT}\"/>"));
                 }
                 self.buf.push_str("</a:rPr>");
             },
@@ -1283,6 +1381,17 @@ impl<'a> Emitter<'a> {
                 }
             },
             (Leaf::Operator, None) => (Some("p"), None),
+            (Leaf::Symbol, None | Some(TextStyle::Normal))
+                if !self.atom_boxes && is_slanted_by_office(text) =>
+            {
+                (Some("p"), None)
+            },
+            // TeX's bold signs are upright.
+            (Leaf::Symbol, Some(TextStyle::BoldItalic))
+                if !self.atom_boxes && is_slanted_by_office(text) =>
+            {
+                (Some("b"), None)
+            },
             (Leaf::Number | Leaf::Symbol, None | Some(TextStyle::Normal)) => (None, None),
             (_, Some(st)) => {
                 let (sty, scr) = decompose_style(st);
@@ -1293,6 +1402,16 @@ impl<'a> Emitter<'a> {
             color: fmt.color,
             ..Host::default()
         };
+        if kind == Leaf::Symbol && !self.atom_boxes {
+            // Word has no glyph for a star in a math run, only in normal text.
+            if text == "\u{2605}" {
+                return self.run(text, None, None, true, host);
+            }
+            // TeX's bullet is as large as U+2022; Word draws U+2219 as a dot.
+            if text == "\u{2219}" {
+                return self.run("\u{2022}", sty, scr, false, host);
+            }
+        }
         if self.in_name
             && kind == Leaf::Identifier
             && fmt.color.is_none()
@@ -1324,7 +1443,9 @@ impl<'a> Emitter<'a> {
             self.run(text, None, None, false, host);
             return;
         }
+        let monospace = style == TextStyle::Monospace && self.host != OmmlRunProperties::None;
         let (bold, italic) = match style {
+            _ if monospace => (false, false),
             TextStyle::Normal => (false, false),
             TextStyle::Bold => (true, false),
             TextStyle::Italic => (false, true),
@@ -1357,6 +1478,7 @@ impl<'a> Emitter<'a> {
                 bold,
                 italic,
                 color: fmt.color,
+                monospace,
                 math_font: false,
             },
         );
@@ -1525,6 +1647,9 @@ impl<'a> Emitter<'a> {
                     if lone {
                         self.text_sign = self.sign_in(ids[i]);
                     }
+                    if i > 0 && self.follows_open_bar(ids[i - 1], ids[i]) {
+                        self.tight_sign = ids[i];
+                    }
                     self.node(ids[i], fmt);
                     // A relation that was the body of an n-ary operator,
                     // written after it.
@@ -1628,6 +1753,55 @@ impl<'a> Emitter<'a> {
         }
         (self.preceded, self.followed) = (preceded, followed);
         self.style = previous_style;
+    }
+
+    /// Whether `id` is a binary operator after `|` or `‖` that opens
+    /// (`\lvert -x\rvert`).
+    fn follows_open_bar(&self, before: NodeId, id: NodeId) -> bool {
+        self.writes_signs_as_text()
+            && matches!(*self.arena.node(before), CompactNode::Symbol(SymbolKind::Open, sid)
+                if matches!(self.arena.str_val(sid), "|" | "\u{2016}"))
+            && matches!(
+                *self.arena.node(id),
+                CompactNode::Symbol(SymbolKind::BinaryOp, _)
+            )
+    }
+
+    /// Whether an operator without space can be normal text in the font of
+    /// mathematics, which Office does not space. It spaces none in a script.
+    fn writes_signs_as_text(&self) -> bool {
+        !self.atom_boxes
+            && self.host != OmmlRunProperties::None
+            && !self.is_script()
+            && !self.in_name
+    }
+
+    /// The operator that is all of an ordinary atom (`\mathord{=}`, and a
+    /// bond of `\ce`), if Office would space it.
+    fn ordinary_sign(&self, id: NodeId) -> Option<&'a str> {
+        let CompactNode::MathAtom {
+            atom_type: MathAtomType::Ord,
+            content,
+        } = *self.arena.node(id)
+        else {
+            return None;
+        };
+        match *self.arena.node(content) {
+            CompactNode::Symbol(kind @ (SymbolKind::BinaryOp | SymbolKind::Relation), sid) => {
+                Some(self.arena.str_val(sid)).filter(|text| is_office_operator(kind, text))
+            },
+            _ => None,
+        }
+    }
+
+    /// `text` in the font of mathematics, but not as mathematics.
+    fn math_font_text(&mut self, text: &str, fmt: Fmt) {
+        let host = Host {
+            color: fmt.color,
+            math_font: true,
+            ..Host::default()
+        };
+        self.run(text, None, None, true, host);
     }
 
     /// Whether the style is that of a script, where TeX and Word set no space
@@ -1986,6 +2160,27 @@ impl<'a> Emitter<'a> {
                     } else {
                         AtomType::Rel
                     });
+                },
+                // A long arrow is normal text.
+                CompactNode::Overscript {
+                    base,
+                    over: label,
+                    movable_limits: false,
+                }
+                | CompactNode::Underscript {
+                    base,
+                    under: label,
+                    movable_limits: false,
+                } if self.stretched_arrow(base, &[label]).is_some() => {
+                    return Some(AtomType::Rel);
+                },
+                CompactNode::UnderOver {
+                    base,
+                    under,
+                    over,
+                    movable_limits: false,
+                } if self.stretched_arrow(base, &[under, over]).is_some() => {
+                    return Some(AtomType::Rel);
                 },
                 _ => return None,
             };
@@ -2862,6 +3057,9 @@ impl<'a> Emitter<'a> {
                     }
                 });
             },
+            CompactNode::Symbol(_, sid) if id == self.tight_sign => {
+                self.math_font_text(self.arena.str_val(sid), fmt);
+            },
             CompactNode::Symbol(kind, sid)
                 if id == self.text_sign && {
                     let text = self.arena.str_val(sid);
@@ -2942,13 +3140,22 @@ impl<'a> Emitter<'a> {
                 movable_limits,
             } => self.over_under(base, under, movable_limits, false, fmt),
             CompactNode::UnderOver {
-                base, under, over, ..
+                base,
+                under,
+                over,
+                movable_limits,
             } => {
                 let style = self.style;
                 self.open("m:limUpp");
                 self.open("m:e");
                 self.open("m:limLow");
-                self.with_style(style, |e| e.arg("m:e", base, fmt));
+                if !movable_limits && let Some(arrow) = self.stretched_arrow(base, &[under, over]) {
+                    self.open("m:e");
+                    self.math_font_text(&arrow, fmt);
+                    self.close("m:e");
+                } else {
+                    self.with_style(style, |e| e.arg("m:e", base, fmt));
+                }
                 self.with_style(style.sub(), |e| e.arg("m:lim", under, fmt));
                 self.close("m:limLow");
                 self.close("m:e");
@@ -3194,10 +3401,20 @@ impl<'a> Emitter<'a> {
                 if array_style {
                     self.loss("OMML output omits TeX outer padding.");
                 }
+                // A `cases` of one column has a second one, without cells.
+                let columns = usize::from(num_cols.max(1));
+                let shown = if !self.atom_boxes && self.arena.cases_environment(id).is_some() {
+                    self.arena
+                        .table_metadata(id)
+                        .and_then(|table| table.row_lengths.iter().copied().max())
+                        .map_or(columns, |widest| usize::from(widest).clamp(1, columns))
+                } else {
+                    columns
+                };
                 self.array(
                     col_aligns,
                     cells,
-                    num_cols,
+                    (columns, shown),
                     add_jot,
                     arraystretch_pct != 100 || col_seps != 0 || row_seps != 0,
                     fmt,
@@ -3241,12 +3458,22 @@ impl<'a> Emitter<'a> {
                 }
                 let background = !self.arena.str_val(bg_color).is_empty();
                 let border = !self.arena.str_val(border_color).is_empty();
+                let shade = self.shade_of(bg_color);
+                if shade.is_some() {
+                    self.loss("OMML boxes have no background color; the text in it was shaded, which reads back without the color");
+                    if !shape.is_framed(background, border) {
+                        let outer = std::mem::replace(&mut self.shade, shade);
+                        self.node(content, fmt);
+                        self.shade = outer;
+                        return;
+                    }
+                }
                 let paint = crate::css_colors::paint::concrete(self.arena.str_val(border_color))
                     .filter(|c| {
                         c.alpha == 255 && self.host != OmmlRunProperties::None && !self.crowded
                     })
                     .map(|c| c.rgb());
-                if background || border && paint.is_none() {
+                if background && shade.is_none() || border && paint.is_none() {
                     self.loss(if paint.is_some() {
                         "OMML boxes have no background color; it was dropped"
                     } else {
@@ -3259,8 +3486,11 @@ impl<'a> Emitter<'a> {
                 // A visible box around a cancellation is one m:borderBox.
                 let (strikes, inner) = self.strike_chain(content);
                 self.open("m:borderBox");
+                let outer = self.shade;
+                self.shade = shade.or(outer);
                 self.box_props([false; 4], strikes, paint.or(fmt.color));
                 self.arg("m:e", inner, fmt);
+                self.shade = outer;
                 self.close("m:borderBox");
             },
             CompactNode::Actuarial { content, .. } => {
@@ -3359,6 +3589,16 @@ impl<'a> Emitter<'a> {
                     ..Host::default()
                 };
                 self.run(",", None, None, true, host);
+            },
+            CompactNode::MathAtom {
+                atom_type: MathAtomType::Ord,
+                ..
+            } if self.writes_signs_as_text()
+                && matches!(fmt.style, None | Some(TextStyle::Normal))
+                && self.ordinary_sign(id).is_some() =>
+            {
+                let sign = self.ordinary_sign(id).unwrap_or_default();
+                self.math_font_text(sign, fmt);
             },
             CompactNode::MathAtom {
                 atom_type: MathAtomType::Ord | MathAtomType::Op,
@@ -3473,7 +3713,7 @@ impl<'a> Emitter<'a> {
         let color = fmt
             .color
             .filter(|_| self.host != OmmlRunProperties::None && !self.crowded);
-        if open != "(" || close != ")" || sep.is_some() || color.is_some() {
+        if open != "(" || close != ")" || sep.is_some() || self.paints(color) {
             self.open("m:dPr");
             if open != "(" {
                 self.char_val("m:begChr", open, "delimiter");
@@ -3614,6 +3854,20 @@ impl<'a> Emitter<'a> {
 
     fn over_under(&mut self, base: NodeId, script: NodeId, movable: bool, top: bool, fmt: Fmt) {
         let style = self.style;
+        if !movable && let Some(arrow) = self.stretched_arrow(base, &[script]) {
+            let (tag, inner) = if top {
+                ("m:limUpp", style.sup())
+            } else {
+                ("m:limLow", style.sub())
+            };
+            self.open(tag);
+            self.open("m:e");
+            self.math_font_text(&arrow, fmt);
+            self.close("m:e");
+            self.with_style(inner, |e| e.arg("m:lim", script, fmt));
+            self.close(tag);
+            return;
+        }
         let (limit_tag, pos) = if top {
             ("m:limUpp", "top")
         } else {
@@ -3681,6 +3935,79 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// The arrow `base` made as long as the longest of its labels, as TeX makes
+    /// `\xrightarrow`: `⎯⎯→` in the font of mathematics is one arrow. The
+    /// object Word has for it (`m:groupChr`) is drawn upside down by Word for
+    /// Windows 2019.
+    fn stretched_arrow(&self, base: NodeId, labels: &[NodeId]) -> Option<String> {
+        if !self.writes_signs_as_text() || self.has_size(base) {
+            return None;
+        }
+        let CompactNode::Symbol(_, sid) = *self.arena.node(base) else {
+            return None;
+        };
+        let mut chars = self.arena.str_val(sid).chars();
+        let arrow = chars.next().filter(|_| chars.as_str().is_empty())?;
+        let label = labels
+            .iter()
+            .map(|&label| self.label_width(label))
+            .max()
+            .unwrap_or_default();
+        arrows::stretched(arrow, label)
+    }
+
+    /// About how wide a label is, in hundredths of the size of the text it is
+    /// beside.
+    fn label_width(&self, label: NodeId) -> u32 {
+        let arena = self.arena;
+        let mut width = 0u32;
+        // Rows nest as deep as the source's groups: walk them without recursion.
+        let mut pending = vec![label];
+        while let Some(id) = pending.pop() {
+            match *arena.node(id) {
+                CompactNode::Number(sid)
+                | CompactNode::Identifier(sid)
+                | CompactNode::Symbol(_, sid)
+                | CompactNode::Text(_, sid)
+                | CompactNode::Operator { name: sid, .. } => {
+                    width = arena
+                        .str_val(sid)
+                        .chars()
+                        .map(arrows::letter_width)
+                        .fold(width, u32::saturating_add);
+                },
+                CompactNode::Space(space) if space.num > 0 => {
+                    width = width.saturating_add((space.as_f64() * 70.0) as u32);
+                },
+                CompactNode::Row(span) | CompactNode::Styled(_, span) => {
+                    pending.extend_from_slice(arena.children(span));
+                },
+                CompactNode::Fenced { content, .. } => {
+                    width = width.saturating_add(50);
+                    pending.extend_from_slice(arena.children(content));
+                },
+                CompactNode::Color { content, .. }
+                | CompactNode::MathAtom { content, .. }
+                | CompactNode::StructuredOperator { content, .. }
+                | CompactNode::Accent { base: content, .. }
+                | CompactNode::Sqrt(content) => pending.push(content),
+                CompactNode::Subscript { base, sub: script }
+                | CompactNode::Superscript { base, sup: script } => {
+                    pending.extend([base, script]);
+                },
+                // The scripts are over each other, and so are the parts of a
+                // fraction: the wider of the two is about as wide as one.
+                CompactNode::SubSup { base, sup, .. } => pending.extend([base, sup]),
+                CompactNode::Fraction { den, .. } => pending.push(den),
+                _ => {},
+            }
+            if width >= arrows::LONGEST_LABEL {
+                break;
+            }
+        }
+        width
+    }
+
     /// Collect the strike flags of a chain of nested `Cancel` nodes
     /// (`[H, V, BLTR, TLBR]`) and return the innermost content.
     fn strike_chain(&self, mut id: NodeId) -> ([bool; 4], NodeId) {
@@ -3732,7 +4059,7 @@ impl<'a> Emitter<'a> {
         &mut self,
         col_aligns: NodeSpan,
         cells: NodeSpan,
-        num_cols: u16,
+        (ncols, shown): (usize, usize),
         add_jot: bool,
         spacing_lost: bool,
         fmt: Fmt,
@@ -3742,8 +4069,8 @@ impl<'a> Emitter<'a> {
             self.loss("OMML output does not preserve array row stretch or rules");
         }
         let cell_ids = arena.children(cells);
-        let ncols = usize::from(num_cols.max(1));
         let aligns = matrix_column_alignments(arena, arena.children(col_aligns), cell_ids, ncols);
+        let shown_aligns = &aligns[..shown.min(aligns.len())];
         let centred = aligns.iter().all(|&a| a == ColumnAlign::Center);
         // Right/left alternating columns are an aligned equation array.
         let aligned = ncols >= 2
@@ -3768,6 +4095,12 @@ impl<'a> Emitter<'a> {
                 self.open("m:e");
                 for (i, &cell) in row.iter().enumerate() {
                     if i > 0 {
+                        // Office sets nothing between two equations beside
+                        // each other, and TeX a space.
+                        if i % 2 == 0 && !self.atom_boxes {
+                            self.buf
+                                .push_str(&format!("<m:r><m:t>{EQUATION_GAP}</m:t></m:r>"));
+                        }
                         self.buf.push_str("<m:r><m:t>&amp;</m:t></m:r>");
                     }
                     if self.has_ampersand(cell) {
@@ -3779,7 +4112,11 @@ impl<'a> Emitter<'a> {
                     self.note_cell_alignment(row, i, column);
                     self.with_style(MathStyle::Text, |e| e.cell_content(cell, fmt));
                 }
-                for _ in row.len()..ncols {
+                for i in row.len()..ncols {
+                    if i > 0 && i % 2 == 0 && !self.atom_boxes {
+                        self.buf
+                            .push_str(&format!("<m:r><m:t>{EQUATION_GAP}</m:t></m:r>"));
+                    }
                     self.buf.push_str("<m:r><m:t>&amp;</m:t></m:r>");
                 }
                 self.close("m:e");
@@ -3793,6 +4130,7 @@ impl<'a> Emitter<'a> {
             // (count is ST_Integer255).
             self.open("m:mPr");
             self.open("m:mcs");
+            let aligns = shown_aligns;
             let mut i = 0;
             while i < aligns.len() {
                 let mut count = 1;
@@ -3831,7 +4169,7 @@ impl<'a> Emitter<'a> {
         }
         for row in cell_ids.chunks(ncols) {
             self.open("m:mr");
-            for (column_index, &cell) in row.iter().enumerate() {
+            for (column_index, &cell) in row.iter().take(shown).enumerate() {
                 let column = aligns
                     .get(column_index)
                     .copied()
@@ -3839,7 +4177,7 @@ impl<'a> Emitter<'a> {
                 self.note_cell_alignment(row, column_index, column);
                 self.with_style(MathStyle::Text, |e| e.cell(cell, fmt));
             }
-            for _ in row.len()..ncols {
+            for _ in row.len()..shown {
                 self.open("m:e");
                 self.close("m:e");
             }
@@ -3921,6 +4259,8 @@ struct Host {
     /// The font of mathematics, for normal text that stands for a part of it.
     /// Without it Word takes the font of the paragraph.
     math_font: bool,
+    /// A font of one width, for `\\texttt`.
+    monospace: bool,
 }
 
 /// Whether a group ends with an n-ary operator without a body
@@ -4223,6 +4563,15 @@ fn is_flat_char(ch: char) -> bool {
         '\u{1D6A8}'..='\u{1D7FF}' => true,
         _ => false,
     }
+}
+
+/// Whether Word slants a sign that TeX sets upright, unless the run is upright.
+/// These are all of the signs that LaTeX has commands for.
+fn is_slanted_by_office(text: &str) -> bool {
+    matches!(
+        text,
+        "\u{2207}" | "\u{24C8}" | "\u{2665}" | "\u{266D}" | "\u{266E}" | "\u{266F}" | "\u{2713}"
+    )
 }
 
 /// Whether Office sets space around a sign as around an operator.

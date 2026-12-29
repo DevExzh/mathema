@@ -109,10 +109,10 @@ fn rt_subsup() {
 #[test]
 fn latex_raisebox_roundtrip_preserves_command() {
     let config = Config::default();
-    let parsed = LatexReader::parse(r"a\raisebox{1em}{b}", &config).unwrap();
+    let parsed = LatexReader::parse(r"a\raisebox{1em}{$b$}", &config).unwrap();
     let output = LatexWriter::write(&parsed.expr, &config).unwrap();
     assert!(
-        output.contains(r"\raisebox{1em}{b}"),
+        output.contains(r"\raisebox{1em}{$b$}"),
         "LaTeX writer should preserve raisebox shift, got: {output}"
     );
     assert_ne!(output, "ab", "raisebox must not serialize as plain content");
@@ -121,9 +121,9 @@ fn latex_raisebox_roundtrip_preserves_command() {
 #[test]
 fn latex_raisebox_optional_extents_are_consumed() {
     let config = Config::default();
-    let parsed = LatexReader::parse(r"\raisebox{1em}[2em][3em]{b}", &config).unwrap();
+    let parsed = LatexReader::parse(r"\raisebox{1em}[2em][3em]{$b$}", &config).unwrap();
     let output = LatexWriter::write(&parsed.expr, &config).unwrap();
-    assert_eq!(output, r"\raisebox{1em}[2em][3em]{b}");
+    assert_eq!(output, r"\raisebox{1em}[2em][3em]{$b$}");
 }
 
 #[test]

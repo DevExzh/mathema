@@ -100,19 +100,26 @@ impl LatexCompactParser {
         ))
     }
 
-    /// `\boxed{…}` and `\fbox{…}`.
+    /// `\boxed{…}`, whose argument is mathematics.
     pub(super) fn parse_boxed<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
-        let (input, arg_id) = self.parse_required_group(input)?;
+        let (input, content) = self.parse_required_group(input)?;
+        Ok((input, self.frame(content)))
+    }
+
+    /// `\fbox{…}`, whose argument is text.
+    pub(super) fn parse_fbox<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
+        let (input, content) = self.parse_box_text(input)?;
+        Ok((input, self.frame(content)))
+    }
+
+    fn frame(&mut self, content: NodeId) -> NodeId {
         let empty_sid = self.arena.push_str("");
-        Ok((
-            input,
-            self.arena.push_node(CompactNode::Boxed {
-                content: crate::ast::atoms::ungroup_brace_label(&self.arena, arg_id),
-                bg_color: empty_sid,
-                border_color: empty_sid,
-                shape: BoxShape::Framed,
-            }),
-        ))
+        self.arena.push_node(CompactNode::Boxed {
+            content: crate::ast::atoms::ungroup_brace_label(&self.arena, content),
+            bg_color: empty_sid,
+            border_color: empty_sid,
+            shape: BoxShape::Framed,
+        })
     }
 
     /// The math class commands `\mathop`, `\mathrel`, … `\mathinner`.

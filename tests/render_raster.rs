@@ -34,7 +34,7 @@ fn fraction_png() {
 
 #[test]
 fn png_raisebox_renders() {
-    let result = from_latex(r"\frac{a}{a\raisebox{0.5em}{b}}").unwrap();
+    let result = from_latex(r"\frac{a}{a\raisebox{0.5em}{$b$}}").unwrap();
     let png = result.to_png().unwrap();
     assert_eq!(&png[..4], b"\x89PNG");
     assert!(
@@ -1440,7 +1440,7 @@ fn png_fraction_taller_than_simple() {
 #[test]
 fn png_raisebox_increases_height_without_excess_width() {
     let (plain_width, plain_height) = png_dimensions(r"\frac{a}{ab}");
-    let (raised_width, raised_height) = png_dimensions(r"\frac{a}{a\raisebox{0.5em}{b}}");
+    let (raised_width, raised_height) = png_dimensions(r"\frac{a}{a\raisebox{0.5em}{$b$}}");
 
     assert!(
         raised_height > plain_height,

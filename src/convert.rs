@@ -2164,14 +2164,14 @@ mod tests {
     fn one_shot_diagnostics_combine_reader_and_writer_phases() {
         let config = Config::default().with_strictness(crate::error::Strictness::Lenient);
         let plain = convert_with(
-            r"\unknowncommand\colorbox{red}{x}",
+            r"\unknowncommand\colorbox{red}{$x$}",
             Format::LaTeX,
             Format::UnicodeMath,
             &config,
         )
         .unwrap();
         let (diagnostic, diagnostics) = convert_with_config_and_diagnostics(
-            r"\unknowncommand\colorbox{red}{x}",
+            r"\unknowncommand\colorbox{red}{$x$}",
             Format::LaTeX,
             Format::UnicodeMath,
             &config,
@@ -2192,7 +2192,7 @@ mod tests {
         );
 
         let (_, unicode_losses) =
-            convert_with_diagnostics(r"\colorbox{red}{x}", Format::LaTeX, Format::UnicodeMath)
+            convert_with_diagnostics(r"\colorbox{red}{$x$}", Format::LaTeX, Format::UnicodeMath)
                 .unwrap();
         assert_eq!(
             unicode_losses
@@ -3114,7 +3114,7 @@ mod tests {
     #[cfg(feature = "render")]
     #[test]
     fn colorbox_renders_with_fill() {
-        let result = from_latex(r"\colorbox{teal}{B}").unwrap();
+        let result = from_latex(r"\colorbox{teal}{$B$}").unwrap();
         let svg = result.to_svg().unwrap();
         assert!(
             svg.contains(r#"fill="teal""#),
@@ -3125,7 +3125,7 @@ mod tests {
     #[cfg(feature = "render")]
     #[test]
     fn fcolorbox_renders_with_fill_and_border() {
-        let result = from_latex(r"\fcolorbox{blue}{red}{C}").unwrap();
+        let result = from_latex(r"\fcolorbox{blue}{red}{$C$}").unwrap();
         let svg = result.to_svg().unwrap();
         assert!(
             svg.contains(r#"fill="red""#),

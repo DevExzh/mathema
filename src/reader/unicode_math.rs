@@ -69,6 +69,8 @@ pub(crate) fn is_literal_operator(c: char) -> bool {
             | '│' | '║'
             // An explicit fence side's mark as a character of its own.
             | '├' | '┤'
+            // The matrix sign, which as a character is `\blacksquare`.
+            | '■'
     )
 }
 
@@ -4284,7 +4286,8 @@ fn reads_glyph_run(source: &str, run: &str) -> bool {
 /// combining mark, which the reader takes as math, never as text.
 fn known_not_text(c: char) -> bool {
     // An ASCII character is answered by the reader (`[` alone is text).
-    !c.is_ascii() && crate::unicode::symbols::mapped_symbol_kind(c).is_some()
+    // The matrix sign with no matrix after it is text.
+    !c.is_ascii() && c != '■' && crate::unicode::symbols::mapped_symbol_kind(c).is_some()
         || c.is_alphabetic()
         || c.is_whitespace()
         || matches!(c, '\u{300}'..='\u{36F}' | '\u{20D0}'..='\u{20FF}')

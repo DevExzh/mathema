@@ -67,6 +67,34 @@ pub(super) fn argument(input: &str) -> IResult<&str, &str> {
     .ok_or_else(|| invalid(input))
 }
 
+/// Whether `raw` has only what LaTeX takes in text: no script and no command
+/// but those of text, outside its inline mathematics.
+fn is_box_text(raw: &str) -> bool {
+    let mut rest = raw;
+    while let Some((after, token)) = split_token(rest) {
+        rest = match token {
+            "$" | r"\(" => match math_end(after, if token == "$" { "$" } else { r"\)" }) {
+                Ok((after, _)) => after,
+                Err(_) => return false,
+            },
+            "^" | "_" | "&" | "#" | r"\\" => return false,
+            _ => {
+                let word = token
+                    .strip_prefix('\\')
+                    .filter(|name| name.starts_with(|ch: char| ch.is_ascii_alphabetic()));
+                if let Some(name) = word
+                    && text_style(name).is_none()
+                    && !matches!(name, "text" | "mbox" | "hbox")
+                {
+                    return false;
+                }
+                after
+            },
+        };
+    }
+    true
+}
+
 fn nested_text_style(outer: TextStyle, name: &str, requested: TextStyle) -> TextStyle {
     use TextStyle::*;
     if matches!(name, "text" | "mbox" | "hbox") {
@@ -120,7 +148,17 @@ impl LatexCompactParser {
             }
             return Ok((rest, self.flatten_single(&nodes)));
         }
-        self.parse_required_group(input)
+        self.parse_box_text(input)
+    }
+
+    /// The argument of a box that LaTeX sets as text. One that is an error as
+    /// text (`\fbox{x^2}`) is read as mathematics.
+    pub(super) fn parse_box_text<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {
+        if argument(input).is_ok_and(|(_, raw)| is_box_text(raw)) {
+            self.parse_text(input, TextStyle::Normal)
+        } else {
+            self.parse_required_group(input)
+        }
     }
 
     pub(super) fn parse_hbox_argument<'a>(&mut self, input: &'a str) -> IResult<&'a str, NodeId> {

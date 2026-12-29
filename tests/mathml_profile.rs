@@ -217,7 +217,7 @@ fn standard_profile_validates_with_external_mathml_schema() {
     let latex_sources = [
         r"\boxed{\frac{a_1}{b^2}}",
         r"\colorbox{#f00}{x^2}+\color{blue}{\frac{a}{b}}",
-        r"\colorbox{#ff0000}{x}+\fcolorbox{blue}{red}{y}",
+        r"\colorbox{#ff0000}{$x$}+\fcolorbox{blue}{red}{$y$}",
         r"\begin{smallmatrix}a&\color{red}{b}\\c&d\end{smallmatrix}",
     ];
     let mathml_sources = [

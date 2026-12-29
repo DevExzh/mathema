@@ -1779,7 +1779,7 @@ fn svg_rule_heap_ast_renders_rectangle() {
 #[test]
 fn svg_raisebox_changes_vertical_layout() {
     let plain = latex_to_svg("ab");
-    let raised = latex_to_svg(r"a\raisebox{1em}{b}");
+    let raised = latex_to_svg(r"a\raisebox{1em}{$b$}");
     assert_valid_svg(&plain, "plain ab");
     assert_valid_svg(&raised, "raised b");
     assert_ne!(
@@ -1790,7 +1790,7 @@ fn svg_raisebox_changes_vertical_layout() {
 
 #[test]
 fn svg_raisebox_moves_raised_glyph_up() {
-    let raised = latex_to_svg(r"a\raisebox{1em}{b}");
+    let raised = latex_to_svg(r"a\raisebox{1em}{$b$}");
     assert_valid_svg(&raised, "raised b");
 
     let y_values = text_y_values(&raised);
@@ -1807,7 +1807,7 @@ fn svg_raisebox_moves_raised_glyph_up() {
 #[test]
 fn svg_raisebox_compact_arena_matches_heap() {
     let config = Config::default();
-    let parsed = LatexReader::parse_compact(r"a\raisebox{1em}{b}", &config).unwrap();
+    let parsed = LatexReader::parse_compact(r"a\raisebox{1em}{$b$}", &config).unwrap();
     let options = RenderOptions::default();
     let heap_svg = render_to_svg_text_compact(&parsed.expr, &options).unwrap();
     let mut layout_arena = LayoutArena::new();
@@ -1824,8 +1824,8 @@ fn svg_raisebox_compact_arena_matches_heap() {
 
 #[test]
 fn svg_raisebox_optional_extents_override_layout_bounds() {
-    let normal = latex_to_svg(r"a\raisebox{0em}{b}");
-    let explicit = latex_to_svg(r"a\raisebox{0em}[3em][2em]{b}");
+    let normal = latex_to_svg(r"a\raisebox{0em}{$b$}");
+    let explicit = latex_to_svg(r"a\raisebox{0em}[3em][2em]{$b$}");
     assert_valid_svg(&normal, "normal raisebox");
     assert_valid_svg(&explicit, "explicit raisebox extents");
 
@@ -1840,7 +1840,7 @@ fn svg_raisebox_optional_extents_override_layout_bounds() {
 #[test]
 fn svg_raisebox_heap_negative_shift_expands_depth() {
     let plain = render_latex("ab");
-    let lowered = render_latex(r"a\raisebox{-1em}{b}");
+    let lowered = render_latex(r"a\raisebox{-1em}{$b$}");
     assert_valid_svg(&plain, "plain ab");
     assert_valid_svg(&lowered, "lowered b");
 

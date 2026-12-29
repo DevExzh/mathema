@@ -26,7 +26,7 @@ fn heap_and_arena_are_drawn_alike() {
         r"\sin x+\text{abc}+\textit{diff}+12.5",
         r"\text{∫x}",
         r"\left(\frac{a}{b}\right)+\sqrt[3]{x}",
-        r"\boxed{x}+\colorbox{yellow}{y}+\fcolorbox{red}{blue}{z}",
+        r"\boxed{x}+\colorbox{yellow}{$y$}+\fcolorbox{red}{blue}{$z$}",
         r"\mathbb{\hat{I}}+\pmb{\frac{x^2}{x_1}}+\mathcal{\frac{A}{B}}",
         r"\hat f+\vec V+\bar M+\int_a^b f",
     ] {

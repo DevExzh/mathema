@@ -480,7 +480,7 @@ fn color_arguments_are_inert() {
         r"\begin{array}{c}\cellcolor{\input{a}}x\end{array}",
         r"\textcolor{\input{pwn}}{x}",
         r"\color{\input{pwn}}x",
-        r"\definecolor{a}{rgb}{\input{pwn}}\colorbox{a}{x}",
+        r"\definecolor{a}{rgb}{\input{pwn}}\colorbox{a}{$x$}",
         r"\rowcolors{1}{\input{a}}{\input{a}}\begin{array}{c}x\end{array}",
         r"\begin{array}{>{\columncolor{\input{a}}}c}x\end{array}",
     ] {
@@ -494,7 +494,7 @@ fn color_arguments_are_inert() {
         let defined = input.contains("definecolor");
         assert!(defined || !lost.is_empty(), "{input}: {latex}");
     }
-    let (latex, lost) = mathema::from_latex(r"\fcolorbox{red}{#ff0000}{x}")
+    let (latex, lost) = mathema::from_latex(r"\fcolorbox{red}{#ff0000}{$x$}")
         .unwrap()
         .to_latex_with_diagnostics()
         .unwrap();
@@ -515,7 +515,7 @@ fn dropped_colors_leave_a_stable_expression() {
         (r"x^\textcolor{a=b}{22}", r"x^{22}"),
         (r"\textcolor{a=b}{\lim}_x", r"{\lim}_x"),
         (
-            r"\frac{\textcolor{a=b}{x}}{\colorbox{a=b}{y}}",
+            r"\frac{\textcolor{a=b}{x}}{\colorbox{a=b}{$y$}}",
             r"\frac{x}{y}",
         ),
         (
@@ -527,12 +527,12 @@ fn dropped_colors_leave_a_stable_expression() {
             r"\begin{array}{c}\cellcolor{a=b}x\end{array}",
             r"\begin{array}{c} x \end{array}",
         ),
-        (r"\colorbox{my_c}{x}", r"\colorbox{my_c}{$x$}"),
+        (r"\colorbox{my_c}{$x$}", r"\colorbox{my_c}{$x$}"),
         (
             r"\textcolor{red!30!ForestGreen}{x}",
             r"\textcolor{red!30!ForestGreen}{x}",
         ),
-        (r"\colorbox{red!!+}{x}", r"\colorbox{red!!+}{$x$}"),
+        (r"\colorbox{red!!+}{$x$}", r"\colorbox{red!!+}{$x$}"),
     ] {
         let read = mathema::from_latex(input).unwrap();
         assert_eq!(read.to_latex().unwrap(), latex, "{input}");
@@ -2899,7 +2899,7 @@ fn multibyte_characters_anywhere() {
         r"\definecolor{f}{RGB}{1,2,3}\color{f!50!blue}x\textcolor[rgb]{1,0,0}{y}",
         r"\begin{array}{|l*{2}{r@{x}c}>{\columncolor{red}}p{1cm}:}a&b\\[2pt]\cline{1-2}\end{array}",
         r"\begin{empheq}[left=\{,right=\}]{align}a&=b\end{empheq}",
-        r"\rule[1em]{2em}{3pt}\raisebox{1em}{x}\hspace*{1cm}\kern-2mu\genfrac(]{0pt}{1}{a}{b}",
+        r"\rule[1em]{2em}{3pt}\raisebox{1em}{$x$}\hspace*{1cm}\kern-2mu\genfrac(]{0pt}{1}{a}{b}",
         r#"\char"41\char`\a\char'101\verb|a b|\text{\char`\x \'e\"{o}\c{c}\v s}"#,
         r"\newcommand{\f}[2][d]{#1x#2}\f[q]{r}\def\a#1.#2{#1}\a b.c\let\x=y",
         r"\sqrt[3]{x}\left<\frac12\middle/\right>\Bigm|\xrightarrow[b]{a}\prescript{a}{b}{c}",

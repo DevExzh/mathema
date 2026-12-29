@@ -204,7 +204,7 @@ const ROWS: &[Row] = &[
             dropped("could not resolve the color value", "not a color"),
             dropped("colour value could not be resolved", "not a color"),
             dropped("the color not a color was dropped", "not a color")] },
-    Row { construct: "Box background and border colour", source: Source::Latex(r"\colorbox{yellow}{x}"),
+    Row { construct: "Box background and border colour", source: Source::Latex(r"\colorbox{yellow}{$x$}"),
         cells: [K, K, K, dropped("boxes have no background or border color", "yellow"),
             dropped("cannot represent box colours", "yellow"), dropped("drops background/border color", "yellow")] },
     // ── Fonts and variants ──
@@ -314,7 +314,7 @@ const ROWS: &[Row] = &[
     Row { construct: "Atom spacing class", source: Source::Latex(r"a\mathrel{x}b"),
         cells: [K, dropped(ATOM_CLASS, "\\mathrel"), dropped(ATOM_CLASS, "\\mathrel"), dropped(ATOM_CLASS, "\\mathrel"),
             dropped("does not keep math atom classes", "\\mathrel"), dropped(ATOM_CLASS, "\\mathrel")] },
-    Row { construct: "Raised box", source: Source::Latex(r"\raisebox{1em}{x}"),
+    Row { construct: "Raised box", source: Source::Latex(r"\raisebox{1em}{$x$}"),
         cells: [K, dropped(RAISEBOX, "\\raisebox"), dropped(RAISEBOX, "\\raisebox"), dropped(RAISEBOX, "\\raisebox"),
             dropped("cannot represent a raised or lowered box", "\\raisebox"), dropped(RAISEBOX, "\\raisebox")] },
     Row { construct: "Phantom", source: Source::Latex(r"\phantom{x}y"),

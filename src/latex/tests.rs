@@ -3925,8 +3925,8 @@ fn empheq_innerbox_key_and_empheqset_accepted() {
 #[test]
 fn colorbox_optional_model_resolves() {
     use crate::convert::from_latex;
-    // \colorbox[rgb]{1,0,0}{x} — optional model must parse and resolve to red.
-    let mathml = from_latex(r"\colorbox[rgb]{1,0,0}{x}")
+    // \colorbox[rgb]{1,0,0}{$x$} — optional model must parse and resolve to red.
+    let mathml = from_latex(r"\colorbox[rgb]{1,0,0}{$x$}")
         .unwrap()
         .to_mathml()
         .unwrap();
@@ -3934,8 +3934,8 @@ fn colorbox_optional_model_resolves() {
         mathml.contains("mathbackground=\"#ff0000"),
         "expected red background from rgb model, got:\n{mathml}"
     );
-    // \fcolorbox[RGB]{0,0,255}{255,255,0}{z} — both specs use the model.
-    let m2 = from_latex(r"\fcolorbox[RGB]{0,0,255}{255,255,0}{z}")
+    // \fcolorbox[RGB]{0,0,255}{255,255,0}{$z$} — both specs use the model.
+    let m2 = from_latex(r"\fcolorbox[RGB]{0,0,255}{255,255,0}{$z$}")
         .unwrap()
         .to_mathml()
         .unwrap();
@@ -5202,7 +5202,7 @@ fn color_arguments_are_read_to_their_matching_brace() {
     // Balanced nesting parses; the braced name is not a color.
     for (input, expected) in [
         (r"\textcolor{{red}}{x}", "x"),
-        (r"\colorbox{{red}}{x}", "x"),
+        (r"\colorbox{{red}}{x}", r"\text{x}"),
     ] {
         let out = crate::convert(input, crate::Format::LaTeX, crate::Format::LaTeX).unwrap();
         assert_eq!(out, expected, "{input}");
@@ -5213,7 +5213,7 @@ fn color_arguments_are_read_to_their_matching_brace() {
         r"\begin{array}{>{\columncolor{{}c}}c} a\end{array}",
         r"\begin{array}{>{\columncolor[rgb]{{}1,0,0}}c} a\end{array}",
         r"\begin{array}{>{\columncolor{yellow}}c} a\end{array}",
-        r"\hspace{1em}x\rule{1em}{2em}\raisebox{1pt}{y}",
+        r"\hspace{1em}x\rule{1em}{2em}\raisebox{1pt}{$y$}",
         r"\begin{alignedat}{2} a&=b & c&=d \end{alignedat}",
         r"\begin{alignedat}{{2}} a&=b \end{alignedat}",
     ] {
@@ -5242,17 +5242,17 @@ fn xymatrix_label_with_multibyte_control_symbol_does_not_panic() {
 #[test]
 fn color_spec_ending_in_control_space_round_trips() {
     // Such text is no color and is dropped. Fuzz-found: trimming the color
-    // spec `a\ ` to `a\` left a dangling backslash, so the written `\colorbox{a\}{J}` escaped its own closing
+    // spec `a\ ` to `a\` left a dangling backslash, so the written `\colorbox{a\}{$J$}` escaped its own closing
     // brace and could not be read back.
     let config = Config::default();
     for (input, expected) in [
-        (r"\colorbox{a\ }J", "J"),
-        (r"\colorbox[rgb]{a\ }J", "J"),
-        (r"\colorbox{a!\ }J", "J"),
-        (r"\fcolorbox{a\ }{\ }J", r"\boxed{J}"),
-        ("\\colorbox{a\\\t}J", "J"),
-        (r"\colorbox{a\\ }J", "J"),
-        ("\\colorbox{a\\\u{3000}}J", "J"),
+        (r"\colorbox{a\ }J", r"\text{J}"),
+        (r"\colorbox[rgb]{a\ }J", r"\text{J}"),
+        (r"\colorbox{a!\ }J", r"\text{J}"),
+        (r"\fcolorbox{a\ }{\ }J", r"\boxed{\text{J}}"),
+        ("\\colorbox{a\\\t}J", r"\text{J}"),
+        (r"\colorbox{a\\ }J", r"\text{J}"),
+        ("\\colorbox{a\\\u{3000}}J", r"\text{J}"),
         (
             r"\begin{array}{c}\cellcolor{a\ }b\end{array}",
             r"\begin{array}{c} \mathord{b} \end{array}",
@@ -5265,7 +5265,10 @@ fn color_spec_ending_in_control_space_round_trips() {
             r"\rowcolors{1}{a\ }{blue}\begin{array}{c}b\\c\end{array}",
             r"\begin{array}{c} \mathord{b} \\ \cellcolor{blue} c \end{array}",
         ),
-        ("\\colorbox{x\\colorbox{Zb%:\r\n[\u{c}1\\rm\t}*J\\\t}J", "J"),
+        (
+            "\\colorbox{x\\colorbox{Zb%:\r\n[\u{c}1\\rm\t}*J\\\t}J",
+            r"\text{J}",
+        ),
     ] {
         let mut r1 = LatexReader::parse_compact(input, &config).unwrap();
         normalize_compact_expr(&mut r1.expr).unwrap();
@@ -5285,19 +5288,19 @@ fn color_names_with_a_control_space_are_defined_and_looked_up_alike() {
     // lookup uses, so `a\ ` names the defined color rather than itself.
     for (input, expected) in [
         (
-            r"\definecolor{a\ }{rgb}{1,0,0}\colorbox{a\ }{J}",
+            r"\definecolor{a\ }{rgb}{1,0,0}\colorbox{a\ }{$J$}",
             r"\colorbox{#ff0000}{$J$}",
         ),
         (
-            r"\colorlet{c\ }{red}\colorbox{c\ }{J}",
+            r"\colorlet{c\ }{red}\colorbox{c\ }{$J$}",
             r"\colorbox{#ff0000}{$J$}",
         ),
         (
-            r"\colorlet{c\ }{red}\colorbox{c\ !50}{J}",
+            r"\colorlet{c\ }{red}\colorbox{c\ !50}{$J$}",
             r"\colorbox{#ff8080}{$J$}",
         ),
         (
-            r"\definecolor{q}{rgb}{1,0,0}\colorbox{ q }{J}",
+            r"\definecolor{q}{rgb}{1,0,0}\colorbox{ q }{$J$}",
             r"\colorbox{#ff0000}{$J$}",
         ),
     ] {
@@ -5326,7 +5329,7 @@ fn color_with_an_unresolved_model_resolves_like_a_named_color() {
 fn box_color_with_verbatim_comment_round_trips() {
     // Fuzz-found: the `%` inside `\verb` hid the frame color, and writing
     // the background alone exposed `\newcommand` to the preprocessor.
-    let input = r"\fcolorbox{\verb|%}{\newcommand\left}{x}";
+    let input = r"\fcolorbox{\verb|%}{\newcommand\left}{$x$}";
     let first = crate::convert(input, crate::Format::LaTeX, crate::Format::LaTeX).unwrap();
     let second = crate::convert(&first, crate::Format::LaTeX, crate::Format::LaTeX)
         .unwrap_or_else(|e| panic!("{first:?} does not re-parse: {e}"));

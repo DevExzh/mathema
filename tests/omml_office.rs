@@ -1620,3 +1620,158 @@ fn a_mark_below_is_an_accent_only_under_a_flat_base() {
     assert!(script("x").contains("<m:acc>"));
     assert!(script(r"\frac{a}{b}").contains("<m:groupChr>"));
 }
+
+/// Every form here was drawn by Word and compared with pdfLaTeX.
+#[test]
+fn signs_and_text_are_as_in_tex() {
+    let word = OmmlOptions::default().with_run_properties(OmmlRunProperties::WordprocessingMl);
+    let math_text = |text: &str| {
+        format!(
+            "<m:r><m:rPr><m:nor/></m:rPr><w:rPr><w:rFonts w:ascii=\"Cambria Math\" w:hAnsi=\"Cambria Math\"/></w:rPr><m:t>{text}</m:t></m:r>"
+        )
+    };
+    let upright =
+        |text: &str| format!("<m:r><m:rPr><m:sty m:val=\"p\"/></m:rPr><m:t>{text}</m:t></m:r>");
+    let bold =
+        |text: &str| format!("<m:r><m:rPr><m:sty m:val=\"b\"/></m:rPr><m:t>{text}</m:t></m:r>");
+    for (source, part) in [
+        (r"a\bullet b", "<m:r><m:t>•</m:t></m:r>".to_owned()),
+        (r"\blacksquare", "<m:r><m:t>■</m:t></m:r>".to_owned()),
+        (r"\diamondsuit", "<m:r><m:t>♢</m:t></m:r>".to_owned()),
+        (r"\heartsuit", "<m:r><m:t>♡</m:t></m:r>".to_owned()),
+        (
+            r"\bigstar",
+            "<m:r><m:rPr><m:nor/></m:rPr><m:t>★</m:t></m:r>".to_owned(),
+        ),
+        (r"\nabla f", upright("∇")),
+        (r"\sharp", upright("♯")),
+        (r"\checkmark", upright("✓")),
+        (r"\boldsymbol{\nabla}", bold("∇")),
+        (r"\boldsymbol{\Gamma}", bold("Γ")),
+        (r"a{+}b", math_text("+")),
+        (r"\ce{C-C}", math_text("−")),
+        (r"\lvert -x\rvert", math_text("−")),
+        (r"\xrightarrow{abcd}", math_text("⎯⎯→")),
+        (r"\xleftarrow[abcd]{}", math_text("←⎯⎯")),
+        (r"\xRightarrow{abcd}", math_text("⟹")),
+        (r"\xrightarrow{f}", "<m:r><m:t>→</m:t></m:r>".to_owned()),
+        (
+            r"\texttt{ab}",
+            "<w:rFonts w:ascii=\"Consolas\" w:hAnsi=\"Consolas\"/></w:rPr><m:t>ab</m:t>".to_owned(),
+        ),
+    ] {
+        let parsed = from_latex(source).unwrap();
+        let (omml, _) = parsed.to_omml_with_options(&word).unwrap();
+        assert!(omml.contains(&part), "{source}: {omml}");
+        check_schema(&omml);
+        // Reading it back and writing it again changes nothing.
+        let back = from_omml(&omml).unwrap();
+        assert!(back.diagnostics().is_empty(), "{source}: {omml}");
+        let (again, _) = back.to_omml_with_options(&word).unwrap();
+        assert_eq!(again, omml, "{source}");
+    }
+    // Scripts have no space around an operator, and no long arrow.
+    let (omml, _) = from_latex(r"x^{a{+}b\xrightarrow{abcd}c}")
+        .unwrap()
+        .to_omml_with_options(&word)
+        .unwrap();
+    assert!(!omml.contains("m:nor"), "{omml}");
+}
+
+/// The read-back of the forms that only Word needs is the source.
+#[test]
+fn signs_and_text_read_back() {
+    let word = OmmlOptions::default().with_run_properties(OmmlRunProperties::WordprocessingMl);
+    for source in [
+        r"a\bullet b",
+        r"\bigstar",
+        r"\nabla",
+        r"\boldsymbol{\nabla}",
+        r"\texttt{ab}",
+        r"a\mathord{+}b",
+        r"\overset{abcd}{\rightarrow}",
+        r"\underset{abcd}{\leftrightarrow}",
+        r"\overset{abcd}{\Rightarrow}",
+    ] {
+        let parsed = from_latex(source).unwrap();
+        let (omml, _) = parsed.to_omml_with_options(&word).unwrap();
+        let back = from_omml(&omml).unwrap();
+        assert_eq!(
+            back.to_latex().unwrap(),
+            parsed.to_latex().unwrap(),
+            "{omml}"
+        );
+    }
+}
+
+/// Word gives the background of the first run to the whole formula.
+#[test]
+fn boxes_are_shaded_in_word() {
+    let word = OmmlOptions::default().with_run_properties(OmmlRunProperties::WordprocessingMl);
+    let write = |source: &str| {
+        let (omml, diagnostics) = from_latex(source)
+            .unwrap()
+            .to_omml_with_options(&word)
+            .unwrap();
+        check_schema(&omml);
+        assert!(
+            diagnostics.iter().any(|d| d.message.contains("was shaded")),
+            "{source}: {diagnostics:?}"
+        );
+        omml
+    };
+    const SHADE: &str = "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"FFFF00\"/>";
+    const EMPTY: &str = "<m:r><m:t>\u{200B}</m:t></m:r>";
+    let alone = write(r"\colorbox{yellow}{$x$}");
+    assert_eq!(alone.matches(SHADE).count(), 1, "{alone}");
+    assert!(
+        !alone.contains(EMPTY) && !alone.contains("m:borderBox"),
+        "{alone}"
+    );
+    let first = write(r"\colorbox{yellow}{$-x$}+a");
+    assert!(
+        first.contains(&format!("{EMPTY}<m:r><m:rPr><m:nor/>")),
+        "{first}"
+    );
+    assert_eq!(
+        from_omml(&first).unwrap().to_latex().unwrap(),
+        from_latex("{-}x+a").unwrap().to_latex().unwrap()
+    );
+    let later = write(r"a+\colorbox{yellow}{$x$}");
+    assert!(!later.contains(EMPTY), "{later}");
+    // The signs of objects are on the background, too.
+    let sign = write(r"\colorbox{yellow}{$\sqrt{x}$}");
+    assert!(
+        sign.contains(&format!("<m:ctrlPr><w:rPr>{SHADE}</w:rPr></m:ctrlPr>")),
+        "{sign}"
+    );
+    let frame = write(r"\fcolorbox{red}{yellow}{$x$}");
+    assert!(
+        frame.contains("m:borderBox") && frame.contains(SHADE),
+        "{frame}"
+    );
+}
+
+#[test]
+fn columns_are_apart_as_in_tex() {
+    let word = OmmlOptions::default().with_run_properties(OmmlRunProperties::WordprocessingMl);
+    let source = r"\begin{aligned}a&=b&c&=d\\e&=f&g&=h\end{aligned}";
+    let parsed = from_latex(source).unwrap();
+    let (omml, _) = parsed.to_omml_with_options(&word).unwrap();
+    assert_eq!(
+        omml.matches("<m:r><m:t>\u{2003}</m:t></m:r><m:r><m:t>&amp;</m:t></m:r>")
+            .count(),
+        2,
+        "{omml}"
+    );
+    assert!(!parsed.to_omml().unwrap().contains('\u{2003}'));
+    let back = from_omml(&omml).unwrap().to_latex().unwrap();
+    assert!(back.contains("a & = b & c & = d"), "{back}");
+    // `cases` with one column has no empty second one beside its brace.
+    let (omml, _) = from_latex(r"\begin{rcases}a\\b\end{rcases}")
+        .unwrap()
+        .to_omml_with_options(&word)
+        .unwrap();
+    assert!(omml.contains("<m:count m:val=\"1\"/>"), "{omml}");
+    assert_eq!(omml.matches("<m:e>").count(), 3, "{omml}");
+}

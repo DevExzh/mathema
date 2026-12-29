@@ -33,6 +33,7 @@ use crate::error::{
 };
 use crate::reader::Reader as MathReader;
 use crate::unicode::fonts::{is_lone_greek_capital, italic_greek_capitals};
+use crate::writer::omml::arrows::unstretched;
 
 /// Transitional and Strict (ISO/IEC 29500) namespace URIs of the math markup.
 const MATH_NAMESPACES: [&str; 2] = [
@@ -395,10 +396,20 @@ struct HostRunProps {
     size: Option<u32>,
     /// The name of the property that sets the font to [`MATH_FONT`].
     math_font: Option<String>,
+    /// The name of the property that sets the font to one of a typewriter.
+    monospace: Option<String>,
 }
 
 /// The font that Office sets mathematics in.
 pub(crate) const MATH_FONT: &str = "Cambria Math";
+
+/// The font the writer sets `\texttt` in.
+pub(crate) const MONOSPACE_FONT: &str = "Consolas";
+
+/// Whether a font of normal text is one of a typewriter that Office has.
+fn is_monospace_font(name: &str) -> bool {
+    matches!(name, MONOSPACE_FONT | "Courier New")
+}
 
 impl HostRunProps {
     fn text_style(&self) -> TextStyle {
@@ -628,6 +639,8 @@ struct Parser<'i> {
     source_ranges: bool,
     event_start: usize,
     strict: bool,
+    /// Whether a run of the equation has a background (`w:shd`).
+    shaded: bool,
     split_arenas: bool,
     /// Maximum nodes for the complete parse, including all paragraph
     /// equations when arenas are split.
@@ -760,6 +773,7 @@ impl<'i> Parser<'i> {
             source_ranges: config.source_ranges,
             event_start: 0,
             strict: config.strictness == Strictness::Strict,
+            shaded: false,
             split_arenas,
             max_nodes: config.max_nodes,
             nodes_created: 0,
@@ -1333,6 +1347,14 @@ impl<'i> Parser<'i> {
     }
 
     fn end_equation(&mut self, doc: &mut Document) {
+        // The writer's empty run before a shaded box.
+        if std::mem::take(&mut self.shaded)
+            && let Some(eq) = doc.equations.last_mut()
+            && eq.ids.len() > 1
+            && is_empty_argument(&self.arena, eq.ids[0])
+        {
+            eq.ids.remove(0);
+        }
         if self.split_arenas
             && let Some(eq) = doc.equations.last_mut()
             && let Some(outer) = eq.arena.take()
@@ -1999,12 +2021,20 @@ impl<'i> Parser<'i> {
                     };
                 },
                 local => {
-                    let math_font = local == "rFonts"
-                        && self.attr(&child, "ascii")?.as_deref() == Some(MATH_FONT);
+                    self.shaded |= local == "shd";
+                    let font = if local == "rFonts" {
+                        self.attr(&child, "ascii")?
+                    } else {
+                        None
+                    };
+                    let math_font = font.as_deref() == Some(MATH_FONT);
+                    let monospace = font.as_deref().is_some_and(is_monospace_font);
                     let name = child.qname().to_owned();
                     self.skip()?;
                     if math_font {
                         host.math_font = Some(name);
+                    } else if monospace {
+                        host.monospace = Some(name);
                     } else {
                         self.drop_host_property(&format!("<{name}>"));
                     }
@@ -2056,13 +2086,19 @@ impl<'i> Parser<'i> {
                     }
                 }
             } else {
-                let math_font = child.ns == Ns::Dml
-                    && child.local() == "latin"
-                    && self.attr(&child, "typeface")?.as_deref() == Some(MATH_FONT);
+                let font = if child.ns == Ns::Dml && child.local() == "latin" {
+                    self.attr(&child, "typeface")?
+                } else {
+                    None
+                };
+                let math_font = font.as_deref() == Some(MATH_FONT);
+                let monospace = font.as_deref().is_some_and(is_monospace_font);
                 let name = child.qname().to_owned();
                 self.skip()?;
                 if math_font {
                     host.math_font = Some(name);
+                } else if monospace {
+                    host.monospace = Some(name);
                 } else {
                     self.drop_host_property(&format!("<{name}>"));
                 }
@@ -2079,14 +2115,25 @@ impl<'i> Parser<'i> {
         out: &mut Ids,
     ) -> Result<()> {
         // Normal text in the font of mathematics is the writer's comma that is
-        // no punctuation mark (`{,}`) or its number that starts with its point.
-        // Word would space both in a math run.
+        // no punctuation mark (`{,}`), its number that starts with its point or
+        // its operator that is an ordinary atom, which Word would space in a
+        // math run, or an arrow as long as its label.
+        let arrow = unstretched(text);
         let math = props.nor
             && host.math_font.is_some()
             && host.text_style() == TextStyle::Normal
-            && (text == "," || is_point_number(text));
+            && (text == ","
+                || is_point_number(text)
+                || arrow.is_some()
+                || lone_operator_kind(text).is_some());
         if let Some(name) = &host.math_font
             && !math
+        {
+            self.drop_host_property(&format!("<{name}>"));
+        }
+        let monospace = props.nor && host.text_style() == TextStyle::Normal;
+        if let Some(name) = &host.monospace
+            && !monospace
         {
             self.drop_host_property(&format!("<{name}>"));
         }
@@ -2119,6 +2166,11 @@ impl<'i> Parser<'i> {
         if props.nor {
             let sid = self.arena.push_str(text);
             let node = match text {
+                // The star is in normal text because Word has none in math.
+                "\u{2605}" => CompactNode::Symbol(SymbolKind::Ordinary, sid),
+                _ if !math && monospace && host.monospace.is_some() => {
+                    CompactNode::Text(TextStyle::Monospace, sid)
+                },
                 _ if !math => CompactNode::Text(host.text_style(), sid),
                 "," => CompactNode::MathAtom {
                     atom_type: MathAtomType::Ord,
@@ -2126,7 +2178,17 @@ impl<'i> Parser<'i> {
                         .arena
                         .push_node(CompactNode::Symbol(SymbolKind::Punctuation, sid)),
                 },
-                _ => CompactNode::Number(sid),
+                _ => match (arrow, lone_operator_kind(text)) {
+                    (Some(arrow), _) => {
+                        let sid = self.arena.push_str(arrow.encode_utf8(&mut [0; 4]));
+                        CompactNode::Symbol(SymbolKind::Relation, sid)
+                    },
+                    (None, Some(kind)) => CompactNode::MathAtom {
+                        atom_type: MathAtomType::Ord,
+                        content: self.arena.push_node(CompactNode::Symbol(kind, sid)),
+                    },
+                    (None, None) => CompactNode::Number(sid),
+                },
             };
             ids.push(self.arena.push_node(node));
         } else {
@@ -2316,9 +2378,15 @@ impl<'i> Parser<'i> {
                 self.letters(&buf, cstyle.or(text_style), out)?;
             } else {
                 let mut tmp = [0u8; 4];
+                // Word's sign as large as TeX's `\bullet`.
+                let orig = if orig == '\u{2022}' { '\u{2219}' } else { orig };
                 let sym = self.symbol(classify_op_char(orig), orig.encode_utf8(&mut tmp));
                 let id = match text_style {
                     None | Some(TextStyle::Normal | TextStyle::Italic) => sym,
+                    // `\mathbf` has no effect on it in TeX, and `\boldsymbol` has.
+                    Some(TextStyle::Bold) if orig == '\u{2207}' => {
+                        self.styled(TextStyle::BoldItalic, sym)?
+                    },
                     Some(st) => self.styled(st, sym)?,
                 };
                 out.push(id);
@@ -2855,7 +2923,18 @@ impl<'i> Parser<'i> {
                     let mut start = 0;
                     for end in 0..=ids.len() {
                         if end == ids.len() || self.is_alignment_mark(ids[end]) {
-                            let span = checked_span(&mut self.arena, &ids[start..end])?;
+                            // The space between two equations, which TeX sets
+                            // itself.
+                            let mut last = end;
+                            if end < ids.len()
+                                && cells.len() % 2 == 1
+                                && end > start
+                                && matches!(*self.arena.node(ids[end - 1]), CompactNode::Space(width)
+                                    if width == Rational::new(1, 1))
+                            {
+                                last -= 1;
+                            }
+                            let span = checked_span(&mut self.arena, &ids[start..last])?;
                             cells.push(self.arena.push_node(CompactNode::Row(span)));
                             start = end + 1;
                         }
@@ -3854,6 +3933,17 @@ fn unstyled_greek(c: char) -> Option<(char, TextStyle)> {
 /// What the writer puts in an argument that holds nothing where Office would
 /// draw a dotted box in it: a zero-width space.
 pub(crate) const EMPTY_ARGUMENT: &str = "\u{200B}";
+
+/// The space the writer sets between two equations of a row of `m:eqArr`.
+pub(crate) const EQUATION_GAP: char = '\u{2003}';
+
+/// The class of the sign that is all of `text`, if it is an operator's.
+fn lone_operator_kind(text: &str) -> Option<SymbolKind> {
+    let mut chars = text.chars();
+    let ch = chars.next().filter(|_| chars.as_str().is_empty())?;
+    Some(classify_op_char(ch))
+        .filter(|kind| matches!(kind, SymbolKind::BinaryOp | SymbolKind::Relation))
+}
 
 /// Whether a run is the one that fills an empty argument, in whatever color or
 /// style the host has given it since.

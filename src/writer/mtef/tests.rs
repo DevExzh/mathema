@@ -699,7 +699,7 @@ fn every_node_kind_reads_back_in_strict_mode() {
         r"\phantom{x}y",
         r"\color{red}{x}",
         r"\scalebox{2}{x}",
-        r"\raisebox{1pt}{x}",
+        r"\raisebox{1pt}{$x$}",
         r"\mathchoice{a}{b}{c}{d}",
         r"\mathrel{x}",
         r"\rule{1pt}{2pt}",

@@ -58,7 +58,13 @@ does instead:
 | the relation `:`, `\mathrel{\mathop{:}}` | U+2236 RATIO, which Word spaces as a relation |
 | `\int f`, `\sum^n` (a limit missing) | U+200B in the missing limit, read back as none |
 | `\overgroup`, `\overbracket`, `\underbrace`, `\underbracket` (a bracket over or under a base) | `m:acc`, which Word draws below for `⏟`, `⎵` and `⏝`; an arrow is an `m:groupChr`, and so is a mark under a base that is not flat |
-| `{+}`, `{}` | the content alone |
+| `a{+}b`, a bond of `\ce`, `\lvert -x\rvert` | the operator as normal text in Cambria Math, which Word does not space |
+| `\xrightarrow{abcd}`, `\ce{A -> B}` | an arrow as long as its label, of U+23AF and the arrow (`⎯⎯→`), or the long form of `⇒`, `⇔`, `⇐` and `↦`, as normal text in Cambria Math |
+| `\bullet`, `\bigstar` | U+2022, as large as in TeX, and `★` as normal text, as Word has no glyph for it in mathematics |
+| `\nabla`, `\sharp`, `\flat`, `\natural`, `\checkmark`, `\circledS`, and bold Greek capitals | an upright run (`m:sty`), as Word would slant them |
+| `\begin{aligned}a&=b&c&=d` | an em space between two equations of a row |
+| `\colorbox` (only `word`) | `w:shd` on all that is in it. Word gives the background of the first run to the whole formula, so a formula that goes on after such a box starts with U+200B |
+| `{x}`, `{}` | the content alone |
 
 Word draws a mark below a base in an `m:acc` higher the taller the base is,
 through a script, a fraction or a bracket, and takes the dot of an `i` or `j`
@@ -85,8 +91,9 @@ wrong there, and `\underrightarrow` probably is.
 
 The two dialects also give a fraction bar, radical, fence, accent, large
 operator, brace and frame the colour of `\textcolor`, in `m:ctrlPr`. Bold and
-italic text keeps its weight and slant in any text font, but `\textsf` and
-`\texttt` text has the font of the document, with a writer diagnostic.
+italic text keeps its weight and slant in any text font, but `\textsf` text
+has the font of the document, with a writer diagnostic. `\texttt` text is in
+Consolas, without weight or slant.
 
 Word shows the same placeholder in any argument that holds nothing, such as
 the numerator of `\frac{}{2}` or the body of a lone `\sum_i`. Output without

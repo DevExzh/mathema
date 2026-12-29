@@ -86,7 +86,7 @@ fn unicode_math_writes_color_and_reports_background_loss() {
         UnicodeMathWriter::write_compact_with_diagnostics(&expr, &Config::default()).unwrap();
     assert_eq!(out, "\u{270E}(red&x)");
     assert!(diags.is_empty(), "{diags:?}");
-    let expr = compact(r"\colorbox{red}{x}");
+    let expr = compact(r"\colorbox{red}{$x$}");
     let (out, diags) =
         UnicodeMathWriter::write_compact_with_diagnostics(&expr, &Config::default()).unwrap();
     assert!(has_warning(&diags, "color"), "{diags:?}");
@@ -214,7 +214,7 @@ fn lossless_input_has_no_writer_diagnostics() {
 fn convert_result_surfaces_writer_diagnostics() {
     // A lossy conversion (UnicodeMath cannot express color) must surface its
     // diagnostic through the mainstream builder API.
-    let r = mathema::from_latex(r"\colorbox{red}{x}").unwrap();
+    let r = mathema::from_latex(r"\colorbox{red}{$x$}").unwrap();
     let (_, diags) = r.to_unicode_math_with_diagnostics().unwrap();
     assert!(has_warning(&diags, "color"), "unicode color: {diags:?}");
 
