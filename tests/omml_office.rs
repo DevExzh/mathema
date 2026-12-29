@@ -1639,14 +1639,16 @@ fn signs_and_text_are_as_in_tex() {
         (r"\blacksquare", "<m:r><m:t>■</m:t></m:r>".to_owned()),
         (r"\diamondsuit", "<m:r><m:t>♢</m:t></m:r>".to_owned()),
         (r"\heartsuit", "<m:r><m:t>♡</m:t></m:r>".to_owned()),
-        (
-            r"\bigstar",
-            "<m:r><m:rPr><m:nor/></m:rPr><m:t>★</m:t></m:r>".to_owned(),
-        ),
+        (r"\bigstar", math_text("★")),
         (r"\nabla f", upright("∇")),
         (r"\sharp", upright("♯")),
         (r"\checkmark", upright("✓")),
-        (r"\boldsymbol{\nabla}", bold("∇")),
+        (r"\mathbf{\nabla}", bold("∇")),
+        (
+            r"\boldsymbol{\nabla}",
+            "<m:r><m:rPr><m:sty m:val=\"b\"/></m:rPr><w:rPr><w:b/></w:rPr><m:t>∇</m:t></m:r>"
+                .to_owned(),
+        ),
         (r"\boldsymbol{\Gamma}", bold("Γ")),
         (r"a{+}b", math_text("+")),
         (r"\ce{C-C}", math_text("−")),
@@ -1692,6 +1694,13 @@ fn signs_and_text_read_back() {
         r"\overset{abcd}{\rightarrow}",
         r"\underset{abcd}{\leftrightarrow}",
         r"\overset{abcd}{\Rightarrow}",
+        r"a\mathord{\Longrightarrow}b",
+        r"a\mathord{\longmapsto}b",
+        r"\mathbf{\nabla}",
+        r"\boldsymbol{\sharp}",
+        r"\boldsymbol{\bigstar}",
+        r"\text{★}",
+        r"\textbf{★}",
     ] {
         let parsed = from_latex(source).unwrap();
         let (omml, _) = parsed.to_omml_with_options(&word).unwrap();
@@ -1737,6 +1746,15 @@ fn boxes_are_shaded_in_word() {
         from_omml(&first).unwrap().to_latex().unwrap(),
         from_latex("{-}x+a").unwrap().to_latex().unwrap()
     );
+    // A box that holds nothing shades nothing.
+    let (omml, _) = from_latex(r"\colorbox{yellow}{}+a")
+        .unwrap()
+        .to_omml_with_options(&word)
+        .unwrap();
+    assert!(!omml.contains('\u{200B}'), "{omml}");
+    // The parts of an array between its cells are on the background, too.
+    let rows = write(r"\colorbox{yellow}{$\begin{aligned}a&=b&c&=d\end{aligned}$}");
+    assert_eq!(rows.matches("<m:r>").count(), rows.matches(SHADE).count());
     let later = write(r"a+\colorbox{yellow}{$x$}");
     assert!(!later.contains(EMPTY), "{later}");
     // The signs of objects are on the background, too.
@@ -1759,7 +1777,7 @@ fn columns_are_apart_as_in_tex() {
     let parsed = from_latex(source).unwrap();
     let (omml, _) = parsed.to_omml_with_options(&word).unwrap();
     assert_eq!(
-        omml.matches("<m:r><m:t>\u{2003}</m:t></m:r><m:r><m:t>&amp;</m:t></m:r>")
+        omml.matches("<m:t>\u{2003}</m:t></m:r><m:r><m:t>&amp;</m:t></m:r>")
             .count(),
         2,
         "{omml}"
@@ -1767,6 +1785,13 @@ fn columns_are_apart_as_in_tex() {
     assert!(!parsed.to_omml().unwrap().contains('\u{2003}'));
     let back = from_omml(&omml).unwrap().to_latex().unwrap();
     assert!(back.contains("a & = b & c & = d"), "{back}");
+    // The source's own space is kept in every dialect.
+    let parsed = from_latex(r"\begin{aligned}a&=b\quad&c&=d\end{aligned}").unwrap();
+    for options in [&word, &OmmlOptions::default()] {
+        let (omml, _) = parsed.to_omml_with_options(options).unwrap();
+        let back = from_omml(&omml).unwrap().to_latex().unwrap();
+        assert_eq!(back.matches(r"\quad").count(), 1, "{back}");
+    }
     // `cases` with one column has no empty second one beside its brace.
     let (omml, _) = from_latex(r"\begin{rcases}a\\b\end{rcases}")
         .unwrap()

@@ -52,7 +52,7 @@ pub(super) fn stretched(arrow: char, label: u32) -> Option<String> {
     })
 }
 
-/// The arrow that [`stretched`] made `text` of.
+/// The arrow that [`stretched`] made `text` of with [`LINE`].
 pub(crate) fn unstretched(text: &str) -> Option<char> {
     let line = text.trim_matches(LINE);
     let lined = line.len() < text.len();
@@ -66,13 +66,18 @@ pub(crate) fn unstretched(text: &str) -> Option<char> {
             {
                 return inner.chars().all(|ch| ch == LINE).then_some('\u{2194}');
             }
-            let mut chars = text.chars();
-            let long = chars.next().filter(|_| chars.as_str().is_empty())?;
-            LONG.iter()
-                .find(|&&(_, l)| l == long)
-                .map(|&(short, _)| short)
+            None
         },
     }
+}
+
+/// The arrow whose long form is `text`, which stands for it only with a label.
+pub(crate) fn shortened(text: &str) -> Option<char> {
+    let mut chars = text.chars();
+    let long = chars.next().filter(|_| chars.as_str().is_empty())?;
+    LONG.iter()
+        .find(|&&(_, l)| l == long)
+        .map(|&(short, _)| short)
 }
 
 /// About how wide a character of a label is, in hundredths of the size of the
@@ -81,7 +86,9 @@ pub(super) fn letter_width(ch: char) -> u32 {
     match ch {
         '\u{200B}'..='\u{200F}' | '\u{2060}'..='\u{2064}' => 0,
         'i' | 'j' | 'l' | 't' | 'f' | 'r' | 'I' | ' ' | '.' | ',' | ':' | ';' | '!' | '|' | '('
-        | ')' | '[' | ']' => 24,
+        | ')' | '[' | ']' | '\u{2236}' => 24,
+        // Written as `−` and `∗`.
+        '-' | '*' => 73,
         'm' | 'w' | 'M' | 'W' => 65,
         'A'..='Z' | 'Α'..='Ω' => 47,
         ' '..='~' | 'α'..='ω' => 40,
@@ -99,7 +106,11 @@ mod tests {
         for arrow in "←→↔⇐⇒⇔↦".chars() {
             for label in [0, 100, 330, u32::MAX] {
                 let text = stretched(arrow, label).unwrap();
-                assert_eq!(unstretched(&text), Some(arrow), "{text}");
+                assert_eq!(
+                    unstretched(&text).or(shortened(&text)),
+                    Some(arrow),
+                    "{text}"
+                );
                 assert!(text.chars().count() < 80);
             }
             assert_eq!(stretched(arrow, 30), None);

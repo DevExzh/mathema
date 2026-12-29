@@ -13,6 +13,11 @@ fn boxes_hold_text() {
         (r"\fbox{ab}", r"\boxed{\text{ab}}"),
         (r"\framebox[2em]{ab}", r"\boxed{\text{ab}}"),
         (r"\fbox{a $x^2$}", r"\boxed{\text{a }x^2}"),
+        (r"\fbox{Note \dots}", r"\boxed{\text{Note …}}"),
+        (
+            r"\fbox{\textcolor{#ff0000}{R} t}",
+            r"\boxed{\textcolor{#ff0000}{\text{R}}\text{ t}}",
+        ),
         (r"\raisebox{1em}{ab}", r"\raisebox{1em}{$\text{ab}$}"),
         (
             r"\colorbox{red}{a\textbf{b}}",
@@ -30,6 +35,8 @@ fn mathematics_in_a_text_box_is_read() {
     for (source, same) in [
         (r"\fbox{x^2}", r"\boxed{x^2}"),
         (r"\fbox{\frac{a}{b}}", r"\boxed{\frac{a}{b}}"),
+        (r"\fbox{a\!b}", r"\boxed{a\!b}"),
+        (r"\fbox{\|x\|}", r"\boxed{\|x\|}"),
         (r"\colorbox{red}{\alpha_1}", r"\colorbox{red}{$\alpha_1$}"),
     ] {
         assert_eq!(latex(source), latex(same), "{source}");

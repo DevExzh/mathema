@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The content of `\fbox`, `\framebox`, `\colorbox`, `\fcolorbox` and
   `\raisebox` is text, as in LaTeX: `\fbox{ab}` was mathematics. Content that
   LaTeX does not take in text, such as `\fbox{x^2}`, is still read as
-  mathematics.
+  mathematics, and so is content with a command that is not one of text.
 - `\boldsymbol{\Gamma}` and `\bm{\Gamma}` are upright in every format.
 - `\blacksquare` is U+25A0, and `\heartsuit` and `\diamondsuit` are the hollow
   U+2661 and U+2662, as in TeX. The characters used before are still written as

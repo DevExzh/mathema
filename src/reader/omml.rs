@@ -33,7 +33,8 @@ use crate::error::{
 };
 use crate::reader::Reader as MathReader;
 use crate::unicode::fonts::{is_lone_greek_capital, italic_greek_capitals};
-use crate::writer::omml::arrows::unstretched;
+use crate::writer::omml::arrows::{shortened, unstretched};
+use crate::writer::omml::is_slanted_by_office;
 
 /// Transitional and Strict (ISO/IEC 29500) namespace URIs of the math markup.
 const MATH_NAMESPACES: [&str; 2] = [
@@ -641,6 +642,11 @@ struct Parser<'i> {
     strict: bool,
     /// Whether a run of the equation has a background (`w:shd`).
     shaded: bool,
+    /// Whether the run being read is bold as the host has it, too (`w:b`),
+    /// as signs in `\boldsymbol` are.
+    bold_run: bool,
+    /// The spaces between equations that the writer added.
+    gaps: std::collections::HashSet<NodeId>,
     split_arenas: bool,
     /// Maximum nodes for the complete parse, including all paragraph
     /// equations when arenas are split.
@@ -774,6 +780,8 @@ impl<'i> Parser<'i> {
             event_start: 0,
             strict: config.strictness == Strictness::Strict,
             shaded: false,
+            bold_run: false,
+            gaps: std::collections::HashSet::new(),
             split_arenas,
             max_nodes: config.max_nodes,
             nodes_created: 0,
@@ -1347,6 +1355,7 @@ impl<'i> Parser<'i> {
     }
 
     fn end_equation(&mut self, doc: &mut Document) {
+        self.gaps.clear();
         // The writer's empty run before a shaded box.
         if std::mem::take(&mut self.shaded)
             && let Some(eq) = doc.equations.last_mut()
@@ -2119,15 +2128,17 @@ impl<'i> Parser<'i> {
         // its operator that is an ordinary atom, which Word would space in a
         // math run, or an arrow as long as its label.
         let arrow = unstretched(text);
-        let math = props.nor
-            && host.math_font.is_some()
+        let in_math_font = props.nor && host.math_font.is_some();
+        let star = in_math_font && text == "\u{2605}";
+        let gap = in_math_font && is_equation_gap(text);
+        let math = in_math_font
             && host.text_style() == TextStyle::Normal
             && (text == ","
                 || is_point_number(text)
                 || arrow.is_some()
                 || lone_operator_kind(text).is_some());
         if let Some(name) = &host.math_font
-            && !math
+            && !(math || star || gap)
         {
             self.drop_host_property(&format!("<{name}>"));
         }
@@ -2146,6 +2157,7 @@ impl<'i> Parser<'i> {
         // at the end of the argument: they may be parts of one name or number.
         let uncolored = host.color.is_none()
             && self.color.is_some_and(|outer| outer != BLACK)
+            && !gap
             && !text.chars().all(is_invisible_char);
         self.arena.ensure_node_budget(1)?;
         let mut ids = Ids::new();
@@ -2167,7 +2179,7 @@ impl<'i> Parser<'i> {
             let sid = self.arena.push_str(text);
             let node = match text {
                 // The star is in normal text because Word has none in math.
-                "\u{2605}" => CompactNode::Symbol(SymbolKind::Ordinary, sid),
+                "\u{2605}" if star => CompactNode::Symbol(SymbolKind::Ordinary, sid),
                 _ if !math && monospace && host.monospace.is_some() => {
                     CompactNode::Text(TextStyle::Monospace, sid)
                 },
@@ -2190,9 +2202,17 @@ impl<'i> Parser<'i> {
                     (None, None) => CompactNode::Number(sid),
                 },
             };
-            ids.push(self.arena.push_node(node));
+            let mut id = self.arena.push_node(node);
+            if star && host.bold == Some(true) {
+                id = self.styled(TextStyle::BoldItalic, id)?;
+            }
+            if gap {
+                self.gaps.insert(id);
+            }
+            ids.push(id);
         } else {
             let style = props.style();
+            self.bold_run = host.bold == Some(true);
             self.tokenize(
                 text,
                 host.number_style(style),
@@ -2383,8 +2403,11 @@ impl<'i> Parser<'i> {
                 let sym = self.symbol(classify_op_char(orig), orig.encode_utf8(&mut tmp));
                 let id = match text_style {
                     None | Some(TextStyle::Normal | TextStyle::Italic) => sym,
-                    // `\mathbf` has no effect on it in TeX, and `\boldsymbol` has.
-                    Some(TextStyle::Bold) if orig == '\u{2207}' => {
+                    // `\mathbf` has no effect on it in TeX, and `\boldsymbol`
+                    // has. The writer tells them apart by the run's `w:b`.
+                    Some(TextStyle::Bold)
+                        if self.bold_run && is_slanted_by_office(orig.encode_utf8(&mut tmp)) =>
+                    {
                         self.styled(TextStyle::BoldItalic, sym)?
                     },
                     Some(st) => self.styled(st, sym)?,
@@ -2929,8 +2952,7 @@ impl<'i> Parser<'i> {
                             if end < ids.len()
                                 && cells.len() % 2 == 1
                                 && end > start
-                                && matches!(*self.arena.node(ids[end - 1]), CompactNode::Space(width)
-                                    if width == Rational::new(1, 1))
+                                && self.gaps.contains(&ids[end - 1])
                             {
                                 last -= 1;
                             }
@@ -3183,6 +3205,23 @@ impl<'i> Parser<'i> {
         }))
     }
 
+    /// Make the long arrow that is the base of a label the one it stands for.
+    fn shorten_arrow(&mut self, mut base: NodeId) {
+        while let CompactNode::Color { content, .. } = *self.arena.node(base) {
+            base = content;
+        }
+        if let CompactNode::MathAtom {
+            atom_type: MathAtomType::Ord,
+            content,
+        } = *self.arena.node(base)
+            && let CompactNode::Symbol(SymbolKind::Relation, sid) = *self.arena.node(content)
+            && let Some(arrow) = shortened(self.arena.str_val(sid))
+        {
+            let sid = self.arena.push_str(arrow.encode_utf8(&mut [0; 4]));
+            *self.arena.node_mut(base) = CompactNode::Symbol(SymbolKind::Relation, sid);
+        }
+    }
+
     /// `m:limLow` / `m:limUpp` (§22.1.2.54, §22.1.2.56): `e`, `lim`.
     fn limit(&mut self, upper: bool) -> Result<NodeId> {
         let (name, pr) = if upper {
@@ -3215,6 +3254,7 @@ impl<'i> Parser<'i> {
             }
         }
         let base = self.or_empty(base);
+        self.shorten_arrow(base);
         let lim = self.or_empty(lim);
         // The native limit object fixes this bound above or below its
         // base. A function name carries that placement directly; combine
@@ -3934,11 +3974,16 @@ fn unstyled_greek(c: char) -> Option<(char, TextStyle)> {
 /// draw a dotted box in it: a zero-width space.
 pub(crate) const EMPTY_ARGUMENT: &str = "\u{200B}";
 
-/// The space the writer sets between two equations of a row of `m:eqArr`.
+/// The space the writer sets between two equations of a row of `m:eqArr`, in
+/// normal text of the font of mathematics.
 pub(crate) const EQUATION_GAP: char = '\u{2003}';
 
+fn is_equation_gap(text: &str) -> bool {
+    text.strip_prefix(EQUATION_GAP).is_some_and(str::is_empty)
+}
+
 /// The class of the sign that is all of `text`, if it is an operator's.
-fn lone_operator_kind(text: &str) -> Option<SymbolKind> {
+pub(crate) fn lone_operator_kind(text: &str) -> Option<SymbolKind> {
     let mut chars = text.chars();
     let ch = chars.next().filter(|_| chars.as_str().is_empty())?;
     Some(classify_op_char(ch))

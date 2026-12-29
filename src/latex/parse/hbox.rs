@@ -77,14 +77,15 @@ fn is_box_text(raw: &str) -> bool {
                 Ok((after, _)) => after,
                 Err(_) => return false,
             },
-            "^" | "_" | "&" | "#" | r"\\" => return false,
+            "^" | "_" | "&" | "#" => return false,
+            r"\textcolor" => match argument(after) {
+                Ok((after, _)) if !after.starts_with('[') => after,
+                _ => return false,
+            },
             _ => {
-                let word = token
+                if token
                     .strip_prefix('\\')
-                    .filter(|name| name.starts_with(|ch: char| ch.is_ascii_alphabetic()));
-                if let Some(name) = word
-                    && text_style(name).is_none()
-                    && !matches!(name, "text" | "mbox" | "hbox")
+                    .is_some_and(|name| !is_text_command(name))
                 {
                     return false;
                 }
@@ -93,6 +94,36 @@ fn is_box_text(raw: &str) -> bool {
         };
     }
     true
+}
+
+/// Whether a command is one of text that its reader knows. The others, as `\!`
+/// and `\|`, are of mathematics or change what is after them, which text does
+/// not keep (`\small`).
+fn is_text_command(name: &str) -> bool {
+    text_style(name).is_some()
+        || matches!(
+            name,
+            " " | ","
+                | "$"
+                | "%"
+                | "&"
+                | "#"
+                | "_"
+                | "{"
+                | "}"
+                | "'"
+                | "`"
+                | "\""
+                | "^"
+                | "~"
+                | "quad"
+                | "qquad"
+                | "dots"
+                | "ldots"
+                | "textellipsis"
+                | "LaTeX"
+                | "TeX"
+        )
 }
 
 fn nested_text_style(outer: TextStyle, name: &str, requested: TextStyle) -> TextStyle {

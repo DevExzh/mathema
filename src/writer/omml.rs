@@ -25,7 +25,7 @@ use crate::error::{Config, Diagnostic, DiagnosticKind, Result};
 use crate::reader::omml::{
     BMOD, EMPTY_ARGUMENT, EQUATION_GAP, FUNCTION_APPLICATION, MATH_FONT, MATH_SPACES,
     MONOSPACE_FONT, OmmlJustification, OmmlParagraph, argument_style, cell_style,
-    is_empty_argument, is_point_number,
+    is_empty_argument, is_point_number, lone_operator_kind,
 };
 use crate::unicode::fonts::is_lone_greek_capital;
 use crate::writer::Writer as MathWriter;
@@ -1118,7 +1118,10 @@ impl<'a> Emitter<'a> {
                 },
                 CompactNode::Boxed {
                     content, bg_color, ..
-                } if !shaded && self.shade_of(bg_color).is_some() => {
+                } if !shaded
+                    && self.shade_of(bg_color).is_some()
+                    && !writes_nothing(arena, content, false) =>
+                {
                     shaded = true;
                     if alone {
                         break;
@@ -1128,7 +1131,10 @@ impl<'a> Emitter<'a> {
                 // The empty run would make a sign that has no operand before
                 // it a binary operator.
                 CompactNode::Symbol(SymbolKind::BinaryOp, _) if shaded => {
-                    if self.writes_signs_as_text() {
+                    if self.writes_signs_as_text()
+                        && let CompactNode::Symbol(_, sid) = *arena.node(id)
+                        && lone_operator_kind(arena.str_val(sid)).is_some()
+                    {
                         self.tight_sign = id;
                     }
                     None
@@ -1400,11 +1406,21 @@ impl<'a> Emitter<'a> {
         };
         let host = Host {
             color: fmt.color,
+            // Word writes both, and it tells `\boldsymbol` from `\mathbf`.
+            bold: sty == Some("b")
+                && style == Some(TextStyle::BoldItalic)
+                && self.host != OmmlRunProperties::None,
             ..Host::default()
         };
         if kind == Leaf::Symbol && !self.atom_boxes {
             // Word has no glyph for a star in a math run, only in normal text.
             if text == "\u{2605}" {
+                let host = Host {
+                    math_font: self.host != OmmlRunProperties::None,
+                    bold: matches!(style, Some(TextStyle::Bold | TextStyle::BoldItalic))
+                        && self.host != OmmlRunProperties::None,
+                    ..host
+                };
                 return self.run(text, None, None, true, host);
             }
             // TeX's bullet is as large as U+2022; Word draws U+2219 as a dot.
@@ -1763,7 +1779,8 @@ impl<'a> Emitter<'a> {
                 if matches!(self.arena.str_val(sid), "|" | "\u{2016}"))
             && matches!(
                 *self.arena.node(id),
-                CompactNode::Symbol(SymbolKind::BinaryOp, _)
+                CompactNode::Symbol(SymbolKind::BinaryOp, sid)
+                    if lone_operator_kind(self.arena.str_val(sid)).is_some()
             )
     }
 
@@ -1788,7 +1805,9 @@ impl<'a> Emitter<'a> {
         };
         match *self.arena.node(content) {
             CompactNode::Symbol(kind @ (SymbolKind::BinaryOp | SymbolKind::Relation), sid) => {
-                Some(self.arena.str_val(sid)).filter(|text| is_office_operator(kind, text))
+                Some(self.arena.str_val(sid)).filter(|text| {
+                    is_office_operator(kind, text) && lone_operator_kind(text) == Some(kind)
+                })
             },
             _ => None,
         }
@@ -4008,6 +4027,20 @@ impl<'a> Emitter<'a> {
         width
     }
 
+    /// The `&` before cell `i` of an equation array. Office sets nothing
+    /// between two equations beside each other, and TeX a space, which is
+    /// normal text to tell it from the source's own.
+    fn alignment_mark(&mut self, i: usize) {
+        if i > 0 && i % 2 == 0 && !self.atom_boxes && self.host != OmmlRunProperties::None {
+            self.math_font_text(&EQUATION_GAP.to_string(), Fmt::default());
+        }
+        if self.shade.is_some() {
+            self.run("&", None, None, false, Host::default());
+        } else {
+            self.buf.push_str("<m:r><m:t>&amp;</m:t></m:r>");
+        }
+    }
+
     /// Collect the strike flags of a chain of nested `Cancel` nodes
     /// (`[H, V, BLTR, TLBR]`) and return the innermost content.
     fn strike_chain(&self, mut id: NodeId) -> ([bool; 4], NodeId) {
@@ -4097,11 +4130,7 @@ impl<'a> Emitter<'a> {
                     if i > 0 {
                         // Office sets nothing between two equations beside
                         // each other, and TeX a space.
-                        if i % 2 == 0 && !self.atom_boxes {
-                            self.buf
-                                .push_str(&format!("<m:r><m:t>{EQUATION_GAP}</m:t></m:r>"));
-                        }
-                        self.buf.push_str("<m:r><m:t>&amp;</m:t></m:r>");
+                        self.alignment_mark(i);
                     }
                     if self.has_ampersand(cell) {
                         self.loss(
@@ -4113,11 +4142,7 @@ impl<'a> Emitter<'a> {
                     self.with_style(MathStyle::Text, |e| e.cell_content(cell, fmt));
                 }
                 for i in row.len()..ncols {
-                    if i > 0 && i % 2 == 0 && !self.atom_boxes {
-                        self.buf
-                            .push_str(&format!("<m:r><m:t>{EQUATION_GAP}</m:t></m:r>"));
-                    }
-                    self.buf.push_str("<m:r><m:t>&amp;</m:t></m:r>");
+                    self.alignment_mark(i);
                 }
                 self.close("m:e");
             }
@@ -4567,7 +4592,7 @@ fn is_flat_char(ch: char) -> bool {
 
 /// Whether Word slants a sign that TeX sets upright, unless the run is upright.
 /// These are all of the signs that LaTeX has commands for.
-fn is_slanted_by_office(text: &str) -> bool {
+pub(crate) fn is_slanted_by_office(text: &str) -> bool {
     matches!(
         text,
         "\u{2207}" | "\u{24C8}" | "\u{2665}" | "\u{266D}" | "\u{266E}" | "\u{266F}" | "\u{2713}"
