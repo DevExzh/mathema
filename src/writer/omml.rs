@@ -3107,6 +3107,16 @@ impl<'a> Emitter<'a> {
                 {
                     self.loss("Word draws the base of a group character smaller; a bracket over it was written as an accent, which reads back as a line segment");
                 }
+                // Word draws a brace, a bracket or a parenthesis that belongs
+                // below in an m:acc below the base, at full size. Word for
+                // Windows 2019 draws it above a smaller base in an m:groupChr.
+                if !self.atom_boxes && position == AccentPosition::Below && is_accent_below(accent)
+                {
+                    if wide {
+                        self.loss("Word 2019 draws a group character below its base over it; a bracket was written as an accent, which reads back as a line segment");
+                    }
+                    return self.accent(id, chr, base, fmt);
+                }
                 let bracket_pos = match (wide, accent, position) {
                     (true, '⎴', AccentPosition::Above) if self.atom_boxes => Some("top"),
                     (true, '⎵', AccentPosition::Below) => Some("bot"),
@@ -3123,13 +3133,7 @@ impl<'a> Emitter<'a> {
                         "OMML accents stretch on their own; the wide-accent flag is not kept",
                     );
                 }
-                if !self.atom_boxes && position == AccentPosition::Below && accent == '\u{23B5}' {
-                    self.loss("Word has no line segment below a base; it was written as a bracket, which is as wide as the base");
-                    if self.has_size(id) {
-                        self.loss("OMML group characters have no font size; that of a below accent was dropped");
-                    }
-                    self.group_chr(chr, "bot", base, fmt);
-                } else if position == AccentPosition::Below && accent == '\u{23B5}' {
+                if position == AccentPosition::Below && accent == '\u{23B5}' {
                     // A group character ⎵ below is a bracket.
                     self.loss(
                         "OMML accents sit above the base; a below accent was written as a limit",
@@ -3596,7 +3600,14 @@ impl<'a> Emitter<'a> {
                 self.with_style(style, |e| {
                     // The base of a group character is smaller in Word for
                     // Windows 2019, and that of an accent is not.
-                    if top && !e.atom_boxes && !chr.chars().next().is_some_and(is_group_character) {
+                    let accent = |mark| {
+                        if top {
+                            !is_group_character(mark)
+                        } else {
+                            is_accent_below(mark)
+                        }
+                    };
+                    if !e.atom_boxes && chr.chars().next().is_some_and(accent) {
                         e.accent(script, chr, base, fmt);
                     } else {
                         e.group_chr(chr, pos, base, fmt);
@@ -4123,6 +4134,11 @@ fn office_accent(accent: char) -> char {
 /// `m:groupChr`.
 fn is_group_character(ch: char) -> bool {
     matches!(ch, '\u{2190}'..='\u{21FF}' | '\u{27F0}'..='\u{27FF}')
+}
+
+/// A mark that Word draws below the base of an `m:acc`: `⎵`, `⏝` or `⏟`.
+fn is_accent_below(ch: char) -> bool {
+    matches!(ch, '\u{23B5}' | '\u{23DD}' | '\u{23DF}')
 }
 
 /// Whether Office sets space around a sign as around an operator.

@@ -1454,19 +1454,38 @@ fn numbers_fractions_and_frames_are_as_in_tex() {
                 r#"<m:radPr><m:degHide m:val="0"/></m:radPr>"#,
             ),
             (
-                r"\underbrace{x}_{n}",
+                r"\underrightarrow{x}",
                 r#"<m:pos m:val="bot"/><m:vertJc m:val="top"/></m:groupChrPr>"#,
             ),
         ] {
             assert!(omml(latex).contains(properties), "{latex}: {}", omml(latex));
         }
-        // A bracket below is as wide as its base.
-        for latex in [r"\underlinesegment{AB}", r"\underbracket{AB}"] {
+        // A brace, a bracket or a parenthesis below is an accent: Word for
+        // Windows 2019 draws a group character over a smaller base, wherever
+        // it belongs. Word draws these accents below.
+        for (latex, mark, back) in [
+            (r"\underbrace{AB}", '\u{23DF}', r"\underbrace{AB}"),
+            (r"\underbrace{AB}_{n}", '\u{23DF}', r"\underbrace{AB}_n"),
+            (
+                r"\underlinesegment{AB}",
+                '\u{23B5}',
+                r"\underlinesegment{AB}",
+            ),
+            (r"\underbracket{AB}", '\u{23B5}', r"\underlinesegment{AB}"),
+            (r"\undergroup{AB}", '\u{23DD}', r"\undergroup{AB}"),
+            (r"\underparen{AB}", '\u{23DD}', r"\undergroup{AB}"),
+        ] {
+            let omml = omml(latex);
             assert!(
-                omml(latex)
-                    .contains("<m:groupChrPr><m:chr m:val=\"\u{23B5}\"/><m:pos m:val=\"bot\"/>"),
-                "{latex}"
+                omml.contains(&format!(
+                    r#"<m:acc><m:accPr><m:chr m:val="{mark}"/></m:accPr>"#
+                )) && !omml.contains("groupChr"),
+                "{latex}: {omml}"
             );
+            let whole = format!(
+                r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">{omml}</m:oMath>"#
+            );
+            assert_eq!(from_omml(&whole).unwrap().to_latex().unwrap(), back);
         }
     }
     // Pure OMML keeps what tells the atoms apart.
@@ -1474,6 +1493,7 @@ fn numbers_fractions_and_frames_are_as_in_tex() {
     assert!(pure(r"\tfrac{1}{2}").contains(r#"<m:type m:val="lin"/>"#));
     assert!(pure("0,1").contains(&(run("0") + &run(",") + &run("1"))));
     assert!(pure(r"\boxed{x}").contains("<m:borderBox><m:e>"));
+    assert!(pure(r"\underbrace{x}").contains("<m:groupChr>"));
 }
 
 /// Word draws these three marks of an `m:acc` below the base.

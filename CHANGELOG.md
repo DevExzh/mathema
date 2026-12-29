@@ -104,7 +104,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Commas in bold and in scripts are written as before.
 - In those dialects `\tfrac` is a fraction with a bar, not `1/2` on the line, and
   `\overbrace` is an `m:acc`, whose base Word 2019 draws at full size.
-  `\underlinesegment` is a bracket as wide as its base. A frame, a strike, a
+  `\underbrace`, `\underbracket`, `\underlinesegment` and `\undergroup` are
+  `m:acc` too, which Word draws below the base: Word 2019 draws an `m:groupChr`
+  above a smaller base, wherever it belongs. A frame, a strike, a
   phantom, a root and a group character write every switch of their properties:
   Word 2019 drew four strikes for a `\boxed` without them (#30).
 - `\ce` reads the label of an arrow as chemistry (`->[H2O]`), or as math or text
