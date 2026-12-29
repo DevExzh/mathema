@@ -62,16 +62,18 @@ does instead:
 
 Word draws a mark below a base in an `m:acc` higher the taller the base is,
 through a script, a fraction or a bracket, and takes the dot of an `i` or `j`
-away. Such a base has an `m:groupChr`, right in Word 2024, which Word 2019 draws
-above a smaller base.
+away. A base is flat where it has only Latin and Greek letters, digits and
+signs on the line. Any other, as one with Chinese text, has an `m:groupChr`,
+right in Word 2024, which Word 2019 draws above a smaller base.
 
 Word 2019 draws the content of an `m:box` with `m:opEmu` and the base of an
 `m:groupChr` smaller, and sets the body of an `m:nary` with a hidden limit apart
-from the sign, so the dialects write none of these. Reading that back gives
+from the sign, so the dialects write none of these but the `m:groupChr` of the
+table. Reading that back gives
 function applications, groups, spaces and U+2236 which the source did not
-have, and `\int` for `\smallint`; a bracket over or under a base reads back as
-`\overlinesegment` or `\underlinesegment`, and an explicit empty limit
-(`\int_{}`) as none. A space the
+have, and `\int` for `\smallint`; a bracket over a base or under a flat one reads back as
+`\overlinesegment` or `\underlinesegment`, a line segment under any other base
+as `\underbracket`, and an explicit empty limit (`\int_{}`) as none. A space the
 source has beside such an operator stands for the operator's own, so none is
 added on that side, and writing the read-back again gives the same OMML.
 `OmmlOptions::with_atom_boxes` (`--omml-atom-boxes keep|omit` in the CLI)

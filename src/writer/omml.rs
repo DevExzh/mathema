@@ -4212,8 +4212,11 @@ fn is_flat_char(ch: char) -> bool {
         },
         // Arrows on the line.
         '←' | '→' | '↔' | '⇐' | '⇒' | '⇔' | '↦' | '⟵'..='⟺' | '⟼' => true,
-        // Large signs, roots and bars among the operators.
-        '∏'..='∑' | '√'..='∜' | '∣'..='∦' | '∫'..='∳' | '⋀'..='⋃' => false,
+        // Large signs, slashes, roots, bars and dots that are not on a line
+        // among the operators.
+        '∏'..='∑' | '∕' | '∖' | '√'..='∜' | '∣'..='∦' | '∫'..='∳' | '⋀'..='⋃' | '⋮' | '⋰' | '⋱' => {
+            false
+        },
         '∀'..='⋿' => true,
         // The Latin alphabets of mathematics: 26 capitals, then 26 small letters.
         '\u{1D400}'..='\u{1D6A3}' => !matches!((ch as u32 - 0x1D400) % 52, 34 | 35),
