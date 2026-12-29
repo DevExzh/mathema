@@ -3113,7 +3113,11 @@ impl<'a> Emitter<'a> {
                 if !self.atom_boxes && position == AccentPosition::Below && is_accent_below(accent)
                 {
                     if wide {
-                        self.loss("Word 2019 draws a group character below its base over it; a bracket was written as an accent, which reads back as a line segment");
+                        self.loss(if accent == '⎵' {
+                            "Word 2019 draws a group character below its base over it; a bracket was written as an accent, which reads back as a line segment"
+                        } else {
+                            "OMML accents stretch on their own; the wide-accent flag is not kept"
+                        });
                     }
                     return self.accent(id, chr, base, fmt);
                 }
@@ -3151,7 +3155,7 @@ impl<'a> Emitter<'a> {
                     } else {
                         office_accent(accent)
                     };
-                    if !self.atom_boxes && is_group_character(mark) {
+                    if !self.atom_boxes && (is_group_character(mark) || is_accent_below(mark)) {
                         if self.has_size(id) {
                             self.loss("OMML group characters have no font size; that of an accent was dropped");
                         }
@@ -3600,13 +3604,7 @@ impl<'a> Emitter<'a> {
                 self.with_style(style, |e| {
                     // The base of a group character is smaller in Word for
                     // Windows 2019, and that of an accent is not.
-                    let accent = |mark| {
-                        if top {
-                            !is_group_character(mark)
-                        } else {
-                            is_accent_below(mark)
-                        }
-                    };
+                    let accent = |mark| top != is_accent_below(mark) && !is_group_character(mark);
                     if !e.atom_boxes && chr.chars().next().is_some_and(accent) {
                         e.accent(script, chr, base, fmt);
                     } else {

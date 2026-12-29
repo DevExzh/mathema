@@ -1510,3 +1510,32 @@ fn an_accent_that_is_below_its_base_is_read_as_one() {
         assert_eq!(from_omml(&omml).unwrap().to_latex().unwrap(), latex);
     }
 }
+
+/// A brace that belongs below, over a base, is a group character: Word draws
+/// an accent of it below. A wide mark below that is no bracket reads back.
+#[test]
+fn a_mark_that_belongs_below_keeps_its_side() {
+    for options in &dialects()[1..] {
+        let write = |parsed: mathema::ConvertResult| {
+            let (omml, diagnostics) = parsed.to_omml_with_options(options).unwrap();
+            check_schema(&omml);
+            (omml, format!("{diagnostics:?}"))
+        };
+        for mark in ['\u{23B5}', '\u{23DD}', '\u{23DF}'] {
+            let over = format!(
+                r#"<math><mover accent="true"><mi>x</mi><mo stretchy="false">{mark}</mo></mover></math>"#
+            );
+            let (omml, _) = write(mathema::from_mathml(&over).unwrap());
+            assert!(!omml.contains("<m:acc>"), "{omml}");
+        }
+        let under = "<math><munder accentunder=\"true\"><mi>x</mi><mo stretchy=\"true\">\u{23DD}</mo></munder></math>";
+        let (omml, diagnostics) = write(mathema::from_mathml(under).unwrap());
+        assert!(!diagnostics.contains("line segment"), "{diagnostics}");
+        assert_eq!(
+            from_omml(&omml).unwrap().to_latex().unwrap(),
+            r"\undergroup{x}"
+        );
+        let (_, diagnostics) = write(from_latex(r"\underbracket{x}").unwrap());
+        assert!(diagnostics.contains("line segment"), "{diagnostics}");
+    }
+}

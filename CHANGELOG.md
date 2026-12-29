@@ -107,8 +107,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `\underbrace`, `\underbracket`, `\underlinesegment` and `\undergroup` are
   `m:acc` too, which Word draws below the base: Word 2019 draws an `m:groupChr`
   above a smaller base, wherever it belongs. A frame, a strike, a
-  phantom, a root and a group character write every switch of their properties:
-  Word 2019 drew four strikes for a `\boxed` without them (#30).
+  phantom, a root and a group character write every switch of their properties.
+  Word 2019 does not heed those of frames, strikes and phantoms: it draws
+  `\boxed` and `\cancel` with four strikes and no frame, and shows a `\phantom`
+  (#30).
+- An XML error in MathML or OMML input that names a prefix without a name
+  (`xmlns:=""`) is reported. It was ignored.
 - `\ce` reads the label of an arrow as chemistry (`->[H2O]`), or as math or text
   after `M` or `T`, and takes only brackets right after the arrow for labels, as
   mhchem does (#30). `<-->`, `→`, `⟶` and `⇌` are arrows. Letters in a script

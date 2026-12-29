@@ -72,7 +72,9 @@ added on that side, and writing the read-back again gives the same OMML.
 `OmmlOptions::with_atom_boxes` (`--omml-atom-boxes keep|omit` in the CLI)
 chooses for any dialect. The spacing was measured in Word 2024. The reporter of
 #30 found what Word 2019 draws smaller in earlier output; PowerPoint is not
-checked.
+checked. Word 2019 does not heed the properties of an `m:groupChr` below its
+base, a frame, a strike or a phantom: `\boxed`, `\cancel` and `\phantom` are
+wrong there, and `\underrightarrow` probably is.
 
 The two dialects also give a fraction bar, radical, fence, accent, large
 operator, brace and frame the colour of `\textcolor`, in `m:ctrlPr`. Bold and
