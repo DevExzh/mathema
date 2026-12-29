@@ -1685,7 +1685,11 @@ impl<'a> Emitter<'a> {
                         let next = self.next_atom(ids, end);
                         let (_, right) = self.emulated_spaces(class, before, next);
                         // Less the source's own, as above.
-                        self.math_space(right.saturating_sub(self.spaces_in_mu(ids[end..].iter())));
+                        let mut right = right.saturating_sub(self.spaces_in_mu(ids[end..].iter()));
+                        if right <= 2 && self.ends_with_long_arrow(ids[i]) {
+                            right = 0;
+                        }
+                        self.math_space(right);
                         before = Some(Before {
                             atom: class,
                             gap: 0,
@@ -3164,7 +3168,7 @@ impl<'a> Emitter<'a> {
                 self.open("m:limLow");
                 if !movable_limits && let Some(arrow) = self.stretched_arrow(base, &[under, over]) {
                     self.open("m:e");
-                    self.math_font_text(&arrow, fmt);
+                    self.math_font_text(&arrow, self.arrow_fmt(base, fmt));
                     self.close("m:e");
                 } else {
                     self.with_style(style, |e| e.arg("m:e", base, fmt));
@@ -3870,7 +3874,7 @@ impl<'a> Emitter<'a> {
     /// The long arrow with labels that `id` is written as, if it is one. Labels
     /// on both sides can be nested: OMML and `\overset` have them so.
     fn long_arrow(&self, id: NodeId) -> Option<String> {
-        let label = |id| match *self.arena.node(id) {
+        let label = |id| match *self.arena.node(self.uncolored(id)) {
             CompactNode::Overscript {
                 base,
                 over: label,
@@ -3880,7 +3884,7 @@ impl<'a> Emitter<'a> {
                 base,
                 under: label,
                 movable_limits: false,
-            } => Some((base, label)),
+            } if !self.is_mark(label) => Some((base, label)),
             _ => None,
         };
         if let CompactNode::UnderOver {
@@ -3899,12 +3903,25 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// Whether the body of the n-ary operator `id` is a long arrow, which is
+    /// written after it.
+    fn ends_with_long_arrow(&self, id: NodeId) -> bool {
+        match *self.arena.node(self.uncolored(id)) {
+            CompactNode::Nary { body, .. } if body.is_some() => {
+                self.long_arrow(self.uncolored(body)).is_some()
+            },
+            _ => false,
+        }
+    }
+
     fn over_under(&mut self, base: NodeId, script: NodeId, movable: bool, top: bool, fmt: Fmt) {
         let style = self.style;
         let outer_label = std::mem::replace(&mut self.outer_label, NodeId::NONE);
+        let mark = self.is_mark(script);
         if !movable
+            && !mark
             && matches!(
-                *self.arena.node(base),
+                *self.arena.node(self.uncolored(base)),
                 CompactNode::Overscript {
                     movable_limits: false,
                     ..
@@ -3918,7 +3935,10 @@ impl<'a> Emitter<'a> {
         }
         let labels = [script, outer_label];
         let labels = &labels[..1 + usize::from(outer_label.is_some())];
-        if !movable && let Some(arrow) = self.stretched_arrow(base, labels) {
+        if !movable
+            && !mark
+            && let Some(arrow) = self.stretched_arrow(base, labels)
+        {
             let (tag, inner) = if top {
                 ("m:limUpp", style.sup())
             } else {
@@ -3926,7 +3946,7 @@ impl<'a> Emitter<'a> {
             };
             self.open(tag);
             self.open("m:e");
-            self.math_font_text(&arrow, fmt);
+            self.math_font_text(&arrow, self.arrow_fmt(base, fmt));
             self.close("m:e");
             self.with_style(inner, |e| e.arg("m:lim", script, fmt));
             self.close(tag);
@@ -3999,12 +4019,55 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// What is in the opaque colors around `id`.
+    fn uncolored(&self, mut id: NodeId) -> NodeId {
+        while let CompactNode::Color { color, content } = *self.arena.node(id)
+            && self.opaque(color).is_some()
+        {
+            id = content;
+        }
+        id
+    }
+
+    fn opaque(&self, color: StrId) -> Option<[u8; 3]> {
+        crate::css_colors::paint::concrete(self.arena.str_val(color))
+            .filter(|c| c.alpha == 255)
+            .map(|c| c.rgb())
+    }
+
+    /// The format of an arrow in its own color (see [`Self::uncolored`]).
+    fn arrow_fmt(&self, mut base: NodeId, mut fmt: Fmt) -> Fmt {
+        while let CompactNode::Color { color, content } = *self.arena.node(base) {
+            fmt.color = self.opaque(color).or(fmt.color);
+            base = content;
+        }
+        fmt
+    }
+
+    /// Whether a script is a bar or another mark over its base, and no label.
+    fn is_mark(&self, script: NodeId) -> bool {
+        let CompactNode::Symbol(_, sid) = *self.arena.node(script) else {
+            return false;
+        };
+        let mut chars = self.arena.str_val(sid).chars();
+        !self.has_size(script)
+            && chars.next().is_some_and(|ch| {
+                chars.as_str().is_empty()
+                    && (matches!(ch, '\u{203E}' | '\u{23B4}' | '\u{23B5}')
+                        || crate::unicode::symbols::is_accent_glyph(ch))
+            })
+    }
+
     /// The arrow `base` made as long as the longest of its labels, as TeX makes
     /// `\xrightarrow`: `⎯⎯→` in the font of mathematics is one arrow. The
     /// object Word has for it (`m:groupChr`) is drawn upside down by Word for
     /// Windows 2019.
     fn stretched_arrow(&self, base: NodeId, labels: &[NodeId]) -> Option<String> {
-        if !self.writes_signs_as_text() || self.has_size(base) {
+        if !self.writes_signs_as_text() {
+            return None;
+        }
+        let base = self.uncolored(base);
+        if self.has_size(base) {
             return None;
         }
         let CompactNode::Symbol(_, sid) = *self.arena.node(base) else {

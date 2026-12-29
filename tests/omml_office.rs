@@ -1814,6 +1814,9 @@ fn long_arrows_settle_at_once() {
         r"a\xrightarrow[k]{abcdef}b",
         r"a\xrightarrow[abcdef]{k}b",
         r"\ce{A ->[heating][x] B}",
+        r"\int\xrightarrow{abcd}\sum x",
+        r"a\textcolor{red}{\xrightarrow{abcd}}b",
+        r"a\textcolor{red}{\xrightarrow[k]{abcd}}b",
     ] {
         let write = |parsed: &mathema::ConvertResult| parsed.to_omml_with_options(&word).unwrap().0;
         let first = write(&from_latex(source).unwrap());
@@ -1825,6 +1828,28 @@ fn long_arrows_settle_at_once() {
             write(&from_latex(&latex).unwrap()),
             first,
             "{source}: {latex}"
+        );
+    }
+}
+
+/// A mark over an arrow is no label, which would make it longer.
+#[test]
+fn marks_over_arrows_are_no_labels() {
+    let word = OmmlOptions::default().with_run_properties(OmmlRunProperties::WordprocessingMl);
+    for source in [
+        r"\overline{\rightarrow}",
+        r"\underline{\rightarrow}",
+        r"\overbrace{\rightarrow}^{n}",
+        r"\overset{abcdef}{\underline{\rightarrow}}",
+    ] {
+        let (omml, _) = from_latex(source)
+            .unwrap()
+            .to_omml_with_options(&word)
+            .unwrap();
+        assert!(!omml.contains('⎯'), "{source}: {omml}");
+        assert!(
+            omml.contains("m:bar") || omml.contains("m:acc"),
+            "{source}: {omml}"
         );
     }
 }
