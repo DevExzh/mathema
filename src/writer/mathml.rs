@@ -591,9 +591,7 @@ fn standardize_start(
         }
         let value = attr
             .normalized_value(quick_xml::XmlVersion::Implicit1_0)
-            .map_err(|error| crate::error::Error::Xml {
-                message: error.to_string(),
-            })?;
+            .map_err(crate::error::Error::from)?;
         if key == "scriptlevel" {
             if name == "mtable" {
                 if value.trim().parse::<i64>().is_ok() {

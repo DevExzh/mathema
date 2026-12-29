@@ -227,3 +227,55 @@ fn svg_options_and_leaf_strings_repair_xml_controls_while_writing() {
         assert!(svg.contains('\u{FFFD}'), "{kind}: {svg}");
     }
 }
+
+/// The message of an XML error says what is wrong, not only that something is.
+#[test]
+fn xml_errors_name_their_cause() {
+    const OMML: &str =
+        r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">"#;
+    for (message, cause) in [
+        (
+            mathema::from_mathml("<math><mi>x</mn></math>").map(drop),
+            "expected `</mi>`, but `</mn>` was found",
+        ),
+        (
+            mathema::from_mathml("<math><mi>x</mi").map(drop),
+            "tag not closed",
+        ),
+        (
+            mathema::from_omml(&format!("{OMML}<m:r><m:t>x</m:r></m:oMath>")).map(drop),
+            "expected `</m:t>`, but `</m:r>` was found",
+        ),
+        (
+            mathema::from_omml(&format!(
+                r#"{OMML}<m:acc><m:accPr><m:chr m:val="&foo;"/></m:accPr><m:e/></m:acc></m:oMath>"#
+            ))
+            .map(drop),
+            "unrecognized entity `foo`",
+        ),
+    ] {
+        let message = message.unwrap_err().to_string();
+        assert_eq!(message.matches(cause).count(), 1, "{message}");
+    }
+}
+
+/// Lenient OMML input keeps the formula around a reference to a character
+/// that XML does not allow.
+#[test]
+fn omml_recovers_from_references_to_noncharacters() {
+    for reference in ["&#1;", "&#xFFFE;", "&#xFFFF;", "&#65535;"] {
+        let omml = format!(
+            r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>a</m:t></m:r><m:acc><m:accPr><m:chr m:val="{reference}"/></m:accPr><m:e><m:r><m:t>b</m:t></m:r></m:e></m:acc><m:r><m:t>c</m:t></m:r></m:oMath>"#
+        );
+        assert!(mathema::from_omml(&omml).is_err(), "{reference}");
+        let config = Config::default().with_strictness(mathema::Strictness::Lenient);
+        let latex = mathema::from_omml_with(&omml, &config)
+            .unwrap()
+            .to_latex()
+            .unwrap();
+        assert!(
+            latex.starts_with('a') && latex.contains('b') && latex.ends_with('c'),
+            "{reference}: {latex}"
+        );
+    }
+}

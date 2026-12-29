@@ -17,6 +17,8 @@ use std::collections::HashSet;
 
 use quick_xml::NsReader;
 use quick_xml::XmlVersion;
+use quick_xml::escape::{EscapeError, ParseCharRefError};
+use quick_xml::events::attributes::Attribute;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::ResolveResult;
 use smallvec::SmallVec;
@@ -682,6 +684,33 @@ fn is_xml_char(c: char) -> bool {
         || c >= '\u{10000}'
 }
 
+/// `raw` with the references to U+FFFE and U+FFFF as those characters.
+fn literal_noncharacters(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(start) = rest.find("&#") {
+        let (before, reference) = rest.split_at(start);
+        out.push_str(before);
+        let Some(end) = reference.find(';') else {
+            rest = reference;
+            break;
+        };
+        let number = &reference[2..end];
+        let code = match number.strip_prefix('x') {
+            Some(hex) => u32::from_str_radix(hex, 16),
+            None => number.parse(),
+        };
+        match code {
+            Ok(0xFFFE) => out.push('\u{FFFE}'),
+            Ok(0xFFFF) => out.push('\u{FFFF}'),
+            _ => out.push_str(&reference[..=end]),
+        }
+        rest = &reference[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
 fn classify_ns(res: &ResolveResult<'_>, prefix: Option<&str>) -> Ns {
     let by_uri = |uri: &str| {
         if MATH_NAMESPACES.contains(&uri) {
@@ -794,11 +823,33 @@ impl<'i> Parser<'i> {
 
     // ── Event stream ────────────────────────────────────────────────────
 
-    fn xml_err(&self, e: impl std::fmt::Display) -> Error {
+    fn xml_err(&self, e: impl std::error::Error) -> Error {
         omml_err(format!(
-            "malformed XML near byte {}: {e}",
-            self.reader.buffer_position()
+            "malformed XML near byte {}: {}",
+            self.reader.buffer_position(),
+            crate::error::with_causes(&e)
         ))
+    }
+
+    /// The value of `attr`. A reference to U+FFFE or U+FFFF, which `quick_xml`
+    /// rejects, gives that character: `next_item` reports it, as it does every
+    /// other one that XML does not allow.
+    fn attr_value<'v>(&self, attr: &'v Attribute<'_>) -> Result<Cow<'v, str>> {
+        match attr.normalized_value(XmlVersion::Implicit1_0) {
+            Err(quick_xml::Error::Escape(EscapeError::InvalidCharRef(
+                ParseCharRefError::IllegalCharacter(0xFFFE | 0xFFFF),
+            ))) => {
+                let literal = Attribute {
+                    key: attr.key,
+                    value: Cow::Owned(literal_noncharacters(&attr.value)),
+                };
+                literal
+                    .normalized_value(XmlVersion::Implicit1_0)
+                    .map(|value| Cow::Owned(value.into_owned()))
+                    .map_err(|e| self.xml_err(e))
+            },
+            value => value.map_err(|e| self.xml_err(e)),
+        }
     }
 
     fn next_item(&mut self) -> Result<Item<'i>> {
@@ -850,9 +901,7 @@ impl<'i> Parser<'i> {
                     let mut bad_char = false;
                     for attr in start.attributes() {
                         let attr = attr.map_err(|e| self.xml_err(e))?;
-                        let value = attr
-                            .normalized_value(XmlVersion::Implicit1_0)
-                            .map_err(|e| self.xml_err(e))?;
+                        let value = self.attr_value(&attr)?;
                         bad_char |= !value.chars().all(is_xml_char);
                     }
                     if bad_char {
@@ -1020,10 +1069,7 @@ impl<'i> Parser<'i> {
             if key.local_name().into_inner() == local
                 && key.prefix().is_none_or(|p| p.into_inner() != "xmlns")
             {
-                let value = attr
-                    .normalized_value(XmlVersion::Implicit1_0)
-                    .map_err(|e| self.xml_err(e))?;
-                return Ok(Some(value.into_owned()));
+                return Ok(Some(self.attr_value(&attr)?.into_owned()));
             }
         }
         Ok(None)

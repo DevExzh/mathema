@@ -642,9 +642,26 @@ pub(crate) fn request_control_active() -> bool {
 impl From<quick_xml::Error> for Error {
     fn from(e: quick_xml::Error) -> Self {
         Error::Xml {
-            message: e.to_string(),
+            message: with_causes(&e),
         }
     }
+}
+
+/// The message of `error` with those of its causes, which `quick_xml` leaves
+/// out of its own: "ill-formed XML: expected `</mi>`, but `</mn>` was found".
+pub(crate) fn with_causes(error: &dyn std::error::Error) -> String {
+    let mut message = error.to_string();
+    let mut cause = error.source();
+    while let Some(error) = cause {
+        let text = error.to_string();
+        // Some errors repeat their cause.
+        if !message.ends_with(&text) {
+            message.push_str(": ");
+            message.push_str(&text);
+        }
+        cause = error.source();
+    }
+    message
 }
 
 /// Convenient alias for results returned by this crate.

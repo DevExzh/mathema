@@ -1364,7 +1364,7 @@ impl<'a> MathmlCompactParser<'a> {
         self.reader.read_event().map_err(|e| {
             self.last_error_position = Some(self.reader.error_position() as usize);
             Error::MathmlParse {
-                message: format!("XML error: {e}"),
+                message: format!("XML error: {}", crate::error::with_causes(&e)),
             }
         })
     }
