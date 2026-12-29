@@ -57,8 +57,13 @@ does instead:
 | `\mathbin{\mathrm{mod}}`, `\mathrel{R}`, `\bigcirc` | the content, with TeX's space beside it written as space characters |
 | the relation `:`, `\mathrel{\mathop{:}}` | U+2236 RATIO, which Word spaces as a relation |
 | `\int f`, `\sum^n` (a limit missing) | U+200B in the missing limit, read back as none |
-| `\overgroup`, `\overbracket`, `\underbrace`, `\underbracket` (a bracket over or under a base) | `m:acc`, which Word draws below for `⏟`, `⎵` and `⏝`; an arrow is an `m:groupChr` |
+| `\overgroup`, `\overbracket`, `\underbrace`, `\underbracket` (a bracket over or under a base) | `m:acc`, which Word draws below for `⏟`, `⎵` and `⏝`; an arrow is an `m:groupChr`, and so is a mark under a base that is not flat |
 | `{+}`, `{}` | the content alone |
+
+Word draws a mark below a base in an `m:acc` higher the taller the base is,
+through a script, a fraction or a bracket, and takes the dot of an `i` or `j`
+away. Such a base has an `m:groupChr`, right in Word 2024, which Word 2019 draws
+above a smaller base.
 
 Word 2019 draws the content of an `m:box` with `m:opEmu` and the base of an
 `m:groupChr` smaller, and sets the body of an `m:nary` with a hidden limit apart

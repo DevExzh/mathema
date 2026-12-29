@@ -1539,3 +1539,80 @@ fn a_mark_that_belongs_below_keeps_its_side() {
         assert!(diagnostics.contains("line segment"), "{diagnostics}");
     }
 }
+
+/// Word draws a mark below in an accent higher the taller the base is, and
+/// takes the dots of `i` and `j` away: only a flat base has one.
+#[test]
+fn a_mark_below_is_an_accent_only_under_a_flat_base() {
+    let flat = [
+        "x+y",
+        "AB",
+        r"1+\cdots+1",
+        r"\alpha\in\mathbb{R}",
+        r"\textcolor{red}{x}\,y",
+        r"\mathbf{A}-\mathrm{d}t",
+        r"\text{big gap}",
+        r"\log n",
+        "{{a}b}",
+    ];
+    let tall = [
+        r"\frac{a}{b}+x",
+        "x_1+x_2",
+        "x^2",
+        "x'",
+        r"\hat{x}",
+        r"\sqrt{x}",
+        "(x)",
+        r"\left(x\right)",
+        "[x]",
+        "|x|",
+        "x/y",
+        r"\sum_i x",
+        r"\int",
+        r"\begin{pmatrix}a\\b\end{pmatrix}",
+        r"\overbrace{p+q}^{n}+r",
+        r"\underbrace{p+q}_{n}",
+        r"\text{É}",
+        "i+1",
+        r"\mathrm{j}",
+        r"\sin x",
+        r"\min",
+        r"\textcolor{red}{{x^2}}",
+    ];
+    for options in &dialects()[1..] {
+        for (command, mark) in [
+            ("underbrace", '\u{23DF}'),
+            ("underbracket", '\u{23B5}'),
+            ("underlinesegment", '\u{23B5}'),
+            ("undergroup", '\u{23DD}'),
+        ] {
+            let write = |base: &str| {
+                let latex = format!(r"\{command}{{{base}}}");
+                let parsed = from_latex(&latex).unwrap();
+                let (omml, _) = parsed.to_omml_with_options(options).unwrap();
+                check_schema(&omml);
+                omml
+            };
+            let accent = format!(r#"<m:accPr><m:chr m:val="{mark}"/>"#);
+            let group = format!(
+                r#"<m:groupChrPr><m:chr m:val="{mark}"/><m:pos m:val="bot"/><m:vertJc m:val="top"/>"#
+            );
+            for base in flat {
+                let omml = write(base);
+                assert!(omml.contains(&accent), "\\{command} {base}: {omml}");
+                assert!(!omml.contains(&group), "\\{command} {base}: {omml}");
+            }
+            for base in tall {
+                let omml = write(base);
+                assert!(omml.contains(&group), "\\{command} {base}: {omml}");
+            }
+        }
+    }
+    // So does a mark that is a fixed script.
+    let script = |base: &str| {
+        let parsed = from_latex(&format!("\\underset{{\u{23DF}}}{{{base}}}")).unwrap();
+        parsed.to_omml_with_options(&dialects()[1]).unwrap().0
+    };
+    assert!(script("x").contains("<m:acc>"));
+    assert!(script(r"\frac{a}{b}").contains("<m:groupChr>"));
+}

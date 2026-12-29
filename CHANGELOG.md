@@ -105,8 +105,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - In those dialects `\tfrac` is a fraction with a bar, not `1/2` on the line, and
   `\overbrace` is an `m:acc`, whose base Word 2019 draws at full size.
   `\underbrace`, `\underbracket`, `\underlinesegment` and `\undergroup` are
-  `m:acc` too, which Word draws below the base: Word 2019 draws an `m:groupChr`
-  above a smaller base, wherever it belongs. A frame, a strike, a
+  `m:acc` too where the base is flat (`x+y`), which Word draws below it: Word
+  2019 draws an `m:groupChr` above a smaller base, wherever it belongs. Word
+  draws such an `m:acc` through a base with a script, a fraction or a bracket,
+  and takes the dot of an `i` or `j` away, so those stay `m:groupChr`. A frame, a strike, a
   phantom, a root and a group character write every switch of their properties.
   Word 2019 does not heed those of frames, strikes and phantoms: it draws
   `\boxed` and `\cancel` with four strikes and no frame, and shows a `\phantom`

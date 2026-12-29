@@ -3110,7 +3110,10 @@ impl<'a> Emitter<'a> {
                 // Word draws a brace, a bracket or a parenthesis that belongs
                 // below in an m:acc below the base, at full size. Word for
                 // Windows 2019 draws it above a smaller base in an m:groupChr.
-                if !self.atom_boxes && position == AccentPosition::Below && is_accent_below(accent)
+                if !self.atom_boxes
+                    && position == AccentPosition::Below
+                    && is_accent_below(accent)
+                    && self.is_flat(base, id)
                 {
                     if wide {
                         self.loss(if accent == '⎵' {
@@ -3137,7 +3140,13 @@ impl<'a> Emitter<'a> {
                         "OMML accents stretch on their own; the wide-accent flag is not kept",
                     );
                 }
-                if position == AccentPosition::Below && accent == '\u{23B5}' {
+                if !self.atom_boxes && position == AccentPosition::Below && accent == '\u{23B5}' {
+                    self.loss("Word has no line segment below a base; it was written as a bracket, which is as wide as the base");
+                    if self.has_size(id) {
+                        self.loss("OMML group characters have no font size; that of a below accent was dropped");
+                    }
+                    self.group_chr(chr, "bot", base, fmt);
+                } else if position == AccentPosition::Below && accent == '\u{23B5}' {
                     // A group character ⎵ below is a bracket.
                     self.loss(
                         "OMML accents sit above the base; a below accent was written as a limit",
@@ -3514,6 +3523,47 @@ impl<'a> Emitter<'a> {
         self.close("m:nary");
     }
 
+    /// Whether Word draws a `mark` below `base` clear of it in an `m:acc`: it
+    /// sets the mark higher the taller the base is, through a fraction or a
+    /// script, and takes the dots of `i` and `j` away.
+    fn is_flat(&self, base: NodeId, mark: NodeId) -> bool {
+        let arena = self.arena;
+        // Rows nest as deep as the source's groups: walk them without recursion.
+        let mut pending = vec![base];
+        while let Some(id) = pending.pop() {
+            if self.has_size(id) && self.size_of(id) != self.size_of(mark) {
+                return false;
+            }
+            let flat = match *arena.node(id) {
+                CompactNode::Row(span) | CompactNode::Styled(_, span) => {
+                    pending.extend_from_slice(arena.children(span));
+                    true
+                },
+                CompactNode::Color { content, .. } | CompactNode::MathAtom { content, .. } => {
+                    pending.push(content);
+                    true
+                },
+                CompactNode::Number(text)
+                | CompactNode::Identifier(text)
+                | CompactNode::Symbol(_, text)
+                | CompactNode::Operator { name: text, .. } => {
+                    arena.str_val(text).chars().all(is_flat_char)
+                },
+                // Word keeps the dots of normal text.
+                CompactNode::Text(_, text) => arena
+                    .str_val(text)
+                    .chars()
+                    .all(|ch| matches!(ch, 'i' | 'j') || is_flat_char(ch)),
+                CompactNode::Space(_) | CompactNode::StyleSwitch(_) => true,
+                _ => false,
+            };
+            if !flat {
+                return false;
+            }
+        }
+        true
+    }
+
     /// `chr`, the mark of the node `id`, over `base`.
     fn accent(&mut self, id: NodeId, chr: &str, base: NodeId, fmt: Fmt) {
         self.open("m:acc");
@@ -3604,7 +3654,11 @@ impl<'a> Emitter<'a> {
                 self.with_style(style, |e| {
                     // The base of a group character is smaller in Word for
                     // Windows 2019, and that of an accent is not.
-                    let accent = |mark| top != is_accent_below(mark) && !is_group_character(mark);
+                    let accent = |mark| {
+                        top != is_accent_below(mark)
+                            && !is_group_character(mark)
+                            && (top || e.is_flat(base, script))
+                    };
                     if !e.atom_boxes && chr.chars().next().is_some_and(accent) {
                         e.accent(script, chr, base, fmt);
                     } else {
@@ -4137,6 +4191,35 @@ fn is_group_character(ch: char) -> bool {
 /// A mark that Word draws below the base of an `m:acc`: `⎵`, `⏝` or `⏟`.
 fn is_accent_below(ch: char) -> bool {
     matches!(ch, '\u{23B5}' | '\u{23DD}' | '\u{23DF}')
+}
+
+/// Whether a character in math is no taller than a letter and has no dot that
+/// Word takes away under an accent. Brackets, bars and slashes are taller, and
+/// so are large operators and letters with accents.
+fn is_flat_char(ch: char) -> bool {
+    match ch {
+        'i' | 'j' => false,
+        'a'..='z' | 'A'..='Z' | '0'..='9' => true,
+        '+' | '-' | '=' | '<' | '>' | '*' | ',' | '.' | ':' | ';' | '!' | ' ' => true,
+        '\u{A0}' | '¬' | '±' | '·' | '×' | '÷' | '…' => true,
+        // Greek letters without accents, and their variants.
+        'Α'..='Ω' | 'α'..='ω' | 'ϑ' | 'ϕ' | 'ϖ' | 'ϰ' | 'ϱ' | 'ϵ' => true,
+        // Spaces of a width, and none.
+        '\u{2000}'..='\u{200B}' | '\u{205F}'..='\u{2064}' => true,
+        // Letterlike letters: ℂ ℋ ℎ ℏ ℐ ℑ ℒ ℓ ℕ ℘ ℙ ℚ ℛ ℜ ℝ ℤ ℬ ℭ ℯ ℰ ℱ ℳ ℴ.
+        'ℂ' | 'ℊ'..='ℓ' | 'ℕ' | '℘'..='ℝ' | 'ℤ' | 'ℨ' | 'ℬ' | 'ℭ' | 'ℯ'..='ℱ' | 'ℳ' | 'ℴ' => {
+            true
+        },
+        // Arrows on the line.
+        '←' | '→' | '↔' | '⇐' | '⇒' | '⇔' | '↦' | '⟵'..='⟺' | '⟼' => true,
+        // Large signs, roots and bars among the operators.
+        '∏'..='∑' | '√'..='∜' | '∣'..='∦' | '∫'..='∳' | '⋀'..='⋃' => false,
+        '∀'..='⋿' => true,
+        // The Latin alphabets of mathematics: 26 capitals, then 26 small letters.
+        '\u{1D400}'..='\u{1D6A3}' => !matches!((ch as u32 - 0x1D400) % 52, 34 | 35),
+        '\u{1D6A8}'..='\u{1D7FF}' => true,
+        _ => false,
+    }
 }
 
 /// Whether Office sets space around a sign as around an operator.
