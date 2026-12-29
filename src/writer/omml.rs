@@ -4139,7 +4139,8 @@ impl<'a> Emitter<'a> {
     /// between two equations beside each other, and TeX a space, which is
     /// normal text to tell it from the source's own.
     fn alignment_mark(&mut self, i: usize) {
-        if i > 0 && i % 2 == 0 && !self.atom_boxes && self.host != OmmlRunProperties::None {
+        if i > 0 && i.is_multiple_of(2) && !self.atom_boxes && self.host != OmmlRunProperties::None
+        {
             self.math_font_text(&EQUATION_GAP.to_string(), Fmt::default());
         }
         if self.shade.is_some() {
